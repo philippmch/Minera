@@ -1047,18 +1047,17 @@ std::vector<TraceSequence> xes_frame_sequences(const EventTable& source, bool po
           sequence.activities.push_back("\x1d" + name);
         else
           sequence.activities.push_back(name);
-        // pandas' cells keep their own objects; Polars' typed column one
-        // dtype, whose equal values print alike.
-        sequence.shown.push_back(!polars && !value.missing && !value.nan && value.type != "NaTType" &&
+        // pandas' cells keep their own objects, and so do the Python
+        // values of Polars' lists: 0.0 and -0.0 are one label printed apart
+        // (round HP, observed black-box).
+        sequence.shown.push_back(!value.missing && !value.nan && value.type != "NaTType" &&
                                          value.type != "NoneType"
                                      ? TransitionActivity(value.label)
                                      : sequence.activities.back());
-        // The cell's repr and hash (round HO).
-        if (!polars) {
-          const auto [repr, hash] = frame_cell_object(value);
-          sequence.reprs.push_back(repr);
-          sequence.hashes.push_back(hash);
-        }
+        // The cell's repr and hash (round HO; Polars' too since HP).
+        const auto [repr, hash] = frame_cell_object(value);
+        sequence.reprs.push_back(repr);
+        sequence.hashes.push_back(hash);
       } else {
         const auto* activity = cell(table.rows[row], *activity_at);
         sequence.activities.push_back(activity ? TransitionActivity(activity->value) : std::nullopt);

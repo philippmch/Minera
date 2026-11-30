@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HO (2026-11-05 to 2026-11-26, cloud container)
+## Review-fix loop, rounds T–HP (2026-11-05 to 2026-11-26, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11373,6 +11373,108 @@ under PYTHONHASHSEED 1 and 3: only transition system cases differ, 8 and 9,
 since Minera emulates seed 0's str hashes); the 16 manifests replayed 2,673
 responses unchanged; no frontend or Python script change.
 Harness and probes: `review-harness/round-ho/`.
+
+Round HP re-reviewed HO. HO's CI run 45740949825 passed Linux and macOS
+ctest, the frontend, the Python scripts and the parity verifier; Windows'
+ctest was still running at HP's handoff. The Mac was not reachable (no
+device linked), so no newer reviewer handoff was read.
+HP1 Monte Carlo cases that fire only silent transitions
+(`/api/monte-carlo`, `/api/playout?mode=monte_carlo`): pm4py's
+PETRI_SEMAPH_FIFO keeps such a case as an empty trace with case time 0
+(the median counts it), lists the case times in the order the cases
+finish (ties by case index), and raises `IndexError: list index out of
+range` when the first case is empty. Minera refused any empty case ("no
+visible events") and sorted the case times. Banked with
+`scripts/capture-monte-carlo-empty-case-bank.py` (numpy-seeded as the
+numpy bank: 120 nets with silent paths from source to sink, a silent
+bypass, a choice with a silent branch, silent chains, a silent fork and
+join around two optional activities, a loop with a silent skip; explicit
+maps or a map fitted from a source log holding empty traces): 371
+outcomes, 68 errors, 218 with empty cases, all equal (HO's binary failed
+the 218); new ctest `minera_monte_carlo_empty_case_parity_tests`, and the
+numpy bank's 427 outcomes now compare the case times in order (0
+differing). pm4py hands its weighted choice the enabled transitions in
+set order, which follows object identity; with four transitions enabled
+at once that order need not be one order of all transitions, so the bank
+keeps only runs whose choice lists agree with one transition order (a
+spy on numpy.random.choice; the silent fork and join is where they
+disagree).
+HP2 /api/discover-graph's transition system on a mined session of an
+upload's frame shapes keyed by a typed or gapped column: a CSV upload's
+frames now read the typed frame view (as /api/mine since HO2), and a
+Polars frame names each window by its rows' own objects (0.0 beside -0.0
+printed apart). Sweep `ct/dgts.py` (four sampled view, direction and
+window combinations per key, K1..K6 and concept:name): hcS dataframe 724
+-> 2 of 960 judgments differing, lazyframe 724 -> 6; hnZ dataframe 758 ->
+2 of 960, lazyframe 758 -> 6; hfA lazyframe 75 -> 0 of 720; hfN
+lazyframe 5 -> 2 of 720, dataframe 1 -> 1; the log shapes and hfA's
+dataframe unchanged (hcS and hnZ 1 of 960, hfA and hfN 0 of 720). Left,
+declared: set views holding NaN (HO's class) and windows holding Polars'
+None (Python 3.11 hashes None by its address, so which of two equal
+states the set yields as a step's source follows an address: hcS and
+hnZ lazyframe 4 each, hfN 2, the same on HO's binary).
+HP3 the log skeleton workbench's conformance (`operation=conformance` on
+the log, stream, dataframe and lazyframe shapes) keyed by a typed
+attribute or column against its text model (the JSON model's labels are
+str): pm4py matches a model label only to a str object, so an int 1, a
+float, a bool, a date or a gap is an activity the model lacks; such an
+activity's frequency deviation `(object, 0)` is named by its first
+object in the first trace of the same variant (pm4py checks each variant
+once: -0.0 where that trace meets it before 0.0), a pandas float64
+column's gaps are one object each, the deviations sort as Python's list
+(`TypeError: '<' not supported between instances of 'str' and 'float'`),
+an XES event without the key raises `KeyError`, a dict value `TypeError:
+unhashable type: 'dict'`. Minera compared the texts (an int 1 matched the
+label "1"), printed dates without their offset and refused a CSV
+column's gaps ("event activity selector is missing or null").
+`detail::check_log_skeleton_conformance_text_model` relabels the objects
+that are no str apart from every model label and checks them with HH's
+typed sort; the log shapes read HF's keyed families
+(`legacy_keyed_family`, `csv_keyed_family`), the frames
+`detail::log_skeleton_frame_typed_traces` (an XES frame, or a CSV
+upload's typed frame table). Sweep `ct/lswb.py` (keys K1..K6 and
+concept:name, noise 0 and 0.3, the model pm4py's on the log shape with
+str() labels), HO's binary -> HP: hfA log 138 -> 0 of 180, dataframe and
+lazyframe 150 -> 0; hcS 160, 164, 164 -> 0; hfN 166 each -> 0; hnZ 160,
+164, 164 -> 0; fresh files (hfA and hcS 16..40 on the log and dataframe
+shapes, hfN 16..40 on the lazyframe shape) 0 of 1,500. On the stream
+shape pm4py's conformance raises `TypeError: string indices must be
+integers, not 'str'` on an EventStream (declared, as the Declare
+workbench's stream since round BK); Minera answers as for the log (hfA
+0 of 180 against the log's result).
+HO's other items: the Alpha zero sign on the lazyframe shape is declared
+(pm4py's own result on the Polars frame differs between runs under the
+same hash seed); the temporal profile's lazyframe path converts through
+`to_pandas`, which needs pyarrow, absent from the pinned reference venv,
+so it was not compared.
+Suite: the new HP test (297 cases: 252 fail on HO's binary, 0 on HP's)
+and the empty-case bank test; full build 0 errors (511 steps after the
+log skeleton header change); full ctest 706/706 (-j2, run in parts: the
+container restarted twice, so tests 1-235 ran first, then 236-706 and the
+log skeleton workbench test again after the route's last change); the 16
+manifests replayed 2,673 responses, 3 changed as intended and were
+refreshed (the Monte Carlo workbench's all-silent and zero-step nets now
+fail with pm4py's `IndexError` for an empty first case; the log skeleton
+workbench's key no XES event holds raises pm4py's `KeyError: 'missing'`
+instead of the selector message), and their two vitest files pass (276
+tests); no Python script test change.
+Harness and probes: `review-harness/round-hp/`.
+
+Next round (HQ) should start by re-reviewing round HP:
+
+- HP's CI run, and HO's Windows job;
+- the log skeleton workbench's other operations under a typed key
+  (`conformance_view`, `diagnostics` with typed results, `include_diagnostics`)
+  and the Declare workbench's conformance of a text model on typed keys;
+- the Monte Carlo route with a stochastic map fitted on a typed-key net
+  whose simulated cases can be empty (HM's POWL fits);
+- /api/discover-graph's other families on frame sessions under typed keys;
+- the declared residuals (HF's..HP's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HP (kept for its older items):
 
 Next round (HP) should start by re-reviewing round HO:
 

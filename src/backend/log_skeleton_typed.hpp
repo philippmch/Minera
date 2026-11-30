@@ -35,4 +35,24 @@ struct LogSkeletonFrameObjects {
 [[nodiscard]] std::optional<LogSkeletonFrameObjects> log_skeleton_xes_frame_objects(const EventDataView& data,
                                                                                    const LogSkeletonOptions& options);
 
+// A model whose labels are text (the log skeleton workbench's JSON model)
+// checked against traces of Python objects (round HP, observed black-box):
+// pm4py matches a model label only to a str object of the same text, every
+// other object (int 1 beside the label "1", NaN, None, dates) is an
+// activity the model lacks, and the deviations sort as check_log_skeleton_
+// conformance_typed's. `labels` names each event's equality class (str() of
+// its first object, trailing \x1f telling apart classes printed alike),
+// `types` its Python type, `printed` str() of its own object.
+struct LogSkeletonTypedTraces {
+  std::vector<std::vector<std::string>> labels, types, printed;
+};
+[[nodiscard]] std::vector<LogSkeletonConformance> check_log_skeleton_conformance_text_model(
+    const LogSkeletonTypedTraces& traces, const LogSkeletonModel& model, const LogSkeletonOptions& options);
+// A frame's cases in its groupby order (pandas sorted case ids, Polars
+// first-row order) with each cell's object, when the activity column holds
+// other values than text or a gap; nullopt otherwise or where the frame
+// cannot be read so (the caller's own path reports it).
+[[nodiscard]] std::optional<LogSkeletonTypedTraces> log_skeleton_frame_typed_traces(
+    const EventDataView& data, const LogSkeletonOptions& options);
+
 }  // namespace minera::detail

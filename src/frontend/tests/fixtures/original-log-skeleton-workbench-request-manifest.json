@@ -10009,14 +10009,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58009",
+        "Content-Length": "57913",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-invalid-used-activity-7.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-invalid-used-activity-7.response.json",
-        "bytes": 58009,
-        "sha256": "07e575aa4476026aac5c09b7fd706c89f909332bf60089f1018004632cfddd53",
+        "bytes": 57913,
+        "sha256": "2bb06df74d6a10199da9ef9baf31754d7fbe05748545a94fa57d80a904549776",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -10057,7 +10057,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "log skeleton: event activity selector is missing or null: 'missing'"
+        "message": "KeyError: 'missing'"
       },
       "native_calls": [
         {
@@ -10065,7 +10065,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton: event activity selector is missing or null: 'missing'"
+            "message": "KeyError: 'missing'"
           }
         }
       ]

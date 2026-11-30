@@ -42,6 +42,8 @@ struct CaseState {
   bool completed = false;
   bool deadlocked = false;
   bool step_limited = false;
+  // Position among the cases in the order the scheduler finishes them.
+  std::size_t finish_sequence = 0;
 };
 
 struct QueueEntry {
@@ -1185,6 +1187,12 @@ MonteCarloResult run_monte_carlo(const PetriNet& net,
       choice_rank[index] = std::min(choice_rank[index], position);
     }
   }
+  std::size_t finished_cases = 0;
+  const auto finish = [&](CaseState& state) {
+    finalize_case(state, result.diagnostics, options,
+                  &result.diagnostics.case_execution_seconds);
+    state.finish_sequence = finished_cases++;
+  };
   auto advance = [&](CaseState& state) {
     if (options.stop_at_final &&
         is_final_marking(state.marking, prepared.final_marking,
@@ -1192,22 +1200,19 @@ MonteCarloResult run_monte_carlo(const PetriNet& net,
       state.completed = true;
       for (std::size_t place = 0; place < state.marking.size(); ++place)
         if (state.marking_keys[place]) --occupied[place];
-      finalize_case(state, result.diagnostics, options,
-                    &result.diagnostics.case_execution_seconds);
+      finish(state);
       return;
     }
     if (state.steps >= options.max_steps) {
       state.step_limited = true;
-      finalize_case(state, result.diagnostics, options,
-                    &result.diagnostics.case_execution_seconds);
+      finish(state);
       return;
     }
 
     const auto enabled = enabled_transitions(net, state.marking);
     if (enabled.empty()) {
       state.deadlocked = true;
-      finalize_case(state, result.diagnostics, options,
-                    &result.diagnostics.case_execution_seconds);
+      finish(state);
       return;
     }
 
@@ -1338,26 +1343,37 @@ MonteCarloResult run_monte_carlo(const PetriNet& net,
     // The contract's case execution time uses the first and last visible
     // event timestamps. Keep the legacy scheduler elapsed time above because
     // it also accounts for silent work and is part of the existing API.
-    result.diagnostics.cases_ex_time.reserve(result.log.traces.size());
+    // pm4py lists the spans in the order its cases finish, 0 for a case
+    // without visible events, and measures the total from the first case's
+    // first event: an IndexError when that case has none (round HP,
+    // observed black-box with numpy-seeded runs).
+    if (!result.log.traces.empty() && result.log.traces.front().events.empty())
+      throw std::runtime_error("IndexError: list index out of range");
+    std::vector<double> spans(result.log.traces.size(), 0.0);
     double first_visible = std::numeric_limits<double>::infinity();
     double last_visible = -std::numeric_limits<double>::infinity();
-    for (const auto& trace : result.log.traces) {
-      if (trace.events.empty()) {
-        throw std::runtime_error("Monte Carlo simulated case has no visible events");
-      }
+    for (std::size_t index = 0; index < result.log.traces.size(); ++index) {
+      const auto& trace = result.log.traces[index];
+      if (trace.events.empty()) continue;
       const auto first = parse_timestamp(trace.events.front().timestamp);
       const auto last = parse_timestamp(trace.events.back().timestamp);
       if (!first || !last || !std::isfinite(*first) ||
           !std::isfinite(*last) || *last < *first) {
-        result.diagnostics.cases_ex_time.push_back(0.0);
         continue;
       }
-      result.diagnostics.cases_ex_time.push_back(*last - *first);
+      spans[index] = *last - *first;
       // The reference measures from the first event of the first case, not
       // the earliest event of any case.
-      if (&trace == &result.log.traces.front()) first_visible = *first;
+      if (index == 0) first_visible = *first;
       last_visible = std::max(last_visible, *last);
     }
+    std::vector<std::size_t> finished(cases.size());
+    std::iota(finished.begin(), finished.end(), std::size_t{0});
+    std::stable_sort(finished.begin(), finished.end(), [&](std::size_t lhs, std::size_t rhs) {
+      return cases[lhs].finish_sequence < cases[rhs].finish_sequence;
+    });
+    result.diagnostics.cases_ex_time.reserve(spans.size());
+    for (const auto index : finished) result.diagnostics.cases_ex_time.push_back(spans[index]);
     result.diagnostics.median_cases_ex_time =
         median(result.diagnostics.cases_ex_time);
     result.diagnostics.total_cases_time =

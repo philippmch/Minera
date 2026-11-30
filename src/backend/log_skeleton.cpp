@@ -1342,6 +1342,133 @@ std::vector<LogSkeletonConformance> detail::check_log_skeleton_conformance_typed
   return check_log_skeleton_conformance_impl(log, model, options, &trace_types, &model_types, &model_order);
 }
 
+std::vector<LogSkeletonConformance> detail::check_log_skeleton_conformance_text_model(
+    const LogSkeletonTypedTraces& traces, const LogSkeletonModel& model, const LogSkeletonOptions& options) {
+  std::set<std::string> used;
+  std::map<std::string, std::string> model_types;
+  std::vector<std::string> model_order;
+  for (const auto* relation : {&model.equivalence, &model.always_after, &model.always_before,
+                               &model.never_together, &model.directly_follows})
+    for (const auto& pair : *relation) {
+      used.insert(pair.source);
+      used.insert(pair.target);
+      model_types[pair.source] = model_types[pair.target] = "str";
+    }
+  for (const auto& [activity, counts] : model.activ_freq) {
+    (void)counts;
+    used.insert(activity);
+    model_types[activity] = "str";
+    model_order.push_back(activity);
+  }
+  for (std::size_t t = 0; t < traces.labels.size(); ++t)
+    for (std::size_t e = 0; e < traces.labels[t].size(); ++e)
+      if (traces.types[t][e].empty() || traces.types[t][e] == "str") used.insert(traces.printed[t][e]);
+  // A str object is its text; any other object a label no text names.
+  std::map<std::string, std::string> renamed, shown, trace_types;
+  EventLog log;
+  log.traces.reserve(traces.labels.size());
+  for (std::size_t t = 0; t < traces.labels.size(); ++t) {
+    auto& trace = log.traces.emplace_back();
+    trace.case_id = std::to_string(t);
+    trace.case_id_state = FirstClassAttributeState::kPresent;
+    for (std::size_t e = 0; e < traces.labels[t].size(); ++e) {
+      std::string label;
+      if (traces.types[t][e].empty() || traces.types[t][e] == "str") {
+        label = traces.printed[t][e];
+      } else {
+        const auto [it, added] = renamed.try_emplace(traces.labels[t][e]);
+        if (added) {
+          it->second = traces.labels[t][e];
+          while (used.contains(it->second)) it->second += '\x1f';
+          used.insert(it->second);
+          auto text = traces.labels[t][e];
+          while (!text.empty() && text.back() == '\x1f') text.pop_back();
+          shown[it->second] = text;
+        }
+        label = it->second;
+      }
+      trace_types.try_emplace(label, traces.types[t][e]);
+      Event event;
+      event.case_id = trace.case_id;
+      event.activity = label;
+      event.activity_state = FirstClassAttributeState::kPresent;
+      event.input_order = trace.events.size();
+      trace.events.push_back(std::move(event));
+    }
+  }
+  auto keyed = options;
+  keyed.activity_key = "concept:name";
+  auto result = check_log_skeleton_conformance_impl(log, model, keyed, &trace_types, &model_types, &model_order);
+  const auto show = [&](std::string& label) {
+    if (const auto found = shown.find(label); found != shown.end()) label = found->second;
+  };
+  // An activity the model lacks is named by its first object in the first
+  // trace of the same variant (pm4py checks each variant once, keyed by the
+  // tuple of objects first met: -0.0 where that trace meets it before 0.0).
+  std::map<std::vector<std::string>, std::size_t> variant_first;
+  for (std::size_t t = 0; t < result.size(); ++t) {
+    std::map<std::string, std::string> own;
+    if (t < log.traces.size()) {
+      std::vector<std::string> variant;
+      for (const auto& event : log.traces[t].events) variant.push_back(event.activity);
+      const auto first = variant_first.try_emplace(std::move(variant), t).first->second;
+      for (std::size_t e = 0; e < log.traces[first].events.size(); ++e)
+        own.try_emplace(log.traces[first].events[e].activity, traces.printed[first][e]);
+    }
+    for (auto& deviation : result[t].deviations) {
+      if (shown.contains(deviation.activity))
+        if (const auto found = own.find(deviation.activity); found != own.end()) {
+          deviation.activity = found->second;
+          continue;
+        }
+      show(deviation.activity);
+      show(deviation.relation.source);
+      show(deviation.relation.target);
+    }
+  }
+  return result;
+}
+
+std::optional<detail::LogSkeletonTypedTraces> detail::log_skeleton_frame_typed_traces(
+    const EventDataView& data, const LogSkeletonOptions& options) {
+  if (data.kind() != EventDataKind::kEventTable && data.kind() != EventDataKind::kLazyEventTable) return std::nullopt;
+  SkeletonFrame frame;
+  try {
+    read_skeleton_frame(data, options, frame, false);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  const auto column = detail::xes_frame_activity_column(*frame.table, options.activity_key, frame.polars);
+  if (!column || column->cells.size() != frame.table->rows.size()) return std::nullopt;
+  const bool gaps = std::any_of(column->cells.begin(), column->cells.end(), [](const auto& cell) { return cell.missing; });
+  if (!column->typed && !gaps) return std::nullopt;
+  LogSkeletonTypedTraces traces;
+  // A pandas float64 column's gaps are fresh NaN objects, one class each
+  // (a Counter key apiece); labels printed alike get trailing U+001F.
+  const bool fresh_nan = !frame.polars && (column->dtype == XesFrameDtype::kFloat || column->dtype == XesFrameDtype::kNaNFloat);
+  std::map<std::string, std::string> first;
+  std::set<std::string> taken;
+  for (const auto& rows : frame.groups) {
+    auto& labels = traces.labels.emplace_back();
+    auto& types = traces.types.emplace_back();
+    auto& printed = traces.printed.emplace_back();
+    for (const auto row : rows) {
+      const auto& cell = column->cells[row];
+      const auto text = detail::xes_frame_activity_label(cell);
+      auto identity = detail::xes_frame_activity_identity(cell);
+      if (fresh_nan && cell.missing && !cell.nat) identity = "nan#" + std::to_string(row);
+      const auto [it, added] = first.try_emplace(identity, text);
+      if (added) {
+        while (!taken.insert(it->second).second) it->second += '\x1f';
+      }
+      labels.push_back(it->second);
+      types.push_back(cell.type);
+      printed.push_back(text);
+    }
+  }
+  return traces;
+}
+
 std::vector<LogSkeletonConformance> check_log_skeleton_conformance(
     const EventStream& stream, const LogSkeletonModel& model,
     const LogSkeletonOptions& options) {

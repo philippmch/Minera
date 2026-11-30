@@ -537,7 +537,12 @@ visible-event duration fields remain populated when diagnostics are disabled;
 that flag controls only the legacy elapsed-time vector. Zero capacities are
 accepted and resolve to one resource. Ordinary transitions without inputs are
 enabled; a simulation still requires an initial marking key, which may carry
-zero tokens. Zero cases and traces without visible events return errors.
+zero tokens. Zero cases return an error. A simulated case that fires only
+silent transitions is kept as an empty trace with case time 0, the case
+times listed in the order the cases finish, as pm4py 2.7.22 does; when the
+first simulated case is empty the simulation fails with pm4py's
+`IndexError: list index out of range` (round HP, banked in
+`docs/monte-carlo-empty-case-bank.json.gz`).
 
 Object-centric Petri-net simulation evidence: the bounded native adapter
 enumerates per-object-type workflow-net traces, combines object choices into

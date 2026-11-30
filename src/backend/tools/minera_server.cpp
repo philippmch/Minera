@@ -7995,9 +7995,15 @@ void handle_graph_discovery(const httplib::Request& request,
                                    : minera::discover_transition_system(*keyed, options);
         transitions.emplace(params.transition_system, mined.states(), mined.transitions());
       } else {
-        transitions = xes_frame_session(*session)
-            ? minera::discover_transition_system_xes_frame(session_selected_view(*session), params.transition_system)
-            : minera::discover_transition_system(session_selected_view(*session), params.transition_system);
+        // Round HP: a CSV upload's frame keyed by a typed or gapped column
+        // reads format_dataframe's typed cells, as /api/mine does (round HO).
+        const auto& ts = params.transition_system;
+        const auto& key = ts.activity_attribute.empty() ? ts.activity_key : ts.activity_attribute;
+        const bool xes_frame = xes_frame_session(*session);
+        const auto typed = xes_frame ? std::nullopt : csv_typed_frame_view(*session, key);
+        transitions = xes_frame ? minera::discover_transition_system_xes_frame(session_selected_view(*session), ts)
+                      : typed   ? minera::discover_transition_system_xes_frame(*typed, ts)
+                                : minera::discover_transition_system(session_selected_view(*session), ts);
       }
       for (const auto& state : transitions->states())
         for (const auto& activity : state.payload)

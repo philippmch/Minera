@@ -2906,6 +2906,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_ho_tests minera_server)
     add_test(NAME minera_server_review_ho_tests
              COMMAND minera_server_review_ho_tests $<TARGET_FILE:minera_server>)
+    # Round HP: discover-graph transition systems and the log skeleton workbench under typed keys.
+    add_executable(minera_server_review_hp_tests
+      src/backend/tests/test_server_review_hp.cpp)
+    target_include_directories(minera_server_review_hp_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_hp_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_hp_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_hp_tests minera_server)
+    add_test(NAME minera_server_review_hp_tests
+             COMMAND minera_server_review_hp_tests $<TARGET_FILE:minera_server>)
     # Round CW: rework, boundary activities and cycle time on upload frames.
     add_executable(minera_server_upload_frame_routes_tests
       src/backend/tests/test_server_upload_frame_routes.cpp)
@@ -3872,6 +3881,8 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_monte_carlo_numpy_parity_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_monte_carlo_numpy_parity_tests COMMAND minera_monte_carlo_numpy_parity_tests
            "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/tests/fixtures/monte_carlo_numpy_bank.txt")
+  add_test(NAME minera_monte_carlo_empty_case_parity_tests COMMAND minera_monte_carlo_numpy_parity_tests
+           "${CMAKE_CURRENT_SOURCE_DIR}/src/backend/tests/fixtures/monte_carlo_empty_case_bank.txt" 360)
 
   add_executable(minera_pandas_sequence_filter_bank_parity_tests
     src/backend/tests/test_pandas_sequence_filter_bank_parity.cpp

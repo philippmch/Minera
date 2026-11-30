@@ -7,7 +7,10 @@
 // choice the enabled transitions in Python set order, which follows object
 // identity, so each outcome must be reproduced under some choice order.
 // Cases with a source log fit their map from it first, as the reference does
-// without a provided stochastic map.
+// without a provided stochastic map. The same binary checks the empty-case
+// bank (docs/monte-carlo-empty-case-bank.json.gz, round HP): simulated cases
+// that fire only silent transitions stay empty traces with a 0 case time,
+// and an empty first case fails with pm4py's IndexError.
 #include "minera/event_log.hpp"
 #include "minera/monte_carlo.hpp"
 #include "minera/petri_net.hpp"
@@ -223,10 +226,10 @@ std::string compare(const MonteCarloResult& result, const Outcome& outcome) {
     }
     return "trace count " + std::to_string(traces.size()) + " vs " + std::to_string(outcome.traces.size());
   }
-  auto native_times = result.diagnostics.cases_ex_time;
-  auto expected_times = outcome.case_times;
-  std::sort(native_times.begin(), native_times.end());
-  std::sort(expected_times.begin(), expected_times.end());
+  // The reference lists the case times in the order its cases finish, 0 for
+  // a case without visible events (round HP).
+  const auto& native_times = result.diagnostics.cases_ex_time;
+  const auto& expected_times = outcome.case_times;
   if (native_times.size() != expected_times.size()) return "case time count differs";
   for (std::size_t index = 0; index < native_times.size(); ++index)
     if (!close(native_times[index], expected_times[index])) return "case times differ";
@@ -284,6 +287,9 @@ std::string monte_carlo_fitted_case(const Case& item, const Outcome& outcome, st
 
 int main(int argc, char** argv) {
   const char* path = argc > 1 ? argv[1] : "src/backend/tests/fixtures/monte_carlo_numpy_bank.txt";
+  // The second argument is the bank's outcome floor (the empty-case bank of
+  // round HP is smaller than the first bank).
+  const std::size_t floor = argc > 2 ? std::stoul(argv[2]) : 400;
   int failures = 0;
   std::size_t compared = 0, orders_tried = 0, residuals = 0;
   for (const auto& item : load(path)) {
@@ -305,7 +311,7 @@ int main(int argc, char** argv) {
   }
   std::printf("%zu outcomes compared (%zu choice orders tried), %zu known residual, %d failing\n", compared,
               orders_tried, residuals, failures);
-  if (compared < 400 || residuals > 1) {
+  if (compared < floor || residuals > 1) {
     ++failures;
     std::fprintf(stderr, "bank coverage below the pinned floor\n");
   }
