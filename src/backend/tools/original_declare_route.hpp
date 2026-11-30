@@ -196,6 +196,41 @@ void handle_original_declare_workbench(const httplib::Request& request,
           diagnostics_options->case_id_key = csv_frame_key(*source, Role::kCaseId, diagnostics_options->case_id_key);
       }
       input_before = input_snapshot();
+      // A key whose objects are other than text checks pm4py's objects
+      // against the model's text labels: only a str matches a rule's
+      // activity (round HQ, workbench_typed_traces). The results follow the
+      // cases' first rows, as the frame slices' list below.
+      std::optional<minera::EventTable> typed_table;
+      std::optional<minera::LazyEventTable> typed_lazy;
+      bool typed_used = false;
+      const auto typed_conformance = [&]() -> std::optional<std::vector<minera::DeclareConformance>> {
+        if (!conformance_options || !source) return std::nullopt;
+        const auto traces = workbench_typed_traces(*source, conformance_options->activity_key,
+            submitted_conformance ? submitted_conformance->activity_key : conformance_options->activity_key,
+            conformance_options->case_id_key, typed_table, typed_lazy);
+        if (!traces) return std::nullopt;
+        // The frame checks pm4py's conformance runs first (rounds FW, HQ).
+        const bool xes = source->file().format == "xes";
+        if (source->selected_kind() == minera::EventDataKind::kLazyEventTable) {
+          if (xes) minera::check_declare_xes_polars_frame(source_lazy(), *conformance_options);
+          else if (typed_lazy) minera::check_declare_xes_polars_frame(*typed_lazy, *conformance_options);
+        } else if (source->selected_kind() == minera::EventDataKind::kEventTable && xes) {
+          (void)minera::declare_pandas_conformance_table(source_table(), *conformance_options);
+        }
+        std::vector<std::size_t> order(traces->printed.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        if (traces->first_rows.size() == order.size())
+          std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            return traces->first_rows[a] < traces->first_rows[b];
+          });
+        std::vector<std::vector<std::string>> printed, types;
+        for (const auto index : order) {
+          printed.push_back(traces->printed[index]);
+          types.push_back(index < traces->types.size() ? traces->types[index] : std::vector<std::string>{});
+        }
+        typed_used = true;
+        return minera::detail::check_declare_conformance_text_model(printed, types, model);
+      };
       stage = "native_error";
       if (operation == "conformance_word")
         invoke("check_declare_conformance(word, model)", [&] {scalar = minera::check_declare_conformance(*word, model);});
@@ -203,6 +238,10 @@ void handle_original_declare_workbench(const httplib::Request& request,
         invoke("check_declare_conformance(trace, model, options)", [&] {scalar = minera::check_declare_conformance(*trace, model, *conformance_options);});
       else if (operation == "conformance_view")
         invoke("check_declare_conformance(source_view, model, options)", [&] {
+          if (auto typed = typed_conformance()) {
+            conformances = std::move(*typed);
+            return;
+          }
           // pm4py's Declare conformance on an XES upload's pandas frame runs
           // the algorithm's frame checks and reads a row without an activity
           // as an event no rule names (round FW).
@@ -217,17 +256,19 @@ void handle_original_declare_workbench(const httplib::Request& request,
       else if (operation == "conformance") {
         switch (source->selected_kind()) {
           case minera::EventDataKind::kEventLog:
-            invoke("check_declare_conformance(source_log, model, options)", [&] {conformances = minera::check_declare_conformance(source->checked_log(), model, *conformance_options);}); break;
+            invoke("check_declare_conformance(source_log, model, options)", [&] {if (auto typed = typed_conformance()) {conformances = std::move(*typed); return;} conformances = minera::check_declare_conformance(source->checked_log(), model, *conformance_options);}); break;
           case minera::EventDataKind::kEventStream:
-            invoke("check_declare_conformance(source_stream, model, options)", [&] {conformances = minera::check_declare_conformance(frame.stream ? *frame.stream : source->checked_stream(), model, *conformance_options);}); break;
+            invoke("check_declare_conformance(source_stream, model, options)", [&] {if (auto typed = typed_conformance()) {conformances = std::move(*typed); return;} conformances = minera::check_declare_conformance(frame.stream ? *frame.stream : source->checked_stream(), model, *conformance_options);}); break;
           case minera::EventDataKind::kEventTable:
             invoke("check_declare_conformance(source_table, model, options)", [&] {
+              if (auto typed = typed_conformance()) {conformances = std::move(*typed); return;}
               conformances = source->file().format == "xes"
                   ? minera::check_declare_conformance(minera::declare_pandas_conformance_table(source_table(), *conformance_options), model, *conformance_options)
                   : minera::check_declare_conformance(source_table(), model, *conformance_options);
             }); break;
           case minera::EventDataKind::kLazyEventTable:
             invoke("check_declare_conformance(source_lazy, model, options)", [&] {
+              if (auto typed = typed_conformance()) {conformances = std::move(*typed); return;}
               // On an XES upload's Polars frame a column without any value
               // is absent for pm4py's frame checks (round FW).
               conformances = source->file().format == "xes"
@@ -240,7 +281,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
       // pm4py's DataFrame conformance list reads each case of an XES upload
       // as its slice of the frame's rows (traces that share a name apart in
       // the file); the diagnostics table below keeps the merged cases.
-      if (conformances && source && source->file().format == "xes" &&
+      if (conformances && !typed_used && source && source->file().format == "xes" &&
           source->selected_kind() != minera::EventDataKind::kEventStream) {
         const auto view = [&]() -> minera::EventDataView {
           if (operation == "conformance_view") return source->selected_view();

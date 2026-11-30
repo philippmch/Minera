@@ -11,6 +11,7 @@
 // occurrence in the discovery log): the order of the absent activities in
 // the deviation list before the sort.
 
+#include <cstddef>
 #include <map>
 #include <optional>
 #include <string>
@@ -45,6 +46,9 @@ struct LogSkeletonFrameObjects {
 // `types` its Python type, `printed` str() of its own object.
 struct LogSkeletonTypedTraces {
   std::vector<std::vector<std::string>> labels, types, printed;
+  // A frame's groups: each group's first row (the frame's row order); empty
+  // for a log's traces (round HQ: the Declare workbench lists by it).
+  std::vector<std::size_t> first_rows;
 };
 [[nodiscard]] std::vector<LogSkeletonConformance> check_log_skeleton_conformance_text_model(
     const LogSkeletonTypedTraces& traces, const LogSkeletonModel& model, const LogSkeletonOptions& options);

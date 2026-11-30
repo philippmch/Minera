@@ -664,9 +664,9 @@ void handle_active_source_mining(const httplib::Request& request,
                  ? missing
                  : labelled) = true;
         if (missing && labelled) graph.ensure_activity(*footprints_missing_label);
-        // A custom key's labels (round GR).
-        if (footprints_custom_keys(params.footprints)) register_footprints_activities(graph, *footprints);
       }
+      // A custom key's labels (rounds GR, HQ).
+      if (footprints && footprints_custom_keys(params.footprints)) register_footprints_activities(graph, *footprints);
       if (temporal) for (const auto& entry : temporal->entries) {graph.ensure_activity(entry.source); graph.ensure_activity(entry.target);}
       if (transition) {
         for (const auto& item : transition->transitions())

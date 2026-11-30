@@ -1,4 +1,5 @@
 #include "minera/declare.hpp"
+#include "declare_text_model.hpp"
 
 #include "minera/cancellation.hpp"
 #include "minera/log_conversion.hpp"
@@ -2794,6 +2795,35 @@ std::vector<DeclareConformance> check_declare_conformance_as_uploaded(
     all.push_back(trace.events.empty() ? check_declare_conformance(trace, model, options)
                                        : std::move(results.at(next++)));
   return all;
+}
+
+std::vector<DeclareConformance> detail::check_declare_conformance_text_model(
+    const std::vector<std::vector<std::string>>& printed, const std::vector<std::vector<std::string>>& types,
+    const DeclareModel& model) {
+  // A rule names its activities by text; an object other than a str is
+  // relabelled apart from every label the model or a str event holds.
+  std::unordered_set<std::string> used;
+  for (const auto& [family, rules] : model.rules)
+    for (const auto& rule : rules) {
+      used.insert(rule.first);
+      if (rule.binary) used.insert(rule.second);
+    }
+  const auto is_str = [](const std::string& type) { return type.empty() || type == "str"; };
+  for (std::size_t t = 0; t < printed.size(); ++t)
+    for (std::size_t e = 0; e < printed[t].size(); ++e)
+      if (t >= types.size() || e >= types[t].size() || is_str(types[t][e])) used.insert(printed[t][e]);
+  std::string other = "\x1e";
+  while (used.contains(other)) other += '\x1f';
+  std::vector<DeclareConformance> result;
+  result.reserve(printed.size());
+  for (std::size_t t = 0; t < printed.size(); ++t) {
+    std::vector<std::string> trace;
+    trace.reserve(printed[t].size());
+    for (std::size_t e = 0; e < printed[t].size(); ++e)
+      trace.push_back(t >= types.size() || e >= types[t].size() || is_str(types[t][e]) ? printed[t][e] : other);
+    result.push_back(check_declare_conformance(trace, model));
+  }
+  return result;
 }
 
 }  // namespace minera

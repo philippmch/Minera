@@ -114,6 +114,7 @@
 #include "../xes_frame_token_replay.hpp"
 #include "../csv_log_keyed_replay.hpp"
 #include "../log_skeleton_typed.hpp"
+#include "../declare_text_model.hpp"
 #include "../log_skeleton_naming.hpp"
 #include "../token_replay_null_activity.hpp"
 #include "../heuristics_petri_names.hpp"
@@ -2561,7 +2562,8 @@ minera::FootprintsDiscoveryOptions footprints_discovery_options(
 // nullopt: a kind frame_typed_activities does not model.
 std::optional<minera::EventLog> frame_keyed_footprints_log(const minera::ActiveEventSource& source,
                                                            const std::string& case_key,
-                                                           const std::string& activity_key) {
+                                                           const std::string& activity_key,
+                                                           std::vector<std::vector<std::string>>* printed = nullptr) {
   const bool polars = source.selected_kind() == minera::EventDataKind::kLazyEventTable;
   std::optional<minera::EventTable> materialized;
   const minera::EventTable* raw =
@@ -2602,8 +2604,75 @@ std::optional<minera::EventLog> frame_keyed_footprints_log(const minera::ActiveE
     event.case_id_state = trace.case_id_state;
     event.input_order = row;
     trace.events.push_back(std::move(event));
+    if (printed) {
+      if (printed->size() < log.traces.size()) printed->resize(log.traces.size());
+      (*printed)[at->second].push_back(activities->cells[row].label);
+    }
   }
   return log;
+}
+
+// pm4py's footprints name each entry by the Python object it first met
+// (round HQ, observed black-box): a directly-follows pair (and so a
+// sequence or parallel pair) by the first such pair of events, an activity
+// by its first event, a start or end activity by the first trace that
+// starts or ends with it; equal objects printed apart (0.0 beside -0.0, 1
+// beside 1.0 or True) then print as that first object. `printed` holds
+// str() of each event's own object, aligned with `log`.
+void name_footprint_objects(minera::Footprint& footprint, const minera::EventLog& log,
+                            const std::vector<std::vector<std::string>>& printed,
+                            std::size_t first_trace, std::size_t end_trace) {
+  std::map<std::string, std::string> activity, start, end;
+  std::map<minera::FootprintPair, minera::FootprintPair> pair;
+  for (std::size_t t = first_trace; t < end_trace && t < log.traces.size() && t < printed.size(); ++t) {
+    const auto& events = log.traces[t].events;
+    if (printed[t].size() != events.size() || events.empty()) continue;
+    for (std::size_t e = 0; e < events.size(); ++e) {
+      activity.try_emplace(events[e].activity, printed[t][e]);
+      if (e + 1 < events.size())
+        pair.try_emplace({events[e].activity, events[e + 1].activity}, minera::FootprintPair{printed[t][e], printed[t][e + 1]});
+    }
+    start.try_emplace(events.front().activity, printed[t].front());
+    end.try_emplace(events.back().activity, printed[t].back());
+  }
+  // A label keeps its text where its first object prints as another label.
+  std::set<std::string> labels;
+  for (const auto& [label, shown] : activity) labels.insert(label);
+  const auto strip = [](std::string text) {
+    while (!text.empty() && text.back() == '\x1f') text.pop_back();
+    return text;
+  };
+  const auto pick = [&](const std::string& label, const std::string& shown) {
+    if (shown == strip(label) || (shown != label && labels.contains(shown))) return label;
+    return shown;
+  };
+  const auto name = [&](const std::map<std::string, std::string>& names, const std::string& label) {
+    const auto found = names.find(label);
+    return found == names.end() ? label : pick(label, found->second);
+  };
+  const auto name_pair = [&](const minera::FootprintPair& item) -> minera::FootprintPair {
+    const auto found = pair.find(item);
+    if (found == pair.end()) return item;
+    return {pick(item.first, found->second.first), pick(item.second, found->second.second)};
+  };
+  std::map<minera::FootprintPair, std::uint64_t> dfg;
+  for (const auto& [item, count] : footprint.dfg) dfg[name_pair(item)] += count;
+  footprint.dfg = std::move(dfg);
+  const auto rename_pairs = [&](std::set<minera::FootprintPair>& items) {
+    std::set<minera::FootprintPair> named;
+    for (const auto& item : items) named.insert(name_pair(item));
+    items = std::move(named);
+  };
+  rename_pairs(footprint.sequence);
+  rename_pairs(footprint.parallel);
+  const auto rename = [&](std::set<std::string>& items, const std::map<std::string, std::string>& names) {
+    std::set<std::string> named;
+    for (const auto& item : items) named.insert(name(names, item));
+    items = std::move(named);
+  };
+  rename(footprint.activities, activity);
+  rename(footprint.start_activities, start);
+  rename(footprint.end_activities, end);
 }
 
 // Every activity a footprints analysis names, for the graph its JSON indexes
@@ -2680,10 +2749,12 @@ minera::FootprintsAnalysis analyze_footprints_models(
       : active_source ? active_source->checked_log() : log;
   // A custom key on an XES frame session reads the frame (round GR).
   std::optional<minera::EventLog> keyed_log;
+  std::vector<std::vector<std::string>> keyed_printed;  // round HQ, name_footprint_objects
   if (missing_activity_label && options.model != "alpha" && active_source && footprints_custom_keys(options)) {
     keyed_log = frame_keyed_footprints_log(*active_source,
                                            options.case_id_attribute.empty() ? "case:concept:name" : options.case_id_attribute,
-                                           options.activity_attribute.empty() ? "concept:name" : options.activity_attribute);
+                                           options.activity_attribute.empty() ? "concept:name" : options.activity_attribute,
+                                           &keyed_printed);
     if (keyed_log) {
       discovery_options.activity_attribute = "concept:name";
       discovery_options.case_id_attribute = "case:concept:name";
@@ -2691,8 +2762,13 @@ minera::FootprintsAnalysis analyze_footprints_models(
   }
   // An upload's log shape keyed by another attribute (round HH): read_xes'
   // legacy objects or the CSV frame's cells, as the other families read them.
+  // A CSV upload's frames (round HQ): pm4py converts format_dataframe's
+  // frame to the same EventLog of its cells.
+  const auto keyed_kind = active_source ? active_source->selected_kind() : minera::EventDataKind::kEventLog;
   if (!keyed_log && !missing_activity_label && active_source && footprints_custom_keys(options) &&
-      active_source->selected_kind() == minera::EventDataKind::kEventLog &&
+      (keyed_kind == minera::EventDataKind::kEventLog ||
+       (active_source->file().format == "csv" && (keyed_kind == minera::EventDataKind::kEventTable ||
+                                                   keyed_kind == minera::EventDataKind::kLazyEventTable))) &&
       (active_source->file().format == "xes" || active_source->file().format == "csv") &&
       !options.activity_attribute.empty() && options.activity_attribute != "concept:name" &&
       options.activity_attribute != "activity") {
@@ -2702,6 +2778,16 @@ minera::FootprintsAnalysis analyze_footprints_models(
                      : csv_keyed_family(shape, options.activity_attribute);
     if (keyed) {
       if (xes) check_legacy_footprints_keys(*keyed, options.activity_attribute);
+      // The Polars copy of a CSV upload's frame holds None for each gap: one
+      // object, printed None (round HQ, observed black-box).
+      if (keyed_kind == minera::EventDataKind::kLazyEventTable)
+        for (std::size_t t = 0; t < keyed->log.traces.size() && t < keyed->missing.size(); ++t)
+          for (std::size_t e = 0; e < keyed->log.traces[t].events.size() && e < keyed->missing[t].size(); ++e)
+            if (keyed->missing[t][e]) {
+              keyed->log.traces[t].events[e].activity = "None";
+              if (t < keyed->printed.size() && e < keyed->printed[t].size()) keyed->printed[t][e] = "None";
+            }
+      keyed_printed = std::move(keyed->printed);
       keyed_log = std::move(keyed->log);
       discovery_options.activity_attribute = "concept:name";
     }
@@ -2891,6 +2977,13 @@ minera::FootprintsAnalysis analyze_footprints_models(
       minera::fp_fitness(traces(), analysis.model_footprint, trace_results);
   analysis.log_fitness = fitness.log_fitness;
   analysis.perc_fit_traces = fitness.perc_fit_traces;
+  if (keyed_log && keyed_printed.size() == keyed_log->traces.size()) {
+    if (analysis.entire_event_log)
+      name_footprint_objects(*analysis.entire_event_log, *keyed_log, keyed_printed, 0, keyed_log->traces.size());
+    if (analysis.trace_by_trace && analysis.trace_by_trace->size() == keyed_log->traces.size())
+      for (std::size_t t = 0; t < keyed_log->traces.size(); ++t)
+        name_footprint_objects((*analysis.trace_by_trace)[t], *keyed_log, keyed_printed, t, t + 1);
+  }
   return analysis;
 }
 
@@ -7972,8 +8065,9 @@ void handle_graph_discovery(const httplib::Request& request,
         session->tree_ready ? &session->tree : nullptr, session->powl ? &*session->powl : nullptr,
         session_net("inductive"), session_net("alpha"), session_net("heuristic"), session_net("powl"),
         params.footprints, session->active_source.get(), nullptr, missing_label ? &*missing_label : nullptr);
-      if (missing_label && params.footprints.model != "alpha" && footprints_custom_keys(params.footprints))
-        register_footprints_activities(graph, *footprints);
+      // A custom key's labels (rounds GR, HQ: the log shapes' and CSV
+      // frames' typed objects too).
+      if (footprints_custom_keys(params.footprints)) register_footprints_activities(graph, *footprints);
       model_footprint = minera::footprint_json(footprints->model_footprint, graph);
       model_origin = params.footprints.model == "dfg" ? "selected_source_dfg" : "cached_analysis_model";
     } else {
@@ -8562,6 +8656,7 @@ void handle_workflow_discovery(const httplib::Request& request,
 #include "monte_carlo_route.hpp"
 #include "playout_route.hpp"
 #include "original_decision_route.hpp"
+#include "workbench_typed_traces.hpp"
 #include "original_declare_route.hpp"
 #include "original_log_skeleton_route.hpp"
 #include "original_footprints_route.hpp"

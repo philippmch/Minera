@@ -1452,6 +1452,7 @@ std::optional<detail::LogSkeletonTypedTraces> detail::log_skeleton_frame_typed_t
     auto& labels = traces.labels.emplace_back();
     auto& types = traces.types.emplace_back();
     auto& printed = traces.printed.emplace_back();
+    traces.first_rows.push_back(rows.empty() ? 0 : *std::min_element(rows.begin(), rows.end()));
     for (const auto row : rows) {
       const auto& cell = column->cells[row];
       const auto text = detail::xes_frame_activity_label(cell);

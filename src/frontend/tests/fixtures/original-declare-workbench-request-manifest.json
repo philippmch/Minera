@@ -7866,14 +7866,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "57733",
+        "Content-Length": "57647",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-invalid-activity-selector-7.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-invalid-activity-selector-7.response.json",
-        "bytes": 57733,
-        "sha256": "25f9d36871b2184ee5fe51bb1355f1c1001f1e664c6ec6a34ee8a0784ce49284",
+        "bytes": 57647,
+        "sha256": "93b3a81e78bb03813c844d2fbda6125a96c6a51e283853e64d33cf64b05ef98f",
         "status": 400
       },
       "family": "original_declare",
@@ -7913,7 +7913,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "declare: event activity selector is missing or null: 'missing'"
+        "message": "KeyError: 'missing'"
       },
       "native_calls": [
         {
@@ -7921,7 +7921,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "declare: event activity selector is missing or null: 'missing'"
+            "message": "KeyError: 'missing'"
           }
         }
       ]

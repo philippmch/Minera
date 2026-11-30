@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HP (2026-11-05 to 2026-11-26, cloud container)
+## Review-fix loop, rounds T–HQ (2026-11-05 to 2026-11-30, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11459,6 +11459,100 @@ workbench's key no XES event holds raises pm4py's `KeyError: 'missing'`
 instead of the selector message), and their two vitest files pass (276
 tests); no Python script test change.
 Harness and probes: `review-harness/round-hp/`.
+
+Round HQ re-reviewed HP. HP's CI run 46520949523 passed Linux ctest, the
+frontend, the Python scripts and the parity verifier; its macOS job was
+cancelled after 15 minutes without a runner (no step ran) and Windows' ctest
+was still running at HQ's handoff. HO's Windows job had passed (all six
+green). The Mac served Remote Control but the read-only check of
+~/Projects/review-evidence/ waited on Philipp's approval, so no newer
+reviewer handoff was read.
+HQ1 the log skeleton workbench's `operation=conformance_view` keyed by a
+typed attribute or column checked the source view's texts (an int 1
+matched the label "1", a CSV column's gaps were refused with "event
+activity selector is missing or null"), while `conformance` read pm4py's
+objects since HP3. pm4py's call is the same for both, so the view now
+reads the same typed traces (`workbench_typed_traces`, shared by both
+workbenches). The derived diagnostics table (`include_diagnostics`) follows
+the conformance list and was equal once the list was. Sweep `ct/lswb2.py`
+(OP=conformance_view, DIAG=1; keys K1..K6 and concept:name, noise 0 and 0.3,
+12 files of hnZ, hcS, hfA, hfN on the log, stream, dataframe and lazyframe
+shapes): HP's binary differed on 4 to 62 conformance lists and 2 to 48
+diagnostics tables of 168 judgments per bank and shape, with 46 to 90
+one-sided errors; now 0 of 2,688 judgments (lists, errors and tables). `operation=conformance` with DIAG=1 was
+already equal (0 differing on HP's binary, 8 files per bank and shape).
+HQ2 the Declare workbench's conformance (`conformance` and
+`conformance_view`, include_diagnostics) of a text model keyed by a typed
+attribute or column: pm4py matches a rule's activity only to a str object,
+so an int 0 is no event of absence("0") and a bool True no event of
+existence("True"); a CSV column's gaps are events no rule names (Minera
+refused them); the frame checks run first (the Polars ones on a CSV
+upload's typed frame: "the activity column should be of type string."
+where Minera answered). `detail::check_declare_conformance_text_model`
+(declare.cpp, src/backend/declare_text_model.hpp) relabels every object
+that is no str apart from the model's and the trace's labels and checks
+the traces in the order of the cases' first rows (then
+`declare_case_order`, as the frame slices' list). Sweep `ct/dcwb.py`
+(model: pm4py's Declare on the log shape, labels str(), keys of the other
+arity dropped since no JSON model holds them; a discovery that raises is
+redone on str() labels): HP's binary 16 differing of 84 on hfA's log
+shape, 12 + 49 one-sided errors of 84 on hcS, 14 + 35 on hfN, 12 + 45 on
+hnZ, and the same counts on the dataframe shape, 51 one-sided errors on
+the CSV lazyframes; now 0 of 1,008 per operation (conformance,
+conformance_view) on the log, dataframe and lazyframe shapes, and the
+diagnostics tables 0 of 672 (8 files). The
+stream shape raises `TypeError: string indices must be integers, not
+'str'` in pm4py (declared since round BK); Minera answers as the log.
+One fixture changed as intended and was refreshed: the workbench's key no
+XES event holds now raises pm4py's `KeyError: 'missing'` (pm4py raises it
+on the legacy log and the frame) instead of the selector message.
+HQ3 /api/discover-graph's footprints keyed by a typed attribute or column
+(`footprints_activity_attribute`): on the log shapes it failed with
+"footprint activity is not registered: 1000.0" (the keyed labels were
+never registered with the graph the JSON indexes; registered now whenever
+the key is custom, also in /api/mine's presentation); on a CSV upload's
+frame sessions it refused the key ("activity selector is missing or
+null"): pm4py converts format_dataframe's frame to the EventLog of its
+cells, the Polars copy holding one None for every gap, so the frames now
+read HH's CSV keyed family (gaps relabelled None on the lazyframe); and
+each footprint entry is now named by the object pm4py first met
+(`name_footprint_objects`): a directly-follows, sequence or parallel pair
+by its first pair of events, an activity by its first event, a start or
+end activity by the first trace starting or ending with it (0.0 beside
+-0.0 on XES floats; pm4py's trace_by_trace names each trace's own).
+Sweep `ct/fpdg.py` (entire_event_log and trace_by_trace, log, dataframe
+and lazyframe sessions): HP's binary 39 to 54 errors of 84 on the log
+shapes, 45 to 49 on the CSV frames, 2 to 9 misnamed footprints per bank;
+now 0 of 2,520 judgments (both variants; 30 files per bank). Left: the conformance results
+(`log_model`, extensive variants) still name a log pair by its class label
+rather than its first pair of events (not compared).
+Monte Carlo (HP's item, `p/mcq.py`): on POWL nets mined under K1..K6
+(hfA, hcS) the run fitted from the log reaches HP1's empty cases (hfA
+f90000 K3 fails with `IndexError: list index out of range` as pm4py under
+hash seed 0; seeds 1 and 2 run, pm4py's set order of enabled transitions
+follows object identity); no new finding, a full comparison stays blocked
+by that set order.
+Suite: the new HQ test (313 cases: 238 fail on HP's binary, 0 on HQ's;
+PYTHONHASHSEED=1 regenerates the same expectations); full build 0 errors;
+full ctest 707/707 (-j2, in four resumable parts of 180 tests, 34 min); the 16 manifests replayed 2,673 responses, 1 changed as
+intended and was refreshed (above), and its vitest file passes (138 tests);
+no Python script test change.
+Harness and probes: `review-harness/round-hq/`.
+
+Next round (HR) should start by re-reviewing round HQ:
+
+- HQ's CI run, and HP's Windows and macOS jobs;
+- the footprints' conformance results under a typed key (HQ3's residual)
+  and the other footprints routes (the original footprints workbench) on
+  typed keys;
+- the Declare workbench's playout check (`check_generated`) and the log
+  skeleton workbench's standalone `diagnostics` on typed case ids;
+- the declared residuals (HF's..HQ's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HQ (kept for its older items):
 
 Next round (HQ) should start by re-reviewing round HP:
 
