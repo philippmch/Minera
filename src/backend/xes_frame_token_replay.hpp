@@ -45,8 +45,10 @@ struct XesFrameReplayLog {
 // The frame's cases and their activities as token_replay.apply groups them
 // (see above); raises the variant sort's TypeError. `case_key` and
 // `activity_key` must be columns of the frame (check_xes_frame_replay_columns).
+// `sort_variants` false skips the variant sort (pm4py's alignments read the
+// same cases through pandas_utils.get_traces without sorting them, round IA).
 inline XesFrameReplayLog xes_frame_replay_log(const EventDataView& data, const std::string& case_key,
-                                              const std::string& activity_key) {
+                                              const std::string& activity_key, bool sort_variants = true) {
   XesFrameReplayLog result;
   result.polars = data.kind() == EventDataKind::kLazyEventTable;
   if (!result.polars && data.kind() != EventDataKind::kEventTable)
@@ -149,7 +151,7 @@ inline XesFrameReplayLog xes_frame_replay_log(const EventDataView& data, const s
   // the first unequal pair, which raises between a missing label and a name.
   std::vector<std::size_t> order(variants.size());
   for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-  try {
+  if (sort_variants) try {
     python::sort_reverse(order, [&](std::size_t a, std::size_t b) {
       if (counts[a] != counts[b]) return counts[a] < counts[b];
       const auto& x = variants[a];

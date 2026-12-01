@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HZ (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–IA (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12178,6 +12178,79 @@ Suite: the new HZ test (174 cases: 90 log skeleton and 40 Declare workbench,
 44 token replay; 152 fail on HY's binary). The 16 manifests replayed 2,673
 responses unchanged. Full build 0 errors (509 steps after the change); full ctest 716/716 passed (27 min, -j2). No frontend or script change.
 Harness and probes: `review-harness/round-hz/`.
+
+Round IA re-reviewed HZ. HZ's CI run 46737577157 passed the Linux build
+and ctest, Windows, the parity verifier, the frontend and the script tests;
+macOS was cancelled before any step (no runner).
+IA1 /api/discover-graph's footprints with footprints_model=alpha on an XES
+frame session read the frame's EventLog as the other models do: the Alpha
+net gives only the model footprint, so a trace without concept:name no
+longer needs Alpha's prepared log ("the cached Alpha prepared log is
+unavailable" before), and the missing-activity label and regrouping (GP)
+apply to Alpha too; /api/mine's footprints family on frame sessions
+likewise. A model whose discovery failed on the frame raises that
+discovery's own error on /api/discover-graph too (GR's rule for /api/mine,
+now `throw_frame_footprints_model_failure`; the session keeps each failed
+family's exception), where it answered "cached ... is unavailable".
+IA2 the footprints' EventLog of an XES frame groups the rows as pm4py's
+to_event_log does (`xes_frame_case_keys`, kPandasConversion / kPolars):
+each gap of a float64 case column is a trace of its own (a new NaN object
+per row), an object column's gaps pandas' one NaN, typed ids by Python
+equality, the Polars copy's nulls one trace. The rows without a case id
+were one trace for every model (GP's rule held only for object columns).
+The custom-key path (`frame_keyed_footprints_log`) keys a pandas gap the
+same way.
+IA3 /api/align on an XES frame session and the Petri alignment workbench's
+dataframe and lazyframe adapters on an XES upload align the frame's cases
+as pandas_utils.get_traces lists them (`xes_frame_replay_log` without the
+replay's variant sort; `xes_frame_cases_log`): pandas' sorted groupby
+without the rows whose case is missing (its TypeError for mixed case ids,
+raised after the easy-soundness check), the Polars copy's groups in
+first-row order (a null id one case). Before, /api/align read the miner's
+prepared log (Alpha's unavailable with an unnamed trace, NaN cases joined)
+and the workbench refused a null case id ("token replay: null or missing
+selected field") and aligned mixed case ids where pandas raises; the keyed
+workbench path regroups its objects by the same cases.
+Sweeps (`ia/fp.sh`, `ia/fpa.sh` = HR's fpconf.py with MODEL=alpha added;
+HI's al.py as `hi/ct/al2.py` on frame sessions; HK's wb.py): footprints of
+the Alpha, heuristic and Inductive models on all 80 hrT XES frames keyed by
+concept:name and K1, both shapes: 0 differing (before 247 pandas and 47
+Polars judgments; 27 uploads time out in pm4py's model footprints); 30 hfA
+frames keyed by concept:name, K1..K6: 0 differing (before 239 pandas and
+234 Polars Alpha judgments).
+/api/align (Alpha, Heuristics++, standard costs, key supplied) on 40 hrT
+frames: totals equal on every computed case (before 22 total diffs and 31
+answers where pm4py raises or the reverse); the rest are the declared
+classes (equal-cost moves that follow pm4py's hash seed, the easy-soundness
+message). The workbench on 40 hrT frames (Alpha and Inductive nets,
+state-equation and less-memory, both frame adapters): 0 one-sided errors
+(117 before), 0 cost or total diffs (13 + 11 before); 20 hfA frames keyed
+by K1..K6 unchanged. The Declare and log skeleton workbenches'
+conformance_view under another key on 40 hrT frames (HZ's dcwb3/lswb3 with
+OP=conformance_view): clean before and after.
+Suite: the new IA test (`minera_server_review_ia_tests`, 260 cases: 101
+footprints, 67 /api/align, 92 workbench; 225 fail on HZ's binary). The 16
+manifests replayed 2,673 responses unchanged. Full ctest 716/717 (-j2): GQ's
+footprints family on g61007 showed IA2's first cut reading the frame rows
+in the log's event order (the log's events may sit otherwise than the
+frame's rows); the rows are now each event's input_order, after which GQ
+and all 65 server tests passed. No frontend or script change.
+Harness and probes: `review-harness/round-ia/`.
+
+Next round (IB) should start by re-reviewing round IA:
+
+- IA's CI run;
+- footprints of the POWL and process-tree models and the other
+  discovery variants (dfg, entire_dataframe) on hrT frames (IA swept Alpha,
+  heuristic and Inductive);
+- the alignment workbench's log and stream adapters and /api/align's POWL
+  and imported models on hrT frames; Monte Carlo and the stochastic routes
+  on hrT frames;
+- CSV frames whose case column has gaps (IA2's rule was checked on XES
+  frames only);
+- the declared residuals and the carried items below.
+
+Previous list for round IA (kept for its older items):
 
 Next round (IA) should start by re-reviewing round HZ:
 

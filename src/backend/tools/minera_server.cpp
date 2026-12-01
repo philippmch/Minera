@@ -85,6 +85,7 @@
 #include "minera/dataframe_validation.hpp"
 #include "../frame_typed_activities.hpp"
 #include "../frame_cells.hpp"
+#include "../xes_frame_case_keys.hpp"
 #include "../correlation_key_objects.hpp"
 #include "../xes_frame_activity.hpp"
 #include "../python_object_set.hpp"
@@ -1330,6 +1331,10 @@ struct MinedSession {
   bool active_source_native_dispatch = false;
   bool log_ready = true;
   bool alpha_log_ready = true;
+  // Each failed /api/mine family's exception (round IA: /api/discover-graph's
+  // footprints on an XES frame session raise the model's own error as the
+  // mine's footprints family does, round GR).
+  std::map<std::string, std::exception_ptr> family_failures;
   bool inductive_log_ready = true;
   bool tree_ready = true;
   bool graph_ready = true;
@@ -2703,10 +2708,16 @@ std::optional<minera::EventLog> frame_keyed_footprints_log(const minera::ActiveE
   const auto activities = minera::frame_typed_activities(table, *activity_at, polars, true);
   if (!cases || !activities) return std::nullopt;
   if (!polars && (cases->dict || activities->dict)) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+  // Round IA: to_event_log's dict keys a gap by its object
+  // (xes_frame_case_keys.hpp): each gap of a float64 column a trace of its
+  // own, an object column's gaps pandas' one NaN, a datetime column's NaT.
+  std::vector<std::optional<std::string>> gap_keys;
+  if (!polars) gap_keys = minera::detail::xes_frame_case_keys(table, *case_at, minera::detail::XesFrameCaseKeyMode::kPandasConversion);
   minera::EventLog log;
   std::map<std::string, std::size_t> trace_of;  // case identity -> trace
   for (std::size_t row = 0; row < table.rows.size(); ++row) {
-    const auto [at, added] = trace_of.try_emplace(cases->cells[row].identity, log.traces.size());
+    const bool gap = row < gap_keys.size() && gap_keys[row] && gap_keys[row]->starts_with("\x1f");
+    const auto [at, added] = trace_of.try_emplace(gap ? "\x1f" + *gap_keys[row] : cases->cells[row].identity, log.traces.size());
     if (added) {
       auto& trace = log.traces.emplace_back();
       trace.case_id = cases->names[row];
@@ -2858,6 +2869,36 @@ void register_footprints_activities(minera::DirectlyFollowsGraph& graph, const m
   if (analysis.log_model) pairs(*analysis.log_model);
 }
 
+// On an XES frame session the footprints read only the models their
+// selection names (round GQ): when one of them is missing pm4py raises the
+// error of that model's own discovery, the model's family first, then the
+// discovery variants' models (round GR, /api/mine; round IA, discover-graph).
+// A default variant whose model the session lacks is left out.
+void throw_frame_footprints_model_failure(const MinedSession& session, const minera::FootprintsOptions& options,
+                                          bool explicit_variants) {
+  const auto net = [&](const char* name) { return session.nets.contains(name); };
+  const auto& model = options.model;
+  const bool tree_variant = options.discovery_variants.contains("process_tree") && (explicit_variants || session.tree_ready);
+  const bool powl_variant = options.discovery_variants.contains("powl") && (explicit_variants || session.powl);
+  const bool reach = options.discovery_variants.contains("petri_reach_graph");
+  const bool ready = (!tree_variant || session.tree_ready) && (!powl_variant || session.powl) &&
+      (model != "process_tree" || (session.tree_ready && (!reach || net("inductive")))) &&
+      (model != "inductive" || net("inductive")) && (model != "powl" || (session.powl && (!reach || net("powl")))) &&
+      (model != "alpha" || net("alpha")) && (model != "heuristic" || net("heuristic"));
+  if (ready) return;
+  std::vector<std::string> sources;
+  if (model == "heuristic") sources = {"heuristic", "heuristic_petri_conversion"};
+  else if (model == "alpha") sources = {"alpha"};
+  else if (model == "inductive" || model == "process_tree") sources = {"inductive", "inductive_petri_conversion"};
+  else if (model == "powl") sources = {"powl", "powl_petri_conversion"};
+  if (tree_variant) sources.push_back("inductive");
+  if (powl_variant) sources.push_back("powl");
+  for (const auto& source : sources)
+    if (const auto failure = session.family_failures.find(source); failure != session.family_failures.end())
+      std::rethrow_exception(failure->second);
+  throw std::invalid_argument("requested footprint bundle requires successfully discovered source models");
+}
+
 // Whether footprints options name a key other than the frame's standard ones.
 bool footprints_custom_keys(const minera::FootprintsOptions& options) {
   return (!options.activity_attribute.empty() && options.activity_attribute != "concept:name") ||
@@ -2885,13 +2926,16 @@ minera::FootprintsAnalysis analyze_footprints_models(
   analysis.model = options.model;
   analysis.strict = options.strict;
   auto discovery_options = footprints_discovery_options(options);
-  const auto& checked_log = options.model == "alpha"
+  // On an XES frame session pm4py's footprints of the Alpha model read the
+  // frame's EventLog as for the other models (round IA): the Alpha net only
+  // gives the model footprint.
+  const auto& checked_log = options.model == "alpha" && !missing_activity_label
       ? need(alpha_log_model, "the cached Alpha prepared log is unavailable")
       : active_source ? active_source->checked_log() : log;
   // A custom key on an XES frame session reads the frame (round GR).
   std::optional<minera::EventLog> keyed_log;
   std::vector<std::vector<std::string>> keyed_printed;  // round HQ, name_footprint_objects
-  if (missing_activity_label && options.model != "alpha" && active_source && footprints_custom_keys(options)) {
+  if (missing_activity_label && active_source && footprints_custom_keys(options)) {
     keyed_log = frame_keyed_footprints_log(*active_source,
                                            options.case_id_attribute.empty() ? "case:concept:name" : options.case_id_attribute,
                                            options.activity_attribute.empty() ? "concept:name" : options.activity_attribute,
@@ -2940,7 +2984,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
   // more activity in the log's and the traces' footprints, observed
   // black-box.
   std::optional<minera::EventLog> labelled_log;
-  if (missing_activity_label && options.model != "alpha" && !keyed_log) {
+  if (missing_activity_label && !keyed_log) {
     const auto missing = [](const minera::Event& event) {
       return !event.has_activity() || event.activity_state == minera::FirstClassAttributeState::kNull ||
              (event.activity_attribute && event.activity_attribute->is_null);
@@ -2952,9 +2996,45 @@ minera::FootprintsAnalysis analyze_footprints_models(
     const bool label = options.activity_attribute == "concept:name" || options.activity_attribute.empty();
     const bool group = options.case_id_attribute == "case:concept:name" || options.case_id_attribute.empty();
     bool any_missing = false, any_present = false, regroup = false;
+    // Round IA: the frame's rows grouped as to_event_log groups them
+    // (xes_frame_case_keys.hpp, round HY): typed ids by Python equality, each
+    // gap of a float64 case column a trace of its own, Polars' nulls one.
+    std::optional<std::vector<std::optional<std::string>>> row_keys;
+    if (group && active_source) {
+      std::size_t events = 0;
+      for (const auto& trace : checked_log.traces) events += trace.events.size();
+      if (const auto* table = active_source->checked_table_if_available(); table && table->rows.size() == events) {
+        const auto found = std::find(table->columns.begin(), table->columns.end(), "case:concept:name");
+        if (found != table->columns.end())
+          row_keys = minera::detail::xes_frame_case_keys(
+              *table, static_cast<std::size_t>(found - table->columns.begin()),
+              active_source->selected_kind() == minera::EventDataKind::kLazyEventTable
+                  ? minera::detail::XesFrameCaseKeyMode::kPolars
+                  : minera::detail::XesFrameCaseKeyMode::kPandasConversion);
+      }
+    }
+    // Each event's frame row is its input_order (the log's own event order
+    // may differ from the frame's rows).
+    if (row_keys) {
+      std::vector<bool> used(row_keys->size(), false);
+      for (const auto& trace : checked_log.traces)
+        for (const auto& event : trace.events) {
+          if (event.input_order >= used.size() || used[event.input_order]) {
+            row_keys.reset();
+            break;
+          }
+          used[event.input_order] = true;
+        }
+    }
+    const auto key_of = [&](const minera::Event& event) { return (*row_keys)[event.input_order]; };
     std::set<std::optional<std::string>> seen;
     for (const auto& trace : checked_log.traces) {
-      if (group && !seen.insert(case_key(trace)).second) regroup = true;
+      if (row_keys) {
+        for (std::size_t e = 0; e < trace.events.size(); ++e)
+          if ((e > 0 && key_of(trace.events[e]) != key_of(trace.events[0])) ||
+              (e == 0 && !seen.insert(key_of(trace.events[0])).second))
+            regroup = true;
+      } else if (group && !seen.insert(case_key(trace)).second) regroup = true;
       if (label)
         for (const auto& event : trace.events) (missing(event) ? any_missing : any_present) = true;
     }
@@ -2962,7 +3042,20 @@ minera::FootprintsAnalysis analyze_footprints_models(
     if (any_missing && !any_present) throw std::invalid_argument("KeyError: 'concept:name'");
     if (any_missing || regroup) {
       labelled_log = checked_log;
-      if (regroup) {
+      if (regroup && row_keys) {
+        std::vector<minera::Trace> grouped;
+        std::map<std::optional<std::string>, std::size_t> group_of;
+        for (auto& trace : labelled_log->traces)
+          for (auto& event : trace.events) {
+            const auto [it, inserted] = group_of.try_emplace(key_of(event), grouped.size());
+            if (inserted) {
+              grouped.push_back(trace);
+              grouped.back().events.clear();
+            }
+            grouped[it->second].events.push_back(std::move(event));
+          }
+        labelled_log->traces = std::move(grouped);
+      } else if (regroup) {
         std::vector<minera::Trace> grouped;
         std::map<std::optional<std::string>, std::size_t> group_of;
         for (auto& trace : labelled_log->traces) {
@@ -8273,7 +8366,13 @@ void handle_graph_discovery(const httplib::Request& request,
       if (!session->powl) params.footprints.discovery_variants.erase("powl");
     }
     const minera::EventLog* input = nullptr;
-    if (family == "footprints") input = params.footprints.model == "alpha" ? &cached_model_log(*session,"alpha") : &require_prepared_log(*session);
+    if (family == "footprints") {
+      // An XES frame session raises the model's own discovery error (round IA).
+      if (xes_frame_session(*session))
+        throw_frame_footprints_model_failure(*session, params.footprints, present("footprints_discovery_variants"));
+      input = params.footprints.model == "alpha" && !xes_frame_session(*session) ? &cached_model_log(*session, "alpha")
+                                                                                  : &require_prepared_log(*session);
+    }
     else if (session->log_ready) input = &require_prepared_log(*session);
     auto graph = input ? minera::discover_directly_follows_graph(*input) : minera::DirectlyFollowsGraph{};
     if (session->graph_ready) for (const auto& activity : require_graph(*session).activities()) graph.ensure_activity(activity);
@@ -8292,7 +8391,7 @@ void handle_graph_discovery(const httplib::Request& request,
                      (event.activity_attribute && event.activity_attribute->is_null)
                  ? any
                  : present) = true;
-        if (any && present && params.footprints.model != "alpha") graph.ensure_activity(*missing_label);
+        if (any && present) graph.ensure_activity(*missing_label);
       }
       footprints = analyze_footprints_models(require_prepared_log(*session), graph,
         session->alpha_log_ready ? &session_alpha_log(*session) : nullptr,
@@ -10905,6 +11004,24 @@ minera::CorrelationKeyObject workbench_polars_object(minera::CorrelationKeyObjec
 
 }  // namespace
 
+// The cases of an XES upload's frame (pandas) or its Polars copy as
+// pandas_utils.get_traces groups them for pm4py's alignments (round IA;
+// xes_frame_token_replay.hpp without the replay's variant sort): each event's
+// input_order is its frame row. nullopt when the frame lacks either column;
+// raises the pandas groupby's TypeError for mixed case ids.
+std::optional<minera::EventLog> xes_frame_cases_log(const minera::EventTable& table, bool polars,
+                                                    const std::string& activity_key) {
+  try {
+    if (polars)
+      return minera::detail::xes_frame_replay_log(minera::EventDataView(minera::LazyEventTable::from_table(table)),
+                                                  "case:concept:name", activity_key, false).log;
+    return minera::detail::xes_frame_replay_log(minera::EventDataView(table), "case:concept:name", activity_key, false).log;
+  } catch (const std::invalid_argument& error) {
+    if (std::string_view(error.what()).find("missing column") != std::string_view::npos) return std::nullopt;
+    throw;
+  }
+}
+
 // nullopt where every object the adapter reads is text (the text path
 // stands) or Minera cannot tell the objects.
 std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEventSource& source,
@@ -10989,16 +11106,12 @@ std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEve
     const auto case_at = std::find(table.columns.begin(), table.columns.end(), "case:concept:name");
     if (case_at == table.columns.end()) return std::nullopt;
     const auto case_column = static_cast<std::size_t>(case_at - table.columns.begin());
+    (void)case_column;
     const bool own_nan = column->dtype == minera::detail::XesFrameDtype::kFloat ||
                          column->dtype == minera::detail::XesFrameDtype::kNaNFloat;
-    std::map<std::string, std::size_t> at;
+    std::vector<minera::CorrelationKeyObject> by_row(table.rows.size());
     std::size_t fresh = 0;
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
-      const auto& row = table.rows[r];
-      if (case_column >= row.size() || !row[case_column] || row[case_column]->is_null) return std::nullopt;
-      const auto& case_id = row[case_column]->value;
-      const auto [found, added] = at.emplace(case_id, out.traces.size());
-      if (added) out.traces.push_back({case_id, {}});
       const auto& cell = column->cells[r];
       minera::CorrelationKeyObject object;
       if (cell.nat) {
@@ -11010,11 +11123,26 @@ std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEve
         if (own_nan && cell.value.kind == minera::python::Scalar::Kind::kFloat && std::isnan(cell.value.real))
           object.object = ++fresh;
       }
-      out.traces[found->second].objects.push_back(std::move(object));
+      by_row[r] = std::move(object);
+    }
+    // Round IA: the cases as get_traces groups them (xes_frame_cases_log):
+    // pandas' sorted groupby without the rows whose case is missing (its
+    // TypeError for mixed ids), the Polars copy's groups in first-row order.
+    try {
+      const auto cases = xes_frame_cases_log(table, polars, key);
+      if (!cases) return std::nullopt;
+      for (const auto& trace : cases->traces) {
+        WorkbenchKeyedTrace keyed{trace.case_id, {}};
+        for (const auto& event : trace.events) keyed.objects.push_back(by_row.at(event.input_order));
+        out.traces.push_back(std::move(keyed));
+      }
+    } catch (const std::invalid_argument& error) {
+      out.error = error.what();
+      return out;
     }
   }
-  // The DataFrame's groupby lists the cases by id.
-  if (adapter == "dataframe")
+  // The DataFrame's groupby lists the cases by id (a CSV upload's frame).
+  if (adapter == "dataframe" && format == "csv")
     std::stable_sort(out.traces.begin(), out.traces.end(),
                      [](const WorkbenchKeyedTrace& a, const WorkbenchKeyedTrace& b) { return a.case_id < b.case_id; });
   bool all_text = true;
@@ -11209,8 +11337,23 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
     if (present("alignment_activity_attribute"))
       keyed_input = workbench_keyed_input(owned_source, source_log, adapter, options.activity_attribute);
     minera::EventLog evaluated;
+    // Round IA: an XES upload's frames read their cases as get_traces does
+    // (xes_frame_cases_log); its TypeError for mixed case ids comes after
+    // the easy-soundness check.
+    std::string frame_cases_error;
+    std::optional<minera::EventLog> frame_cases;
+    if (is_xes && !keyed_input && (adapter == "dataframe" || adapter == "lazyframe")) {
+      try {
+        frame_cases = xes_frame_cases_log(owned_source.checked_table(), adapter == "lazyframe", options.activity_attribute);
+      } catch (const std::invalid_argument& error) {
+        frame_cases_error = error.what();
+        frame_cases.emplace();
+      }
+    }
     try {
-    if (adapter == "log") {
+    if (frame_cases) {
+      evaluated = std::move(*frame_cases);
+    } else if (adapter == "log") {
       if (projection.max_rows_to_materialize && source_log.event_count() > *projection.max_rows_to_materialize)
         throw std::length_error("alignment: event materialization cap exceeded");
       evaluated = source_log;
@@ -11233,6 +11376,20 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
     } catch (const std::exception&) {
       if (!keyed_input) throw;
       evaluated = workbench_keyed_alignment_log(*keyed_input, "None");
+    }
+    if (!frame_cases_error.empty()) {
+      minera::PetriTraceAlignmentOptions check;
+      check.initial_marking = options.initial_marking;
+      check.final_marking = options.final_marking;
+      check.max_states = options.max_states;
+      check.max_time_seconds = options.max_time_seconds;
+      check.cancelled = options.cancelled;
+      bool sound = false;
+      try {
+        sound = minera::reference_easy_sound(document.net, check);
+      } catch (const std::invalid_argument&) {
+      }
+      if (sound) throw std::invalid_argument(frame_cases_error);
     }
     std::optional<minera::EventLog> attribute_projection;
     std::optional<minera::EventLog> keyed_log;
@@ -11633,8 +11790,11 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
         options.final_marking = minera::tools::pnml_marking<int>(session->imported_document->final_marking);
     }
     std::optional<minera::EventLog> projected_powl_log;
+    // An XES frame session aligns the frame's cases (below, round IA), not
+    // the miner's prepared log, which a trace without concept:name leaves
+    // unavailable to Alpha.
     const minera::EventLog* alignment_log =
-        &cached_model_log(*session, miner);
+        xes_frame_session(*session) ? &require_prepared_log(*session) : &cached_model_log(*session, miner);
     if (miner == "powl" && !present("alignment_activity_attribute")) {
       options.activity_attribute = session->powl_activity_key;
     }
@@ -11643,6 +11803,21 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
           require_prepared_log(*session), options.activity_attribute,
           session->powl_timestamp_key, session->powl_case_id_key);
       alignment_log = &*projected_powl_log;
+    }
+    // Round IA: pm4py's alignments of an XES upload's frame read the frame's
+    // cases through pandas_utils.get_traces: pandas' sorted groupby of the
+    // case column (its TypeError for mixed ids; the rows without a case
+    // left out), the Polars copy's groups in first-row order (a null one
+    // case), each case's activities in row order (xes_frame_token_replay.hpp).
+    std::optional<minera::detail::XesFrameReplayLog> frame_alignment;
+    if (xes_frame_session(*session)) {
+      try {
+        frame_alignment = minera::detail::xes_frame_replay_log(session_selected_view(*session), "case:concept:name",
+                                                               options.activity_attribute, false);
+        alignment_log = &frame_alignment->log;
+      } catch (const std::invalid_argument& error) {
+        if (std::string_view(error.what()).find("missing column") == std::string_view::npos) throw;
+      }
     }
     // An alignment key of other values than text on an upload's log shape:
     // after the easy-soundness check pm4py's state-equation and Dijkstra

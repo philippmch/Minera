@@ -403,7 +403,7 @@ void handle_active_source_mining(const httplib::Request& request,
   std::map<std::string, std::string> records;
   // Each failed family's exception, for the footprints bundle of an XES
   // frame session (round GR).
-  std::map<std::string, std::exception_ptr> family_failures;
+  auto& family_failures = session->family_failures;
   std::map<std::string, std::string> options_overrides;
   // A client that disconnected stops the request too, before a family and
   // inside the model decorations.
@@ -830,31 +830,11 @@ void handle_active_source_mining(const httplib::Request& request,
     // selection names, as /api/discover-graph does (round GQ; round GD
     // there): a default variant whose model the session lacks is left out.
     auto options = params.footprints;
-    if (!active_source_supplied(request, "footprints_discovery_variants")) {
+    const bool explicit_variants = active_source_supplied(request, "footprints_discovery_variants");
+    throw_frame_footprints_model_failure(*session, options, explicit_variants);
+    if (!explicit_variants) {
       if (!session->tree_ready) options.discovery_variants.erase("process_tree");
       if (!session->powl) options.discovery_variants.erase("powl");
-    }
-    const auto& model = options.model;
-    const bool reach = options.discovery_variants.contains("petri_reach_graph");
-    const bool ready =
-        (!options.discovery_variants.contains("process_tree") || session->tree_ready) &&
-        (!options.discovery_variants.contains("powl") || session->powl) &&
-        (model != "process_tree" || (session->tree_ready && (!reach || net("inductive")))) &&
-        (model != "inductive" || net("inductive")) && (model != "powl" || (session->powl && (!reach || net("powl")))) &&
-        (model != "alpha" || (net("alpha") && session->alpha_log_ready)) && (model != "heuristic" || net("heuristic"));
-    if (!ready) {
-      // pm4py raises the error of the model's own discovery (round GR):
-      // the model's family first, then the discovery variants' models.
-      std::vector<std::string> sources;
-      if (model == "heuristic") sources = {"heuristic", "heuristic_petri_conversion"};
-      else if (model == "alpha") sources = {"alpha", "alpha_log_preparation"};
-      else if (model == "inductive" || model == "process_tree") sources = {"inductive", "inductive_petri_conversion"};
-      else if (model == "powl") sources = {"powl", "powl_petri_conversion"};
-      if (options.discovery_variants.contains("process_tree")) sources.push_back("inductive");
-      if (options.discovery_variants.contains("powl")) sources.push_back("powl");
-      for (const auto& source : sources)
-        if (const auto failure = family_failures.find(source); failure != family_failures.end()) std::rethrow_exception(failure->second);
-      throw std::invalid_argument("requested footprint bundle requires successfully discovered source models");
     }
     // pm4py converts an XES session's frame to an EventLog (round GP): a
     // missing activity is one more activity (NaN, Polars None), the traces
@@ -877,7 +857,7 @@ void handle_active_source_mining(const httplib::Request& request,
       if (session->powl) register_powl_labels(graph, *session->powl);
       // The footprints' label of a missing activity (round GQ, as
       // /api/discover-graph registers it).
-      if (footprints && footprints_missing_label && params.footprints.model != "alpha") {
+      if (footprints && footprints_missing_label) {
         bool missing = false, labelled = false;
         for (const auto& trace : session->active_source->checked_log().traces)
           for (const auto& event : trace.events)
