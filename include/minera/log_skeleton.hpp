@@ -199,6 +199,10 @@ struct LogSkeletonDiagnosticsOptions {
   // KeyError). nullopt is pm4py's default: the trace's concept:name, rows
   // grouped by case:concept:name (round HR, observed black-box).
   std::optional<std::string> case_id_key;
+  // For a stream or frame read from an XES log: the source trace of each
+  // record (row), so that a NaN case value a trace held is one object per
+  // trace (round HT). Empty: unknown, adjacent NaN records then share one.
+  std::vector<std::size_t> record_traces;
 };
 
 [[nodiscard]] EventTable log_skeleton_conformance_diagnostics(

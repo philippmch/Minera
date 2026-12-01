@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HS (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HT (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11687,6 +11687,104 @@ log-shape mine failing on numpy's TypeError, the unique slices under
 custom activity keys), both fixed; the 58 server tests then passed; the
 16 manifests replayed 2,673 responses unchanged on the final binary.
 Harness and probes: `review-harness/round-hs/`.
+
+Round HT re-reviewed HS. HS's CI run 46578456643 passed every job,
+Windows included.
+HT1 the diagnostics frames of the log skeleton, Declare and footprints
+workbenches (and /api/discover-constraints) on an XES upload's stream or
+frame now give a NaN case value the identity pm4py's EventLog conversion
+gives it (`pandas_nan_identities`, `stream_nan_identities` in
+pandas_diagnostics_frame.hpp): an object column's absent cells share one
+NaN, a NaN a trace held is one object per trace even when two such traces
+are adjacent, a float64 column (an all-NaN column included) gives each
+row its own NaN, a str or datetime64 column's gaps share one object
+(NaT for dates), and a stream's NaN is one object per trace. The native
+import merges same-named traces, so the source trace of each row is
+recovered from the upload's bytes (`xes_trace_event_counts`,
+`xes_record_traces` in minera_server.cpp, mapped through the source's row
+ordinals) and passed as `record_traces` in the diagnostics options. A
+column of dates beside gaps turns its gaps into NaT and its float NaN
+into NaT (pandas' datetime column); the Polars copy reads every gap as
+None, which pandas then turns into NaN beside text or numbers, NaT
+beside dates, and keeps as None in object columns. Sweeps `ct/lsdiag.py`
+and `ct/dcdiag.py` on the new htN bank (100 files: typed and NaN trace
+names, date/gap/NaN columns): dataframe, stream and lazyframe 0 differing
+for the default key and concept:name; hrT dataframe unchanged.
+HT1b Declare's frame checks on a datetime column with gaps no longer
+raise numpy's argsort TypeError (dates compare among themselves, a gap
+is its own value; `frame_case_np_unique_groups`' date-gap branch), and
+an all-NaN float64 case column counts as numeric (one np.unique value).
+HT1c /api/mine on frame sessions no longer fails the whole mine when the
+log skeleton or Declare conformance lists fewer results than the session
+log has traces (pm4py's frame groups merge cases): the analysis order
+falls back to the session log, the family output stays pm4py's list
+(`active_source_mining.hpp`, `constraint_list_trace`). This failure was
+present on the HS binary.
+HT2 the footprints workbench's conformance operations with an activity
+key over typed XES attributes or frame columns follow pm4py's Python
+objects (original_footprints_route.hpp): on the log shape the key's
+values are read as typed attributes (`legacy_keyed_family`; KeyError
+with the key when an event lacks it, pm4py's message), on frames each
+cell is typed by `frame_typed_activities`; a text model's labels equal
+only str values (the non-str labels carry a mark the response strips,
+also inside nested JSON strings), and each class of equal values prints
+as str() of its first, dates as their XES text. pandas frames: a missing
+label (gap, held NaN, NaT, None) never pairs, a case starts and ends at
+its first and last label and an all-missing case's prints as the
+column's NaN (nan in float64 and str columns, NaT in datetime ones, None
+in object ones), a shifted int64 column pairs each label with its float
+target ('1' > '1.0'), an activity key naming the case column fails on
+its duplicate label, and a date beside a number in the case column
+raises pandas' Categorical TypeError after pm4py's own frame checks when
+the frame is sorted. Polars frames keep a missing first or last row as
+None and group an object case column by str() of its cells (True and
+'True' one case). A held float NaN case id is a missing one in both
+frame variants (`read_table_rows`). The observed footprint keeps its null
+flags; only the conformance input reads the missing label. A key that is
+also the timestamp or start column keeps its cells. Sweep `ct/fpwb2.py`
+(text model = str() of the legacy footprint under the key) on 80 hrT
+files: log shape 0 differing of 1,840 (HS: 1,080 KeyError messages and
+typed labels), dataframe 1 of 1,200 and lazyframe 5 of 1,600 (HS: about
+110 and 130 of 150 typed per 30 files), precision 0; the round FX
+random-key sweep `fx/fpkeys.py` on 40 hrT + 30 hfA files: 178 outcomes
+fixed, none broken (`fx/fkcmp.py`). htN on the log shape keeps HS's
+merged-case diffs (same counts on the HS binary).
+Residuals (declared): which of -0.0 and 0.0 names their class in frame
+footprints (pm4py keeps the first its pandas or Polars grouping meets;
+6 hrT cases); HT3 /api/mine's Declare on the lazyframe shape with
+case:concept:name as the activity key prints dates as ISO text where
+pm4py prints str(datetime) (22 model / 15 conformance diffs on hrT), and
+on the dataframe shape custom activity keys (K1, time:timestamp) skip
+np.unique's case grouping and its TypeError (31 one-sided errors, model
+and support diffs where np.unique merges 1 and 1.0, 32 operand-order
+messages with case:concept:name as the key); the log-shape diagnostics
+on banks with duplicate or NaN trace names follow the merged-case
+contract (AE2-1); Declare's stream diagnostics keep pm4py's "string
+indices must be integers".
+Suite: the new HT test (329 cases: 263 footprints workbench conformance,
+66 log skeleton diagnostics; 240 fail on the HS binary). Full build 0
+errors (1,056 steps); full ctest 710/710 (-j2, four parts, 34 min); the
+16 manifests replayed 2,673 responses unchanged on the final binary; no
+frontend change.
+Harness and probes: `review-harness/round-ht/`.
+
+Next round (HU) should start by re-reviewing round HT:
+
+- HT's CI run;
+- HT3 above: /api/mine's Declare on the lazyframe shape (str(datetime)
+  labels) and on the dataframe shape under custom activity keys
+  (np.unique grouping and its TypeError);
+- the signed-zero class name in frame footprints;
+- the footprints workbench with typed keys on CSV uploads and on
+  trace_by_trace over frames, and the observed footprint's typed labels on
+  /api/footprints and the other routes that discover footprints on frame
+  sessions;
+- the declared residuals (HF's..HT's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HT (kept for its older items):
 
 Next round (HT) should start by re-reviewing round HS:
 

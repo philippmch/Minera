@@ -319,7 +319,16 @@ std::vector<TableRow> read_table_rows(const EventTable& table,
     item.input_order = row_index;
     // Both variants keep rows without a case id or an activity (round FX,
     // observed black-box: the pandas variant reads them as NaN).
-    if (const auto* case_cell = cell_value(row, case_column))
+    // A case id that is a held float NaN is a missing one to both variants
+    // (round HT, observed black-box: pandas groups drop it; the Polars copy
+    // reads it as null).
+    const auto* case_cell = cell_value(row, case_column);
+    if (case_cell && case_cell->kind == AttributeKind::kFloat) {
+      const auto& text = case_cell->value;
+      if (text.size() == 3 && (text[0] | 0x20) == 'n' && (text[1] | 0x20) == 'a' && (text[2] | 0x20) == 'n')
+        case_cell = nullptr;
+    }
+    if (case_cell)
       item.case_id = case_cell->value;
     else
       item.case_null = true;

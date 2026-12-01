@@ -87,23 +87,32 @@ inline std::optional<std::vector<std::vector<std::size_t>>> frame_case_np_unique
   std::vector<Scalar> cases;
   cases.reserve(records.size());
   bool numbers = true, bools = true, dates = false, any_date = false;
-  bool any_number = false;
   for (const auto& record : records) {
     cases.push_back(minera::python::from_attribute(record[at]));
     // A gap is pandas' NaN (a float64 column's or an object column's).
     if (minera::python::is_missing(cases.back())) cases.back() = minera::python::real(std::nan(""));
     const auto& value = cases.back();
     numbers = numbers && (value.kind == Scalar::Kind::kInt || value.kind == Scalar::Kind::kFloat);
-    any_number = any_number || ((value.kind == Scalar::Kind::kInt || value.kind == Scalar::Kind::kFloat) &&
-                                !minera::python::is_missing(value));
     bools = bools && value.kind == Scalar::Kind::kBool;
     any_date = any_date || value.kind == Scalar::Kind::kDate;
   }
   dates = any_date;
   for (const auto& value : cases) dates = dates && value.kind == Scalar::Kind::kDate;
+  // read_xes' dates beside gaps form a datetime64 column (round HT): numpy
+  // gets its object array of Timestamps and NaT, and NaT is neither less
+  // than nor equal to anything (no TypeError, each NaT a value of its own).
+  bool date_gaps = any_date && !dates;
+  for (const auto& value : cases)
+    date_gaps = date_gaps && (value.kind == Scalar::Kind::kDate || minera::python::is_missing(value));
   std::vector<std::size_t> order;
-  const bool numeric = (numbers && any_number) || bools;
-  if (numeric) {
+  // A column of NaN alone is float64 too: one value (round HT).
+  const bool numeric = numbers || bools;
+  if (date_gaps) {
+    order = minera::detail::numpy_object_stable_argsort(cases.size(), [&](std::size_t a, std::size_t b) {
+      if (minera::python::is_missing(cases[a]) || minera::python::is_missing(cases[b])) return 0;
+      return minera::python::compare(cases[a], cases[b]);
+    });
+  } else if (numeric) {
     order.resize(cases.size());
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {

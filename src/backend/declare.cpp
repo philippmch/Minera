@@ -1208,7 +1208,7 @@ EventTable make_diagnostics_table(
 std::vector<EventAttribute> diagnostics_case_ids(const EventDataView& data, std::size_t results,
                                                  const DeclareDiagnosticsOptions& options) {
   if (options.case_id_key) validate_case_id_key(*options.case_id_key);
-  return detail::diagnostics_view_case_ids(data, results, options.case_id_key);
+  return detail::diagnostics_view_case_ids(data, results, options.case_id_key, &options.record_traces);
 }
 
 }  // namespace
@@ -2393,13 +2393,16 @@ void check_pandas_declare_frame(const EventTable& source, std::string_view case_
   };
   std::vector<python::Scalar> cases;
   cases.reserve(table.rows.size());
-  bool missing = false, named = false;
+  bool missing = false, named = false, dates_only = true;
   for (const auto& row : table.rows) {
     cases.push_back(scalar(row[*case_at]));
     (python::is_missing(cases.back()) ? missing : named) = true;
+    if (!python::is_missing(cases.back()) && cases.back().kind != python::Scalar::Kind::kDate) dates_only = false;
   }
-  // Dates beside other values are datetime.datetime objects (round HR).
-  if (missing && named) {
+  // Dates beside other values are datetime.datetime objects (round HR);
+  // dates beside gaps alone are read_xes' datetime64 column, whose NaT
+  // compares with no TypeError (round HT, observed black-box).
+  if (missing && named && !dates_only) {
     try {
       (void)detail::numpy_object_stable_argsort(cases.size(), [&](std::size_t a, std::size_t b) {
         return python::compare(cases[a], cases[b]);

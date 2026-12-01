@@ -1599,6 +1599,95 @@ minera::EventDataView session_selected_view(const MinedSession& session) {
   return session.active_source->selected_view();
 }
 
+// The events of each <trace> of an XES document in file order (round HT), a
+// light scan of the tags (comments, CDATA, declarations and quoted attribute
+// values skipped); nullopt for a compressed or unreadable document.
+std::optional<std::vector<std::size_t>> xes_trace_event_counts(std::string_view xml) {
+  if (xml.size() >= 2 && static_cast<unsigned char>(xml[0]) == 0x1f && static_cast<unsigned char>(xml[1]) == 0x8b)
+    return std::nullopt;
+  std::vector<std::size_t> counts;
+  bool in_trace = false;
+  std::size_t at = 0;
+  const auto local = [](std::string_view name) {
+    const auto colon = name.rfind(':');
+    return colon == std::string_view::npos ? name : name.substr(colon + 1);
+  };
+  while ((at = xml.find('<', at)) != std::string_view::npos) {
+    if (xml.compare(at, 4, "<!--") == 0) {
+      const auto end = xml.find("-->", at + 4);
+      if (end == std::string_view::npos) return std::nullopt;
+      at = end + 3;
+      continue;
+    }
+    if (xml.compare(at, 9, "<![CDATA[") == 0) {
+      const auto end = xml.find("]]>", at + 9);
+      if (end == std::string_view::npos) return std::nullopt;
+      at = end + 3;
+      continue;
+    }
+    const bool closing = at + 1 < xml.size() && xml[at + 1] == '/';
+    const auto name_at = at + (closing ? 2 : 1);
+    auto name_end = name_at;
+    while (name_end < xml.size() && !std::isspace(static_cast<unsigned char>(xml[name_end])) && xml[name_end] != '>' &&
+           xml[name_end] != '/')
+      ++name_end;
+    const auto name = local(xml.substr(name_at, name_end - name_at));
+    // The tag's end, outside quoted attribute values.
+    auto end = name_end;
+    char quote = 0;
+    for (; end < xml.size(); ++end) {
+      const char c = xml[end];
+      if (quote) {
+        if (c == quote) quote = 0;
+      } else if (c == '"' || c == '\'') {
+        quote = c;
+      } else if (c == '>') {
+        break;
+      }
+    }
+    if (end >= xml.size()) return std::nullopt;
+    const bool self_closing = !closing && end > at && xml[end - 1] == '/';
+    if (name == "trace") {
+      if (closing) in_trace = false;
+      else {
+        counts.push_back(0);
+        in_trace = !self_closing;
+      }
+    } else if (name == "event" && !closing && in_trace) {
+      ++counts.back();
+    }
+    at = end + 1;
+  }
+  return counts;
+}
+
+// The source trace of each record of an XES upload's stream or pandas frame
+// (round HT): a NaN case value a trace held is one object per trace in the
+// diagnostics tables (pandas_nan_identities). The importer merges traces of
+// one case id, so the traces are counted from the document; empty for other
+// sources or where the counts do not meet the rows.
+std::vector<std::size_t> xes_record_traces(const minera::ActiveEventSource& source) {
+  if (source.file().format != "xes") return {};
+  const auto kind = source.selected_kind();
+  if (kind != minera::EventDataKind::kEventStream && kind != minera::EventDataKind::kEventTable) return {};
+  const auto counts = xes_trace_event_counts(source.file().bytes);
+  if (!counts) return {};
+  std::vector<std::size_t> file_rows;
+  for (std::size_t t = 0; t < counts->size(); ++t) file_rows.insert(file_rows.end(), (*counts)[t], t);
+  const auto* original = source.original_table_if_available();
+  if (!original || original->rows.size() != file_rows.size()) return {};
+  const auto rows = kind == minera::EventDataKind::kEventStream ? source.checked_stream().size() : source.checked_table().size();
+  const auto& ordinals = source.source_row_ordinals();
+  std::vector<std::size_t> out;
+  out.reserve(rows);
+  for (std::size_t row = 0; row < rows; ++row) {
+    const auto ordinal = ordinals.size() == rows ? ordinals[row] : row;
+    if (ordinal >= file_rows.size()) return {};
+    out.push_back(file_rows[ordinal]);
+  }
+  return out;
+}
+
 // The frame columns of a CSV upload mined as a pandas or Polars frame
 // (round GI), else nullptr.
 const minera::DataFrameColumns* csv_frame_columns(const MinedSession& session) {
@@ -8308,7 +8397,7 @@ void handle_constraint_discovery(const httplib::Request& request,
       for (const auto& trace : *declare_conformance) for (const auto& deviation : trace.deviations) {
         graph.ensure_activity(deviation.first); if (deviation.binary) graph.ensure_activity(deviation.second);
       }
-      try { diagnostics = minera::serialize_event_table_input_json(minera::declare_conformance_diagnostics(conformance_view, sliced ? merged_conformance : *declare_conformance, {diagnostics_case})); }
+      try { diagnostics = minera::serialize_event_table_input_json(minera::declare_conformance_diagnostics(conformance_view, sliced ? merged_conformance : *declare_conformance, {diagnostics_case, session->active_source ? xes_record_traces(*session->active_source) : std::vector<std::size_t>{}})); }
       catch (const std::exception& error) { diagnostics_error = error.what(); }
       if (ocel_query_bool(request, "generate_log", false)) {
         try {
@@ -8440,7 +8529,7 @@ void handle_constraint_discovery(const httplib::Request& request,
         else { graph.ensure_activity(deviation.relation.source); graph.ensure_activity(deviation.relation.target); }
       }
       if (!skeleton_conformance) diagnostics_error = trace_conformance_error;
-      else try { diagnostics = minera::serialize_event_table_input_json(minera::log_skeleton_conformance_diagnostics(session_selected_view(*session), *skeleton_conformance, {diagnostics_case})); }
+      else try { diagnostics = minera::serialize_event_table_input_json(minera::log_skeleton_conformance_diagnostics(session_selected_view(*session), *skeleton_conformance, {diagnostics_case, session->active_source ? xes_record_traces(*session->active_source) : std::vector<std::size_t>{}})); }
       catch (const std::exception& error) { diagnostics_error = error.what(); }
     }
     std::string result = "null", result_error;

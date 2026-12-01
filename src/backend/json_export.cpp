@@ -126,9 +126,9 @@ thread_local const std::vector<std::size_t>* t_declare_case_order = nullptr;
 // The trace position of the k-th constraint-list entry.
 std::size_t constraint_list_trace(std::size_t k, std::size_t count, bool declare = false) {
   const auto* order = declare && t_declare_case_order != nullptr ? t_declare_case_order : t_constraint_case_order;
-  if (order == nullptr) return k;
-  if (order->size() != count)
-    throw std::invalid_argument("constraint case order does not list every result");
+  // An order of another count (a frame whose NaN case ids pm4py's
+  // grouping drops or splits, round HT) leaves the log order.
+  if (order == nullptr || order->size() != count) return k;
   return (*order)[k];
 }
 

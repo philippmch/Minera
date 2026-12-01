@@ -62,8 +62,9 @@ inline EventTable table(std::vector<EventAttribute> case_ids, std::vector<std::s
 
 // log_model: case_id, num_violations, is_fit (no violations).
 inline EventTable log_model(const EventDataView& data, const std::vector<FootprintViolations>& results,
-                            const std::optional<std::string>& case_id_key) {
-  auto case_ids = detail::diagnostics_view_case_ids(data, results.size(), case_id_key);
+                            const std::optional<std::string>& case_id_key,
+                            const std::vector<std::size_t>& record_traces = {}) {
+  auto case_ids = detail::diagnostics_view_case_ids(data, results.size(), case_id_key, &record_traces);
   std::vector<std::vector<EventAttribute>> rest;
   for (std::size_t i = 0; i < case_ids.size(); ++i)
     rest.push_back({count_cell("num_violations", results[i].size()), flag_cell("is_fit", results[i].empty())});
@@ -73,8 +74,9 @@ inline EventTable log_model(const EventDataView& data, const std::vector<Footpri
 // trace_extensive: is_fit is the result's is_footprints_fit, the counts the
 // sizes of its sets.
 inline EventTable trace_extensive(const EventDataView& data, const std::vector<FootprintsExtensiveResult>& results,
-                                  const std::optional<std::string>& case_id_key) {
-  auto case_ids = detail::diagnostics_view_case_ids(data, results.size(), case_id_key);
+                                  const std::optional<std::string>& case_id_key,
+                            const std::vector<std::size_t>& record_traces = {}) {
+  auto case_ids = detail::diagnostics_view_case_ids(data, results.size(), case_id_key, &record_traces);
   std::vector<std::vector<EventAttribute>> rest;
   for (std::size_t i = 0; i < case_ids.size(); ++i) {
     const auto& r = results[i];

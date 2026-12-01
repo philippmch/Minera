@@ -192,8 +192,10 @@ void handle_original_declare_workbench(const httplib::Request& request,
           conformance_options->activity_key = csv_frame_key(*source, Role::kActivity, conformance_options->activity_key);
           conformance_options->case_id_key = csv_frame_key(*source, Role::kCaseId, conformance_options->case_id_key);
         }
-        if (diagnostics_options)
+        if (diagnostics_options) {
           if (diagnostics_options->case_id_key) diagnostics_options->case_id_key = csv_frame_key(*source, Role::kCaseId, *diagnostics_options->case_id_key);
+          diagnostics_options->record_traces = xes_record_traces(*source);
+        }
       }
       input_before = input_snapshot();
       // A key whose objects are other than text checks pm4py's objects

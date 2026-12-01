@@ -378,6 +378,14 @@ void handle_active_source_mining(const httplib::Request& request,
       try {skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);}
       catch (const minera::OperationCancelled&) {throw;}
       catch (const std::exception&) {}
+      // A frame whose NaN case ids pm4py's groupby drops or splits has
+      // another count of cases than the session log (round HT): the
+      // presentation checks the session log's traces.
+      if (skeleton_conformance && skeleton_conformance->size() != session_log(*session).traces.size()) {
+        try {skeleton_conformance = minera::check_log_skeleton_conformance(session_log(*session), *skeleton, params.log_skeleton);}
+        catch (const minera::OperationCancelled&) {throw;}
+        catch (const std::exception&) {skeleton_conformance.reset();}
+      }
       if (skeleton_objects && skeleton_shown) {
         auto named = *skeleton_shown;
         auto named_frame = frame;
@@ -782,6 +790,20 @@ void handle_active_source_mining(const httplib::Request& request,
         native_returned = true;
         return "{\"representation\":\"analysis_presentation\"}";
       });
+      // The presentation's one result per trace of the session log where the
+      // frame's cases count otherwise (NaN case ids, round HT); the family
+      // above kept pm4py's list.
+      if (declare_conformance && session->declare_ready &&
+          declare_conformance->size() != session_log(*session).traces.size()) {
+        try {
+          declare_conformance = minera::check_declare_conformance(session_log(*session), session->declare,
+                                                                  params.declare_conformance_options);
+        } catch (const minera::OperationCancelled&) {
+          throw;
+        } catch (const std::exception&) {
+          declare_conformance.reset();
+        }
+      }
       const auto constraint_order = skeleton_order();
       const minera::AnalysisConstraintCaseOrder constraint_list_order(
           constraint_order ? &*constraint_order : nullptr);

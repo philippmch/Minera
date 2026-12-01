@@ -1630,7 +1630,7 @@ EventTable make_diagnostics_table(
 std::vector<EventAttribute> diagnostics_case_ids(const EventDataView& data, std::size_t results,
                                                  const LogSkeletonDiagnosticsOptions& options) {
   if (options.case_id_key) validate_case_id_key(*options.case_id_key, "log skeleton diagnostics");
-  return detail::diagnostics_view_case_ids(data, results, options.case_id_key);
+  return detail::diagnostics_view_case_ids(data, results, options.case_id_key, &options.record_traces);
 }
 
 }  // namespace

@@ -105,6 +105,7 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
   const auto conformance_json=[&](){if(extensive_input)return serialize_footprints_workbench_json(*extensive_input);if(extensive_vector_input)return serialize_footprints_workbench_json(*extensive_vector_input);if(violations_input)return serialize_footprints_workbench_json(*violations_input);if(relations_input)return serialize_footprints_workbench_json(*relations_input);if(decoration_input)return serialize_footprints_workbench_json(*decoration_input);return std::string("null");};
   const auto observed_json=[&](){return observed?serialize_footprints_workbench_json(*observed):observed_vector?serialize_footprints_workbench_json(*observed_vector):std::string("null");};
   const auto source_state=[&](){return raw_log?serialize_footprints_workbench_raw_log_json(*raw_log):active_snapshot();};
+  bool typed_labels=false;
   std::string calls="[",failure="null",diagnostics_error="null",metrics_error="null",diagnostics_json="null",metrics_json="null",result_value="null";
   const auto invoke=[&](std::string_view name,std::string_view stage,std::string_view kind,const auto& call){if(calls.size()>1)calls+=',';const auto prefix="{\"name\":"+q(name)+",\"stage\":"+q(stage)+",\"input_kind\":"+q(kind)+",\"returned\":";try{call();calls+=prefix+"true,\"error\":null}";}catch(const std::exception& e){calls+=prefix+"false,\"error\":"+error_value("native_error",e)+'}';throw;}};
   std::string phase="configuration_error";
@@ -118,6 +119,8 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
   // table shapes as format_dataframe's frame, round BN).
   CsvFrameView diagnostics_frame;bool diagnostics_frame_ready=false;
   const auto diagnostics_view=[&](std::string_view stage)->EventDataView{if(raw_log)return EventDataView(*raw_log);(void)diagnostic_log(stage);if(raw_log)return EventDataView(*raw_log);if(!diagnostics_frame_ready){diagnostics_frame_ready=true;prepare_csv_frame_view(*active,diagnostics_frame);}return diagnostics_frame.view?*diagnostics_frame.view:active->selected_view();};
+  // An XES upload's stream or frame: each record's trace (round HT).
+  const auto diagnostics_traces=[&]()->std::vector<std::size_t>{if(raw_log||!active||diagnostics_frame.view)return {};return xes_record_traces(*active);};
   namespace fdf=minera::footprints_diagnostics_frame;
   try {
    static const std::set<std::string> source_controls={"mining_input_format","mining_input_shape","mining_selectors_json","case_column","activity_column","timestamp_column","resource_column","lifecycle_column","delimiter","xes_variant","xes_case_attribute","xes_activity_attribute","xes_timestamp_attribute","xes_resource_attribute","xes_lifecycle_attribute","xes_require_timestamp","xes_timestamp_sort","xes_reverse_sort","xes_max_traces","xes_attributes_to_read","xes_max_decompressed_bytes"};
@@ -164,26 +167,145 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    // A CSV upload's table shapes as format_dataframe's frame (round BO).
    std::optional<EventTable> frame_table;std::optional<LazyEventTable> frame_lazy;
    const auto csv_frame=[&]()->const EventTable*{if(!active)return nullptr;if(!frame_table){try{frame_table=csv_frame_table(*active,false);}catch(const std::exception&){return nullptr;}}return frame_table?&*frame_table:nullptr;};
+   // A typed activity key on an XES upload (round HT, observed black-box):
+   // pm4py's footprints hold the key's Python objects, which a text model's
+   // labels equal only where they are str; each class of equal objects
+   // prints as str() of its first. The labels of the non-str classes carry a
+   // \x1e mark (classes that print alike are kept apart by \x1f) that the
+   // response strips.
+   std::optional<EventLog> typed_log;std::optional<EventTable> typed_table;std::optional<LazyEventTable> typed_lazy;
+   // A frame's missing labels (pandas: also a held NaN, NaT or None) never
+   // pair; pandas starts and ends a case at its first and last label, and
+   // prints an all-missing case's as its column's NaN (nan in float64 and
+   // str columns, NaT in datetime ones, None in object ones), Polars at its
+   // first and last row, None. pandas' shifted int64 column pairs each
+   // label with a float target.
+   struct FrameFix{bool on=false;std::string null_label;std::map<std::string,std::string> target_float;};
+   FrameFix frame_fix;
+   const auto fix_frame_footprint=[&](Footprint& fp){
+    if(!frame_fix.on)return;
+    if(!frame_fix.target_float.empty()){
+     const auto retarget=[&](const FootprintPair& pair){const auto it=frame_fix.target_float.find(pair.second);return it==frame_fix.target_float.end()?pair:FootprintPair{pair.first,it->second};};
+     std::map<FootprintPair,std::uint64_t> dfg;for(const auto& [pair,count]:fp.dfg)dfg[retarget(pair)]+=count;fp.dfg=std::move(dfg);
+     for(auto* pairs:{&fp.sequence,&fp.parallel}){std::set<FootprintPair> moved;for(const auto& pair:*pairs)moved.insert(retarget(pair));*pairs=std::move(moved);}
+    }
+   };
+   // The observed footprint keeps its null flags; its conformance reads the
+   // missing label as the column's NaN object.
+   std::optional<Footprint> conformance_observed;
+   const auto checked_observed=[&]()->const Footprint&{
+    if(!frame_fix.on||!observed||!(observed->activities_include_null||observed->start_activities_include_null||observed->end_activities_include_null))return *observed;
+    if(!conformance_observed){
+     conformance_observed=*observed;auto& fp=*conformance_observed;
+     const auto add=[&](bool& flag,std::set<std::string>& labels){if(!flag)return;labels.insert(frame_fix.null_label+'\x1e');flag=false;typed_labels=true;};
+     add(fp.activities_include_null,fp.activities);add(fp.start_activities_include_null,fp.start_activities);add(fp.end_activities_include_null,fp.end_activities);
+    }
+    return *conformance_observed;
+   };
+   const auto typed_key=[&]{return !raw_log&&active&&active->file().format=="xes"&&discovery_options&&!discovery_options->activity_attribute.empty()&&discovery_options->activity_attribute!="concept:name";};
+   const auto typed_frame=[&](const EventTable& table,bool polars)->const EventTable*{
+    const auto& key=discovery_options->activity_attribute;
+    const auto found=std::find(table.columns.begin(),table.columns.end(),key);
+    const auto& case_key=discovery_options->case_id_attribute.empty()?std::string("case:concept:name"):discovery_options->case_id_attribute;
+    // A key that is also the timestamp or start column keeps its cells, which
+    // those reads need.
+    if(key==case_key||found==table.columns.end()||key==discovery_options->timestamp_attribute||(discovery_options->start_timestamp_attribute&&key==*discovery_options->start_timestamp_attribute))return nullptr;
+    const auto at=static_cast<std::size_t>(found-table.columns.begin());
+    const auto typed=minera::frame_typed_activities(table,at,polars,true);
+    frame_fix=FrameFix{true,polars?"None":"nan",{}};
+    if(!typed||typed->cells.size()!=table.rows.size())return nullptr;
+    if(!polars&&typed->dict)throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+    const auto null_cell=[](const minera::FrameActivityCell& cell){return cell.missing||cell.nan||cell.type=="NaTType"||cell.type=="NoneType";};
+    if(!polars){
+     bool dates=true,texts=true,floats=true,ints=true;
+     for(const auto& cell:typed->cells){if(null_cell(cell)){ints=false;continue;}dates=dates&&cell.type=="Timestamp";texts=texts&&cell.type=="str";floats=floats&&cell.type=="float";ints=ints&&cell.type=="int";}
+     frame_fix.null_label=dates&&!texts?"NaT":texts||floats?"nan":"None";
+     if(ints&&!typed->cells.empty())for(std::size_t row=0;row<typed->cells.size();++row)frame_fix.target_float.emplace(typed->names[row]+'\x1e',minera::python::float_repr(static_cast<double>(typed->cells[row].number))+'\x1e');
+    }
+    // A class of dates prints as its first cell's XES text, as the frame's
+    // own path prints dates.
+    std::map<std::string,std::string> date_text;
+    for(std::size_t row=0;row<typed->cells.size();++row){const auto& cell=typed->cells[row];if(null_cell(cell)||(cell.type!="Timestamp"&&cell.type!="datetime.datetime"))continue;if(at<table.rows[row].size()&&table.rows[row][at]){auto text=table.rows[row][at]->value;if(text.size()>10&&text[10]==' ')text[10]='T';date_text.emplace(typed->names[row],std::move(text));}}
+    typed_table=table;
+    for(std::size_t row=0;row<typed_table->rows.size();++row){
+     const auto& cell=typed->cells[row];
+     auto& slot=typed_table->rows[row];if(slot.size()<=at)slot.resize(at+1);
+     if(null_cell(cell)){slot[at].reset();continue;}
+     const auto dated=date_text.find(typed->names[row]);
+     EventAttribute text{key,cell.type=="str"?cell.label:(dated!=date_text.end()?dated->second:typed->names[row])+'\x1e',AttributeKind::kString};
+     slot[at]=std::move(text);
+    }
+    if(!typed_table->dtypes.empty()&&at<typed_table->dtypes.size())typed_table->dtypes[at]=polars?"String":"object";
+    typed_labels=true;return &*typed_table;
+   };
+   // The Polars copy of an object case column holds str() of each cell, so
+   // cells that print alike (True and 'True') are one case (round HT).
+   std::optional<EventTable> case_text;
+   const auto polars_case_text=[&](const EventTable& table)->const EventTable*{
+    const auto& case_key=discovery_options->case_id_attribute.empty()?std::string("case:concept:name"):discovery_options->case_id_attribute;
+    const auto found=std::find(table.columns.begin(),table.columns.end(),case_key);
+    if(found==table.columns.end())return nullptr;
+    const auto at=static_cast<std::size_t>(found-table.columns.begin());
+    const auto typed=minera::frame_typed_activities(table,at,true,false);
+    if(!typed||typed->cells.size()!=table.rows.size())return nullptr;
+    bool object=false;for(const auto& cell:typed->cells)if(!cell.missing&&cell.type=="str")object=true;
+    if(!object)return nullptr;
+    case_text=table;
+    for(std::size_t row=0;row<case_text->rows.size();++row){
+     const auto& cell=typed->cells[row];if(cell.missing)continue;
+     auto& slot=case_text->rows[row];if(slot.size()<=at)slot.resize(at+1);
+     slot[at]=EventAttribute{case_key,cell.label,AttributeKind::kString};
+    }
+    return &*case_text;
+   };
+   const auto typed_event_log=[&](const EventLog& log)->const EventLog*{
+    const auto& key=discovery_options->activity_attribute;
+    auto keyed=legacy_keyed_family(log,key,true);
+    if(!keyed)return nullptr;
+    if(keyed->any_absent)throw std::invalid_argument("KeyError: "+minera::detail::frame_python_str_repr(key));
+    if(keyed->any_dict)throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+    for(std::size_t t=0;t<keyed->log.traces.size();++t)for(std::size_t e=0;e<keyed->log.traces[t].events.size();++e){
+     auto& event=keyed->log.traces[t].events[e];
+     const bool text=t<keyed->types.size()&&e<keyed->types[t].size()&&keyed->types[t][e].empty();
+     const std::string printed=t<keyed->printed.size()&&e<keyed->printed[t].size()?keyed->printed[t][e]:event.activity;
+     event.activity=text?printed:event.activity+'\x1e';
+     if(event.activity_attribute){event.activity_attribute->value=event.activity;event.activity_attribute->kind=AttributeKind::kString;event.activity_attribute->typed_value={};}
+    }
+    typed_log=std::move(keyed->log);
+    discovery_options->activity_attribute="concept:name";
+    typed_labels=true;return &*typed_log;
+   };
+   // pandas' Categorical of the case column (round HT, observed black-box):
+   // a date beside a number has no order.
+   const auto pandas_case_order=[&](const EventTable& table){
+    const auto found=std::find(table.columns.begin(),table.columns.end(),discovery_options->case_id_attribute.empty()?std::string("case:concept:name"):discovery_options->case_id_attribute);
+    // An activity key naming the case column fails on its duplicate label first.
+    if(found==table.columns.end()||*found==discovery_options->activity_attribute)return;
+    const auto at=static_cast<std::size_t>(found-table.columns.begin());
+    bool date=false,number=false;
+    for(const auto& row:table.rows){if(at>=row.size()||!row[at]||row[at]->is_null)continue;const auto value=minera::python::from_attribute(*row[at]);if(minera::python::is_missing(value))continue;if(value.kind==minera::python::Scalar::Kind::kDate)date=true;else if(value.kind==minera::python::Scalar::Kind::kInt||value.kind==minera::python::Scalar::Kind::kFloat||value.kind==minera::python::Scalar::Kind::kBool)number=true;}
+    if(date&&number)throw std::invalid_argument("TypeError: 'values' is not ordered, please explicitly specify the categories order by passing in a categories argument.");
+   };
    if(discover){
     prepare_source("preparation");
     frame_keys();
-    if(discovery_variant=="entire_event_log"){const auto& log=diagnostic_log("preparation");invoke("discover_footprints(log, discovery_options)","preparation","EventLog",[&]{observed=discover_footprints(log,*discovery_options);});}
-    else if(discovery_variant=="trace_by_trace"){const auto& log=diagnostic_log("preparation");invoke("discover_trace_footprints(log, discovery_options)","preparation","EventLog",[&]{observed_vector=discover_trace_footprints(log,*discovery_options);});}
-    else if(discovery_variant=="entire_dataframe"){std::optional<EventTable> converted;const EventTable* table=nullptr;if(raw_log)invoke("prepare_footprints_event_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_event_table(*raw_log,*discovery_options);table=&*converted;});else invoke("ActiveEventSource::checked_table()","preparation","ActiveEventSource",[&]{const auto* frame=csv_frame();table=frame?frame:&active->checked_table();if(!frame&&active->file().format=="xes")table=&minera::detail::xes_frame_present_columns(*table,converted);});invoke("discover_footprints(table, discovery_options)","preparation","EventTable",[&]{observed=discover_footprints(*table,*discovery_options);});}
-    else{std::optional<LazyEventTable> converted;const LazyEventTable* lazy=nullptr;if(raw_log)invoke("prepare_footprints_lazy_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_lazy_table(*raw_log,*discovery_options);lazy=&*converted;});else invoke("ActiveEventSource::checked_lazy()","preparation","ActiveEventSource",[&]{if(const auto* frame=csv_frame()){frame_lazy=LazyEventTable::from_table(*frame);lazy=&*frame_lazy;}else if(active->file().format=="xes"){std::optional<EventTable> present;const auto materialized=active->checked_lazy().materialize();const auto& kept=minera::detail::xes_frame_present_columns(materialized,present,true);if(present){frame_lazy=LazyEventTable::from_table(kept);lazy=&*frame_lazy;}else lazy=&active->checked_lazy();}else lazy=&active->checked_lazy();});invoke("discover_footprints(lazy, discovery_options)","preparation","LazyEventTable",[&]{observed=discover_footprints(*lazy,*discovery_options);});}
+    if(discovery_variant=="entire_event_log"){const EventLog* typed=typed_key()?typed_event_log(diagnostic_log("preparation")):nullptr;const auto& log=typed?*typed:diagnostic_log("preparation");invoke("discover_footprints(log, discovery_options)","preparation","EventLog",[&]{observed=discover_footprints(log,*discovery_options);});}
+    else if(discovery_variant=="trace_by_trace"){const EventLog* typed=typed_key()?typed_event_log(diagnostic_log("preparation")):nullptr;const auto& log=typed?*typed:diagnostic_log("preparation");invoke("discover_trace_footprints(log, discovery_options)","preparation","EventLog",[&]{observed_vector=discover_trace_footprints(log,*discovery_options);});}
+    else if(discovery_variant=="entire_dataframe"){std::optional<EventTable> converted;const EventTable* table=nullptr;if(raw_log)invoke("prepare_footprints_event_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_event_table(*raw_log,*discovery_options);table=&*converted;});else invoke("ActiveEventSource::checked_table()","preparation","ActiveEventSource",[&]{const auto* frame=csv_frame();table=frame?frame:&active->checked_table();if(!frame&&active->file().format=="xes")table=&minera::detail::xes_frame_present_columns(*table,converted);if(typed_key())if(const auto* typed=typed_frame(*table,false))table=typed;});invoke("discover_footprints(table, discovery_options)","preparation","EventTable",[&]{auto found=discover_footprints(*table,*discovery_options);/* pandas' own frame checks come first; unsorted frames fail on their own compare */if(!raw_log&&!csv_frame()&&active->file().format=="xes"&&discovery_options->sort_required)pandas_case_order(*table);observed=std::move(found);fix_frame_footprint(*observed);});}
+    else{std::optional<LazyEventTable> converted;const LazyEventTable* lazy=nullptr;if(raw_log)invoke("prepare_footprints_lazy_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_lazy_table(*raw_log,*discovery_options);lazy=&*converted;});else invoke("ActiveEventSource::checked_lazy()","preparation","ActiveEventSource",[&]{if(const auto* frame=csv_frame()){frame_lazy=LazyEventTable::from_table(*frame);lazy=&*frame_lazy;}else if(active->file().format=="xes"){std::optional<EventTable> present;const auto materialized=active->checked_lazy().materialize();const auto& present_kept=minera::detail::xes_frame_present_columns(materialized,present,true);const auto* cased=polars_case_text(present_kept);const auto& kept=cased?*cased:present_kept;const auto* typed=typed_key()?typed_frame(kept,true):nullptr;if(typed){typed_lazy=LazyEventTable::from_table(*typed);lazy=&*typed_lazy;}else if(present||cased){frame_lazy=LazyEventTable::from_table(kept);lazy=&*frame_lazy;}else lazy=&active->checked_lazy();}else lazy=&active->checked_lazy();});invoke("discover_footprints(lazy, discovery_options)","preparation","LazyEventTable",[&]{observed=discover_footprints(*lazy,*discovery_options);fix_frame_footprint(*observed);});}
    }
    if(spec.source)(void)diagnostic_log("preparation");
    phase="native_error";
    const auto primary=[&](std::string_view name,std::string_view kind,const auto& call){invoke(name,"primary",kind,call);};
-   if(operation=="log_model")primary("check_footprints_log_model(observed, model, options)","Footprint",[&]{result_value=serialize_footprints_workbench_json(check_footprints_log_model(*observed,*model,*log_options));});
+   if(operation=="log_model")primary("check_footprints_log_model(observed, model, options)","Footprint",[&]{result_value=serialize_footprints_workbench_json(check_footprints_log_model(checked_observed(),*model,*log_options));});
    else if(operation=="log_model_traces")primary("check_footprints_log_model(observed_vector, model, options)","vector<Footprint>",[&]{primary_violations=check_footprints_log_model(*observed_vector,*model,*log_options);result_value=serialize_footprints_workbench_json(*primary_violations);});
-   else if(operation=="log_extensive"||operation=="log_extensive_compare")primary(operation=="log_extensive"?"check_footprints_log_extensive(observed, model)":"LogExtensiveVariant::compare(observed, model, check_act_always_executed)","Footprint",[&]{primary_extensive=operation=="log_extensive"?check_footprints_log_extensive(*observed,*model):fc::LogExtensiveVariant::compare(*observed,*model,compare_options->check_act_always_executed);result_value=serialize_footprints_workbench_json(*primary_extensive);});
+   else if(operation=="log_extensive"||operation=="log_extensive_compare")primary(operation=="log_extensive"?"check_footprints_log_extensive(observed, model)":"LogExtensiveVariant::compare(observed, model, check_act_always_executed)","Footprint",[&]{primary_extensive=operation=="log_extensive"?check_footprints_log_extensive(checked_observed(),*model):fc::LogExtensiveVariant::compare(checked_observed(),*model,compare_options->check_act_always_executed);result_value=serialize_footprints_workbench_json(*primary_extensive);});
    else if(operation=="trace_extensive")primary("check_footprints_trace_extensive(observed_vector, model, options)","vector<Footprint>",[&]{primary_extensives=check_footprints_trace_extensive(*observed_vector,*model,*trace_options);result_value=serialize_footprints_workbench_json(*primary_extensives);});
-   else if(operation=="precision")primary("fp_precision(observed, model)","Footprint",[&]{result_value=serialize_footprints_workbench_json(fp_precision(*observed,*model));});
-   else if(operation=="fitness")primary("fp_fitness(observed, model, supplied_extensive)","Footprint",[&]{result_value=serialize_footprints_workbench_json(fp_fitness(*observed,*model,*extensive_input));});
+   else if(operation=="precision")primary("fp_precision(observed, model)","Footprint",[&]{result_value=serialize_footprints_workbench_json(fp_precision(checked_observed(),*model));});
+   else if(operation=="fitness")primary("fp_fitness(observed, model, supplied_extensive)","Footprint",[&]{result_value=serialize_footprints_workbench_json(fp_fitness(checked_observed(),*model,*extensive_input));});
    else if(operation=="fitness_traces")primary("fp_fitness(observed_vector, model, supplied_extensive_vector)","vector<Footprint>",[&]{result_value=serialize_footprints_workbench_json(fp_fitness(*observed_vector,*model,*extensive_vector_input));});
-   else if(operation=="diagnostics_log_model")primary("log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)","EventDataView",[&]{result_value=serialize_event_table_input_json(fdf::log_model(diagnostics_view("primary"),*violations_input,diagnostics_case_key()));});
-   else if(operation=="diagnostics_trace_extensive")primary("trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)","EventDataView",[&]{result_value=serialize_event_table_input_json(fdf::trace_extensive(diagnostics_view("primary"),*extensive_vector_input,diagnostics_case_key()));});
+   else if(operation=="diagnostics_log_model")primary("log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)","EventDataView",[&]{result_value=serialize_event_table_input_json(fdf::log_model(diagnostics_view("primary"),*violations_input,diagnostics_case_key(),diagnostics_traces()));});
+   else if(operation=="diagnostics_trace_extensive")primary("trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)","EventDataView",[&]{result_value=serialize_event_table_input_json(fdf::trace_extensive(diagnostics_view("primary"),*extensive_vector_input,diagnostics_case_key(),diagnostics_traces()));});
    else if(operation=="finalize_extensive")primary("LogExtensiveVariant::finalize(owned_copy)","FootprintsExtensiveResult",[&]{auto copy=*extensive_input;fc::LogExtensiveVariant::finalize(copy);result_value="{\"before\":"+serialize_footprints_workbench_json(*extensive_input)+",\"after\":"+serialize_footprints_workbench_json(copy)+'}';});
    else if(operation=="flatten")primary("EvaluationUtility::flatten(observed_vector)","vector<Footprint>",[&]{result_value=serialize_footprints_workbench_json(fc::EvaluationUtility::flatten(*observed_vector));});
    else if(operation=="flatten_conformance")primary("EvaluationUtility::flatten_conformance(supplied_extensive_vector)","vector<FootprintsExtensiveResult>",[&]{result_value=serialize_footprints_workbench_json(fc::EvaluationUtility::flatten_conformance(*extensive_vector_input));});
@@ -193,11 +315,11 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    else if(operation=="tree_decorations")primary("TreeVisualizationProjection::decorate(tree, relations, start, end, always)","ProcessTree",[&]{result_value=serialize_footprints_workbench_json(fc::TreeVisualizationProjection::decorate(*tree,decoration_input->relations,decoration_input->start_activities,decoration_input->end_activities,decoration_input->activities_always_happening));});
    else primary("TreeVisualizationProjection::decorate(tree, supplied_extensive)","ProcessTree",[&]{result_value=serialize_footprints_workbench_json(fc::TreeVisualizationProjection::decorate(*tree,*extensive_input));});
    executed=true;
-   if(include_diagnostics){try{const auto view=diagnostics_view("diagnostics");if(primary_violations)invoke("log_model.get_diagnostics_dataframe(source, primary_violations, case_id_key)","diagnostics","EventDataView",[&]{diagnostics_json="{\"type\":\"log_model_diagnostics\",\"value\":"+serialize_event_table_input_json(fdf::log_model(view,*primary_violations,diagnostics_case_key()))+'}';});else invoke("trace_extensive.get_diagnostics_dataframe(source, primary_extensive_vector, case_id_key)","diagnostics","EventDataView",[&]{diagnostics_json="{\"type\":\"trace_extensive_diagnostics\",\"value\":"+serialize_event_table_input_json(fdf::trace_extensive(view,*primary_extensives,diagnostics_case_key()))+'}';});}catch(const std::exception& e){diagnostics_error=error_value("native_error",e);}}
+   if(include_diagnostics){try{const auto view=diagnostics_view("diagnostics");if(primary_violations)invoke("log_model.get_diagnostics_dataframe(source, primary_violations, case_id_key)","diagnostics","EventDataView",[&]{diagnostics_json="{\"type\":\"log_model_diagnostics\",\"value\":"+serialize_event_table_input_json(fdf::log_model(view,*primary_violations,diagnostics_case_key(),diagnostics_traces()))+'}';});else invoke("trace_extensive.get_diagnostics_dataframe(source, primary_extensive_vector, case_id_key)","diagnostics","EventDataView",[&]{diagnostics_json="{\"type\":\"trace_extensive_diagnostics\",\"value\":"+serialize_event_table_input_json(fdf::trace_extensive(view,*primary_extensives,diagnostics_case_key(),diagnostics_traces()))+'}';});}catch(const std::exception& e){diagnostics_error=error_value("native_error",e);}}
    if(include_metrics){
     std::string precision="null",fitness="null",precision_error="null",fitness_error="null",flattened="null";std::optional<Footprint> flat;
     try{const Footprint* scalar_observed=observed?&*observed:nullptr;if(!scalar_observed){invoke("EvaluationUtility::flatten(observed_vector)","metrics","vector<Footprint>",[&]{flat=fc::EvaluationUtility::flatten(*observed_vector);});flattened=serialize_footprints_workbench_json(*flat);scalar_observed=&*flat;}invoke("fp_precision(observed, model)","metrics","Footprint",[&]{precision=serialize_footprints_workbench_json(fp_precision(*scalar_observed,*model));});}catch(const std::exception& e){precision_error=error_value("native_error",e);metrics_error=precision_error;}
-    try{if(primary_extensives)invoke("fp_fitness(observed_vector, model, primary_extensive_vector)","metrics","vector<Footprint>",[&]{fitness=serialize_footprints_workbench_json(fp_fitness(*observed_vector,*model,*primary_extensives));});else invoke("fp_fitness(observed, model, primary_extensive)","metrics","Footprint",[&]{fitness=serialize_footprints_workbench_json(fp_fitness(*observed,*model,*primary_extensive));});}catch(const std::exception& e){fitness_error=error_value("native_error",e);if(metrics_error=="null")metrics_error=fitness_error;}
+    try{if(primary_extensives)invoke("fp_fitness(observed_vector, model, primary_extensive_vector)","metrics","vector<Footprint>",[&]{fitness=serialize_footprints_workbench_json(fp_fitness(*observed_vector,*model,*primary_extensives));});else invoke("fp_fitness(observed, model, primary_extensive)","metrics","Footprint",[&]{fitness=serialize_footprints_workbench_json(fp_fitness(checked_observed(),*model,*primary_extensive));});}catch(const std::exception& e){fitness_error=error_value("native_error",e);if(metrics_error=="null")metrics_error=fitness_error;}
     metrics_json="{\"precision\":{\"value\":"+precision+",\"error\":"+precision_error+"},\"fitness\":{\"value\":"+fitness+",\"error\":"+fitness_error+"},\"flattened_observed\":"+flattened+'}';
    }
   }catch(const std::exception& e){failure=error_value(phase,e);}
@@ -224,6 +346,9 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
   const std::string source_role=uploads.contains("source_file")?"{\"original\":"+role_original("source_file")+",\"format\":"+q(source_format)+",\"raw_log\":"+(raw_log?serialize_footprints_workbench_raw_log_json(*raw_log):"null")+",\"active_source\":"+active_snapshot()+",\"prepared_log\":"+(prepared_log?serialize_footprints_workbench_raw_log_json(*prepared_log):"null")+",\"preparation_error\":"+nullable(source_preparation_error)+'}':"null";
   const std::string tree_role=uploads.contains("tree_file")?"{\"original\":"+role_original("tree_file")+",\"format\":"+q(tree_format)+",\"constructor_state\":"+(tree?serialize_process_tree_alignment_input_json(*tree):"null")+'}':"null";
   response.status=failure=="null"?200:400;
-  response.set_content(active_source_safe_json("{\"family\":\"ORIGINAL_FOOTPRINTS_WORKBENCH\",\"operation\":"+q(operation)+",\"executed\":"+flag(executed)+",\"native_calls\":"+calls+",\"error\":"+failure+",\"diagnostics_error\":"+diagnostics_error+",\"metrics_error\":"+metrics_error+",\"requested\":{\"include_diagnostics\":"+flag(include_diagnostics)+",\"include_metrics\":"+flag(include_metrics)+"},\"input_context\":"+context+",\"model\":"+model_json+",\"observed\":"+observed_role+",\"conformance_input\":"+conformance_role+",\"source\":"+source_role+",\"tree\":"+tree_role+",\"submitted_options\":"+options+",\"configured_options\":"+options+",\"supplied_options\":"+supplied_options+",\"raw_controls\":"+raw_controls+",\"result\":"+result_json+",\"diagnostics\":"+diagnostics_json+",\"metrics\":"+metrics_json+",\"exports\":"+exports_json+'}'),"application/json");
+  // The marks may sit in JSON nested in JSON strings: an escape at depth n
+  // carries 2^(n-1) backslashes before u001e.
+  const auto unmark=[&](std::string body){if(!typed_labels)return body;std::string out;out.reserve(body.size());for(std::size_t at=0;at<body.size();){const char c=body[at];if(c=='\x1e'||c=='\x1f'){++at;continue;}if(c=='\\'){std::size_t end=at;while(end<body.size()&&body[end]=='\\')++end;const std::size_t run=end-at;if(end+5<=body.size()&&(run&(run-1))==0&&body.compare(end,4,"u001")==0&&(body[end+4]=='e'||body[end+4]=='E'||body[end+4]=='f'||body[end+4]=='F')){at=end+5;continue;}out.append(body,at,run);at=end;continue;}out+=c;++at;}return out;};
+  response.set_content(unmark(active_source_safe_json("{\"family\":\"ORIGINAL_FOOTPRINTS_WORKBENCH\",\"operation\":"+q(operation)+",\"executed\":"+flag(executed)+",\"native_calls\":"+calls+",\"error\":"+failure+",\"diagnostics_error\":"+diagnostics_error+",\"metrics_error\":"+metrics_error+",\"requested\":{\"include_diagnostics\":"+flag(include_diagnostics)+",\"include_metrics\":"+flag(include_metrics)+"},\"input_context\":"+context+",\"model\":"+model_json+",\"observed\":"+observed_role+",\"conformance_input\":"+conformance_role+",\"source\":"+source_role+",\"tree\":"+tree_role+",\"submitted_options\":"+options+",\"configured_options\":"+options+",\"supplied_options\":"+supplied_options+",\"raw_controls\":"+raw_controls+",\"result\":"+result_json+",\"diagnostics\":"+diagnostics_json+",\"metrics\":"+metrics_json+",\"exports\":"+exports_json+'}')),"application/json");
  }catch(const std::exception& e){response.status=400;response.set_content(active_source_safe_json(error_json(e.what())),"application/json");}
 }
