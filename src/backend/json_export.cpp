@@ -121,9 +121,11 @@ void write_process_tree_node(std::ostream& out,
 // log's case order where they are computed (case_list_order.hpp).
 thread_local const std::vector<std::size_t>* t_constraint_case_order = nullptr;
 
+thread_local const std::vector<std::size_t>* t_declare_case_order = nullptr;
+
 // The trace position of the k-th constraint-list entry.
-std::size_t constraint_list_trace(std::size_t k, std::size_t count) {
-  const auto* order = t_constraint_case_order;
+std::size_t constraint_list_trace(std::size_t k, std::size_t count, bool declare = false) {
+  const auto* order = declare && t_declare_case_order != nullptr ? t_declare_case_order : t_constraint_case_order;
   if (order == nullptr) return k;
   if (order->size() != count)
     throw std::invalid_argument("constraint case order does not list every result");
@@ -545,7 +547,7 @@ void write_declare_conformance(
     const DirectlyFollowsGraph& graph) {
   out << '[';
   for (std::size_t n = 0; n < conformance.size(); ++n) {
-    const auto i = constraint_list_trace(n, conformance.size());
+    const auto i = constraint_list_trace(n, conformance.size(), true);
     const auto& result = conformance[i];
     if (n != 0) out << ", ";
     out << "{\"trace_index\": " << i << ", \"case_id\": ";
@@ -4483,6 +4485,15 @@ AnalysisConstraintCaseOrder::AnalysisConstraintCaseOrder(
 
 AnalysisConstraintCaseOrder::~AnalysisConstraintCaseOrder() {
   t_constraint_case_order = previous_;
+}
+
+AnalysisDeclareCaseOrder::AnalysisDeclareCaseOrder(const std::vector<std::size_t>* order)
+    : previous_(t_declare_case_order) {
+  t_declare_case_order = order;
+}
+
+AnalysisDeclareCaseOrder::~AnalysisDeclareCaseOrder() {
+  t_declare_case_order = previous_;
 }
 
 namespace {

@@ -1080,14 +1080,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61572",
+        "Content-Length": "63397",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-operation-diagnostics_log_model.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-operation-diagnostics_log_model.response.json",
-        "bytes": 61572,
-        "sha256": "53f585753204530af5aebe1bd85d818a88995313a7ab4232d24e6cefecc5a6be",
+        "bytes": 63397,
+        "sha256": "a6dbc5f158bfddc14cd1dcc8ce3db2b8087b5da28aec8ca8fdd039cb0d1efa4d",
         "status": 200
       },
       "family": "original_footprints",
@@ -1113,8 +1113,8 @@
         "result_json": {
           "filename": "native-operation-diagnostics_log_model.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-operation-diagnostics_log_model.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -1151,9 +1151,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -1268,14 +1268,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63156",
+        "Content-Length": "66801",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-operation-diagnostics_trace_extensive.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-operation-diagnostics_trace_extensive.response.json",
-        "bytes": 63156,
-        "sha256": "4e1cf4a7764ff7b3c36ffd3ed4426775bb5922e0356dd8c48409eda91780937c",
+        "bytes": 66801,
+        "sha256": "44b4fc23680fbe35ac9a63316fb7f2d9e0fc9c52ba0cf8016fa816bcb91913af",
         "status": 200
       },
       "family": "original_footprints",
@@ -1301,8 +1301,8 @@
         "result_json": {
           "filename": "native-operation-diagnostics_trace_extensive.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-operation-diagnostics_trace_extensive.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -1339,9 +1339,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -13059,7 +13059,7 @@
         "bytes": 1905,
         "sha256": "69b639ecc27a9658d2688e9737bde0714013cb3ee6565d867d30cd4a71c7f5f4"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-original-violations-vector.json",
@@ -13077,15 +13077,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61606",
+        "Content-Length": "61512",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-selector-99.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-99.response.json",
-        "bytes": 61606,
-        "sha256": "4706d616aff58369d6963310d9975cbd2c5327badb6278981c6f5aa17984408e",
-        "status": 200
+        "bytes": 61512,
+        "sha256": "ce6c745b65395efa9d26bc6cac9dba4a06e43bcbe54bc5a2b146e126fc9e2426",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_log_model",
@@ -13109,13 +13109,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_log_model-selector-99.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-99.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
-          "format": "json"
         }
       },
       "model": null,
@@ -13133,8 +13126,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: ''",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -13151,11 +13148,15 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: ''",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -13250,7 +13251,7 @@
         "bytes": 1912,
         "sha256": "d144daf4afa9846120616ad3735dfb467f1ed79cb57e9159404b954fe5d80d1c"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-original-violations-vector.json",
@@ -13268,15 +13269,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61627",
+        "Content-Length": "61547",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-selector-100.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-100.response.json",
-        "bytes": 61627,
-        "sha256": "348dd361b44b472a4dbc5b874215f565419fddf3170db0bc11186dc6039faa48",
-        "status": 200
+        "bytes": 61547,
+        "sha256": "f86bacb5a6b990ff08a909cc30df57a6afabfcc9bb030ea75d32304c43290017",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_log_model",
@@ -13300,13 +13301,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_log_model-selector-100.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-100.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
-          "format": "json"
         }
       },
       "model": null,
@@ -13324,8 +13318,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'case_id'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -13342,11 +13340,15 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'case_id'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -13441,7 +13443,7 @@
         "bytes": 1912,
         "sha256": "9cdc195bfca5b385a7b8534e484e39763c2efdc018e2044fa6f354894e1d8de2"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-original-violations-vector.json",
@@ -13459,15 +13461,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61627",
+        "Content-Length": "61547",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-selector-101.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-101.response.json",
-        "bytes": 61627,
-        "sha256": "a6e6df4307e4273527919245ec0fbdbe010c76f82a6d2e14b70b3952e2f723bb",
-        "status": 200
+        "bytes": 61547,
+        "sha256": "69f3764007c70986388de8241c02f8516872f00f88ac4f5a482a4f21b21657b2",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_log_model",
@@ -13491,13 +13493,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_log_model-selector-101.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-101.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
-          "format": "json"
         }
       },
       "model": null,
@@ -13515,8 +13510,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'case:id'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -13533,11 +13532,15 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'case:id'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -13650,14 +13653,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61642",
+        "Content-Length": "63463",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-selector-102.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-102.response.json",
-        "bytes": 61642,
-        "sha256": "755371689943fac84d711c38fb2b31e0709aef1b6cf5727daeeba3df165c3f37",
+        "bytes": 63463,
+        "sha256": "dc3a452ba6cb71f95764608afd98e6911acbb993aa11352cba58c8f228274943",
         "status": 200
       },
       "family": "original_footprints",
@@ -13686,8 +13689,8 @@
         "result_json": {
           "filename": "native-diagnostics_log_model-selector-102.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-102.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -13724,9 +13727,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -13823,7 +13826,7 @@
         "bytes": 1922,
         "sha256": "0713eec585b6c34222b99dc6f9ffa9ae128e1f55da5ae3aa7a8a8b729eae7997"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-original-violations-vector.json",
@@ -13841,15 +13844,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61657",
+        "Content-Length": "61597",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-selector-103.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-103.response.json",
-        "bytes": 61657,
-        "sha256": "5fa5c4669f8f8e6ada9f6eec055ebf6e0e852da79abe24088a3a2b578bf32b9a",
-        "status": 200
+        "bytes": 61597,
+        "sha256": "b5734f0f768c80aed3197ce4f58e2d4562469509f6e49b9b1060c95745f21061",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_log_model",
@@ -13873,13 +13876,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_log_model-selector-103.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-103.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
-          "format": "json"
         }
       },
       "model": null,
@@ -13897,8 +13893,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'case:concept:name'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -13915,11 +13915,15 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'case:concept:name'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -14032,14 +14036,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61654",
+        "Content-Length": "63459",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-selector-104.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-104.response.json",
-        "bytes": 61654,
-        "sha256": "44aa85ea3079cdc3881ccfb79fdc0d5ad7f38e43ded3c164120ca0ebaed73bb3",
+        "bytes": 63459,
+        "sha256": "edbe8f13de82f00aa9d43d90bffb070332eac55ec63f58c8044e2407535cdfe9",
         "status": 200
       },
       "family": "original_footprints",
@@ -14068,8 +14072,8 @@
         "result_json": {
           "filename": "native-diagnostics_log_model-selector-104.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-selector-104.result_json.json",
-          "bytes": 122,
-          "sha256": "fcd33aa60e963d06c59c527fb6873126a198487bc0cb6109e729b32603a094b6",
+          "bytes": 944,
+          "sha256": "fb536b7aecfa1780891478e29bfe0fd9f7ff95c4f679e594173eca611c4aa727",
           "format": "json"
         }
       },
@@ -14106,9 +14110,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -14223,14 +14227,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61669",
+        "Content-Length": "61658",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-missing-selector.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-missing-selector.response.json",
-        "bytes": 61669,
-        "sha256": "d56314d2a9b59fac47301cc6fcd712d417dde47e1fc108dc10e2bfd4df7c745a",
+        "bytes": 61658,
+        "sha256": "c9e8f7d34cc4e6c60c707a911d09d37058b835753783082203650fed7966943f",
         "status": 400
       },
       "family": "original_footprints",
@@ -14272,7 +14276,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "selected case-id attribute is missing or null",
+        "message": "KeyError: ' missing literal \n\r",
         "exception_type": "invalid_argument"
       },
       "native_calls": [
@@ -14291,13 +14295,13 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "selected case-id attribute is missing or null",
+            "message": "KeyError: ' missing literal \n\r",
             "exception_type": "invalid_argument"
           }
         },
@@ -14412,14 +14416,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61296",
+        "Content-Length": "61275",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-mismatch.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-mismatch.response.json",
-        "bytes": 61296,
-        "sha256": "64e4f5f247a582714183e6926cb12cdb9c891c25cb3f5a49b914842317e3e283",
+        "bytes": 61275,
+        "sha256": "74a8bc5eca70c4dbe0dda2932b59b2f60d68f30667eb36a4e4b3b1e4d05fcf86",
         "status": 400
       },
       "family": "original_footprints",
@@ -14461,7 +14465,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "log-model diagnostics must contain one result per trace",
+        "message": "IndexError: list index out of range",
         "exception_type": "invalid_argument"
       },
       "native_calls": [
@@ -14480,13 +14484,13 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log-model diagnostics must contain one result per trace",
+            "message": "IndexError: list index out of range",
             "exception_type": "invalid_argument"
           }
         },
@@ -14601,14 +14605,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61572",
+        "Content-Length": "63397",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-import-shape-log.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-log.response.json",
-        "bytes": 61572,
-        "sha256": "53f585753204530af5aebe1bd85d818a88995313a7ab4232d24e6cefecc5a6be",
+        "bytes": 63397,
+        "sha256": "a6dbc5f158bfddc14cd1dcc8ce3db2b8087b5da28aec8ca8fdd039cb0d1efa4d",
         "status": 200
       },
       "family": "original_footprints",
@@ -14635,8 +14639,8 @@
         "result_json": {
           "filename": "native-diagnostics_log_model-import-shape-log.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-log.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -14673,9 +14677,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -14790,14 +14794,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61578",
+        "Content-Length": "63403",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-import-shape-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-stream.response.json",
-        "bytes": 61578,
-        "sha256": "f77d2e72bfd7421e3b9700cc21f79e8b981d422054f8e3865e3562b00938ee56",
+        "bytes": 63403,
+        "sha256": "25496fb6f4c72400fc3f53cef5b96b63cdad886ad0e7876cb681a73bbb69505e",
         "status": 200
       },
       "family": "original_footprints",
@@ -14824,8 +14828,8 @@
         "result_json": {
           "filename": "native-diagnostics_log_model-import-shape-stream.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-stream.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -14862,9 +14866,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -14979,14 +14983,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61584",
+        "Content-Length": "63409",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-import-shape-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-dataframe.response.json",
-        "bytes": 61584,
-        "sha256": "6364c4ff9691f0ac1dd9f393dccbd31393375bb75b8db8f917cb235a9d4f7478",
+        "bytes": 63409,
+        "sha256": "1c44841be4b5c94e3a84a87fda3109f38ebf0fd1366255fe6657ed9c552afa3f",
         "status": 200
       },
       "family": "original_footprints",
@@ -15013,8 +15017,8 @@
         "result_json": {
           "filename": "native-diagnostics_log_model-import-shape-dataframe.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-dataframe.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -15051,9 +15055,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -15168,14 +15172,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61584",
+        "Content-Length": "63409",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_log_model-import-shape-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-lazyframe.response.json",
-        "bytes": 61584,
-        "sha256": "39dcef1dc00d225e843988e0a2ca1add821cd5b9ece3db5ce9d3eb1674799936",
+        "bytes": 63409,
+        "sha256": "9d8d7a42c45089dcbe9d1562764e3c1640ebb98a9658e0610fa14d6e7e770987",
         "status": 200
       },
       "family": "original_footprints",
@@ -15202,8 +15206,8 @@
         "result_json": {
           "filename": "native-diagnostics_log_model-import-shape-lazyframe.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_log_model-import-shape-lazyframe.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -15240,9 +15244,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -15339,7 +15343,7 @@
         "bytes": 2243,
         "sha256": "145a39e189f54ce154908c59cc8ed833ee5ad9e846d252deba9b50fc279e0253"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-arbitrary-extensive-vector.json",
@@ -15357,15 +15361,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63190",
+        "Content-Length": "62566",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-selector-111.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-111.response.json",
-        "bytes": 63190,
-        "sha256": "0c859852849f3688e84dce5b713ca6a19f5cb64bb25b2638b1f5edc594a639ea",
-        "status": 200
+        "bytes": 62566,
+        "sha256": "ec6be26b00fd36939ae6f71ecb032a37aa5e9cc84447cade9866ad896fa92357",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_trace_extensive",
@@ -15389,13 +15393,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_trace_extensive-selector-111.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-111.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
-          "format": "json"
         }
       },
       "model": null,
@@ -15413,8 +15410,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: ''",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -15431,11 +15432,15 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: ''",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -15530,7 +15535,7 @@
         "bytes": 2250,
         "sha256": "8be2290cf6ff34a0d2e87d0ec49fe859cb95378fc4e23b57efdff5630944c016"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-arbitrary-extensive-vector.json",
@@ -15548,15 +15553,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63211",
+        "Content-Length": "62601",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-selector-112.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-112.response.json",
-        "bytes": 63211,
-        "sha256": "93a7ec861bffbdd7decc2fb37f99c740ebe48ba209da75a03c600c80c571aaaa",
-        "status": 200
+        "bytes": 62601,
+        "sha256": "8b51f83e71569ea61b5677c890514d0670d2ff28e18e5395ad9eca2d277dd56d",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_trace_extensive",
@@ -15580,13 +15585,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_trace_extensive-selector-112.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-112.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
-          "format": "json"
         }
       },
       "model": null,
@@ -15604,8 +15602,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'case_id'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -15622,11 +15624,15 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'case_id'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -15721,7 +15727,7 @@
         "bytes": 2250,
         "sha256": "cd106cb536fd52c8b594010fc8e395d6ccb69ff386bc3e21954b4355eb7edbec"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-arbitrary-extensive-vector.json",
@@ -15739,15 +15745,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63211",
+        "Content-Length": "62601",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-selector-113.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-113.response.json",
-        "bytes": 63211,
-        "sha256": "597adcafc447909ec710dc5566dd7329c3ac3611927a5e9e13341cea54b1f12f",
-        "status": 200
+        "bytes": 62601,
+        "sha256": "c87ca6d58a2a8e5cf23a06d8b025dba73eb1a28a9169c058fde32e61ca602b6b",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_trace_extensive",
@@ -15771,13 +15777,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_trace_extensive-selector-113.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-113.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
-          "format": "json"
         }
       },
       "model": null,
@@ -15795,8 +15794,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'case:id'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -15813,11 +15816,15 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'case:id'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -15930,14 +15937,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63226",
+        "Content-Length": "66867",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-selector-114.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-114.response.json",
-        "bytes": 63226,
-        "sha256": "6730248adb24f7b39d6d0388b80a958a02261f3e04b993082ced5308d6d58191",
+        "bytes": 66867,
+        "sha256": "b1b89bf88004bdd630d65c09624d40021a0ec399d22deaa77e5db8adcf98e539",
         "status": 200
       },
       "family": "original_footprints",
@@ -15966,8 +15973,8 @@
         "result_json": {
           "filename": "native-diagnostics_trace_extensive-selector-114.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-114.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -16004,9 +16011,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -16103,7 +16110,7 @@
         "bytes": 2260,
         "sha256": "7e9ece47628c45bcc16c356e7b35f91c15c57186cf68faead0551f212554441f"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-arbitrary-extensive-vector.json",
@@ -16121,15 +16128,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63241",
+        "Content-Length": "62651",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-selector-115.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-115.response.json",
-        "bytes": 63241,
-        "sha256": "8b1ce4301dcb7af6bc378412d12169a64ead68abcdc51d756e468adb08710974",
-        "status": 200
+        "bytes": 62651,
+        "sha256": "ffcd18676739e703093d9583d4fbce3ae60e19a90075523d466461549b7d0c17",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_trace_extensive",
@@ -16153,13 +16160,6 @@
           "bytes": 920,
           "sha256": "8417583dea268f1dfe21310c159d6ff62e48331493ebb8fa399c629ce4a31797",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-diagnostics_trace_extensive-selector-115.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-115.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
-          "format": "json"
         }
       },
       "model": null,
@@ -16177,8 +16177,12 @@
         "sha256": "f39a6cb28f0fd65aff120f3e4a7f76c3d1a6c4eb68dc44437bb817039ca646a6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'case:concept:name'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
           "name": "prepare_active_event_source(request, bytes, dataset, imports)",
@@ -16195,11 +16199,15 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'case:concept:name'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -16312,14 +16320,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63238",
+        "Content-Length": "66863",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-selector-116.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-116.response.json",
-        "bytes": 63238,
-        "sha256": "5fed6a134aeb3be0652ead7ef34c7ea72db9b744d1590e1159e3893795f3efff",
+        "bytes": 66863,
+        "sha256": "0b0bff529e301a3a46f0431000e331a1a589a9c88955cb9351a59fb4cb1015a3",
         "status": 200
       },
       "family": "original_footprints",
@@ -16348,8 +16356,8 @@
         "result_json": {
           "filename": "native-diagnostics_trace_extensive-selector-116.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-selector-116.result_json.json",
-          "bytes": 376,
-          "sha256": "61bd59f0f1bad44d8002c17028310385c371453d00b1a1af883ffbfa983b3e03",
+          "bytes": 2028,
+          "sha256": "c539609612dd860b8f77360323c9925e5a0e9b769f5a26b7b5d1d99f34781fd3",
           "format": "json"
         }
       },
@@ -16386,9 +16394,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -16503,14 +16511,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "62723",
+        "Content-Length": "62712",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-missing-selector.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-missing-selector.response.json",
-        "bytes": 62723,
-        "sha256": "a7a46e07abb4f373bf869c4a2ee451e9e2cc9bacd0f1e7a9ae36732f4c98a3dd",
+        "bytes": 62712,
+        "sha256": "095955f967bada64611288bd425a94996b3f170ca0a0067f56eec52db54e14b9",
         "status": 400
       },
       "family": "original_footprints",
@@ -16552,7 +16560,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "selected case-id attribute is missing or null",
+        "message": "KeyError: ' missing literal \n\r",
         "exception_type": "invalid_argument"
       },
       "native_calls": [
@@ -16571,13 +16579,13 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "selected case-id attribute is missing or null",
+            "message": "KeyError: ' missing literal \n\r",
             "exception_type": "invalid_argument"
           }
         },
@@ -16692,14 +16700,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61340",
+        "Content-Length": "61303",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-mismatch.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-mismatch.response.json",
-        "bytes": 61340,
-        "sha256": "5fc8830680f1a263d921fda2b37c9da871d26798aa205b114c44eae0bf286a55",
+        "bytes": 61303,
+        "sha256": "ee353618d209906e769971faa91583ba768c59370dd6b2f85783c048bcf17265",
         "status": 400
       },
       "family": "original_footprints",
@@ -16741,7 +16749,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "trace conformance diagnostics must contain one result per trace",
+        "message": "IndexError: list index out of range",
         "exception_type": "invalid_argument"
       },
       "native_calls": [
@@ -16760,13 +16768,13 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "trace conformance diagnostics must contain one result per trace",
+            "message": "IndexError: list index out of range",
             "exception_type": "invalid_argument"
           }
         },
@@ -16881,14 +16889,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63156",
+        "Content-Length": "66801",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-import-shape-log.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-log.response.json",
-        "bytes": 63156,
-        "sha256": "4e1cf4a7764ff7b3c36ffd3ed4426775bb5922e0356dd8c48409eda91780937c",
+        "bytes": 66801,
+        "sha256": "44b4fc23680fbe35ac9a63316fb7f2d9e0fc9c52ba0cf8016fa816bcb91913af",
         "status": 200
       },
       "family": "original_footprints",
@@ -16915,8 +16923,8 @@
         "result_json": {
           "filename": "native-diagnostics_trace_extensive-import-shape-log.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-log.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -16953,9 +16961,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -17070,14 +17078,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63162",
+        "Content-Length": "66807",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-import-shape-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-stream.response.json",
-        "bytes": 63162,
-        "sha256": "db3e4d3be0b1008460d2d790f06d757eb6792e03fcf943892016eb3682f7d8dd",
+        "bytes": 66807,
+        "sha256": "bd1f6af785fede5b527d12489cac0fc7f0ec6ea1d12e02c9fa4289bccf579e0e",
         "status": 200
       },
       "family": "original_footprints",
@@ -17104,8 +17112,8 @@
         "result_json": {
           "filename": "native-diagnostics_trace_extensive-import-shape-stream.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-stream.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -17142,9 +17150,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -17259,14 +17267,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63168",
+        "Content-Length": "66813",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-import-shape-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-dataframe.response.json",
-        "bytes": 63168,
-        "sha256": "3599395c6e173650f33c09e127f47dd7f39c15df50c8614df6f42340adad36c6",
+        "bytes": 66813,
+        "sha256": "64d2303f118276e03ee6680d1d8acf18ffac2945c3044dc09e58f026ef542c98",
         "status": 200
       },
       "family": "original_footprints",
@@ -17293,8 +17301,8 @@
         "result_json": {
           "filename": "native-diagnostics_trace_extensive-import-shape-dataframe.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-dataframe.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -17331,9 +17339,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -17448,14 +17456,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63168",
+        "Content-Length": "66813",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-diagnostics_trace_extensive-import-shape-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-lazyframe.response.json",
-        "bytes": 63168,
-        "sha256": "5bb121990218ccf998d03c5f01841a4eb3b5ff1f283096b041db3d312f7e7396",
+        "bytes": 66813,
+        "sha256": "95d47f814decf4487721d12c88733ff9882cce98026b626a088eb6219e28f49b",
         "status": 200
       },
       "family": "original_footprints",
@@ -17482,8 +17490,8 @@
         "result_json": {
           "filename": "native-diagnostics_trace_extensive-import-shape-lazyframe.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-diagnostics_trace_extensive-import-shape-lazyframe.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -17520,9 +17528,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -22021,14 +22029,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "65593",
+        "Content-Length": "66440",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-independent-aux-diagnostics-log_model_traces.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-independent-aux-diagnostics-log_model_traces.response.json",
-        "bytes": 65593,
-        "sha256": "d031996ed31ec2f48db743d56f4f760db463e661592ff07e60b891f7a02c27eb",
+        "bytes": 66440,
+        "sha256": "a8371fee71837afecae6ecc7a5824de6ef139508356f8c6d676575f0fb326d0f",
         "status": 200
       },
       "family": "original_footprints",
@@ -22111,9 +22119,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, primary_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, primary_violations, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -22267,14 +22275,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "65730",
+        "Content-Length": "65693",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-primary-survives-aux-diagnostic-selector-log_model_traces.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-primary-survives-aux-diagnostic-selector-log_model_traces.response.json",
-        "bytes": 65730,
-        "sha256": "816720ea381faaf90fd53ad4c9706ff1378b21c7d824aafe7d740095fae89571",
+        "bytes": 65693,
+        "sha256": "8141f7e299884e9169dbfe03deb2d700a35fb43d0fbd7e19d2d67a034fe0933e",
         "status": 200
       },
       "family": "original_footprints",
@@ -22357,13 +22365,13 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, primary_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, primary_violations, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "selected case-id attribute is missing or null",
+            "message": "KeyError: 'missing'",
             "exception_type": "invalid_argument"
           }
         },
@@ -22517,14 +22525,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "64506",
+        "Content-Length": "64485",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-primary-survives-aux-diagnostic-cardinality-log_model_traces.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-primary-survives-aux-diagnostic-cardinality-log_model_traces.response.json",
-        "bytes": 64506,
-        "sha256": "8891c9e2bb88977dbfa53bb1ef8dda9cc04569483e461e3165769eb27d329a04",
+        "bytes": 64485,
+        "sha256": "31187efad82856bc4b995754c975a826f126c6363f9ff3dfb9d7363919982206",
         "status": 200
       },
       "family": "original_footprints",
@@ -22607,13 +22615,13 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, primary_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, primary_violations, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log-model diagnostics must contain one result per trace",
+            "message": "IndexError: list index out of range",
             "exception_type": "invalid_argument"
           }
         },
@@ -22778,14 +22786,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "66760",
+        "Content-Length": "68438",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-independent-aux-diagnostics-trace_extensive.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-independent-aux-diagnostics-trace_extensive.response.json",
-        "bytes": 66760,
-        "sha256": "b2f8fdd34c4649452a1153d9ddfbf7fd5f6bc50da213f5db5a591c9a64c36a1c",
+        "bytes": 68438,
+        "sha256": "08a39400dd2687d15d1765160f6b6d2f539a09f14612f508d39c48113d41be33",
         "status": 200
       },
       "family": "original_footprints",
@@ -22868,9 +22876,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, primary_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, primary_extensive_vector, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -23035,14 +23043,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "66636",
+        "Content-Length": "66599",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-primary-survives-aux-diagnostic-selector-trace_extensive.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-primary-survives-aux-diagnostic-selector-trace_extensive.response.json",
-        "bytes": 66636,
-        "sha256": "d9a2daab4215e334a2bf86a5e6767de310c7f97eddf14996874f268069856ba5",
+        "bytes": 66599,
+        "sha256": "197593b5cd3a8f97d0e52c010525b551f84c57fcd371ac027e921d881ee4bbd9",
         "status": 200
       },
       "family": "original_footprints",
@@ -23125,13 +23133,13 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, primary_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, primary_extensive_vector, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "selected case-id attribute is missing or null",
+            "message": "KeyError: 'missing'",
             "exception_type": "invalid_argument"
           }
         },
@@ -23296,14 +23304,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "65112",
+        "Content-Length": "65075",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-primary-survives-aux-diagnostic-cardinality-trace_extensive.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-primary-survives-aux-diagnostic-cardinality-trace_extensive.response.json",
-        "bytes": 65112,
-        "sha256": "ea443097d631c71ca5767b3be672be15798c448259768325b898d83d2f7fcd4c",
+        "bytes": 65075,
+        "sha256": "6a41570cea774d6b1613769c186f93c412da446f10125bcbd58f4eaa6a56616f",
         "status": 200
       },
       "family": "original_footprints",
@@ -23386,13 +23394,13 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, primary_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, primary_extensive_vector, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "trace conformance diagnostics must contain one result per trace",
+            "message": "IndexError: list index out of range",
             "exception_type": "invalid_argument"
           }
         },
@@ -24057,14 +24065,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "68078",
+        "Content-Length": "69757",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-source-primary-with-both-auxiliaries.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-source-primary-with-both-auxiliaries.response.json",
-        "bytes": 68078,
-        "sha256": "23e06ec29a6b5ccc2264dce123b1706dacca6801b8ef46d43cf12be37c9a5da9",
+        "bytes": 69757,
+        "sha256": "d00dfc286ceee714dc82c0c00ce7bd4c93a212394cd68f4ebb00a054900a2373",
         "status": 200
       },
       "family": "original_footprints",
@@ -24151,9 +24159,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, primary_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, primary_extensive_vector, case_id_key)",
           "stage": "diagnostics",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -27282,14 +27290,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "156011",
+        "Content-Length": "161144",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-full-typed-source-diagnostics.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-full-typed-source-diagnostics.response.json",
-        "bytes": 156011,
-        "sha256": "a267c4c6ac13c34d58ff62e4d40b920162619968f710a1677484e637df7f0989",
+        "bytes": 161144,
+        "sha256": "2cf06f6a857f73336ef3b24c21119a2b9a2b6b1d17a12a290fb998745a50dc59",
         "status": 200
       },
       "family": "original_footprints",
@@ -27308,8 +27316,8 @@
         "result_json": {
           "filename": "native-full-typed-source-diagnostics.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-full-typed-source-diagnostics.result_json.json",
-          "bytes": 569,
-          "sha256": "125bbc02a48896d197edfa5c790e834c800f4334402f17a9a5e0b323682dc94e",
+          "bytes": 2905,
+          "sha256": "419dde7d8d6a99f46b0fe8e1620857507c408378b7f18beeab0ca143cf1e6752",
           "format": "json"
         }
       },
@@ -27346,9 +27354,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -28165,14 +28173,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "60894",
+        "Content-Length": "62719",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-gzip-source.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-gzip-source.response.json",
-        "bytes": 60894,
-        "sha256": "0da0bf24939aa66029ad4461f4b9b127f5e941df2698be16fecbcab246ad9ad4",
+        "bytes": 62719,
+        "sha256": "aa195ea2d5c6f770ad42f72c7f5cb836a1a3f9ca4d81f58e70d3fc03df1e4fd3",
         "status": 200
       },
       "family": "original_footprints",
@@ -28198,8 +28206,8 @@
         "result_json": {
           "filename": "native-original-gzip-source.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-gzip-source.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -28236,9 +28244,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -28364,14 +28372,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61755",
+        "Content-Length": "63580",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-reader-iterparse.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-iterparse.response.json",
-        "bytes": 61755,
-        "sha256": "ef149cd77d852dc92a74df96dcac16936e73e6206a4fc723b9c1b322ecdc3c10",
+        "bytes": 63580,
+        "sha256": "30c7941467e71b99a9d9ca8db03e7a3bf8e93f85b34ae77af5ae692898f079e3",
         "status": 200
       },
       "family": "original_footprints",
@@ -28395,8 +28403,8 @@
         "result_json": {
           "filename": "native-original-xes-reader-iterparse.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-iterparse.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -28433,9 +28441,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -28561,14 +28569,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "60061",
+        "Content-Length": "61886",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-reader-line_by_line.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-line_by_line.response.json",
-        "bytes": 60061,
-        "sha256": "6fb7a2c6d843e6f13f0e5e245f260ad4be08b79376e7f8d948466d7a1477ced2",
+        "bytes": 61886,
+        "sha256": "0e7e19133781d0b88c3725993c87c1e5e6fe56a4b25f92e62c5d6305e1086ca5",
         "status": 200
       },
       "family": "original_footprints",
@@ -28592,8 +28600,8 @@
         "result_json": {
           "filename": "native-original-xes-reader-line_by_line.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-line_by_line.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -28630,9 +28638,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -28758,14 +28766,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61758",
+        "Content-Length": "63583",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-reader-chunk_regex.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-chunk_regex.response.json",
-        "bytes": 61758,
-        "sha256": "2e76147b82546b0393ab934b160d6cfe7b6f8034e67a923416b6c85e3dadeb02",
+        "bytes": 63583,
+        "sha256": "e3e31018c5012925a9a2d7ef2fb6ddfc8e3e92460b5ccc84d87787718e1bf827",
         "status": 200
       },
       "family": "original_footprints",
@@ -28789,8 +28797,8 @@
         "result_json": {
           "filename": "native-original-xes-reader-chunk_regex.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-chunk_regex.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -28827,9 +28835,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -28955,14 +28963,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61759",
+        "Content-Length": "63584",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-reader-iterparse_20.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-iterparse_20.response.json",
-        "bytes": 61759,
-        "sha256": "ac1eb20e687a263697420fa9160f2e984aa77a86321445e42af3f05a810ce94e",
+        "bytes": 63584,
+        "sha256": "15fb79920c9a5a3ea484285f56e8b1077ebb5b75681e9ef4040d2f656f574d4d",
         "status": 200
       },
       "family": "original_footprints",
@@ -28986,8 +28994,8 @@
         "result_json": {
           "filename": "native-original-xes-reader-iterparse_20.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-iterparse_20.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -29024,9 +29032,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -29152,14 +29160,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "61771",
+        "Content-Length": "63596",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-reader-iterparse_mem_compressed.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-iterparse_mem_compressed.response.json",
-        "bytes": 61771,
-        "sha256": "c31591e0f58813d03fa66332f2c9e1708940eb035129388e45dcd39ae0282f26",
+        "bytes": 63596,
+        "sha256": "f4885a5104a17515f8723a44d0585633545238d3e6b15834900994dad465f415",
         "status": 200
       },
       "family": "original_footprints",
@@ -29183,8 +29191,8 @@
         "result_json": {
           "filename": "native-original-xes-reader-iterparse_mem_compressed.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-iterparse_mem_compressed.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -29221,9 +29229,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -29349,14 +29357,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "63528",
+        "Content-Length": "65353",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-reader-rustxes.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-rustxes.response.json",
-        "bytes": 63528,
-        "sha256": "d061d3a3a734cdcdbd8c2b55adbcdd73985fb1414b2db65aad3e5602dd3f5644",
+        "bytes": 65353,
+        "sha256": "3573bbca2415d22cb84bd2b742b40f86a1902cddcbdedef6c9f372c7622c6252",
         "status": 200
       },
       "family": "original_footprints",
@@ -29380,8 +29388,8 @@
         "result_json": {
           "filename": "native-original-xes-reader-rustxes.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-reader-rustxes.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -29418,9 +29426,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -29656,14 +29664,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "62129",
+        "Content-Length": "63954",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-xes-import-all-controls.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-import-all-controls.response.json",
-        "bytes": 62129,
-        "sha256": "e2ff3dd0c37849aafe06a2cb151c9d8574ed5d9e2dbcf37f22e3ce259bb92347",
+        "bytes": 63954,
+        "sha256": "5034d32feed85157fbddf4c81d68454349f7e86cc18bc21b1f0917dba6c191ba",
         "status": 200
       },
       "family": "original_footprints",
@@ -29687,8 +29695,8 @@
         "result_json": {
           "filename": "native-original-xes-import-all-controls.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-xes-import-all-controls.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -29725,9 +29733,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -29842,14 +29850,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "45441",
+        "Content-Length": "47266",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-csv-diagnostics.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-csv-diagnostics.response.json",
-        "bytes": 45441,
-        "sha256": "4d3d688ee0e5ec305dbc8b7d4b09f845a5af16e477204bea10930a3fc0e6b804",
+        "bytes": 47266,
+        "sha256": "6a6dd41d980a837678ef9e5d65a69c752ff4bbc77219f360c97538ff421af65f",
         "status": 200
       },
       "family": "original_footprints",
@@ -29873,8 +29881,8 @@
         "result_json": {
           "filename": "native-original-csv-diagnostics.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-csv-diagnostics.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -29911,9 +29919,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -30094,14 +30102,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "46589",
+        "Content-Length": "48414",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-original-csv-all-controls.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-csv-all-controls.response.json",
-        "bytes": 46589,
-        "sha256": "27a230e36a490b3dbfef2340cdcd4682301941ecf1759ddcad3803683c339aea",
+        "bytes": 48414,
+        "sha256": "fbe71ed438e41eb867ee9dfd156cc10c78562943ca0541897b1473356b006a76",
         "status": 200
       },
       "family": "original_footprints",
@@ -30125,8 +30133,8 @@
         "result_json": {
           "filename": "native-original-csv-all-controls.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-original-csv-all-controls.result_json.json",
-          "bytes": 110,
-          "sha256": "992ef1afef7a80d60a6f36d8bee96e65a2d463b2efc3825525410e8c49600b01",
+          "bytes": 940,
+          "sha256": "b6127a8e189feaa24148f8ace5d144c7f9b2a7088b2a5ad1c0b27dd3d38a4c75",
           "format": "json"
         }
       },
@@ -30163,9 +30171,9 @@
           "error": null
         },
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -30247,14 +30255,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "27063",
+        "Content-Length": "27040",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-event-log-null-first-class-error.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-event-log-null-first-class-error.response.json",
-        "bytes": 27063,
-        "sha256": "189f2598722b50a87a817ce3adc8b0f26625723c17baa6b4eb6c58a9e576acec",
+        "bytes": 27040,
+        "sha256": "9d710c2147df590cdd8285182d66624f9b577820d2b061459e16d204a78edbb4",
         "status": 400
       },
       "family": "original_footprints",
@@ -30290,18 +30298,18 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "selected case-id attribute is missing or null",
+        "message": "KeyError: 'concept:name'",
         "exception_type": "invalid_argument"
       },
       "native_calls": [
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "selected case-id attribute is missing or null",
+            "message": "KeyError: 'concept:name'",
             "exception_type": "invalid_argument"
           }
         },
@@ -30369,7 +30377,7 @@
         "bytes": 4239,
         "sha256": "73ea71681f975eb20a1659d748db0126573f1e6f975287f7fa45484f0da39439"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-arbitrary-extensive-vector.json",
@@ -30387,15 +30395,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "27662",
+        "Content-Length": "27034",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-event-log-all-storage-success.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-event-log-all-storage-success.response.json",
-        "bytes": 27662,
-        "sha256": "8055c7e11e9e2e4388a0fab0debf198210b7e766e68731c21b420a201d6de2ae",
-        "status": 200
+        "bytes": 27034,
+        "sha256": "df1718c4b3a4eb3c3a03eb095892b35c6d7863bf7a0293db1d7cd2d103c7e82d",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_trace_extensive",
@@ -30408,13 +30416,6 @@
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-event-log-all-storage-success.conformance_json.json",
           "bytes": 376,
           "sha256": "5619a4575c3b8a0757053e8d6eb715071b631f079f8c4923ff9743726bff18f5",
-          "format": "json"
-        },
-        "result_json": {
-          "filename": "native-raw-event-log-all-storage-success.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-event-log-all-storage-success.result_json.json",
-          "bytes": 379,
-          "sha256": "b63029773cc613c70c31b6ac837abf1ecfdddcc66d8f996aeda0c648b7b6e00e",
           "format": "json"
         }
       },
@@ -30433,15 +30434,23 @@
         "sha256": "55df4f482e7b03655c4b1a6cfd93705d8df06cf2671bfa93baddcb9176403ea6"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'concept:name'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'concept:name'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -30507,7 +30516,7 @@
         "bytes": 903,
         "sha256": "fcda6fae7e1632a5323e5f1862364dedde79785296453cd04e53d9f84000d511"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-original-violations-vector.json",
@@ -30525,15 +30534,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "5133",
+        "Content-Length": "5075",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-diagnostic-case-resolution-anonymous-and-present-empty.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-diagnostic-case-resolution-anonymous-and-present-empty.response.json",
-        "bytes": 5133,
-        "sha256": "d35e94dcd4909416af75d97879dbe41b2d44af082f149f06dc2e19eb3d3bd418",
-        "status": 200
+        "bytes": 5075,
+        "sha256": "f0d975a673e2e8f625699dc7a32cdb3d1a1578b228595c4bde0cf0633140fcea",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_log_model",
@@ -30557,13 +30566,6 @@
           "bytes": 296,
           "sha256": "6edf45c903ccf990b07a333372f66dc255d02a105f4fbf79e58410d103032e67",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-raw-diagnostic-case-resolution-anonymous-and-present-empty.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-diagnostic-case-resolution-anonymous-and-present-empty.result_json.json",
-          "bytes": 106,
-          "sha256": "07fe237c27a4098df31677507792fafe8f70697261ada3399c3a3790684900d3",
-          "format": "json"
         }
       },
       "model": null,
@@ -30581,15 +30583,23 @@
         "sha256": "aecb451abd78f4c0ef86ae3e8bcc00b57463da12578af5cb9ef567175409e775"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'concept:name'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'concept:name'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -30669,14 +30679,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "5219",
+        "Content-Length": "7044",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-diagnostic-case-resolution-repeated-intrinsic-ids.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-diagnostic-case-resolution-repeated-intrinsic-ids.response.json",
-        "bytes": 5219,
-        "sha256": "9174d8dfe29cd5df7256ce24a9837ac30540137f49974feaf22412754b556eea",
+        "bytes": 7044,
+        "sha256": "dfc4defc6f53600cb79c1fd6e5bd319fcdf249bd3e222ba6e2ce2cc0592f00bf",
         "status": 200
       },
       "family": "original_footprints",
@@ -30705,8 +30715,8 @@
         "result_json": {
           "filename": "native-raw-diagnostic-case-resolution-repeated-intrinsic-ids.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-diagnostic-case-resolution-repeated-intrinsic-ids.result_json.json",
-          "bytes": 107,
-          "sha256": "e209f3cd61f363604402d8c7d41d6caa1bb74c6b41cb0b409aed3729e73d3a51",
+          "bytes": 937,
+          "sha256": "6f26c2fee828714c68ca563b9ae9c618c8357ed876c95388b17f16b94e9ba1b2",
           "format": "json"
         }
       },
@@ -30729,9 +30739,9 @@
       "error": null,
       "native_calls": [
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -30795,7 +30805,7 @@
         "bytes": 959,
         "sha256": "23d36bfcbd2e93f793de28b7d192bd0f011a32141997952008636480312f00a6"
       },
-      "expected_status": 200,
+      "expected_status": 400,
       "uploads": {
         "conformance_file": {
           "filename": "owned-original-violations-vector.json",
@@ -30813,15 +30823,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "6278",
+        "Content-Length": "6176",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-diagnostic-case-resolution-first-class-metadata-only.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-diagnostic-case-resolution-first-class-metadata-only.response.json",
-        "bytes": 6278,
-        "sha256": "bbf954cf5dd784c12e7e08fb70d860a65d7197d6129804becfb6de9f61bcc8b9",
-        "status": 200
+        "bytes": 6176,
+        "sha256": "51b57397ce8e577129078ce32c3ecb7f9c010122cfda1ac08c6fc90203f8d273",
+        "status": 400
       },
       "family": "original_footprints",
       "operation": "diagnostics_log_model",
@@ -30845,13 +30855,6 @@
           "bytes": 254,
           "sha256": "b6bcb783c979f69b6c5900b2d2099ac15cd119b005f122b1c9f0e25aa0638b0c",
           "format": "xes"
-        },
-        "result_json": {
-          "filename": "native-raw-diagnostic-case-resolution-first-class-metadata-only.result_json.json",
-          "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-diagnostic-case-resolution-first-class-metadata-only.result_json.json",
-          "bytes": 128,
-          "sha256": "38781b2af3edb03774606c1c096b0313aa5808de76d1bdc0cf0bef0ad9ea984c",
-          "format": "json"
         }
       },
       "model": null,
@@ -30869,15 +30872,23 @@
         "sha256": "9abb9b17ccb25bfdfbf16d1660160c31e3590762fe74cdeec22148d8855c6fdd"
       },
       "tree": null,
-      "executed": true,
-      "error": null,
+      "executed": false,
+      "error": {
+        "type": "native_error",
+        "message": "KeyError: 'concept:name'",
+        "exception_type": "invalid_argument"
+      },
       "native_calls": [
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
-          "returned": true,
-          "error": null
+          "input_kind": "EventDataView",
+          "returned": false,
+          "error": {
+            "type": "native_error",
+            "message": "KeyError: 'concept:name'",
+            "exception_type": "invalid_argument"
+          }
         },
         {
           "name": "to_xes(source_log)",
@@ -30957,14 +30968,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "7426",
+        "Content-Length": "9455",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-custom-selector-first-match.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-custom-selector-first-match.response.json",
-        "bytes": 7426,
-        "sha256": "b70c79da1f7ec97c84ef64e491e50e90a381b62c1eab31429d616d82d248fa6a",
+        "bytes": 9455,
+        "sha256": "56cd89e8eb8d569dbb660e66583bc791f8d69d26dc27c34f2efafdf284879ab9",
         "status": 200
       },
       "family": "original_footprints",
@@ -30986,8 +30997,8 @@
         "result_json": {
           "filename": "native-raw-custom-selector-first-match.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-custom-selector-first-match.result_json.json",
-          "bytes": 121,
-          "sha256": "2d6417041d174d8c1e260a7cad60121a9df6811b6ecd213276b4d371daabf869",
+          "bytes": 1045,
+          "sha256": "54b0aea437047d995b9128cc29d24b3b3be2e79d35f78b12c6a84fca18cf7b52",
           "format": "json"
         }
       },
@@ -31010,9 +31021,9 @@
       "error": null,
       "native_calls": [
         {
-          "name": "LogModelVariant::diagnostics(log, supplied_violations, case_id_key)",
+          "name": "log_model.get_diagnostics_dataframe(source, supplied_violations, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -31098,14 +31109,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "3922",
+        "Content-Length": "4263",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-raw-source-empty-diagnostics.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-source-empty-diagnostics.response.json",
-        "bytes": 3922,
-        "sha256": "cf8d3412519a35773d3ec9a1289992feaebf57860ae06c12e264c800974afdd4",
+        "bytes": 4263,
+        "sha256": "16599547148f3117d8d0509da2f88bb1b05e6429317865eeba4ee3b986cf692d",
         "status": 200
       },
       "family": "original_footprints",
@@ -31131,8 +31142,8 @@
         "result_json": {
           "filename": "native-raw-source-empty-diagnostics.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-raw-source-empty-diagnostics.result_json.json",
-          "bytes": 2,
-          "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "bytes": 153,
+          "sha256": "af108e12e574e3af891b48a5c967e0218993f65b8a0f4975eec5322817eda70e",
           "format": "json"
         }
       },
@@ -31155,9 +31166,9 @@
       "error": null,
       "native_calls": [
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -38577,14 +38588,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "3258",
+        "Content-Length": "3262",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "preparation-source-invalid.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/preparation-source-invalid.response.json",
-        "bytes": 3258,
-        "sha256": "80cc09d035991c6b22ef11efa053eb6d5741f93149528eff8800021cd07a7949",
+        "bytes": 3262,
+        "sha256": "ebb83a4582ab67c6a2b8726aac36a4977f176eb49b6bb2a274fa03d2f84f69db",
         "status": 400
       },
       "family": "original_footprints",
@@ -38899,14 +38910,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "62187",
+        "Content-Length": "65832",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-intentional-omitted-controls-native-operation-diagnostics_trace_extensive.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-intentional-omitted-controls-native-operation-diagnostics_trace_extensive.response.json",
-        "bytes": 62187,
-        "sha256": "09b791ba73f9573876278c37f21712c5d699854ff1c3e89fc82ecae60164140b",
+        "bytes": 65832,
+        "sha256": "7f934325ece84b3cb5c74769fcc38d329af0bc313e3d4acaffa7479913ffc5be",
         "status": 200
       },
       "family": "original_footprints",
@@ -38934,8 +38945,8 @@
         "result_json": {
           "filename": "native-intentional-omitted-controls-native-operation-diagnostics_trace_extensive.result_json.json",
           "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-intentional-omitted-controls-native-operation-diagnostics_trace_extensive.result_json.json",
-          "bytes": 364,
-          "sha256": "b2cf7f27ac1fc385312199f1231df3728cd89338a28381340aa06b5083f83efd",
+          "bytes": 2024,
+          "sha256": "eddf7b1c86827bba19b2e4c311483ff856abaf889f9e4b640fbd0c842eb82144",
           "format": "json"
         }
       },
@@ -38972,9 +38983,9 @@
           "error": null
         },
         {
-          "name": "TraceExtensiveVariant::diagnostics(log, supplied_extensive_vector, case_id_key)",
+          "name": "trace_extensive.get_diagnostics_dataframe(source, supplied_extensive_vector, case_id_key)",
           "stage": "primary",
-          "input_kind": "EventLog",
+          "input_kind": "EventDataView",
           "returned": true,
           "error": null
         },
@@ -39996,14 +40007,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "4357",
+        "Content-Length": "4361",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "preparation-paired-wtf8-original-source.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/preparation-paired-wtf8-original-source.response.json",
-        "bytes": 4357,
-        "sha256": "f2d7175fc20669baa42d0697948d7ed43210cf06103936b3f4d01655c121828d",
+        "bytes": 4361,
+        "sha256": "26025e5fc6c715758c4a6a8a94d5c8eef099a88301b6470cc1c45e014c51865c",
         "status": 400
       },
       "family": "original_footprints",
@@ -40394,14 +40405,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "6047",
+        "Content-Length": "6051",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-imported-source-paired-wtf8-comment.response.json",
         "path": "src/frontend/tests/fixtures/original-footprints-workbench/captures/native-imported-source-paired-wtf8-comment.response.json",
-        "bytes": 6047,
-        "sha256": "1e1a56728a346d49e278b47feb89be4251c4f6cbe125dafea8497ae285782794",
+        "bytes": 6051,
+        "sha256": "2cfc02fc04de27028f15342f2182547c813afd281d4ad19e4248e08eeca8597f",
         "status": 400
       },
       "family": "original_footprints",

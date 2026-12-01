@@ -74,8 +74,10 @@ inline std::string datetime_message(std::string message) {
 // == (no NaN equals). frame_case_np_unique gives the table with those slices
 // in that order under surrogate case ids; nullopt when the table lacks the
 // column.
-inline std::optional<minera::EventTable> frame_case_np_unique(const minera::EventTable& table,
-                                                              const std::string& case_key) {
+// The groups (row indexes, each the slice from its value's first row) in
+// np.unique's order; nullopt when the table lacks the column.
+inline std::optional<std::vector<std::vector<std::size_t>>> frame_case_np_unique_groups(
+    const minera::EventTable& table, const std::string& case_key) {
   using minera::python::Scalar;
   const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
   if (column == table.columns.end()) return std::nullopt;
@@ -136,7 +138,16 @@ inline std::optional<minera::EventTable> frame_case_np_unique(const minera::Even
     groups.push_back(std::move(rows));
     i = j;
   }
-  return frame_case_groups_detail::regroup_rows(table, at, case_key, groups);
+  return groups;
+}
+
+inline std::optional<minera::EventTable> frame_case_np_unique(const minera::EventTable& table,
+                                                              const std::string& case_key) {
+  const auto groups = frame_case_np_unique_groups(table, case_key);
+  if (!groups) return std::nullopt;
+  const auto at = static_cast<std::size_t>(std::find(table.columns.begin(), table.columns.end(), case_key) -
+                                           table.columns.begin());
+  return frame_case_groups_detail::regroup_rows(table, at, case_key, *groups);
 }
 
 inline std::optional<minera::EventTable> frame_case_regrouped(const minera::EventTable& table,

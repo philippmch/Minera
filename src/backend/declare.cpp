@@ -1208,37 +1208,7 @@ EventTable make_diagnostics_table(
 std::vector<EventAttribute> diagnostics_case_ids(const EventDataView& data, std::size_t results,
                                                  const DeclareDiagnosticsOptions& options) {
   if (options.case_id_key) validate_case_id_key(*options.case_id_key);
-  const std::string key = options.case_id_key.value_or("concept:name");
-  const std::string glue = options.case_id_key.value_or("case:concept:name");
-  switch (data.kind()) {
-    case EventDataKind::kEventLog:
-      return detail::diagnostics_log_case_ids(*data.log(), key, results);
-    case EventDataKind::kEventStream:
-      return detail::diagnostics_record_case_ids(detail::diagnostics_records(*data.stream()), glue, key, results);
-    case EventDataKind::kEventTable:
-    {
-      const auto& table = *data.table();
-      auto records = detail::diagnostics_records(table.columns, table.rows);
-      detail::pandas_frame_records(records);
-      std::vector<bool> absent(table.rows.size(), false);
-      const auto column = std::find(table.columns.begin(), table.columns.end(), glue);
-      if (column != table.columns.end()) {
-        const auto at = static_cast<std::size_t>(column - table.columns.begin());
-        for (std::size_t row = 0; row < table.rows.size(); ++row)
-          absent[row] = at >= table.rows[row].size() || !table.rows[row][at] || table.rows[row][at]->is_null;
-      }
-      const auto identities = detail::pandas_nan_identities(records, table.columns, glue, absent);
-      return detail::diagnostics_record_case_ids(records, glue, key, results, &identities);
-    }
-    case EventDataKind::kLazyEventTable: {
-      const auto table = data.lazy_table()->materialize();
-      auto records = detail::diagnostics_records(table.columns, table.rows);
-      detail::pandas_frame_records(records);
-      detail::polars_copy_records(records);
-      return detail::diagnostics_record_case_ids(records, glue, key, results);
-    }
-  }
-  throw std::invalid_argument("event data: invalid input kind");
+  return detail::diagnostics_view_case_ids(data, results, options.case_id_key);
 }
 
 }  // namespace

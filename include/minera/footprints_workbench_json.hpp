@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -9,7 +10,9 @@ namespace footprints_conformance {
 struct LogModelDiagnostic; struct TraceExtensiveDiagnostic;
 struct FootprintProjection; struct TreeNodeDecoration;
 }
-struct FootprintsWorkbenchDiagnosticsOptions {std::string case_id_key;};
+// Unset (JSON null) is pm4py's default: each trace's concept:name, a flat
+// input grouped by case:concept:name (round HS).
+struct FootprintsWorkbenchDiagnosticsOptions {std::optional<std::string> case_id_key;};
 struct FootprintsWorkbenchCompareOptions {bool check_act_always_executed=false;};
 struct FootprintsWorkbenchDecorationSets {
   FootprintViolations relations;

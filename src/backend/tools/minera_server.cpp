@@ -77,6 +77,8 @@
 #include "../secure_temp.hpp"
 #include "../gzip_codec.hpp"
 #include "../json_utf8.hpp"
+#include "footprints_diagnostics_frame.hpp"
+#include "frame_case_groups.hpp"
 #include "../xes_frame_checks.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
@@ -3914,6 +3916,51 @@ std::optional<std::vector<std::size_t>> declare_case_order(
   return constraint_case_order(source, data, activity_key, case_id_key);
 }
 
+// Declare on an XES upload's log shape (round HS, observed black-box): pm4py's
+// DataFrame Declare meets the frame's cases as np.unique lists the case
+// column (frame_case_np_unique_groups), so typed case ids that numpy cannot
+// order raise its TypeError and the list follows numpy's order. The log
+// keeps one result per merged trace (round AE2): the order of the traces
+// when each np.unique case is one trace, else null (the constraint order,
+// declared: NaN case ids, which numpy keeps apart, or ids equal as numbers).
+std::optional<std::vector<std::size_t>> declare_np_unique_order(
+    const minera::ActiveEventSource& source, const minera::EventLog& log) {
+  if (source.file().format != "xes") return std::nullopt;
+  // The log's traces are the frame's cases by read_xes' case column.
+  const std::string case_id_key = "case:concept:name";
+  const auto view = source.view(minera::EventDataKind::kEventTable);
+  const auto& table = *view.table();
+  const auto groups = frame_case_np_unique_groups(table, case_id_key);
+  if (!groups) return std::nullopt;
+  const auto at = static_cast<std::size_t>(std::find(table.columns.begin(), table.columns.end(), case_id_key) -
+                                           table.columns.begin());
+  // The merged log lists the frame's case ids in order of first appearance;
+  // the rows of a trace without an id (adjacent) stay a trace of their own.
+  std::map<std::string, std::size_t> trace_of;
+  std::vector<std::string> row_key(table.rows.size());
+  for (std::size_t r = 0; r < table.rows.size(); ++r) {
+    const auto& row = table.rows[r];
+    const bool missing = at >= row.size() || !row[at] || row[at]->is_null;
+    if (missing)
+      row_key[r] = r > 0 && row_key[r - 1].rfind("\x01", 0) == 0 ? row_key[r - 1] : "\x01" + std::to_string(r);
+    else
+      row_key[r] = "\x02" + row[at]->value;
+    trace_of.try_emplace(row_key[r], trace_of.size());
+  }
+  if (trace_of.size() != log.traces.size()) return std::nullopt;
+  std::vector<std::size_t> order;
+  std::vector<bool> seen(log.traces.size(), false);
+  for (const auto& rows : *groups) {
+    if (rows.empty()) return std::nullopt;
+    const auto found = trace_of.find(row_key[rows.front()]);
+    if (found == trace_of.end() || seen[found->second]) return std::nullopt;
+    seen[found->second] = true;
+    order.push_back(found->second);
+  }
+  if (order.size() != log.traces.size()) return std::nullopt;
+  return order;
+}
+
 std::optional<std::vector<std::size_t>> constraint_case_order(
     const minera::ActiveEventSource& source, const minera::EventLog& log) {
   return constraint_case_order(source, minera::EventDataView(log), "concept:name",
@@ -4518,6 +4565,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     auto declare_options = params.declare_options;
     auto declare_conformance_options = params.declare_conformance_options;
     if (declare_keyed) declare_options.activity_key = declare_conformance_options.activity_key = "concept:name";
+    // numpy's TypeError would fail every family of the mine (the GU1-2
+    // whole-mine rule), so the mine keeps the constraint order there
+    // (declared); /api/discover-constraints raises it.
+    const auto declare_order = [&]() -> std::optional<std::vector<std::size_t>> {
+      if (!xes_input || declare_typed || declare_keyed) return std::nullopt;
+      try {
+        return declare_np_unique_order(*active_source, log);
+      } catch (const std::invalid_argument&) {
+        return std::nullopt;
+      }
+    }();
     const auto& declare_log = declare_keyed ? declare_keyed->log : log;
     auto declare = declare_typed ? declare_typed->model
                                  : minera::discover_declare_as_uploaded(declare_log, declare_options);
@@ -4812,6 +4870,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     checkpoint("Writing the response");
     const minera::AnalysisConstraintCaseOrder constraint_list_order(
         constraint_order ? &*constraint_order : nullptr);
+    const minera::AnalysisDeclareCaseOrder declare_list_order(declare_order ? &*declare_order : nullptr);
     std::string body = minera::analysis_json(
         dataset, log, frame_dfg_order ? minera::frame_dfg_graph(graph, log, *frame_dfg_order) : graph,
         &tree, &net, &heuristics, &conformance,
@@ -8222,10 +8281,15 @@ void handle_constraint_discovery(const httplib::Request& request,
                : constraint_case_order(*session->active_source, session_selected_view(*session),
                      params.log_skeleton.activity_key, params.log_skeleton.case_id_key))
         : std::nullopt;
+    std::optional<std::vector<std::size_t>> declare_np_order;
     if (family == "declare") {
       // An upload's log is pm4py's DataFrame there, whose discovery reads
       // each case as a slice of the frame's rows (discover_declare_as_uploaded).
       const auto declare_view = session_selected_view(*session);
+      // Round HS: np.unique's TypeError and order on an XES log shape.
+      if (session->active_source && declare_view.kind() == minera::EventDataKind::kEventLog &&
+          (params.declare_options.activity_key.empty() || params.declare_options.activity_key == "concept:name"))
+        declare_np_order = declare_np_unique_order(*session->active_source, *declare_view.log());
       declare = declare_view.kind() == minera::EventDataKind::kEventLog
           ? minera::discover_declare_as_uploaded(*declare_view.log(), params.declare_options)
           : minera::discover_declare(declare_view, params.declare_options);
@@ -8380,14 +8444,14 @@ void handle_constraint_discovery(const httplib::Request& request,
       catch (const std::exception& error) { diagnostics_error = error.what(); }
     }
     std::string result = "null", result_error;
-    if (session->log_ready) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); const minera::AnalysisConstraintCaseOrder constraint_list_order(constraint_order ? &*constraint_order : nullptr); result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
+    if (session->log_ready) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); const minera::AnalysisConstraintCaseOrder constraint_list_order(constraint_order ? &*constraint_order : nullptr); const minera::AnalysisDeclareCaseOrder declare_list_order(declare_np_order ? &*declare_np_order : nullptr); result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       skeleton ? &*skeleton : nullptr, skeleton_conformance ? &*skeleton_conformance : nullptr,
       declare ? &*declare : nullptr, declare_conformance ? &*declare_conformance : nullptr); } catch (const std::exception& error) { result_error = error.what(); }
     const auto quote = minera::embedding_runtime::detail::escape_json;
     const auto native_result = declare
-        ? [&] { const auto ordered = in_constraint_order(*declare_conformance, constraint_order); return minera::serialize_active_source_declare_json(*declare, &ordered); }()
+        ? [&] { const auto ordered = in_constraint_order(*declare_conformance, declare_np_order ? declare_np_order : constraint_order); return minera::serialize_active_source_declare_json(*declare, &ordered); }()
         : skeleton_frame_conformance ? minera::serialize_active_source_skeleton_json(*skeleton, &*skeleton_frame_conformance)
         : [&] { const auto ordered = in_constraint_order(*skeleton_conformance, constraint_order); return minera::serialize_active_source_skeleton_json(*skeleton, &ordered); }();
     const auto optional_json = [](const std::string& value) { return value.empty() ? std::string("null") : value; };

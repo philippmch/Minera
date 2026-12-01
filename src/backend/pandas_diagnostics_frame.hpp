@@ -345,4 +345,43 @@ inline void polars_copy_records(std::vector<std::vector<EventAttribute>>& record
   }
 }
 
+// The case ids get_diagnostics_dataframe reads from `data` (round HS: shared
+// by the log skeleton, Declare and footprints diagnostics): an unset key reads
+// each trace's concept:name and groups a flat input by case:concept:name; an
+// explicit key does both with itself. A pandas frame's NaN cells follow
+// to_dict("records"), the Polars copy's cells its dtypes.
+inline std::vector<EventAttribute> diagnostics_view_case_ids(const EventDataView& data, std::size_t results,
+                                                             const std::optional<std::string>& case_id_key) {
+  const std::string key = case_id_key.value_or("concept:name");
+  const std::string glue = case_id_key.value_or("case:concept:name");
+  switch (data.kind()) {
+    case EventDataKind::kEventLog:
+      return diagnostics_log_case_ids(*data.log(), key, results);
+    case EventDataKind::kEventStream:
+      return diagnostics_record_case_ids(diagnostics_records(*data.stream()), glue, key, results);
+    case EventDataKind::kEventTable: {
+      const auto& table = *data.table();
+      auto records = diagnostics_records(table.columns, table.rows);
+      pandas_frame_records(records);
+      std::vector<bool> absent(table.rows.size(), false);
+      const auto column = std::find(table.columns.begin(), table.columns.end(), glue);
+      if (column != table.columns.end()) {
+        const auto at = static_cast<std::size_t>(column - table.columns.begin());
+        for (std::size_t row = 0; row < table.rows.size(); ++row)
+          absent[row] = at >= table.rows[row].size() || !table.rows[row][at] || table.rows[row][at]->is_null;
+      }
+      const auto identities = pandas_nan_identities(records, table.columns, glue, absent);
+      return diagnostics_record_case_ids(records, glue, key, results, &identities);
+    }
+    case EventDataKind::kLazyEventTable: {
+      const auto table = data.lazy_table()->materialize();
+      auto records = diagnostics_records(table.columns, table.rows);
+      pandas_frame_records(records);
+      polars_copy_records(records);
+      return diagnostics_record_case_ids(records, glue, key, results);
+    }
+  }
+  throw std::invalid_argument("event data: invalid input kind");
+}
+
 }  // namespace minera::detail

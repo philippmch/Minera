@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HR (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HS (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11620,6 +11620,90 @@ Full build 0 errors (671 steps after the header change); full ctest 708/708
 (-j2, four resumable parts, 31 min; eb1's date fix rerun alone); the 16
 manifests replayed 2,673 responses unchanged on the final binary.
 Harness and probes: `review-harness/round-hr/`.
+
+Round HS re-reviewed HR. HR's CI run 46561715863 passed macOS ctest, the
+frontend, the Python scripts and the parity verifier; its Linux and
+Windows jobs were still running at HS's handoff (watch
+minera_petri_analysis_tests on Windows, HQ's one-off SegFault).
+HS1 the original footprints workbench's diagnostics operations
+(`log_model.get_diagnostics_dataframe`,
+`trace_extensive.get_diagnostics_dataframe`, standalone and through
+`include_diagnostics`) now return pm4py's DataFrame as a table, built by
+the same model as HR1's (`tools/footprints_diagnostics_frame.hpp` over
+the shared `detail::diagnostics_view_case_ids` in
+pandas_diagnostics_frame.hpp, which the log skeleton and Declare tables
+now call too): the input converted to an EventLog with the parameters,
+each trace's attributes[case_id_key] (KeyError when absent, so
+"case_id", "case:concept:name" and "" raise, and a raw log without
+concept:name raises `KeyError: 'concept:name'`) and results[i]
+(IndexError when they run out, extra results ignored); the case_id column
+in pandas' dtype, the counts int64, the flags bool (log_model: case_id,
+num_violations, is_fit; trace_extensive: case_id, is_fit =
+is_footprints_fit, the four violation counts, min_length_fit); no rows
+give a frame without columns. The `case_id_key` option is pm4py's
+optional (JSON null by default, echoed as null; HR's binary listed one
+record per result keyed by text and defaulted the key to the case
+column). Sweep `ct/fpdiag.py` (both operations, supplied results short
+and long, keys unset, concept:name, T1..T6, case:concept:name, case_id)
+on hrT's 120 files x log, stream, dataframe and lazyframe and 12 files of
+hfA, hfN, hcS and hnZ: 0 differing.
+HS2 /api/mine's Declare conformance on XES sessions keyed by typed case
+ids meets the cases as pm4py's frame Declare does (HR3's
+`frame_case_np_unique`, split into `frame_case_np_unique_groups`): on the
+dataframe shape the conformance runs over the np.unique slices of the
+frame and lists their results in that order; on the log shape (the
+legacy mine handler, read_xes' merged cases) the np.unique groups are
+mapped to the log's traces by the first appearance of their case cells
+and the results listed in that order (`declare_np_unique_order`,
+`AnalysisDeclareCaseOrder`). /api/discover-constraints' Declare on log
+sessions follows the same order and raises numpy's TypeError for case
+ids it cannot order, as pm4py does. Other activity keys keep the typed
+frame paths of rounds HA and HB. Sweep `ct/dcx.py` (XESLOG=frame,
+also CONSTR=1 for discover-constraints) on hrT: dataframe 0 differing of
+120 (HR: 31 one-sided TypeErrors, 13 messages, 6 conformance lists, 4
+models); log shape 72 of the 76 files pm4py's frame Declare accepts equal,
+discover-constraints also equal on the 44 it rejects; Z, C, A and X banks
+(15 files x log, dataframe, lazyframe) unchanged and equal. Residuals
+(declared): on /api/mine's log shape numpy's TypeError (44 hrT files with
+mixed case ids, any XES upload with named and unnamed traces) is not
+raised, because the legacy mine would fail every family (the GU1-2
+whole-mine rule; rounds GF, GG and the concept drift tests rely on those
+mines); the Declare list keeps the earlier constraint order there. hrT
+t100039, t100059, t100072 and t100087, whose NaN case ids or equal
+numbers (1, 1.0, True) make np.unique's slices cross read_xes' merged
+traces, have no one-to-one mapping on the log shape and keep that order
+too.
+The object column's NaN identity across two adjacent NaN-named traces and
+dates beside gaps in a datetime column were not reached.
+Suite: the new HS test (83 cases: 32 footprints diagnostics, 51 Declare
+mine; 37 Declare cases fail on a binary without HS2, the footprints cases
+follow HS1's table form); the footprints workbench JSON unit test reads
+the null default key; 55 captures of the original footprints workbench
+manifest changed as modelled (tables, the null key echo, pm4py's KeyError
+and IndexError messages) and were refreshed; frontend vitest 10,734 and
+tsc pass. Full build 0 errors (1,118 steps); full ctest 709 (-j2, four
+parts, 40 min) found 6 older server tests broken by a first HS2 cut (the
+log-shape mine failing on numpy's TypeError, the unique slices under
+custom activity keys), both fixed; the 58 server tests then passed; the
+16 manifests replayed 2,673 responses unchanged on the final binary.
+Harness and probes: `review-harness/round-hs/`.
+
+Next round (HT) should start by re-reviewing round HS:
+
+- HS's CI run, and HR's Linux and Windows jobs (the petri analysis
+  SegFault on Windows);
+- the object column's NaN identity across two adjacent traces that both
+  hold a NaN name, and dates beside gaps in a datetime column;
+- the Declare conformance on /api/mine's lazyframe shape and the other
+  routes that check a Declare model on frame sessions under typed keys;
+- the footprints conformance through the workbench's other operations on
+  frame sessions with typed keys;
+- the declared residuals (HF's..HS's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HS (kept for its older items):
 
 Next round (HS) should start by re-reviewing round HR:
 

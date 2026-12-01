@@ -40,6 +40,20 @@ class AnalysisConstraintCaseOrder {
   const std::vector<std::size_t>* previous_;
 };
 
+// While an instance lives on a thread, the "declare_conformance" list
+// follows this order instead (round HS: pm4py's DataFrame Declare meets the
+// cases as np.unique lists them, its log skeleton as groupby does).
+class AnalysisDeclareCaseOrder {
+ public:
+  explicit AnalysisDeclareCaseOrder(const std::vector<std::size_t>* order);
+  ~AnalysisDeclareCaseOrder();
+  AnalysisDeclareCaseOrder(const AnalysisDeclareCaseOrder&) = delete;
+  AnalysisDeclareCaseOrder& operator=(const AnalysisDeclareCaseOrder&) = delete;
+
+ private:
+  const std::vector<std::size_t>* previous_;
+};
+
 // The "traces" array analysis_json writes inline (from "[" to "]"), byte for
 // byte, for the same log and graph. GET /api/traces serves it on demand to a
 // client that mined with include_traces=false; that mining response carries
