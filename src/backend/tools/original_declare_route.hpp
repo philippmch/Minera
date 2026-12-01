@@ -68,7 +68,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
     std::optional<minera::DeclareDiagnosticsOptions> submitted_diagnostics;
     std::optional<minera::DeclarePlayoutOptions> playout_options;
     std::set<std::string> conformance_members, diagnostics_members, playout_members;
-    bool include_diagnostics = false, check_generated = false, executed = false;
+    bool include_diagnostics = false, check_generated = false, executed = false, regrouped = false;
     std::string input_shape = multiple ? (supplied("mining_input_shape") ? field("mining_input_shape") : "log") :
       operation == "conformance_word" ? "word" : operation == "conformance_trace" ? "trace" : "";
     const auto table_json = [](const minera::EventTable* value) {
@@ -193,7 +193,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
           conformance_options->case_id_key = csv_frame_key(*source, Role::kCaseId, conformance_options->case_id_key);
         }
         if (diagnostics_options)
-          diagnostics_options->case_id_key = csv_frame_key(*source, Role::kCaseId, diagnostics_options->case_id_key);
+          if (diagnostics_options->case_id_key) diagnostics_options->case_id_key = csv_frame_key(*source, Role::kCaseId, *diagnostics_options->case_id_key);
       }
       input_before = input_snapshot();
       // A key whose objects are other than text checks pm4py's objects
@@ -282,7 +282,8 @@ void handle_original_declare_workbench(const httplib::Request& request,
       // as its slice of the frame's rows (traces that share a name apart in
       // the file); the diagnostics table below keeps the merged cases.
       if (conformances && !typed_used && source && source->file().format == "xes" &&
-          source->selected_kind() != minera::EventDataKind::kEventStream) {
+          source->selected_kind() != minera::EventDataKind::kEventStream &&
+          source->selected_kind() != minera::EventDataKind::kEventLog) {
         const auto view = [&]() -> minera::EventDataView {
           if (operation == "conformance_view") return source->selected_view();
           switch (source->selected_kind()) {
@@ -293,7 +294,19 @@ void handle_original_declare_workbench(const httplib::Request& request,
           }
           return source->selected_view();
         }();
-        listed = minera::check_declare_conformance_frame_slices(view, model, *conformance_options);
+        // A pandas frame's cases as np.unique lists them, in its order (round
+        // HR): typed case ids sort as numpy sorts them or raise its TypeError.
+        std::optional<minera::EventTable> unique_cases;
+        if (view.kind() == minera::EventDataKind::kEventTable) {
+          (void)minera::declare_pandas_conformance_table(*view.table(), *conformance_options);
+          unique_cases = frame_case_np_unique(*view.table(), conformance_options->case_id_key);
+        }
+        if (unique_cases) {
+          listed = minera::check_declare_conformance_frame_slices(minera::EventDataView(*unique_cases), model, *conformance_options);
+          regrouped = true;
+        } else {
+          listed = minera::check_declare_conformance_frame_slices(view, model, *conformance_options);
+        }
       }
       executed = true;
       if (generated && check_generated) {
@@ -306,7 +319,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
           if (generated_conformance)
             invoke("declare_conformance_diagnostics(generated_log, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(*generated, *generated_conformance, *diagnostics_options);});
           else if (operation == "conformance_view")
-            invoke("declare_conformance_diagnostics(source_view, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(source_view(), *conformances, *diagnostics_options);});
+            invoke("declare_conformance_diagnostics(source_view, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(source_view(), regrouped && listed ? *listed : *conformances, *diagnostics_options);});
           else {
             switch (source->selected_kind()) {
               case minera::EventDataKind::kEventLog:
@@ -314,7 +327,9 @@ void handle_original_declare_workbench(const httplib::Request& request,
               case minera::EventDataKind::kEventStream:
                 invoke("declare_conformance_diagnostics(source_stream, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(frame.stream ? *frame.stream : source->checked_stream(), *conformances, *diagnostics_options);}); break;
               case minera::EventDataKind::kEventTable:
-                invoke("declare_conformance_diagnostics(source_table, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(source_table(), *conformances, *diagnostics_options);}); break;
+                // pm4py pairs the frame's cases (first rows) with its list,
+                // in np.unique's order (round HR).
+                invoke("declare_conformance_diagnostics(source_table, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(source_table(), regrouped && listed ? *listed : *conformances, *diagnostics_options);}); break;
               case minera::EventDataKind::kLazyEventTable:
                 invoke("declare_conformance_diagnostics(source_lazy, results, options)", [&] {diagnostics = minera::declare_conformance_diagnostics(source_lazy(), *conformances, *diagnostics_options);}); break;
             }
@@ -328,8 +343,10 @@ void handle_original_declare_workbench(const httplib::Request& request,
     const std::string result_json = scalar ? "{\"type\":\"conformance\",\"value\":" + minera::serialize_declare_workbench_conformance_json(*scalar) + '}' :
       conformances ? "{\"type\":\"conformance_vector\",\"value\":" + minera::serialize_declare_workbench_conformance_json(
           // An XES source's list in pm4py's DataFrame case order; the derived
-          // diagnostics table keeps the frame's (file) order.
-          in_constraint_order(listed ? *listed : *conformances, source && conformance_options
+          // diagnostics table keeps the frame's (file) order. The log shape
+          // is read_xes' EventLog, checked in its own trace order (round HR).
+          in_constraint_order(listed ? *listed : *conformances, source && conformance_options && !regrouped &&
+                                  source->selected_kind() != minera::EventDataKind::kEventLog
               ? declare_case_order(*source, source->selected_view(), conformance_options->activity_key,
                                       conformance_options->case_id_key)
               : std::nullopt)) + '}' :

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HQ (2026-11-05 to 2026-11-30, cloud container)
+## Review-fix loop, rounds T–HR (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11538,6 +11538,105 @@ full ctest 707/707 (-j2, in four resumable parts of 180 tests, 34 min); the 16 m
 intended and was refreshed (above), and its vitest file passes (138 tests);
 no Python script test change.
 Harness and probes: `review-harness/round-hq/`.
+
+Round HR re-reviewed HQ. HQ's CI run 46537922342 passed Linux and macOS
+ctest, the frontend, the Python scripts and the parity verifier; HP's
+Windows job in run 46520949523 passed. HQ's Windows ctest failed 2 of 652:
+minera_review_eb1_tests' OCEL document bank (3 of 1,400 rows), because the
+job ran past midnight into December and dateutil fills a missing month from
+today, so "31st" reads in December where the November capture raised "day
+is out of range for month" (the bank now compares such rows only in a
+month as long as the capture's; Linux would have failed the same way from
+December 1), and minera_petri_analysis_tests with a SegFault after 0.01 s
+and no output (unchanged code, green on every earlier Windows run and on
+Linux/macOS; watch HR's Windows job). A new bank `hrT` (`gen/genhr.py`, 120 files, seeds 100000-100120:
+XES logs whose trace concept:name and T1..T6 attributes are typed: ints,
+floats with NaN and -0.0, bools, dates, text, gaps, mixed; every third file
+a CSV with case: columns) exercises typed case ids.
+HR1 the log skeleton and Declare diagnostics tables
+(`log_skeleton_conformance_diagnostics`, `declare_conformance_diagnostics`,
+the workbenches' standalone `diagnostics` and `include_diagnostics`) now
+follow pm4py's `get_diagnostics_dataframe` (src/backend/
+pandas_diagnostics_frame.hpp): the input is converted to an EventLog with
+the parameters (a stream's or frame's rows grouped by the key in order of
+first appearance, each trace's attributes the first row's case: columns
+with the prefix stripped, concept:name defaulting to the group value);
+each trace then reads attributes[key] (KeyError when absent) and
+results[i] (IndexError when the results run out; extra results are
+ignored); the case_id column takes pandas' dtype (ints beside floats or
+NaN float64, dates beside NaN NaT). The key's default is pm4py's: unset
+(JSON null, `std::optional`) reads each trace's concept:name and groups a
+frame by case:concept:name, so an explicit "case:concept:name" raises
+`KeyError: 'case:concept:name'` and an explicit "concept:name" groups a
+frame by its activities, as pm4py does. The NaN objects of a pandas case
+column follow `to_dict("records")`: a float64 column's NaN rows are cases
+apart; an object column's filled gaps share one NaN, a trace's own NaN
+value one object per trace. The options echo `{"case_id_key":null}` for the
+default (the frontend validators accept it). Sweeps `ct/lsdiag.py`
+(standalone, supplied results, keys unset, concept:name, T1..T6,
+case:concept:name, K1; RES=short) and `ct/dcdiag.py` on hrT's 120 files x
+log, stream, dataframe and lazyframe: 0 differing (HQ's binary aliased
+every case: key to the case id, refused results of another count and
+listed NaN cases apart from pm4py).
+HR2 the log skeleton workbench's conformance on an XES upload's frames
+keyed by typed case ids meets the cases as pm4py's frame grouping does
+(`tools/frame_case_groups.hpp`: pandas' groupby(sort=True, dropna=True)
+through `python::groupby`, numpy's TypeError for a date beside a number
+with 'datetime.datetime' in the message; the Polars copy's
+group_by(maintain_order) with str() objects and one null group), and both
+workbenches list the log shape's results in read_xes' trace order (the
+DataFrame case-order reordering applied there before).
+HR3 the Declare workbench on a pandas frame meets the cases as
+np.unique(case column, return_index, return_counts) lists them
+(`frame_case_np_unique`): numbers alone sort as numbers (NaN last, one
+value), other columns through numpy's stable object argsort with Python's
+comparisons (the first TypeError raised), each case the frame's rows from
+its value's first row on; the derived diagnostics pair the frame's cases
+with that list. Sweep `ct/dcdiag.py` dataframe: 0 differing of 120 x 3 keys
+(before: 31 one-sided TypeErrors, 3 messages, 4 lists, 2 orders, 17
+diagnostics tables per key).
+HR4 the footprints conformance results under a typed key (HQ3's residual):
+log_model's violations and log_extensive's pairs and start/end
+activities are named by the log footprint's first objects, each
+trace_extensive result by its trace's, and pm4py answers equal trace
+footprints (== on the objects, 0.0 beside -0.0) with the first one's
+result, so a later trace shows the first trace's objects. Sweep
+`ct/fpconf.py` (MODEL=heuristic, keys concept:name, K1..K6: violations,
+log_extensive, trace_extensive, precision, fitness): 0 differing on the
+log shape (hnZ, hcS, hfN 6 files, hfA 8), the dataframe and lazyframe
+shapes (8 files per bank); hfA files over 90 s in pm4py's heuristics
+footprints are skipped.
+The Declare workbench's `check_generated` was checked against pm4py's
+Declare playout log: its traces are named "0".."n-1", the default
+diagnostics read them and an explicit "case:concept:name" raises KeyError
+on both. The original footprints workbench on typed keys was not reached.
+Suite: the new HR test (93 cases: 31 fail on HQ's binary, 0 on HR's;
+PYTHONHASHSEED=1 regenerates the same expectations); unit tests of the log
+skeleton and Declare diagnostics follow pm4py's lookup (a case: key on a
+frame raises KeyError); 56 captures of the two workbench manifests changed
+as modelled (the default key's null echo, pm4py's KeyError and IndexError
+messages) and were refreshed; frontend vitest 10,734 and tsc pass.
+Full build 0 errors (671 steps after the header change); full ctest 708/708
+(-j2, four resumable parts, 31 min; eb1's date fix rerun alone); the 16
+manifests replayed 2,673 responses unchanged on the final binary.
+Harness and probes: `review-harness/round-hr/`.
+
+Next round (HS) should start by re-reviewing round HR:
+
+- HR's CI run, and HQ's Windows job;
+- the original footprints workbench (`/api/footprints-workbench`) on typed
+  keys and its diagnostics operations;
+- the Declare conformance on /api/mine's frame sessions with typed case
+  ids (HR3 is the workbench's; the mine reorders by `declare_case_order`);
+- the object column's NaN identity across two adjacent traces that both
+  hold a NaN name (modelled as one object), and dates beside gaps in a
+  datetime column (no TypeError in numpy);
+- the declared residuals (HF's..HR's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HR (kept for its older items):
 
 Next round (HR) should start by re-reviewing round HQ:
 

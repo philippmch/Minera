@@ -4179,14 +4179,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59513",
+        "Content-Length": "59473",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-log.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance-log.response.json",
-        "bytes": 59513,
-        "sha256": "347e294ea13856b6ef546bc6052cea16a7d82559ed6b19c92d51a3b5b767f8ca",
+        "bytes": 59473,
+        "sha256": "b7383109c65638a4600211bd7eb1a8d05f930073f0bc565c6ee4850ae820c48a",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4288,14 +4288,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59525",
+        "Content-Length": "59485",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance-stream.response.json",
-        "bytes": 59525,
-        "sha256": "e033cf3354088bd321a02aa547725d02842bc8269f827ac3393d11d7018ab297",
+        "bytes": 59485,
+        "sha256": "0fbe2acca94ba7e08e84f525762a714cc4ce3d481adc6f5bbcdb3e7916a6b24d",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4397,14 +4397,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59529",
+        "Content-Length": "59489",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance-dataframe.response.json",
-        "bytes": 59529,
-        "sha256": "81e5796302338f5bd1c87338c07e634749aaa20d0ad4e6fe27de79582c63f553",
+        "bytes": 59489,
+        "sha256": "242f8570884b021309278cd5d27b0089b1a879cda2c80e2f4bf5ed7c766ba16c",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4506,14 +4506,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59527",
+        "Content-Length": "59487",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance-lazyframe.response.json",
-        "bytes": 59527,
-        "sha256": "ca02daa5511ae5532c871950a5eff8d3b71909ac6dcfc853b7dcf2d466dd4cbf",
+        "bytes": 59487,
+        "sha256": "494c5108bdff421bd53e8c044b2f1f7396d23085e1f6a420792f7892b7b9e841",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4615,14 +4615,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59520",
+        "Content-Length": "59480",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-log.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance_view-log.response.json",
-        "bytes": 59520,
-        "sha256": "9e061b45a12ca043accfde4fe0304ebc0cba172e7bbb45a6bdac196780f68c81",
+        "bytes": 59480,
+        "sha256": "a2d7f883a501e460e3469e67508b8e81d14c1194049ee8d677ee06af6ed017b0",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4724,14 +4724,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59526",
+        "Content-Length": "59486",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance_view-stream.response.json",
-        "bytes": 59526,
-        "sha256": "5ab2c910563e37f4df83e309443842873f36ced4f0435d8c2af781132c38ae1c",
+        "bytes": 59486,
+        "sha256": "2cc0f3c845a67e41d895170d9d4e6a2b8a4b757229a47ce7228fc4fc37b1c915",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4833,14 +4833,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59532",
+        "Content-Length": "59492",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance_view-dataframe.response.json",
-        "bytes": 59532,
-        "sha256": "e5e5e61cc45d9b9eec37ad1d34d94c0898b619b7a80a08be28dcd8416674a02c",
+        "bytes": 59492,
+        "sha256": "ba9543b9ff218a6affce2d91b9a9c6e3d0acc14dd56f4bef2f9728cb0e30e309",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -4942,14 +4942,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59532",
+        "Content-Length": "59492",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-conformance_view-lazyframe.response.json",
-        "bytes": 59532,
-        "sha256": "e2c3e9a784bcf702a16fb635c2f51f8667e2408690772c869a9a376001e62281",
+        "bytes": 59492,
+        "sha256": "5d5fd37bee476e22eec67440b389318546fda1376534c7f3b619d2dab2f0099e",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -5654,14 +5654,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82180",
+        "Content-Length": "82140",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics-log.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics-log.response.json",
-        "bytes": 82180,
-        "sha256": "9b6b42dbe51826c2d2cb6d75de8aa55d5205dde9f59efac3ab7059aac584254e",
+        "bytes": 82140,
+        "sha256": "ab681cd6c796d75217022b2384c3fdc9d2fd82904beb9f7da47c9cba1b39dea1",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -5741,14 +5741,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82189",
+        "Content-Length": "82149",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics-stream.response.json",
-        "bytes": 82189,
-        "sha256": "801c28c538d8b3b61c874c9856aa4d40dc9425eea64b92f5051fe01d29fbd85a",
+        "bytes": 82149,
+        "sha256": "2cd80d218de6064aed5155497ff3b288548188469f8475c8ba00c73506e882bb",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -5828,14 +5828,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82194",
+        "Content-Length": "82154",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics-dataframe.response.json",
-        "bytes": 82194,
-        "sha256": "ed0974b5ace7ef5e93c202f49e6e78a63b534b47323a7dad83edf2ed857d9555",
+        "bytes": 82154,
+        "sha256": "699a6676902a73ccaa8e7012e3db660f041ddfaef08b2f9f92edacbf03bb2b40",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -5915,14 +5915,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82193",
+        "Content-Length": "82153",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics-lazyframe.response.json",
-        "bytes": 82193,
-        "sha256": "6ee5b479740379db52703ef03843b764c418a36a66bc8d6bc61c4cf96b512952",
+        "bytes": 82153,
+        "sha256": "a47ee61339e961d55788c3d129d9d6cd30e716874ae105c6d1e33b1316cab6e7",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6002,14 +6002,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82186",
+        "Content-Length": "82146",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics_view-log.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics_view-log.response.json",
-        "bytes": 82186,
-        "sha256": "ed15b87325bc20752bf1bd85eec96f8c6b33accec7f6df0dff1dd9d7522d44a0",
+        "bytes": 82146,
+        "sha256": "6b9d992e8bc6dc5d4cc3ab9505ce18cab88faccab6a88e3c9485a40ffbf474f7",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6089,14 +6089,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82192",
+        "Content-Length": "82152",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics_view-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics_view-stream.response.json",
-        "bytes": 82192,
-        "sha256": "59a945d61bc56be73f43632c42c658f2330a7e1d21cfde963f6bbdc048c24611",
+        "bytes": 82152,
+        "sha256": "04b9a1f48deaf3de8a66c016b4a2a4e189ce677de917d5dc5351e69af4ce7da5",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6176,14 +6176,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82198",
+        "Content-Length": "82158",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics_view-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics_view-dataframe.response.json",
-        "bytes": 82198,
-        "sha256": "6caff24b32ec3ea438bba079693aa914425f69c2d728e2d3678a630a7df16d67",
+        "bytes": 82158,
+        "sha256": "05f88786c82f1ef8a90a9fb8e9064e3259ef5a23302f0d9c521ad76c79a86eb7",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6263,14 +6263,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82198",
+        "Content-Length": "82158",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-standalone-diagnostics_view-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/native-standalone-diagnostics_view-lazyframe.response.json",
-        "bytes": 82198,
-        "sha256": "998f8e2b4d2674ee58a16d24ae0b0c0b5a80bd5fe001c4351ebbe9cbca2d344b",
+        "bytes": 82158,
+        "sha256": "2742ec3f2443fac28da7e9a7bc5a08a823fb594f6bbbd3c2e6db010f74589fab",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6354,14 +6354,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82347",
+        "Content-Length": "82307",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-derived-diagnostics-log.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/typed-derived-diagnostics-log.response.json",
-        "bytes": 82347,
-        "sha256": "1159c997abd988e57641b25e736abceebb8c3650c5b5b055f89c3de79e0d6085",
+        "bytes": 82307,
+        "sha256": "78b619dca49aca9baa92522d5ef5623f3809579237ab90872d784e30f177d194",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6461,14 +6461,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82359",
+        "Content-Length": "82319",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-derived-diagnostics-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/typed-derived-diagnostics-stream.response.json",
-        "bytes": 82359,
-        "sha256": "67c84aa4b191ed9d5398fe83d1b7876242d667e450faaa310747113c49709fbd",
+        "bytes": 82319,
+        "sha256": "233512532b4c98d9e655f3f80da1bad118fccdc59e7242d73f29717971541bbe",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6568,14 +6568,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82363",
+        "Content-Length": "82323",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-derived-diagnostics-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/typed-derived-diagnostics-dataframe.response.json",
-        "bytes": 82363,
-        "sha256": "61fb7eb15bd74046a69d84db2689813334dbae494fcdec77a0196518d46a5911",
+        "bytes": 82323,
+        "sha256": "7e2ec51e1fb412c3bc8c13abf8586f52968d79a79e40724389181711a8a42e12",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6675,14 +6675,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82361",
+        "Content-Length": "82321",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-derived-diagnostics-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/typed-derived-diagnostics-lazyframe.response.json",
-        "bytes": 82361,
-        "sha256": "544f478eb7dcef9c145ab2f45e69582c612f17334fa0f0929f373579a4734c9f",
+        "bytes": 82321,
+        "sha256": "e7860d03adbb449a8df5fdc8ce63154d857a8e7224d489a502081e3283b440a3",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6786,14 +6786,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "87061",
+        "Content-Length": "86969",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "derived-diagnostics-independent-regroup-error.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/derived-diagnostics-independent-regroup-error.response.json",
-        "bytes": 87061,
-        "sha256": "836b9ff04e67a2a469a49027bf61e6487304e3f96e9513322916fb581d99c37b",
+        "bytes": 86969,
+        "sha256": "a4aa2e40e8c8785bfc80d5cfaa61a3b58f373a52b12161207df196967cfd4c8e",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6841,7 +6841,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton diagnostics: result count does not match trace count"
+            "message": "KeyError: 'regroup'"
           }
         }
       ]
@@ -6891,14 +6891,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58495",
+        "Content-Length": "58411",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "derived-diagnostics-independent-missing-error.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/derived-diagnostics-independent-missing-error.response.json",
-        "bytes": 58495,
-        "sha256": "bc716a275c80c62a07abc7187a2139022eb39ce89cb3647c7b363e6a4cb866cc",
+        "bytes": 58411,
+        "sha256": "4b046a1eec6029f812dc2a6107b304cd9dabe5e0ab8f7de864ccd080486be553",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -6952,7 +6952,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton diagnostics: case-id selector is missing or null"
+            "message": "KeyError: 'missing'"
           }
         }
       ]
@@ -6998,14 +6998,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58294",
+        "Content-Length": "58210",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-diagnostics-independent-missing-error.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-diagnostics-independent-missing-error.response.json",
-        "bytes": 58294,
-        "sha256": "9517b2020d634590070ddc64033100a7fa5276937895d3f8ce9c924280769a14",
+        "bytes": 58210,
+        "sha256": "72b0762202434b2e332244ebd151d75ac9adc217f76b931e7165fe7425e0228d",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -7039,7 +7039,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "log skeleton diagnostics: case-id selector is missing or null"
+        "message": "KeyError: 'missing'"
       },
       "native_calls": [
         {
@@ -7047,7 +7047,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton diagnostics: case-id selector is missing or null"
+            "message": "KeyError: 'missing'"
           }
         }
       ]
@@ -7295,14 +7295,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58339",
+        "Content-Length": "58309",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-dev-count-overflow.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-dev-count-overflow.response.json",
-        "bytes": 58339,
-        "sha256": "084a0d6d57e1bb6a25c3b371a6823ca18ea975a42df1b0031273f2d01ceeaf02",
+        "bytes": 58309,
+        "sha256": "c6cbffff01871577fb70675850b24fb9eaaa34c121876ebaa5782c3438a1f480",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -7386,14 +7386,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58353",
+        "Content-Length": "58323",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-constraint-count-overflow.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-constraint-count-overflow.response.json",
-        "bytes": 58353,
-        "sha256": "9669a4d975d4f5fcba3e7507f7cc4d3d6bdb302838570fc0a552e704c16e2c80",
+        "bytes": 58323,
+        "sha256": "3500bf80a89857b3838029057993187acac635402327a29e40329464a14d25d5",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -7477,14 +7477,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58279",
+        "Content-Length": "58249",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-fitness-nan.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-fitness-nan.response.json",
-        "bytes": 58279,
-        "sha256": "145d6542ca4056648054e86beeb6411090c726fce9e90a7a8e2f5030694341a6",
+        "bytes": 58249,
+        "sha256": "c13b67f857ac27de35e37749fe7e4687f96960a70af376d4f6adbbdeb0764a19",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -7568,14 +7568,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58279",
+        "Content-Length": "58249",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-fitness-inf.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-fitness-inf.response.json",
-        "bytes": 58279,
-        "sha256": "8d1552ddffeff2f5363cd0713cf4d7acb3fb07b99939c114d18408277c8b8c96",
+        "bytes": 58249,
+        "sha256": "f712680c070388caee951d96a14f005fe3abfa456d97a9b76493f67006704c32",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -7659,14 +7659,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58299",
+        "Content-Length": "58269",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-fitness-negative-inf.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-fitness-negative-inf.response.json",
-        "bytes": 58299,
-        "sha256": "b58313ac71a83e1b714954c6b14705cb13644a5235851d60efbf4f7d73c7164a",
+        "bytes": 58269,
+        "sha256": "192038ca38e7276e5990653c3b03997565822bef2f89275b4a0c033307feb927",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -7750,14 +7750,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59332",
+        "Content-Length": "59292",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-finite-fitness-below-zero.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-finite-fitness-below-zero.response.json",
-        "bytes": 59332,
-        "sha256": "ad15d5ae48efc3a2f72ab3c60686be8e6d23d4f21ad11498c9db4ca25720cefb",
+        "bytes": 59292,
+        "sha256": "744134e4b0cd34ee9ef9650bf3c4e349f7c43e74bc44fe0cdb2edceda2b1b58e",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -7835,14 +7835,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59326",
+        "Content-Length": "59286",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-finite-fitness-above-one.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-finite-fitness-above-one.response.json",
-        "bytes": 59326,
-        "sha256": "59214e54d47566e3bee90ef28a4ce02b4847c51f6cd63129eafd11b9b9bf41fe",
+        "bytes": 59286,
+        "sha256": "ad7f85f40ede6218733ff046785959ebcc17deabcf173705e26fcfdf3ec50515",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -7920,14 +7920,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59342",
+        "Content-Length": "59302",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-finite-fitness-negative-zero.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-finite-fitness-negative-zero.response.json",
-        "bytes": 59342,
-        "sha256": "db88c82fa4ecb784e3114252e9d56493be3e7b8fa9f5ac2946d9fe3f3eef7730",
+        "bytes": 59302,
+        "sha256": "d10c982ca77d197f59db15c325bdf8bf4810a3db9b0569514f8684862415ffe2",
         "status": 200
       },
       "family": "original_log_skeleton",
@@ -8005,14 +8005,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "57427",
+        "Content-Length": "57337",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-result-count-empty.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-result-count-empty.response.json",
-        "bytes": 57427,
-        "sha256": "3b8a7e65b13ab4f121a234e776097ec4957414109326f0cd9c800b5734ef446b",
+        "bytes": 57337,
+        "sha256": "616355d0b837436123934c60058997513d50ed86e9008db28876cfaf1f847a0e",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -8046,7 +8046,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "log skeleton diagnostics: result count does not match trace count"
+        "message": "IndexError: list index out of range"
       },
       "native_calls": [
         {
@@ -8054,7 +8054,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton diagnostics: result count does not match trace count"
+            "message": "IndexError: list index out of range"
           }
         }
       ]
@@ -8096,14 +8096,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58095",
+        "Content-Length": "58005",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-result-count-short.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-result-count-short.response.json",
-        "bytes": 58095,
-        "sha256": "258e3e5de30da2508223735d9232a3fe745bc47c0318c58e563e34079b8e6563",
+        "bytes": 58005,
+        "sha256": "8bfcfbb71de48204ecf2465bf5f046d98638a4b0dd2538f96651c969a785287e",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -8137,7 +8137,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "log skeleton diagnostics: result count does not match trace count"
+        "message": "IndexError: list index out of range"
       },
       "native_calls": [
         {
@@ -8145,7 +8145,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton diagnostics: result count does not match trace count"
+            "message": "IndexError: list index out of range"
           }
         }
       ]
@@ -8195,14 +8195,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82979",
+        "Content-Length": "82889",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "standalone-native-null-case-cell.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/standalone-native-null-case-cell.response.json",
-        "bytes": 82979,
-        "sha256": "b01b165fe3b6f752cd3dfa3391f5209f785dccaab4ebd01ee632121803c2d022",
+        "bytes": 82889,
+        "sha256": "d1854e349ac78f272a1cbf5319edcfdc4e75e90b0cd124e4b3204a574f330f0a",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -8229,7 +8229,7 @@
       "executed": false,
       "error": {
         "type": "native_error",
-        "message": "log skeleton diagnostics: result count does not match trace count"
+        "message": "IndexError: list index out of range"
       },
       "native_calls": [
         {
@@ -8237,7 +8237,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "log skeleton diagnostics: result count does not match trace count"
+            "message": "IndexError: list index out of range"
           }
         }
       ]
@@ -10867,14 +10867,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "57244",
+        "Content-Length": "57214",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "preparation-results-incomplete.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/preparation-results-incomplete.response.json",
-        "bytes": 57244,
-        "sha256": "88a62a19a6750b39920bca1f22e49b554f99e32e4bb30d1d413c28dde396f1d1",
+        "bytes": 57214,
+        "sha256": "b96eccfb487a016c363d6a3f162c4bd6a9604d32cfe1c1d689a22c40d51ed0e3",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -10949,14 +10949,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "57362",
+        "Content-Length": "57332",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "preparation-results-count-negative.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/preparation-results-count-negative.response.json",
-        "bytes": 57362,
-        "sha256": "1b185134a96177065cbab06973061b4ec1f29d8f86a99768ced481e68f2bf476",
+        "bytes": 57332,
+        "sha256": "864f677f26c52ea7b2ca72bac8b236321bc1df11abdf5577c3366fcd0171a9bd",
         "status": 400
       },
       "family": "original_log_skeleton",
@@ -11031,14 +11031,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "57380",
+        "Content-Length": "57350",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "preparation-results-count-overflow.response.json",
         "path": "src/frontend/tests/fixtures/original-log-skeleton-workbench/captures/preparation-results-count-overflow.response.json",
-        "bytes": 57380,
-        "sha256": "fde90f837d931f693ed05b6dcc6d4fe2eca4229989b13567c67ff2b5b5e8c2aa",
+        "bytes": 57350,
+        "sha256": "83f15e2c38b98d93391eae00fbadf3fe716b7857e93f1ae85ab8bf80a709f11a",
         "status": 400
       },
       "family": "original_log_skeleton",

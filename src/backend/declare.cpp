@@ -8,6 +8,7 @@
 #include "numpy_object_sort.hpp"
 #include "polars_sort.hpp"
 #include "python_scalar.hpp"
+#include "pandas_diagnostics_frame.hpp"
 #include "python_str_set.hpp"
 #include "polars_missing_column.hpp"
 #include "xes_frame_columns.hpp"
@@ -1153,47 +1154,6 @@ void validate_case_id_key(std::string_view key) {
         "declare diagnostics: case-id selector must not be blank");
 }
 
-std::optional<EventAttribute> trace_case_attribute(
-    const Trace& trace, std::string_view case_id_key) {
-  if (trace.case_id_attribute && trace.case_id_attribute->key == case_id_key) {
-    if (trace.case_id_attribute->is_null) return std::nullopt;
-    return *trace.case_id_attribute;
-  }
-  for (const auto& attribute : trace.attributes)
-    if (attribute.key == case_id_key)
-      return attribute.is_null ? std::nullopt
-                               : std::optional<EventAttribute>(attribute);
-  const bool intrinsic =
-      case_id_key == "case:concept:name" || case_id_key == "case:id" ||
-      case_id_key == "case_id" || case_id_key == "case" ||
-      (!trace.case_id_source_key.empty() &&
-       trace.case_id_source_key == case_id_key);
-  if (intrinsic) {
-    if (trace.case_id_state == FirstClassAttributeState::kNull ||
-        !trace.has_case_id())
-      return std::nullopt;
-    if (!trace.case_id_source_key.empty() &&
-        trace.case_id_source_key == case_id_key && trace.case_id_attribute)
-      return *trace.case_id_attribute;
-    return EventAttribute{std::string(case_id_key), trace.case_id};
-  }
-  for (const auto& event : trace.events) {
-    if (!event.case_id_source_key.empty() &&
-        event.case_id_source_key == case_id_key) {
-      if (event.case_id_state == FirstClassAttributeState::kNull ||
-          !event.has_case_id())
-        return std::nullopt;
-      return EventAttribute{std::string(case_id_key), event.case_id};
-    }
-  }
-  return std::nullopt;
-}
-
-EventLog case_id_log(const EventDataView& data,
-                     std::string_view case_id_key) {
-  return event_data_log(data, "concept:name", case_id_key);
-}
-
 EventAttribute case_cell(EventAttribute result, std::string source_key) {
   result.key = "case_id";
   result.first_class_role = FirstClassAttributeRole::kCaseId;
@@ -1221,28 +1181,22 @@ EventAttribute floating_cell(std::string key, double value) {
   return result;
 }
 
+// pm4py's get_diagnostics_dataframe (round HR, pandas_diagnostics_frame.hpp).
 EventTable make_diagnostics_table(
-    const EventLog& log, const std::vector<DeclareConformance>& results,
+    std::vector<EventAttribute> case_ids, const std::vector<DeclareConformance>& results,
     const DeclareDiagnosticsOptions& options) {
-  validate_case_id_key(options.case_id_key);
-  if (results.size() != log.traces.size())
-    throw std::invalid_argument(
-        "declare diagnostics: result count does not match trace count");
+  detail::pandas_diagnostics_case_column(case_ids);
   EventTable table;
   // The reference builds its frame from the result rows, so an empty log
   // gives a frame without columns.
-  if (!results.empty())
+  if (!case_ids.empty())
     table.columns = {"case_id", "no_dev_total", "no_constr_total",
                      "dev_fitness"};
-  table.rows.reserve(results.size());
-  for (std::size_t index = 0; index < results.size(); ++index) {
-    auto id = trace_case_attribute(log.traces[index], options.case_id_key);
-    if (!id)
-      throw std::invalid_argument(
-          "declare diagnostics: case-id selector is missing or null");
+  table.rows.reserve(case_ids.size());
+  for (std::size_t index = 0; index < case_ids.size() && index < results.size(); ++index) {
     const auto& result = results[index];
     table.rows.push_back(
-        {case_cell(std::move(*id), options.case_id_key),
+        {case_cell(std::move(case_ids[index]), options.case_id_key.value_or("concept:name")),
          integer_cell("no_dev_total", result.no_dev_total),
          integer_cell("no_constr_total", result.no_constr_total),
          floating_cell("dev_fitness", result.dev_fitness)});
@@ -1251,43 +1205,72 @@ EventTable make_diagnostics_table(
   return table;
 }
 
+std::vector<EventAttribute> diagnostics_case_ids(const EventDataView& data, std::size_t results,
+                                                 const DeclareDiagnosticsOptions& options) {
+  if (options.case_id_key) validate_case_id_key(*options.case_id_key);
+  const std::string key = options.case_id_key.value_or("concept:name");
+  const std::string glue = options.case_id_key.value_or("case:concept:name");
+  switch (data.kind()) {
+    case EventDataKind::kEventLog:
+      return detail::diagnostics_log_case_ids(*data.log(), key, results);
+    case EventDataKind::kEventStream:
+      return detail::diagnostics_record_case_ids(detail::diagnostics_records(*data.stream()), glue, key, results);
+    case EventDataKind::kEventTable:
+    {
+      const auto& table = *data.table();
+      auto records = detail::diagnostics_records(table.columns, table.rows);
+      detail::pandas_frame_records(records);
+      std::vector<bool> absent(table.rows.size(), false);
+      const auto column = std::find(table.columns.begin(), table.columns.end(), glue);
+      if (column != table.columns.end()) {
+        const auto at = static_cast<std::size_t>(column - table.columns.begin());
+        for (std::size_t row = 0; row < table.rows.size(); ++row)
+          absent[row] = at >= table.rows[row].size() || !table.rows[row][at] || table.rows[row][at]->is_null;
+      }
+      const auto identities = detail::pandas_nan_identities(records, table.columns, glue, absent);
+      return detail::diagnostics_record_case_ids(records, glue, key, results, &identities);
+    }
+    case EventDataKind::kLazyEventTable: {
+      const auto table = data.lazy_table()->materialize();
+      auto records = detail::diagnostics_records(table.columns, table.rows);
+      detail::pandas_frame_records(records);
+      detail::polars_copy_records(records);
+      return detail::diagnostics_record_case_ids(records, glue, key, results);
+    }
+  }
+  throw std::invalid_argument("event data: invalid input kind");
+}
+
 }  // namespace
 
 EventTable declare_conformance_diagnostics(
     const EventLog& log, const std::vector<DeclareConformance>& results,
     const DeclareDiagnosticsOptions& options) {
-  return make_diagnostics_table(log, results, options);
+  return make_diagnostics_table(diagnostics_case_ids(EventDataView(log), results.size(), options), results, options);
 }
 
 EventTable declare_conformance_diagnostics(
     const EventStream& stream, const std::vector<DeclareConformance>& results,
     const DeclareDiagnosticsOptions& options) {
-  return make_diagnostics_table(case_id_log(EventDataView(stream),
-                                             options.case_id_key),
-                                results, options);
+  return make_diagnostics_table(diagnostics_case_ids(EventDataView(stream), results.size(), options), results, options);
 }
 
 EventTable declare_conformance_diagnostics(
     const EventTable& table, const std::vector<DeclareConformance>& results,
     const DeclareDiagnosticsOptions& options) {
-  return make_diagnostics_table(case_id_log(EventDataView(table),
-                                             options.case_id_key),
-                                results, options);
+  return make_diagnostics_table(diagnostics_case_ids(EventDataView(table), results.size(), options), results, options);
 }
 
 EventTable declare_conformance_diagnostics(
     const LazyEventTable& table, const std::vector<DeclareConformance>& results,
     const DeclareDiagnosticsOptions& options) {
-  return make_diagnostics_table(case_id_log(EventDataView(table),
-                                             options.case_id_key),
-                                results, options);
+  return make_diagnostics_table(diagnostics_case_ids(EventDataView(table), results.size(), options), results, options);
 }
 
 EventTable declare_conformance_diagnostics(
     const EventDataView& data, const std::vector<DeclareConformance>& results,
     const DeclareDiagnosticsOptions& options) {
-  return make_diagnostics_table(case_id_log(data, options.case_id_key),
-                                results, options);
+  return make_diagnostics_table(diagnostics_case_ids(data, results.size(), options), results, options);
 }
 
 DeclareModel discover_declare_as_uploaded(const EventLog& log,
@@ -2445,10 +2428,20 @@ void check_pandas_declare_frame(const EventTable& source, std::string_view case_
     cases.push_back(scalar(row[*case_at]));
     (python::is_missing(cases.back()) ? missing : named) = true;
   }
-  if (missing && named)
-    (void)detail::numpy_object_stable_argsort(cases.size(), [&](std::size_t a, std::size_t b) {
-      return python::compare(cases[a], cases[b]);
-    });
+  // Dates beside other values are datetime.datetime objects (round HR).
+  if (missing && named) {
+    try {
+      (void)detail::numpy_object_stable_argsort(cases.size(), [&](std::size_t a, std::size_t b) {
+        return python::compare(cases[a], cases[b]);
+      });
+    } catch (const python::TypeError& error) {
+      std::string message = error.what();
+      const std::string from = "'Timestamp'", to = "'datetime.datetime'";
+      for (auto at = message.find(from); at != std::string::npos; at = message.find(from, at + to.size()))
+        message.replace(at, from.size(), to);
+      throw python::TypeError(message);
+    }
+  }
   if (!discovery) return;
   // Round GZ (observed black-box): an activity column of other values than
   // text sorts its objects (a float64 column's NaN a float that orders

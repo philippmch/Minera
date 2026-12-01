@@ -259,6 +259,19 @@ void file_bank(const char* path) {
   std::istringstream lines(read_gzip_file(path));
   std::string line;
   std::getline(lines, line);
+  // dateutil fills a missing month from today, so a day the capture month
+  // lacks (31st in November) reads apart in a month of another length: such
+  // rows are compared only in a month as long as the capture's (the
+  // Windows job of round HQ ran past midnight into December).
+  int year = 0, month = 0, day = 0;
+  const bool dated = std::sscanf(line.c_str(), "#captured %d-%d-%d", &year, &month, &day) == 3;
+  const auto month_days = [](int y, int m) {
+    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) ? 29 : days[(m + 11) % 12];
+  };
+  const std::time_t now = std::time(nullptr);
+  const std::tm local = *std::localtime(&now);
+  const bool same_length = !dated || month_days(year, month) == month_days(local.tm_year + 1900, local.tm_mon + 1);
   std::size_t rows = 0, bad = 0;
   while (std::getline(lines, line)) {
     const auto first = line.find('\t'), second = line.find('\t', first + 1);
@@ -267,6 +280,8 @@ void file_bank(const char* path) {
     const auto want = line.substr(second + 1);
     ++rows;
     const auto got = outcome(format, document);
+    const std::string month_error = "day is out of range for month";
+    if (!same_length && (got.find(month_error) != std::string::npos || want.find(month_error) != std::string::npos)) continue;
     if (got != want && ++bad <= 10)
       expect(false, "document bank (" + format + ") " + document + "\n  got  " + got + "\n  want " + want);
   }

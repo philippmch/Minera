@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -191,9 +192,13 @@ check_log_skeleton_conformance(const LogSkeletonVariantList& variants,
                                const LogSkeletonOptions& options = {});
 
 struct LogSkeletonDiagnosticsOptions {
-  // Case-id attribute used for the diagnostics table. Canonical and custom
-  // first-class selectors are both accepted.
-  std::string case_id_key = "case:concept:name";
+  // pm4py's get_diagnostics_dataframe case_id_key: the trace attribute read
+  // for the case_id column, and for a stream or frame also the key its rows
+  // are grouped by (a frame's trace attributes are its first row's case:
+  // columns with the prefix stripped, so "case:concept:name" raises
+  // KeyError). nullopt is pm4py's default: the trace's concept:name, rows
+  // grouped by case:concept:name (round HR, observed black-box).
+  std::optional<std::string> case_id_key;
 };
 
 [[nodiscard]] EventTable log_skeleton_conformance_diagnostics(

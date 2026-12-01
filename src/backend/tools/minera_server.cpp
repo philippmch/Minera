@@ -79,6 +79,7 @@
 #include "../json_utf8.hpp"
 #include "../xes_frame_checks.hpp"
 #include "../polars_sort.hpp"
+#include "../pandas_diagnostics_frame.hpp"
 #include "minera/dataframe_validation.hpp"
 #include "../frame_typed_activities.hpp"
 #include "../frame_cells.hpp"
@@ -2619,60 +2620,81 @@ std::optional<minera::EventLog> frame_keyed_footprints_log(const minera::ActiveE
 // starts or ends with it; equal objects printed apart (0.0 beside -0.0, 1
 // beside 1.0 or True) then print as that first object. `printed` holds
 // str() of each event's own object, aligned with `log`.
-void name_footprint_objects(minera::Footprint& footprint, const minera::EventLog& log,
-                            const std::vector<std::vector<std::string>>& printed,
-                            std::size_t first_trace, std::size_t end_trace) {
+struct FootprintObjectNames {
   std::map<std::string, std::string> activity, start, end;
   std::map<minera::FootprintPair, minera::FootprintPair> pair;
+  std::set<std::string> labels;
+  static std::string strip(std::string text) {
+    while (!text.empty() && text.back() == '\x1f') text.pop_back();
+    return text;
+  }
+  // A label keeps its text where its first object prints as another label.
+  std::string pick(const std::string& label, const std::string& shown) const {
+    if (shown == strip(label) || (shown != label && labels.contains(shown))) return label;
+    return shown;
+  }
+  std::string name(const std::map<std::string, std::string>& names, const std::string& label) const {
+    const auto found = names.find(label);
+    return found == names.end() ? label : pick(label, found->second);
+  }
+  minera::FootprintPair name_pair(const minera::FootprintPair& item) const {
+    const auto found = pair.find(item);
+    if (found == pair.end()) return item;
+    return {pick(item.first, found->second.first), pick(item.second, found->second.second)};
+  }
+  void rename_pairs(std::set<minera::FootprintPair>& items) const {
+    std::set<minera::FootprintPair> named;
+    for (const auto& item : items) named.insert(name_pair(item));
+    items = std::move(named);
+  }
+  void rename(std::set<std::string>& items, const std::map<std::string, std::string>& names) const {
+    std::set<std::string> named;
+    for (const auto& item : items) named.insert(name(names, item));
+    items = std::move(named);
+  }
+};
+
+FootprintObjectNames footprint_object_names(const minera::EventLog& log,
+                                            const std::vector<std::vector<std::string>>& printed,
+                                            std::size_t first_trace, std::size_t end_trace) {
+  FootprintObjectNames names;
   for (std::size_t t = first_trace; t < end_trace && t < log.traces.size() && t < printed.size(); ++t) {
     const auto& events = log.traces[t].events;
     if (printed[t].size() != events.size() || events.empty()) continue;
     for (std::size_t e = 0; e < events.size(); ++e) {
-      activity.try_emplace(events[e].activity, printed[t][e]);
+      names.activity.try_emplace(events[e].activity, printed[t][e]);
       if (e + 1 < events.size())
-        pair.try_emplace({events[e].activity, events[e + 1].activity}, minera::FootprintPair{printed[t][e], printed[t][e + 1]});
+        names.pair.try_emplace({events[e].activity, events[e + 1].activity}, minera::FootprintPair{printed[t][e], printed[t][e + 1]});
     }
-    start.try_emplace(events.front().activity, printed[t].front());
-    end.try_emplace(events.back().activity, printed[t].back());
+    names.start.try_emplace(events.front().activity, printed[t].front());
+    names.end.try_emplace(events.back().activity, printed[t].back());
   }
-  // A label keeps its text where its first object prints as another label.
-  std::set<std::string> labels;
-  for (const auto& [label, shown] : activity) labels.insert(label);
-  const auto strip = [](std::string text) {
-    while (!text.empty() && text.back() == '\x1f') text.pop_back();
-    return text;
-  };
-  const auto pick = [&](const std::string& label, const std::string& shown) {
-    if (shown == strip(label) || (shown != label && labels.contains(shown))) return label;
-    return shown;
-  };
-  const auto name = [&](const std::map<std::string, std::string>& names, const std::string& label) {
-    const auto found = names.find(label);
-    return found == names.end() ? label : pick(label, found->second);
-  };
-  const auto name_pair = [&](const minera::FootprintPair& item) -> minera::FootprintPair {
-    const auto found = pair.find(item);
-    if (found == pair.end()) return item;
-    return {pick(item.first, found->second.first), pick(item.second, found->second.second)};
-  };
+  for (const auto& [label, shown] : names.activity) names.labels.insert(label);
+  return names;
+}
+
+void name_footprint_objects(minera::Footprint& footprint, const minera::EventLog& log,
+                            const std::vector<std::vector<std::string>>& printed,
+                            std::size_t first_trace, std::size_t end_trace) {
+  const auto names = footprint_object_names(log, printed, first_trace, end_trace);
   std::map<minera::FootprintPair, std::uint64_t> dfg;
-  for (const auto& [item, count] : footprint.dfg) dfg[name_pair(item)] += count;
+  for (const auto& [item, count] : footprint.dfg) dfg[names.name_pair(item)] += count;
   footprint.dfg = std::move(dfg);
-  const auto rename_pairs = [&](std::set<minera::FootprintPair>& items) {
-    std::set<minera::FootprintPair> named;
-    for (const auto& item : items) named.insert(name_pair(item));
-    items = std::move(named);
-  };
-  rename_pairs(footprint.sequence);
-  rename_pairs(footprint.parallel);
-  const auto rename = [&](std::set<std::string>& items, const std::map<std::string, std::string>& names) {
-    std::set<std::string> named;
-    for (const auto& item : items) named.insert(name(names, item));
-    items = std::move(named);
-  };
-  rename(footprint.activities, activity);
-  rename(footprint.start_activities, start);
-  rename(footprint.end_activities, end);
+  names.rename_pairs(footprint.sequence);
+  names.rename_pairs(footprint.parallel);
+  names.rename(footprint.activities, names.activity);
+  names.rename(footprint.start_activities, names.start);
+  names.rename(footprint.end_activities, names.end);
+}
+
+// The conformance results name their pairs and start/end activities by the
+// log's (or the trace's) footprints objects, the sets they are taken from
+// (round HR, observed black-box); the activities a model always runs keep
+// the model's labels.
+void name_footprint_conformance_objects(minera::FootprintsExtensiveResult& result, const FootprintObjectNames& names) {
+  names.rename_pairs(result.footprints);
+  names.rename(result.start_activities, names.start);
+  names.rename(result.end_activities, names.end);
 }
 
 // Every activity a footprints analysis names, for the graph its JSON indexes
@@ -2983,6 +3005,26 @@ minera::FootprintsAnalysis analyze_footprints_models(
     if (analysis.trace_by_trace && analysis.trace_by_trace->size() == keyed_log->traces.size())
       for (std::size_t t = 0; t < keyed_log->traces.size(); ++t)
         name_footprint_objects((*analysis.trace_by_trace)[t], *keyed_log, keyed_printed, t, t + 1);
+    const auto log_names = footprint_object_names(*keyed_log, keyed_printed, 0, keyed_log->traces.size());
+    if (analysis.log_model) log_names.rename_pairs(*analysis.log_model);
+    if (analysis.log_extensive) name_footprint_conformance_objects(*analysis.log_extensive, log_names);
+    // pm4py's trace_extensive answers equal trace footprints (== on their
+    // objects: 0.0 beside -0.0) with the first one's result (round HR,
+    // observed black-box).
+    if (analysis.trace_extensive && analysis.trace_extensive->size() == keyed_log->traces.size() &&
+        trace_footprints && trace_footprints->size() == keyed_log->traces.size()) {
+      using Key = std::tuple<std::map<minera::FootprintPair, std::uint64_t>, std::set<minera::FootprintPair>,
+                             std::set<minera::FootprintPair>, std::set<std::string>, std::set<std::string>,
+                             std::set<std::string>, std::optional<std::size_t>>;
+      std::map<Key, std::size_t> first_of;
+      for (std::size_t t = 0; t < keyed_log->traces.size(); ++t) {
+        const auto& f = (*trace_footprints)[t];
+        const auto first = first_of.try_emplace(Key{f.dfg, f.sequence, f.parallel, f.start_activities, f.end_activities,
+                                                    f.activities, f.min_trace_length}, t).first->second;
+        name_footprint_conformance_objects((*analysis.trace_extensive)[t],
+                                           footprint_object_names(*keyed_log, keyed_printed, first, first + 1));
+      }
+    }
   }
   return analysis;
 }
@@ -8657,6 +8699,7 @@ void handle_workflow_discovery(const httplib::Request& request,
 #include "playout_route.hpp"
 #include "original_decision_route.hpp"
 #include "workbench_typed_traces.hpp"
+#include "frame_case_groups.hpp"
 #include "original_declare_route.hpp"
 #include "original_log_skeleton_route.hpp"
 #include "original_footprints_route.hpp"

@@ -1,0 +1,180 @@
+#pragma once
+
+// pm4py's log skeleton conformance on an XES upload's frames groups the rows
+// by the case column (round HR, observed black-box on pm4py 2.7.22,
+// pandas_utils.get_traces): pandas' groupby(case_id_key) with sort=True and
+// dropna=True over the frame's cells (python::groupby: a NaN case is
+// dropped, equal numbers are one case, safe_sort orders numbers, dates and
+// text and raises numpy's TypeError for a date beside a number), Polars'
+// group_by(maintain_order=True) over its copy (first appearance, an object
+// column's values as str(), a null case one group). The cases are then
+// checked in that order. frame_case_regrouped gives the table with each
+// group's rows in order under a surrogate case id that sorts and appears in
+// group order; nullopt when the table lacks the column.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../numpy_object_sort.hpp"
+#include "../pandas_diagnostics_frame.hpp"
+#include "../python_scalar.hpp"
+#include "minera/event_data.hpp"
+
+namespace frame_case_groups_detail {
+
+// The table with each group's rows (row indexes into table.rows) in order
+// under a surrogate case id that sorts and appears in group order.
+inline minera::EventTable regroup_rows(const minera::EventTable& table, std::size_t at, const std::string& case_key,
+                                       const std::vector<std::vector<std::size_t>>& groups) {
+  minera::EventTable regrouped = table;
+  regrouped.rows.clear();
+  regrouped.index.reset();
+  for (std::size_t g = 0; g < groups.size(); ++g) {
+    char label[32];
+    std::snprintf(label, sizeof(label), "%012zu", g);
+    for (const auto row : groups[g]) {
+      auto copy = table.rows[row];
+      if (copy.size() <= at) copy.resize(at + 1);
+      minera::EventAttribute cell{case_key, label, minera::AttributeKind::kString};
+      if (copy[at]) {
+        cell.first_class_role = copy[at]->first_class_role;
+        cell.first_class_source_key = copy[at]->first_class_source_key;
+      }
+      cell.first_class_state = minera::FirstClassAttributeState::kPresent;
+      copy[at] = std::move(cell);
+      regrouped.rows.push_back(std::move(copy));
+    }
+  }
+  return regrouped;
+}
+
+inline std::string datetime_message(std::string message) {
+  const std::string from = "'Timestamp'", to = "'datetime.datetime'";
+  for (auto found = message.find(from); found != std::string::npos; found = message.find(from, found + to.size()))
+    message.replace(found, from.size(), to);
+  return message;
+}
+
+}  // namespace frame_case_groups_detail
+
+// pm4py's Declare on an XES upload's pandas frame meets the cases as
+// np.unique(case column, return_index=True, return_counts=True) lists them
+// (round HR, observed black-box on pm4py 2.7.22 / numpy 2.4.6): the unique
+// values in sorted order, each case the frame's rows from the value's first
+// row on, as many as the value has rows. A column of numbers alone (int64 or
+// float64) sorts as numbers, every NaN last and one value (equal_nan); any
+// other column is an object array: numpy's stable object argsort with
+// Python's comparisons (the first that raises is the TypeError; dates beside
+// other values are datetime.datetime objects), equal neighbours by Python's
+// == (no NaN equals). frame_case_np_unique gives the table with those slices
+// in that order under surrogate case ids; nullopt when the table lacks the
+// column.
+inline std::optional<minera::EventTable> frame_case_np_unique(const minera::EventTable& table,
+                                                              const std::string& case_key) {
+  using minera::python::Scalar;
+  const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
+  if (column == table.columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(column - table.columns.begin());
+  auto records = minera::detail::diagnostics_records(table.columns, table.rows);
+  minera::detail::pandas_frame_records(records);
+  std::vector<Scalar> cases;
+  cases.reserve(records.size());
+  bool numbers = true, bools = true, dates = false, any_date = false;
+  bool any_number = false;
+  for (const auto& record : records) {
+    cases.push_back(minera::python::from_attribute(record[at]));
+    // A gap is pandas' NaN (a float64 column's or an object column's).
+    if (minera::python::is_missing(cases.back())) cases.back() = minera::python::real(std::nan(""));
+    const auto& value = cases.back();
+    numbers = numbers && (value.kind == Scalar::Kind::kInt || value.kind == Scalar::Kind::kFloat);
+    any_number = any_number || ((value.kind == Scalar::Kind::kInt || value.kind == Scalar::Kind::kFloat) &&
+                                !minera::python::is_missing(value));
+    bools = bools && value.kind == Scalar::Kind::kBool;
+    any_date = any_date || value.kind == Scalar::Kind::kDate;
+  }
+  dates = any_date;
+  for (const auto& value : cases) dates = dates && value.kind == Scalar::Kind::kDate;
+  std::vector<std::size_t> order;
+  const bool numeric = (numbers && any_number) || bools;
+  if (numeric) {
+    order.resize(cases.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      const bool na = minera::python::is_missing(cases[a]), nb = minera::python::is_missing(cases[b]);
+      if (na || nb) return !na && nb;
+      return minera::python::compare(cases[a], cases[b]) < 0;
+    });
+  } else {
+    try {
+      order = minera::detail::numpy_object_stable_argsort(cases.size(), [&](std::size_t a, std::size_t b) {
+        return minera::python::compare(cases[a], cases[b]);
+      });
+    } catch (const minera::python::TypeError& error) {
+      std::string message = error.what();
+      if (any_date && !dates) message = frame_case_groups_detail::datetime_message(message);
+      throw std::invalid_argument("TypeError: " + message);
+    }
+  }
+  const auto same = [&](const Scalar& a, const Scalar& b) {
+    const bool na = minera::python::is_missing(a), nb = minera::python::is_missing(b);
+    if (numeric && na && nb) return true;
+    if (na || nb) return false;
+    return minera::python::equal(a, b);
+  };
+  std::vector<std::vector<std::size_t>> groups;
+  for (std::size_t i = 0; i < order.size();) {
+    std::size_t j = i + 1;
+    while (j < order.size() && same(cases[order[j - 1]], cases[order[j]])) ++j;
+    const auto first = order[i];
+    std::vector<std::size_t> rows;
+    for (std::size_t k = 0; k < j - i && first + k < table.rows.size(); ++k) rows.push_back(first + k);
+    groups.push_back(std::move(rows));
+    i = j;
+  }
+  return frame_case_groups_detail::regroup_rows(table, at, case_key, groups);
+}
+
+inline std::optional<minera::EventTable> frame_case_regrouped(const minera::EventTable& table,
+                                                              const std::string& case_key, bool polars) {
+  const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
+  if (column == table.columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(column - table.columns.begin());
+  auto records = minera::detail::diagnostics_records(table.columns, table.rows);
+  minera::detail::pandas_frame_records(records);
+  if (polars) minera::detail::polars_copy_records(records);
+  std::vector<std::vector<std::size_t>> groups;
+  if (polars) {
+    std::map<std::string, std::size_t> group_of;
+    for (std::size_t row = 0; row < records.size(); ++row) {
+      const auto value = minera::python::from_attribute(records[row][at]);
+      const auto identity = minera::python::is_missing(value) ? std::string("null") : minera::python::identity(value);
+      const auto [found, added] = group_of.emplace(identity, groups.size());
+      if (added) groups.emplace_back();
+      groups[found->second].push_back(row);
+    }
+  } else {
+    std::vector<std::vector<minera::python::Scalar>> keys;
+    keys.reserve(records.size());
+    bool any_date_object = false;
+    for (const auto& record : records) {
+      keys.push_back({minera::python::from_attribute(record[at])});
+      any_date_object = any_date_object || keys.back().front().kind == minera::python::Scalar::Kind::kDate;
+    }
+    std::vector<minera::python::Group> grouped;
+    try {
+      grouped = minera::python::groupby(keys);
+    } catch (const minera::python::TypeError& error) {
+      // A date beside other values sits in an object column: datetime.datetime.
+      std::string message = error.what();
+      if (any_date_object) message = frame_case_groups_detail::datetime_message(message);
+      throw std::invalid_argument("TypeError: " + message);
+    }
+    for (auto& group : grouped) groups.push_back(std::move(group.rows));
+  }
+  return frame_case_groups_detail::regroup_rows(table, at, case_key, groups);
+}

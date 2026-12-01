@@ -76,7 +76,7 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
     std::optional<minera::LogSkeletonOptions> submitted_conformance;
     std::optional<minera::LogSkeletonDiagnosticsOptions> submitted_diagnostics;
     std::set<std::string> conformance_members, diagnostics_members;
-    bool include_diagnostics = false, executed = false;
+    bool include_diagnostics = false, executed = false, regrouped = false;
     std::string input_shape = source_operation ? (supplied("mining_input_shape") ? field("mining_input_shape") : "log") :
       operation == "conformance_word" ? "word" : operation == "conformance_trace" ? "trace" : operation == "conformance_variants" ? "variants" : "";
     const auto table_json = [](const minera::EventTable* value) {
@@ -194,7 +194,7 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
           conformance_options->case_id_key = csv_frame_key(*source, Role::kCaseId, conformance_options->case_id_key);
         }
         if (diagnostics_options)
-          diagnostics_options->case_id_key = csv_frame_key(*source, Role::kCaseId, diagnostics_options->case_id_key);
+          if (diagnostics_options->case_id_key) diagnostics_options->case_id_key = csv_frame_key(*source, Role::kCaseId, *diagnostics_options->case_id_key);
       }
       input_before = input_snapshot();
       if (standalone) {
@@ -231,6 +231,21 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
                                       submitted_conformance ? submitted_conformance->activity_key : conformance_options->activity_key,
                                       conformance_options->case_id_key, typed_table, typed_lazy);
       };
+      // An XES upload's frames: the cases as pm4py's get_traces groups the
+      // case column (round HR, frame_case_groups.hpp), checked in that order.
+      const auto frame_groups = [&]() -> std::optional<std::vector<minera::LogSkeletonConformance>> {
+        if (!source || !conformance_options || source->file().format != "xes") return std::nullopt;
+        const auto kind = source->selected_kind();
+        if (kind != minera::EventDataKind::kEventTable && kind != minera::EventDataKind::kLazyEventTable) return std::nullopt;
+        const bool polars = kind == minera::EventDataKind::kLazyEventTable;
+        const auto table = polars ? (frame.lazy ? *frame.lazy : source->checked_lazy()).materialize()
+                                  : (frame.table ? *frame.table : source->checked_table());
+        auto grouped = frame_case_regrouped(table, conformance_options->case_id_key, polars);
+        if (!grouped) return std::nullopt;
+        regrouped = true;
+        if (polars) return minera::check_log_skeleton_conformance(minera::LazyEventTable::from_table(*grouped), *model, *conformance_options);
+        return minera::check_log_skeleton_conformance(*grouped, *model, *conformance_options);
+      };
       stage = "native_error";
       if (operation == "conformance_word")
         invoke("check_log_skeleton_conformance(word, model, options)", [&] {scalar = minera::check_log_skeleton_conformance(*word, *model, *conformance_options);});
@@ -244,6 +259,8 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
         invoke("check_log_skeleton_conformance(source_view, model, options)", [&] {
           if (const auto typed = typed_traces())
             conformances = minera::detail::check_log_skeleton_conformance_text_model(*typed, *model, *conformance_options);
+          else if (auto grouped = frame_groups())
+            conformances = std::move(*grouped);
           else
             conformances = minera::check_log_skeleton_conformance(source_view(), *model, *conformance_options);
         });
@@ -251,6 +268,8 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
         invoke(std::string("check_log_skeleton_conformance(") + source_name() + ", model, options)", [&] {
           if (const auto typed = typed_traces())
             conformances = minera::detail::check_log_skeleton_conformance_text_model(*typed, *model, *conformance_options);
+          else if (auto grouped = frame_groups())
+            conformances = std::move(*grouped);
           else
             conformances = concrete([&](const auto& value) {return minera::check_log_skeleton_conformance(value, *model, *conformance_options);});
         });
@@ -279,8 +298,10 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
     const std::string result_json = scalar ? "{\"type\":\"conformance\",\"value\":" + minera::serialize_log_skeleton_workbench_conformance_json(*scalar) + '}' :
       conformances ? "{\"type\":\"conformance_vector\",\"value\":" + minera::serialize_log_skeleton_workbench_conformance_json(
           // An XES source's list in pm4py's DataFrame case order; the derived
-          // diagnostics table keeps the frame's (file) order.
-          in_constraint_order(*conformances, source && conformance_options
+          // diagnostics table keeps the frame's (file) order. The log shape
+          // is read_xes' EventLog, checked in its own trace order (round HR).
+          in_constraint_order(*conformances, source && conformance_options && !regrouped &&
+                                  source->selected_kind() != minera::EventDataKind::kEventLog
               ? constraint_case_order(*source, source->selected_view(), conformance_options->activity_key,
                                       conformance_options->case_id_key)
               : std::nullopt)) + '}' :

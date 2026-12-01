@@ -431,7 +431,7 @@ LogSkeletonOptions parse_log_skeleton_conformance_workbench_options(std::string_
 LogSkeletonDiagnosticsOptions parse_log_skeleton_diagnostics_workbench_options(std::string_view input, std::set<std::string>* supplied) {
   const auto document = Parser(input).parse(); const auto& object = document.object();
   allowed_fields(object, {"case_id_key"}); LogSkeletonDiagnosticsOptions result;
-  if (const auto* item = field(object, "case_id_key")) result.case_id_key = item->string();
+  if (const auto* item = field(object, "case_id_key")) result.case_id_key = item->null() ? std::nullopt : std::optional<std::string>{item->string()};
   set_supplied(object, supplied); return result;
 }
 std::string serialize_log_skeleton_workbench_options_json(const LogSkeletonOptions& value) {
@@ -442,7 +442,7 @@ std::string serialize_log_skeleton_workbench_options_json(const LogSkeletonOptio
   out << ",\"case_id_key\":"; quoted(out, value.case_id_key); out << '}'; return out.str();
 }
 std::string serialize_log_skeleton_workbench_options_json(const LogSkeletonDiagnosticsOptions& value) {
-  auto out = output(); out << "{\"case_id_key\":"; quoted(out, value.case_id_key); out << '}'; return out.str();
+  auto out = output(); out << "{\"case_id_key\":"; if (value.case_id_key) quoted(out, *value.case_id_key); else out << "null"; out << '}'; return out.str();
 }
 LogSkeletonVariantList parse_log_skeleton_workbench_variants_json(std::string_view input) {
   return vector_value<LogSkeletonVariant>(Parser(input).parse(), variant_value);

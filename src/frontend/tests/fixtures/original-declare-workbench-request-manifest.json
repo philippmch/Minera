@@ -4244,14 +4244,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59169",
+        "Content-Length": "59129",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-log.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance-log.response.json",
-        "bytes": 59169,
-        "sha256": "09c372279bbd06124da83acb5fdd5a5f46e3b7329afbba6fcd25779918a0c917",
+        "bytes": 59129,
+        "sha256": "0ca8371c6b1897fd1b5b7aafc2ec1cee4e6f8637594a2d03dcfc4b4fa9e5d746",
         "status": 200
       },
       "family": "original_declare",
@@ -4353,14 +4353,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59181",
+        "Content-Length": "59141",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance-stream.response.json",
-        "bytes": 59181,
-        "sha256": "16a6aec616dcfd4103b7ee84250dc33cde0e0d7d5a8b97a3053e3907659b5615",
+        "bytes": 59141,
+        "sha256": "2754a72f82e2dd1928268a944ca2da4070faf907f821e29894e71b6ca3976799",
         "status": 200
       },
       "family": "original_declare",
@@ -4462,14 +4462,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59185",
+        "Content-Length": "59145",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance-dataframe.response.json",
-        "bytes": 59185,
-        "sha256": "ee90d9e01bd9de041aae9f01965b26c2a7341dc877f5d08404370824775c2ec6",
+        "bytes": 59145,
+        "sha256": "78ba2d83fafa2979204816e4f9da61e40c79f5876fcfce1fa07b7c1ca5b7b719",
         "status": 200
       },
       "family": "original_declare",
@@ -4571,14 +4571,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59183",
+        "Content-Length": "59143",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance-lazyframe.response.json",
-        "bytes": 59183,
-        "sha256": "e6c886d37a2d1ea5694e3ce401bbfb9aebb5fd36b697266678c196a5d2f8a7e5",
+        "bytes": 59143,
+        "sha256": "51468cab53795bcf1072cc91acfef698c0007ecce695b8371f4cf8b0ef48088e",
         "status": 200
       },
       "family": "original_declare",
@@ -4680,14 +4680,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59176",
+        "Content-Length": "59136",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-log.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance_view-log.response.json",
-        "bytes": 59176,
-        "sha256": "cec479dfa4ed53560a78f3da2739b86352445e60379ee76c20e2cc9659979d43",
+        "bytes": 59136,
+        "sha256": "abc6d5c33008ed7174110fa30173dcda1cf4e91ad93c1bbefd18c5ba377ebd9b",
         "status": 200
       },
       "family": "original_declare",
@@ -4789,14 +4789,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59182",
+        "Content-Length": "59142",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance_view-stream.response.json",
-        "bytes": 59182,
-        "sha256": "8b0103e19308c052901304b66632eeaecf9666e116b240a1461445d675885d75",
+        "bytes": 59142,
+        "sha256": "c446b382636fcc2ef8152076025990553668cbde2d9aa6c3ac1530af42e3e3b9",
         "status": 200
       },
       "family": "original_declare",
@@ -4898,14 +4898,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59188",
+        "Content-Length": "59148",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance_view-dataframe.response.json",
-        "bytes": 59188,
-        "sha256": "4d639821711fb2cdb26cefde5652e63a46807dd95a9b614cfc5c0921b279a672",
+        "bytes": 59148,
+        "sha256": "f0f3aa057f76ded7edfcb95b1d268c000967c94b9b35b113fc42afd03c7363c7",
         "status": 200
       },
       "family": "original_declare",
@@ -5007,14 +5007,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "59188",
+        "Content-Length": "59148",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-conformance_view-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-conformance_view-lazyframe.response.json",
-        "bytes": 59188,
-        "sha256": "175e6e6920d430d8e00d44c7331514a0c09a42ecd5be42a36a61edd5a90f2ec4",
+        "bytes": 59148,
+        "sha256": "ad85e347a367dbef058047e17e3aa4a0904dc1ec18c3693753d02d30777d1e66",
         "status": 200
       },
       "family": "original_declare",
@@ -5402,14 +5402,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82008",
+        "Content-Length": "81968",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-diagnostics-exact-uint64-log.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/typed-diagnostics-exact-uint64-log.response.json",
-        "bytes": 82008,
-        "sha256": "365f8c8b3f2f4c5d32999697e5da6b7619f19193ecf3bd7ee9bf4f75e843ca08",
+        "bytes": 81968,
+        "sha256": "54b36b2cc8c1f997939bc1b58b6e6acdecefab089257e5310ccb0f1c90261840",
         "status": 200
       },
       "family": "original_declare",
@@ -5508,14 +5508,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82020",
+        "Content-Length": "81980",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-diagnostics-exact-uint64-stream.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/typed-diagnostics-exact-uint64-stream.response.json",
-        "bytes": 82020,
-        "sha256": "9171c09ef89d353c578b9d07c033eaa2c3154c4f0f5ca76e63ac384da225d501",
+        "bytes": 81980,
+        "sha256": "0763fe4fc7ea1945f97f3b68bc6600db4979f1d556e3e268f8e10fca0e3be6e0",
         "status": 200
       },
       "family": "original_declare",
@@ -5614,14 +5614,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "82024",
+        "Content-Length": "81984",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-diagnostics-exact-uint64-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/typed-diagnostics-exact-uint64-dataframe.response.json",
-        "bytes": 82024,
-        "sha256": "dc1f9ee907703885325095b1eeb3ab63fab37df341bfd3e90909bc8adc7d53db",
+        "bytes": 81984,
+        "sha256": "fb43c7092ac8c1b375705bc0f70fb6d721b315d2db0f1016377ee57f89daffbe",
         "status": 200
       },
       "family": "original_declare",
@@ -5720,14 +5720,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "80480",
+        "Content-Length": "80450",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-diagnostics-exact-uint64-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/typed-diagnostics-exact-uint64-lazyframe.response.json",
-        "bytes": 80480,
-        "sha256": "599c46f4eb18df08ab109aba0c4047778efee1927e5aa6dbb26212ccf14520f3",
+        "bytes": 80450,
+        "sha256": "94fdd4b6a77c0b5662a3b0b12c30ee99557610858548471d72b090a18c541119",
         "status": 400
       },
       "family": "original_declare",
@@ -5831,14 +5831,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "86581",
+        "Content-Length": "86499",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "diagnostics-independent-regroup-count-error.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/diagnostics-independent-regroup-count-error.response.json",
-        "bytes": 86581,
-        "sha256": "6e6a9472ed031b627a6b14f2c4527908a60f74d496f95c76527e30c85fa9eabd",
+        "bytes": 86499,
+        "sha256": "fc50ed16ab276b0a780367fae95bedf448883a429051a2d8f03dfe9984daa7fa",
         "status": 200
       },
       "family": "original_declare",
@@ -5885,7 +5885,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "declare diagnostics: result count does not match trace count"
+            "message": "KeyError: 'regroup'"
           }
         }
       ]
@@ -5935,14 +5935,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "58145",
+        "Content-Length": "58071",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "diagnostics-independent-missing-error.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/diagnostics-independent-missing-error.response.json",
-        "bytes": 58145,
-        "sha256": "97fae03b943ce38a62bf750e7185a331ed2bab0d3ac61640c521bb24774022d7",
+        "bytes": 58071,
+        "sha256": "f9f8f0e73326f15be588c396d8ce8dd96c66492643802096e9fd37e5287f30cd",
         "status": 200
       },
       "family": "original_declare",
@@ -5995,7 +5995,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "declare diagnostics: case-id selector is missing or null"
+            "message": "KeyError: 'missing'"
           }
         }
       ]
@@ -9049,14 +9049,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "13214",
+        "Content-Length": "13174",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-playout-seeded-unknown-first.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-playout-seeded-unknown-first.response.json",
-        "bytes": 13214,
-        "sha256": "b9b515d5bc89335ea749ad563c746a8dbc84ebac3415461b1500a78fb6a28f65",
+        "bytes": 13174,
+        "sha256": "90040f253069adf42fd5a3f1dc26e08713337eeaabf38d7eaf13b381799e9a4e",
         "status": 200
       },
       "family": "original_declare",
@@ -9172,14 +9172,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "13214",
+        "Content-Length": "13174",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-playout-seeded-unknown-repeat.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-playout-seeded-unknown-repeat.response.json",
-        "bytes": 13214,
-        "sha256": "b9b515d5bc89335ea749ad563c746a8dbc84ebac3415461b1500a78fb6a28f65",
+        "bytes": 13174,
+        "sha256": "90040f253069adf42fd5a3f1dc26e08713337eeaabf38d7eaf13b381799e9a4e",
         "status": 200
       },
       "family": "original_declare",
@@ -9381,14 +9381,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "6813",
+        "Content-Length": "6778",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-playout-pending-obligation-generated-offline-deviation.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-playout-pending-obligation-generated-offline-deviation.response.json",
-        "bytes": 6813,
-        "sha256": "7b37a5aa5c5303c70d2cbd8738f14ad85df962c75f4f25b274c8d3618d58d058",
+        "bytes": 6778,
+        "sha256": "96342d91fe202020e9e940e7daca38adc2a97f55b7b6cb3217bf5c7e85edac04",
         "status": 200
       },
       "family": "original_declare",
@@ -9497,14 +9497,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "5791",
+        "Content-Length": "5761",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-playout-generated-check-error-preserves-log.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-playout-generated-check-error-preserves-log.response.json",
-        "bytes": 5791,
-        "sha256": "37121247c7d548a89917460f53b6db38e31a42af2d3851092ae889bccb35c38c",
+        "bytes": 5761,
+        "sha256": "b4a73669ec11ca2cfbf24c02d3550936da121a33594422926c4c6e5de773e98e",
         "status": 200
       },
       "family": "original_declare",
@@ -9603,14 +9603,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "5955",
+        "Content-Length": "5881",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "native-playout-diagnostics-error-preserves-log-and-check.response.json",
         "path": "src/frontend/tests/fixtures/original-declare-workbench/captures/native-playout-diagnostics-error-preserves-log-and-check.response.json",
-        "bytes": 5955,
-        "sha256": "efe287dbd9f26f85032527e3f948ec55aa7d6da6188691f7fc154082202b72d3",
+        "bytes": 5881,
+        "sha256": "a26175bb888357fbd5bdfb73d45b2bd38f98bc700c23a4bfb83f90903119e6bc",
         "status": 200
       },
       "family": "original_declare",
@@ -9665,7 +9665,7 @@
           "returned": false,
           "error": {
             "type": "native_error",
-            "message": "declare diagnostics: case-id selector is missing or null"
+            "message": "KeyError: 'missing'"
           }
         }
       ]

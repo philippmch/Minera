@@ -828,30 +828,38 @@ void custom_flat_selectors_have_precedence_and_group_cases() {
                  .size() == results.size());
       assert(check_declare_conformance(lazy, expected, conformance_options)
                  .size() == results.size());
+      // pm4py groups a frame's rows by the diagnostics key and reads it
+      // from each trace's attributes (case: columns stripped of the
+      // prefix): a case: key raises KeyError, the default groups by
+      // case:concept:name and reads concept:name.
       DeclareDiagnosticsOptions diagnostics_options;
       diagnostics_options.case_id_key = "case:batch";
-      const auto diagnostics = declare_conformance_diagnostics(
-          table, results, diagnostics_options);
-      assert(diagnostics.rows[0][0]->value == "c1");
-      assert(diagnostics.rows[1][0]->value == "c2");
+      bool key_error = false;
+      try {
+        (void)declare_conformance_diagnostics(table, results, diagnostics_options);
+      } catch (const std::invalid_argument& error) {
+        key_error = std::string(error.what()) == "KeyError: 'case:batch'";
+      }
+      assert(key_error);
+      const auto diagnostics = declare_conformance_diagnostics(table, results);
+      assert(diagnostics.rows.size() == 1);
+      assert(diagnostics.rows[0][0]->value == "wrong-case");
     }
 
   auto typed = make_table(false, false);
   const auto case_column = static_cast<std::size_t>(
-      std::find(typed.columns.begin(), typed.columns.end(), "case:batch") -
+      std::find(typed.columns.begin(), typed.columns.end(), "case:concept:name") -
       typed.columns.begin());
-  for (auto& row : typed.rows) {
+  for (std::size_t r = 0; r < typed.rows.size(); ++r) {
+    auto& row = typed.rows[r];
     auto& cell = *row[case_column];
-    cell.value = cell.value == "c1" ? "7" : "8";
+    cell.value = r < 2 ? "7" : "8";
     cell.kind = AttributeKind::kInt;
     cell.typed_value = static_cast<std::int64_t>(cell.value == "7" ? 7 : 8);
   }
   const auto typed_results =
       check_declare_conformance(typed, expected, conformance_options);
-  DeclareDiagnosticsOptions diagnostics_options;
-  diagnostics_options.case_id_key = "case:batch";
-  const auto typed_diagnostics = declare_conformance_diagnostics(
-      typed, typed_results, diagnostics_options);
+  const auto typed_diagnostics = declare_conformance_diagnostics(typed, typed_results);
   assert(typed_diagnostics.rows[0][0]->kind == AttributeKind::kInt);
   assert(std::get<std::int64_t>(typed_diagnostics.rows[0][0]->typed_value) ==
          7);

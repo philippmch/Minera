@@ -572,7 +572,7 @@ DeclareConformanceOptions parse_declare_conformance_workbench_options(std::strin
 DeclareDiagnosticsOptions parse_declare_diagnostics_workbench_options(std::string_view input, std::set<std::string>* supplied) {
   const auto document = Parser(input).parse(); const auto& object = document.object();
   allowed_fields(object, {"case_id_key"}); DeclareDiagnosticsOptions result;
-  if (const auto* item = field(object, "case_id_key")) result.case_id_key = item->string();
+  if (const auto* item = field(object, "case_id_key")) result.case_id_key = item->null() ? std::nullopt : std::optional<std::string>{item->string()};
   set_supplied(object, supplied); return result;
 }
 
@@ -591,7 +591,7 @@ std::string serialize_declare_workbench_options_json(const DeclareConformanceOpt
   out << ",\"case_id_key\":"; quoted(out, value.case_id_key); out << '}'; return out.str();
 }
 std::string serialize_declare_workbench_options_json(const DeclareDiagnosticsOptions& value) {
-  auto out = output(); out << "{\"case_id_key\":"; quoted(out, value.case_id_key); out << '}'; return out.str();
+  auto out = output(); out << "{\"case_id_key\":"; if (value.case_id_key) quoted(out, *value.case_id_key); else out << "null"; out << '}'; return out.str();
 }
 std::string serialize_declare_workbench_options_json(const DeclarePlayoutOptions& value) {
   auto out = output(); out << "{\"n_traces\":" << value.n_traces << ",\"min_length\":" << value.min_length << ",\"max_length\":" << value.max_length << ",\"seed\":";

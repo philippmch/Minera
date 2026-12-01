@@ -93,7 +93,7 @@ void exact_options_defaults_presence_and_transport_domains() {
   const auto conf = parse_declare_conformance_workbench_options("{}", &supplied);
   assert(supplied.empty() && conf.activity_key == "concept:name" && conf.case_id_key == "case:concept:name");
   const auto diagnostics = parse_declare_diagnostics_workbench_options("{}", &supplied);
-  assert(supplied.empty() && diagnostics.case_id_key == "case:concept:name");
+  assert(supplied.empty() && !diagnostics.case_id_key);
   const auto defaults = parse_declare_playout_workbench_options("{}", &supplied);
   assert(supplied.empty() && defaults.n_traces == 1000 && defaults.min_length == 3 && defaults.max_length == 15 && !defaults.seed);
   const auto full = parse_declare_playout_workbench_options(
