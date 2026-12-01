@@ -762,6 +762,29 @@ void type_skeleton_labels(SkeletonFrame& frame) {
     if (!seen[row]) label(row);
 }
 
+// A date beside other values in a pandas object column is a
+// datetime.datetime (read_xes), so numpy's TypeError names it so (round HW,
+// as frame_case_groups' HR2 message).
+std::vector<python::Group> groupby_object_dates(const std::vector<std::vector<python::Scalar>>& keys) {
+  try {
+    return python::groupby(keys);
+  } catch (const python::TypeError& error) {
+    bool date = false, other = false;
+    for (const auto& key : keys)
+      for (const auto& value : key) {
+        if (value.kind == python::Scalar::Kind::kDate) date = true;
+        else if (value.kind != python::Scalar::Kind::kFloat || !std::isnan(value.real)) other = true;
+      }
+    std::string message = error.what();
+    if (date && other) {
+      const std::string from = "'Timestamp'", to = "'datetime.datetime'";
+      for (auto found = message.find(from); found != std::string::npos; found = message.find(from, found + to.size()))
+        message.replace(found, from.size(), to);
+    }
+    throw python::TypeError(message);
+  }
+}
+
 void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& options, SkeletonFrame& frame,
                          bool typed_labels = true) {
   validate_activity_key(options.activity_key);
@@ -782,6 +805,21 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
     for (const auto& key : {case_key, activity_key})
       if (!column_of(key))
         throw std::invalid_argument(detail::polars_df_missing_column_error(key, table.columns, {"select", "group_by"}));
+    // select(case, activity) of one column twice: DuplicateError, as the
+    // transition system's (round HW, observed black-box).
+    if (case_key == activity_key) {
+      std::string listed = "DF [";
+      for (std::size_t i = 0; i < table.columns.size() && i < 4; ++i)
+        listed += (i ? ", " : "") + detail::polars_frame_quoted(table.columns[i]);
+      if (table.columns.size() > 4) listed += ", ...";
+      listed += "]; PROJECT */" + std::to_string(table.columns.size()) + " COLUMNS";
+      throw std::invalid_argument(
+          "projections contained duplicate output name '" + case_key +
+          "'. It's possible that multiple expressions are returning the same default column name. If this is the "
+          "case, try renaming the columns with `.alias(\"new_name\")` to avoid duplicate column names.\n\n"
+          "Resolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\n" + listed +
+          "\n\nThis error occurred with the following context stack:\n\t[1] 'select'\n\t[2] 'group_by'\n");
+    }
   } else {
     if (!column_of(case_key)) throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(case_key));
     if (!column_of(activity_key))
@@ -792,11 +830,20 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
   if (typed_labels) frame.typed = detail::xes_frame_activity_column(table, activity_key, frame.polars);
   if (frame.typed && (!frame.typed->typed || frame.typed->cells.size() != table.rows.size())) frame.typed.reset();
   if (frame.polars) {
+    // Round HW: the Polars copy's case cells (an object column holds str()
+    // of each value, so True and "True" are one case; HR2's grouping).
+    std::vector<EventTable::Row> case_rows;
+    case_rows.reserve(table.rows.size());
+    for (const auto& row : table.rows)
+      case_rows.push_back({frame.case_at < row.size() ? row[frame.case_at] : std::optional<EventAttribute>{}});
+    auto copied = detail::diagnostics_records({case_key}, case_rows);
+    detail::pandas_frame_records(copied);
+    detail::polars_copy_records(copied);
     std::map<std::optional<std::string>, std::size_t> index;
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
-      const auto* id = frame.cell(row, frame.case_at);
+      const auto value = python::from_attribute(copied[row][0]);
       const auto [it, added] = index.emplace(
-          id ? std::optional<std::string>(python::identity(python::from_attribute(*id))) : std::nullopt,
+          python::is_missing(value) ? std::nullopt : std::optional<std::string>(python::identity(value)),
           frame.groups.size());
       if (added) frame.groups.emplace_back();
       frame.groups[it->second].push_back(row);
@@ -810,10 +857,14 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
     const auto* id = frame.cell(row, frame.case_at);
     keys.push_back({id ? python::from_attribute(*id) : python::real(std::numeric_limits<double>::quiet_NaN())});
   }
-  for (auto& group : python::groupby(keys)) frame.groups.push_back(std::move(group.rows));
+  for (auto& group : groupby_object_dates(keys)) frame.groups.push_back(std::move(group.rows));
   if (frame.typed) type_skeleton_labels(frame);
   for (std::size_t row = 0; row < table.rows.size(); ++row) {
-    if (frame.cell(row, frame.case_at)) continue;
+    // A NaN case id is dropped by the groupby too (round HW).
+    if (const auto* id = frame.cell(row, frame.case_at)) {
+      const auto value = python::from_attribute(*id);
+      if (!(value.kind == python::Scalar::Kind::kFloat && std::isnan(value.real))) continue;
+    }
     if (frame.typed) {
       if (!frame.typed->cells[row].missing) ++frame.outside[frame.labels[row]];
     } else if (const auto* activity = frame.cell(row, frame.activity_at)) {
@@ -881,7 +932,11 @@ LogSkeletonModel discover_log_skeleton_xes_frame(const EventDataView& data,
   }
   if (frame.polars) return discover_from_variants(variants.finish(), options);
   for (const auto& [name, count] : frame.outside) variants.add_name(name);
-  return discover_from_variants(variants.finish(), options, &frame.outside, frame.table->rows.size());
+  auto model = discover_from_variants(variants.finish(), options, &frame.outside, frame.table->rows.size());
+  // Without a trace (every case id missing) pm4py's activ_freq counts none
+  // (round HW); never_together still reads the frame's activities.
+  if (frame.groups.empty()) model.activ_freq.clear();
+  return model;
 }
 
 namespace detail {
@@ -939,7 +994,9 @@ LogSkeletonModel log_skeleton_xes_frame_texts(const EventDataView& data, const L
     }
     if (texts.polars) return discover_from_variants(variants.finish(), options);
     for (const auto& [name, count] : texts.outside) variants.add_name(name);
-    return discover_from_variants(variants.finish(), options, &texts.outside, texts.table->rows.size());
+    auto shown = discover_from_variants(variants.finish(), options, &texts.outside, texts.table->rows.size());
+    if (texts.groups.empty()) shown.activ_freq.clear();
+    return shown;
   } catch (const OperationCancelled&) {
     throw;
   } catch (const std::exception&) {

@@ -188,6 +188,122 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
   });
 }
 
+// The log skeleton and its conformance families as /api/mine runs them on an
+// upload (rounds FY to HT); /api/discover-constraints runs the same on a
+// frame session (round HW). `typed_case_key(mapped)` names the case column of
+// a CSV upload's typed frame (/api/mine's frame_key).
+template <class Run, class CaseKey>
+void run_log_skeleton_families(const MinedSession& session, const minera::MineParams& params, const std::string& selected,
+                               bool xes_frame, std::optional<minera::LogSkeletonModel>& skeleton,
+                               std::optional<std::vector<minera::LogSkeletonConformance>>& skeleton_conformance,
+                               const CaseKey& typed_case_key, const Run& run) {
+  const auto data = [&] {return session_selected_view(session);};
+  // Round GZ: a typed activity column's model as pm4py labels it (the
+  // session's model names each activity by its text, as the log does).
+  std::optional<minera::LogSkeletonModel> skeleton_shown;
+  std::optional<minera::detail::LogSkeletonFrameObjects> skeleton_objects;
+  // pm4py's DataFrame log skeleton and Declare meet an XES frame's cases in
+  // case-id order and list their conformance in it (constraint_case_order).
+  const auto skeleton_order = [&] {
+    return constraint_case_order(*session.active_source, data(),
+                                 params.log_skeleton.activity_key, params.log_skeleton.case_id_key);
+  };
+  // Round HC: a CSV upload's frame keyed by a typed or gapped column reads
+  // format_dataframe's typed cells as on an XES upload's frame; the
+  // session's model and conformance stay on the texts (the typed model's
+  // texts where they fail).
+  auto skeleton_typed =
+      xes_frame ? std::nullopt : csv_typed_frame_view(session, params.log_skeleton.activity_key);
+  // Round HW: keyed by time:timestamp (format_dataframe's UTC dates), by a
+  // column the frame lacks (pm4py's KeyError or Polars plan error) or, on
+  // Polars, by the case column, pm4py reads the typed frame too.
+  if (!xes_frame && !skeleton_typed && csv_frame_columns(session)) {
+    const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+    if (const auto* table = session_typed_frame_table(session, polars)) {
+      const auto& key = params.log_skeleton.activity_key;
+      // Polars' plan raises DuplicateError for the case column as the key.
+      if (key == "time:timestamp" || (polars && key == "case:concept:name") ||
+          (!key.empty() && std::find(table->columns.begin(), table->columns.end(), key) == table->columns.end())) {
+        if (!polars) skeleton_typed = minera::EventDataView(*table);
+        else if (const auto* lazy = session_typed_frame_lazy(session)) skeleton_typed = minera::EventDataView(*lazy);
+      }
+    }
+  }
+  auto skeleton_typed_options = params.log_skeleton;
+  if (skeleton_typed)
+    skeleton_typed_options.case_id_key =
+        typed_case_key(skeleton_typed_options.case_id_key);
+  run("log_skeleton", selected, [&](bool& native_returned) {
+    if (xes_frame) {
+      // A Polars row without an activity is the label None (round FZ).
+      skeleton_shown = minera::discover_log_skeleton_xes_frame(data(), params.log_skeleton, true);
+      skeleton = minera::log_skeleton_xes_frame_texts(data(), params.log_skeleton, *skeleton_shown);
+    } else if (skeleton_typed) {
+      skeleton_shown = minera::discover_log_skeleton_xes_frame(*skeleton_typed, skeleton_typed_options, true);
+      try {
+        const auto order = skeleton_order();
+        skeleton = order ? minera::discover_log_skeleton(data(), params.log_skeleton, *order)
+                         : minera::discover_log_skeleton(data(), params.log_skeleton);
+      } catch (const minera::OperationCancelled&) {
+        throw;
+      } catch (const std::exception&) {
+        skeleton = minera::log_skeleton_xes_frame_texts(*skeleton_typed, skeleton_typed_options, *skeleton_shown);
+      }
+    } else {
+      const auto order = skeleton_order();
+      skeleton = order ? minera::discover_log_skeleton(data(), params.log_skeleton, *order)
+                       : minera::discover_log_skeleton(data(), params.log_skeleton);
+    }
+    native_returned = true;
+    // Pairs of equal objects printed apart take the first pair met (round
+    // HO); the conformance below checks the unrenamed model.
+    if (skeleton_shown) {
+      skeleton_objects = minera::detail::log_skeleton_xes_frame_objects(
+          skeleton_typed ? *skeleton_typed : data(), skeleton_typed ? skeleton_typed_options : params.log_skeleton);
+      if (skeleton_objects) {
+        auto named = *skeleton_shown;
+        std::vector<minera::LogSkeletonConformance> none;
+        minera::detail::name_log_skeleton_pairs(named, none, skeleton_objects->labels, skeleton_objects->printed, {}, {});
+        return minera::serialize_active_source_skeleton_json(named);
+      }
+    }
+    return minera::serialize_active_source_skeleton_json(skeleton_shown ? *skeleton_shown : *skeleton);
+  });
+  if (skeleton) run("log_skeleton_conformance", selected, [&](bool& native_returned) {
+    if (xes_frame || skeleton_typed) {
+      // The cases of pm4py's groupby, in its order (round GA). The analysis
+      // presentation keeps its one result per trace of the session log.
+      const auto& shown = skeleton_shown ? *skeleton_shown : *skeleton;
+      const auto frame = minera::check_log_skeleton_conformance_xes_frame(
+          skeleton_typed ? *skeleton_typed : data(), shown, skeleton_typed ? skeleton_typed_options : params.log_skeleton);
+      native_returned = true;
+      try {skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);}
+      catch (const minera::OperationCancelled&) {throw;}
+      catch (const std::exception&) {}
+      // A frame whose NaN case ids pm4py's groupby drops or splits has
+      // another count of cases than the session log (round HT): the
+      // presentation checks the session log's traces.
+      if (skeleton_conformance && skeleton_conformance->size() != session_log(session).traces.size()) {
+        try {skeleton_conformance = minera::check_log_skeleton_conformance(session_log(session), *skeleton, params.log_skeleton);}
+        catch (const minera::OperationCancelled&) {throw;}
+        catch (const std::exception&) {skeleton_conformance.reset();}
+      }
+      if (skeleton_objects && skeleton_shown) {
+        auto named = *skeleton_shown;
+        auto named_frame = frame;
+        minera::detail::name_log_skeleton_pairs(named, named_frame, skeleton_objects->labels, skeleton_objects->printed,
+                                                {}, {});
+        return minera::serialize_active_source_skeleton_json(named, &named_frame);
+      }
+      return minera::serialize_active_source_skeleton_json(shown, &frame);
+    }
+    skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);
+    native_returned = true;
+    const auto ordered = in_constraint_order(*skeleton_conformance, skeleton_order());
+    return minera::serialize_active_source_skeleton_json(*skeleton, &ordered);
+  });
+}
+
 void handle_active_source_mining(const httplib::Request& request,
     httplib::Response& response, const std::string& dataset,
     const minera::MineParams& params,
@@ -498,96 +614,18 @@ void handle_active_source_mining(const httplib::Request& request,
     return minera::serialize_active_source_transition_json(*transition);
   });
   std::optional<minera::LogSkeletonModel> skeleton;
-  // Round GZ: a typed activity column's model as pm4py labels it (the
-  // session's model names each activity by its text, as the log does).
-  std::optional<minera::LogSkeletonModel> skeleton_shown;
   std::optional<std::vector<minera::LogSkeletonConformance>> skeleton_conformance;
-  std::optional<minera::detail::LogSkeletonFrameObjects> skeleton_objects;
   // pm4py's DataFrame log skeleton and Declare meet an XES frame's cases in
   // case-id order and list their conformance in it (constraint_case_order).
   const auto skeleton_order = [&] {
     return constraint_case_order(*session->active_source, data(),
                                  params.log_skeleton.activity_key, params.log_skeleton.case_id_key);
   };
-  // Round HC: a CSV upload's frame keyed by a typed or gapped column reads
-  // format_dataframe's typed cells as on an XES upload's frame; the
-  // session's model and conformance stay on the texts (the typed model's
-  // texts where they fail).
-  const auto skeleton_typed =
-      xes_frame ? std::nullopt : csv_typed_frame_view(*session, params.log_skeleton.activity_key);
-  auto skeleton_typed_options = params.log_skeleton;
-  if (skeleton_typed)
-    skeleton_typed_options.case_id_key =
-        frame_key("log_skeleton_case_id_key", skeleton_typed_options.case_id_key, "case:concept:name");
-  run("log_skeleton", selected, [&](bool& native_returned) {
-    if (xes_frame) {
-      // A Polars row without an activity is the label None (round FZ).
-      skeleton_shown = minera::discover_log_skeleton_xes_frame(data(), params.log_skeleton, true);
-      skeleton = minera::log_skeleton_xes_frame_texts(data(), params.log_skeleton, *skeleton_shown);
-    } else if (skeleton_typed) {
-      skeleton_shown = minera::discover_log_skeleton_xes_frame(*skeleton_typed, skeleton_typed_options, true);
-      try {
-        const auto order = skeleton_order();
-        skeleton = order ? minera::discover_log_skeleton(data(), params.log_skeleton, *order)
-                         : minera::discover_log_skeleton(data(), params.log_skeleton);
-      } catch (const minera::OperationCancelled&) {
-        throw;
-      } catch (const std::exception&) {
-        skeleton = minera::log_skeleton_xes_frame_texts(*skeleton_typed, skeleton_typed_options, *skeleton_shown);
-      }
-    } else {
-      const auto order = skeleton_order();
-      skeleton = order ? minera::discover_log_skeleton(data(), params.log_skeleton, *order)
-                       : minera::discover_log_skeleton(data(), params.log_skeleton);
-    }
-    native_returned = true;
-    // Pairs of equal objects printed apart take the first pair met (round
-    // HO); the conformance below checks the unrenamed model.
-    if (skeleton_shown) {
-      skeleton_objects = minera::detail::log_skeleton_xes_frame_objects(
-          skeleton_typed ? *skeleton_typed : data(), skeleton_typed ? skeleton_typed_options : params.log_skeleton);
-      if (skeleton_objects) {
-        auto named = *skeleton_shown;
-        std::vector<minera::LogSkeletonConformance> none;
-        minera::detail::name_log_skeleton_pairs(named, none, skeleton_objects->labels, skeleton_objects->printed, {}, {});
-        return minera::serialize_active_source_skeleton_json(named);
-      }
-    }
-    return minera::serialize_active_source_skeleton_json(skeleton_shown ? *skeleton_shown : *skeleton);
-  });
-  if (skeleton) run("log_skeleton_conformance", selected, [&](bool& native_returned) {
-    if (xes_frame || skeleton_typed) {
-      // The cases of pm4py's groupby, in its order (round GA). The analysis
-      // presentation keeps its one result per trace of the session log.
-      const auto& shown = skeleton_shown ? *skeleton_shown : *skeleton;
-      const auto frame = minera::check_log_skeleton_conformance_xes_frame(
-          skeleton_typed ? *skeleton_typed : data(), shown, skeleton_typed ? skeleton_typed_options : params.log_skeleton);
-      native_returned = true;
-      try {skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);}
-      catch (const minera::OperationCancelled&) {throw;}
-      catch (const std::exception&) {}
-      // A frame whose NaN case ids pm4py's groupby drops or splits has
-      // another count of cases than the session log (round HT): the
-      // presentation checks the session log's traces.
-      if (skeleton_conformance && skeleton_conformance->size() != session_log(*session).traces.size()) {
-        try {skeleton_conformance = minera::check_log_skeleton_conformance(session_log(*session), *skeleton, params.log_skeleton);}
-        catch (const minera::OperationCancelled&) {throw;}
-        catch (const std::exception&) {skeleton_conformance.reset();}
-      }
-      if (skeleton_objects && skeleton_shown) {
-        auto named = *skeleton_shown;
-        auto named_frame = frame;
-        minera::detail::name_log_skeleton_pairs(named, named_frame, skeleton_objects->labels, skeleton_objects->printed,
-                                                {}, {});
-        return minera::serialize_active_source_skeleton_json(named, &named_frame);
-      }
-      return minera::serialize_active_source_skeleton_json(shown, &frame);
-    }
-    skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);
-    native_returned = true;
-    const auto ordered = in_constraint_order(*skeleton_conformance, skeleton_order());
-    return minera::serialize_active_source_skeleton_json(*skeleton, &ordered);
-  });
+  run_log_skeleton_families(*session, params, selected, xes_frame, skeleton, skeleton_conformance,
+                            [&](const std::string& mapped) {
+                              return frame_key("log_skeleton_case_id_key", mapped, "case:concept:name");
+                            },
+                            run);
   std::optional<std::vector<minera::DeclareConformance>> declare_conformance;
   run_declare_families(*session, params, selected,
                        DeclareFamilySlots{session->declare, session->declare_ready, session->declare_playout_error,

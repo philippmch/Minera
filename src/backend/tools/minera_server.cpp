@@ -8402,6 +8402,36 @@ void handle_constraint_discovery(const httplib::Request& request,
       }
       if (outcomes.contains("declare_conformance")) frame_declare_result = outcomes.at("declare_conformance").first;
     }
+    // Round HW: a frame session's log skeleton as /api/mine's families run it
+    // (typed CSV frames, pm4py's labels and KeyErrors, pairs named as met):
+    // native_result and its errors; the analysis presentation and the
+    // diagnostics keep the session's own model below. A conformance keyed
+    // otherwise keeps the route's own path.
+    std::string frame_skeleton_result;
+    const bool frame_skeleton = family == "log_skeleton" && session->active_source &&
+        conformance_activity == params.log_skeleton.activity_key &&
+        (session->active_source->selected_kind() == minera::EventDataKind::kEventTable ||
+         session->active_source->selected_kind() == minera::EventDataKind::kLazyEventTable);
+    if (frame_skeleton) {
+      std::map<std::string, std::pair<std::string, std::string>> outcomes;
+      const auto capture = [&](const std::string& name, std::string_view, const auto& call) {
+        bool returned = false;
+        try { outcomes[name] = {call(returned), {}}; }
+        catch (const minera::OperationCancelled&) { throw; }
+        catch (const std::exception& error) { outcomes[name] = {{}, error.what()}; }
+      };
+      std::optional<minera::LogSkeletonModel> frame_model;
+      std::optional<std::vector<minera::LogSkeletonConformance>> frame_conformance;
+      run_log_skeleton_families(*session, params, active_source_shape(session->active_source->selected_kind()),
+                                xes_frame_session(*session), frame_model, frame_conformance,
+                                [](const std::string&) { return std::string("case:concept:name"); }, capture);
+      for (const auto* name : {"log_skeleton", "log_skeleton_conformance"}) {
+        const auto found = outcomes.find(name);
+        if (found == outcomes.end()) continue;
+        if (!found->second.second.empty()) throw std::invalid_argument(found->second.second);
+      }
+      if (outcomes.contains("log_skeleton_conformance")) frame_skeleton_result = outcomes.at("log_skeleton_conformance").first;
+    }
     if (family == "declare") try {
       // An upload's log is pm4py's DataFrame there, whose discovery reads
       // each case as a slice of the frame's rows (discover_declare_as_uploaded).
@@ -8457,7 +8487,7 @@ void handle_constraint_discovery(const httplib::Request& request,
       declare.reset();
       declare_conformance.reset();
       diagnostics_error = error.what();
-    } else {
+    } else try {
       // An upload's log shape keyed by another attribute reads read_xes'
       // legacy objects (every key first: KeyError, then unhashable dict) or
       // the CSV frame's cells, as /api/mine does (round HG). The conformance
@@ -8569,6 +8599,14 @@ void handle_constraint_discovery(const httplib::Request& request,
       if (!skeleton_conformance) diagnostics_error = trace_conformance_error;
       else try { diagnostics = minera::serialize_event_table_input_json(minera::log_skeleton_conformance_diagnostics(session_selected_view(*session), *skeleton_conformance, {diagnostics_case, session->active_source ? xes_record_traces(*session->active_source) : std::vector<std::size_t>{}})); }
       catch (const std::exception& error) { diagnostics_error = error.what(); }
+    } catch (const minera::OperationCancelled&) {
+      throw;
+    } catch (const std::exception& error) {
+      if (frame_skeleton_result.empty()) throw;
+      skeleton.reset();
+      skeleton_conformance.reset();
+      skeleton_frame_conformance.reset();
+      diagnostics_error = error.what();
     }
     std::string result = "null", result_error;
     if (session->log_ready) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); const minera::AnalysisConstraintCaseOrder constraint_list_order(constraint_order ? &*constraint_order : nullptr); const minera::AnalysisDeclareCaseOrder declare_list_order(declare_np_order ? &*declare_np_order : nullptr); result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
@@ -8578,6 +8616,7 @@ void handle_constraint_discovery(const httplib::Request& request,
       declare ? &*declare : nullptr, declare_conformance ? &*declare_conformance : nullptr); } catch (const std::exception& error) { result_error = error.what(); }
     const auto quote = minera::embedding_runtime::detail::escape_json;
     const auto native_result = !frame_declare_result.empty() ? frame_declare_result
+        : !frame_skeleton_result.empty() ? frame_skeleton_result
         : declare
         ? [&] { const auto ordered = in_constraint_order(*declare_conformance, declare_np_order ? declare_np_order : constraint_order); return minera::serialize_active_source_declare_json(*declare, &ordered); }()
         : skeleton_frame_conformance ? minera::serialize_active_source_skeleton_json(*skeleton, &*skeleton_frame_conformance)

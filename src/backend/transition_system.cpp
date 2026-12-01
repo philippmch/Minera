@@ -949,6 +949,30 @@ std::pair<std::optional<std::string>, std::optional<std::uint64_t>> frame_cell_o
   return {std::nullopt, std::nullopt};
 }
 
+// A date beside other values in a pandas object column is a
+// datetime.datetime (read_xes), so numpy's TypeError names it so (round HW,
+// as frame_case_groups' HR2 message).
+std::vector<python::Group> groupby_object_dates(const std::vector<std::vector<python::Scalar>>& keys) {
+  try {
+    return python::groupby(keys);
+  } catch (const python::TypeError& error) {
+    bool date = false, other = false;
+    for (const auto& key : keys)
+      for (const auto& value : key) {
+        if (value.kind == python::Scalar::Kind::kDate) date = true;
+        else if (value.kind != python::Scalar::Kind::kFloat || !std::isnan(value.real)) other = true;
+      }
+    std::string message = error.what();
+    if (date && other) {
+      const std::string from = "'Timestamp'", to = "'datetime.datetime'";
+      for (auto found = message.find(from); found != std::string::npos; found = message.find(from, found + to.size()))
+        message.replace(found, from.size(), to);
+    }
+    throw python::TypeError(message);
+  }
+}
+
+
 // pm4py's view-based transition system on the frame of an XES upload
 // (round FY, observed black-box). It reads each case's activities with a
 // groupby over the case column: on pandas groupby(case)[activity] (sorted
@@ -1018,7 +1042,7 @@ std::vector<TraceSequence> xes_frame_sequences(const EventTable& source, bool po
       const auto* id = cell(row, *case_at);
       keys.push_back({id ? python::from_attribute(*id) : python::real(std::numeric_limits<double>::quiet_NaN())});
     }
-    for (auto& group : python::groupby(keys)) groups.push_back(std::move(group.rows));
+    for (auto& group : groupby_object_dates(keys)) groups.push_back(std::move(group.rows));
   }
   // A column of other kinds than text reads each cell's Python object (round
   // GQ, observed black-box): str() names it, Python's == matches labels

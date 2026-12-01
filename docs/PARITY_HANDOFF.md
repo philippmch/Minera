@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HV (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HW (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11902,6 +11902,91 @@ dropped). Full build 0 errors; the 16 manifests replayed 2,673 responses
 unchanged on the final binary; full ctest 712/712 passed (28 min, -j2); no
 frontend or script change.
 Harness and probes: `review-harness/round-hv/`.
+
+Round HW re-reviewed HV. HV's CI run 46647125267 passed every job (the
+Windows build and ctest too, so HU's escape fix holds).
+HW1 /api/discover-constraints' log skeleton on a frame session (pandas or
+Polars, XES or CSV) runs /api/mine's log skeleton and log skeleton
+conformance families (`run_log_skeleton_families` in
+active_source_mining.hpp, moved there from the mine route; the mine calls
+it unchanged): the typed model and pm4py's labels (None for a Polars gap,
+str() of typed cells, a CSV frame's typed column), pm4py's KeyError for a
+gap in a trace, pairs of equal objects printed apart named as met. Its
+native_result and errors are those families'; the analysis presentation
+and the diagnostics keep the session's own model (a failure there becomes
+diagnostics_error). A conformance keyed otherwise
+(conformance_activity_key) keeps the route's own path. Before, the route
+answered from the session's text model: "-0.0" for pm4py's "0.0", "" for
+None, "1" for "1.0", a model where pm4py raises KeyError: nan.
+HW2 the frame log skeleton (shared by the mine and HW1): pandas' groupby
+drops a case whose id is NaN (its activities still count, as the rows
+without a case did), and without any trace activ_freq is empty while
+never_together still reads every activity; numpy's TypeError for a date
+beside a number in a pandas case column names datetime.datetime (also the
+frame transition system's); the Polars copy groups an object case column
+by str() of its values (True beside "True" is one case) and the case column
+as the activity key raises Polars' DuplicateError as the transition
+system's; a CSV frame keyed by time:timestamp (format_dataframe's UTC
+dates, "+00:00"), by a column the frame lacks (pm4py's KeyError or the
+Polars plan error) or, on Polars, by the case column reads the typed frame.
+Sweep `hw/lsc.py` (/api/mine on SHAPE, then discover-constraints
+log_skeleton keyed by KEYS, vs pm4py's discovery and conformance on the
+shape's object; MINE=1 reads /api/mine's families instead): on 40 hfA and
+30 hnZ files, keys concept:name and K1..K6, 0 differing on both frame
+shapes (before: 34 model and 9 conformance diffs and 120 one-sided answers
+on pandas, 198 model and 24 conformance diffs on Polars); on all 120 hrT
+files, keys concept:name, K1, time:timestamp, case:concept:name and
+case:T1/T2/T4: 0 differing on Polars, 1 on pandas (below; before: 35 model
+diffs, 48 messages and 41 one-sided answers per shape); hfG 60 and htN 60:
+1 one-sided answer on pandas and 2 differing on Polars, all the hfG
+column below (before on pandas: htN's 2 frames without a trace listed
+activ_freq). The log shape (SAME=1: pm4py's
+conformance on the discovery's own log object; a fresh read_xes holds
+other NaN objects) 0 differing.
+Reviewed without findings: the Declare workbench's and the log skeleton
+workbench's conformance (`ct/dcwb.py`, `ct/lswb2.py`) on both frame
+shapes with keys K1..K6 (30 hfA, 20 hnZ): 0 differing; the footprints
+workbench's conformance operations on the XES log shape (`ct/fpwb2.py`,
+keys K1..K6) on 40 hfA and 30 hfN files (classes 0.0/-0.0, 1/1.0/True):
+0 differing of 2,100. /api/discover-graph's footprints with
+footprints_model=dfg are the footprints of the session's DFG object (its
+start and end activities), which pm4py's dict-based DFG variant infers
+from the edges (and fails on non-text labels): no reference entry, so not
+compared (HR swept footprints_model=heuristic).
+Regression sweeps on the final binary: HV's dcc.py (Declare on
+discover-constraints) on 60 hrT both shapes and /api/mine's log skeleton
+(MINE=1) on 120 hrT Polars: unchanged against HV.
+Residuals (declared): an XES case column holding the string "True" beside
+the boolean True keyed as the activity on a pandas frame (pm4py lists the
+two objects as a never_together pair of the one name); hfG files whose
+float column holds only NaN and gaps (pandas: pm4py's KeyError: nan where
+Minera reads the column as text; Polars: the copy's nulls; before HW too); Declare on a CSV upload's Polars frame keyed by a column
+the frame lacks lists the columns without pm4py's '@@index' and
+'@@case_index' (before HW too).
+Suite: the new HW test (440 cases of discover-constraints log skeleton,
+362 changed against HV's binary; PYTHONHASHSEED=1 gives the same
+reference). The 16 manifests replayed 2,673 responses unchanged.
+Full build 0 errors (510 steps after the change); full ctest 713/713
+passed (34 min, -j2); no frontend or script change.
+Harness and probes: `review-harness/round-hw/`.
+
+Next round (HX) should start by re-reviewing round HW:
+
+- HW's CI run;
+- the transition system on frame sessions with typed case ids (HW2 shares
+  the datetime.datetime message) and /api/discover-constraints'
+  conformance_activity_key on frame sessions (keeps the route's path);
+- the other families of /api/mine on CSV frames keyed by time:timestamp or
+  by a missing column (HW2 covers the log skeleton);
+- /api/discover-graph's footprints (footprints_model=heuristic) on the XES
+  log shape with hfA/hfN's typed keys (HW's run did not finish within two
+  hours of pm4py's heuristics footprints and printed no difference);
+- the declared residuals (HF's..HW's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HW (kept for its older items):
 
 Next round (HW) should start by re-reviewing round HV:
 
