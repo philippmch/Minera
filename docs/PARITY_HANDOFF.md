@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HY (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HZ (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12118,6 +12118,82 @@ first), modelled then as the set order above; GZ, every server review
 test and the other server tests (63) passed after. No frontend or script
 change.
 Harness and probes: `review-harness/round-hy/`.
+
+Round HZ re-reviewed HY. HY's CI run 46719653586 passed the Linux build
+and ctest, the parity verifier, the frontend and the script tests; its
+Windows and macOS jobs (macOS got a runner this time) were still running
+at handoff.
+HZ1 the log skeleton workbench's conformance under a typed key (an XES
+frame's int, float, bool or date column, checked against a text model
+mined under another key) lists its results in pm4py's get_traces order:
+pandas' sorted groupby of the case column, Polars' first appearance (the
+typed traces were re-sorted by the frame's case order, `regrouped` now
+set on that path too). A conformance key the frame lacks fails get_traces'
+column lookup first: pandas' "KeyError: 'Column not found: K'", Polars' plan
+error (`log_skeleton_frame_check`), before the groupby's TypeError for mixed
+case ids; on a CSV upload's frames the same lookup reads format_dataframe's
+frame (pandas' KeyError, or the plan over the Polars copy whose columns end
+with '@@index' and '@@case_index').
+HZ2 the Declare workbench under a typed key on an XES upload's pandas frame
+lists the cases as np.unique does (`frame_case_np_unique`, as the text key's
+frame slices since HR): its TypeError for mixed case ids, a NaN case kept;
+the diagnostics pair the same list. On a CSV upload's Polars copy a
+conformance key the frame lacks lists the columns with '@@index' and
+'@@case_index' (HX's rule for /api/discover-constraints, now on the
+workbench's conformance and conformance_view).
+HZ3 token replay on an XES upload's frame (/api/mine's <model>_conformance,
+all four cached models): the Polars copy groups the case cells as the log
+skeleton does (an object column as str(), so True and 'True' are one case;
+a null id one group), so precision and generalization follow too; on the
+pandas frame the groupby's TypeError carries its "TypeError: " prefix and
+names datetime.datetime for a date beside other case ids.
+Sweeps (`hz/dcwb3.py`, `hz/lswb3.py`: the workbenches with a text model
+mined under MK checked under KEYS; `hz/s1.sh` runs MK=concept:name with keys
+K1..K6 and MK=K1 with concept:name and K2, on 30 hfA + 20 hnZ + 40 hrT, shapes
+log, dataframe and lazyframe, with include_diagnostics): 0 differing after
+(before: the log skeleton 494 on pandas and 512 on Polars, the Declare
+workbench 9 on pandas (4 lists, 3 answers where pm4py raises, 2 diagnostics
+errors) and 78 Polars messages; the Declare diagnostics' 34 other "diffs"
+were the checker reading typed case cells as text). /api/discover-graph's footprints with footprints_model=
+heuristic on the XES log shape keyed by K1..K6 (`hz/fcrun.sh` + HR's
+fpconf.py; 40 hfA, 30 hfN, 30 hfG): 0 differing (2,082 judgments; 6 uploads
+time out in pm4py's footprints of an unbounded net). Token replay of the
+heuristic, Alpha, Inductive and POWL nets on all 80 hrT XES frames, both
+shapes (`hz/cmr.py`, GF's cmroutes2.py): 0 differing (before: 26 pandas
+messages and 4 Polars totals). Process map, start/end counts, performance
+edges and the DFG performance variant (`hz/pmap3.py`, GU's pmap2.py with
+mining_input_shape) on 120 hrT uploads: equal on the Polars shape; on the
+log and pandas shapes the 59 XES uploads with mixed case ids are pm4py's
+discover_dfg sort TypeError where Minera mines (declared with GU1-2: the
+process map is the mine's core result; HV's numpy TypeError residual on the
+log shape). The stochastic map (powl and heuristic miners, log shape) on
+80 hrT: 159 of 160 equal; t100069's POWL weights follow the hash seed in
+pm4py (seed 2 gives Minera's map).
+Found, not fixed (next round): /api/discover-graph footprints with
+footprints_model=alpha on an XES frame session whose frame holds a trace
+without concept:name answers "the cached Alpha prepared log is unavailable"
+(alpha_log_preparation refuses the null case id) where pm4py gives the
+Alpha net's footprints (11 pandas and 13 Polars hrT uploads).
+Suite: the new HZ test (174 cases: 90 log skeleton and 40 Declare workbench,
+44 token replay; 152 fail on HY's binary). The 16 manifests replayed 2,673
+responses unchanged. Full build 0 errors (509 steps after the change); full ctest 716/716 passed (27 min, -j2). No frontend or script change.
+Harness and probes: `review-harness/round-hz/`.
+
+Next round (IA) should start by re-reviewing round HZ:
+
+- HZ's CI run (and HY's Windows and macOS jobs);
+- the Alpha footprints on frame sessions with a trace without concept:name
+  (above);
+- the workbenches' other operations (conformance_view, playout's
+  check_generated, diagnostics_view) under another key on hrT frames, and
+  the footprints workbench under another key;
+- alignments (/api/align, the Petri workbench) on hrT frames with typed
+  trace ids, not swept in HZ;
+- the declared residuals (HF's..HZ's, the GU1-2 whole-mine failure, the GT2
+  and GT4 residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HZ (kept for its older items):
 
 Next round (HZ) should start by re-reviewing round HY:
 

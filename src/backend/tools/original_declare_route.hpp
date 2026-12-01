@@ -213,25 +213,61 @@ void handle_original_declare_workbench(const httplib::Request& request,
         if (!traces) return std::nullopt;
         // The frame checks pm4py's conformance runs first (rounds FW, HQ).
         const bool xes = source->file().format == "xes";
+        std::optional<minera::detail::LogSkeletonTypedTraces> unique_traces;
         if (source->selected_kind() == minera::EventDataKind::kLazyEventTable) {
           if (xes) minera::check_declare_xes_polars_frame(source_lazy(), *conformance_options);
           else if (typed_lazy) minera::check_declare_xes_polars_frame(*typed_lazy, *conformance_options);
         } else if (source->selected_kind() == minera::EventDataKind::kEventTable && xes) {
           (void)minera::declare_pandas_conformance_table(source_table(), *conformance_options);
+          // Round HZ: the pandas frame's cases as np.unique lists them (its
+          // TypeError for mixed case ids, a NaN case kept), as the text
+          // key's frame slices below (round HR).
+          if (const auto unique_cases = frame_case_np_unique(source_table(), conformance_options->case_id_key)) {
+            minera::LogSkeletonOptions options;
+            options.activity_key = conformance_options->activity_key;
+            options.case_id_key = conformance_options->case_id_key;
+            unique_traces = minera::detail::log_skeleton_frame_typed_traces(minera::EventDataView(*unique_cases), options);
+          }
         }
-        std::vector<std::size_t> order(traces->printed.size());
+        const auto& listed_traces = unique_traces ? *unique_traces : *traces;
+        if (unique_traces) regrouped = true;
+        std::vector<std::size_t> order(listed_traces.printed.size());
         for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-        if (traces->first_rows.size() == order.size())
+        if (!unique_traces && listed_traces.first_rows.size() == order.size())
           std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-            return traces->first_rows[a] < traces->first_rows[b];
+            return listed_traces.first_rows[a] < listed_traces.first_rows[b];
           });
         std::vector<std::vector<std::string>> printed, types;
         for (const auto index : order) {
-          printed.push_back(traces->printed[index]);
-          types.push_back(index < traces->types.size() ? traces->types[index] : std::vector<std::string>{});
+          printed.push_back(listed_traces.printed[index]);
+          types.push_back(index < listed_traces.types.size() ? listed_traces.types[index] : std::vector<std::string>{});
         }
         typed_used = true;
-        return minera::detail::check_declare_conformance_text_model(printed, types, model);
+        auto result = minera::detail::check_declare_conformance_text_model(printed, types, model);
+        if (unique_traces) listed = result;
+        return result;
+      };
+      // Round HZ: a CSV upload's Polars copy lacking the conformance key
+      // lists the columns with the index columns pm4py adds (round HX's
+      // csv_polars_declare_view).
+      const auto csv_lazy_missing_key = [&] {
+        if (!source || !conformance_options || source->file().format != "csv" ||
+            source->selected_kind() != minera::EventDataKind::kLazyEventTable)
+          return;
+        const auto& key = conformance_options->activity_key;
+        if (key.empty() || csv_frame_replaced_column(*source, key)) return;
+        std::optional<minera::EventTable> table;
+        try {
+          table = csv_frame_table(*source, false);
+        } catch (const std::exception&) {
+          return;
+        }
+        if (!table || std::find(table->columns.begin(), table->columns.end(), key) != table->columns.end()) return;
+        auto columns = table->columns;
+        for (const char* index : {"@@index", "@@case_index"})
+          if (std::find(columns.begin(), columns.end(), index) == columns.end()) columns.push_back(index);
+        throw std::invalid_argument("the specified activity column is not contained in the dataframe. Available columns: " +
+                                    minera::dataframe_available_columns(std::move(columns)));
       };
       stage = "native_error";
       if (operation == "conformance_word")
@@ -240,6 +276,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
         invoke("check_declare_conformance(trace, model, options)", [&] {scalar = minera::check_declare_conformance(*trace, model, *conformance_options);});
       else if (operation == "conformance_view")
         invoke("check_declare_conformance(source_view, model, options)", [&] {
+          csv_lazy_missing_key();
           if (auto typed = typed_conformance()) {
             conformances = std::move(*typed);
             return;
@@ -270,6 +307,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
             }); break;
           case minera::EventDataKind::kLazyEventTable:
             invoke("check_declare_conformance(source_lazy, model, options)", [&] {
+              csv_lazy_missing_key();
               if (auto typed = typed_conformance()) {conformances = std::move(*typed); return;}
               // On an XES upload's Polars frame a column without any value
               // is absent for pm4py's frame checks (round FW).

@@ -31,6 +31,7 @@
 #include "minera/heuristic_miner.hpp"
 #include "minera/petri_net.hpp"
 #include "frame_key_column.hpp"
+#include "pandas_diagnostics_frame.hpp"
 #include "python_scalar.hpp"
 #include "xes_frame_columns.hpp"
 
@@ -71,16 +72,46 @@ inline XesFrameReplayLog xes_frame_replay_log(const EventDataView& data, const s
   if (!result.polars) {
     std::vector<std::vector<python::Scalar>> keys;
     keys.reserve(table.rows.size());
-    for (std::size_t row = 0; row < table.rows.size(); ++row) keys.push_back({frame_key_cell(cell(row, *case_at))});
-    for (auto& group : python::groupby(keys)) {
+    bool any_date = false;
+    for (std::size_t row = 0; row < table.rows.size(); ++row) {
+      keys.push_back({frame_key_cell(cell(row, *case_at))});
+      any_date = any_date || keys.back().front().kind == python::Scalar::Kind::kDate;
+    }
+    std::vector<python::Group> grouped;
+    try {
+      grouped = python::groupby(keys);
+    } catch (const python::TypeError& error) {
+      // Round HZ: a date beside other values sits in an object column,
+      // where pandas holds datetime.datetime objects.
+      std::string message = error.what();
+      if (any_date) {
+        const std::string from = "'Timestamp'", to = "'datetime.datetime'";
+        for (auto found = message.find(from); found != std::string::npos; found = message.find(from, found + to.size()))
+          message.replace(found, from.size(), to);
+      }
+      throw std::invalid_argument("TypeError: " + message);
+    }
+    for (auto& group : grouped) {
       case_ids.push_back(group.labels.front());
       case_rows.push_back(std::move(group.rows));
     }
   } else {
+    // Round HZ: the Polars copy's case cells (an object column holds str()
+    // of each value, so True and "True" are one case; a null one group), as
+    // the log skeleton's (round HW).
+    std::vector<EventTable::Row> case_cells;
+    case_cells.reserve(table.rows.size());
+    for (const auto& row : table.rows)
+      case_cells.push_back({*case_at < row.size() ? row[*case_at] : std::optional<EventAttribute>{}});
+    auto copied = diagnostics_records({case_key}, case_cells);
+    pandas_frame_records(copied);
+    polars_copy_records(copied);
     std::map<std::string, std::size_t> seen;
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
       auto key = frame_key_cell(cell(row, *case_at));
-      const auto [it, added] = seen.emplace(python::identity(key), case_ids.size());
+      const auto copy = python::from_attribute(copied[row][0]);
+      const auto identity = python::is_missing(copy) ? std::string("null") : python::identity(copy);
+      const auto [it, added] = seen.emplace(identity, case_ids.size());
       if (added) {
         case_ids.push_back(std::move(key));
         case_rows.emplace_back();

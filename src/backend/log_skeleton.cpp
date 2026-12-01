@@ -1487,6 +1487,12 @@ std::vector<LogSkeletonConformance> detail::check_log_skeleton_conformance_text_
   return result;
 }
 
+void detail::log_skeleton_frame_check(const EventDataView& data, const LogSkeletonOptions& options) {
+  if (data.kind() != EventDataKind::kEventTable && data.kind() != EventDataKind::kLazyEventTable) return;
+  SkeletonFrame frame;
+  read_skeleton_frame(data, options, frame, false);
+}
+
 std::optional<detail::LogSkeletonTypedTraces> detail::log_skeleton_frame_typed_traces(
     const EventDataView& data, const LogSkeletonOptions& options) {
   if (data.kind() != EventDataKind::kEventTable && data.kind() != EventDataKind::kLazyEventTable) return std::nullopt;

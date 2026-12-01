@@ -229,9 +229,17 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
       std::optional<minera::LazyEventTable> typed_lazy;
       const auto typed_traces = [&]() -> std::optional<minera::detail::LogSkeletonTypedTraces> {
         if (!conformance_options || !source) return std::nullopt;
-        return workbench_typed_traces(*source, conformance_options->activity_key,
-                                      submitted_conformance ? submitted_conformance->activity_key : conformance_options->activity_key,
-                                      conformance_options->case_id_key, typed_table, typed_lazy);
+        auto traces = workbench_typed_traces(*source, conformance_options->activity_key,
+                                             submitted_conformance ? submitted_conformance->activity_key : conformance_options->activity_key,
+                                             conformance_options->case_id_key, typed_table, typed_lazy);
+        // Round HZ: an XES upload's frame lists the typed traces in
+        // get_traces' groupby order already (pandas' sorted case ids, Polars'
+        // first appearance), as frame_groups does.
+        if (traces && source->file().format == "xes" &&
+            (source->selected_kind() == minera::EventDataKind::kEventTable ||
+             source->selected_kind() == minera::EventDataKind::kLazyEventTable))
+          regrouped = true;
+        return traces;
       };
       // An XES upload's frames: the cases as pm4py's get_traces groups the
       // case column (round HR, frame_case_groups.hpp), checked in that order.
@@ -242,11 +250,42 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
         const bool polars = kind == minera::EventDataKind::kLazyEventTable;
         const auto table = polars ? (frame.lazy ? *frame.lazy : source->checked_lazy()).materialize()
                                   : (frame.table ? *frame.table : source->checked_table());
+        // Round HZ: an activity column the frame lacks fails get_traces'
+        // column lookup (pandas' KeyError, Polars' plan error) before the
+        // groupby sorts the case ids.
+        if (std::find(table.columns.begin(), table.columns.end(), conformance_options->activity_key) == table.columns.end()) {
+          if (polars) minera::detail::log_skeleton_frame_check(minera::EventDataView(frame.lazy ? *frame.lazy : source->checked_lazy()), *conformance_options);
+          else minera::detail::log_skeleton_frame_check(minera::EventDataView(table), *conformance_options);
+        }
         auto grouped = frame_case_regrouped(table, conformance_options->case_id_key, polars);
         if (!grouped) return std::nullopt;
         regrouped = true;
         if (polars) return minera::check_log_skeleton_conformance(minera::LazyEventTable::from_table(*grouped), *model, *conformance_options);
         return minera::check_log_skeleton_conformance(*grouped, *model, *conformance_options);
+      };
+      // Round HZ: a CSV upload's frame lacking the conformance key fails
+      // get_traces' column lookup: pandas' KeyError, or the Polars plan over
+      // the copy with pm4py's index columns.
+      const auto csv_frame_missing_key = [&] {
+        if (!source || !conformance_options || source->file().format != "csv") return;
+        const auto kind = source->selected_kind();
+        if (kind != minera::EventDataKind::kEventTable && kind != minera::EventDataKind::kLazyEventTable) return;
+        const auto& key = conformance_options->activity_key;
+        if (key.empty() || csv_frame_replaced_column(*source, key)) return;
+        std::optional<minera::EventTable> table;
+        try {
+          table = csv_frame_table(*source, false);
+        } catch (const std::exception&) {
+          return;
+        }
+        if (!table || std::find(table->columns.begin(), table->columns.end(), key) != table->columns.end()) return;
+        if (std::find(table->columns.begin(), table->columns.end(), conformance_options->case_id_key) == table->columns.end()) return;
+        if (kind == minera::EventDataKind::kEventTable)
+          throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr("Column not found: " + key));
+        auto columns = table->columns;
+        for (const char* index : {"@@index", "@@case_index"})
+          if (std::find(columns.begin(), columns.end(), index) == columns.end()) columns.push_back(index);
+        throw std::invalid_argument(minera::detail::polars_df_missing_column_error(key, columns, {"select", "group_by"}));
       };
       stage = "native_error";
       if (operation == "conformance_word")
@@ -259,6 +298,7 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
         // The view reaches the same pm4py call as the concrete source, so a
         // typed key reads the same objects (round HQ).
         invoke("check_log_skeleton_conformance(source_view, model, options)", [&] {
+          csv_frame_missing_key();
           if (const auto typed = typed_traces())
             conformances = minera::detail::check_log_skeleton_conformance_text_model(*typed, *model, *conformance_options);
           else if (auto grouped = frame_groups())
@@ -268,6 +308,7 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
         });
       else if (operation == "conformance")
         invoke(std::string("check_log_skeleton_conformance(") + source_name() + ", model, options)", [&] {
+          csv_frame_missing_key();
           if (const auto typed = typed_traces())
             conformances = minera::detail::check_log_skeleton_conformance_text_model(*typed, *model, *conformance_options);
           else if (auto grouped = frame_groups())

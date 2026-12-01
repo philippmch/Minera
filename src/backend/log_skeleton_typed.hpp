@@ -58,6 +58,10 @@ struct LogSkeletonTypedTraces {
 // cannot be read so (the caller's own path reports it).
 [[nodiscard]] std::optional<LogSkeletonTypedTraces> log_skeleton_frame_typed_traces(
     const EventDataView& data, const LogSkeletonOptions& options);
+// Round HZ: reads the frame as pm4py's get_traces does and raises its
+// first error (the case or activity column the frame lacks: pandas'
+// KeyError, Polars' plan error; then the groupby's TypeError).
+void log_skeleton_frame_check(const EventDataView& data, const LogSkeletonOptions& options);
 
 // Round HX (observed black-box): pm4py's conformance of a model mined on a
 // frame under `model_options.activity_key` (`model` labelled as the
