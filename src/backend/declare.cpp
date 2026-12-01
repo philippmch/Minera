@@ -2497,6 +2497,10 @@ std::optional<TypedDeclareResult> discover_declare_typed_frame(const EventTable&
   // A column of text without gaps: the texts answer, and the caller's own
   // path runs the frame's checks.
   auto traces = typed_declare_traces(present, options.case_id_key, activity_name);
+  // Round HX: a key naming no column of the frame raises pandas' KeyError
+  // (the frame's checks) before any discovery.
+  if (!traces && std::find(frame.columns.begin(), frame.columns.end(), activity_name) == frame.columns.end())
+    check_pandas_declare_frame(frame, options.case_id_key, options.activity_key, false);
   if (!traces) return std::nullopt;
   check_pandas_declare_frame(frame, options.case_id_key, options.activity_key, false);
   return typed_declare_result(*traces, options);

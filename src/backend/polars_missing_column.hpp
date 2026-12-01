@@ -71,6 +71,25 @@ inline std::string polars_df_missing_column_error(const std::string& missing, co
   return message;
 }
 
+// Polars' DuplicateError when a select over the frame itself names one
+// column twice (round HX, observed black-box): the plan fails at its
+// group_by, the frame's DF node as polars_df_missing_column_error's.
+inline std::string polars_df_duplicate_column_error(const std::string& name, const std::vector<std::string>& columns,
+                                                    const std::vector<std::string>& stack) {
+  std::string frame = "DF [";
+  for (std::size_t i = 0; i < columns.size() && i < 4; ++i) frame += (i ? ", " : "") + polars_frame_quoted(columns[i]);
+  if (columns.size() > 4) frame += ", ...";
+  frame += "]; PROJECT */" + std::to_string(columns.size()) + " COLUMNS";
+  std::string message = "projections contained duplicate output name '" + name +
+                        "'. It's possible that multiple expressions are returning the same default column name. If "
+                        "this is the case, try renaming the columns with `.alias(\"new_name\")` to avoid duplicate "
+                        "column names.\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\n" +
+                        frame + "\n\nThis error occurred with the following context stack:\n";
+  for (std::size_t i = 0; i < stack.size(); ++i)
+    message += "\t[" + std::to_string(i + 1) + "] '" + stack[i] + "'\n";
+  return message;
+}
+
 // repr() of a pandas str Index of `values` at the default display width
 // (80): pandas' format_object_summary wraps the values after "Index([" with
 // seven spaces of indent, and puts the dtype on a line of its own once the

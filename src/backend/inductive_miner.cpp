@@ -2314,6 +2314,17 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
              !error.empty()) {
     throw std::invalid_argument(error);
   }
+  // Round HX: the activity key naming the case or timestamp column selects
+  // it twice: Polars' DuplicateError; pandas' sort_values([case,
+  // timestamp]) over the duplicated label raises ValueError.
+  for (const auto* other : {&options.case_id_key, &options.timestamp_key}) {
+    if (options.activity_key != *other) continue;
+    if (polars)
+      throw std::invalid_argument(
+          detail::polars_df_duplicate_column_error(*other, table.columns, {"select", "select", "group_by"}));
+    throw std::invalid_argument("ValueError: The column label " + detail::frame_python_str_repr(*other) +
+                                " is not unique.");
+  }
   const auto case_at = *column_of(options.case_id_key);
   const auto activity_at = *column_of(options.activity_key);
   const auto missing = [](const EventTable::Row& row, std::size_t at) {

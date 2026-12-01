@@ -17,6 +17,7 @@
 #include "python_object_set.hpp"
 #include "python_str_set.hpp"
 #include "python_scalar.hpp"
+#include "pandas_diagnostics_frame.hpp"
 #include "frame_typed_activities.hpp"
 #include "xes_frame_columns.hpp"
 
@@ -1027,11 +1028,22 @@ std::vector<TraceSequence> xes_frame_sequences(const EventTable& source, bool po
   };
   std::vector<std::vector<std::size_t>> groups;
   if (polars) {
+    // Round HX: the Polars copy's case cells (pl.from_pandas' nan_to_null:
+    // a NaN case id is null, one case with the rows without an id; an
+    // object column holds str() of each value), as the log skeleton's (HW2).
+    std::vector<EventTable::Row> case_rows;
+    case_rows.reserve(table.rows.size());
+    for (const auto& row : table.rows)
+      case_rows.push_back({*case_at < row.size() ? row[*case_at] : std::optional<EventAttribute>{}});
+    auto copied = detail::diagnostics_records({case_id_key}, case_rows);
+    detail::pandas_frame_records(copied);
+    detail::polars_copy_records(copied);
     std::map<std::optional<std::string>, std::size_t> index;
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
-      const auto* id = cell(table.rows[row], *case_at);
-      const auto [it, added] = index.emplace(id ? std::optional<std::string>(python::identity(python::from_attribute(*id)))
-                                                : std::nullopt, groups.size());
+      const auto value = python::from_attribute(copied[row][0]);
+      const auto [it, added] = index.emplace(
+          python::is_missing(value) ? std::nullopt : std::optional<std::string>(python::identity(value)),
+          groups.size());
       if (added) groups.emplace_back();
       groups[it->second].push_back(row);
     }

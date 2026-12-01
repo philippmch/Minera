@@ -75,6 +75,12 @@ inline void check_plus_plus_csv_frame(const ActiveEventSource& source, const Heu
   const auto case_at = column_of(selectors.case_id_key);
   const auto timestamp_at = column_of(selectors.timestamp_key);
   if (!case_at || !timestamp_at) return;
+  // Round HX: an activity key naming no column of the frame raises the
+  // abstraction's KeyError before any comparison of its times (the typed
+  // frame path's).
+  if (const auto& key = options.activity_attribute;
+      !key.empty() && key != "concept:name" && key != selectors.activity_key && !column_of(key))
+    return;
   const auto text = [&](const EventTable::Row& row, std::size_t at) -> const std::string* {
     if (at >= row.size() || !row[at] || row[at]->is_null || is_pandas_csv_na_text(row[at]->value)) return nullptr;
     return &row[at]->value;

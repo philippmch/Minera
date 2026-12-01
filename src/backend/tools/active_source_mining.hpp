@@ -192,11 +192,19 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
 // upload (rounds FY to HT); /api/discover-constraints runs the same on a
 // frame session (round HW). `typed_case_key(mapped)` names the case column of
 // a CSV upload's typed frame (/api/mine's frame_key).
+// The model the conformance family checks, the frame it reads and its
+// options (round HX: /api/discover-constraints checks it under another key).
+struct LogSkeletonFrameShown {
+  std::optional<minera::LogSkeletonModel> model;
+  std::optional<minera::EventDataView> view;
+  minera::LogSkeletonOptions options;
+  std::optional<minera::detail::LogSkeletonFrameObjects> objects;
+};
 template <class Run, class CaseKey>
 void run_log_skeleton_families(const MinedSession& session, const minera::MineParams& params, const std::string& selected,
                                bool xes_frame, std::optional<minera::LogSkeletonModel>& skeleton,
                                std::optional<std::vector<minera::LogSkeletonConformance>>& skeleton_conformance,
-                               const CaseKey& typed_case_key, const Run& run) {
+                               const CaseKey& typed_case_key, const Run& run, LogSkeletonFrameShown* shown_out = nullptr) {
   const auto data = [&] {return session_selected_view(session);};
   // Round GZ: a typed activity column's model as pm4py labels it (the
   // session's model names each activity by its text, as the log does).
@@ -212,23 +220,12 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
   // format_dataframe's typed cells as on an XES upload's frame; the
   // session's model and conformance stay on the texts (the typed model's
   // texts where they fail).
-  auto skeleton_typed =
-      xes_frame ? std::nullopt : csv_typed_frame_view(session, params.log_skeleton.activity_key);
   // Round HW: keyed by time:timestamp (format_dataframe's UTC dates), by a
   // column the frame lacks (pm4py's KeyError or Polars plan error) or, on
-  // Polars, by the case column, pm4py reads the typed frame too.
-  if (!xes_frame && !skeleton_typed && csv_frame_columns(session)) {
-    const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
-    if (const auto* table = session_typed_frame_table(session, polars)) {
-      const auto& key = params.log_skeleton.activity_key;
-      // Polars' plan raises DuplicateError for the case column as the key.
-      if (key == "time:timestamp" || (polars && key == "case:concept:name") ||
-          (!key.empty() && std::find(table->columns.begin(), table->columns.end(), key) == table->columns.end())) {
-        if (!polars) skeleton_typed = minera::EventDataView(*table);
-        else if (const auto* lazy = session_typed_frame_lazy(session)) skeleton_typed = minera::EventDataView(*lazy);
-      }
-    }
-  }
+  // Polars, by the case column, pm4py reads the typed frame too
+  // (csv_typed_frame_view_any_key).
+  auto skeleton_typed =
+      xes_frame ? std::nullopt : csv_typed_frame_view_any_key(session, params.log_skeleton.activity_key);
   auto skeleton_typed_options = params.log_skeleton;
   if (skeleton_typed)
     skeleton_typed_options.case_id_key =
@@ -269,6 +266,27 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
     }
     return minera::serialize_active_source_skeleton_json(skeleton_shown ? *skeleton_shown : *skeleton);
   });
+  if (skeleton && shown_out && (xes_frame || skeleton_typed)) {
+    shown_out->model = skeleton_shown ? *skeleton_shown : *skeleton;
+    shown_out->view = skeleton_typed ? *skeleton_typed : data();
+    shown_out->options = skeleton_typed ? skeleton_typed_options : params.log_skeleton;
+    if (skeleton_shown) shown_out->objects = skeleton_objects;
+  } else if (skeleton && shown_out && csv_frame_columns(session)) {
+    // A CSV frame keyed by a text column: the model on its texts, the
+    // conformance on format_dataframe's typed frame.
+    const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+    if (const auto* table = session_typed_frame_table(session, polars)) {
+      std::optional<minera::EventDataView> view;
+      if (!polars) view = minera::EventDataView(*table);
+      else if (const auto* lazy = session_typed_frame_lazy(session)) view = minera::EventDataView(*lazy);
+      if (view) {
+        shown_out->model = *skeleton;
+        shown_out->view = view;
+        shown_out->options = params.log_skeleton;
+        shown_out->options.case_id_key = typed_case_key(shown_out->options.case_id_key);
+      }
+    }
+  }
   if (skeleton) run("log_skeleton_conformance", selected, [&](bool& native_returned) {
     if (xes_frame || skeleton_typed) {
       // The cases of pm4py's groupby, in its order (round GA). The analysis
@@ -404,7 +422,7 @@ void handle_active_source_mining(const httplib::Request& request,
     const std::string alpha_start =
         params.alpha.start_timestamp_attribute.empty() ? "start_timestamp" : params.alpha.start_timestamp_attribute;
     if (!params.alpha.short_loops && !xes_frame)
-      if (const auto typed = csv_typed_frame_view(*session, params.alpha.activity_attribute, &alpha_start)) {
+      if (const auto typed = csv_typed_frame_view_any_key(*session, params.alpha.activity_attribute, &alpha_start)) {
         auto typed_options = params.alpha;
         typed_options.case_id_attribute =
             frame_key("alpha_case_id_attribute", typed_options.case_id_attribute, "case:concept:name");
@@ -452,9 +470,15 @@ void handle_active_source_mining(const httplib::Request& request,
     // upload's frame (csv_typed_frame_view).
     // A start column of other values than dates likewise.
     const std::string plus_start = params.heuristic.start_timestamp_attribute.value_or("start_timestamp");
-    const auto plus_typed = !xes_frame && params.heuristic.variant == minera::HeuristicMinerVariant::kPlusPlus
-                                ? csv_typed_frame_view(*session, params.heuristic.activity_attribute, &plus_start)
-                                : std::nullopt;
+    // Round HX: either variant keyed by time:timestamp or a column the frame
+    // lacks reads it too (csv_typed_frame_view_any_key).
+    const auto plus_typed = xes_frame ? std::nullopt
+                            : params.heuristic.variant == minera::HeuristicMinerVariant::kPlusPlus
+                                ? csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute, &plus_start)
+                            : csv_typed_frame_view(*session, params.heuristic.activity_attribute) ||
+                                      params.heuristic.activity_attribute == "case:concept:name"
+                                ? std::nullopt  // the classic miner's CSV frame path (round GI; GN's case key)
+                                : csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute);
     auto plus_options = params.heuristic;
     if (plus_typed) {
       plus_options.case_id_attribute =
@@ -482,7 +506,7 @@ void handle_active_source_mining(const httplib::Request& request,
     // stays on the texts (the typed tree where they fail).
     std::optional<minera::ProcessTree> tree_typed;
     if (!xes_frame)
-      if (const auto typed = csv_typed_frame_view(*session, params.inductive.activity_key)) {
+      if (const auto typed = csv_typed_frame_view_any_key(*session, params.inductive.activity_key)) {
         auto typed_options = params.inductive;
         typed_options.case_id_key = frame_key("inductive_case_id_key", typed_options.case_id_key, "case:concept:name");
         typed_options.timestamp_key = frame_key("inductive_timestamp_key", typed_options.timestamp_key, "time:timestamp");
@@ -558,7 +582,7 @@ void handle_active_source_mining(const httplib::Request& request,
     // reads format_dataframe's typed cells as on an XES upload's frame; the
     // session's profile stays on the texts (the typed one where they fail).
     const auto tp_typed = !xes_frame && verdict == CsvFrameTpVerdict::kRun
-                              ? csv_typed_frame_view(*session, temporal_options.activity_attribute)
+                              ? csv_typed_frame_view_any_key(*session, temporal_options.activity_attribute)
                               : std::nullopt;
     if (tp_typed) {
       auto typed_options = temporal_options;
@@ -605,7 +629,7 @@ void handle_active_source_mining(const httplib::Request& request,
     const auto& transition_key = params.transition_system.activity_attribute.empty()
                                      ? params.transition_system.activity_key
                                      : params.transition_system.activity_attribute;
-    const auto transition_typed = xes_frame ? std::nullopt : csv_typed_frame_view(*session, transition_key);
+    const auto transition_typed = xes_frame ? std::nullopt : csv_typed_frame_view_any_key(*session, transition_key);
     transition = xes_frame ? minera::discover_transition_system_xes_frame(data(), params.transition_system)
                  : transition_typed
                      ? minera::discover_transition_system_xes_frame(*transition_typed, params.transition_system)

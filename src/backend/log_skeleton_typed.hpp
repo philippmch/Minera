@@ -59,4 +59,17 @@ struct LogSkeletonTypedTraces {
 [[nodiscard]] std::optional<LogSkeletonTypedTraces> log_skeleton_frame_typed_traces(
     const EventDataView& data, const LogSkeletonOptions& options);
 
+// Round HX (observed black-box): pm4py's conformance of a model mined on a
+// frame under `model_options.activity_key` (`model` labelled as the
+// frame's discovery labels it: str() of the first equal object, trailing
+// U+001F for classes printed alike) checked against the same frame keyed by
+// `options.activity_key`: pandas' or Polars' groupby cases in their order,
+// each cell's object meeting the model's objects by Python's == (1 == 1.0 ==
+// True, '1' != 1, a pandas NaN never, Polars' None its None), the deviation
+// lists sorted as check_log_skeleton_conformance_typed's. Activities the
+// model lacks are named by str() of their object.
+[[nodiscard]] std::vector<LogSkeletonConformance> check_log_skeleton_conformance_frame_keyed(
+    const EventDataView& data, const LogSkeletonModel& model, const LogSkeletonOptions& model_options,
+    const LogSkeletonOptions& options);
+
 }  // namespace minera::detail

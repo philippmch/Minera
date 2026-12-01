@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HW (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HX (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11969,6 +11969,92 @@ reference). The 16 manifests replayed 2,673 responses unchanged.
 Full build 0 errors (510 steps after the change); full ctest 713/713
 passed (34 min, -j2); no frontend or script change.
 Harness and probes: `review-harness/round-hw/`.
+
+Round HX re-reviewed HW. HW's CI run 46664704312 passed every job (the
+Windows build and ctest too).
+HX1 /api/mine's families on a CSV upload's pandas or Polars frame keyed by
+time:timestamp (format_dataframe's UTC dates) or by a column the frame
+lacks read the typed frame (`csv_typed_frame_view_any_key`, HW2's log
+skeleton rule now shared by Alpha, both Heuristics variants, Inductive,
+temporal profile and transition system): pm4py's labels ("+00:00") and
+its KeyErrors or Polars plan errors. Declare on the pandas frame raises
+pandas' KeyError for the missing column; on the Polars copy its message
+lists '@@index' and '@@case_index' (HW's declared residual). Heuristics++
+and the pandas temporal profile keyed by a missing column raise the
+KeyError before comparing the timestamp with a start column (the Polars
+plan keeps its comparison error). Before, Minera answered from the text
+frame (naive date labels) or with its own missing-attribute messages.
+HX2 frame_typed_activities (transition system, classic heuristics) prints
+a datetime64 column's dates (and Polars' Datetime) as UTC Timestamps; the
+Inductive Miner keyed by the case or the timestamp column raises pandas'
+"ValueError: The column label '...' is not unique." or Polars'
+DuplicateError (XES frames too: 70 hfA/hrT cases per shape before).
+HX3 the Polars transition system groups the copy's case cells as HW2's
+log skeleton does (a NaN case id is null: one case with the rows without
+an id; object columns by str()).
+HX4 /api/discover-constraints' log skeleton with conformance_activity_key
+on a frame session checks the families' model on the same frame under
+that key (`check_log_skeleton_conformance_frame_keyed`): the model's
+objects named as the discovery names them, each cell of the checked
+column meeting them by Python's == (1 == 1.0 == True, '1' != 1, a pandas
+NaN never, Polars' None its None), the deviations sorted as Python's list
+(its TypeErrors), activities the model lacks named by their object in the
+first trace of the variant; the discovery's own errors (KeyError: nan,
+...) come first. A CSV frame keyed by a text column checks on the typed
+frame. Before, the route answered from its text model.
+Sweeps (`hx/fam.py`: /api/mine families on XES/CSV frames keyed by KEYS vs
+pm4py on read_xes' frame / format_dataframe(read_csv) or its Polars copy;
+`hw/lsc.py` with CONF): CSV frames of 40 hrT + 40 hnZ uploads keyed by
+time:timestamp and a missing column, all 8 families: 0 differing on both
+shapes (before: 1,089 on pandas, 1,165 on Polars); the transition system on
+all 120 hrT files keyed by concept:name and K1: 0 differing on both shapes
+(before: 40 messages per shape and 6 Polars models); discover-constraints
+with the LS key K1..K6 and the conformance keyed by concept:name (40 hfA +
+30 hnZ), the LS key concept:name and the conformance keyed by K1..K6, and
+40 hrT files: 0 differing on both shapes (before, on the first set alone:
+22 model diffs, 120 answers where pm4py's discovery raises and 118 where
+its conformance raises on pandas; 144 model diffs, 155 one-sided answers
+and 3 conformance diffs on Polars).
+PYTHONHASHSEED=1 gives the same references. Regression: all families on
+30 hfA and 40 hrT XES frames (keys concept:name, K1..K6, time:timestamp,
+case:T4) changed only where fixed (Inductive time:timestamp, Polars TS);
+the Polars Alpha -0.0/0.0 naming of hfA f90014/f90018 flips run to run
+in pm4py (HW's binary too).
+Found, not fixed (next round): the families on hrT's XES frames, whose
+trace concept:name is typed (ints, floats, NaN, dates): Alpha, both
+Heuristics variants, Inductive and the temporal profile differ from pm4py
+in 150 (pandas) and 154 (Polars) of 1,280 outcomes each (HW's binary: 190
+and 199, the rest fixed by HX2 and HX3) (the
+transition system and log skeleton agree); CSV frames keyed by
+case:concept:name (pandas: ValueError and the classic miner's messages,
+Polars: DuplicateError) in most families.
+Suite: the new HX test (472 cases: 237 /api/mine families, 235
+discover-constraints log skeleton; 428 fail on HW's binary). The 16
+manifests replayed 2,673 responses unchanged. Full build 0 errors (516
+steps); full ctest 713/714 (40 min, -j2): GN's Polars classic heuristics
+keyed by the case column had taken the typed frame (HX1's first cut;
+the classic miner keeps its CSV frame path for that key), then GN and
+all 62 server tests passed. No frontend or script change.
+Harness and probes: `review-harness/round-hx/`.
+
+Next round (HY) should start by re-reviewing round HX:
+
+- HX's CI run;
+- the families on XES frames with typed trace ids (hrT: Alpha, Heuristics,
+  Inductive, temporal profile; HX's regression sweep lists them) and CSV
+  frames keyed by case:concept:name;
+- the conformance key of /api/discover-constraints' Declare on frame
+  sessions (HX4 covers the log skeleton) and the workbenches under another
+  conformance key;
+- /api/discover-graph's footprints (footprints_model=heuristic) on the XES
+  log shape with hfA/hfN's typed keys (HW's run did not finish within two
+  hours; not run in HX);
+- the declared residuals (HF's..HW's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HX (kept for its older items):
 
 Next round (HX) should start by re-reviewing round HW:
 

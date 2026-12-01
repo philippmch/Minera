@@ -4023,6 +4023,15 @@ std::optional<FrameTypedActivities> frame_typed_activities(const EventTable& tab
         value.type = cell.kind == PlusCellKind::kTimestamp ? "Timestamp" : "datetime.datetime";
         value.micros = cell.micros;
         value.label = detail::plus_python_datetime_str(raw(r).value);
+        // Round HX: a datetime64 column (and Polars' Datetime) holds UTC
+        // Timestamps (read_xes, format_dataframe's utc=True; a CSV date
+        // without an offset is UTC), printed so.
+        if (cell.kind == PlusCellKind::kTimestamp || polars)
+          if (auto parsed = parse_timestamp_exact(raw(r).value)) {
+            parsed->offset_minutes = 0;
+            parsed->timezone_aware = true;
+            value.label = python::timestamp_str(*parsed);
+          }
         value.identity = "d" + std::to_string(cell.micros);
         break;
       case PlusCellKind::kNaT:

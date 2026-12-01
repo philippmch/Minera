@@ -1528,6 +1528,132 @@ std::optional<detail::LogSkeletonTypedTraces> detail::log_skeleton_frame_typed_t
   return traces;
 }
 
+std::vector<LogSkeletonConformance> detail::check_log_skeleton_conformance_frame_keyed(
+    const EventDataView& data, const LogSkeletonModel& model, const LogSkeletonOptions& model_options,
+    const LogSkeletonOptions& options) {
+  if (data.kind() != EventDataKind::kEventTable && data.kind() != EventDataKind::kLazyEventTable)
+    return check_log_skeleton_conformance(data, model, options);
+  // The model's objects: each class of the discovery's column named as the
+  // discovery names it (its first object in groupby order, then the rows
+  // without a case).
+  SkeletonFrame mined;
+  read_skeleton_frame(data, model_options, mined);
+  const bool polars = mined.polars;
+  const auto model_column = detail::xes_frame_activity_column(*mined.table, model_options.activity_key, polars);
+  if (!model_column || model_column->cells.size() != mined.table->rows.size())
+    return check_log_skeleton_conformance(data, model, options);
+  std::map<std::string, std::string> label_of, model_types;
+  std::vector<std::string> model_order;
+  std::set<std::string> used;
+  const auto add_model = [&](std::size_t row) {
+    const auto& cell = model_column->cells[row];
+    std::string label;
+    if (cell.missing) {
+      if (!polars) return;  // a NaN is no key of the model
+      label = kLogSkeletonNullActivity;
+    } else {
+      label = mined.typed ? mined.labels[row] : detail::xes_frame_activity_label(cell);
+    }
+    const auto identity = cell.missing ? std::string("None") : detail::xes_frame_activity_identity(cell);
+    if (label_of.try_emplace(identity, label).second) {
+      model_types.try_emplace(label, cell.missing ? std::string("NoneType") : cell.type);
+      model_order.push_back(label);
+      used.insert(label);
+    }
+  };
+  {
+    std::vector<bool> seen(mined.table->rows.size(), false);
+    for (const auto& rows : mined.groups)
+      for (const auto row : rows) {
+        seen[row] = true;
+        add_model(row);
+      }
+    if (!polars)
+      for (std::size_t row = 0; row < seen.size(); ++row)
+        if (!seen[row]) add_model(row);
+  }
+  // The checked column's cases.
+  SkeletonFrame checked;
+  read_skeleton_frame(data, options, checked, false);
+  const auto column = detail::xes_frame_activity_column(*checked.table, options.activity_key, polars);
+  if (!column || column->cells.size() != checked.table->rows.size())
+    return check_log_skeleton_conformance(data, model, options);
+  const bool fresh_nan =
+      !polars && (column->dtype == XesFrameDtype::kFloat || column->dtype == XesFrameDtype::kNaNFloat);
+  std::map<std::string, std::string> fresh, shown, trace_types;
+  EventLog log;
+  log.traces.reserve(checked.groups.size());
+  for (const auto& rows : checked.groups) {
+    auto& trace = log.traces.emplace_back();
+    trace.case_id = std::to_string(log.traces.size() - 1);
+    trace.case_id_state = FirstClassAttributeState::kPresent;
+    for (const auto row : rows) {
+      const auto& cell = column->cells[row];
+      std::string label, type = cell.type;
+      if (cell.missing && polars) {
+        label = kLogSkeletonNullActivity;
+        type = "NoneType";
+        if (!label_of.contains("None")) used.insert(label);
+      } else {
+        auto identity = detail::xes_frame_activity_identity(cell);
+        if (cell.missing && !cell.nat && fresh_nan) identity = "nan#" + std::to_string(row);
+        const bool nan = cell.missing && !cell.nat && cell.value.kind == python::Scalar::Kind::kFloat;
+        const auto found = nan ? label_of.end() : label_of.find(identity);
+        if (found != label_of.end()) {
+          label = found->second;
+        } else {
+          const auto [it, added] = fresh.try_emplace(identity);
+          if (added) {
+            const auto text = detail::xes_frame_activity_label(cell);
+            it->second = text;
+            while (used.contains(it->second)) it->second += '\x1f';
+            used.insert(it->second);
+            shown[it->second] = text;
+          }
+          label = it->second;
+        }
+      }
+      trace_types.try_emplace(label, type);
+      Event event;
+      event.case_id = trace.case_id;
+      event.activity = label;
+      event.activity_state = FirstClassAttributeState::kPresent;
+      event.input_order = trace.events.size();
+      trace.events.push_back(std::move(event));
+    }
+  }
+  auto keyed = options;
+  keyed.activity_key = "concept:name";
+  auto result = check_log_skeleton_conformance_impl(log, model, keyed, &trace_types, &model_types, &model_order);
+  const auto show = [&](std::string& label) {
+    if (const auto found = shown.find(label); found != shown.end()) label = found->second;
+  };
+  // An activity the model lacks is named by its own object in the first
+  // trace of the same variant (pm4py checks each tuple of objects once:
+  // -0.0 where that trace meets it before 0.0), as the text model's check.
+  std::map<std::vector<std::string>, std::size_t> variant_first;
+  for (std::size_t t = 0; t < result.size() && t < log.traces.size(); ++t) {
+    std::vector<std::string> variant;
+    for (const auto& event : log.traces[t].events) variant.push_back(event.activity);
+    const auto first = variant_first.try_emplace(std::move(variant), t).first->second;
+    std::map<std::string, std::string> own;
+    const auto& rows = checked.groups[first];
+    for (std::size_t e = 0; e < rows.size() && e < log.traces[first].events.size(); ++e)
+      own.try_emplace(log.traces[first].events[e].activity, detail::xes_frame_activity_label(column->cells[rows[e]]));
+    for (auto& deviation : result[t].deviations) {
+      if (shown.contains(deviation.activity))
+        if (const auto found = own.find(deviation.activity); found != own.end()) {
+          deviation.activity = found->second;
+          continue;
+        }
+      show(deviation.activity);
+      show(deviation.relation.source);
+      show(deviation.relation.target);
+    }
+  }
+  return result;
+}
+
 std::vector<LogSkeletonConformance> check_log_skeleton_conformance(
     const EventStream& stream, const LogSkeletonModel& model,
     const LogSkeletonOptions& options) {

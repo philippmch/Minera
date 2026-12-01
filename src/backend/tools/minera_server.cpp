@@ -1853,6 +1853,25 @@ std::optional<minera::EventDataView> csv_typed_frame_view(const MinedSession& se
   return view();
 }
 
+// Round HX: that frame also where pm4py reads it for a key the text frame
+// would answer: time:timestamp (format_dataframe's UTC dates), a column the
+// frame lacks (pm4py's KeyError or Polars' plan error) or, on Polars, the
+// case column (DuplicateError), as round HW's log skeleton does.
+std::optional<minera::EventDataView> csv_typed_frame_view_any_key(const MinedSession& session, const std::string& key,
+                                                                  const std::string* start_key = nullptr) {
+  if (auto typed = csv_typed_frame_view(session, key, start_key)) return typed;
+  if (!csv_frame_columns(session)) return std::nullopt;
+  const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+  const auto* table = session_typed_frame_table(session, polars);
+  if (!table) return std::nullopt;
+  if (key == "time:timestamp" || (polars && key == "case:concept:name") ||
+      (!key.empty() && std::find(table->columns.begin(), table->columns.end(), key) == table->columns.end())) {
+    if (!polars) return minera::EventDataView(*table);
+    if (const auto* lazy = session_typed_frame_lazy(session)) return minera::EventDataView(*lazy);
+  }
+  return std::nullopt;
+}
+
 // pm4py's temporal profile on a CSV upload's frame (round GR, observed
 // black-box): without a start key it reads the frame's start_timestamp
 // column when the frame has one, else the timestamp itself (the routes fill
@@ -1897,6 +1916,12 @@ CsvFrameTpVerdict csv_frame_temporal_start(const MinedSession& session, minera::
   const auto in_frame = [&](const std::string& key) {
     return std::find(order.begin(), order.end(), key) != order.end();
   };
+  // Round HX: an activity key naming no column of the frame fails pm4py's
+  // column selection before any comparison (the typed frame path's error).
+  // Polars' plan fails at its comparisons first (its own verdict below).
+  if (const auto& key = options.activity_attribute;
+      kind == minera::EventDataKind::kEventTable && !key.empty() && key != "concept:name" && !in_frame(key))
+    return Verdict::kRun;
   const auto& start = options.target_timestamp_attribute.empty() ? options.target_start_timestamp_attribute
                                                                  : options.target_timestamp_attribute;
   const auto* time_column = column(timestamp);
@@ -4114,6 +4139,22 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
   if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
   const auto key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
   const auto column = csv_frame_column(*log.dataframe_columns, key);
+  // Round HX: a key naming no column of the Polars copy, whose columns
+  // include the index columns pm4py adds.
+  if (!column && !csv_frame_replaced_column(source, key)) {
+    std::optional<minera::EventTable> frame;
+    try {
+      frame = csv_frame_table(source, false);
+    } catch (const std::exception&) {
+    }
+    if (frame && std::find(frame->columns.begin(), frame->columns.end(), key) == frame->columns.end()) {
+      auto columns = frame->columns;
+      for (const char* index : {"@@index", "@@case_index"})
+        if (std::find(columns.begin(), columns.end(), index) == columns.end()) columns.push_back(index);
+      throw std::invalid_argument("the specified activity column is not contained in the dataframe. Available columns: " +
+                                  minera::dataframe_available_columns(std::move(columns)));
+    }
+  }
   if (!column || column->role != minera::FirstClassAttributeRole::kNone ||
       column->type == minera::DataFrameColumnType::kDate || csv_frame_replaced_column(source, key))
     return std::nullopt;
@@ -8407,9 +8448,10 @@ void handle_constraint_discovery(const httplib::Request& request,
     // native_result and its errors; the analysis presentation and the
     // diagnostics keep the session's own model below. A conformance keyed
     // otherwise keeps the route's own path.
+    // Round HX: a conformance keyed otherwise checks the families' model on
+    // the same frame under that key (check_log_skeleton_conformance_frame_keyed).
     std::string frame_skeleton_result;
     const bool frame_skeleton = family == "log_skeleton" && session->active_source &&
-        conformance_activity == params.log_skeleton.activity_key &&
         (session->active_source->selected_kind() == minera::EventDataKind::kEventTable ||
          session->active_source->selected_kind() == minera::EventDataKind::kLazyEventTable);
     if (frame_skeleton) {
@@ -8422,15 +8464,30 @@ void handle_constraint_discovery(const httplib::Request& request,
       };
       std::optional<minera::LogSkeletonModel> frame_model;
       std::optional<std::vector<minera::LogSkeletonConformance>> frame_conformance;
+      const bool other_key = conformance_activity != params.log_skeleton.activity_key;
+      LogSkeletonFrameShown shown;
       run_log_skeleton_families(*session, params, active_source_shape(session->active_source->selected_kind()),
                                 xes_frame_session(*session), frame_model, frame_conformance,
-                                [](const std::string&) { return std::string("case:concept:name"); }, capture);
+                                [](const std::string&) { return std::string("case:concept:name"); }, capture,
+                                other_key ? &shown : nullptr);
       for (const auto* name : {"log_skeleton", "log_skeleton_conformance"}) {
+        if (other_key && std::string_view(name) == "log_skeleton_conformance") break;
         const auto found = outcomes.find(name);
         if (found == outcomes.end()) continue;
         if (!found->second.second.empty()) throw std::invalid_argument(found->second.second);
       }
-      if (outcomes.contains("log_skeleton_conformance")) frame_skeleton_result = outcomes.at("log_skeleton_conformance").first;
+      if (other_key && shown.model && shown.view) {
+        auto options = shown.options;
+        options.activity_key = conformance_activity;
+        auto checked = minera::detail::check_log_skeleton_conformance_frame_keyed(*shown.view, *shown.model,
+                                                                                  shown.options, options);
+        auto named = *shown.model;
+        if (shown.objects)
+          minera::detail::name_log_skeleton_pairs(named, checked, shown.objects->labels, shown.objects->printed, {}, {});
+        frame_skeleton_result = minera::serialize_active_source_skeleton_json(named, &checked);
+      } else if (!other_key && outcomes.contains("log_skeleton_conformance")) {
+        frame_skeleton_result = outcomes.at("log_skeleton_conformance").first;
+      }
     }
     if (family == "declare") try {
       // An upload's log is pm4py's DataFrame there, whose discovery reads
