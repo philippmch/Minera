@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HU (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HV (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11829,6 +11829,97 @@ footprints workbench; 546 fail on the HT binary). Full build 0 errors
 final code (a first HU5 cut dropped the trace_by_trace captures' session
 log echo; fixed). Full ctest 711/711 passed (32 min, -j2).
 Harness and probes: `review-harness/round-hu/`.
+
+Round HV re-reviewed HU. HU's CI run 46629337568 failed its Windows build:
+MSVC refuses the escape "\x01declare..." in active_source_mining.hpp
+(error C7744: a hex escape runs on through the hex letters "dec"; GCC only
+truncates it), and the macOS job was cancelled with it. Fixed by splitting
+the literal ("\x01" "declare:case-activity"); no other such escape in
+src/ or include/.
+HV1 the footprints workbench with a typed activity key on a log shape (and
+on trace_by_trace) names a class of equal objects printed apart (-0.0
+beside 0.0) per relation as pm4py's EventLog footprints keep them: the
+DFG's Counter, and the sequence and parallel pairs read from its keys, by
+the first pair met in trace order, the start and end activities by the
+first trace's first or last event, the activities by the first event met
+(`name_footprint_as_met` in original_footprints_route.hpp, with each
+event's class label and own printed object recorded by `typed_event_log`).
+trace_by_trace does this per trace, its trace tuple keeps each event's own
+object, and its trace_extensive conformance reuses the result of the first
+trace whose tuple of objects is equal (pm4py's conf_traces cache), so a
+trace of -0.0 after a trace of 0.0 shows the earlier one's names.
+HV2 trace_by_trace over a CSV upload's Polars frame reads the converted
+log as the Polars copy holds it: every gap is None (one object, so two
+gaps make one activity), an object column (Python ints, booleans beside a
+gap) holds str() of each cell, as `typed_csv_frame_table` already models
+for the frame variants. HU5's XES frame conversion is unchanged.
+HV3 pandas' footprints on a frame name a pair's source by the first object
+of its class among the rows followed in their case and its target by the
+first among the rows that follow (get_dfg_graph groups the successive rows
+by the activity and its shifted copy, each level factorized on its own),
+and the start and end activities by groupby's first() and last() rows (the
+first and last non-missing label of each case in case order); a missing
+case pairs with no row (`FrameFix` source/target/start/end names in
+original_footprints_route.hpp, built from HU3's sorted order).
+HV4 read_csv's ints past 64 bits (an object column of Python ints) are
+typed as ints by `xes_frame_cells` (they were unmodelled, so the whole
+column fell back to text), and such an object column keeps its int targets
+after pandas' shift (no float64 retarget). This was HU's "int column named
+start_timestamp" residual: the name played no part.
+HV5 /api/discover-constraints' Declare on a frame session (pandas or
+Polars, XES or CSV) runs /api/mine's Declare and Declare conformance
+families (`run_declare_families` in active_source_mining.hpp, moved there
+verbatim from the mine route): np.unique's case slices and TypeError on
+pandas frames for every activity key, the typed model and its labels,
+Polars' str(datetime), CSV typed frames. Its native_result and errors are
+that family's; the analysis presentation and the diagnostics keep the
+session's own model (a failure there becomes diagnostics_error).
+Sweeps (`hv/fpcsv2.py` = HU's fpcsv.py with the trace operations on every
+shape; `hv/dcc.py` = /api/mine then discover-constraints vs pm4py): hnZ
+CSV footprints workbench, keys K1..K6 and start_timestamp, 2,000 checks
+per shape: log shape 0 differing (before: 101), dataframe 0 (before: 34
+plus 53 trace-operation diffs), lazyframe trace operations 0 (before:
+378); dcc on 120 hrT, 60 htN and 40 hnZ files, dataframe and lazyframe:
+0 model or conformance diffs (before, on 60 hrT: 165 diffs and 153
+one-sided errors), the only remaining outcomes are the declared CSV
+operand orders below and htN n200053. Regression sweeps on the final
+binary: HU's dcx.py (/api/mine Declare) on 60 hrT both shapes, fptbt.py
+and HT's fpwb2.py (log shape) on 60 hrT, and fpwb2.py on all 120 hrT on
+the dataframe shape: 0 differing; fpwb2.py on the lazyframe shape 11 of
+1,440 (HU's binary 12; Polars' hash-order naming, one flips run to run).
+Residuals (declared): Polars' whole-frame footprints (polars_lazyframes)
+keep HU's naming (pm4py's own answer follows Polars' hash order), and the
+40 hnZ start_timestamp cases where pm4py's Polars plan raises a
+DuplicateError on the column named start_timestamp as the key (Minera
+answers); a CSV text column with gaps keyed for Declare on a pandas frame
+raises pm4py's TypeError with operands in an order that follows the hash
+seed (13 and 11 of 40 for K1 and K6 under seed 0, other counts under seed
+1; the same on /api/mine before HV).
+Suite: the new HV test (674 cases: 435 footprints workbench, 239
+discover-constraints Declare; 455 fail on the HU binary; the 4 CSV Declare
+TypeError cases whose operand order changes with the hash seed were
+dropped). Full build 0 errors; the 16 manifests replayed 2,673 responses
+unchanged on the final binary; full ctest 712/712 passed (28 min, -j2); no
+frontend or script change.
+Harness and probes: `review-harness/round-hv/`.
+
+Next round (HW) should start by re-reviewing round HV:
+
+- HV's CI run (Windows first: HU's never built there);
+- the footprints workbench's diagnostics operations and the other routes
+  that discover footprints (/api/footprints, the mine's footprints family)
+  under the per-relation naming of HV1 and HV3;
+- the XES log shape's per-relation naming on a bank with -0.0 and 1 / 1.0
+  / True classes (HV swept CSV; round HN's hfA/hfN banks hold such XES);
+- the Declare workbench (/api/declare-workbench) and the log skeleton on
+  /api/discover-constraints' frame sessions with custom keys (HV5 covers
+  the Declare family only);
+- the declared residuals (HF's..HV's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HV (kept for its older items):
 
 Next round (HV) should start by re-reviewing round HU:
 

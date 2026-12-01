@@ -1,5 +1,193 @@
 #pragma once
 
+// The Declare and Declare conformance families as /api/mine runs them on an
+// upload (rounds HA to HU); /api/discover-constraints runs the same on a
+// frame session (round HV). `run(family, input_kind, call)` as /api/mine's.
+struct DeclareFamilySlots {
+  minera::DeclareModel& declare;
+  bool& ready;
+  std::string& playout_error;
+  std::optional<std::vector<minera::DeclareConformance>>& conformance;
+};
+template <class Run>
+void run_declare_families(const MinedSession& session, const minera::MineParams& params, const std::string& selected,
+                          DeclareFamilySlots slots, const Run& run) {
+  std::optional<std::vector<minera::DeclareConformance>> declare_unique_conformance;
+  // pm4py's DataFrame Declare reads each case of an XES upload as its slice
+  // of the frame's rows (traces that share a name apart in the file), in
+  // every shape but the event stream (discover_declare_frame_slices).
+  const bool declare_slices = session.active_source->file().format == "xes" &&
+      session.active_source->selected_kind() != minera::EventDataKind::kEventStream;
+  // Round HB: the conformance against the typed model (pm4py's errors), as
+  // the family shows it; the session's list stays on its own model.
+  std::optional<minera::DeclareModel> declare_shown;
+  std::optional<minera::DeclareShownConformance> declare_shown_conformance;
+  std::optional<minera::LazyEventTable> declare_polars_view;
+  const bool declare_same_keys =
+      params.declare_conformance_options.activity_key == params.declare_options.activity_key &&
+      params.declare_conformance_options.case_id_key == params.declare_options.case_id_key;
+  // Round HS: pm4py's DataFrame Declare on an XES upload's pandas frame
+  // meets the cases as np.unique lists the case column (from_pandas,
+  // frame_case_np_unique):
+  // numpy's order of the typed case ids or its TypeError, equal values one
+  // case (1, 1.0 and True), each NaN of an object column a case of its own.
+  // The regrouped table's surrogate case ids sort in that order.
+  // Keyed by concept:name; other activity keys keep the typed frame paths
+  // of rounds HA and HB.
+  // Round HU: from_pandas reads every activity key that way (the key's
+  // column beside np.unique's slices of the case column), so a custom key
+  // gets np.unique's grouping and TypeError too; its typed model reads the
+  // regrouped frame's cells.
+  const auto declare_unique_input = [&](const std::string& activity_key) {
+    if (!declare_slices || session.active_source->selected_kind() != minera::EventDataKind::kEventTable) return false;
+    if (activity_key.empty() || activity_key == "concept:name") return true;
+    // The case column as the key keeps its own path (the regrouped frame
+    // relabels that column); np.unique's TypeError is raised first below.
+    if (activity_key == params.declare_options.case_id_key) return false;
+    // dataframe[activity_key] raises its KeyError before np.unique runs.
+    const auto view = cached_source_view(session, minera::EventDataKind::kEventTable);
+    const auto& columns = view.table()->columns;
+    return std::find(columns.begin(), columns.end(), activity_key) != columns.end();
+  };
+  bool declare_unique_shown = false;
+  std::map<std::string, std::optional<minera::EventTable>> declare_unique_tables;
+  const auto declare_unique = [&](const std::string& case_id_key) -> const std::optional<minera::EventTable>& {
+    auto found = declare_unique_tables.find(case_id_key);
+    if (found != declare_unique_tables.end()) return found->second;
+    const auto view = cached_source_view(session, minera::EventDataKind::kEventTable);
+    auto table = frame_case_np_unique(*view.table(), case_id_key);
+    return declare_unique_tables.emplace(case_id_key, std::move(table)).first->second;
+  };
+  // Round HU: the case column as the activity key (both keys alike) reads
+  // np.unique's slices with the column's own cells as the activities.
+  std::optional<minera::EventTable> declare_case_keyed;
+  const std::string declare_case_copy = "\x01" "declare:case-activity";
+  const bool declare_case_key = declare_slices &&
+      session.active_source->selected_kind() == minera::EventDataKind::kEventTable &&
+      params.declare_options.activity_key == params.declare_options.case_id_key && declare_same_keys &&
+      !params.declare_options.considered_activities;
+  run("declare", selected, [&](bool& native_returned) {
+    if (!declare_case_key && declare_unique_input(params.declare_options.activity_key))
+      frame_default_columns_check(*cached_source_view(session, minera::EventDataKind::kEventTable).table());
+    if (declare_case_key) {
+      const auto view = cached_source_view(session, minera::EventDataKind::kEventTable);
+      frame_default_columns_check(*view.table());
+      declare_case_keyed = frame_case_np_unique_keyed(*view.table(), params.declare_options.case_id_key,
+                                                      declare_case_copy);
+    }
+    // Round HA: a pandas frame keyed by a typed column shows pm4py's typed
+    // model; the session keeps the model on the XES texts it replays.
+    // Round HB: a CSV upload's pandas frame reads format_dataframe's typed
+    // cells the same way (csv_typed_declare).
+    // A CSV upload's Polars frame checks its copy's columns first
+    // (csv_polars_declare_view).
+    std::optional<minera::DeclareModel> shown;
+    if (!declare_slices && csv_typed_declare_input(session, params.declare_options)) {
+      if (auto typed = csv_typed_declare(session, params.declare_options)) {
+        slots.playout_error = typed->playout_error;
+        shown = std::move(typed->model);
+        declare_shown_conformance = std::move(typed->conformance);
+      }
+    } else if (!declare_slices) {
+      declare_polars_view = csv_polars_declare_view(session, params.declare_options);
+      if (declare_polars_view)
+        shown = minera::discover_declare(minera::EventDataView(*declare_polars_view), params.declare_options);
+    }
+    if (!declare_slices && shown) {
+      try {
+        slots.declare = minera::discover_declare(session_selected_view(session), params.declare_options);
+      } catch (const minera::OperationCancelled&) {
+        throw;
+      } catch (const std::exception&) {
+        slots.declare = minera::DeclareModel{};
+      }
+    } else if (declare_case_keyed) {
+      auto options = params.declare_options;
+      options.activity_key = declare_case_copy;
+      std::optional<minera::DeclareModel> typed;
+      slots.declare = minera::discover_declare_frame_slices(minera::EventDataView(*declare_case_keyed), options,
+                                                               &typed, &declare_shown_conformance);
+      shown = std::move(typed);
+      declare_unique_shown = true;
+    } else if (declare_unique_input(params.declare_options.activity_key) &&
+               declare_unique(params.declare_options.case_id_key)) {
+      const auto& unique = *declare_unique(params.declare_options.case_id_key);
+      const auto& key = params.declare_options.activity_key;
+      if (!key.empty() && key != "concept:name") {
+        slots.declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options,
+                                                                 &shown, &declare_shown_conformance);
+        declare_unique_shown = true;
+      } else {
+        if (session_selected_view(session).kind() == minera::EventDataKind::kEventTable) {
+          // The typed model reads the frame's own cells (round HA).
+          (void)minera::discover_declare_frame_slices(session_selected_view(session), params.declare_options, &shown, &declare_shown_conformance);
+        }
+        slots.declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options);
+      }
+    } else {
+      slots.declare = declare_slices
+          ? minera::discover_declare_frame_slices(session_selected_view(session), params.declare_options, &shown, &declare_shown_conformance)
+          : minera::discover_declare(session_selected_view(session), params.declare_options);
+    }
+    declare_shown = shown;
+    slots.ready = true;
+    native_returned = true;
+    return minera::serialize_active_source_declare_json(shown ? *shown : slots.declare);
+  });
+  if (slots.ready) run("declare_conformance", selected, [&](bool& native_returned) {
+    try {
+      // The family's list (round HS); the analysis presentation keeps its
+      // one result per trace of the session log.
+      slots.conformance = declare_slices
+          ? minera::check_declare_conformance_frame_slices(session_selected_view(session), slots.declare, params.declare_conformance_options)
+          : minera::check_declare_conformance(session_selected_view(session), slots.declare, params.declare_conformance_options);
+      if (declare_case_keyed) {
+        auto options = params.declare_conformance_options;
+        options.activity_key = declare_case_copy;
+        declare_unique_conformance = minera::check_declare_conformance_frame_slices(
+            minera::EventDataView(*declare_case_keyed), slots.declare, options);
+      } else if (declare_unique_input(params.declare_conformance_options.activity_key) &&
+          declare_unique(params.declare_conformance_options.case_id_key))
+        declare_unique_conformance = minera::check_declare_conformance_frame_slices(
+            minera::EventDataView(*declare_unique(params.declare_conformance_options.case_id_key)), slots.declare,
+            params.declare_conformance_options);
+    } catch (const minera::OperationCancelled&) {
+      throw;
+    } catch (const std::exception&) {
+      if (!(declare_shown_conformance || declare_polars_view) || !declare_same_keys) throw;
+    }
+    if (declare_shown && declare_polars_view && declare_same_keys) {
+      declare_shown_conformance.emplace();
+      try {
+        declare_shown_conformance->results = minera::check_declare_conformance(
+            minera::EventDataView(*declare_polars_view), *declare_shown, params.declare_conformance_options);
+      } catch (const minera::OperationCancelled&) {
+        throw;
+      } catch (const std::exception& error) {
+        declare_shown_conformance->error = error.what();
+      }
+    }
+    if (declare_shown && declare_shown_conformance && declare_same_keys) {
+      if (!declare_shown_conformance->error.empty()) throw std::invalid_argument(declare_shown_conformance->error);
+      native_returned = true;
+      // The regrouped frame already lists np.unique's cases in order.
+      const auto order = declare_unique_shown ? std::nullopt
+                                              : declare_case_order(*session.active_source, session_selected_view(session),
+                                                                   params.declare_conformance_options.activity_key,
+                                                                   params.declare_conformance_options.case_id_key);
+      const auto ordered = in_constraint_order(declare_shown_conformance->results, order);
+      return minera::serialize_active_source_declare_json(*declare_shown, &ordered);
+    }
+    native_returned = true;
+    if (declare_unique_conformance) return minera::serialize_active_source_declare_json(slots.declare, &*declare_unique_conformance);
+    const auto ordered = in_constraint_order(*slots.conformance,
+        declare_case_order(*session.active_source, session_selected_view(session),
+                              params.declare_conformance_options.activity_key,
+                              params.declare_conformance_options.case_id_key));
+    return minera::serialize_active_source_declare_json(slots.declare, &ordered);
+  });
+}
+
 void handle_active_source_mining(const httplib::Request& request,
     httplib::Response& response, const std::string& dataset,
     const minera::MineParams& params,
@@ -401,180 +589,10 @@ void handle_active_source_mining(const httplib::Request& request,
     return minera::serialize_active_source_skeleton_json(*skeleton, &ordered);
   });
   std::optional<std::vector<minera::DeclareConformance>> declare_conformance;
-  std::optional<std::vector<minera::DeclareConformance>> declare_unique_conformance;
-  // pm4py's DataFrame Declare reads each case of an XES upload as its slice
-  // of the frame's rows (traces that share a name apart in the file), in
-  // every shape but the event stream (discover_declare_frame_slices).
-  const bool declare_slices = session->active_source->file().format == "xes" &&
-      session->active_source->selected_kind() != minera::EventDataKind::kEventStream;
-  // Round HB: the conformance against the typed model (pm4py's errors), as
-  // the family shows it; the session's list stays on its own model.
-  std::optional<minera::DeclareModel> declare_shown;
-  std::optional<minera::DeclareShownConformance> declare_shown_conformance;
-  std::optional<minera::LazyEventTable> declare_polars_view;
-  const bool declare_same_keys =
-      params.declare_conformance_options.activity_key == params.declare_options.activity_key &&
-      params.declare_conformance_options.case_id_key == params.declare_options.case_id_key;
-  // Round HS: pm4py's DataFrame Declare on an XES upload's pandas frame
-  // meets the cases as np.unique lists the case column (from_pandas,
-  // frame_case_np_unique):
-  // numpy's order of the typed case ids or its TypeError, equal values one
-  // case (1, 1.0 and True), each NaN of an object column a case of its own.
-  // The regrouped table's surrogate case ids sort in that order.
-  // Keyed by concept:name; other activity keys keep the typed frame paths
-  // of rounds HA and HB.
-  // Round HU: from_pandas reads every activity key that way (the key's
-  // column beside np.unique's slices of the case column), so a custom key
-  // gets np.unique's grouping and TypeError too; its typed model reads the
-  // regrouped frame's cells.
-  const auto declare_unique_input = [&](const std::string& activity_key) {
-    if (!declare_slices || session->active_source->selected_kind() != minera::EventDataKind::kEventTable) return false;
-    if (activity_key.empty() || activity_key == "concept:name") return true;
-    // The case column as the key keeps its own path (the regrouped frame
-    // relabels that column); np.unique's TypeError is raised first below.
-    if (activity_key == params.declare_options.case_id_key) return false;
-    // dataframe[activity_key] raises its KeyError before np.unique runs.
-    const auto view = cached_source_view(*session, minera::EventDataKind::kEventTable);
-    const auto& columns = view.table()->columns;
-    return std::find(columns.begin(), columns.end(), activity_key) != columns.end();
-  };
-  bool declare_unique_shown = false;
-  std::map<std::string, std::optional<minera::EventTable>> declare_unique_tables;
-  const auto declare_unique = [&](const std::string& case_id_key) -> const std::optional<minera::EventTable>& {
-    auto found = declare_unique_tables.find(case_id_key);
-    if (found != declare_unique_tables.end()) return found->second;
-    const auto view = cached_source_view(*session, minera::EventDataKind::kEventTable);
-    auto table = frame_case_np_unique(*view.table(), case_id_key);
-    return declare_unique_tables.emplace(case_id_key, std::move(table)).first->second;
-  };
-  // Round HU: the case column as the activity key (both keys alike) reads
-  // np.unique's slices with the column's own cells as the activities.
-  std::optional<minera::EventTable> declare_case_keyed;
-  const std::string declare_case_copy = "\x01declare:case-activity";
-  const bool declare_case_key = declare_slices &&
-      session->active_source->selected_kind() == minera::EventDataKind::kEventTable &&
-      params.declare_options.activity_key == params.declare_options.case_id_key && declare_same_keys &&
-      !params.declare_options.considered_activities;
-  run("declare", selected, [&](bool& native_returned) {
-    if (!declare_case_key && declare_unique_input(params.declare_options.activity_key))
-      frame_default_columns_check(*cached_source_view(*session, minera::EventDataKind::kEventTable).table());
-    if (declare_case_key) {
-      const auto view = cached_source_view(*session, minera::EventDataKind::kEventTable);
-      frame_default_columns_check(*view.table());
-      declare_case_keyed = frame_case_np_unique_keyed(*view.table(), params.declare_options.case_id_key,
-                                                      declare_case_copy);
-    }
-    // Round HA: a pandas frame keyed by a typed column shows pm4py's typed
-    // model; the session keeps the model on the XES texts it replays.
-    // Round HB: a CSV upload's pandas frame reads format_dataframe's typed
-    // cells the same way (csv_typed_declare).
-    // A CSV upload's Polars frame checks its copy's columns first
-    // (csv_polars_declare_view).
-    std::optional<minera::DeclareModel> shown;
-    if (!declare_slices && csv_typed_declare_input(*session, params.declare_options)) {
-      if (auto typed = csv_typed_declare(*session, params.declare_options)) {
-        session->declare_playout_error = typed->playout_error;
-        shown = std::move(typed->model);
-        declare_shown_conformance = std::move(typed->conformance);
-      }
-    } else if (!declare_slices) {
-      declare_polars_view = csv_polars_declare_view(*session, params.declare_options);
-      if (declare_polars_view)
-        shown = minera::discover_declare(minera::EventDataView(*declare_polars_view), params.declare_options);
-    }
-    if (!declare_slices && shown) {
-      try {
-        session->declare = minera::discover_declare(data(), params.declare_options);
-      } catch (const minera::OperationCancelled&) {
-        throw;
-      } catch (const std::exception&) {
-        session->declare = minera::DeclareModel{};
-      }
-    } else if (declare_case_keyed) {
-      auto options = params.declare_options;
-      options.activity_key = declare_case_copy;
-      std::optional<minera::DeclareModel> typed;
-      session->declare = minera::discover_declare_frame_slices(minera::EventDataView(*declare_case_keyed), options,
-                                                               &typed, &declare_shown_conformance);
-      shown = std::move(typed);
-      declare_unique_shown = true;
-    } else if (declare_unique_input(params.declare_options.activity_key) &&
-               declare_unique(params.declare_options.case_id_key)) {
-      const auto& unique = *declare_unique(params.declare_options.case_id_key);
-      const auto& key = params.declare_options.activity_key;
-      if (!key.empty() && key != "concept:name") {
-        session->declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options,
-                                                                 &shown, &declare_shown_conformance);
-        declare_unique_shown = true;
-      } else {
-        if (data().kind() == minera::EventDataKind::kEventTable) {
-          // The typed model reads the frame's own cells (round HA).
-          (void)minera::discover_declare_frame_slices(data(), params.declare_options, &shown, &declare_shown_conformance);
-        }
-        session->declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options);
-      }
-    } else {
-      session->declare = declare_slices
-          ? minera::discover_declare_frame_slices(data(), params.declare_options, &shown, &declare_shown_conformance)
-          : minera::discover_declare(data(), params.declare_options);
-    }
-    declare_shown = shown;
-    session->declare_ready = true;
-    native_returned = true;
-    return minera::serialize_active_source_declare_json(shown ? *shown : session->declare);
-  });
-  if (session->declare_ready) run("declare_conformance", selected, [&](bool& native_returned) {
-    try {
-      // The family's list (round HS); the analysis presentation keeps its
-      // one result per trace of the session log.
-      declare_conformance = declare_slices
-          ? minera::check_declare_conformance_frame_slices(data(), session->declare, params.declare_conformance_options)
-          : minera::check_declare_conformance(data(), session->declare, params.declare_conformance_options);
-      if (declare_case_keyed) {
-        auto options = params.declare_conformance_options;
-        options.activity_key = declare_case_copy;
-        declare_unique_conformance = minera::check_declare_conformance_frame_slices(
-            minera::EventDataView(*declare_case_keyed), session->declare, options);
-      } else if (declare_unique_input(params.declare_conformance_options.activity_key) &&
-          declare_unique(params.declare_conformance_options.case_id_key))
-        declare_unique_conformance = minera::check_declare_conformance_frame_slices(
-            minera::EventDataView(*declare_unique(params.declare_conformance_options.case_id_key)), session->declare,
-            params.declare_conformance_options);
-    } catch (const minera::OperationCancelled&) {
-      throw;
-    } catch (const std::exception&) {
-      if (!(declare_shown_conformance || declare_polars_view) || !declare_same_keys) throw;
-    }
-    if (declare_shown && declare_polars_view && declare_same_keys) {
-      declare_shown_conformance.emplace();
-      try {
-        declare_shown_conformance->results = minera::check_declare_conformance(
-            minera::EventDataView(*declare_polars_view), *declare_shown, params.declare_conformance_options);
-      } catch (const minera::OperationCancelled&) {
-        throw;
-      } catch (const std::exception& error) {
-        declare_shown_conformance->error = error.what();
-      }
-    }
-    if (declare_shown && declare_shown_conformance && declare_same_keys) {
-      if (!declare_shown_conformance->error.empty()) throw std::invalid_argument(declare_shown_conformance->error);
-      native_returned = true;
-      // The regrouped frame already lists np.unique's cases in order.
-      const auto order = declare_unique_shown ? std::nullopt
-                                              : declare_case_order(*session->active_source, data(),
-                                                                   params.declare_conformance_options.activity_key,
-                                                                   params.declare_conformance_options.case_id_key);
-      const auto ordered = in_constraint_order(declare_shown_conformance->results, order);
-      return minera::serialize_active_source_declare_json(*declare_shown, &ordered);
-    }
-    native_returned = true;
-    if (declare_unique_conformance) return minera::serialize_active_source_declare_json(session->declare, &*declare_unique_conformance);
-    const auto ordered = in_constraint_order(*declare_conformance,
-        declare_case_order(*session->active_source, data(),
-                              params.declare_conformance_options.activity_key,
-                              params.declare_conformance_options.case_id_key));
-    return minera::serialize_active_source_declare_json(session->declare, &ordered);
-  });
+  run_declare_families(*session, params, selected,
+                       DeclareFamilySlots{session->declare, session->declare_ready, session->declare_playout_error,
+                                          declare_conformance},
+                       run);
   std::optional<minera::MinimumSelfDistances> distances;
   run("minimum_self_distance", params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kLog ? "log" : params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kPandas ? "dataframe" : "lazyframe", [&](bool& native_returned) {
     // Explicit variant dispatch is the public contract for this family.

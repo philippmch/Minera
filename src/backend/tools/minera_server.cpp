@@ -8371,7 +8371,38 @@ void handle_constraint_discovery(const httplib::Request& request,
                      params.log_skeleton.activity_key, params.log_skeleton.case_id_key))
         : std::nullopt;
     std::optional<std::vector<std::size_t>> declare_np_order;
-    if (family == "declare") {
+    // Round HV: a frame session's Declare as /api/mine's families run it
+    // (np.unique's case slices and TypeError, the typed model, Polars and
+    // CSV frames): native_result and its errors; the analysis presentation
+    // and the diagnostics keep the session's own model below.
+    std::string frame_declare_result;
+    const bool frame_declare = family == "declare" && session->active_source &&
+        (session->active_source->selected_kind() == minera::EventDataKind::kEventTable ||
+         session->active_source->selected_kind() == minera::EventDataKind::kLazyEventTable);
+    if (frame_declare) {
+      auto frame_params = params;
+      frame_params.declare_conformance_options.activity_key = conformance_activity;
+      std::map<std::string, std::pair<std::string, std::string>> outcomes;
+      const auto capture = [&](const std::string& name, std::string_view, const auto& call) {
+        bool returned = false;
+        try { outcomes[name] = {call(returned), {}}; }
+        catch (const minera::OperationCancelled&) { throw; }
+        catch (const std::exception& error) { outcomes[name] = {{}, error.what()}; }
+      };
+      minera::DeclareModel frame_model;
+      bool frame_ready = false;
+      std::string frame_playout_error;
+      std::optional<std::vector<minera::DeclareConformance>> frame_conformance;
+      run_declare_families(*session, frame_params, active_source_shape(session->active_source->selected_kind()),
+                           DeclareFamilySlots{frame_model, frame_ready, frame_playout_error, frame_conformance}, capture);
+      for (const auto* name : {"declare", "declare_conformance"}) {
+        const auto found = outcomes.find(name);
+        if (found == outcomes.end()) continue;
+        if (!found->second.second.empty()) throw std::invalid_argument(found->second.second);
+      }
+      if (outcomes.contains("declare_conformance")) frame_declare_result = outcomes.at("declare_conformance").first;
+    }
+    if (family == "declare") try {
       // An upload's log is pm4py's DataFrame there, whose discovery reads
       // each case as a slice of the frame's rows (discover_declare_as_uploaded).
       const auto declare_view = session_selected_view(*session);
@@ -8419,6 +8450,13 @@ void handle_constraint_discovery(const httplib::Request& request,
             nullptr, nullptr, &*declare, &checked);
         } catch (const std::exception& error) { playout_error = error.what(); }
       }
+    } catch (const minera::OperationCancelled&) {
+      throw;
+    } catch (const std::exception& error) {
+      if (frame_declare_result.empty()) throw;
+      declare.reset();
+      declare_conformance.reset();
+      diagnostics_error = error.what();
     } else {
       // An upload's log shape keyed by another attribute reads read_xes'
       // legacy objects (every key first: KeyError, then unhashable dict) or
@@ -8539,7 +8577,8 @@ void handle_constraint_discovery(const httplib::Request& request,
       skeleton ? &*skeleton : nullptr, skeleton_conformance ? &*skeleton_conformance : nullptr,
       declare ? &*declare : nullptr, declare_conformance ? &*declare_conformance : nullptr); } catch (const std::exception& error) { result_error = error.what(); }
     const auto quote = minera::embedding_runtime::detail::escape_json;
-    const auto native_result = declare
+    const auto native_result = !frame_declare_result.empty() ? frame_declare_result
+        : declare
         ? [&] { const auto ordered = in_constraint_order(*declare_conformance, declare_np_order ? declare_np_order : constraint_order); return minera::serialize_active_source_declare_json(*declare, &ordered); }()
         : skeleton_frame_conformance ? minera::serialize_active_source_skeleton_json(*skeleton, &*skeleton_frame_conformance)
         : [&] { const auto ordered = in_constraint_order(*skeleton_conformance, constraint_order); return minera::serialize_active_source_skeleton_json(*skeleton, &ordered); }();

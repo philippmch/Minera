@@ -152,7 +152,7 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
   std::vector<Cell> kinds;
   kinds.reserve(table.rows.size());
   bool gap = false, none = false, dict = false, date = false, text = false, integer = false, real = false,
-       boolean = false, above_int64 = false, negative_int = false;
+       boolean = false, above_int64 = false, negative_int = false, beyond_64 = false;
   // pandas' inference stops checking the ints' range once it met a None
   // (not a NaN gap): an int past INT64_MAX and a negative one make the
   // column object only when both come before the first None (round HJ,
@@ -187,6 +187,11 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
             } else if (big_ints && std::holds_alternative<std::uint64_t>(cell.typed_value)) {
               above_int64 = true;
               if (!none) range_above = true;
+            } else if (big_ints && std::holds_alternative<std::monostate>(cell.typed_value) &&
+                       python::integer_literal(cell.value)) {
+              // Round HV (observed black-box): an int past 64 bits, which
+              // read_csv keeps as a Python int in an object column.
+              beyond_64 = true;
             } else {
               return std::nullopt;
             }
@@ -224,7 +229,7 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
   else if (families > 1 || dict) dtype = Dtype::kObject;
   else if (date) dtype = Dtype::kDatetime;
   else if (text) dtype = Dtype::kString;
-  else if (above_int64 && negative_int && (range_conflict || !none)) dtype = Dtype::kObject;
+  else if (beyond_64 || (above_int64 && negative_int && (range_conflict || !none))) dtype = Dtype::kObject;
   else if (integer || real) dtype = real || gap || none ? Dtype::kFloat : Dtype::kInt;
   else dtype = gap || none ? Dtype::kObject : Dtype::kBool;
   if (dtype_out) *dtype_out = dtype;
@@ -249,7 +254,8 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
         case Cell::kDate: out.text = plus_python_datetime_str(cell.value); break;
         case Cell::kInt:
           if (const auto* natural = std::get_if<std::uint64_t>(&cell.typed_value)) out.text = std::to_string(*natural);
-          else out.text = std::to_string(std::get<std::int64_t>(cell.typed_value));
+          else if (const auto* whole = std::get_if<std::int64_t>(&cell.typed_value)) out.text = std::to_string(*whole);
+          else out.text = python::str(*python::integer_literal(cell.value));
           break;
         case Cell::kFloat: out.text = python::float_repr(std::get<double>(cell.typed_value)); break;
         case Cell::kBool: out.text = std::get<bool>(cell.typed_value) ? "True" : "False"; break;
@@ -280,6 +286,11 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
         break;
       case Cell::kInt: {
         const auto* natural = std::get_if<std::uint64_t>(&cell.typed_value);
+        if (std::holds_alternative<std::monostate>(cell.typed_value)) {
+          out.kind = PlusCellKind::kInt;
+          out.text = python::str(*python::integer_literal(cell.value));
+          break;
+        }
         if (dtype == Dtype::kFloat) {
           out.kind = PlusCellKind::kFloat;
           out.number = natural ? static_cast<double>(*natural) : static_cast<double>(std::get<std::int64_t>(cell.typed_value));

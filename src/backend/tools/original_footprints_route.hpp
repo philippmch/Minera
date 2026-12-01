@@ -1,6 +1,33 @@
 #pragma once
 // Global includes are supplied by the integration snippet. Every original
 // belongs to this request; no cached model or publication state is consulted.
+// Round HV (observed black-box): pm4py's EventLog footprints keep the
+// objects each relation meets first, so a class of equal objects printed
+// apart (-0.0 beside 0.0, 1 beside 1.0) is named per relation: the DFG's
+// Counter (and the sequence and parallel pairs read from its keys) by the
+// first pair met in trace order, the start and end activities by the first
+// trace's first or last event, the activities by the first event met.
+// trace_by_trace does this per trace (traces [first, last)) and its trace
+// tuple keeps each event's own object. `labels` are the events' activities
+// as discovered, `shown` what each event's own object prints as (empty: keep
+// the class name).
+inline void name_footprint_as_met(minera::Footprint& fp,const std::vector<std::vector<std::string>>& labels,
+                                  const std::vector<std::vector<std::string>>& shown,std::size_t first,std::size_t last){
+ using minera::FootprintPair;
+ std::map<std::string,std::string> acts,starts,ends;std::map<FootprintPair,FootprintPair> pairs;
+ const auto show=[&](std::size_t t,std::size_t e){return t<shown.size()&&e<shown[t].size()&&!shown[t][e].empty()?shown[t][e]:labels[t][e];};
+ for(std::size_t t=first;t<last&&t<labels.size();++t){
+  const auto& row=labels[t];if(row.empty())continue;
+  starts.try_emplace(row.front(),show(t,0));ends.try_emplace(row.back(),show(t,row.size()-1));
+  for(std::size_t e=0;e<row.size();++e){acts.try_emplace(row[e],show(t,e));if(e)pairs.try_emplace({row[e-1],row[e]},FootprintPair{show(t,e-1),show(t,e)});}
+ }
+ const auto one=[](const std::map<std::string,std::string>& names,std::set<std::string>& set){std::set<std::string> out;for(const auto& x:set){const auto f=names.find(x);out.insert(f==names.end()?x:f->second);}set=std::move(out);};
+ const auto two=[&](std::set<FootprintPair>& set){std::set<FootprintPair> out;for(const auto& x:set){const auto f=pairs.find(x);out.insert(f==pairs.end()?x:f->second);}set=std::move(out);};
+ std::map<FootprintPair,std::uint64_t> dfg;for(const auto& [k,v]:fp.dfg){const auto f=pairs.find(k);dfg[f==pairs.end()?k:f->second]+=v;}fp.dfg=std::move(dfg);
+ two(fp.sequence);two(fp.parallel);one(starts,fp.start_activities);one(ends,fp.end_activities);one(acts,fp.activities);
+ if(fp.trace&&last==first+1&&first<labels.size()&&fp.trace->size()==labels[first].size())for(std::size_t e=0;e<fp.trace->size();++e)(*fp.trace)[e]=show(first,e);
+}
+
 void handle_original_footprints_workbench(const httplib::Request& request,httplib::Response& response) {
  using namespace minera;
  namespace fc=minera::footprints_conformance;
@@ -180,10 +207,24 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    // str columns, NaT in datetime ones, None in object ones), Polars at its
    // first and last row, None. pandas' shifted int64 column pairs each
    // label with a float target.
-   struct FrameFix{bool on=false;std::string null_label;std::map<std::string,std::string> target_float;};
+   struct FrameFix{bool on=false;std::string null_label;std::map<std::string,std::string> target_float;std::map<std::string,std::string> source_name,target_name,start_name,end_name;};
    FrameFix frame_fix;
    const auto fix_frame_footprint=[&](Footprint& fp){
     if(!frame_fix.on)return;
+    // Round HV: pandas' DFG groups the successive rows by the activity and
+    // its shifted copy, each level factorized on its own, so a pair names
+    // its source by the first object of its class among the rows followed
+    // in their case and its target by the first among the rows that follow;
+    // groupby's first() and last() name the start and end activities.
+    if(!frame_fix.source_name.empty()||!frame_fix.target_name.empty()){
+     const auto look=[](const std::map<std::string,std::string>& names,const std::string& x){const auto it=names.find(x);return it==names.end()?x:it->second;};
+     const auto pair_of=[&](const FootprintPair& pair){return FootprintPair{look(frame_fix.source_name,pair.first),look(frame_fix.target_name,pair.second)};};
+     std::map<FootprintPair,std::uint64_t> dfg;for(const auto& [pair,count]:fp.dfg)dfg[pair_of(pair)]+=count;fp.dfg=std::move(dfg);
+     for(auto* pairs:{&fp.sequence,&fp.parallel}){std::set<FootprintPair> moved;for(const auto& pair:*pairs)moved.insert(pair_of(pair));*pairs=std::move(moved);}
+    }
+    for(auto [names,set]:{std::pair{&frame_fix.start_name,&fp.start_activities},std::pair{&frame_fix.end_name,&fp.end_activities}}){
+     if(names->empty())continue;std::set<std::string> moved;for(const auto& x:*set){const auto it=names->find(x);moved.insert(it==names->end()?x:it->second);}*set=std::move(moved);
+    }
     if(!frame_fix.target_float.empty()){
      const auto retarget=[&](const FootprintPair& pair){const auto it=frame_fix.target_float.find(pair.second);return it==frame_fix.target_float.end()?pair:FootprintPair{pair.first,it->second};};
      std::map<FootprintPair,std::uint64_t> dfg;for(const auto& [pair,count]:fp.dfg)dfg[retarget(pair)]+=count;fp.dfg=std::move(dfg);
@@ -260,6 +301,27 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
         rename.emplace(typed->names[row],cell.label);
        }
        for(auto& name:typed->names){const auto it=rename.find(name);if(it!=rename.end())name=it->second;}
+       // Round HV: the names of each pair level and of groupby's first and
+       // last rows (fix_frame_footprint); a missing case pairs with no row.
+       const std::set<std::string> renamed_use(typed->names.begin(),typed->names.end());
+       const auto plain=[&](std::size_t r){const auto& c=typed->cells[r];return !(c.missing||c.nan||c.type=="NaTType"||c.type=="NoneType");};
+       const auto shown=[&](std::size_t r)->std::optional<std::string>{const auto& c=typed->cells[r];if(!plain(r)||c.type=="str"||c.type=="Timestamp"||c.type=="datetime.datetime"||c.label==typed->names[r]||renamed_use.count(c.label))return std::nullopt;return c.label;};
+       const auto same_case=[&](std::size_t a,std::size_t b){return rank[a]==rank[b]&&rank[a]!=std::numeric_limits<std::size_t>::max()&&!minera::python::is_missing(cases[a]);};
+       const auto note=[&](std::map<std::string,std::string>& names,std::size_t r){if(typed->cells[r].type=="str"||names.count(typed->names[r]+'\x1e'))return;names.emplace(typed->names[r]+'\x1e',shown(r)?*shown(r)+'\x1e':typed->names[r]+'\x1e');};
+       std::optional<std::size_t> last_plain;
+       for(std::size_t i=0;i<n;++i){
+        const auto r=order[i];
+        const bool next=i+1<n&&same_case(r,order[i+1]),prev=i>0&&same_case(order[i-1],r);
+        if(plain(r)){if(next)note(frame_fix.source_name,r);if(prev)note(frame_fix.target_name,r);}
+        const bool opens=!prev;
+        if(opens)last_plain.reset();
+        if(rank[r]==std::numeric_limits<std::size_t>::max()||minera::python::is_missing(cases[r]))continue;
+        if(plain(r)){if(!last_plain)note(frame_fix.start_name,r);last_plain=r;}
+        if(!next&&last_plain)note(frame_fix.end_name,*last_plain);
+       }
+       // Identity maps add nothing.
+       for(auto* names:{&frame_fix.source_name,&frame_fix.target_name,&frame_fix.start_name,&frame_fix.end_name})
+        for(auto it=names->begin();it!=names->end();)it=it->first==it->second?names->erase(it):std::next(it);
       }catch(const minera::python::TypeError&){}
      }
     }
@@ -268,6 +330,14 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
      bool dates=true,texts=true,floats=true,ints=true;
      for(const auto& cell:typed->cells){if(null_cell(cell)){ints=false;continue;}dates=dates&&cell.type=="Timestamp";texts=texts&&cell.type=="str";floats=floats&&cell.type=="float";ints=ints&&cell.type=="int";}
      frame_fix.null_label=dates&&!texts?"NaT":texts||floats?"nan":"None";
+     // Round HV: an object column of Python ints (one past 64 bits, or one
+     // past int64 beside a negative one) shifts as objects, ints kept.
+     if(ints){
+      const auto past=[](const std::string& label,const char* limit){const std::string digits=label[0]=='-'?label.substr(1):label;const std::string bound(limit);return digits.size()>bound.size()||(digits.size()==bound.size()&&digits>bound);};
+      bool beyond=false,above=false,negative=false;
+      for(const auto& cell:typed->cells){if(cell.type!="int"||cell.label.empty())continue;const bool minus=cell.label[0]=='-';negative=negative||minus;if(past(cell.label,"18446744073709551615"))beyond=true;else if(!minus&&past(cell.label,"9223372036854775807"))above=true;}
+      if(beyond||(above&&negative))ints=false;
+     }
      if(ints&&!typed->cells.empty())for(std::size_t row=0;row<typed->cells.size();++row)frame_fix.target_float.emplace(typed->names[row]+'\x1e',minera::python::float_repr(static_cast<double>(typed->cells[row].number))+'\x1e');
     }
     // A class of dates prints as its first cell's XES text, as the frame's
@@ -306,7 +376,10 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
     }
     return &*case_text;
    };
-   const auto typed_event_log=[&](const EventLog& log)->const EventLog*{
+   // Round HV: each event's class label and own printed object, for
+   // name_footprint_as_met.
+   std::vector<std::vector<std::string>> typed_names,typed_shown;std::optional<std::vector<std::vector<std::string>>> trace_classes;
+   const auto typed_event_log=[&](const EventLog& log,bool polars_none=false)->const EventLog*{
     const auto& key=discovery_options->activity_attribute;
     // Round HU: a CSV upload's log shape reads convert_to_event_log's cells
     // of format_dataframe's frame (csv_keyed_family).
@@ -314,14 +387,28 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
     if(!keyed)return nullptr;
     if(keyed->any_absent)throw std::invalid_argument("KeyError: "+minera::detail::frame_python_str_repr(key));
     if(keyed->any_dict)throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+    typed_names.assign(keyed->log.traces.size(),{});typed_shown.assign(keyed->log.traces.size(),{});
+    // Round HV: the Polars copy of a CSV frame holds str() of an object
+    // column's cells (Python ints, booleans beside a gap), as
+    // typed_csv_frame_table.
+    bool polars_text=false;
+    if(polars_none&&log.dataframe_columns)if(const auto column=csv_frame_column(*log.dataframe_columns,key))
+     polars_text=column->role!=FirstClassAttributeRole::kCaseId&&(column->type==DataFrameColumnType::kObject||(column->type==DataFrameColumnType::kBool&&column->missing_cell));
     for(std::size_t t=0;t<keyed->log.traces.size();++t)for(std::size_t e=0;e<keyed->log.traces[t].events.size();++e){
      auto& event=keyed->log.traces[t].events[e];
      const bool text=t<keyed->types.size()&&e<keyed->types[t].size()&&keyed->types[t][e].empty();
      const std::string printed=t<keyed->printed.size()&&e<keyed->printed[t].size()?keyed->printed[t][e]:event.activity;
+     const bool missing=t<keyed->missing.size()&&e<keyed->missing[t].size()&&keyed->missing[t][e];
      event.activity=text?printed:event.activity+'\x1e';
+     std::string own=text||missing?std::string():printed+'\x1e';
      // Round HU: a CSV log's dates (str() of a Timestamp) print as the
      // frame paths print dates, ISO text.
-     if(!text&&t<keyed->types.size()&&e<keyed->types[t].size()&&(keyed->types[t][e]=="Timestamp"||keyed->types[t][e]=="datetime.datetime")&&event.activity.size()>10&&event.activity[10]==' ')event.activity[10]='T';
+     if(!text&&t<keyed->types.size()&&e<keyed->types[t].size()&&(keyed->types[t][e]=="Timestamp"||keyed->types[t][e]=="datetime.datetime")){if(event.activity.size()>10&&event.activity[10]==' ')event.activity[10]='T';if(own.size()>10&&own[10]==' ')own[10]='T';}
+     // Round HV: a Polars frame's records hold None for every gap, one object.
+     if(polars_none&&missing){event.activity="None\x1e";own.clear();}
+     else if(polars_text&&!text){event.activity=printed;own.clear();}
+     if(own==event.activity)own.clear();
+     typed_names[t].push_back(event.activity);typed_shown[t].push_back(std::move(own));
      if(event.activity_attribute){event.activity_attribute->value=event.activity;event.activity_attribute->kind=AttributeKind::kString;event.activity_attribute->typed_value={};}
     }
     typed_log=std::move(keyed->log);
@@ -409,8 +496,8 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    if(discover){
     prepare_source("preparation");
     frame_keys();
-    if(discovery_variant=="entire_event_log"){const EventLog* typed=typed_key()?typed_event_log(diagnostic_log("preparation")):nullptr;const auto& log=typed?*typed:diagnostic_log("preparation");invoke("discover_footprints(log, discovery_options)","preparation","EventLog",[&]{observed=discover_footprints(log,*discovery_options);});}
-    else if(discovery_variant=="trace_by_trace"){const auto& session_log=diagnostic_log("preparation");const EventLog* converted=frame_traces_log();const auto& base=converted?*converted:session_log;const EventLog* typed=!converted&&typed_key()?typed_event_log(base):nullptr;const auto& log=typed?*typed:base;invoke("discover_trace_footprints(log, discovery_options)","preparation","EventLog",[&]{observed_vector=discover_trace_footprints(log,*discovery_options);});}
+    if(discovery_variant=="entire_event_log"){const EventLog* typed=typed_key()?typed_event_log(diagnostic_log("preparation")):nullptr;const auto& log=typed?*typed:diagnostic_log("preparation");invoke("discover_footprints(log, discovery_options)","preparation","EventLog",[&]{observed=discover_footprints(log,*discovery_options);if(typed)name_footprint_as_met(*observed,typed_names,typed_shown,0,typed_names.size());});}
+    else if(discovery_variant=="trace_by_trace"){const auto& session_log=diagnostic_log("preparation");const EventLog* converted=frame_traces_log();const auto& base=converted?*converted:session_log;const bool polars_none=active&&active->file().format=="csv"&&active->selected_kind()==EventDataKind::kLazyEventTable;const EventLog* typed=!converted&&typed_key()?typed_event_log(base,polars_none):nullptr;const auto& log=typed?*typed:base;invoke("discover_trace_footprints(log, discovery_options)","preparation","EventLog",[&]{observed_vector=discover_trace_footprints(log,*discovery_options);if(typed){trace_classes=typed_names;trace_classes->resize(observed_vector->size());}if(typed)for(std::size_t t=0;t<observed_vector->size();++t)name_footprint_as_met((*observed_vector)[t],typed_names,typed_shown,t,t+1);});}
     else if(discovery_variant=="entire_dataframe"){std::optional<EventTable> converted;const EventTable* table=nullptr;if(raw_log)invoke("prepare_footprints_event_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_event_table(*raw_log,*discovery_options);table=&*converted;});else invoke("ActiveEventSource::checked_table()","preparation","ActiveEventSource",[&]{const auto* frame=csv_frame();table=frame?frame:&active->checked_table();if(!frame&&active->file().format=="xes")table=&minera::detail::xes_frame_present_columns(*table,converted);if(typed_key()){/* Round HU: a CSV upload's typed frame (read_csv's objects, its gaps NaN) */if(frame){csv_typed=typed_csv_frame_table(*active,false);if(csv_typed)if(const auto* typed=typed_frame(*csv_typed,false))table=typed;}else if(const auto* typed=typed_frame(*table,false))table=typed;}});invoke("discover_footprints(table, discovery_options)","preparation","EventTable",[&]{auto found=discover_footprints(*table,*discovery_options);/* pandas' own frame checks come first; unsorted frames fail on their own compare */if(!raw_log&&!csv_frame()&&active->file().format=="xes"&&discovery_options->sort_required)pandas_case_order(*table);observed=std::move(found);fix_frame_footprint(*observed);});}
     else{std::optional<LazyEventTable> converted;const LazyEventTable* lazy=nullptr;if(raw_log)invoke("prepare_footprints_lazy_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_lazy_table(*raw_log,*discovery_options);lazy=&*converted;});else invoke("ActiveEventSource::checked_lazy()","preparation","ActiveEventSource",[&]{if(const auto* frame=csv_frame()){const EventTable* typed=nullptr;if(typed_key()){csv_typed=typed_csv_frame_table(*active,true);if(csv_typed)typed=typed_frame(*csv_typed,true);}if(typed){typed_lazy=LazyEventTable::from_table(*typed);lazy=&*typed_lazy;}else{frame_lazy=LazyEventTable::from_table(*frame);lazy=&*frame_lazy;}}else if(active->file().format=="xes"){std::optional<EventTable> present;const auto materialized=active->checked_lazy().materialize();const auto& present_kept=minera::detail::xes_frame_present_columns(materialized,present,true);const auto* cased=polars_case_text(present_kept);const auto& kept=cased?*cased:present_kept;const auto* typed=typed_key()?typed_frame(kept,true):nullptr;if(typed){typed_lazy=LazyEventTable::from_table(*typed);lazy=&*typed_lazy;}else if(present||cased){frame_lazy=LazyEventTable::from_table(kept);lazy=&*frame_lazy;}else lazy=&active->checked_lazy();}else lazy=&active->checked_lazy();});invoke("discover_footprints(lazy, discovery_options)","preparation","LazyEventTable",[&]{observed=discover_footprints(*lazy,*discovery_options);fix_frame_footprint(*observed);});}
    }
@@ -420,7 +507,7 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    if(operation=="log_model")primary("check_footprints_log_model(observed, model, options)","Footprint",[&]{result_value=serialize_footprints_workbench_json(check_footprints_log_model(checked_observed(),*model,*log_options));});
    else if(operation=="log_model_traces")primary("check_footprints_log_model(observed_vector, model, options)","vector<Footprint>",[&]{primary_violations=check_footprints_log_model(*observed_vector,*model,*log_options);result_value=serialize_footprints_workbench_json(*primary_violations);});
    else if(operation=="log_extensive"||operation=="log_extensive_compare")primary(operation=="log_extensive"?"check_footprints_log_extensive(observed, model)":"LogExtensiveVariant::compare(observed, model, check_act_always_executed)","Footprint",[&]{primary_extensive=operation=="log_extensive"?check_footprints_log_extensive(checked_observed(),*model):fc::LogExtensiveVariant::compare(checked_observed(),*model,compare_options->check_act_always_executed);result_value=serialize_footprints_workbench_json(*primary_extensive);});
-   else if(operation=="trace_extensive")primary("check_footprints_trace_extensive(observed_vector, model, options)","vector<Footprint>",[&]{primary_extensives=check_footprints_trace_extensive(*observed_vector,*model,*trace_options);result_value=serialize_footprints_workbench_json(*primary_extensives);});
+   else if(operation=="trace_extensive")primary("check_footprints_trace_extensive(observed_vector, model, options)","vector<Footprint>",[&]{primary_extensives=check_footprints_trace_extensive(*observed_vector,*model,*trace_options);/* Round HV: pm4py reuses the result of the first trace whose tuple of objects is equal (its conf_traces cache), named as that trace's */if(trace_classes){std::map<std::vector<std::string>,std::size_t> seen;for(std::size_t t=0;t<primary_extensives->size()&&t<trace_classes->size();++t){const auto [it,added]=seen.emplace((*trace_classes)[t],t);if(!added)(*primary_extensives)[t]=(*primary_extensives)[it->second];}}result_value=serialize_footprints_workbench_json(*primary_extensives);});
    else if(operation=="precision")primary("fp_precision(observed, model)","Footprint",[&]{result_value=serialize_footprints_workbench_json(fp_precision(checked_observed(),*model));});
    else if(operation=="fitness")primary("fp_fitness(observed, model, supplied_extensive)","Footprint",[&]{result_value=serialize_footprints_workbench_json(fp_fitness(checked_observed(),*model,*extensive_input));});
    else if(operation=="fitness_traces")primary("fp_fitness(observed_vector, model, supplied_extensive_vector)","vector<Footprint>",[&]{result_value=serialize_footprints_workbench_json(fp_fitness(*observed_vector,*model,*extensive_vector_input));});
