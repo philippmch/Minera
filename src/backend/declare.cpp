@@ -2662,6 +2662,13 @@ DeclareModel discover_declare_frame_slices(const EventDataView& data,
         const auto label = detail::xes_frame_activity_label(cell);
         if (label == row[at]->value) continue;
         row[at]->value = label;
+        // Round HU: the case column keyed as the activity becomes each
+        // trace's case value, which the log conversion prints from a date's
+        // typed value (its XES text); the Polars copy holds str() of it.
+        if (activity_name == (options.case_id_key.empty() ? std::string("case:concept:name") : options.case_id_key)) {
+          row[at]->kind = AttributeKind::kString;
+          row[at]->typed_value = {};
+        }
         relabeled = true;
       }
       if (relabeled) {

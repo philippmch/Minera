@@ -173,7 +173,7 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    // prints as str() of its first. The labels of the non-str classes carry a
    // \x1e mark (classes that print alike are kept apart by \x1f) that the
    // response strips.
-   std::optional<EventLog> typed_log;std::optional<EventTable> typed_table;std::optional<LazyEventTable> typed_lazy;
+   std::optional<EventLog> typed_log;std::optional<EventTable> typed_table;std::optional<LazyEventTable> typed_lazy;std::optional<EventTable> csv_typed;
    // A frame's missing labels (pandas: also a held NaN, NaT or None) never
    // pair; pandas starts and ends a case at its first and last label, and
    // prints an all-missing case's as its column's NaN (nan in float64 and
@@ -202,7 +202,7 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
     }
     return *conformance_observed;
    };
-   const auto typed_key=[&]{return !raw_log&&active&&active->file().format=="xes"&&discovery_options&&!discovery_options->activity_attribute.empty()&&discovery_options->activity_attribute!="concept:name";};
+   const auto typed_key=[&]{return !raw_log&&active&&(active->file().format=="xes"||active->file().format=="csv")&&discovery_options&&!discovery_options->activity_attribute.empty()&&discovery_options->activity_attribute!="concept:name";};
    const auto typed_frame=[&](const EventTable& table,bool polars)->const EventTable*{
     const auto& key=discovery_options->activity_attribute;
     const auto found=std::find(table.columns.begin(),table.columns.end(),key);
@@ -211,10 +211,58 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
     // those reads need.
     if(key==case_key||found==table.columns.end()||key==discovery_options->timestamp_attribute||(discovery_options->start_timestamp_attribute&&key==*discovery_options->start_timestamp_attribute))return nullptr;
     const auto at=static_cast<std::size_t>(found-table.columns.begin());
-    const auto typed=minera::frame_typed_activities(table,at,polars,true);
+    auto typed=minera::frame_typed_activities(table,at,polars,true);
     frame_fix=FrameFix{true,polars?"None":"nan",{}};
     if(!typed||typed->cells.size()!=table.rows.size())return nullptr;
     if(!polars&&typed->dict)throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+    // Round HU (observed black-box): pandas' footprints read the frame sorted
+    // by case, start, timestamp and row, so a class of equal numbers (-0.0
+    // and 0.0) is named by its first object in that order. Polars' unique
+    // and group_by keep their own (declared).
+    if(!polars){
+     const auto column_at=[&](const std::string& name)->std::optional<std::size_t>{const auto it=std::find(table.columns.begin(),table.columns.end(),name);if(it==table.columns.end())return std::nullopt;return static_cast<std::size_t>(it-table.columns.begin());};
+     const auto case_at=column_at(case_key);
+     std::vector<std::optional<std::size_t>> time_ats;
+     if(discovery_options->start_timestamp_attribute)time_ats.push_back(column_at(*discovery_options->start_timestamp_attribute));
+     time_ats.push_back(column_at(discovery_options->timestamp_attribute.empty()?std::string("time:timestamp"):discovery_options->timestamp_attribute));
+     if(case_at){
+      const std::size_t n=table.rows.size();
+      std::vector<minera::python::Scalar> cases(n);
+      std::vector<std::vector<std::optional<minera::ParsedExactTimestamp>>> times(time_ats.size(),std::vector<std::optional<minera::ParsedExactTimestamp>>(n));
+      for(std::size_t r=0;r<n;++r){
+       const auto& row=table.rows[r];
+       cases[r]=*case_at<row.size()&&row[*case_at]&&!row[*case_at]->is_null?minera::python::from_attribute(*row[*case_at]):minera::python::real(std::nan(""));
+       for(std::size_t k=0;k<time_ats.size();++k)if(time_ats[k]&&*time_ats[k]<row.size()&&row[*time_ats[k]]&&!row[*time_ats[k]]->is_null)times[k][r]=minera::parse_timestamp_exact(row[*time_ats[k]]->value);
+      }
+      std::vector<std::size_t> order(n);for(std::size_t r=0;r<n;++r)order[r]=r;
+      try{
+       // The case level's order is pandas' safe_sort (numbers before text);
+       // a missing case sorts last.
+       std::vector<std::vector<minera::python::Scalar>> keys(n);for(std::size_t r=0;r<n;++r)keys[r]={cases[r]};
+       std::vector<std::size_t> rank(n,std::numeric_limits<std::size_t>::max());
+       {const auto groups=minera::python::groupby(keys);for(std::size_t g=0;g<groups.size();++g)for(const auto r:groups[g].rows)rank[r]=g;}
+       std::stable_sort(order.begin(),order.end(),[&](std::size_t a,std::size_t b){
+        if(rank[a]!=rank[b])return rank[a]<rank[b];
+        for(const auto& t:times){
+         if(!t[a]||!t[b]){if(t[a].has_value()!=t[b].has_value())return t[a].has_value();continue;}
+         if(t[a]->seconds!=t[b]->seconds)return t[a]->seconds<t[b]->seconds;
+         if(t[a]->nanoseconds!=t[b]->nanoseconds)return t[a]->nanoseconds<t[b]->nanoseconds;
+        }
+        return false;
+       });
+       std::map<std::string,std::size_t> first;for(const auto r:order)first.emplace(typed->cells[r].identity,r);
+       const std::set<std::string> in_use(typed->names.begin(),typed->names.end());
+       std::map<std::string,std::string> rename;
+       for(const auto& [identity,row]:first){
+        (void)identity;
+        const auto& cell=typed->cells[row];
+        if(cell.missing||cell.type=="str"||cell.label==typed->names[row]||in_use.count(cell.label))continue;
+        rename.emplace(typed->names[row],cell.label);
+       }
+       for(auto& name:typed->names){const auto it=rename.find(name);if(it!=rename.end())name=it->second;}
+      }catch(const minera::python::TypeError&){}
+     }
+    }
     const auto null_cell=[](const minera::FrameActivityCell& cell){return cell.missing||cell.nan||cell.type=="NaTType"||cell.type=="NoneType";};
     if(!polars){
      bool dates=true,texts=true,floats=true,ints=true;
@@ -260,7 +308,9 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
    };
    const auto typed_event_log=[&](const EventLog& log)->const EventLog*{
     const auto& key=discovery_options->activity_attribute;
-    auto keyed=legacy_keyed_family(log,key,true);
+    // Round HU: a CSV upload's log shape reads convert_to_event_log's cells
+    // of format_dataframe's frame (csv_keyed_family).
+    auto keyed=active->file().format=="csv"?csv_keyed_family(log,key):legacy_keyed_family(log,key,true);
     if(!keyed)return nullptr;
     if(keyed->any_absent)throw std::invalid_argument("KeyError: "+minera::detail::frame_python_str_repr(key));
     if(keyed->any_dict)throw std::invalid_argument("TypeError: unhashable type: 'dict'");
@@ -269,11 +319,81 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
      const bool text=t<keyed->types.size()&&e<keyed->types[t].size()&&keyed->types[t][e].empty();
      const std::string printed=t<keyed->printed.size()&&e<keyed->printed[t].size()?keyed->printed[t][e]:event.activity;
      event.activity=text?printed:event.activity+'\x1e';
+     // Round HU: a CSV log's dates (str() of a Timestamp) print as the
+     // frame paths print dates, ISO text.
+     if(!text&&t<keyed->types.size()&&e<keyed->types[t].size()&&(keyed->types[t][e]=="Timestamp"||keyed->types[t][e]=="datetime.datetime")&&event.activity.size()>10&&event.activity[10]==' ')event.activity[10]='T';
      if(event.activity_attribute){event.activity_attribute->value=event.activity;event.activity_attribute->kind=AttributeKind::kString;event.activity_attribute->typed_value={};}
     }
     typed_log=std::move(keyed->log);
     discovery_options->activity_attribute="concept:name";
     typed_labels=true;return &*typed_log;
+   };
+   // Round HU (observed black-box): trace_by_trace on a frame converts it
+   // to an EventLog first (to_event_log of its records): one trace per case
+   // object in order of first appearance, the rows in frame order. pandas'
+   // records box a float64 column's NaN per row and an object column's held
+   // NaN per source trace (pandas_nan_identities); Polars' copy groups by its
+   // cells (str() of an object column's, null one case).
+   std::optional<EventLog> frame_log;
+   const auto frame_traces_log=[&]()->const EventLog*{
+    if(raw_log||!active||active->file().format!="xes")return nullptr;
+    const auto kind=active->selected_kind();
+    const bool polars=kind==EventDataKind::kLazyEventTable;
+    if(!polars&&kind!=EventDataKind::kEventTable)return nullptr;
+    const std::string case_key=discovery_options->case_id_attribute.empty()?std::string("case:concept:name"):discovery_options->case_id_attribute;
+    std::optional<EventTable> materialized,present;
+    if(polars)materialized=active->checked_lazy().materialize();
+    const auto& table=minera::detail::xes_frame_present_columns(polars?*materialized:active->checked_table(),present);
+    const auto found=std::find(table.columns.begin(),table.columns.end(),case_key);
+    if(found==table.columns.end())return nullptr;
+    const auto at=static_cast<std::size_t>(found-table.columns.begin());
+    auto records=minera::detail::diagnostics_records(table.columns,table.rows);
+    minera::detail::pandas_frame_records(records);
+    if(polars)minera::detail::polars_copy_records(records);
+    std::vector<std::string> identities;
+    if(!polars){
+     std::vector<bool> absent(table.rows.size(),false);
+     for(std::size_t r=0;r<table.rows.size();++r)absent[r]=at>=table.rows[r].size()||!table.rows[r][at]||table.rows[r][at]->is_null;
+     const auto traces=xes_record_traces(*active);
+     identities=minera::detail::pandas_nan_identities(records,table.columns,case_key,absent,traces.empty()?nullptr:&traces);
+    }
+    std::vector<std::vector<std::size_t>> groups;std::map<std::string,std::size_t> group_of;
+    for(std::size_t r=0;r<records.size();++r){
+     const EventAttribute* glue=nullptr;
+     for(const auto& field:records[r])if(field.key==case_key){glue=&field;break;}
+     if(!glue)return nullptr;
+     std::string identity;
+     if(r<identities.size()&&!identities[r].empty())identity=identities[r];
+     else if(polars&&glue->is_null)identity="\x01null";
+     else identity=minera::python::identity(minera::python::from_attribute(minera::detail::diagnostics_present_cell(*glue)));
+     const auto [it,added]=group_of.emplace(identity,groups.size());
+     if(added)groups.emplace_back();
+     groups[it->second].push_back(r);
+    }
+    const auto regrouped=frame_case_groups_detail::regroup_rows(table,at,case_key,groups);
+    LogConversionOptions conversion;conversion.case_id_key=case_key;
+    frame_log=minera::event_data_to_event_log(EventDataView(regrouped),conversion);
+    if(!typed_key())return &*frame_log;
+    // A typed key reads each record's object: the case columns are trace
+    // attributes (KeyError), each other cell as the frame types it.
+    const auto& key=discovery_options->activity_attribute;
+    const auto key_at=std::find(regrouped.columns.begin(),regrouped.columns.end(),key);
+    if(key.rfind("case:",0)==0||key_at==regrouped.columns.end())throw std::invalid_argument("KeyError: "+minera::detail::frame_python_str_repr(key));
+    const auto typed=minera::frame_typed_activities(regrouped,static_cast<std::size_t>(key_at-regrouped.columns.begin()),polars,true);
+    std::size_t events=0;for(const auto& trace:frame_log->traces)events+=trace.events.size();
+    if(!typed||typed->cells.size()!=events)return &*frame_log;
+    if(!polars&&typed->dict)throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+    std::size_t row=0;
+    for(auto& trace:frame_log->traces)for(auto& event:trace.events){
+     const auto& cell=typed->cells[row];
+     event.activity=cell.type=="str"?cell.label:typed->names[row]+'\x1e';
+     ++row;
+     if(event.activity_attribute){event.activity_attribute->value=event.activity;event.activity_attribute->kind=AttributeKind::kString;event.activity_attribute->typed_value={};}
+     else event.activity_attribute=EventAttribute{"concept:name",event.activity,AttributeKind::kString};
+    }
+    discovery_options->activity_attribute="concept:name";
+    typed_labels=true;
+    return &*frame_log;
    };
    // pandas' Categorical of the case column (round HT, observed black-box):
    // a date beside a number has no order.
@@ -290,9 +410,9 @@ void handle_original_footprints_workbench(const httplib::Request& request,httpli
     prepare_source("preparation");
     frame_keys();
     if(discovery_variant=="entire_event_log"){const EventLog* typed=typed_key()?typed_event_log(diagnostic_log("preparation")):nullptr;const auto& log=typed?*typed:diagnostic_log("preparation");invoke("discover_footprints(log, discovery_options)","preparation","EventLog",[&]{observed=discover_footprints(log,*discovery_options);});}
-    else if(discovery_variant=="trace_by_trace"){const EventLog* typed=typed_key()?typed_event_log(diagnostic_log("preparation")):nullptr;const auto& log=typed?*typed:diagnostic_log("preparation");invoke("discover_trace_footprints(log, discovery_options)","preparation","EventLog",[&]{observed_vector=discover_trace_footprints(log,*discovery_options);});}
-    else if(discovery_variant=="entire_dataframe"){std::optional<EventTable> converted;const EventTable* table=nullptr;if(raw_log)invoke("prepare_footprints_event_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_event_table(*raw_log,*discovery_options);table=&*converted;});else invoke("ActiveEventSource::checked_table()","preparation","ActiveEventSource",[&]{const auto* frame=csv_frame();table=frame?frame:&active->checked_table();if(!frame&&active->file().format=="xes")table=&minera::detail::xes_frame_present_columns(*table,converted);if(typed_key())if(const auto* typed=typed_frame(*table,false))table=typed;});invoke("discover_footprints(table, discovery_options)","preparation","EventTable",[&]{auto found=discover_footprints(*table,*discovery_options);/* pandas' own frame checks come first; unsorted frames fail on their own compare */if(!raw_log&&!csv_frame()&&active->file().format=="xes"&&discovery_options->sort_required)pandas_case_order(*table);observed=std::move(found);fix_frame_footprint(*observed);});}
-    else{std::optional<LazyEventTable> converted;const LazyEventTable* lazy=nullptr;if(raw_log)invoke("prepare_footprints_lazy_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_lazy_table(*raw_log,*discovery_options);lazy=&*converted;});else invoke("ActiveEventSource::checked_lazy()","preparation","ActiveEventSource",[&]{if(const auto* frame=csv_frame()){frame_lazy=LazyEventTable::from_table(*frame);lazy=&*frame_lazy;}else if(active->file().format=="xes"){std::optional<EventTable> present;const auto materialized=active->checked_lazy().materialize();const auto& present_kept=minera::detail::xes_frame_present_columns(materialized,present,true);const auto* cased=polars_case_text(present_kept);const auto& kept=cased?*cased:present_kept;const auto* typed=typed_key()?typed_frame(kept,true):nullptr;if(typed){typed_lazy=LazyEventTable::from_table(*typed);lazy=&*typed_lazy;}else if(present||cased){frame_lazy=LazyEventTable::from_table(kept);lazy=&*frame_lazy;}else lazy=&active->checked_lazy();}else lazy=&active->checked_lazy();});invoke("discover_footprints(lazy, discovery_options)","preparation","LazyEventTable",[&]{observed=discover_footprints(*lazy,*discovery_options);fix_frame_footprint(*observed);});}
+    else if(discovery_variant=="trace_by_trace"){const auto& session_log=diagnostic_log("preparation");const EventLog* converted=frame_traces_log();const auto& base=converted?*converted:session_log;const EventLog* typed=!converted&&typed_key()?typed_event_log(base):nullptr;const auto& log=typed?*typed:base;invoke("discover_trace_footprints(log, discovery_options)","preparation","EventLog",[&]{observed_vector=discover_trace_footprints(log,*discovery_options);});}
+    else if(discovery_variant=="entire_dataframe"){std::optional<EventTable> converted;const EventTable* table=nullptr;if(raw_log)invoke("prepare_footprints_event_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_event_table(*raw_log,*discovery_options);table=&*converted;});else invoke("ActiveEventSource::checked_table()","preparation","ActiveEventSource",[&]{const auto* frame=csv_frame();table=frame?frame:&active->checked_table();if(!frame&&active->file().format=="xes")table=&minera::detail::xes_frame_present_columns(*table,converted);if(typed_key()){/* Round HU: a CSV upload's typed frame (read_csv's objects, its gaps NaN) */if(frame){csv_typed=typed_csv_frame_table(*active,false);if(csv_typed)if(const auto* typed=typed_frame(*csv_typed,false))table=typed;}else if(const auto* typed=typed_frame(*table,false))table=typed;}});invoke("discover_footprints(table, discovery_options)","preparation","EventTable",[&]{auto found=discover_footprints(*table,*discovery_options);/* pandas' own frame checks come first; unsorted frames fail on their own compare */if(!raw_log&&!csv_frame()&&active->file().format=="xes"&&discovery_options->sort_required)pandas_case_order(*table);observed=std::move(found);fix_frame_footprint(*observed);});}
+    else{std::optional<LazyEventTable> converted;const LazyEventTable* lazy=nullptr;if(raw_log)invoke("prepare_footprints_lazy_table(log, discovery_options)","preparation","EventLog",[&]{converted=prepare_footprints_lazy_table(*raw_log,*discovery_options);lazy=&*converted;});else invoke("ActiveEventSource::checked_lazy()","preparation","ActiveEventSource",[&]{if(const auto* frame=csv_frame()){const EventTable* typed=nullptr;if(typed_key()){csv_typed=typed_csv_frame_table(*active,true);if(csv_typed)typed=typed_frame(*csv_typed,true);}if(typed){typed_lazy=LazyEventTable::from_table(*typed);lazy=&*typed_lazy;}else{frame_lazy=LazyEventTable::from_table(*frame);lazy=&*frame_lazy;}}else if(active->file().format=="xes"){std::optional<EventTable> present;const auto materialized=active->checked_lazy().materialize();const auto& present_kept=minera::detail::xes_frame_present_columns(materialized,present,true);const auto* cased=polars_case_text(present_kept);const auto& kept=cased?*cased:present_kept;const auto* typed=typed_key()?typed_frame(kept,true):nullptr;if(typed){typed_lazy=LazyEventTable::from_table(*typed);lazy=&*typed_lazy;}else if(present||cased){frame_lazy=LazyEventTable::from_table(kept);lazy=&*frame_lazy;}else lazy=&active->checked_lazy();}else lazy=&active->checked_lazy();});invoke("discover_footprints(lazy, discovery_options)","preparation","LazyEventTable",[&]{observed=discover_footprints(*lazy,*discovery_options);fix_frame_footprint(*observed);});}
    }
    if(spec.source)(void)diagnostic_log("preparation");
    phase="native_error";

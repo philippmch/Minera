@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HT (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HU (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -11767,6 +11767,85 @@ errors (1,056 steps); full ctest 710/710 (-j2, four parts, 34 min); the
 16 manifests replayed 2,673 responses unchanged on the final binary; no
 frontend change.
 Harness and probes: `review-harness/round-ht/`.
+
+Round HU re-reviewed HT. HT's CI run 46605722763 passed every job,
+Windows and macOS included.
+HU1 /api/mine's Declare on an XES upload's pandas frame keyed by a custom
+activity key (K1, time:timestamp, a case attribute column) now meets the
+cases as pm4py's from_pandas does for every key: pandas' column check
+without keys first (at least three columns, two of them text, one a
+date; `frame_default_columns_check` in frame_case_groups.hpp), then
+np.unique's slices of the case column (its order, its TypeError, 1 and
+1.0 one case), the typed model and its conformance reading the regrouped
+frame's cells; the shown conformance keeps np.unique's order
+(`declare_unique_shown` in active_source_mining.hpp). With the case
+column itself as the activity key the regrouped frame keeps the column's
+own cells as the activities (`frame_case_np_unique_keyed`). HU2 the
+Polars frame keyed by the case column prints str() of its dates (the
+relabelled case cells are text, so the log conversion no longer prints
+the date's typed value as its XES text; declare.cpp). Sweep `hu/dcx.py`
+on all 120 hrT files: dataframe 0 differing for concept:name, K1,
+time:timestamp and case:concept:name (HT binary: K1 and time:timestamp
+each 31 one-sided errors, 13 message, 5 model and 7 conformance diffs;
+case:concept:name 32 operand-order messages, 5 model and 2 conformance
+diffs), lazyframe 0 (HT binary: 22 model, 15 conformance); htN dataframe 1 left (n200053, an object case
+column of NaN, False, 3 and 2.0 keyed by itself; declared).
+HU3 pandas' footprints name a class of equal numbers (-0.0 and 0.0) after
+its first object in the frame sorted by case (pandas' safe_sort: numbers
+before text, a missing case last), start, timestamp and row
+(original_footprints_route.hpp): hrT dataframe 0 differing (HT: 1).
+HU4 the footprints workbench with a typed activity key on a CSV upload
+reads format_dataframe's typed frame (`typed_csv_frame_table`) on the
+dataframe and lazyframe shapes and convert_to_event_log's cells
+(`csv_keyed_family`) on the log shape, as HT2 does for XES; the log
+shape's dates print as ISO text. Sweep `hu/fpcsv.py` on the 40 hnZ CSVs
+(keys K1..K6, start_timestamp): dataframe 34 differing of 960 (before:
+440), lazyframe 46 of 960 (before: 549), log shape 101 of 1,600
+(before: 300 plus 890 native-only errors "activity selector is missing
+from an event"); every remaining diff but 9 is the signed-zero naming
+below.
+HU5 trace_by_trace on a frame shape converts the frame to an EventLog
+first, as pm4py's converter does (`frame_traces_log`): one trace per
+case object in order of first appearance, the rows in frame order;
+pandas' records box a float64 column's NaN per row and an object
+column's held NaN per source trace (`pandas_nan_identities` with the
+upload's record traces), Polars' copy groups by its cells (null one
+case); case columns are trace attributes (KeyError for a case: key), any
+other key typed as the frame holds it. Sweep `hu/fptbt.py` on 60 hrT and
+60 htN files: 0 differing on both shapes (before: 9 per operation on the
+dataframe shape and 5 on the lazyframe shape, for concept:name and K1
+alike).
+Residuals (declared): which of -0.0 and 0.0 (or other equal numbers
+printed apart) names a footprint relation on the log shape (pm4py's sets
+keep each relation's first pair met: per relation, not per class) and on
+Polars frames (its unique and group_by orders follow Polars' hash seed,
+so pm4py's own answer changes between runs: the round FX sweep flipped 2
+cases between two runs of the same binary); an int column named
+start_timestamp used as the footprints key on a CSV frame (9 hnZ cases,
+read as text); htN n200053 above.
+Suite: the new HU test (716 cases: 191 /api/mine Declare, 525
+footprints workbench; 546 fail on the HT binary). Full build 0 errors
+(559 steps); the 16 manifests replayed 2,673 responses unchanged on the
+final code (a first HU5 cut dropped the trace_by_trace captures' session
+log echo; fixed). Full ctest 711/711 passed (32 min, -j2).
+Harness and probes: `review-harness/round-hu/`.
+
+Next round (HV) should start by re-reviewing round HU:
+
+- HU's CI run;
+- the residuals above if a cheaper model appears: footprints relations
+  named per first pair on the log shape (CSV logs hold one float per
+  cell), the start_timestamp column as a CSV key;
+- Declare on /api/discover-constraints and the Declare workbench with
+  custom keys on frame sessions (HU1 covers /api/mine);
+- trace_by_trace over CSV frames (HU5 covers XES frames) and the
+  footprints diagnostics operations on converted frames;
+- the declared residuals (HF's..HU's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HU (kept for its older items):
 
 Next round (HU) should start by re-reviewing round HT:
 

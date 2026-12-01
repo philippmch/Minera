@@ -423,10 +423,22 @@ void handle_active_source_mining(const httplib::Request& request,
   // The regrouped table's surrogate case ids sort in that order.
   // Keyed by concept:name; other activity keys keep the typed frame paths
   // of rounds HA and HB.
+  // Round HU: from_pandas reads every activity key that way (the key's
+  // column beside np.unique's slices of the case column), so a custom key
+  // gets np.unique's grouping and TypeError too; its typed model reads the
+  // regrouped frame's cells.
   const auto declare_unique_input = [&](const std::string& activity_key) {
-    return declare_slices && session->active_source->selected_kind() == minera::EventDataKind::kEventTable &&
-           (activity_key.empty() || activity_key == "concept:name");
+    if (!declare_slices || session->active_source->selected_kind() != minera::EventDataKind::kEventTable) return false;
+    if (activity_key.empty() || activity_key == "concept:name") return true;
+    // The case column as the key keeps its own path (the regrouped frame
+    // relabels that column); np.unique's TypeError is raised first below.
+    if (activity_key == params.declare_options.case_id_key) return false;
+    // dataframe[activity_key] raises its KeyError before np.unique runs.
+    const auto view = cached_source_view(*session, minera::EventDataKind::kEventTable);
+    const auto& columns = view.table()->columns;
+    return std::find(columns.begin(), columns.end(), activity_key) != columns.end();
   };
+  bool declare_unique_shown = false;
   std::map<std::string, std::optional<minera::EventTable>> declare_unique_tables;
   const auto declare_unique = [&](const std::string& case_id_key) -> const std::optional<minera::EventTable>& {
     auto found = declare_unique_tables.find(case_id_key);
@@ -435,7 +447,23 @@ void handle_active_source_mining(const httplib::Request& request,
     auto table = frame_case_np_unique(*view.table(), case_id_key);
     return declare_unique_tables.emplace(case_id_key, std::move(table)).first->second;
   };
+  // Round HU: the case column as the activity key (both keys alike) reads
+  // np.unique's slices with the column's own cells as the activities.
+  std::optional<minera::EventTable> declare_case_keyed;
+  const std::string declare_case_copy = "\x01declare:case-activity";
+  const bool declare_case_key = declare_slices &&
+      session->active_source->selected_kind() == minera::EventDataKind::kEventTable &&
+      params.declare_options.activity_key == params.declare_options.case_id_key && declare_same_keys &&
+      !params.declare_options.considered_activities;
   run("declare", selected, [&](bool& native_returned) {
+    if (!declare_case_key && declare_unique_input(params.declare_options.activity_key))
+      frame_default_columns_check(*cached_source_view(*session, minera::EventDataKind::kEventTable).table());
+    if (declare_case_key) {
+      const auto view = cached_source_view(*session, minera::EventDataKind::kEventTable);
+      frame_default_columns_check(*view.table());
+      declare_case_keyed = frame_case_np_unique_keyed(*view.table(), params.declare_options.case_id_key,
+                                                      declare_case_copy);
+    }
     // Round HA: a pandas frame keyed by a typed column shows pm4py's typed
     // model; the session keeps the model on the XES texts it replays.
     // Round HB: a CSV upload's pandas frame reads format_dataframe's typed
@@ -462,14 +490,29 @@ void handle_active_source_mining(const httplib::Request& request,
       } catch (const std::exception&) {
         session->declare = minera::DeclareModel{};
       }
+    } else if (declare_case_keyed) {
+      auto options = params.declare_options;
+      options.activity_key = declare_case_copy;
+      std::optional<minera::DeclareModel> typed;
+      session->declare = minera::discover_declare_frame_slices(minera::EventDataView(*declare_case_keyed), options,
+                                                               &typed, &declare_shown_conformance);
+      shown = std::move(typed);
+      declare_unique_shown = true;
     } else if (declare_unique_input(params.declare_options.activity_key) &&
                declare_unique(params.declare_options.case_id_key)) {
       const auto& unique = *declare_unique(params.declare_options.case_id_key);
-      if (data().kind() == minera::EventDataKind::kEventTable) {
-        // The typed model reads the frame's own cells (round HA).
-        (void)minera::discover_declare_frame_slices(data(), params.declare_options, &shown, &declare_shown_conformance);
+      const auto& key = params.declare_options.activity_key;
+      if (!key.empty() && key != "concept:name") {
+        session->declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options,
+                                                                 &shown, &declare_shown_conformance);
+        declare_unique_shown = true;
+      } else {
+        if (data().kind() == minera::EventDataKind::kEventTable) {
+          // The typed model reads the frame's own cells (round HA).
+          (void)minera::discover_declare_frame_slices(data(), params.declare_options, &shown, &declare_shown_conformance);
+        }
+        session->declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options);
       }
-      session->declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options);
     } else {
       session->declare = declare_slices
           ? minera::discover_declare_frame_slices(data(), params.declare_options, &shown, &declare_shown_conformance)
@@ -487,7 +530,12 @@ void handle_active_source_mining(const httplib::Request& request,
       declare_conformance = declare_slices
           ? minera::check_declare_conformance_frame_slices(data(), session->declare, params.declare_conformance_options)
           : minera::check_declare_conformance(data(), session->declare, params.declare_conformance_options);
-      if (declare_unique_input(params.declare_conformance_options.activity_key) &&
+      if (declare_case_keyed) {
+        auto options = params.declare_conformance_options;
+        options.activity_key = declare_case_copy;
+        declare_unique_conformance = minera::check_declare_conformance_frame_slices(
+            minera::EventDataView(*declare_case_keyed), session->declare, options);
+      } else if (declare_unique_input(params.declare_conformance_options.activity_key) &&
           declare_unique(params.declare_conformance_options.case_id_key))
         declare_unique_conformance = minera::check_declare_conformance_frame_slices(
             minera::EventDataView(*declare_unique(params.declare_conformance_options.case_id_key)), session->declare,
@@ -511,9 +559,11 @@ void handle_active_source_mining(const httplib::Request& request,
     if (declare_shown && declare_shown_conformance && declare_same_keys) {
       if (!declare_shown_conformance->error.empty()) throw std::invalid_argument(declare_shown_conformance->error);
       native_returned = true;
-      const auto order = declare_case_order(*session->active_source, data(),
-                                            params.declare_conformance_options.activity_key,
-                                            params.declare_conformance_options.case_id_key);
+      // The regrouped frame already lists np.unique's cases in order.
+      const auto order = declare_unique_shown ? std::nullopt
+                                              : declare_case_order(*session->active_source, data(),
+                                                                   params.declare_conformance_options.activity_key,
+                                                                   params.declare_conformance_options.case_id_key);
       const auto ordered = in_constraint_order(declare_shown_conformance->results, order);
       return minera::serialize_active_source_declare_json(*declare_shown, &ordered);
     }

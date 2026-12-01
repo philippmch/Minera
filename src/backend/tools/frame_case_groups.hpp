@@ -23,6 +23,9 @@
 #include "../numpy_object_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
 #include "../python_scalar.hpp"
+#include "../xes_frame_columns.hpp"
+#include "../xes_frame_typed.hpp"
+#include "minera/dataframe_validation.hpp"
 #include "minera/event_data.hpp"
 
 namespace frame_case_groups_detail {
@@ -157,6 +160,71 @@ inline std::optional<minera::EventTable> frame_case_np_unique(const minera::Even
   const auto at = static_cast<std::size_t>(std::find(table.columns.begin(), table.columns.end(), case_key) -
                                            table.columns.begin());
   return frame_case_groups_detail::regroup_rows(table, at, case_key, *groups);
+}
+
+// pm4py's project_on_event_attribute on a pandas frame first runs
+// check_pandas_dataframe_columns without keys (round HU, observed
+// black-box): at least three columns, two of them text and one a date, the
+// columns of an XES upload's frame typed as read_xes types them.
+inline void frame_default_columns_check(const minera::EventTable& table) {
+  std::optional<minera::EventTable> storage;
+  const auto& present = minera::detail::xes_frame_present_columns(table, storage);
+  if (!present.dtypes.empty()) {
+    minera::check_dataframe_columns(present, {});
+    return;
+  }
+  minera::EventTable typed = present;
+  std::vector<std::string> dtypes;
+  for (std::size_t column = 0; column < present.columns.size(); ++column) {
+    minera::detail::XesFrameDtype dtype{};
+    if (!minera::detail::xes_frame_cells(present, column, false, &dtype, true)) {
+      dtypes.clear();
+      break;
+    }
+    using D = minera::detail::XesFrameDtype;
+    switch (dtype) {
+      case D::kDatetime: dtypes.emplace_back("datetime64[us, UTC]"); break;
+      case D::kString: dtypes.emplace_back("str"); break;
+      case D::kInt: dtypes.emplace_back("int64"); break;
+      case D::kFloat:
+      case D::kNaNFloat: dtypes.emplace_back("float64"); break;
+      case D::kBool: dtypes.emplace_back("bool"); break;
+      case D::kObject:
+      case D::kNoneObject: dtypes.emplace_back("object"); break;
+    }
+  }
+  typed.dtypes = std::move(dtypes);
+  minera::check_dataframe_columns(typed, {});
+}
+
+// Round HU: the case column as the activity key; np.unique's slices under
+// surrogate case ids, the case column's own cells kept as `activity_copy`
+// (appended), which keys the activities.
+inline std::optional<minera::EventTable> frame_case_np_unique_keyed(const minera::EventTable& table,
+                                                                    const std::string& case_key,
+                                                                    const std::string& activity_copy) {
+  const auto groups = frame_case_np_unique_groups(table, case_key);
+  if (!groups) return std::nullopt;
+  const auto at = static_cast<std::size_t>(std::find(table.columns.begin(), table.columns.end(), case_key) -
+                                           table.columns.begin());
+  minera::EventTable copied = table;
+  copied.columns.push_back(activity_copy);
+  if (!copied.dtypes.empty()) copied.dtypes.push_back(at < table.dtypes.size() ? table.dtypes[at] : std::string());
+  if (!copied.categorical_dtypes.empty())
+    copied.categorical_dtypes.push_back(at < table.categorical_dtypes.size() ? table.categorical_dtypes[at]
+                                                                             : std::nullopt);
+  for (auto& row : copied.rows) {
+    std::optional<minera::EventAttribute> cell;
+    if (at < row.size() && row[at]) {
+      cell = *row[at];
+      cell->key = activity_copy;
+      cell->first_class_role = {};
+      cell->first_class_source_key.clear();
+    }
+    row.resize(copied.columns.size() - 1);
+    row.push_back(std::move(cell));
+  }
+  return frame_case_groups_detail::regroup_rows(copied, at, case_key, *groups);
 }
 
 inline std::optional<minera::EventTable> frame_case_regrouped(const minera::EventTable& table,
