@@ -233,6 +233,13 @@ struct TypedDeclareResult {
 };
 [[nodiscard]] std::optional<TypedDeclareResult> discover_declare_typed_frame(
     const EventTable& frame, const DeclareDiscoveryOptions& options = {});
+// The conformance of that typed model (discovered on `discovery`'s key) under
+// another conformance key on the same frame (round HY, observed black-box):
+// the frame's checks on the conformance key, then the rules checked on that
+// column's objects; nullopt where the discovery key's column is text without
+// gaps (the text model answers).
+[[nodiscard]] std::optional<DeclareShownConformance> check_declare_typed_frame_keyed(
+    const EventTable& frame, const DeclareDiscoveryOptions& discovery, const DeclareConformanceOptions& conformance);
 // pm4py's Declare on an XES upload's log shape (the hybrid legacy log) keyed
 // by an attribute whose values are not all text (round HE, observed
 // black-box): each event's object as the iterparse importer stores it (an

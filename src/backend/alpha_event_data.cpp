@@ -17,6 +17,7 @@
 #include "xes_frame_activity.hpp"
 #include "polars_sort.hpp"
 #include "xes_frame_checks.hpp"
+#include "xes_frame_case_keys.hpp"
 
 namespace minera {
 namespace {
@@ -316,6 +317,19 @@ PetriNet discover_classic_table(const EventTable& table,
     bool named = false;
   };
   std::map<std::optional<std::string>, FrameEnds> frame_ends;
+  // Round HY: an XES upload's frame keys its rows' cases by the typed id
+  // (Python equality; a gap, NaN included, is no case: pandas' comparisons
+  // and GroupBy drop it, Polars' null case pairs nothing).
+  std::optional<std::vector<std::optional<std::string>>> frame_case_keys;
+  if (xes_frame)
+    if (const auto found = std::find(table.columns.begin(), table.columns.end(), options.case_id_attribute);
+        found != table.columns.end() && table.rows.size() == stream.events.size()) {
+      frame_case_keys = detail::xes_frame_case_keys(
+          table, static_cast<std::size_t>(found - table.columns.begin()),
+          polars ? detail::XesFrameCaseKeyMode::kPolars : detail::XesFrameCaseKeyMode::kPandasFrame);
+      for (auto& key : *frame_case_keys)
+        if (key && *key == detail::kXesFrameNullCase) key.reset();
+    }
   for (const auto& record : stream.events) {
     Row row;
     const auto* selected_case = select_field(record, options.case_id_attribute,
@@ -324,6 +338,7 @@ PetriNet discover_classic_table(const EventTable& table,
     if (row.case_id)
       row.case_id = std::to_string(static_cast<int>(selected_case->kind)) +
                     ":" + *row.case_id;
+    if (frame_case_keys) row.case_id = (*frame_case_keys)[rows.size()];
     row.index = rows.size();
     row.activity = value(select_field(record, activity,
         FirstClassAttributeRole::kActivity, false, true));

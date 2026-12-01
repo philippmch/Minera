@@ -1530,7 +1530,7 @@ struct TypedDeclareTraces {
 };
 
 std::optional<TypedDeclareTraces> typed_declare_traces(const EventTable& table, std::string_view case_id_key,
-                                                       std::string_view activity_name) {
+                                                       std::string_view activity_name, bool any_column = false) {
   const auto column = detail::xes_frame_activity_column(table, std::string(activity_name), false);
   if (!column) return std::nullopt;
   bool gaps = false, empty = false;
@@ -1539,7 +1539,7 @@ std::optional<TypedDeclareTraces> typed_declare_traces(const EventTable& table, 
     // An empty str is falsy, as a typed column's 0 or False (round HF).
     empty = empty || (!cell.missing && cell.value.kind == python::Scalar::Kind::kText && cell.value.text.empty());
   }
-  if (!column->typed && !gaps && !empty) return std::nullopt;
+  if (!column->typed && !gaps && !empty && !any_column) return std::nullopt;
   const auto found = std::find(table.columns.begin(), table.columns.end(), case_id_key);
   if (found == table.columns.end()) return std::nullopt;
   const auto case_at = static_cast<std::size_t>(found - table.columns.begin());
@@ -2504,6 +2504,40 @@ std::optional<TypedDeclareResult> discover_declare_typed_frame(const EventTable&
   if (!traces) return std::nullopt;
   check_pandas_declare_frame(frame, options.case_id_key, options.activity_key, false);
   return typed_declare_result(*traces, options);
+}
+
+// Round HY (observed black-box): pm4py's conformance under another key
+// checks the typed model's rules (discovered on the frame's discovery key)
+// on the frame projected on the conformance key: the frame's checks on that
+// key first, then each case's objects of that column (text, typed or with
+// gaps), as typed_declare_conformance compares them.
+std::optional<DeclareShownConformance> check_declare_typed_frame_keyed(const EventTable& frame,
+                                                                       const DeclareDiscoveryOptions& discovery,
+                                                                       const DeclareConformanceOptions& conformance) {
+  std::optional<EventTable> storage;
+  const auto& present = present_columns(frame, storage);
+  const auto name = [](const std::string& key) {
+    return key.empty() ? std::string_view("concept:name") : std::string_view(key);
+  };
+  const auto traces = typed_declare_traces(present, discovery.case_id_key, name(discovery.activity_key));
+  if (!traces) return std::nullopt;
+  TypedDeclareRules rules;
+  (void)typed_declare_model(*traces, discovery, &rules);
+  DeclareShownConformance out;
+  try {
+    check_pandas_declare_frame(frame, conformance.case_id_key, conformance.activity_key, false);
+    const auto checked =
+        typed_declare_traces(present, conformance.case_id_key, name(conformance.activity_key), true);
+    if (!checked) return std::nullopt;
+    out.case_ids = checked->case_ids;
+    out.results = typed_declare_conformance(*checked, rules);
+  } catch (const OperationCancelled&) {
+    throw;
+  } catch (const std::exception& error) {
+    out.results.clear();
+    out.error = error.what();
+  }
+  return out;
 }
 
 namespace {

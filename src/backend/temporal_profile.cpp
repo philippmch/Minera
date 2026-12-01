@@ -1352,6 +1352,38 @@ TemporalProfile discover_temporal_profile_xes_frame(
       merged->rows[r][at]->value = text;
     }
   }
+  // Round HY (observed black-box): a trace id of float NaN is a gap as a
+  // trace without one is: pandas' join on the case index meets every gap
+  // with every other (the rows without a case one case), Polars' inner join
+  // never matches its nulls.
+  if (const auto found = std::find(table.columns.begin(), table.columns.end(), options.case_id_attribute);
+      found != table.columns.end()) {
+    const auto at = static_cast<std::size_t>(found - table.columns.begin());
+    // Polars' String copy of an object column holds str() of each id, so
+    // True and 'True' are one case.
+    bool polars_text = false;
+    if (polars) {
+      std::vector<python::Scalar> cells;
+      for (const auto& row : table.rows)
+        cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+      polars_text = detail::frame_key_column(std::move(cells)).dtype == detail::FrameKeyDtype::kObject;
+    }
+    for (std::size_t r = 0; r < table.rows.size(); ++r) {
+      const auto& row = merged ? merged->rows[r] : table.rows[r];
+      if (at >= row.size() || !row[at] || row[at]->is_null) continue;
+      const auto value = python::from_attribute(*row[at]);
+      if (polars_text && !python::is_missing(value)) {
+        const auto spelled = python::str(value);
+        if (spelled == row[at]->value) continue;
+        if (!merged) merged = table;
+        merged->rows[r][at]->value = spelled;
+        continue;
+      }
+      if (value.kind != python::Scalar::Kind::kFloat || !std::isnan(value.real)) continue;
+      if (!merged) merged = table;
+      merged->rows[r][at]->is_null = true;
+    }
+  }
   std::optional<LazyEventTable> merged_lazy;
   if (merged && polars) merged_lazy = LazyEventTable::from_table(*merged);
   auto profile = discover_temporal_profile_xes_frame_pairs(
@@ -1400,6 +1432,12 @@ static TemporalProfile discover_temporal_profile_xes_frame_pairs(
     detail::check_xes_frame_columns(data, detail::XesFrameFamily::kTemporalProfile, options.case_id_attribute,
                                     options.activity_attribute, timestamp, start_column, explicit_start, &verdict,
                                     options.use_business_hours ? &business_slots : nullptr);
+    // Round HY (observed black-box): keyed by the case column, the pair
+    // frame holds the case once (pandas' join index, Polars' join key), so
+    // the groupby over [activity, activity_2] raises (Polars' pairs too,
+    // grouped in pandas).
+    if (options.activity_attribute == options.case_id_attribute && !options.case_id_attribute.empty())
+      throw std::invalid_argument("KeyError: \"['" + options.case_id_attribute + "_2'] not in index\"");
     if (verdict.kind == detail::XesPandasTpVerdict::Kind::kPairs) {
       const auto* table = data.table();
       const auto column = std::find(table->columns.begin(), table->columns.end(), options.activity_attribute);

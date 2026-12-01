@@ -36,6 +36,7 @@
 #include "python_object_set.hpp"
 #include "xes_frame_typed.hpp"
 #include "xes_frame_activity.hpp"
+#include "xes_frame_case_keys.hpp"
 
 namespace minera {
 namespace inductive_detail {
@@ -2332,28 +2333,39 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
   };
   // Round GN: sort_values([case, timestamp]) over the columns as read_xes
   // types them raises first (xes_frame_typed.hpp).
+  // Round HY (observed black-box): np.unique then argsorts the sorted case
+  // column; an object or str column's values compare as Python objects
+  // (an int beside a str raises as a NaN beside a str does), a numeric or
+  // datetime64 column never raises.
   if (!polars) {
     const auto cases = detail::xes_typed_column(table, options.case_id_key);
     const auto times = detail::xes_typed_column(table, options.timestamp_key, false, true);
-    if (cases && times) (void)detail::xes_pandas_sort_order({&*cases, &*times});
-  }
-  if (!polars) {
-    std::vector<python::Scalar> named;
-    std::size_t unnamed = 0;
-    for (const auto& row : table.rows) {
-      if (missing(row, case_at)) ++unnamed;
-      else named.push_back(python::from_attribute(*row[case_at]));
-    }
-    if (unnamed && !named.empty()) {
-      // The case column in sort_values' order: named ids sorted, NaN last.
-      std::stable_sort(named.begin(), named.end(), [](const auto& a, const auto& b) { return python::less(a, b); });
-      for (std::size_t i = 0; i < unnamed; ++i) named.push_back(python::real(std::numeric_limits<double>::quiet_NaN()));
-      try {
-        (void)detail::numpy_object_stable_argsort(named.size(), [&](std::size_t a, std::size_t b) {
-          return python::compare(named[a], named[b]);
-        });
-      } catch (const python::TypeError& error) {
-        throw std::invalid_argument(std::string("TypeError: ") + error.what());
+    if (cases && times) {
+      const auto order = detail::xes_pandas_sort_order({&*cases, &*times});
+      const bool objects = cases->dtype == detail::XesFrameDtype::kObject ||
+                           cases->dtype == detail::XesFrameDtype::kString ||
+                           cases->dtype == detail::XesFrameDtype::kNoneObject;
+      if (objects) {
+        std::vector<python::Scalar> sorted;
+        sorted.reserve(order.size());
+        for (const auto row : order) {
+          auto value = row < table.rows.size() && case_at < table.rows[row].size() && table.rows[row][case_at]
+                           ? detail::frame_key_cell(&*table.rows[row][case_at])
+                           : python::none();
+          sorted.push_back(python::is_missing(value) ? python::real(std::numeric_limits<double>::quiet_NaN())
+                                                     : std::move(value));
+        }
+        try {
+          (void)detail::numpy_object_stable_argsort(sorted.size(), [&](std::size_t a, std::size_t b) {
+            return python::compare(sorted[a], sorted[b]);
+          });
+        } catch (const python::TypeError& error) {
+          // An object column holds read_xes' datetime.datetime objects.
+          std::string message = error.what();
+          for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+            message.replace(at, 11, "'datetime.datetime'");
+          throw std::invalid_argument("TypeError: " + message);
+        }
       }
     }
   }
@@ -2377,6 +2389,35 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
       if (seen.insert(key).second) distinct.push_back(cell.value);
     }
     if (polars) {
+      // Round HY (observed black-box, hash seeds 0-7): a Datetime column is
+      // sorted as the set of its objects (None beside UTC datetimes, whose
+      // hashes no seed moves): the first pair that does not order, its
+      // operands as the set lists them.
+      if (gap && named_type && *named_type == "datetime.datetime") {
+        std::vector<python::Scalar> values;
+        std::vector<std::string> identities, types;
+        for (const auto& cell : typed->cells) {
+          if (cell.missing) {
+            values.push_back(python::Scalar{});
+            identities.emplace_back("N");
+            types.emplace_back("NoneType");
+          } else {
+            values.push_back(cell.value);
+            identities.push_back(python::identity(cell.value));
+            types.push_back(cell.type);
+          }
+        }
+        if (const auto order = detail::python_object_set_order(values, identities)) {
+          auto items = *order;
+          python::sort(items, [&](std::size_t a, std::size_t b) {
+            if ((values[a].kind == python::Scalar::Kind::kNone) != (values[b].kind == python::Scalar::Kind::kNone))
+              throw std::invalid_argument("TypeError: '<' not supported between instances of '" + types[a] +
+                                          "' and '" + types[b] + "'");
+            return python::compare(values[a], values[b]) < 0;
+          });
+          return;
+        }
+      }
       if (gap && named_type)
         throw std::invalid_argument("TypeError: '<' not supported between instances of 'NoneType' and '" +
                                     *named_type + "'");
@@ -2475,11 +2516,47 @@ EventLog event_data_to_log(const EventDataView& data,
     return field && !field->is_null ? field : nullptr;
   };
   std::size_t unnamed_rows = 0;
+  // Round HY (observed black-box): the cases as np.unique (pandas) or
+  // group_by (Polars) read the typed case column: a trace id of float NaN
+  // is a gap; the gaps of a float64 or datetime64 column are one case
+  // (np.unique's equal_nan), each gap of an object or str column a case of
+  // its own (NaN != NaN), Polars' nulls one case; an empty id is an id;
+  // Python-equal ids one case.
+  std::optional<std::vector<std::optional<std::string>>> frame_case_keys;
+  std::vector<bool> frame_case_gap;
+  if (xes_frame) {
+    std::optional<EventTable> materialized;
+    const EventTable* whole = polars ? &materialized.emplace(data.lazy_table()->materialize()) : data.table();
+    std::optional<EventTable> storage;
+    const auto& table = detail::xes_frame_present_columns(*whole, storage, polars);
+    const auto found = std::find(table.columns.begin(), table.columns.end(), options.case_id_key);
+    if (found != table.columns.end() && table.rows.size() == records.size()) {
+      const auto at = static_cast<std::size_t>(found - table.columns.begin());
+      frame_case_keys = detail::xes_frame_case_keys(
+          table, at, polars ? detail::XesFrameCaseKeyMode::kPolars : detail::XesFrameCaseKeyMode::kPandasFrame);
+      const auto typed = polars ? std::nullopt : detail::xes_typed_column(table, options.case_id_key);
+      const bool equal_gaps = typed && (typed->dtype == detail::XesFrameDtype::kFloat ||
+                                        typed->dtype == detail::XesFrameDtype::kNaNFloat ||
+                                        typed->dtype == detail::XesFrameDtype::kDatetime);
+      frame_case_gap.resize(table.rows.size());
+      for (std::size_t r = 0; r < table.rows.size(); ++r) {
+        auto& key = (*frame_case_keys)[r];
+        frame_case_gap[r] = !key || *key == detail::kXesFrameNullCase;
+        if (!polars && !key) key = equal_gaps ? std::string("\x1fnan") : "\x1fnan#" + std::to_string(r);
+      }
+    }
+  }
   for (auto& indexed : records) {
     std::string case_id, timestamp;
     std::string trace_key;
-    if (xes_frame && !present(indexed.record, options.case_id_key)) {
+    bool case_present = true;
+    if (frame_case_keys && indexed.input_order < frame_case_keys->size()) {
+      trace_key = *(*frame_case_keys)[indexed.input_order];
+      case_present = !frame_case_gap[indexed.input_order];
+      if (case_present) case_id = present(indexed.record, options.case_id_key)->value;
+    } else if (xes_frame && !present(indexed.record, options.case_id_key)) {
       trace_key = polars ? std::string("\x1fnull") : "\x1fnan" + std::to_string(unnamed_rows++);
+      case_present = false;
     } else {
       case_id = required_record_value(indexed.record, options.case_id_key, "case id", indexed.input_order);
       trace_key = case_id;
@@ -2507,14 +2584,14 @@ EventLog event_data_to_log(const EventDataView& data,
     if (inserted) {
       Trace trace;
       trace.case_id = case_id;
-      trace.case_id_state = trace_key == case_id ? FirstClassAttributeState::kPresent : FirstClassAttributeState::kNull;
+      trace.case_id_state = case_present ? FirstClassAttributeState::kPresent : FirstClassAttributeState::kNull;
       trace.case_id_source_key = options.case_id_key;
       log.traces.push_back(std::move(trace));
     }
     auto& trace = log.traces[trace_it->second];
     Event event;
     event.case_id = case_id;
-    event.case_id_state = trace_key == case_id ? FirstClassAttributeState::kPresent : FirstClassAttributeState::kNull;
+    event.case_id_state = case_present ? FirstClassAttributeState::kPresent : FirstClassAttributeState::kNull;
     event.case_id_source_key = options.case_id_key;
     event.activity = activity;
     event.activity_state = FirstClassAttributeState::kPresent;

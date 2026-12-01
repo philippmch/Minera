@@ -81,6 +81,8 @@ inline void check_plus_plus_csv_frame(const ActiveEventSource& source, const Heu
   if (const auto& key = options.activity_attribute;
       !key.empty() && key != "concept:name" && key != selectors.activity_key && !column_of(key))
     return;
+  // Round HY: so does a `case:` column (to_event_log moves it to the trace).
+  if (options.activity_attribute.starts_with("case:")) return;
   const auto text = [&](const EventTable::Row& row, std::size_t at) -> const std::string* {
     if (at >= row.size() || !row[at] || row[at]->is_null || is_pandas_csv_na_text(row[at]->value)) return nullptr;
     return &row[at]->value;

@@ -1857,14 +1857,17 @@ std::optional<minera::EventDataView> csv_typed_frame_view(const MinedSession& se
 // would answer: time:timestamp (format_dataframe's UTC dates), a column the
 // frame lacks (pm4py's KeyError or Polars' plan error) or, on Polars, the
 // case column (DuplicateError), as round HW's log skeleton does.
+// Round HY: `case_key` also for pandas' case column (Heuristics, Inductive,
+// temporal profile: pm4py's KeyError or ValueError of the column read twice).
 std::optional<minera::EventDataView> csv_typed_frame_view_any_key(const MinedSession& session, const std::string& key,
-                                                                  const std::string* start_key = nullptr) {
+                                                                  const std::string* start_key = nullptr,
+                                                                  bool case_key = false) {
   if (auto typed = csv_typed_frame_view(session, key, start_key)) return typed;
   if (!csv_frame_columns(session)) return std::nullopt;
   const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
   const auto* table = session_typed_frame_table(session, polars);
   if (!table) return std::nullopt;
-  if (key == "time:timestamp" || (polars && key == "case:concept:name") ||
+  if (key == "time:timestamp" || ((polars || case_key) && key == "case:concept:name") ||
       (!key.empty() && std::find(table->columns.begin(), table->columns.end(), key) == table->columns.end())) {
     if (!polars) return minera::EventDataView(*table);
     if (const auto* lazy = session_typed_frame_lazy(session)) return minera::EventDataView(*lazy);

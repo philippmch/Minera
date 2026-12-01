@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–HX (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–HY (2026-11-05 to 2026-12-01, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12036,6 +12036,105 @@ keyed by the case column had taken the typed frame (HX1's first cut;
 the classic miner keeps its CSV frame path for that key), then GN and
 all 62 server tests passed. No frontend or script change.
 Harness and probes: `review-harness/round-hx/`.
+
+Round HY re-reviewed HX. HX's CI run 46689509408 passed the Linux and
+Windows build and ctest, the parity verifier, the frontend and the script
+tests; its macOS job was cancelled after 15 minutes before any step ran
+(no runner, not a test failure).
+HY1 the case ids of an XES upload's frame whose trace concept:name is
+typed (`xes_frame_case_keys.hpp`, hrT: ints, floats, NaN, bools, dates,
+gaps) group as each pm4py path groups them. to_event_log (both
+Heuristics variants) keys a dict by the case object: Python-equal ids
+share a trace, each gap of a float64 column is a trace of its own, the
+gaps of an object or str column are one trace (pandas' one NaN object),
+an explicit NaN cell is its own XES trace, NaT is one object, and
+Polars' nulls are one trace. Alpha's get_dfg_graph compares the case with
+the shifted case (a NaN never equal) and its first-row groups drop NaN
+keys; the pandas temporal profile joins on the case index, where the
+gaps meet, and Polars' inner join never matches nulls (an object column
+copied as str(), so True and 'True' are one case). The pandas Inductive
+projection sorts the case column with np.unique: float64 and datetime64
+gaps one case, each gap of an object column a case of its own, and
+numpy's object argsort TypeError for mixed ints and str ("datetime.datetime"
+where pandas holds Timestamps); an empty str is a case id. Before, Minera
+grouped by the cells' texts.
+HY2 an activity key naming a case: column (case:T4, case:concept:name):
+to_event_log moves it to the trace, so classic Heuristics raises pm4py's
+KeyError wherever a case has two events and Heuristics++ always; the
+temporal profile raises "KeyError: \"['<key>_2'] not in index\"". CSV
+frames keyed by case:concept:name read the typed frame for both
+Heuristics variants, Inductive and the temporal profile
+(`csv_typed_frame_view_any_key(..., case_key)`), whose KeyError,
+ValueError "not unique" or Polars DuplicateError pm4py raises; the
+Heuristics++ start-column checks are skipped for a case: key. The Polars
+Inductive keyed by a Datetime column with gaps sorts the set of its
+objects (None beside UTC datetimes, whose hashes no seed moves, checked
+over seeds 0-7): its TypeError names the operands in that set's order
+(case:T4 on hrT: 'datetime.datetime' first; GZ's start_timestamp and X
+columns: 'NoneType' first).
+HY3 /api/discover-constraints' Declare with conformance_activity_key on a
+frame session checks the shown model under that key: on a pandas frame
+the typed model's rules (discovered on the frame the families mined:
+np.unique's regrouped frame, the session frame or format_dataframe's)
+against the frame projected on the conformance key
+(`check_declare_typed_frame_keyed`: the frame's checks on that key, its
+objects of any column), so pm4py's "'float' object is not subscriptable"
+or "cannot unpack non-iterable bool object" now raise; on a CSV upload's
+Polars copy the conformance column runs pm4py's checks ("the activity
+column should be of type string." / "... should not contain any empty
+value.", a missing column listing '@@index' and '@@case_index') before
+the model is checked. Before, the route showed the text model and
+answered where pm4py's conformance raises.
+Sweeps (`hx/fam.py` via `hy/sw.sh`; `hy/dcc2.py` via `hy/dcr.sh`): all 80
+hrT XES frames keyed by concept:name, K1, time:timestamp and case:T4, Alpha,
+both Heuristics variants, Inductive, temporal profile, LS, TS and
+Declare: 18 of 2,560 outcomes differ on pandas (293 before), 0 on Polars
+(311 before); CSV frames of 40 hrT + 40 hnZ uploads keyed by
+case:concept:name: 0 of 640 on both shapes (279 and 192 before).
+Declare under another conformance key (key concept:name with the
+conformance keyed by K1..K6, keys K1..K3 with concept:name, on 40 hfA +
+30 hnZ; hrT with K1): 0 differing on Polars (144 before) and on pandas
+but for 11 TypeErrors whose operand order follows the hash seed (declared
+since FW; before, 158 model diffs, 114 answers where pm4py's
+conformance raises and 22 conformance diffs). PYTHONHASHSEED=1 gives the
+same family references; on the Declare set it moves 19 errors that follow
+pm4py's set order (discovery KeyError tuples and collapsed-key types,
+modelled for seed 0 since HD). Regression: all families on 30 hfA and 40 hrT XES
+frames (keys concept:name, K1..K6, time:timestamp, case:T4) changed only
+where fixed (hrT: 150 to 8 on pandas, 154 to 0 on Polars; hfA
+unchanged, its Polars Alpha -0.0/0.0 naming still flips in pm4py).
+Declared residuals: the pandas Inductive Miner keyed by case:T4 (a
+datetime trace attribute with NaT) on 18 hrT files: pm4py's message names
+"NaTType" where Minera names "Timestamp" (the str of the unsorted tree's
+children, deterministic across seeds).
+Not run (next round): the workbenches under another conformance key and
+/api/discover-graph's heuristic footprints on the XES log shape.
+Suite: the new HY test (267 cases: 172 /api/mine families, 95
+discover-constraints Declare; 229 fail on HX's binary). The 16 manifests
+replayed 2,673 responses unchanged. Full build 0 errors (741 steps); full
+ctest 714/715 (34 min, -j2): GZ's Polars Inductive keyed by a date column
+with gaps contradicted HY2's first cut (a fixed 'datetime.datetime'
+first), modelled then as the set order above; GZ, every server review
+test and the other server tests (63) passed after. No frontend or script
+change.
+Harness and probes: `review-harness/round-hy/`.
+
+Next round (HZ) should start by re-reviewing round HY:
+
+- HY's CI run (and HX's macOS job, cancelled before any step);
+- the Declare and log skeleton workbenches under another conformance key
+  on frame sessions (HY3 and HX4 cover /api/discover-constraints);
+- /api/discover-graph's footprints (footprints_model=heuristic) on the XES
+  log shape with hfA/hfN's typed keys (not run in HW..HY);
+- other families on XES frames with typed trace ids (process map, DFG
+  performance, token replay, alignments and the stochastic routes on hrT
+  frames, which HY did not sweep);
+- the declared residuals (HF's..HY's above, the NaN- and None-addressed
+  orders and operands, the GU1-2 whole-mine failure, the GT2 and GT4
+  residuals) if a cheaper model appears;
+- the carried items below.
+
+Previous list for round HY (kept for its older items):
 
 Next round (HY) should start by re-reviewing round HX:
 

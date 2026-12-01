@@ -50,6 +50,10 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
     return std::find(columns.begin(), columns.end(), activity_key) != columns.end();
   };
   bool declare_unique_shown = false;
+  // Round HY: the frame the typed shown model was mined on (its rules are
+  // checked there under another conformance key); csv: format_dataframe's.
+  const minera::EventTable* declare_shown_frame = nullptr;
+  bool declare_shown_csv = false;
   std::map<std::string, std::optional<minera::EventTable>> declare_unique_tables;
   const auto declare_unique = [&](const std::string& case_id_key) -> const std::optional<minera::EventTable>& {
     auto found = declare_unique_tables.find(case_id_key);
@@ -84,6 +88,7 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
     std::optional<minera::DeclareModel> shown;
     if (!declare_slices && csv_typed_declare_input(session, params.declare_options)) {
       if (auto typed = csv_typed_declare(session, params.declare_options)) {
+        declare_shown_csv = true;
         slots.playout_error = typed->playout_error;
         shown = std::move(typed->model);
         declare_shown_conformance = std::move(typed->conformance);
@@ -117,10 +122,12 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
         slots.declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options,
                                                                  &shown, &declare_shown_conformance);
         declare_unique_shown = true;
+        declare_shown_frame = &unique;
       } else {
         if (session_selected_view(session).kind() == minera::EventDataKind::kEventTable) {
           // The typed model reads the frame's own cells (round HA).
           (void)minera::discover_declare_frame_slices(session_selected_view(session), params.declare_options, &shown, &declare_shown_conformance);
+          declare_shown_frame = session_selected_view(session).table();
         }
         slots.declare = minera::discover_declare_frame_slices(minera::EventDataView(unique), params.declare_options);
       }
@@ -128,6 +135,8 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
       slots.declare = declare_slices
           ? minera::discover_declare_frame_slices(session_selected_view(session), params.declare_options, &shown, &declare_shown_conformance)
           : minera::discover_declare(session_selected_view(session), params.declare_options);
+      if (declare_slices && session_selected_view(session).kind() == minera::EventDataKind::kEventTable)
+        declare_shown_frame = session_selected_view(session).table();
     }
     declare_shown = shown;
     slots.ready = true;
@@ -135,6 +144,45 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
     return minera::serialize_active_source_declare_json(shown ? *shown : slots.declare);
   });
   if (slots.ready) run("declare_conformance", selected, [&](bool& native_returned) {
+    // Round HY (observed black-box): a conformance keyed otherwise checks the
+    // shown model's rules on the same frame under that key: the typed rules
+    // on a pandas frame (check_declare_typed_frame_keyed), the model on a
+    // CSV upload's Polars copy after its checks of the key's column
+    // (csv_polars_declare_view, whose missing column lists pm4py's index
+    // columns).
+    bool keyed_shown = false;
+    if (!declare_same_keys && declare_shown && (declare_shown_frame || declare_shown_csv)) {
+      std::optional<minera::EventTable> csv_frame;
+      if (!declare_shown_frame) csv_frame = formatted_csv_frame_table(*session.active_source);
+      const auto* frame = declare_shown_frame ? declare_shown_frame : (csv_frame ? &*csv_frame : nullptr);
+      if (frame) {
+        if (auto keyed = minera::check_declare_typed_frame_keyed(*frame, params.declare_options,
+                                                                 params.declare_conformance_options)) {
+          declare_shown_conformance = std::move(*keyed);
+          keyed_shown = true;
+        }
+      }
+    }
+    if (!declare_same_keys && !declare_slices) {
+      auto options = params.declare_options;
+      options.activity_key = params.declare_conformance_options.activity_key;
+      options.case_id_key = params.declare_conformance_options.case_id_key;
+      auto view = csv_polars_declare_view(session, options);
+      if (!view && declare_polars_view && declare_shown) view = declare_polars_view;
+      if (view) {
+        declare_shown_conformance.emplace();
+        try {
+          declare_shown_conformance->results = minera::check_declare_conformance(
+              minera::EventDataView(*view), declare_shown ? *declare_shown : slots.declare,
+              params.declare_conformance_options);
+        } catch (const minera::OperationCancelled&) {
+          throw;
+        } catch (const std::exception& error) {
+          declare_shown_conformance->error = error.what();
+        }
+        keyed_shown = true;
+      }
+    }
     try {
       // The family's list (round HS); the analysis presentation keeps its
       // one result per trace of the session log.
@@ -154,7 +202,7 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
     } catch (const minera::OperationCancelled&) {
       throw;
     } catch (const std::exception&) {
-      if (!(declare_shown_conformance || declare_polars_view) || !declare_same_keys) throw;
+      if (!keyed_shown && (!(declare_shown_conformance || declare_polars_view) || !declare_same_keys)) throw;
     }
     if (declare_shown && declare_polars_view && declare_same_keys) {
       declare_shown_conformance.emplace();
@@ -167,7 +215,7 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
         declare_shown_conformance->error = error.what();
       }
     }
-    if (declare_shown && declare_shown_conformance && declare_same_keys) {
+    if (declare_shown_conformance && (keyed_shown || (declare_shown && declare_same_keys))) {
       if (!declare_shown_conformance->error.empty()) throw std::invalid_argument(declare_shown_conformance->error);
       native_returned = true;
       // The regrouped frame already lists np.unique's cases in order.
@@ -176,7 +224,7 @@ void run_declare_families(const MinedSession& session, const minera::MineParams&
                                                                    params.declare_conformance_options.activity_key,
                                                                    params.declare_conformance_options.case_id_key);
       const auto ordered = in_constraint_order(declare_shown_conformance->results, order);
-      return minera::serialize_active_source_declare_json(*declare_shown, &ordered);
+      return minera::serialize_active_source_declare_json(declare_shown ? *declare_shown : slots.declare, &ordered);
     }
     native_returned = true;
     if (declare_unique_conformance) return minera::serialize_active_source_declare_json(slots.declare, &*declare_unique_conformance);
@@ -474,11 +522,10 @@ void handle_active_source_mining(const httplib::Request& request,
     // lacks reads it too (csv_typed_frame_view_any_key).
     const auto plus_typed = xes_frame ? std::nullopt
                             : params.heuristic.variant == minera::HeuristicMinerVariant::kPlusPlus
-                                ? csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute, &plus_start)
-                            : csv_typed_frame_view(*session, params.heuristic.activity_attribute) ||
-                                      params.heuristic.activity_attribute == "case:concept:name"
-                                ? std::nullopt  // the classic miner's CSV frame path (round GI; GN's case key)
-                                : csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute);
+                                ? csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute, &plus_start, true)
+                            : csv_typed_frame_view(*session, params.heuristic.activity_attribute)
+                                ? std::nullopt  // the classic miner's CSV frame path (round GI)
+                                : csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute, nullptr, true);
     auto plus_options = params.heuristic;
     if (plus_typed) {
       plus_options.case_id_attribute =
@@ -506,7 +553,7 @@ void handle_active_source_mining(const httplib::Request& request,
     // stays on the texts (the typed tree where they fail).
     std::optional<minera::ProcessTree> tree_typed;
     if (!xes_frame)
-      if (const auto typed = csv_typed_frame_view_any_key(*session, params.inductive.activity_key)) {
+      if (const auto typed = csv_typed_frame_view_any_key(*session, params.inductive.activity_key, nullptr, true)) {
         auto typed_options = params.inductive;
         typed_options.case_id_key = frame_key("inductive_case_id_key", typed_options.case_id_key, "case:concept:name");
         typed_options.timestamp_key = frame_key("inductive_timestamp_key", typed_options.timestamp_key, "time:timestamp");
@@ -582,7 +629,7 @@ void handle_active_source_mining(const httplib::Request& request,
     // reads format_dataframe's typed cells as on an XES upload's frame; the
     // session's profile stays on the texts (the typed one where they fail).
     const auto tp_typed = !xes_frame && verdict == CsvFrameTpVerdict::kRun
-                              ? csv_typed_frame_view_any_key(*session, temporal_options.activity_attribute)
+                              ? csv_typed_frame_view_any_key(*session, temporal_options.activity_attribute, nullptr, true)
                               : std::nullopt;
     if (tp_typed) {
       auto typed_options = temporal_options;

@@ -14,6 +14,7 @@
 #include "python_scalar.hpp"
 #include "root_cause_unicode.hpp"
 #include "xes_frame_columns.hpp"
+#include "xes_frame_case_keys.hpp"
 #include "xes_frame_typed.hpp"
 #include "frame_typed_activities.hpp"
 #include "xes_legacy_cell.hpp"
@@ -4573,8 +4574,20 @@ HeuristicsNet discover_heuristics_net_xes_frame(
   const auto timestamp_key = canonical_timestamp_attribute(options);
   const auto case_at = column_of(options.case_id_attribute);
   if (!case_at) throw HeuristicPandasError("builtins.KeyError", repr(options.case_id_attribute));
-  const auto activity_at = column_of(activity_key);
-  const auto timestamp_at = column_of(timestamp_key);
+  // Round HY: to_event_log moves the `case:` columns to the trace
+  // attributes, so a `case:` key names no event attribute (KeyError where
+  // an event's is read).
+  const auto event_column_of = [&](const std::string& name) -> std::optional<std::size_t> {
+    if (name.starts_with("case:")) return std::nullopt;
+    return column_of(name);
+  };
+  const auto activity_at = event_column_of(activity_key);
+  const auto timestamp_at = event_column_of(timestamp_key);
+  // Round HY: the rows' traces as to_event_log groups them (typed ids by
+  // Python equality, a float64 column's NaN rows each a trace of its own,
+  // Polars' nulls one trace; xes_frame_case_keys.hpp).
+  const auto case_keys = detail::xes_frame_case_keys(
+      table, *case_at, polars ? detail::XesFrameCaseKeyMode::kPolars : detail::XesFrameCaseKeyMode::kPandasConversion);
   // A column of None cells alone (valueless strings or ids, empty <list>s)
   // is a column of the frame too, which the present columns leave out: its
   // index in `source` (round GL).
@@ -4603,12 +4616,8 @@ HeuristicsNet discover_heuristics_net_xes_frame(
     if (start_column) {
       if (const auto starts = detail::xes_frame_cells(table, *start_column, polars, nullptr, true)) {
         std::vector<std::size_t> first;
-        const auto case_key = [&](std::size_t r) -> std::optional<std::string> {
-          const auto* id = value(table.rows[r], *case_at);
-          return id ? std::optional<std::string>(*id) : std::nullopt;
-        };
         for (std::size_t r = 0; r < table.rows.size(); ++r)
-          if (case_key(r) == case_key(0)) first.push_back(r);
+          if (case_keys[r] == case_keys[0]) first.push_back(r);
         detail::python_list_sort(first, [&](std::size_t a, std::size_t b) {
           return detail::plus_compare((*starts)[a], (*starts)[b], false);
         });
@@ -4641,10 +4650,7 @@ HeuristicsNet discover_heuristics_net_xes_frame(
     std::map<std::optional<std::string>, std::size_t> trace_index;
     std::vector<std::vector<std::size_t>> interval_traces;
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
-      const auto& cells = table.rows[row];
-      const bool named = *case_at < cells.size() && cells[*case_at] && !cells[*case_at]->is_null;
-      const auto key = named ? std::optional<std::string>(cells[*case_at]->value) : std::nullopt;
-      const auto [it, inserted] = trace_index.try_emplace(key, interval_traces.size());
+      const auto [it, inserted] = trace_index.try_emplace(case_keys[row], interval_traces.size());
       if (inserted) interval_traces.emplace_back();
       interval_traces[it->second].push_back(row);
     }
@@ -4658,9 +4664,8 @@ HeuristicsNet discover_heuristics_net_xes_frame(
     // otherwise a missing activity column leaves no activity at all.
     std::map<std::optional<std::string>, std::size_t> events_of;
     bool repeated = false;
-    for (const auto& row : table.rows) {
-      const auto* case_id = value(row, *case_at);
-      if (++events_of[case_id ? std::optional<std::string>(*case_id) : std::nullopt] > 1) {
+    for (std::size_t r = 0; r < table.rows.size(); ++r) {
+      if (++events_of[case_keys[r]] > 1) {
         repeated = true;
         break;
       }
@@ -4722,8 +4727,7 @@ HeuristicsNet discover_heuristics_net_xes_frame(
     std::vector<std::optional<std::string>> case_order;
     std::map<std::optional<std::string>, std::vector<std::size_t>> rows_of;
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
-      const auto* case_id = value(table.rows[r], *case_at);
-      const auto key = case_id ? std::optional<std::string>(*case_id) : std::nullopt;
+      const auto& key = case_keys[r];
       auto& rows = rows_of[key];
       if (rows.empty()) case_order.push_back(key);
       rows.push_back(r);
@@ -4820,7 +4824,7 @@ HeuristicsNet discover_heuristics_net_xes_frame(
     if (interval_free[r] && missing_time(row)) continue;
     const auto* case_id = value(row, *case_at);
     const auto key = case_id ? std::optional<std::string>(*case_id) : std::nullopt;
-    const auto [it, inserted] = trace_of.try_emplace(key, log.traces.size());
+    const auto [it, inserted] = trace_of.try_emplace(case_keys[r], log.traces.size());
     if (inserted) trace_rows.emplace_back();
     trace_rows[it->second].push_back(r);
     if (inserted) {
