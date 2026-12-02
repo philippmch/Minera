@@ -32,6 +32,13 @@ struct BatchTypedEvent {
   std::optional<std::size_t> resource_nan_trace;
   // The Polars variant groups a null resource as its own key.
   bool resource_null = false;
+  // A frame variant's event id, when the frame has the event id column
+  // (round IJ): the tuple's fourth member, printed as str() gives it
+  // (`event_id_text` overrides that, NaT's "NaT" for a None stand-in that is
+  // one object like NaT), a NaN shared by every missing cell or its row's own.
+  std::optional<python::Scalar> event_id;
+  std::string event_id_text;
+  bool event_id_shared_nan = false;
   std::size_t trace_index = 0;
   std::size_t event_index = 0;
 };

@@ -15,6 +15,8 @@
 #include "minera/timestamp.hpp"
 #include "frame_cells.hpp"
 #include "reference_activity_selector.hpp"
+#include "frame_times.hpp"
+#include "xes_frame_route_stats.hpp"
 
 namespace minera {
 namespace {
@@ -125,8 +127,15 @@ int iso_week(const UtcParts& value) {
 AttributeDistributionResult frame_event_distribution(const EventLog& input, const AttributeDistributionOptions& options) {
   const auto frame = dataframe_frame_event_log(input);
   const auto& key = options.timestamp_key;
-  const auto type = frame_column_type(frame, key);
+  auto type = frame_column_type(frame, key);
   if (!type) throw std::invalid_argument("KeyError: '" + key + "'");
+  // An XES upload's column as read_xes types it: a valueless key beside dates
+  // is a NaT gap of a datetime64 column (round IJ, observed black-box).
+  if (type != DataFrameColumnType::kDate && detail::xes_upload_frame(input)) {
+    const frame_times::Frame view(input);
+    if (view.has(key) && detail::xes_frame_route_column(view, key).dtype == detail::FrameKeyDtype::kDatetime)
+      type = DataFrameColumnType::kDate;
+  }
   if (type != DataFrameColumnType::kDate)
     throw std::invalid_argument("AttributeError: Can only use .dt accessor with datetimelike values");
   AttributeDistributionResult result;

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–II (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IJ (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12693,6 +12693,96 @@ The 16 manifests replay 2,673 responses unchanged. Full build 0 errors;
 full ctest 725/725 passed (-j2, 37 min).
 No frontend or script change.
 Harness and probes: `review-harness/round-ii/`.
+
+Round IJ re-reviewed II. II's CI runs 46934687127 (c434439) and 46934729900
+(bb6e883) passed Linux, Windows, the parity verifier, the frontend and the
+script tests; 46934729900 passed macOS too. IH's macOS job had been
+cancelled before its first step (no failure).
+IJ1 batches on the XES stream shape read what the other shapes read: pm4py's
+log variant on convert_to_event_stream(legacy log) answers exactly as on
+the legacy log (observed on all 4 banks), and the frame variants read the
+frame whatever the session's shape. The stream shape no longer takes the
+older path (`xes_upload_batches`).
+IJ2 the pandas variant selects its columns from a set inserted as activity,
+resource, start, completion, case (not completion before start), plus the
+event id when the frame has that column; the KeyError lists the missing
+keys in that set's CPython order (seed 0). Observed on 400 random key sets
+(`ij/pr/ev5.py`, `ev6.py`); the ctest keys of round II happened to agree.
+IJ3 event ids (`batch_event_id_attribute`) on XES sessions: a column the frame
+lacks is ignored by both frame variants (no KeyError, no ids); otherwise
+each event tuple carries the row's id as its fourth member (set identity,
+the in-batch sort, `event_id` in the result). pandas reads the converted
+seconds when the id names the start or completion key and raises KeyError
+when it names the activity or resource (the groupby left it out, after the
+start, completion and case keys); ids keep the frame's types (an int64
+int, a float64 NaN its row's own, a str or object column's NaN shared, a
+date column's Timestamp, NaT one object printed 'NaT', a valueless None).
+Polars reads its copy (str() of a text or object cell, a gap or NaN null).
+The log variant given an event id keeps Minera's refusal (`requires
+batch_variant=pandas or polars`; pm4py's log variant ignores the key).
+IJ4 completion and start keys naming a column that is no datetime64 column:
+pandas converts the completion column and then the start column (one
+column once; the id reads the converted values) over every row, before
+the dropna: int64 (uint64 wrapped), float64 (truncated; NaN, inf and out
+of range the smallest int64) and bool columns through numpy's
+astype(int64), over 1e9 as a double; an object or str column int() of each
+cell (Python's int literal rules: whitespace, sign, single underscores;
+ints within int64; floats truncated) when every cell converts, else
+`column / 10**9`: an object column cell by cell (an int exactly rounded,
+a float over 1e9, a NaN gap NaN, a valueless None, a text or a date raising
+`TypeError: unsupported operand type(s) for /: 'str' and 'int'`), a str
+column that TypeError. The log variant reads each event's case, activity
+and resource, then reads the start and calls its timestamp(), then reads
+the completion and calls its timestamp(): a value that is no date raises
+`AttributeError: 'int' object has no attribute 'timestamp'` (int, float,
+bool, str, NoneType); without a start key its start is time:timestamp
+whatever the completion key. Polars keeps its column checks (the server
+raises them first). Before, every one of these took the older path.
+IJ5 /api/attribute-distribution on an XES upload: a date column whose other
+cells are valueless keys is datetime64 with NaT gaps (read_xes' typing,
+`xes_frame_route_column`), not "no .dt accessor": float labels ('1.0'),
+the years TypeError (hfN K4: 246 differing of 1,800, now 0).
+CSV rework, boundary activities and variant statistics keyed by typed
+columns beyond hrT: hcS (40 uploads, keys K1..K6 as activity and case keys,
+log, dataframe and lazyframe shapes) 0 differing; no change.
+Not fixed (declared): an object column that converts to NaN instants (a
+bool or mixed column with gaps as the completion or start key, hrT case:T3)
+merges and orders its NaN intervals unlike pm4py (56 results and 66
+TypeError operand orders on hrT); CSV uploads keyed by a typed completion
+or start column keep the older batches path (`ij/ct/csvb.py` on 20 hcS
+uploads: 92 log, 50 pandas and 92 Polars differing judgments, mostly
+error classes: NaT's `NaTType does not support timestamp`, the int()
+conversion); the stream-shape contract of the session statistics routes
+(rework, boundary, variants, service time) is not defined (pm4py groups a
+stream by case id unsorted); the round II items below.
+Sweeps (`ij/ct/btx3.py`: btx.py plus timestamp keys, event id keys and
+minimum sizes, event ids compared): the stream shape 0 differing on ieB,
+ifO, hrT and hfN with round II's keys (before: every ieB judgment, 3,081 of
+3,600 on hrT, 2,299 of 2,700 on hfN); the log shape with typed timestamp,
+start and event id keys 0 differing on ieB, ifO and hfN, hrT only the
+declared case:T3 runs (before on ifO: 967 differing pandas and Polars
+judgments and every log run with a typed timestamp). `ij/ct/adx.py`
+(event distributions, 6 types, typed timestamp keys) on ieB, ifO, hrT,
+hfA, hfG and hfN: 0 differing.
+Suite: the new IJ test (`minera_server_review_ij_tests`, 630 cases: 518
+batches over the stream shape, event ids, typed timestamp and start keys
+and random missing key sets, each matched to pm4py when generated, and
+112 events distributions; 584 fail on II's binary). Round II's 1,018 cases
+replay unchanged on the new server. The 16 manifests replay 2,673
+responses unchanged. Full build 0 errors (879 steps); full ctest 726/726 (-j2, 30 min).
+No frontend or script change.
+Harness and probes: `review-harness/round-ij/`.
+
+Next round (IK) should start by re-reviewing round IJ:
+
+- IJ's CI run;
+- batches on CSV uploads keyed by typed completion and start columns (the
+  declared csvb.py differences: NaT, int() conversion, event ids);
+- NaN instants in batches (merging and ordering of NaN intervals);
+- the remaining items of the list below (frame paths with their own case
+  dtype, the dotted chart and events-per-time KDE on typed XES columns).
+
+Previous list for round IJ (kept for its older items):
 
 Next round (IJ) should start by re-reviewing round II:
 

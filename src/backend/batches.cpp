@@ -1181,10 +1181,13 @@ BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events, Batch
   for (auto& typed : events) {
     const auto label = typed.case_nan ? std::string("nan") : python::str(typed.case_value);
     auto case_value = typed.case_nan ? python::real(std::numeric_limits<double>::quiet_NaN()) : typed.case_value;
-    BatchEvent event{typed.start, typed.complete, label, typed.trace_index, typed.event_index, {}};
+    const auto id_text = !typed.event_id ? std::string() :
+        !typed.event_id_text.empty() ? typed.event_id_text : python::str(*typed.event_id);
+    BatchEvent event{typed.start, typed.complete, label, typed.trace_index, typed.event_index, id_text};
     const auto resource = typed.resource_null ? std::string() : python::str(typed.resource);
     values.push_back(IndexedEvent{std::move(event), python::str(typed.activity), resource,
-                                  std::nullopt, typed.case_nan, typed.case_nan && typed.case_shared_nan, false,
+                                  std::move(typed.event_id), typed.case_nan, typed.case_nan && typed.case_shared_nan,
+                                  typed.event_id_shared_nan,
                                   std::move(case_value), std::move(typed.activity),
                                   typed.resource_null ? python::none() : std::move(typed.resource), typed.resource_null});
     values.back().activity_nan_trace = typed.activity_nan_trace;

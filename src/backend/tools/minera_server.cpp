@@ -1246,7 +1246,10 @@ minera::PerformanceSpectrum discover_selected_performance_spectrum(
 
 // The log and pandas batch variants on an XES upload read read_xes' legacy
 // objects and typed frame (round II); nullopt for other sources or where
-// that model does not apply.
+// that model does not apply. The stream shape reads the same: pm4py's log
+// variant on convert_to_event_stream(legacy log) answers as on the legacy
+// log (round IJ, observed on 4 banks), and the frame variants read the
+// frame whatever the session's shape.
 bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                              const std::optional<std::string>& timestamp_key,
                              const minera::EventTable** checked = nullptr,
@@ -1260,8 +1263,7 @@ std::vector<std::string> polars_frame_dfg_columns(const minera::ActiveEventSourc
 
 std::optional<minera::BatchDiscovery> xes_upload_batches(const minera::ActiveEventSource* source,
                                                          const minera::BatchDiscoveryOptions& options) {
-  if (!source || source->file().format != "xes" || source->selected_kind() == minera::EventDataKind::kEventStream)
-    return std::nullopt;
+  if (!source || source->file().format != "xes") return std::nullopt;
   const auto* log = source->checked_log_if_available();
   if (!log) return std::nullopt;
   if (options.variant == minera::BatchDiscoveryVariant::kLog) {
