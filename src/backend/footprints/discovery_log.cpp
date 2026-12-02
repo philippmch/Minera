@@ -18,6 +18,7 @@
 #include "minera/timestamp.hpp"
 #include "../polars_column_hint.hpp"
 #include "../python_str_set.hpp"
+#include "../xes_frame_case_keys.hpp"
 
 namespace minera::footprints_detail {
 namespace {
@@ -311,6 +312,13 @@ std::vector<TableRow> read_table_rows(const EventTable& table,
     throw std::invalid_argument(
         "TypeError: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'");
 
+  // The Polars copy keys its cases by the column's values (round IB,
+  // observed black-box): a str or object column holds each value's str(),
+  // so the text 'True' and the boolean True of an XES case column are one
+  // case there, as in the other Polars paths (xes_frame_case_keys.hpp).
+  std::vector<std::optional<std::string>> polars_case_keys;
+  if (lazy_ordering)
+    polars_case_keys = detail::xes_frame_case_keys(table, case_column, detail::XesFrameCaseKeyMode::kPolars);
   std::vector<TableRow> rows;
   rows.reserve(table.rows.size());
   for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
@@ -329,7 +337,10 @@ std::vector<TableRow> read_table_rows(const EventTable& table,
         case_cell = nullptr;
     }
     if (case_cell)
-      item.case_id = case_cell->value;
+      item.case_id = lazy_ordering && polars_case_keys[row_index] &&
+                             *polars_case_keys[row_index] != detail::kXesFrameNullCase
+                         ? *polars_case_keys[row_index]
+                         : case_cell->value;
     else
       item.case_null = true;
     const auto* activity_cell = cell_value(row, activity_column);
@@ -353,7 +364,7 @@ std::vector<TableRow> read_table_rows(const EventTable& table,
     // engine uses it to order footprint rows. Missing, null, and blank index
     // selectors are therefore intentionally ignored.
 
-    item.event.case_id = item.case_id;
+    item.event.case_id = case_cell ? case_cell->value : item.case_id;
     item.event.case_id_state = FirstClassAttributeState::kPresent;
     item.event.case_id_source_key = case_key;
     item.event.activity = item.activity;

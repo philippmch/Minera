@@ -3126,6 +3126,11 @@ minera::FootprintsAnalysis analyze_footprints_models(
   if (options.discovery_variants.contains("entire_event_log")) {
     analysis.entire_event_log = log_fp;
   }
+  // The frame variants read the source's own frame under the requested keys
+  // (round IB, observed black-box): a custom key's EventLog above names its
+  // activities concept:name, but pm4py's dataframe and Polars variants
+  // select the key's column of the frame itself.
+  const auto frame_options = active_source || upload_frame ? footprints_discovery_options(options) : discovery_options;
   if (options.discovery_variants.contains("entire_dataframe")) {
     if (!dataframe) {
       dataframe = active_source ? active_source->checked_table()
@@ -3133,7 +3138,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
                                   : minera::prepare_footprints_event_table(selected_log, discovery_options);
     }
     analysis.entire_dataframe = minera::discover_footprints(
-        *dataframe, discovery_options);
+        *dataframe, frame_options);
   }
   if (options.discovery_variants.contains("polars_lazyframes")) {
     if (!lazy_dataframe) {
@@ -3142,7 +3147,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
                                        : minera::prepare_footprints_lazy_table(selected_log, discovery_options);
     }
     analysis.polars_lazyframes = minera::discover_footprints(
-        *lazy_dataframe, discovery_options);
+        *lazy_dataframe, frame_options);
   }
   if (options.discovery_variants.contains("trace_by_trace")) {
     analysis.trace_by_trace = traces();

@@ -344,7 +344,25 @@ ModelFootprint model_powl(const PowlNode& node) {
     std::vector<ModelFootprint> values;
     values.reserve(children.size());
     for (const auto& child : children) values.push_back(model_powl(child));
-    return merge_xor(values);
+    auto result = merge_xor(values);
+    // pm4py's POWL choice intersects the always-happening activities of its
+    // non-skippable children only (round IB, observed black-box): a silent
+    // or otherwise skippable branch neither empties nor narrows the set,
+    // so X(tau, 'c') lists 'c' although the choice itself is skippable.
+    std::optional<std::set<std::string>> always;
+    for (const auto& value : values) {
+      if (value.skippable) continue;
+      if (!always) {
+        always = value.always_happening;
+        continue;
+      }
+      std::set<std::string> intersection;
+      std::set_intersection(always->begin(), always->end(), value.always_happening.begin(),
+                            value.always_happening.end(), std::inserter(intersection, intersection.end()));
+      always = std::move(intersection);
+    }
+    result.always_happening = always ? std::move(*always) : std::set<std::string>{};
+    return result;
   }
   if (node.kind() == PowlNodeKind::kLoop) {
     std::vector<ModelFootprint> values;
@@ -408,7 +426,10 @@ ModelFootprint model_powl(const PowlNode& node) {
     } else {
       result.max_length.reset();
     }
-    if (!value.skippable)
+    // pm4py's partial-order merge starts from its first child's
+    // always-happening activities whether or not that child is skippable,
+    // and adds only the non-skippable later children's (round IB).
+    if (!value.skippable || &value == &values.front())
       result.always_happening.insert(value.always_happening.begin(),
                                      value.always_happening.end());
   }

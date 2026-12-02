@@ -358,9 +358,10 @@ EventLog prepare_footprints_event_log(
           log.traces[trace_index].events[event_index];
       auto selected_activity =
           selected_event_attribute(source_event, options.activity_attribute);
+      // pm4py reads event[activity_key] of each event (round IB, observed
+      // black-box: a CSV upload's log shape without the key's column).
       if (!selected_activity || selected_activity->is_null)
-        throw std::invalid_argument(
-            "activity selector is missing or null");
+        throw std::invalid_argument("KeyError: '" + options.activity_attribute + "'");
       auto& event = trace.events[event_index];
       event.activity = selected_activity->value;
       event.activity_state = FirstClassAttributeState::kPresent;

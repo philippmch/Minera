@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IA (2026-11-05 to 2026-12-01, cloud container)
+## Review-fix loop, rounds T–IB (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12236,6 +12236,95 @@ in the log's event order (the log's events may sit otherwise than the
 frame's rows); the rows are now each event's input_order, after which GQ
 and all 65 server tests passed. No frontend or script change.
 Harness and probes: `review-harness/round-ia/`.
+
+Round IB re-reviewed IA. IA's CI run 46774697717 passed every job: the
+Linux, Windows and macOS builds and ctest, the parity verifier, the
+frontend and the script tests.
+IB1 pm4py's POWL footprints (bottom-up) keep two quirks of its
+always-happening sets (observed black-box on hrT): a choice intersects
+the sets of its non-skippable children only, so X(tau, 'c') lists 'c'
+although the choice is skippable (Minera emptied the set when any child
+was skippable, the process tree's rule, which stays); a partial order
+starts from its first child's set whether or not that child is skippable
+and adds the later non-skippable children's. This changed the POWL
+discovery variant and footprints_model=powl's trace_extensive and
+perc_fit_traces (17 pandas and 36 Polars hrT frames).
+IB2 the Polars discovery variant (polars_lazyframes) keys the copy's cases
+as the other Polars paths do (xes_frame_case_keys kPolars: an object
+column's str() of each value), so an XES case column holding the text
+'True' beside the boolean True is one case (t100035: one more e>c pair).
+IB3 the dataframe and Polars discovery variants read the frame's column of
+the requested footprints_activity_attribute; under another key they read
+concept:name (the keyed EventLog's discovery options named its
+projection). Typed columns are still printed by their raw text where
+pandas' shifted DFG column turns ints into floats ('42' > '42.0') and
+floats print as Python does ('1e3' -> '1000.0', 'NaN' -> 'nan'): found,
+not fixed (30 hfA + 20 hnZ under K1..K6: pandas 1,676 -> 896 differing
+judgments, Polars 1,675 -> 1,016; concept:name and the hrT K1 Polars
+sets 0).
+IB4 footprints under a key the CSV upload's log shape lacks raise pm4py's
+`KeyError: 'K1'` (event[activity_key]) where Minera answered "activity
+selector is missing or null".
+Sweeps (`ib/ct/fpconf.py` = HR's with MODEL=process_tree and powl,
+`ib/ct/fpdisc.py` the discovery variants, `ib/ct/al3.py` = IA's al2.py with
+the POWL, Inductive and imported (PNML via /api/check-model) nets,
+`ib/ct/smapf.py` / `ib/ct/mcf.py` = GG's stochastic map and Monte Carlo
+checks on frame sessions, HK's wb.py with the log and stream adapters,
+HX's fam.py): footprints of the process-tree and POWL models on all 80 hrT
+XES frames keyed by concept:name and K1, both shapes: 0 differing (before
+the POWL model 159 judgments); the discovery variants entire_event_log,
+entire_dataframe / polars_lazyframes, process_tree and powl on the same
+frames: 0 differing (before 53 POWL always-happening sets and the t100035
+pair). The dfg variant and footprints_model=dfg stay uncompared (HW's
+note: pm4py's dict-based DFG variant infers the start and end activities
+from the edges; the session's DFG object carries the log's).
+/api/align with the POWL, Inductive and an imported PNML net on 40 hrT
+frames, both shapes: totals equal on every case; the state-equation
+differences are equal-cost tie moves (declared). The alignment
+workbench's log and stream adapters on 40 hrT uploads (Alpha, Inductive):
+only the declared classes (tie moves, the easy-soundness message). Monte
+Carlo fitted from frame sessions equals the run on the stochastic map
+route's map (80 hrT, heuristic and POWL, both shapes).
+CSV frames with case-id gaps (new bank `ib/banks/ibC`, 40 CSV uploads with
+empty case cells and typed-looking ids): format_dataframe drops those rows
+and Minera's CSV sessions agree on every family (HX's fam.py: Alpha,
+heuristics, Heuristics++, Inductive, log skeleton, temporal profile,
+transition system, Declare, keys concept:name and K1, both frame shapes)
+and on the footprints conformance (heuristic model, log and frame shapes):
+0 differing.
+Found, not fixed (next round): the stochastic map (source=log) on an XES
+frame session fits from the miner's prepared log, where pm4py's
+get_map_from_log_and_net on the frame mixes two case orders: its variants
+and single_element_statistics read to_event_log's conversion (dict
+grouping in first-row order, xes_frame_case_keys kPandasConversion /
+kPolars), while the token replay (executor.apply on the frame) replays
+pandas_utils.get_traces' cases (pandas' sorted groupby without missing
+cases, raising its TypeError for mixed ids; the Polars copy's groups in
+first-row order), and each conversion variant's first trace index i takes
+the activated transitions of get_traces' case i (IndexError past the
+end). hrT: pandas heuristics 47 one-sided errors (pm4py's TypeError) and
+18 value diffs, POWL 14 + 6; Polars heuristics 6 and POWL 7 value diffs
+(the copy's merged 'True'/True cases and null case). Monte Carlo fits the
+same way (session_monte_carlo -> fit_stochastic_map_with_report) and must
+change with it (mcf.py checks the two agree). A model: an activation log
+and an index map in StochasticMapFitOptions.
+Suite: the new IB test (`minera_server_review_ib_tests`, 171 cases: 100
+footprints conformance incl. the CSV KeyError, 71 discovery variants; 157
+fail on IA's binary). The 16 manifests replayed 2,673 responses unchanged.
+Full build 0 errors (1,127 steps); full ctest 718/718 passed (-j2; 530 before a container
+restart, the other 188 resumed with -I). No frontend or script change.
+Harness and probes: `review-harness/round-ib/`.
+
+Next round (IC) should start by re-reviewing round IB:
+
+- IB's CI run;
+- the stochastic map and Monte Carlo on XES frame sessions (above);
+- the frame discovery variants' typed labels under a typed key (IB3);
+- the alignment and token-replay routes on CSV frames with case-id gaps
+  (IB covered the mine families and footprints);
+- the declared residuals and the carried items below.
+
+Previous list for round IB (kept for its older items):
 
 Next round (IB) should start by re-reviewing round IA:
 
