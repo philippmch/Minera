@@ -263,6 +263,10 @@ PetriNet discover_classic_table(const EventTable& table,
     std::optional<std::string> completion_text;
     std::size_t start_rank = 0;
     std::size_t index = 0;  // the frame row
+    // The case as get_dfg_graph's `case == shifted case` reads it (round
+    // IE): shift() makes an int64 or uint64 column float64, so two ids that
+    // round to one float pair their rows.
+    std::optional<std::string> pair_case;
   };
   std::vector<Row> rows;
   // Round GZ: an activity column of other values than text, as the Python
@@ -320,7 +324,7 @@ PetriNet discover_classic_table(const EventTable& table,
   // Round HY: an XES upload's frame keys its rows' cases by the typed id
   // (Python equality; a gap, NaN included, is no case: pandas' comparisons
   // and GroupBy drop it, Polars' null case pairs nothing).
-  std::optional<std::vector<std::optional<std::string>>> frame_case_keys;
+  std::optional<std::vector<std::optional<std::string>>> frame_case_keys, frame_pair_keys;
   if (xes_frame)
     if (const auto found = std::find(table.columns.begin(), table.columns.end(), options.case_id_attribute);
         found != table.columns.end() && table.rows.size() == stream.events.size()) {
@@ -329,6 +333,18 @@ PetriNet discover_classic_table(const EventTable& table,
           polars ? detail::XesFrameCaseKeyMode::kPolars : detail::XesFrameCaseKeyMode::kPandasFrame);
       for (auto& key : *frame_case_keys)
         if (key && *key == detail::kXesFrameNullCase) key.reset();
+      if (!polars) {
+        const auto at = static_cast<std::size_t>(found - table.columns.begin());
+        if (detail::frame_key_dtype(table, at) == detail::FrameKeyDtype::kInt64) {
+          frame_pair_keys.emplace(table.rows.size());
+          for (std::size_t r = 0; r < table.rows.size(); ++r) {
+            const auto& cell = table.rows[r];
+            const auto value = detail::frame_key_cell(at < cell.size() && cell[at] ? &*cell[at] : nullptr);
+            if (!python::is_missing(value))
+              (*frame_pair_keys)[r] = python::identity(detail::frame_key_object(value, detail::FrameKeyDtype::kFloat64));
+          }
+        }
+      }
     }
   for (const auto& record : stream.events) {
     Row row;
@@ -339,6 +355,7 @@ PetriNet discover_classic_table(const EventTable& table,
       row.case_id = std::to_string(static_cast<int>(selected_case->kind)) +
                     ":" + *row.case_id;
     if (frame_case_keys) row.case_id = (*frame_case_keys)[rows.size()];
+    row.pair_case = frame_pair_keys ? (*frame_pair_keys)[rows.size()] : row.case_id;
     row.index = rows.size();
     row.activity = value(select_field(record, activity,
         FirstClassAttributeRole::kActivity, false, true));
@@ -484,7 +501,7 @@ PetriNet discover_classic_table(const EventTable& table,
     for (std::size_t index = 1; index < rows.size(); ++index) {
       const auto& previous = rows[index - 1];
       const auto& current = rows[index];
-      if (!previous.case_id || previous.case_id != current.case_id) continue;
+      if (!previous.case_id || previous.pair_case != current.pair_case) continue;
       keys.push_back({column.cells[previous.index].value,
                       detail::xes_frame_activity_shifted(column, column.cells[current.index]).value});
     }
@@ -516,7 +533,7 @@ PetriNet discover_classic_table(const EventTable& table,
     for (std::size_t index = 1; index < rows.size(); ++index) {
       const auto& previous = rows[index - 1];
       const auto& current = rows[index];
-      if (previous.case_id && previous.case_id == current.case_id &&
+      if (previous.case_id && previous.pair_case == current.pair_case &&
           previous.activity && current.activity) {
         if (!typed_activity) {
           ++graph[{*previous.activity, *current.activity}];

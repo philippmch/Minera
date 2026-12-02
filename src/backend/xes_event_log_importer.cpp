@@ -155,6 +155,23 @@ bool python_digit_run(std::string_view run, std::string& out) {
 }
 
 // Python int(text) for base 10, limited to what a 64-bit cell holds.
+// str(int(text)) of an int past 64 bits: its sign and digits without
+// leading zeros (python_int_value has checked the text).
+std::string python_int_text(std::string_view text) {
+  const auto ascii = python_numeric_ascii(text);
+  std::string_view body = *ascii;
+  bool negative = false;
+  if (body.front() == '+' || body.front() == '-') {
+    negative = body.front() == '-';
+    body.remove_prefix(1);
+  }
+  std::string digits;
+  python_digit_run(body, digits);
+  const auto first = digits.find_first_not_of('0');
+  digits = first == std::string::npos ? "0" : digits.substr(first);
+  return (negative && digits != "0" ? "-" : "") + digits;
+}
+
 NativeAttributeValue python_int_value(std::string_view text) {
   const auto ascii = python_numeric_ascii(text);
   if (!ascii || ascii->empty())
@@ -170,9 +187,12 @@ NativeAttributeValue python_int_value(std::string_view text) {
     throw std::invalid_argument("XES int attribute has an invalid value: " + std::string(text));
   std::uint64_t magnitude = 0;
   const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), magnitude, 10);
+  // Round IE (observed black-box): Python's int() reads any width, so an
+  // int past 64 bits is kept as its decimal text (no native value; the
+  // caller stores the text), as read_csv's object ints are (round HV).
   if (parsed.ec != std::errc{} ||
       (negative && magnitude > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + 1))
-    throw std::invalid_argument("XES int attribute is outside the 64-bit range: " + std::string(text));
+    return std::monostate{};
   if (negative)
     return magnitude == 0 ? std::int64_t{0}
                           : static_cast<std::int64_t>(-static_cast<std::int64_t>(magnitude - 1) - 1);
@@ -304,7 +324,7 @@ NativeAttributeValue parse_native_value(AttributeKind kind,
       if (variant != XesImportVariant::kRustXes) {
         auto parsed = python_int_value(value);
         if (canonical) {
-          auto text = native_integer_text(parsed);
+          auto text = std::holds_alternative<std::monostate>(parsed) ? python_int_text(value) : native_integer_text(parsed);
           if (text != value) *canonical = std::move(text);
         }
         return parsed;

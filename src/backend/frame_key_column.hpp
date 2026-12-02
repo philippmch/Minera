@@ -11,12 +11,15 @@
 // values, the gaps last; a column it cannot order raises), Polars' own
 // ordering (nulls first, String by its bytes).
 
+#include "minera/event_data.hpp"
 #include "minera/event_log.hpp"
 #include "python_scalar.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <string_view>
 #include <map>
 #include <string>
 #include <vector>
@@ -40,6 +43,30 @@ inline python::Scalar frame_key_cell(const EventAttribute* field) {
   return python::is_missing(cell) ? python::none() : cell;
 }
 
+// Whether pandas keeps a column of these ints (and gaps) as Python ints in an
+// object column: one past uint64, or one past int64 beside a negative one.
+inline bool frame_key_int_objects(const std::vector<python::Scalar>& cells) {
+  bool above_int64 = false, negative = false, above_uint64 = false;
+  const auto compare = [](const std::string& digits, std::string_view limit) {
+    return digits.size() != limit.size() ? (digits.size() < limit.size() ? -1 : 1) : digits.compare(limit);
+  };
+  for (const auto& cell : cells) {
+    if (cell.kind != python::Scalar::Kind::kInt) continue;
+    negative = negative || cell.negative;
+    above_int64 = above_int64 || (cell.negative ? compare(cell.digits, "9223372036854775808") > 0
+                                                : compare(cell.digits, "9223372036854775807") > 0);
+    above_uint64 = above_uint64 || (!cell.negative && compare(cell.digits, "18446744073709551615") > 0);
+  }
+  return above_int64 && (negative || above_uint64);
+}
+
+// A cell's object in a column of `dtype`: an int of a float64 column is the
+// float it rounds to (2**63 and 2**63 + 1 are one value there).
+inline python::Scalar frame_key_object(const python::Scalar& cell, FrameKeyDtype dtype) {
+  if (dtype != FrameKeyDtype::kFloat64 || cell.kind != python::Scalar::Kind::kInt) return cell;
+  return python::real((cell.negative ? -1.0 : 1.0) * std::strtod(cell.digits.c_str(), nullptr));
+}
+
 inline FrameKeyColumn frame_key_column(std::vector<python::Scalar> cells) {
   using Kind = python::Scalar::Kind;
   bool gap = false, date = false, integer = false, real = false, boolean = false, text = false;
@@ -59,7 +86,19 @@ inline FrameKeyColumn frame_key_column(std::vector<python::Scalar> cells) {
   else if (integer || real) column.dtype = real || gap ? FrameKeyDtype::kFloat64 : FrameKeyDtype::kInt64;
   else if (boolean) column.dtype = gap ? FrameKeyDtype::kObject : FrameKeyDtype::kBool;
   else column.dtype = FrameKeyDtype::kStr;
+  // Ints past uint64, or past int64 beside a negative one, keep the column
+  // object, gaps or not (round IE, observed black-box: pandas' inference;
+  // the earlier rule typed them int64, or float64 beside a gap).
+  if (integer && !real && kinds == 1 && frame_key_int_objects(column.cells)) column.dtype = FrameKeyDtype::kObject;
   return column;
+}
+
+// The dtype of `table`'s column `at` as read_xes types it.
+inline FrameKeyDtype frame_key_dtype(const EventTable& table, std::size_t at) {
+  std::vector<python::Scalar> cells;
+  cells.reserve(table.rows.size());
+  for (const auto& row : table.rows) cells.push_back(frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+  return frame_key_column(std::move(cells)).dtype;
 }
 
 inline bool frame_key_polars_string(FrameKeyDtype dtype) {

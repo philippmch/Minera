@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–ID (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IE (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12428,6 +12428,68 @@ stochastic playouts, 141 discovery variants; 184 fail on IC's binary). The
 16 manifests replayed 2,673 responses unchanged. Full build 0 errors
 (645 steps); full ctest 720/720 passed (-j2, 27 min). No frontend or script change.
 Harness and probes: `review-harness/round-id/`.
+
+Round IE re-reviewed ID. ID's CI run 46820607866 passed every job
+(Linux, macOS and Windows builds and ctest, the parity verifier, the
+frontend and the script tests), and so did IC's run 46807993791.
+IE1 /api/stochastic-map's performance_dfg source and /api/playout's DFG
+playout on an XES frame session (both pandas shapes, and the log shape,
+which keeps the DataFrame contract) run pm4py.discover_(performance_)dfg on
+read_xes' frame: check_pandas_dataframe_columns first ("the case ID column
+should be of type string." for a non-str/object case column, "should not
+contain any empty value" for a gap), then get_dfg_graph's sort, whose
+Categorical raises "TypeError: 'values' is not ordered, ..." for an object
+case column pandas cannot order (check_xes_frame_dfg). The Polars copy gets
+the column checks only. Both routes returned a map or playout instead.
+IE2 the frame footprints variants (entire_dataframe, polars_lazyframes) read
+an XES valueless attribute (`<string key="K1"/>`) as None, as read_xes does:
+an object column lists 'None' (and 'nan' beside a missing key); ints of an
+XES int64 column shift to float for the pairs; xes_frame_cells types the
+column with big ints (name_frame_footprint_objects' xes_frame flag).
+IE3 ints past 64 bits in an XES file are kept as Python ints (the importer
+dropped the attribute); frame_key_column keeps ints past int64 beside a
+negative, or past uint64, an object column even beside a gap; a float64
+case column merges Python-equal floats (2**63 and 2**63+1 are one case) in
+the frame case keys, log skeleton, transition system, temporal profile and
+pandas diagnostics; Alpha's pandas pairs on an int64 case column compare the
+shifted floats; Inductive's gap and Polars sort read uint64 columns.
+Clean: extensive playouts of 4 miners on 40 hrT + 20 hfG frame sessions,
+both shapes (pextf.py; only pm4py timeouts and capped results differ).
+Not fixed (carried): a valueless trace id (None) before big and negative
+ints makes pandas' column float64 (HJ order); frame_key_cell cannot tell
+None from NaN, so every family differs there (ieB b74011). Declare on
+big-int case ids with gaps: pm4py's np.unique slices over an object column
+with NaN group erratically (6 pandas results), and Minera's dtype check
+reads the table's declared types where pm4py raises the case column's empty
+value error (b74013). The mine's own process map still does not fail on
+the DFG checks (declared GU1-2/HZ).
+Sweeps (`ie/ct/smapdfg.py`, `ie/ct/playdfg.py`, `ie/ct/fpdisc.py`,
+round-hx `fam.py` on the new bank ieB): the DFG routes on 80 hrT XES files,
+3 shapes: 0 differing (before 59 per shape); hfN under concept:name/K1..K6:
+0 differing on both variants (before 50 pandas activity judgments and 4
+per category on Polars); ieB families under concept:name/K1: 16 pandas and
+13 Polars judgments differ (before about 150 and 112), all on b74011,
+b74013 and Declare. Regression on ie's binary: hfG, hfA, hnZ + ibC frame
+variants 0 differing (only the declared KeyError texts), DFG routes on 100
+hfG + hfA files, families on 40 hrT files and the playout fit on 20 hrT
+files all same.
+Suite: the new IE test (`minera_server_review_ie_tests`, 354 cases: 135 DFG
+routes, 78 discovery variants, 141 families; 297 fail on ID's binary). The
+16 manifests replayed 2,673 responses unchanged. Full build 0 errors
+(898 steps); full ctest 721/721 passed (-j2, 28 min). No frontend or script change.
+Harness and probes: `review-harness/round-ie/`.
+
+Next round (IF) should start by re-reviewing round IE:
+
+- IE's CI run;
+- the other routes on XES frame sessions keyed by big-int or valueless
+  case ids (alignments, conformance, performance and DFG families of
+  /api/discover-graph), and the families keyed by valueless attributes
+  (hfN K1..K6 as activity keys);
+- the carried items above (b74011 None before big ints, Declare on big-int
+  ids with gaps) and the declared residuals below.
+
+Previous list for round IE (kept for its older items):
 
 Next round (IE) should start by re-reviewing round ID:
 

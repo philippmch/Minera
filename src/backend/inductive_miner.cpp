@@ -2456,7 +2456,7 @@ EventLog event_data_to_log(const EventDataView& data,
     const auto whole = data.lazy_table()->materialize();
     std::optional<EventTable> storage;
     const auto& table = detail::xes_frame_present_columns(whole, storage, true);
-    const auto cases = detail::xes_typed_column(table, options.case_id_key, true);
+    const auto cases = detail::xes_typed_column(table, options.case_id_key, true, true);  // round IE: ints past int64 too
     const auto times = detail::xes_typed_column(table, options.timestamp_key, true, true);
     if (cases && times && times->cells.size() == records.size()) {
       std::vector<IndexedRecord> sorted;
@@ -2534,7 +2534,9 @@ EventLog event_data_to_log(const EventDataView& data,
       const auto at = static_cast<std::size_t>(found - table.columns.begin());
       frame_case_keys = detail::xes_frame_case_keys(
           table, at, polars ? detail::XesFrameCaseKeyMode::kPolars : detail::XesFrameCaseKeyMode::kPandasFrame);
-      const auto typed = polars ? std::nullopt : detail::xes_typed_column(table, options.case_id_key);
+      // Round IE: a column of ints past int64 is typed too (a uint64
+      // column beside gaps is float64).
+      const auto typed = polars ? std::nullopt : detail::xes_typed_column(table, options.case_id_key, false, true);
       const bool equal_gaps = typed && (typed->dtype == detail::XesFrameDtype::kFloat ||
                                         typed->dtype == detail::XesFrameDtype::kNaNFloat ||
                                         typed->dtype == detail::XesFrameDtype::kDatetime);

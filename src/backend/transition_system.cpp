@@ -20,6 +20,7 @@
 #include "pandas_diagnostics_frame.hpp"
 #include "frame_typed_activities.hpp"
 #include "xes_frame_columns.hpp"
+#include "frame_key_column.hpp"
 
 namespace minera {
 namespace {
@@ -1054,6 +1055,9 @@ std::vector<TraceSequence> xes_frame_sequences(const EventTable& source, bool po
       const auto* id = cell(row, *case_at);
       keys.push_back({id ? python::from_attribute(*id) : python::real(std::numeric_limits<double>::quiet_NaN())});
     }
+    // Round IE: an int of a float64 case column is its float.
+    const auto case_dtype = detail::frame_key_dtype(table, *case_at);
+    for (auto& key : keys) key[0] = detail::frame_key_object(key[0], case_dtype);
     for (auto& group : groupby_object_dates(keys)) groups.push_back(std::move(group.rows));
   }
   // A column of other kinds than text reads each cell's Python object (round

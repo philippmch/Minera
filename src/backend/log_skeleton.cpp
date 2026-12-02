@@ -23,6 +23,7 @@
 #include "pandas_diagnostics_frame.hpp"
 #include "xes_frame_columns.hpp"
 #include "xes_frame_activity.hpp"
+#include "frame_key_column.hpp"
 
 namespace minera {
 namespace {
@@ -857,6 +858,10 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
     const auto* id = frame.cell(row, frame.case_at);
     keys.push_back({id ? python::from_attribute(*id) : python::real(std::numeric_limits<double>::quiet_NaN())});
   }
+  // Round IE: an int of a float64 case column is its float (2**63 and
+  // 2**63 + 1 one case).
+  const auto case_dtype = detail::frame_key_dtype(table, frame.case_at);
+  for (auto& key : keys) key[0] = detail::frame_key_object(key[0], case_dtype);
   for (auto& group : groupby_object_dates(keys)) frame.groups.push_back(std::move(group.rows));
   if (frame.typed) type_skeleton_labels(frame);
   for (std::size_t row = 0; row < table.rows.size(); ++row) {

@@ -2888,7 +2888,7 @@ void name_footprint_objects(minera::Footprint& footprint, const minera::EventLog
 // column (int64 becomes float64: '42.0'). The Polars copy shifts no dtype
 // and reads a NaN as null: a null activity, in no pair.
 void name_frame_footprint_objects(minera::Footprint& footprint, const minera::EventTable& table,
-                                  const std::string& activity_key, bool polars) {
+                                  const std::string& activity_key, bool polars, bool xes_frame = false) {
   using minera::detail::FrameKeyDtype;
   const auto found = std::find(table.columns.begin(), table.columns.end(), activity_key);
   if (found == table.columns.end()) return;
@@ -2922,6 +2922,33 @@ void name_frame_footprint_objects(minera::Footprint& footprint, const minera::Ev
   // A column without any value (a CSV column read as all NaN) is float64.
   if (std::all_of(cells.begin(), cells.end(), [](const auto& cell) { return minera::python::is_missing(cell); }))
     dtype = FrameKeyDtype::kFloat64;
+  // Round IE (observed black-box): read_xes' frame holds a valueless
+  // string or id (`<string key="K1"/>`) as None and an event without the key
+  // as NaN. pandas types the column as xes_frame_cells models it (a None
+  // stops the int range check: [-1, 2**63, None] is float64, round HJ), and
+  // lists a None of an object column as None beside the NaN gaps.
+  bool none_cells = false, nan_cells = false;
+  if (xes_frame) {
+    minera::detail::XesFrameDtype typed{};
+    if (const auto typed_cells = minera::detail::xes_frame_cells(table, at, polars, &typed, true)) {
+      using D = minera::detail::XesFrameDtype;
+      switch (typed) {
+        case D::kDatetime: dtype = FrameKeyDtype::kDatetime; break;
+        case D::kString: dtype = FrameKeyDtype::kStr; break;
+        case D::kInt: dtype = FrameKeyDtype::kInt64; break;
+        case D::kFloat:
+        case D::kNaNFloat: dtype = FrameKeyDtype::kFloat64; break;
+        case D::kBool: dtype = FrameKeyDtype::kBool; break;
+        case D::kObject:
+        case D::kNoneObject: dtype = FrameKeyDtype::kObject; break;
+      }
+      for (const auto& cell : *typed_cells) {
+        none_cells = none_cells || cell.kind == minera::detail::PlusCellKind::kNone;
+        nan_cells = nan_cells || cell.kind == minera::detail::PlusCellKind::kNaN ||
+                    cell.kind == minera::detail::PlusCellKind::kNaT;
+      }
+    }
+  }
   // A pandas gap the variant lists (an event without the key, a CSV cell
   // read as NaN) is NaN, or NaT in a datetime64 column; the Polars copy's
   // null stays None (round ID, observed black-box).
@@ -2935,6 +2962,15 @@ void name_frame_footprint_objects(minera::Footprint& footprint, const minera::Ev
       if (include_null) items.insert(label);
       include_null = false;
     };
+    if (none_cells && dtype == FrameKeyDtype::kObject) {
+      // The activities are the column's unique objects: None, and NaN
+      // beside it when the column has both kinds of gap.
+      if (footprint.activities_include_null) {
+        footprint.activities.insert("None");
+        if (nan_cells) footprint.activities.insert(gap);
+      }
+      footprint.activities_include_null = false;
+    }
     rename(footprint.activities, footprint.activities_include_null, gap);
     rename(footprint.start_activities, footprint.start_activities_include_null, boundary);
     rename(footprint.end_activities, footprint.end_activities_include_null, boundary);
@@ -2942,7 +2978,7 @@ void name_frame_footprint_objects(minera::Footprint& footprint, const minera::Ev
   if (dtype == FrameKeyDtype::kStr) return name_gaps();
   // Integers past int64 make the column uint64 (all non-negative, within
   // its range; shifted to float64 too) or object (no shift conversion).
-  const bool shift_to_float = dtype == FrameKeyDtype::kInt64 && !int_objects;
+  const bool shift_to_float = dtype == FrameKeyDtype::kInt64 && (xes_frame || !int_objects);
   const auto as_real = [](const minera::python::Scalar& value) {
     if (value.kind != minera::python::Scalar::Kind::kInt) return value;
     return minera::python::real((value.negative ? -1.0 : 1.0) * std::strtod(value.digits.c_str(), nullptr));
@@ -3387,7 +3423,8 @@ minera::FootprintsAnalysis analyze_footprints_models(
         *dataframe, frame_options);
     if (active_source && (active_source->file().format == "xes" || typed) &&
         active_source->selected_kind() == minera::EventDataKind::kEventTable)
-      name_frame_footprint_objects(*analysis.entire_dataframe, *dataframe, frame_options.activity_attribute, false);
+      name_frame_footprint_objects(*analysis.entire_dataframe, *dataframe, frame_options.activity_attribute, false,
+                                   !typed);
   }
   if (options.discovery_variants.contains("polars_lazyframes")) {
     auto typed = csv_typed_frame(minera::EventDataKind::kLazyEventTable);
@@ -3409,7 +3446,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
       std::optional<minera::EventTable> materialized;
       const auto* table = active_source->checked_table_if_available();
       if (!table) table = &materialized.emplace(lazy_dataframe->materialize());
-      name_frame_footprint_objects(*analysis.polars_lazyframes, *table, frame_options.activity_attribute, true);
+      name_frame_footprint_objects(*analysis.polars_lazyframes, *table, frame_options.activity_attribute, true, true);
     }
   }
   if (options.discovery_variants.contains("trace_by_trace")) {
@@ -3688,6 +3725,63 @@ std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::
     return minera::frame_dfg_start_order(log, true, columns.empty() ? nullptr : &columns);
   }
   return minera::frame_dfg_start_order(log);
+}
+
+// Round IE (observed black-box against pm4py 2.7.22, pandas 3.0.5, Polars
+// 1.44.1): pm4py.discover_dfg and discover_performance_dfg on an XES upload's
+// frame (the pandas frame of the log and dataframe shapes, the Polars copy of
+// the lazyframe shape) first run check_pandas_dataframe_columns with the
+// case, activity and timestamp keys over the columns as read_xes types them
+// (a trace concept:name of ints, floats, booleans or dates is no text: "the
+// case ID column should be of type string."; a gap: "... should not contain
+// any empty value."), then pandas' get_dfg_graph sorts by case and timestamp,
+// and a case column of objects pandas cannot order (dates beside numbers)
+// raises Categorical's TypeError. The routes built on that DFG alone (the DFG
+// playouts, the stochastic map from the performance DFG) raise them; the
+// mine's process map keeps its graph (declared, GU1-2 and HZ).
+void check_xes_frame_dfg(const MinedSession& session) {
+  const auto* source = session.active_source.get();
+  if (!source || source->file().format != "xes") return;
+  const bool polars = source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+  std::optional<minera::EventTable> materialized;
+  const minera::EventTable* table = source->checked_table_if_available();
+  if (!table && polars)
+    if (const auto* lazy = source->checked_lazy_if_available()) table = &materialized.emplace(lazy->materialize());
+  if (!table) return;
+  std::optional<minera::EventTable> storage;
+  const auto& present = minera::detail::xes_frame_present_columns(*table, storage, polars);
+  minera::EventTable typed = present;
+  std::vector<std::string> dtypes;
+  for (std::size_t column = 0; column < present.columns.size(); ++column) {
+    minera::detail::XesFrameDtype dtype{};
+    if (!minera::detail::xes_frame_cells(present, column, polars, &dtype, true)) return;  // outside the model
+    using D = minera::detail::XesFrameDtype;
+    switch (dtype) {
+      case D::kDatetime: dtypes.emplace_back(polars ? "Datetime(time_unit='us', time_zone='UTC')" : "datetime64[us, UTC]"); break;
+      case D::kString: dtypes.emplace_back(polars ? "String" : "str"); break;
+      case D::kInt: dtypes.emplace_back(polars ? "Int64" : "int64"); break;
+      case D::kFloat:
+      case D::kNaNFloat: dtypes.emplace_back(polars ? "Float64" : "float64"); break;
+      case D::kBool: dtypes.emplace_back(polars ? "Boolean" : "bool"); break;
+      case D::kObject:
+      case D::kNoneObject: dtypes.emplace_back(polars ? "String" : "object"); break;
+    }
+  }
+  typed.dtypes = std::move(dtypes);
+  typed.categorical_dtypes.clear();
+  minera::check_dataframe_columns(typed, minera::DataFrameColumnOptions{std::string("concept:name"),
+                                                                       std::string("case:concept:name"),
+                                                                       std::string("time:timestamp"), std::nullopt,
+                                                                       polars});
+  if (polars) return;
+  const auto found = std::find(present.columns.begin(), present.columns.end(), "case:concept:name");
+  if (found == present.columns.end()) return;
+  const auto at = static_cast<std::size_t>(found - present.columns.begin());
+  std::vector<minera::python::Scalar> cells;
+  for (const auto& row : present.rows)
+    cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+  const auto column = minera::detail::frame_key_column(std::move(cells));
+  if (column.dtype == minera::detail::FrameKeyDtype::kObject) (void)minera::detail::frame_key_pandas_ranks(column);
 }
 
 // pm4py's eventually-follows graph on an upload's pandas frame with a
@@ -15225,6 +15319,7 @@ void handle_stochastic_map(const httplib::Request& request,
       skipped = report.skipped_traces;
       owned_net = it->second;
     } else {
+      check_xes_frame_dfg(*session);  // round IE
       // pm4py's frame DFG and performance DFG read an upload's
       // start_timestamp column (rounds GU, GV).
       const auto& log = require_prepared_log(*session);
@@ -15587,6 +15682,7 @@ void handle_playout(const httplib::Request& request,
         return audited_has_param(request, std::string(name));
       };
       auto options = minera::parse_dfg_playout_params(lookup, present);
+      check_xes_frame_dfg(*session);  // round IE
       if (options.traces > 10000 || options.max_events_per_trace > 10000 ||
           options.max_variants > 100000 ||
           options.max_occurrences_per_activity > 100 ||

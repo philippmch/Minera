@@ -76,7 +76,7 @@ inline std::vector<std::optional<std::string>> xes_frame_case_keys(const EventTa
     if (!python::is_missing(cell)) {
       keys[row] = mode == XesFrameCaseKeyMode::kPolars && frame_key_polars_string(column.dtype)
                       ? "S" + python::str(cell)
-                      : python::identity(cell);
+                      : python::identity(frame_key_object(cell, column.dtype));  // round IE
       continue;
     }
     switch (mode) {

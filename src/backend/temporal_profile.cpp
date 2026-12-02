@@ -1362,12 +1362,11 @@ TemporalProfile discover_temporal_profile_xes_frame(
     // Polars' String copy of an object column holds str() of each id, so
     // True and 'True' are one case.
     bool polars_text = false;
-    if (polars) {
-      std::vector<python::Scalar> cells;
-      for (const auto& row : table.rows)
-        cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
-      polars_text = detail::frame_key_column(std::move(cells)).dtype == detail::FrameKeyDtype::kObject;
-    }
+    std::vector<python::Scalar> cells;
+    for (const auto& row : table.rows)
+      cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+    const auto case_dtype = detail::frame_key_column(std::move(cells)).dtype;
+    if (polars) polars_text = case_dtype == detail::FrameKeyDtype::kObject;
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
       const auto& row = merged ? merged->rows[r] : table.rows[r];
       if (at >= row.size() || !row[at] || row[at]->is_null) continue;
@@ -1375,6 +1374,14 @@ TemporalProfile discover_temporal_profile_xes_frame(
       if (polars_text && !python::is_missing(value)) {
         const auto spelled = python::str(value);
         if (spelled == row[at]->value) continue;
+        if (!merged) merged = table;
+        merged->rows[r][at]->value = spelled;
+        continue;
+      }
+      // Round IE: an int of a float64 case column is its float (2**63 and
+      // 2**63 + 1 one case).
+      if (case_dtype == detail::FrameKeyDtype::kFloat64 && value.kind == python::Scalar::Kind::kInt) {
+        const auto spelled = python::str(detail::frame_key_object(value, case_dtype));
         if (!merged) merged = table;
         merged->rows[r][at]->value = spelled;
         continue;

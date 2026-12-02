@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "frame_key_column.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/event_data.hpp"
 #include "minera/event_log.hpp"
@@ -119,6 +120,9 @@ inline void pandas_diagnostics_case_column(std::vector<EventAttribute>& cells) {
   }
   const bool numbers_only =
       (any_int || any_float || any_nan) && !any_bool && !any_text && !any_date && !any_other && !any_nat;
+  // Ints past uint64, or past int64 beside a negative one, stay Python ints
+  // of an object column (round IE).
+  if (numbers_only && (any_float || any_nan) && any_int && !any_float && frame_key_int_objects(values)) return;
   if (numbers_only && (any_float || any_nan) && any_int) {
     for (std::size_t i = 0; i < cells.size(); ++i) {
       if (values[i].kind != python::Scalar::Kind::kInt) continue;
