@@ -172,6 +172,13 @@ struct DfgStatisticalOptions {
   // are the copy's columns for its plan errors (empty: a CSV frame's own).
   bool polars_frame = false;
   std::vector<std::string> polars_frame_columns;
+  // The error pm4py's performance DFG raises checking an XES upload's frame
+  // before its activity and timestamp keys (a typed or gapped case column,
+  // round IF): the performance variant on the DataFrame path fails with it.
+  std::string frame_check_error;
+  // An XES upload's frame (not its EventStream): each case ordered by its
+  // timestamps as get_dfg_graph sorts read_xes' frame (round IF).
+  bool xes_frame_order = false;
   // Accepted for compatibility with table adapters. The pinned calculation
   // does not consult this opaque calendar value.
   std::any workcalendar;

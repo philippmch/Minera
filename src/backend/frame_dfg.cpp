@@ -95,15 +95,20 @@ std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log) {
 
 std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, bool polars,
                                                         const std::vector<std::string>* columns,
-                                                        bool timestamp_start) {
+                                                        bool timestamp_start, bool xes_timestamp_order) {
   if (!log.dataframe_columns) return std::nullopt;
   const auto& frame = *log.dataframe_columns;
   const DataFrameColumn* column = nullptr;
   for (const auto& entry : frame.columns)
     if (entry.key == "start_timestamp") column = &entry;
   // Each event starting at its timestamp: the frame's timestamp column (an
-  // XES frame lists none; its events hold the timestamps).
-  const bool own_timestamps = timestamp_start && polars && !column;
+  // XES frame lists none; its events hold the timestamps). get_dfg_graph
+  // adds the start column as a copy of the timestamps when the frame has
+  // none and still sorts each case by it (round IF): read_xes' frame keeps
+  // the file's event order, so its cases are sorted here (a CSV frame is
+  // already in format_dataframe's timestamp order; an EventStream keeps the
+  // file's order, so the caller asks for it with `xes_timestamp_order`).
+  const bool own_timestamps = !column && ((timestamp_start && polars) || (xes_timestamp_order && !frame.csv_text));
   DataFrameColumn timestamp_column;
   if (own_timestamps) {
     timestamp_column.key = "time:timestamp";
@@ -214,8 +219,13 @@ std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, boo
       for (std::size_t e = 0; e < events.size(); ++e, ++flat) {
         result.rank[t].push_back(ranks[flat]);
         const auto input = events[e].input_order;
+        // A CSV frame's row is its "@@index"; read_xes' frame row is the
+        // event's input order (traces sharing a case id are merged in the
+        // log, round IF), else its place in the log.
         const std::size_t position =
-            frame.csv_text && input < frame.row_index.size() ? static_cast<std::size_t>(frame.row_index[input]) : flat;
+            frame.csv_text && input < frame.row_index.size() ? static_cast<std::size_t>(frame.row_index[input])
+            : !frame.csv_text && own_timestamps                ? input
+                                                               : flat;
         rows.push_back(Row{t, e, ranks[flat], position, parse_timestamp_exact(events[e].timestamp), flat});
       }
     }

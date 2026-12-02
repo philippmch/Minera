@@ -2289,14 +2289,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "15479",
+        "Content-Length": "15484",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "xes-custom-clock-legacy-log.response.json",
         "path": "src/frontend/tests/fixtures/active-source-workbench/captures/xes-custom-clock-legacy-log.response.json",
-        "bytes": 15479,
-        "sha256": "a13204333ee0e10664901cc4760c9135be2db44c8204616f93d160f175a1ee9f",
+        "bytes": 15484,
+        "sha256": "254eccfbc2b8961534af77809104c05bfbcfdb40c8b432984adf3296f40c27ff",
         "status": 200
       },
       "exports": {},
@@ -2396,14 +2396,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "64799",
+        "Content-Length": "64804",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "xes-custom-clock-native-flat-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/active-source-workbench/captures/xes-custom-clock-native-flat-dataframe.response.json",
-        "bytes": 64799,
-        "sha256": "7f4006663fd137c0c105c518a3891aae2a7761e7be41bc998488c7c9f34281a9",
+        "bytes": 64804,
+        "sha256": "914a3feba593211b5d88274ebed3ca070cc1b52111266ef1c82de51e6b0842ee",
         "status": 200
       },
       "exports": {},
@@ -2450,14 +2450,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "70073",
+        "Content-Length": "70078",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "xes-custom-clock-native-flat-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/active-source-workbench/captures/xes-custom-clock-native-flat-lazyframe.response.json",
-        "bytes": 70073,
-        "sha256": "f1c66fece86c5351d3a9c8adbc0def8991112236cd9d8ba59498e4537ba7fb88",
+        "bytes": 70078,
+        "sha256": "f04a1d52cbc5751e0a1c8e29d6884ce4a883a7d048a993d80a6bd167159b9603",
         "status": 200
       },
       "exports": {},

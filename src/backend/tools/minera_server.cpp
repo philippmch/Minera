@@ -3717,14 +3717,47 @@ std::vector<std::string> polars_frame_dfg_columns(const minera::ActiveEventSourc
 // pandas frame's (the log shape's process map reads the frame too), or the
 // Polars copy's on the lazy shape; nullopt for other sources or a frame
 // without a start_timestamp column.
+std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bool default_keys);
+
+// An XES upload mined as its log or a frame: pm4py's DFG reads read_xes' frame
+// and sorts each case by timestamp (round IF); its EventStream keeps the
+// file's order.
+bool xes_frame_dfg_order(const minera::ActiveEventSource* source) {
+  return source && source->file().format == "xes" && source->selected_kind() != minera::EventDataKind::kEventStream;
+}
+
 std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::ActiveEventSource* source,
                                                                   const minera::EventLog& log) {
   if (!dataframe_performance_source(source)) return std::nullopt;
+  std::optional<minera::FrameDfgStartOrder> order;
+  const bool xes_order = xes_frame_dfg_order(source);
   if (polars_frame_source(source)) {
     const auto columns = polars_frame_dfg_columns(*source);
-    return minera::frame_dfg_start_order(log, true, columns.empty() ? nullptr : &columns);
+    order = minera::frame_dfg_start_order(log, true, columns.empty() ? nullptr : &columns, false, xes_order);
+  } else {
+    order = minera::frame_dfg_start_order(log, false, nullptr, false, xes_order);
   }
-  return minera::frame_dfg_start_order(log);
+  // Round IF: pm4py's performance DFG on read_xes' frame fails its column
+  // checks first (a typed or gapped case column): the process map's edges
+  // stay untimed with that error, as a start column of no dates leaves them.
+  // The column checks read the session's own keys: a custom activity or
+  // timestamp key (an XES upload mined on `clock`) checks the case column only.
+  bool default_keys = true;
+  for (const auto& trace : log.traces) {
+    for (const auto& event : trace.events)
+      if ((!event.timestamp_source_key.empty() && event.timestamp_source_key != "time:timestamp") ||
+          (!event.activity_source_key.empty() && event.activity_source_key != "concept:name")) {
+        default_keys = false;
+        break;
+      }
+    if (!default_keys) break;
+  }
+  if (order)
+    if (auto error = xes_frame_dfg_case_error(source, default_keys); !error.empty()) {
+      order->subtraction_error = error;
+      order->business_hours_error = std::move(error);
+    }
+  return order;
 }
 
 // Round IE (observed black-box against pm4py 2.7.22, pandas 3.0.5, Polars
@@ -3739,22 +3772,70 @@ std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::
 // raises Categorical's TypeError. The routes built on that DFG alone (the DFG
 // playouts, the stochastic map from the performance DFG) raise them; the
 // mine's process map keeps its graph (declared, GU1-2 and HZ).
+// pm4py's check_pandas_dataframe_columns over read_xes' frame (or its
+// Polars copy) with the default case and activity keys and `timestamp_key`;
+// false when the frame is outside the model (no check run).
+bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
+                             const std::optional<std::string>& timestamp_key,
+                             const minera::EventTable** checked = nullptr,
+                             std::optional<minera::EventTable>* keep = nullptr);
+
+// get_dfg_graph's sort of read_xes' frame after the column checks: an object
+// case column pandas cannot order raises Categorical's TypeError.
+void check_xes_frame_dfg_source(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
+                                const std::optional<std::string>& timestamp_key) {
+  std::optional<minera::EventTable> keep;
+  const minera::EventTable* checked = nullptr;
+  if (!check_xes_frame_columns(source, activity_key, timestamp_key, &checked, &keep) || !checked) return;
+  if (source->selected_kind() == minera::EventDataKind::kLazyEventTable) return;
+  const auto& present = *checked;
+  const auto found = std::find(present.columns.begin(), present.columns.end(), "case:concept:name");
+  if (found == present.columns.end()) return;
+  const auto at = static_cast<std::size_t>(found - present.columns.begin());
+  std::vector<minera::python::Scalar> cells;
+  for (const auto& row : present.rows)
+    cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+  const auto column = minera::detail::frame_key_column(std::move(cells));
+  if (column.dtype == minera::detail::FrameKeyDtype::kObject) (void)minera::detail::frame_key_pandas_ranks(column);
+}
+
 void check_xes_frame_dfg(const MinedSession& session) {
-  const auto* source = session.active_source.get();
-  if (!source || source->file().format != "xes") return;
+  check_xes_frame_dfg_source(session.active_source.get(), std::string("concept:name"), std::string("time:timestamp"));
+}
+
+// The error pm4py's frame DFG raises on an XES upload's frame (round IF): the
+// column checks of the frame and its case column (with `default_keys` the
+// concept:name and time:timestamp columns too), then the sort's TypeError;
+// empty when it passes.
+std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bool default_keys) {
+  if (!xes_frame_dfg_order(source)) return {};
+  try {
+    check_xes_frame_dfg_source(source, default_keys ? std::optional<std::string>("concept:name") : std::nullopt,
+                               default_keys ? std::optional<std::string>("time:timestamp") : std::nullopt);
+  } catch (const std::invalid_argument& error) {
+    return error.what();
+  }
+  return {};
+}
+
+bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
+                             const std::optional<std::string>& timestamp_key,
+                             const minera::EventTable** checked, std::optional<minera::EventTable>* keep) {
+  if (!source || source->file().format != "xes") return false;
   const bool polars = source->selected_kind() == minera::EventDataKind::kLazyEventTable;
   std::optional<minera::EventTable> materialized;
   const minera::EventTable* table = source->checked_table_if_available();
   if (!table && polars)
     if (const auto* lazy = source->checked_lazy_if_available()) table = &materialized.emplace(lazy->materialize());
-  if (!table) return;
-  std::optional<minera::EventTable> storage;
+  if (!table) return false;
+  std::optional<minera::EventTable> local;
+  auto& storage = keep ? *keep : local;
   const auto& present = minera::detail::xes_frame_present_columns(*table, storage, polars);
   minera::EventTable typed = present;
   std::vector<std::string> dtypes;
   for (std::size_t column = 0; column < present.columns.size(); ++column) {
     minera::detail::XesFrameDtype dtype{};
-    if (!minera::detail::xes_frame_cells(present, column, polars, &dtype, true)) return;  // outside the model
+    if (!minera::detail::xes_frame_cells(present, column, polars, &dtype, true)) return false;  // outside the model
     using D = minera::detail::XesFrameDtype;
     switch (dtype) {
       case D::kDatetime: dtypes.emplace_back(polars ? "Datetime(time_unit='us', time_zone='UTC')" : "datetime64[us, UTC]"); break;
@@ -3769,19 +3850,12 @@ void check_xes_frame_dfg(const MinedSession& session) {
   }
   typed.dtypes = std::move(dtypes);
   typed.categorical_dtypes.clear();
-  minera::check_dataframe_columns(typed, minera::DataFrameColumnOptions{std::string("concept:name"),
+  minera::check_dataframe_columns(typed, minera::DataFrameColumnOptions{activity_key,
                                                                        std::string("case:concept:name"),
-                                                                       std::string("time:timestamp"), std::nullopt,
+                                                                       timestamp_key, std::nullopt,
                                                                        polars});
-  if (polars) return;
-  const auto found = std::find(present.columns.begin(), present.columns.end(), "case:concept:name");
-  if (found == present.columns.end()) return;
-  const auto at = static_cast<std::size_t>(found - present.columns.begin());
-  std::vector<minera::python::Scalar> cells;
-  for (const auto& row : present.rows)
-    cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
-  const auto column = minera::detail::frame_key_column(std::move(cells));
-  if (column.dtype == minera::detail::FrameKeyDtype::kObject) (void)minera::detail::frame_key_pandas_ranks(column);
+  if (checked && !polars) *checked = &present;
+  return true;
 }
 
 // pm4py's eventually-follows graph on an upload's pandas frame with a
@@ -4352,6 +4426,11 @@ minera::DfgStatisticalOptions dfg_statistics_for_source(
     options.polars_frame = true;
     options.polars_frame_columns = polars_frame_dfg_columns(*source);
   }
+  // Round IF: a keyed activity checks its own column after the case's.
+  const bool default_keys = (options.activity_attribute.empty() || options.activity_attribute == "concept:name") &&
+                            (options.timestamp_attribute.empty() || options.timestamp_attribute == "time:timestamp");
+  options.frame_check_error = xes_frame_dfg_case_error(source, default_keys);
+  options.xes_frame_order = xes_frame_dfg_order(source);
   return options;
 }
 

@@ -62,10 +62,14 @@ struct FrameDfgStartOrder {
 // frame's columns in its order for the Polars plan error (an XES frame's
 // read_xes order; a CSV frame's own order when null). `timestamp_start`: a
 // Polars copy without a start column starts each event at its timestamp
-// (the business-time UDF's pairs, round GV).
+// (the business-time UDF's pairs, round GV). `xes_timestamp_order`: an XES
+// frame without the column orders each case by its timestamps, as pandas'
+// and Polars' get_dfg_graph sort read_xes' frame (round IF, observed
+// black-box; an EventStream of the upload keeps the file's order).
 [[nodiscard]] std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, bool polars,
                                                                       const std::vector<std::string>* columns = nullptr,
-                                                                      bool timestamp_start = false);
+                                                                      bool timestamp_start = false,
+                                                                      bool xes_timestamp_order = false);
 
 // `graph` with its edges recounted in the order above.
 [[nodiscard]] DirectlyFollowsGraph frame_dfg_graph(const DirectlyFollowsGraph& graph,

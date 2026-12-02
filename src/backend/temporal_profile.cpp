@@ -1334,9 +1334,10 @@ TemporalProfile discover_temporal_profile_xes_frame(
       const auto& row = table.rows[r];
       if (at >= row.size() || !row[at]) continue;
       // Round HL (observed black-box): pandas' groupby drops a pair whose
-      // activity is NaN (a float column's NaN cell) as it drops a gap.
+      // activity is NaN (a float column's NaN cell) as it drops a gap; the
+      // Polars copy reads that NaN as null and drops it too (round IF).
       if (column->cells[r].missing) {
-        if (!polars && !row[at]->is_null) {
+        if (!row[at]->is_null) {
           if (!merged) merged = table;
           merged->rows[r][at]->is_null = true;
         }

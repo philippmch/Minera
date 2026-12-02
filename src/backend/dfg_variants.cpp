@@ -616,7 +616,8 @@ std::optional<DfgPerformance> frame_start_performance_dfg(const EventLog& log, c
   if (!options.timestamp_attribute.empty() && options.timestamp_attribute != "time:timestamp") return std::nullopt;
   const auto order = frame_dfg_start_order(log, options.polars_frame,
                                            options.polars_frame_columns.empty() ? nullptr
-                                                                                : &options.polars_frame_columns);
+                                                                                : &options.polars_frame_columns,
+                                           false, options.xes_frame_order);
   if (!order) {
     // Polars' business-time UDF runs over (timestamp, start) pairs without
     // a start column too, each event starting at its timestamp: its Float64
@@ -704,6 +705,8 @@ DfgStatisticalAnalysis frame_keyed_dfg_statistics(const FrameKeyedActivities& ke
       // The DataFrame path (pm4py.discover_performance_dfg on the upload's
       // frame) checks the key column first: a typed column is no str
       // column, and a str or object column must have no gap.
+      if (options.dataframe_arithmetic && !options.frame_check_error.empty())
+        throw std::invalid_argument(options.frame_check_error);
       if (options.dataframe_arithmetic)
         if (const auto error = frame_activity_column_error(keyed); !error.empty())
           throw std::invalid_argument(error);
@@ -766,6 +769,8 @@ DfgStatisticalAnalysis discover_dfg_statistics(
   } else if (options.variant == DfgStatisticalVariant::kFrequencyTriples) {
     result.frequency_triples = discover_frequency_triples(log, options);
   } else if (options.variant == DfgStatisticalVariant::kPerformance) {
+    if (options.dataframe_arithmetic && !options.frame_check_error.empty())
+      throw std::invalid_argument(options.frame_check_error);
     if (auto frame = frame_start_performance_dfg(log, log, options))
       result.performance_dfg = std::move(*frame);
     else

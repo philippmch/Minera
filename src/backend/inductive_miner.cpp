@@ -2568,7 +2568,11 @@ EventLog event_data_to_log(const EventDataView& data,
         gap_activities && indexed.input_order < gap_activities->size() &&
                 !(*gap_activities)[indexed.input_order].empty() && !present(indexed.record, options.activity_key)
             ? (*gap_activities)[indexed.input_order]
-            : required_record_value(indexed.record, options.activity_key, "activity", indexed.input_order);
+            // Round IF: read_xes keeps an empty string value as the label ''.
+            : xes_frame && present(indexed.record, options.activity_key) &&
+                      present(indexed.record, options.activity_key)->xes_public_shape == XesPublicShape::kNative
+                  ? present(indexed.record, options.activity_key)->value
+                  : required_record_value(indexed.record, options.activity_key, "activity", indexed.input_order);
     if (time_codes || polars_typed) {
       // Only the codes order the case: the value is kept as it reads.
       if (const auto* field = present(indexed.record, options.timestamp_key)) timestamp = field->value;

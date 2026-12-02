@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IE (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IF (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12478,6 +12478,79 @@ routes, 78 discovery variants, 141 families; 297 fail on ID's binary). The
 16 manifests replayed 2,673 responses unchanged. Full build 0 errors
 (898 steps); full ctest 721/721 passed (-j2, 28 min). No frontend or script change.
 Harness and probes: `review-harness/round-ie/`.
+
+Round IF re-reviewed IE. IE's CI run 46836927854 passed Linux, macOS, the
+parity verifier, the frontend and the script tests (Windows still running
+at handoff).
+IF1 pm4py's frame DFG on an XES session (the process map's performance
+edges, the DFG performance variant, the stochastic map's performance_dfg
+source and the DFG playout; log shape and both frame shapes) reads
+read_xes' frame in file order: get_dfg_graph adds the start_timestamp copy
+and sorts each case by (start, timestamp), a stable lexsort on pandas and an
+unstable sort on the Polars copy (frame_dfg_start_order's
+xes_timestamp_order; rows placed by the event's input order, so traces the
+log merged keep their rows). An EventStream conversion keeps the file order
+and is excluded. Minera paired the events in the log's timestamp order.
+IF2 the same DFG on XES sessions runs check_pandas_dataframe_columns first
+(a case column that is not str, a case or timestamp gap; the session's
+activity and timestamp keys when they are the defaults, the case column
+only for a custom key): the DFG variant raises that error, and the process
+map's performance edges stay untimed with it as edges_error
+(xes_frame_dfg_case_error). Three active-source captures
+(xes-custom-clock-*) were rewritten: the edge is A->B with 60 s, as pm4py
+pairs the frame's rows.
+IF3 alignments of an XES frame session read pandas_utils.get_traces' sorted
+groupby: a float64 case column groups the floats its ints round to (2**63
+and 2**63+1 are one case), as the frame case keys do (xes_frame_replay_log).
+IF4 Inductive keeps a valueless XES attribute's '' label as an activity
+(hfN K6: 9 extra results gone); the Polars temporal profile reads a NaN
+activity cell as null (hfN K2: 16 -> 1 differing, the left one -0.0
+naming).
+Not fixed (declared or carried): /api/dfg-dataframe (8 files) and the
+passed-time route (18) on ieB still pair big ints as Python ints where
+pm4py shifts uint64 or merges float64 cases; b74013 (a null trace id cell
+read as None makes the case column float64, so the dtype message differs)
+and b74011 stay carried; the families' residual classes on hfN (Inductive
+RecursionError texts, Declare/Inductive TypeError operand order, a few LS
+judgments, Alpha 'nan' vs 'None', Polars -0.0 naming) are unchanged; the
+mine's own process map still does not fail on the frame checks (GU1-2/HZ).
+/api/cycle-time with a timestamp key on XES sessions differs from
+pm4py.get_cycle_time on read_xes' frame (its column checks), but the route
+mirrors the classic cycle-time algorithm without those checks (round CW,
+minera_server_upload_frame_routes_tests: KeyError for a missing key,
+AttributeError for an int column, on CSV and XES alike); a check added for
+XES broke that contract and was dropped (if/ct/cyck.py compares the
+simplified interface).
+Sweeps (round-gv `pmapl.py`, `pmap2.py`, `ptc.py`, round-gu `dfgdf.py`,
+`if/ct/smapdfg2.py`, round-ib `al3.py`, round-hx `fam.py`
+on the new bank ifO and ieB): DFG routes on ieB, 3 shapes, 0 differing
+(before 10 graph and 11 map differences per shape); ifO process map, DFG
+variant, stochastic map, playout and dfg-dataframe 0 differing apart from
+the declared process-map errors; ieB alignments equal
+in cost on every file but b74011. Regression on the final binary: IE's 11
+sweeps (frame variants on hfG/hfA/hnZ/ibC, DFG routes, families on hrT,
+playout fit) identical to IE's outputs.
+Suite: the new IF test (`minera_server_review_if_tests`, 276 cases: 149
+process map, 57 DFG routes, 37 alignments, 33 families; 230 fail on IE's
+binary). The 16 manifests replay 2,673 responses unchanged (after the 3
+rewritten captures). Full build 0 errors (658 steps after IE's); full ctest
+721/722 at first (-j2, 31 min): the upload frame routes test caught the
+keyed cycle-time check above; after dropping it that test and the other 3
+cycle-time server tests pass. No frontend or script change.
+Harness and probes: `review-harness/round-if/`.
+
+Next round (IG) should start by re-reviewing round IF:
+
+- IF's CI run and IE's Windows job;
+- /api/dfg-dataframe and the passed-time route on big-int case ids (uint64
+  shift, float64 merges), and b74013's null trace id;
+- the other routes that read an XES upload's frame order (the performance
+  spectrum, the eventually-follows graph, the temporal and case-duration
+  statistics) against read_xes' row order;
+- the carried items above (b74011, Declare on big-int ids with gaps) and
+  the declared residuals below.
+
+Previous list for round IF (kept for its older items):
 
 Next round (IF) should start by re-reviewing round IE:
 

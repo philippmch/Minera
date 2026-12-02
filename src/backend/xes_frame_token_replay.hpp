@@ -75,10 +75,17 @@ inline XesFrameReplayLog xes_frame_replay_log(const EventDataView& data, const s
     std::vector<std::vector<python::Scalar>> keys;
     keys.reserve(table.rows.size());
     bool any_date = false;
+    std::vector<python::Scalar> cells;
+    cells.reserve(table.rows.size());
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
-      keys.push_back({frame_key_cell(cell(row, *case_at))});
-      any_date = any_date || keys.back().front().kind == python::Scalar::Kind::kDate;
+      cells.push_back(frame_key_cell(cell(row, *case_at)));
+      any_date = any_date || cells.back().kind == python::Scalar::Kind::kDate;
     }
+    // Round IF: the groupby keys the column's own objects, so the ints of a
+    // float64 column (ints beside a gap) group as the floats they round to
+    // (2**63 and 2**63 + 1 are one case).
+    const auto dtype = frame_key_column(cells).dtype;
+    for (const auto& value : cells) keys.push_back({frame_key_object(value, dtype)});
     std::vector<python::Group> grouped;
     try {
       grouped = python::groupby(keys);
