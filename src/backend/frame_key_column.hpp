@@ -43,21 +43,48 @@ inline python::Scalar frame_key_cell(const EventAttribute* field) {
   return python::is_missing(cell) ? python::none() : cell;
 }
 
+// A gap that read_xes holds as None (a valueless key), not NaN: a None cell
+// whose unused flag is set. pandas' inference stops checking the ints' range
+// at the first None (round HJ), so [None, 2**63, -2] is float64.
+inline python::Scalar frame_key_valueless() {
+  auto cell = python::none();
+  cell.boolean = true;
+  return cell;
+}
+inline bool frame_key_is_valueless(const python::Scalar& cell) {
+  return cell.kind == python::Scalar::Kind::kNone && cell.boolean;
+}
+
+// The cell of `column` (round IG): a valueless key is marked; an unnamed
+// trace's case:concept:name cell (and the other first-class columns' null
+// cells without a key) stays a plain gap.
+inline python::Scalar frame_key_cell(const EventAttribute* field, std::string_view column) {
+  if (field && field->is_null && field->container == AttributeContainerKind::kScalar &&
+      (field->first_class_state == FirstClassAttributeState::kNull ||
+       (column != "case:concept:name" && column != "concept:name" && column != "time:timestamp" &&
+        column != "org:resource" && column != "lifecycle:transition")))
+    return frame_key_valueless();
+  return frame_key_cell(field);
+}
+
 // Whether pandas keeps a column of these ints (and gaps) as Python ints in an
 // object column: one past uint64, or one past int64 beside a negative one.
 inline bool frame_key_int_objects(const std::vector<python::Scalar>& cells) {
-  bool above_int64 = false, negative = false, above_uint64 = false;
+  bool above_int64 = false, negative = false, above_uint64 = false, valueless = false;
   const auto compare = [](const std::string& digits, std::string_view limit) {
     return digits.size() != limit.size() ? (digits.size() < limit.size() ? -1 : 1) : digits.compare(limit);
   };
   for (const auto& cell : cells) {
+    valueless = valueless || frame_key_is_valueless(cell);
     if (cell.kind != python::Scalar::Kind::kInt) continue;
-    negative = negative || cell.negative;
-    above_int64 = above_int64 || (cell.negative ? compare(cell.digits, "9223372036854775808") > 0
-                                                : compare(cell.digits, "9223372036854775807") > 0);
+    if (!valueless) {
+      negative = negative || cell.negative;
+      above_int64 = above_int64 || (cell.negative ? compare(cell.digits, "9223372036854775808") > 0
+                                                  : compare(cell.digits, "9223372036854775807") > 0);
+    }
     above_uint64 = above_uint64 || (!cell.negative && compare(cell.digits, "18446744073709551615") > 0);
   }
-  return above_int64 && (negative || above_uint64);
+  return (above_int64 && negative) || above_uint64;
 }
 
 // A cell's object in a column of `dtype`: an int of a float64 column is the
@@ -97,7 +124,8 @@ inline FrameKeyColumn frame_key_column(std::vector<python::Scalar> cells) {
 inline FrameKeyDtype frame_key_dtype(const EventTable& table, std::size_t at) {
   std::vector<python::Scalar> cells;
   cells.reserve(table.rows.size());
-  for (const auto& row : table.rows) cells.push_back(frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+  for (const auto& row : table.rows)
+    cells.push_back(frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, table.columns[at]));
   return frame_key_column(std::move(cells)).dtype;
 }
 

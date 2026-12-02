@@ -1,4 +1,5 @@
 #include "minera/dfg_dataframe.hpp"
+#include "xes_frame_shifted_case.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -69,6 +70,11 @@ struct TableRow {
   std::optional<ParsedExactTimestamp> start_exact;
   // The start cell's rank in a sort of a start column of no dates (round GV).
   std::optional<std::size_t> start_rank;
+  // An XES upload's typed case column (round IG, xes_frame_shifted_case.hpp):
+  // the case's rank in pandas' sort and the key it compares by once shifted.
+  std::optional<std::size_t> case_rank;
+  std::optional<std::string> shifted_case;
+  bool typed_case = false;
   std::optional<double> cost;
   // This is assigned after adapter sorting. It is the fallback index used by
   // both pair-producing adapters when no source index column is available.
@@ -637,7 +643,9 @@ void sort_rows(std::vector<TableRow>& rows, const DfgTableOptions& options,
   }
   std::stable_sort(rows.begin(), rows.end(), [&](const TableRow& lhs,
                                                  const TableRow& rhs) {
-    if (lhs.case_value != rhs.case_value) {
+    if (lhs.case_rank && rhs.case_rank) {
+      if (*lhs.case_rank != *rhs.case_rank) return *lhs.case_rank < *rhs.case_rank;
+    } else if (lhs.case_value != rhs.case_value) {
       if (pandas && (!lhs.case_value || !rhs.case_value)) return !rhs.case_value;
       return lhs.case_value < rhs.case_value;
     }
@@ -1123,9 +1131,9 @@ PairPositions graph_pairs(const std::vector<TableRow>& rows,
     for (std::size_t i = 0; i + options.window < rows.size() + 1; ++i) {
       const auto target = i + options.window;
       if (target >= rows.size()) break;
-      if (rows[i].case_value && rows[target].case_value &&
-          *rows[i].case_value == *rows[target].case_value)
-        pairs.emplace_back(i, target);
+      const auto& source = rows[i].typed_case ? rows[i].shifted_case : rows[i].case_value;
+      const auto& next = rows[target].typed_case ? rows[target].shifted_case : rows[target].case_value;
+      if (source && next && *source == *next) pairs.emplace_back(i, target);
     }
     return pairs;
   }
@@ -1144,6 +1152,32 @@ PairPositions graph_pairs(const std::vector<TableRow>& rows,
   }
   std::sort(pairs.begin(), pairs.end());
   return pairs;
+}
+
+// pandas' get_dfg_graph on an XES upload's frame (round IG, observed
+// black-box): the rows sort by the typed case column (a mix pandas cannot
+// order raises), and each row pairs with the next one whose case equals its
+// own after the shift: an int64 or uint64 column compares as float64 there,
+// so neighbouring ids that round to one float pair across their cases; a
+// float64 column merges them; a gap pairs with no row.
+void type_xes_frame_cases(const EventTable& table, const DfgTableOptions& options,
+                          std::vector<TableRow>& rows) {
+  const auto at = alias_column(table, options.case_id_attribute, SelectorRole::kCase);
+  if (!at) return;
+  const auto column = detail::shifted_case_column(table, *at);
+  std::vector<std::size_t> all(table.rows.size());
+  std::iota(all.begin(), all.end(), std::size_t{0});
+  std::vector<std::size_t> ranks;
+  if (options.sort_caseid_required && options.sort_timestamp_along_case_id)
+    ranks = detail::shifted_case_ranks(column, all);
+  for (auto& row : rows) {
+    const auto position = row.original_position;
+    if (position >= table.rows.size()) continue;
+    row.typed_case = true;
+    row.case_value = column.held[position];
+    row.shifted_case = column.shifted[position];
+    if (!ranks.empty()) row.case_rank = ranks[position];
+  }
 }
 
 DfgTableResult discover_table_dfg(const EventTable& table,
@@ -1181,6 +1215,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
                         false, options.measure == DfgTableMeasure::kCost, false,
                         backend == DfgTableBackend::kPandas,
                         requires_completion);
+  if (!polars && detail::xes_frame_case_typing()) type_xes_frame_cases(table, options, rows);
   sort_rows(rows, options, polars, !polars, polars);
   assign_generated_indices(rows);
   const auto pairs = graph_pairs(rows, options, backend);

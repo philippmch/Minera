@@ -78,7 +78,7 @@ inline XesFrameReplayLog xes_frame_replay_log(const EventDataView& data, const s
     std::vector<python::Scalar> cells;
     cells.reserve(table.rows.size());
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
-      cells.push_back(frame_key_cell(cell(row, *case_at)));
+      cells.push_back(frame_key_cell(cell(row, *case_at), table.columns[*case_at]));
       any_date = any_date || cells.back().kind == python::Scalar::Kind::kDate;
     }
     // Round IF: the groupby keys the column's own objects, so the ints of a

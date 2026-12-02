@@ -245,6 +245,7 @@
 #include "minera/passed_time.hpp"
 #include "minera/service_time.hpp"
 #include "minera/rework.hpp"
+#include "../xes_frame_shifted_case.hpp"
 #include "minera/performance_spectrum.hpp"
 #include "minera/batches.hpp"
 #include "minera/petri_net.hpp"
@@ -3794,7 +3795,7 @@ void check_xes_frame_dfg_source(const minera::ActiveEventSource* source, const s
   const auto at = static_cast<std::size_t>(found - present.columns.begin());
   std::vector<minera::python::Scalar> cells;
   for (const auto& row : present.rows)
-    cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+    cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, present.columns[at]));
   const auto column = minera::detail::frame_key_column(std::move(cells));
   if (column.dtype == minera::detail::FrameKeyDtype::kObject) (void)minera::detail::frame_key_pandas_ranks(column);
 }
@@ -4335,6 +4336,33 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
           throw std::invalid_argument("TypeError: Invalid comparison between dtype=" + dtype + " and ndarray");
       }
     }
+    // Round IG (observed black-box): pm4py.discover_eventually_follows_graph
+    // first runs check_pandas_dataframe_columns over read_xes' frame (its
+    // Polars copy on the lazy shape): the case column, then the activity and
+    // timestamp columns of the session's default keys (a custom activity or
+    // timestamp key checks the case column only; K checks below). The
+    // EventStream shape reads no frame.
+    bool sort_check_after_key = false;
+    if (xes_frame_dfg_order(source)) {
+      bool default_keys = true;
+      for (const auto& trace : log.traces) {
+        for (const auto& event : trace.events)
+          if ((!event.timestamp_source_key.empty() && event.timestamp_source_key != "time:timestamp") ||
+              (!event.activity_source_key.empty() && event.activity_source_key != "concept:name")) {
+            default_keys = false;
+            break;
+          }
+        if (!default_keys) break;
+      }
+      // Then its sort by case (and the timestamp): an object case column
+      // pandas cannot order raises Categorical's TypeError (after K's
+      // checks when K is given).
+      const auto activity_key = default_keys ? std::optional<std::string>("concept:name") : std::nullopt;
+      if (keyed) (void)check_xes_frame_columns(source, activity_key, std::nullopt);
+      else check_xes_frame_dfg_source(source, activity_key, default_keys ? std::optional<std::string>("time:timestamp")
+                                                                         : std::nullopt);
+      sort_check_after_key = keyed;
+    }
     // read_xes's frame (Polars' copy on the lazy shape).
     std::optional<minera::EventTable> storage;
     const auto& table = minera::detail::xes_frame_present_columns(source->checked_table(), storage, polars);
@@ -4352,7 +4380,8 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
     if (datetime)
       for (const auto& cell : times->cells) gap = gap || minera::detail::xes_cell_null(cell);
     if (keyed) check_key(table.columns, times.has_value(), datetime, gap);
-    else if (!times || (polars && (!datetime || gap))) return std::nullopt;
+    if (sort_check_after_key) check_xes_frame_dfg_source(source, std::nullopt, std::nullopt);
+    if (!keyed && (!times || (polars && (!datetime || gap)))) return std::nullopt;
     if (!has("case:concept:name")) return std::nullopt;
     const auto cases = minera::detail::xes_typed_column(table, "case:concept:name", polars);
     if (!cases) return std::nullopt;
@@ -8716,6 +8745,9 @@ void handle_timing_discovery(const httplib::Request& request,
         const auto kind = params.spectrum.variant == minera::PerformanceSpectrumVariant::kDataframe || params.spectrum.variant == minera::PerformanceSpectrumVariant::kDataframeDisconnected
             ? minera::EventDataKind::kEventTable : params.spectrum.variant == minera::PerformanceSpectrumVariant::kLazyframe || params.spectrum.variant == minera::PerformanceSpectrumVariant::kLazyframeDisconnected
             ? minera::EventDataKind::kLazyEventTable : minera::EventDataKind::kEventLog;
+        // The frame variants read read_xes' typed case column and NaT cells,
+        // the log variants its legacy log's unnamed traces (round IG).
+        const minera::detail::XesFrameCaseTyping typed_cases(xes_frame_dfg_order(session->active_source.get()));
         return minera::compute_performance_spectrum(cached_source_view(*session,kind),params.spectrum_activities,params.spectrum);
       }();
       for (const auto& activity : spectrum->activities) graph.ensure_activity(activity);
@@ -16274,6 +16306,9 @@ void handle_dfg_dataframe(const httplib::Request& request,
     if (params.dfg_operation == minera::DfgTableOperation::kGraph) {
       if (params.dfg_backend == minera::DfgTableBackend::kPandas) {
         const auto frame_start = dfg_frame_start_ranks(*session, table, frame_table.has_value());
+        // pandas pairs read_xes' typed case column (round IG).
+        const minera::detail::XesFrameCaseTyping typed_cases(!frame_table &&
+                                                             xes_frame_dfg_order(session->active_source.get()));
         response.set_content(
             minera::serialize_dfg_dataframe_json(
                 minera::discover_pandas_dfg(table, params.dfg_table_options, csv_frame,

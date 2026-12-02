@@ -535,7 +535,8 @@ inline void check_xes_frame_columns(const EventDataView& data, XesFrameFamily fa
     const auto at = column_at(name);
     std::vector<python::Scalar> cells;
     cells.reserve(table.rows.size());
-    for (const auto& row : table.rows) cells.push_back(frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+    for (const auto& row : table.rows)
+      cells.push_back(frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, name));
     return frame_key_column(std::move(cells));
   };
   if (start_held && family == XesFrameFamily::kTemporalProfile && start_key != timestamp_key && has(timestamp_key) &&

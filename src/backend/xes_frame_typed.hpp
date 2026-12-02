@@ -30,6 +30,7 @@
 #include "polars_missing_column.hpp"
 #include "polars_sort.hpp"
 #include "python_scalar.hpp"
+#include "xes_frame_columns.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -164,7 +165,12 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
     if (column < row.size() && row[column] && row[column]->xes_public_shape != XesPublicShape::kAbsent) {
       const auto& cell = *row[column];
       const auto* number = std::get_if<double>(&cell.typed_value);
-      if (cell.xes_public_shape == XesPublicShape::kNone || (cell.is_null && cell.container == AttributeContainerKind::kScalar &&
+      if (column < table.columns.size() && !xes_frame_cell_present(table.columns[column], row[column])) {
+        // Round IG (observed black-box): an unnamed trace's case:concept:name
+        // cell is no key (a NaN gap), not None, so [gap, 3, -1, 2**63] stays
+        // an object column.
+        kind = Cell::kGap;
+      } else if (cell.xes_public_shape == XesPublicShape::kNone || (cell.is_null && cell.container == AttributeContainerKind::kScalar &&
                                                              !cell.scalar_wrapper && cell.children.empty())) {
         kind = Cell::kNone;
       } else if (cell.xes_public_shape == XesPublicShape::kWrapper || cell.scalar_wrapper || cell.scalar_children_list ||

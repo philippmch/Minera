@@ -4,6 +4,7 @@
 
 #include "frame_cells.hpp"
 #include "minera/frame_keys.hpp"
+#include "xes_frame_shifted_case.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -49,6 +50,31 @@ std::optional<ParsedExactTimestamp> Frame::date(const Trace& trace, const Event&
 std::string Frame::cell_type(const Trace& trace, const Event& event, const std::string& key) const {
   const auto value = cell(trace, event, key);
   return value ? python::type_name(*value) : std::string("float");
+}
+
+TypedCaseColumn typed_case_column(const Frame& frame) {
+  TypedCaseColumn result;
+  const auto rows = frame_rows(frame.log());
+  const auto& columns = frame.log().dataframe_columns;
+  if (!columns || columns->csv_text) {
+    for (const auto& row : rows) result.cells.push_back(frame.cell(row.trace, row.event, "case:concept:name"));
+    return result;
+  }
+  result.xes = true;
+  std::vector<python::Scalar> raw;
+  raw.reserve(rows.size());
+  for (const auto& row : rows) {
+    const auto& trace = row.trace;
+    // The trace's own attribute: a null one is a valueless key (None).
+    if (trace.case_id_attribute) raw.push_back(detail::frame_key_cell(&*trace.case_id_attribute, ""));
+    else if (trace.case_id_state == FirstClassAttributeState::kMissing && trace.case_id.empty()) raw.push_back(python::none());
+    else raw.push_back(python::text(trace.case_id));
+  }
+  const auto column = detail::shifted_case_column(std::move(raw));
+  result.int_column = column.column.dtype == detail::FrameKeyDtype::kInt64;
+  for (const auto& cell : column.column.cells)
+    result.cells.push_back(python::is_missing(cell) ? std::nullopt : std::optional<python::Scalar>(cell));
+  return result;
 }
 
 std::vector<CaseCells> case_cells(const Frame& frame, const std::string& key) {

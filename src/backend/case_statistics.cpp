@@ -177,8 +177,12 @@ void frame_cases(const EventLog& log, const CaseStatisticsOptions& options,
   bool nanosecond_unit = false;
   // In the frame's row order (an XES upload's file order: a case column
   // other than the traces' names groups rows of several traces; round BG).
+  // The case column as read_xes types an XES upload's (round IG: a float64
+  // column groups ids that round to one float, str() names the groups).
+  const auto typed_cases = case_key == "case:concept:name" ? std::optional(frame_times::typed_case_column(frame))
+                                                           : std::nullopt;
   for (const auto& row : frame_rows(frame.log())) {
-    auto id = frame.cell(row.trace, row.event, case_key);
+    auto id = typed_cases ? typed_cases->cells[keys.size()] : frame.cell(row.trace, row.event, case_key);
     keys.push_back({id ? std::move(*id) : python::none()});
     auto value = frame.cell(row.trace, row.event, key);
     if (value && value->kind == python::Scalar::Kind::kDate && value->date.nanoseconds % 1000 != 0)
@@ -189,7 +193,12 @@ void frame_cases(const EventLog& log, const CaseStatisticsOptions& options,
   try {
     grouped = python::groupby(keys);
   } catch (const python::TypeError& error) {
-    throw std::invalid_argument(std::string("TypeError: ") + error.what());
+    // read_xes' object column holds its dates as datetime.datetime (round IG).
+    std::string message = error.what();
+    if (typed_cases && typed_cases->xes)
+      for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+        message.replace(at, 11, "'datetime.datetime'");
+    throw std::invalid_argument("TypeError: " + message);
   }
   std::vector<Group> groups;
   for (auto& entry : grouped) {

@@ -255,10 +255,20 @@ PassedTimeResult frame_passed_time(const EventLog& log, const PassedTimeOptions&
     std::optional<Scalar> case_id, activity, timestamp, start;
   };
   std::vector<Row> rows;
-  // In the frame's row order (an XES upload's file order; round BG).
+  // In the frame's row order (an XES upload's file order; round BG), the
+  // case column as read_xes types it (round IG).
+  const auto cases = frame_times::typed_case_column(frame);
   for (const auto& row : frame_rows(frame.log()))
-    rows.push_back({frame.cell(row.trace, row.event, case_key), frame.cell(row.trace, row.event, activity_key),
+    rows.push_back({cases.cells[rows.size()], frame.cell(row.trace, row.event, activity_key),
                     frame.cell(row.trace, row.event, timestamp_key), frame.cell(row.trace, row.event, start_key)});
+  // The case each row compares with the next row's shifted case: an int64
+  // or uint64 column is float64 once shifted, so ids that round to one float
+  // pair across their cases (round IG, observed black-box).
+  const auto shifted = [&](const std::optional<Scalar>& cell) {
+    if (cases.int_column && cell && cell->kind == Scalar::Kind::kInt)
+      return python::identity(python::real((cell->negative ? -1.0 : 1.0) * std::strtod(cell->digits.c_str(), nullptr)));
+    return python::identity(*cell);
+  };
   // The sort by case, start and timestamp, each an ordered Categorical.
   const auto codes = [&](auto member) {
     std::vector<std::vector<Scalar>> keys;
@@ -293,7 +303,7 @@ PassedTimeResult frame_passed_time(const EventLog& log, const PassedTimeOptions&
   for (std::size_t k = 1; k < order.size(); ++k) {
     const auto& previous = rows[order[k - 1]];
     const auto& next = rows[order[k]];
-    if (previous.case_id && next.case_id && python::identity(*previous.case_id) == python::identity(*next.case_id))
+    if (previous.case_id && next.case_id && shifted(previous.case_id) == shifted(next.case_id))
       pairs.push_back({order[k - 1], order[k]});
   }
   const auto timestamp_type = column_type(frame, timestamp_key);

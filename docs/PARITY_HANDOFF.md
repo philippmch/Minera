@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IF (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IG (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12538,6 +12538,76 @@ rewritten captures). Full build 0 errors (658 steps after IE's); full ctest
 keyed cycle-time check above; after dropping it that test and the other 3
 cycle-time server tests pass. No frontend or script change.
 Harness and probes: `review-harness/round-if/`.
+
+Round IG re-reviewed IF. IF's CI run 46859919994 passed Linux, macOS, the
+parity verifier, the frontend and the script tests (Windows still running
+at handoff). The full ctest on IF's state passed 722/722 (-j2, 32 min).
+IG1 the frame routes that pair a row with the next one of its case read
+read_xes' typed case column (xes_frame_shifted_case.hpp, set while a route
+reads an XES upload's frame): get_dfg_graph's `case == shifted case` and
+the DataFrame performance spectrum's `case<i> == case<i+1>` compare against
+a shifted copy, and shifting an int64 or uint64 column makes it float64, so
+neighbouring ids that round to one float (2**63 and 2**63+1) pair across
+cases though the sort keeps them apart; a float64 column (ints beside a
+gap) merges them throughout; a gap equals nothing; an object column sorts
+by Categorical codes and raises "'values' is not ordered" when it cannot
+order. /api/dfg-dataframe, /api/passed-time and the spectrum's 4 frame
+variants (pandas NaT read as int64 min / 1e9, last in its case; Polars:
+cases by the copy's value, a null timestamp first, a match with one raises
+the NoneType TypeError) follow it. The log variants raise KeyError for a
+missing timestamp (any kept event when sorting, a matched window when not)
+and KeyError 'case:concept:name' when a kept event's trace has no name (the
+legacy log is glued back by that key; a valueless name is None and glued).
+IG2 /api/case-statistics and /api/case-arrival on XES sessions group the
+typed case cells as groupby does: gaps dropped, float64 ids merged, groups
+named by str() ('9.223372036854776e+18'), an unorderable mix raising
+"'<' not supported between instances of 'datetime.datetime' and 'int'".
+IG3 the eventually-follows graph on XES sessions runs
+check_pandas_dataframe_columns over read_xes' frame (case column, then the
+default activity and timestamp keys) and then its case sort (Categorical's
+TypeError on pandas, after K's checks when a timestamp key K is given).
+IG4 b74013: an unnamed trace's case:concept:name cell is a NaN gap, not None
+(xes_frame_cells), so [gap, 3, -1, 2**63] stays an object column and the
+check names the case column's empty value.
+IG5 b74011: a valueless key (None) stops pandas' int range check, so
+[None, 2**63+1, 2**63, -2] is float64; frame_key_cell(field, column) marks
+valueless cells and frame_key_int_objects applies the HJ order (case column
+of the spectrum, DFG, passed time, case statistics/arrival, frame case keys,
+LS/TS/TP case dtype, token replay, frame checks).
+Not fixed (declared or carried): /api/cycle-time keeps the classic
+algorithm's errors (round CW); the ieB families keep the 6 pandas Declare
+results (np.unique over an object column with NaN, erratic) and the Polars
+LS/TS on b74011 (pandas_diagnostics_case_column's own int rule ignores the
+None order); the alignment tie on ieB b74018 (K1, Polars) and hfN f90253
+(Alpha K2, Polars) flip between runs on IF's binary too.
+Sweeps (`ig/ct/spxes.py`, `csxes.py`, `caxes.py`, `efg2.py`, round-gu
+`dfgdf.py`/`ptc.py` on ieB, hrT and ifO): spectrum 6 variants x sort 0
+differing on all 3 banks (before 72 ieB, 396 ifO); dfg-dataframe, passed
+time, case statistics and case arrival 0 (before 8-90 per bank); EFG 0 on
+3 shapes (before 29-30 error differences per bank); ieB families
+(concept:name/K1) 3 differing judgments left (before 16 pandas, 13 Polars).
+Regression on the final binary: IE's 11 sweeps, IF's waves (ifO/gvM/gvX
+process map, stochastic map, playout, dfg-dataframe, families, alignments)
+identical to IF's binary or better (hfN Alpha K5 2 fewer error texts).
+Suite: the new IG test (`minera_server_review_ig_tests`, 434 cases: 181
+spectrum, 125 EFG, 43 dfg-dataframe, 35 case statistics, 25 passed time,
+25 case arrival; 304 fail on IF's binary). The 16 manifests replay 2,673
+responses unchanged. Full build 0 errors; full ctest 723/723 passed (-j2, 33 min).
+No frontend or script change.
+Harness and probes: `review-harness/round-ig/`.
+
+Next round (IH) should start by re-reviewing round IG:
+
+- IG's CI run and IF's Windows job;
+- the other frame paths that build their own case dtype
+  (pandas_diagnostics_case_column, the Polars LS/TS groupings, Declare's
+  np.unique slices) on valueless ids before big ints;
+- other routes on XES sessions that pair rows by a shifted column or group
+  typed case ids (batches, rework, boundary activities, the variants
+  statistics, the dotted chart, the events-per-time graphs);
+- the declared residuals below.
+
+Previous list for round IG (kept for its older items):
 
 Next round (IG) should start by re-reviewing round IF:
 

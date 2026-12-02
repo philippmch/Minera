@@ -52,6 +52,19 @@ class Frame {
   std::set<std::string> keys_;
 };
 
+// The frame's case:concept:name column, one cell per row in frame_rows'
+// order (nullopt: a gap). read_xes types an XES upload's column from its
+// values (frame_key_column.hpp; a float64 column holds its ints as the
+// floats they round to); a CSV frame's column is text (format_dataframe).
+// `int_column`: an int64 or uint64 column, which pandas' shift makes float64
+// (xes_frame_shifted_case.hpp; round IG, observed black-box).
+struct TypedCaseColumn {
+  std::vector<std::optional<python::Scalar>> cells;
+  bool xes = false;
+  bool int_column = false;
+};
+[[nodiscard]] TypedCaseColumn typed_case_column(const Frame& frame);
+
 // One case's present cells of a column, as groupby(case).first() and
 // .last() give them (both skip missing cells).
 struct CaseCells {

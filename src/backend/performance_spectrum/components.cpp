@@ -17,6 +17,8 @@
 
 #include "minera/timestamp.hpp"
 #include "../frame_times.hpp"
+#include "../xes_frame_case_keys.hpp"
+#include "../xes_frame_shifted_case.hpp"
 
 #include <cmath>
 
@@ -30,7 +32,7 @@ struct TimedEvent {
   std::size_t source_order = 0;
   // The DataFrame and LazyFrame variants' instant of a table cell (round
   // BP, frame_instant), when it parses exactly; else instant * scale.
-  std::optional<double> frame_instant;
+  std::optional<double> frame_instant{};
   // The exact instant the events sort by (seconds, nanoseconds): pandas and
   // Polars sort a datetime column, and pm4py a log's Timestamps, at their
   // full resolution, which a double of epoch seconds does not hold (two
@@ -39,7 +41,18 @@ struct TimedEvent {
   // The event's row in the (sorted or unsorted) frame the variant scans:
   // the order its matches leave in before the final sort (round FU).
   std::size_t position = 0;
+  // An XES upload's frame (round IG, xes_frame_shifted_case.hpp): `run_key`
+  // groups the rows instead of case_id (pandas: the case once shifted, a gap
+  // a key of its own; Polars: the copy's case, the gaps one null case),
+  // `case_rank` sorts them, and a missing timestamp (NaT, a null) sorts last
+  // in pandas and first in Polars.
+  bool keyed = false;
+  std::string run_key{};
+  std::optional<std::size_t> case_rank{};
+  bool missing_time = false;
 };
+
+const std::string& run_key(const TimedEvent& event) { return event.keyed ? event.run_key : event.case_id; }
 
 // The exact sort key of a timestamp cell; a cell that parse_timestamp reads
 // but parse_timestamp_exact does not keeps its double's nanoseconds.
@@ -202,12 +215,16 @@ bool is_requested(const std::set<std::string>& requested,
   return activity != nullptr && requested.contains(*activity);
 }
 
+// pm4py's KeyError for an event without the timestamp key (round IG).
+std::string missing_timestamp_error(std::string_view selector) {
+  const std::string key = selector.empty() || selector == "timestamp" ? std::string("time:timestamp")
+                                                                      : std::string(selector);
+  return "KeyError: '" + key + "'";
+}
+
 double selected_timestamp(const Event& event, std::string_view selector) {
   const auto* text = event_attribute(event, selector);
-  if (text == nullptr || text->empty()) {
-    throw std::invalid_argument(
-        "performance spectrum: selected event has a missing timestamp");
-  }
+  if (text == nullptr || text->empty()) throw std::invalid_argument(missing_timestamp_error(selector));
   const auto parsed = parse_timestamp(*text);
   if (!parsed) {
     throw std::invalid_argument(
@@ -240,6 +257,18 @@ Cases project_log(const EventLog& log, const std::set<std::string>& requested,
                   const PerformanceSpectrumOptions& options) {
   Cases cases;
   cases.reserve(log.traces.size());
+  // An XES upload's legacy log (round IG, observed black-box): the log
+  // variants filter the requested events into a stream and glue it back by
+  // case:concept:name, so a kept event of a trace without the key raises
+  // KeyError before any timestamp is read (a valueless key is None, glued).
+  if (detail::xes_frame_case_typing())
+    for (const auto& trace : log.traces) {
+      if (trace.case_id_attribute || trace.case_id_state != FirstClassAttributeState::kMissing || !trace.case_id.empty())
+        continue;
+      for (const auto& event : trace.events)
+        if (is_requested(requested, event_attribute(event, options.activity_attribute)))
+          throw std::invalid_argument("KeyError: 'case:concept:name'");
+    }
   for (const auto& trace : log.traces) {
     CaseEvents events;
     events.reserve(trace.events.size());
@@ -252,10 +281,20 @@ Cases project_log(const EventLog& log, const std::set<std::string>& requested,
       const auto& event = trace.events[position];
       const auto* activity = event_attribute(event, options.activity_attribute);
       if (!is_requested(requested, activity)) continue;
+      const std::size_t source_order = ordered ? event.input_order : position;
+      // pm4py's log variants read event[timestamp_key]: the sort reads every
+      // kept event's, an unsorted log only a match's (round IG: KeyError).
+      const auto* stamp = event_attribute(event, options.timestamp_attribute);
+      if ((stamp == nullptr || stamp->empty()) && !options.sort_log) {
+        TimedEvent missing{selected_case(trace, event, options.case_id_attribute), *activity,
+                           std::numeric_limits<double>::quiet_NaN(), source_order};
+        missing.missing_time = true;
+        events.push_back(std::move(missing));
+        continue;
+      }
       const double instant =
           selected_timestamp(event, options.timestamp_attribute);
       const auto& text = *event_attribute(event, options.timestamp_attribute);
-      const std::size_t source_order = ordered ? event.input_order : position;
       events.push_back(
           {selected_case(trace, event, options.case_id_attribute), *activity,
            log_instant(text, instant), source_order, std::nullopt, order_key(text, instant)});
@@ -379,10 +418,14 @@ Cases split_runs(std::vector<TimedEvent> events, bool sorted, bool group_all = f
   if (events.empty()) return {};
   if (sorted) {
     std::stable_sort(events.begin(), events.end(),
-                     [](const TimedEvent& left, const TimedEvent& right) {
-                       if (left.case_id != right.case_id) {
-                         return left.case_id < right.case_id;
+                     [group_all](const TimedEvent& left, const TimedEvent& right) {
+                       if (left.case_rank && right.case_rank) {
+                         if (*left.case_rank != *right.case_rank) return *left.case_rank < *right.case_rank;
+                       } else if (run_key(left) != run_key(right)) {
+                         return run_key(left) < run_key(right);
                        }
+                       if (left.missing_time != right.missing_time)
+                         return group_all ? left.missing_time : right.missing_time;
                        return std::tie(left.order, left.source_order) <
                               std::tie(right.order, right.source_order);
                      });
@@ -392,14 +435,14 @@ Cases split_runs(std::vector<TimedEvent> events, bool sorted, bool group_all = f
   if (group_all) {
     std::map<std::string, std::size_t> groups;
     for (auto& event : events) {
-      const auto [found, inserted] = groups.emplace(event.case_id, cases.size());
+      const auto [found, inserted] = groups.emplace(run_key(event), cases.size());
       if (inserted) cases.push_back({});
       cases[found->second].push_back(std::move(event));
     }
     return cases;
   }
   for (auto& event : events) {
-    if (cases.empty() || cases.back().front().case_id != event.case_id) {
+    if (cases.empty() || run_key(cases.back().front()) != run_key(event)) {
       cases.push_back({});
     }
     cases.back().push_back(std::move(event));
@@ -412,13 +455,42 @@ Cases project_table(const EventTable& table,
                     const PerformanceSpectrumOptions& options, Component component) {
   const auto columns = table_columns(table, options);
   const auto units_per_second = pandas_units_per_second(table, columns.timestamp);
+  const bool typed = detail::xes_frame_case_typing();
+  std::optional<detail::ShiftedCaseColumn> case_column;
+  if (typed) case_column = detail::shifted_case_column(table, columns.case_id);
   std::vector<TimedEvent> events;
+  std::vector<std::size_t> event_rows;
   events.reserve(table.rows.size());
   for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
     const auto& row = table.rows[row_index];
     const auto activity = table_cell_text(row, columns.activity);
     if (!requested.contains(activity)) continue;
     const auto timestamp = table_cell_text(row, columns.timestamp);
+    if (typed) {
+      // read_xes' frame: NaT reads as int64's minimum over 1e9 and sorts
+      // last; ints compare as floats once shifted (round IG).
+      TimedEvent event;
+      event.case_id = table_cell_text(row, columns.case_id);
+      event.activity = activity;
+      event.source_order = row_index;
+      event.keyed = true;
+      const auto& key = case_column->shifted[row_index];
+      event.run_key = key ? "K" + *key : "G" + std::to_string(row_index);
+      if (timestamp.empty()) {
+        event.missing_time = true;
+        event.instant = event.frame_instant.emplace(static_cast<double>(std::numeric_limits<std::int64_t>::min()) / 1e9);
+      } else {
+        const auto instant = parse_timestamp(timestamp);
+        if (!instant)
+          throw std::invalid_argument("performance spectrum: selected event has an invalid timestamp");
+        event.instant = *instant;
+        event.frame_instant = frame_instant(timestamp, component, units_per_second);
+        event.order = order_key(timestamp, *instant);
+      }
+      events.push_back(std::move(event));
+      event_rows.push_back(row_index);
+      continue;
+    }
     if (timestamp.empty()) {
       throw std::invalid_argument(
           "performance spectrum: selected event has a missing timestamp");
@@ -431,6 +503,12 @@ Cases project_table(const EventTable& table,
     events.push_back({table_cell_text(row, columns.case_id), activity, *instant,
                       row_index, frame_instant(timestamp, component, units_per_second),
                       order_key(timestamp, *instant)});
+  }
+  if (typed && options.sort_log) {
+    // The sort codes the filtered frame's case column (a mix pandas cannot
+    // order raises).
+    const auto ranks = detail::shifted_case_ranks(*case_column, event_rows);
+    for (std::size_t i = 0; i < events.size(); ++i) events[i].case_rank = ranks[i];
   }
   return split_runs(std::move(events), options.sort_log);
 }
@@ -457,12 +535,39 @@ Cases project_lazy_table(const LazyEventTable& table,
   if (table.row_count()) events.reserve(*table.row_count());
   std::size_t row_index = 0;
 
+  const bool typed = detail::xes_frame_case_typing();
+  std::vector<std::size_t> event_rows;
   const auto append_row = [&](const LazyEventTable::Row& row,
                               const TableColumns& selected,
                               std::size_t source_order) {
     const auto activity = table_cell_text(row, selected.activity);
     if (!requested.contains(activity)) return;
     const auto timestamp = table_cell_text(row, selected.timestamp);
+    if (typed) {
+      // The Polars copy of read_xes' frame: a null timestamp sorts first and
+      // fails a match's division (run_cases); the case groups by the copy's
+      // value (round IG).
+      TimedEvent event;
+      event.case_id = table_cell_text(row, selected.case_id);
+      event.activity = activity;
+      event.source_order = source_order;
+      event.keyed = true;
+      if (timestamp.empty()) {
+        event.missing_time = true;
+        event.instant = std::numeric_limits<double>::quiet_NaN();
+        event.frame_instant = event.instant;
+      } else {
+        const auto instant = parse_timestamp(timestamp);
+        if (!instant)
+          throw std::invalid_argument("performance spectrum: selected event has an invalid timestamp");
+        event.instant = *instant;
+        event.frame_instant = frame_instant(timestamp, component, 1000000);
+        event.order = order_key(timestamp, *instant);
+      }
+      events.push_back(std::move(event));
+      event_rows.push_back(source_order);
+      return;
+    }
     if (timestamp.empty()) {
       throw std::invalid_argument(
           "performance spectrum: selected event has a missing timestamp");
@@ -499,6 +604,17 @@ Cases project_lazy_table(const LazyEventTable& table,
   if (!columns) {
     // Produce the same selected-column diagnostic as the eager table path.
     (void)table_columns(pending, options);
+  }
+  if (typed && !events.empty()) {
+    const auto frame = table.materialize();
+    const auto keys = detail::xes_frame_case_keys(frame, columns->case_id, detail::XesFrameCaseKeyMode::kPolars);
+    const auto column = detail::shifted_case_column(frame, columns->case_id);
+    const auto ranks = detail::frame_key_polars_ranks(column.column);
+    for (std::size_t i = 0; i < events.size(); ++i) {
+      const auto row = event_rows[i];
+      events[i].run_key = row < keys.size() && keys[row] ? *keys[row] : std::string(detail::kXesFrameNullCase);
+      if (options.sort_log && row < ranks.size()) events[i].case_rank = ranks[row];
+    }
   }
   return split_runs(std::move(events), options.sort_log, true);
 }
@@ -924,10 +1040,9 @@ PerformanceSpectrum run_cases(
     for (const auto& events : cases) rows += events.size();
     // The reference builds one shifted column per pattern step from the
     // pattern rows; with fewer rows than steps pandas refuses the frame.
+    // pandas' own message (round IG).
     if (rows + 1 < activities.size())
-      throw std::invalid_argument(
-          "performance spectrum: all arrays must be same length (fewer "
-          "pattern events than pattern steps)");
+      throw std::invalid_argument("ValueError: all arrays must be same length");
   }
   std::vector<std::size_t> positions;
   if (pair_only_disconnected(component)) {
@@ -937,6 +1052,16 @@ PerformanceSpectrum run_cases(
   } else {
     points = connected_points(cases, activities, scale, concatenate, positions);
   }
+  // The Polars variants divide each matched timestamp: a null one fails
+  // (round IG, an XES upload's frame with a missing time:timestamp); an
+  // unsorted log's match reads the event's key.
+  for (const auto& point : points)
+    for (const auto instant : point.instants)
+      if (std::isnan(instant)) {
+        if (component == Component::kLazyframe || component == Component::kLazyframeDisconnected)
+          throw std::invalid_argument("TypeError: unsupported operand type(s) for /: 'NoneType' and 'int'");
+        throw std::invalid_argument(missing_timestamp_error(options.timestamp_attribute));
+      }
   const bool frame_disconnected = component == Component::kDataframeDisconnected ||
                                   component == Component::kLazyframeDisconnected;
   if (frame_disconnected || component == Component::kLazyframe)

@@ -48,7 +48,8 @@ inline std::vector<std::optional<std::string>> xes_frame_case_keys(const EventTa
   };
   std::vector<python::Scalar> cells;
   cells.reserve(table.rows.size());
-  for (std::size_t row = 0; row < table.rows.size(); ++row) cells.push_back(frame_key_cell(field(row)));
+  for (std::size_t row = 0; row < table.rows.size(); ++row)
+    cells.push_back(frame_key_cell(field(row), case_at < table.columns.size() ? table.columns[case_at] : std::string()));
   const auto column = frame_key_column(cells);
   const auto explicit_nan = [&](std::size_t row) {
     const auto* cell = field(row);

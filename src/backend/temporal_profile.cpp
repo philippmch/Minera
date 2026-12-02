@@ -1365,7 +1365,7 @@ TemporalProfile discover_temporal_profile_xes_frame(
     bool polars_text = false;
     std::vector<python::Scalar> cells;
     for (const auto& row : table.rows)
-      cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr));
+      cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, table.columns[at]));
     const auto case_dtype = detail::frame_key_column(std::move(cells)).dtype;
     if (polars) polars_text = case_dtype == detail::FrameKeyDtype::kObject;
     for (std::size_t r = 0; r < table.rows.size(); ++r) {

@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <string>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -14,6 +16,7 @@
 
 #include "business_hours.hpp"
 #include "exact_mean.hpp"
+#include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "numpy_object_sort.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -251,6 +254,43 @@ void frame_case_endpoints(const EventLog& log, std::string_view option_key,
     if (text && values.size() >= 2)
       throw std::invalid_argument("TypeError: unsupported operand type(s) for -: 'str' and 'str'");
     throw std::invalid_argument("AttributeError: Can only use .dt accessor with datetimelike values");
+  }
+  // An XES upload's frame groups its rows by the case column as read_xes
+  // types it (round IG): a float64 column's ids that round to one float are
+  // one case, a gap is in none.
+  const auto cases = frame_times::typed_case_column(frame);
+  if (cases.xes) {
+    std::vector<std::vector<python::Scalar>> keys;
+    std::vector<std::optional<ParsedExactTimestamp>> dates;
+    std::size_t index = 0;
+    for (const auto& row : frame_rows(frame.log())) {
+      const auto& id = cases.cells[index++];
+      keys.push_back({id ? *id : python::none()});
+      dates.push_back(frame.date(row.trace, row.event, key));
+    }
+    // groupby(case).first() sorts the keys (a mix Python cannot order
+    // raises; read_xes' object column holds datetime.datetime cells).
+    std::vector<python::Group> groups;
+    try {
+      groups = python::groupby(keys);
+    } catch (const python::TypeError& error) {
+      std::string message = error.what();
+      for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+        message.replace(at, 11, "'datetime.datetime'");
+      throw std::invalid_argument("TypeError: " + message);
+    }
+    for (const auto& group : groups) {
+      std::optional<ParsedExactTimestamp> first, last;
+      for (const auto row : group.rows)
+        if (dates[row]) {
+          if (!first) first = dates[row];
+          last = dates[row];
+        }
+      if (!first) continue;
+      starts.emplace_back(frame_times::epoch_seconds(*first), frame_times::utc_text(*first));
+      ends.emplace_back(frame_times::epoch_seconds(*last), frame_times::utc_text(*last));
+    }
+    return;
   }
   for (const auto& trace : frame.log().traces) {
     std::optional<ParsedExactTimestamp> first, last;
