@@ -18,6 +18,7 @@
 #include <utility>
 #include <variant>
 
+#include "batches_typed.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -582,7 +583,8 @@ int compare_events(const IndexedEvent& a, std::size_t row_a, const IndexedEvent&
 
 BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
                               BatchDiscoveryOptions options,
-                              bool include_event_id) {
+                              bool include_event_id,
+                              const std::string* grouped_error = nullptr) {
   validate_options(options);
 
   // Group by (activity, resource) as pandas does (python::groupby): labels
@@ -623,6 +625,16 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
       throw std::invalid_argument(std::string("batches: ") + error.what());
     }
   }
+  if (grouped_error && !groups.empty()) throw std::invalid_argument(*grouped_error);
+  // Polars lists its groups in the order their first row comes, which the
+  // final sort meets them in (a null and a text resource of one activity
+  // and batch count raise with the first met one first; round II, observed
+  // black-box).
+  if (options.variant == BatchDiscoveryVariant::kPolars)
+    std::stable_sort(groups.begin(), groups.end(), [](const python::Group& left, const python::Group& right) {
+      return *std::min_element(left.rows.begin(), left.rows.end()) <
+             *std::min_element(right.rows.begin(), right.rows.end());
+    });
 
   // Each event tuple's identity, interned: equal tuples share one id.
   std::vector<std::uint32_t> identities;
@@ -1159,6 +1171,27 @@ BatchDiscovery discover_batches(const LazyEventTable& table,
                                 BatchDiscoveryOptions options) {
   return discover_table(table.materialize(), std::move(options),
                         BatchDiscoveryVariant::kPolars);
+}
+
+BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events, BatchDiscoveryOptions options,
+                                      const std::string& grouped_error) {
+  validate_options(options);
+  std::vector<IndexedEvent> values;
+  values.reserve(events.size());
+  for (auto& typed : events) {
+    const auto label = typed.case_nan ? std::string("nan") : python::str(typed.case_value);
+    auto case_value = typed.case_nan ? python::real(std::numeric_limits<double>::quiet_NaN()) : typed.case_value;
+    BatchEvent event{typed.start, typed.complete, label, typed.trace_index, typed.event_index, {}};
+    const auto resource = typed.resource_null ? std::string() : python::str(typed.resource);
+    values.push_back(IndexedEvent{std::move(event), python::str(typed.activity), resource,
+                                  std::nullopt, typed.case_nan, typed.case_nan && typed.case_shared_nan, false,
+                                  std::move(case_value), std::move(typed.activity),
+                                  typed.resource_null ? python::none() : std::move(typed.resource), typed.resource_null});
+    values.back().activity_nan_trace = typed.activity_nan_trace;
+    values.back().resource_nan_trace = typed.resource_nan_trace;
+  }
+  const bool table = options.variant != BatchDiscoveryVariant::kLog;
+  return detect_grouped(std::move(values), std::move(options), table, grouped_error.empty() ? nullptr : &grouped_error);
 }
 
 BatchDiscovery BatchLogDiscovery::apply(const EventLog& log,

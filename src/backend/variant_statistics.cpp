@@ -190,8 +190,10 @@ VariantStatisticsResult discover_variant_statistics_as_uploaded(
     }
   }
   // pm4py.get_variants checks the key column of the frame first, then reads
-  // its cells, the upload's own case column too (round BT).
-  if (const auto keyed = frame_keyed_activities(log, options.activity_key)) {
+  // its cells, the upload's own case column too (round BT), and a CSV
+  // upload's case: columns, which format_dataframe's frame holds as columns
+  // like any other (round II, observed black-box).
+  if (const auto keyed = frame_keyed_activities(log, options.activity_key, FrameKeyScope::kDataFrame)) {
     if (const auto error = frame_activity_column_error(*keyed); !error.empty())
       throw std::invalid_argument(error);
     auto projected = options;

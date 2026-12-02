@@ -248,6 +248,7 @@
 #include "../xes_frame_shifted_case.hpp"
 #include "minera/performance_spectrum.hpp"
 #include "minera/batches.hpp"
+#include "../xes_frame_batches.hpp"
 #include "minera/petri_net.hpp"
 #include "minera/petri_net_reduction.hpp"
 #include "minera/petri_analysis_json.hpp"
@@ -1243,11 +1244,55 @@ minera::PerformanceSpectrum discover_selected_performance_spectrum(
   throw std::invalid_argument("performance spectrum variant is invalid");
 }
 
+// The log and pandas batch variants on an XES upload read read_xes' legacy
+// objects and typed frame (round II); nullopt for other sources or where
+// that model does not apply.
+bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
+                             const std::optional<std::string>& timestamp_key,
+                             const minera::EventTable** checked = nullptr,
+                             std::optional<minera::EventTable>* keep = nullptr,
+                             const std::string& case_key = "case:concept:name",
+                             const std::optional<std::string>& start_key = std::nullopt,
+                             std::optional<bool> polars_copy = std::nullopt);
+
+std::optional<std::vector<std::size_t>> xes_trace_event_counts(std::string_view xml);
+std::vector<std::string> polars_frame_dfg_columns(const minera::ActiveEventSource& source);
+
+std::optional<minera::BatchDiscovery> xes_upload_batches(const minera::ActiveEventSource* source,
+                                                         const minera::BatchDiscoveryOptions& options) {
+  if (!source || source->file().format != "xes" || source->selected_kind() == minera::EventDataKind::kEventStream)
+    return std::nullopt;
+  const auto* log = source->checked_log_if_available();
+  if (!log) return std::nullopt;
+  if (options.variant == minera::BatchDiscoveryVariant::kLog) {
+    // Each frame row's <trace> in the document (rows follow the file).
+    std::vector<std::size_t> row_traces;
+    if (const auto counts = xes_trace_event_counts(source->file().bytes))
+      for (std::size_t t = 0; t < counts->size(); ++t) row_traces.insert(row_traces.end(), (*counts)[t], t);
+    return minera::detail::xes_log_batches(*log, options, row_traces.empty() ? nullptr : &row_traces);
+  }
+  if (options.variant == minera::BatchDiscoveryVariant::kPandas) return minera::detail::xes_pandas_batches(*log, options);
+  // The Polars variant runs pm4py's column checks on the frame's Polars copy
+  // first (round II).
+  const auto key = [](const std::string& value, const char* alias, const char* standard) {
+    return value.empty() || value == alias ? std::string(standard) : value;
+  };
+  std::optional<minera::EventTable> keep;
+  (void)check_xes_frame_columns(source, key(options.activity_attribute, "activity", "concept:name"),
+                                key(options.timestamp_attribute, "timestamp", "time:timestamp"), nullptr, &keep,
+                                key(options.case_id_attribute, "case_id", "case:concept:name"),
+                                options.start_timestamp_attribute.empty() ? std::nullopt
+                                    : std::optional<std::string>(options.start_timestamp_attribute),
+                                true);
+  return minera::detail::xes_polars_batches(*log, options, polars_frame_dfg_columns(*source));
+}
+
 minera::BatchDiscovery discover_selected_batches(
     const minera::EventLog& log, const minera::BatchDiscoveryOptions& options,
     const minera::ActiveEventSource* active_source = nullptr,
     const minera::EventTable* frame_table = nullptr,
     const minera::LazyEventTable* frame_lazy = nullptr) {
+  if (auto xes = xes_upload_batches(active_source, options)) return std::move(*xes);
   switch (options.variant) {
     case minera::BatchDiscoveryVariant::kLog:
       return minera::BatchLogDiscovery::apply(active_source ? active_source->checked_log() : log, options);
@@ -3776,11 +3821,6 @@ std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::
 // pm4py's check_pandas_dataframe_columns over read_xes' frame (or its
 // Polars copy) with the default case and activity keys and `timestamp_key`;
 // false when the frame is outside the model (no check run).
-bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
-                             const std::optional<std::string>& timestamp_key,
-                             const minera::EventTable** checked = nullptr,
-                             std::optional<minera::EventTable>* keep = nullptr,
-                             const std::string& case_key = "case:concept:name");
 
 // get_dfg_graph's sort of read_xes' frame after the column checks: an object
 // case column pandas cannot order raises Categorical's TypeError.
@@ -3823,9 +3863,10 @@ std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bo
 bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                              const std::optional<std::string>& timestamp_key,
                              const minera::EventTable** checked, std::optional<minera::EventTable>* keep,
-                             const std::string& case_key) {
+                             const std::string& case_key, const std::optional<std::string>& start_key,
+                             std::optional<bool> polars_copy) {
   if (!source || source->file().format != "xes") return false;
-  const bool polars = source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+  const bool polars = polars_copy.value_or(source->selected_kind() == minera::EventDataKind::kLazyEventTable);
   std::optional<minera::EventTable> materialized;
   const minera::EventTable* table = source->checked_table_if_available();
   if (!table && polars)
@@ -3855,7 +3896,7 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
   typed.categorical_dtypes.clear();
   minera::check_dataframe_columns(typed, minera::DataFrameColumnOptions{activity_key,
                                                                        case_key,
-                                                                       timestamp_key, std::nullopt,
+                                                                       timestamp_key, start_key,
                                                                        polars});
   if (checked && !polars) *checked = &present;
   return true;
@@ -8755,6 +8796,7 @@ void handle_timing_discovery(const httplib::Request& request,
       for (const auto& activity : spectrum->activities) graph.ensure_activity(activity);
     } else {
       batches = [&]() -> minera::BatchDiscovery {
+        if (auto xes = xes_upload_batches(session->active_source.get(), params.batch_options)) return std::move(*xes);
         switch (params.batch_options.variant) {
           case minera::BatchDiscoveryVariant::kLog:
             return minera::BatchLogDiscovery::apply(*cached_source_view(*session,minera::EventDataKind::kEventLog).log(),params.batch_options);
@@ -11095,6 +11137,25 @@ void handle_variant_statistics(const httplib::Request& request,
           "\t---> FAILED HERE RESOLVING 'group_by' <---\nSORT BY [col(\"case:concept:name\"), col(\"time:timestamp\")]\n  " +
           minera::detail::polars_df_node(columns) +
           "\n\nThis error occurred with the following context stack:\n\t[1] 'group_by'\n");
+    }
+    // Round II: a CSV upload's Polars copy runs the same column checks on
+    // the key column first (format_dataframe's frame, case: columns too),
+    // then selects case:concept:name twice when keyed by it.
+    if (lazy && session->active_source->file().format != "xes" && session->log_ready) {
+      const auto& key = options.activity_key;
+      if (!key.empty() && key != "activity" && key != "concept:name") {
+        if (const auto keyed = minera::frame_keyed_activities(require_prepared_log(*session), key,
+                                                              minera::FrameKeyScope::kDataFrame))
+          if (const auto error = minera::frame_activity_column_error(*keyed); !error.empty())
+            throw std::invalid_argument(error);
+        if (key == "case:concept:name")
+          if (const auto* typed = session_typed_frame_table(*session, true))
+            throw std::invalid_argument(
+                "column with name 'case:concept:name' has more than one occurrence\n\nResolved plan until failure:\n\n"
+                "\t---> FAILED HERE RESOLVING 'group_by' <---\nSORT BY [col(\"case:concept:name\"), col(\"time:timestamp\")]\n  " +
+                minera::detail::polars_df_node(typed->columns) +
+                "\n\nThis error occurred with the following context stack:\n\t[1] 'group_by'\n");
+      }
     }
     options.xes_polars_strings = lazy && session->active_source->file().format == "xes";
     response.set_content(

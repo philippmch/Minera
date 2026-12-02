@@ -101,7 +101,9 @@ void check_dataframe_columns(const EventTable& table,
     const auto column = static_cast<std::size_t>(found - table.columns.begin());
     if (date ? !date_dtype(dtypes[column]) : !string_dtype(dtypes[column]))
       throw std::invalid_argument("the " + std::string(role) + " column should be of " +
-          (date ? "time datetime. Use the function pandas.to_datetime" : "type string."));
+          (date ? (options.polars ? "type datetime. Use the function pandas.to_datetime"
+                                  : "time datetime. Use the function pandas.to_datetime")
+                : "type string."));
     for (const auto& row : table.rows)
       if (missing(row[column]))
         throw std::invalid_argument("the " + std::string(role) + " column should not contain any empty value.");

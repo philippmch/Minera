@@ -1,0 +1,47 @@
+#pragma once
+
+// Batch discovery over events the caller has already read as pm4py's batch
+// variants read them (round II): an XES upload's legacy log objects (the log
+// variant) or read_xes' typed frame (the pandas variant). Each event carries
+// its typed case, activity and resource objects and its two instants as the
+// variant computes them.
+
+#include "minera/batches.hpp"
+#include "python_scalar.hpp"
+
+#include <cstddef>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace minera {
+
+struct BatchTypedEvent {
+  double start = 0.0;
+  double complete = 0.0;
+  python::Scalar case_value;
+  // A pandas NaN case: a float of its own row, or (shared) the one np.nan a
+  // str or object column holds for every missing cell.
+  bool case_nan = false;
+  bool case_shared_nan = false;
+  python::Scalar activity;
+  python::Scalar resource;
+  // The log variant: a NaN trace attribute is its trace's one float object,
+  // the same in every event of the trace (the trace's index).
+  std::optional<std::size_t> activity_nan_trace;
+  std::optional<std::size_t> resource_nan_trace;
+  // The Polars variant groups a null resource as its own key.
+  bool resource_null = false;
+  std::size_t trace_index = 0;
+  std::size_t event_index = 0;
+};
+
+// The events in the variant's input order; options.variant picks the log
+// variant's dict grouping or the frame variants' groupby.
+// `grouped_error`, when not empty, is raised once the grouping succeeded and
+// left a group, before any group is read.
+[[nodiscard]] BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events,
+                                                    BatchDiscoveryOptions options,
+                                                    const std::string& grouped_error = {});
+
+}  // namespace minera

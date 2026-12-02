@@ -4,6 +4,7 @@
 #include "reference_activity_selector.hpp"
 #include "xes_frame_route_stats.hpp"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -178,7 +179,16 @@ ReworkResult discover_rework_as_uploaded(const EventLog& log, const ReworkOption
     // black-box: pandas' KeyErrors).
     if (!columns.contains(case_key)) throw std::invalid_argument("KeyError: '" + case_key + "'");
     if (!columns.contains(activity_key)) throw std::invalid_argument("KeyError: 'Column not found: " + activity_key + "'");
-    if (case_key != "case:concept:name") throw std::invalid_argument("KeyError: 'case:concept:name'");
+    // A case column without any value groups no rows: the result is empty
+    // and case:concept:name is never read (round II).
+    if (case_key != "case:concept:name") {
+      const auto cases = frame_labels(log, case_key);
+      const bool no_case = cases && std::all_of(cases->missing.begin(), cases->missing.end(), [](const auto& trace) {
+        return std::all_of(trace.begin(), trace.end(), [](bool missing) { return missing; });
+      });
+      if (no_case) return result;
+      throw std::invalid_argument("KeyError: 'case:concept:name'");
+    }
     const auto activities = frame_labels(log, activity_key);
     if (!activities) return discover_rework(log, options);
     for (std::size_t t = 0; t < log.traces.size(); ++t) {

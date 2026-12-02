@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IH (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–II (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12639,6 +12639,75 @@ shapes, 70 service time, 70 chaotic; 561 fail on IG's binary). The 16
 manifests replay 2,673 responses unchanged. Full build 0 errors; full ctest
 724/724 passed (-j2, 42 min). No frontend or script change.
 Harness and probes: `review-harness/round-ih/`.
+
+Round II re-reviewed IH. IH's CI run 46918514608 passed Linux, the parity
+verifier, the frontend and the script tests; macOS was cancelled before
+its first step and Windows was still running at handoff.
+II1 /api/discover-timing family=batches on XES sessions runs pm4py's three
+variants on what each reads (xes_frame_batches.hpp, batches_typed.hpp):
+- log: read_xes' legacy log, every <trace> on its own in file order (the
+  session merges traces of one case id); per event the case, activity,
+  resource, start and timestamp keys in that order, a missing key a
+  KeyError and an unnamed trace's case key KeyError 'case:concept:name';
+  typed legacy values (str() of bools, dates as
+  '2020-12-31 23:59:59.999999+00:00', valueless None, one NaN object per
+  trace attribute); times datetime.timestamp() with the offset dropped.
+- pandas: read_xes' frame in file order; the columns are selected from a
+  set of the keys (CPython's set order under PYTHONHASHSEED=0, inserted as
+  activity, resource, timestamp, start, case: python_str_set_order), so
+  pandas' "not in index" / "None of [Index(...)]" KeyErrors list them in
+  that order; rows without activity or resource dropped; datetime64[us]
+  columns read as int microseconds / 1e9 (NaT int64 min / 1e9); case gaps
+  NaN (a float per row in float64 columns, the shared NaN in str/object
+  columns), valueless None; pandas 3's groupby leaves out the activity and
+  resource columns, so a start/timestamp/case key naming one of them is a
+  KeyError once groups exist, after the groupby sort TypeError.
+- Polars: the frame's Polars copy; the column checks first (fewer than two
+  string columns, case/activity string checks, empties, the timestamp type
+  and Polars' "type datetime" wording, now also in
+  dataframe_validation.cpp), object columns str(), gaps null (a null
+  resource is its own group), a missing resource column the
+  ColumnNotFoundError plan, instants epoch_ns * 1e-9, groups in first
+  appearance order (the final sort's TypeError operands).
+II2 CSV uploads: /api/variant-statistics keyed by a case: column reads the
+frame's case: columns as pm4py's get_variants on format_dataframe does;
+the lazyframe shape runs the activity column check, then Polars'
+duplicate column error for case:concept:name. /api/rework cases keyed by an
+all-empty case: column is empty instead of KeyError 'case:concept:name'.
+Not fixed (declared): the pandas KeyError order follows the hash seed
+(the sweeps and the server use seed 0); batches on the XES stream shape keep the older
+path (its reads differ from all three variants: 22-188 differing per bank
+in the stream sweeps); event ids in batches are not modeled.
+Sweeps (`ii/ct/btx.py` on ieB, hfN, hrT and ifO, log/pandas/Polars,
+activity/case/resource/start keys over typed attributes): 0 differing
+(first sweep on IH's binary: ieB 466, hfN 1,194, hrT 1,475, ifO 1,170
+differing judgments); dataframe and lazyframe shapes 0; the ctest's keys
+on its 84 files 0 (300 pandas KeyError-order differences before the set
+order). `ii/ct/upc.py`
+on hrT's CSVs (log, dataframe, lazyframe): 0 differing (before 241, 241 and
+225).
+Suite: the new II test (`minera_server_review_ii_tests`, 1,018 cases: 739
+batches over the 3 variants on the log, dataframe and lazyframe shapes,
+215 CSV variant statistics, 64 CSV rework cases; 940 fail on IH's binary).
+The 16 manifests replay 2,673 responses unchanged. Full build 0 errors;
+full ctest 725/725 passed (-j2, 37 min).
+No frontend or script change.
+Harness and probes: `review-harness/round-ii/`.
+
+Next round (IJ) should start by re-reviewing round II:
+
+- II's CI run and IH's macOS/Windows jobs;
+- batches on the XES stream shape (and event ids in batches);
+- the remaining XES-session routes that group or shift typed case ids (the
+  dotted chart, the events-per-time graphs, the temporal and case-duration
+  statistics) and the frame paths with their own case dtype
+  (pandas_diagnostics_case_column, the Polars LS/TS groupings, Declare's
+  np.unique slices) on valueless ids before big ints;
+- boundary activities and rework activities on CSV frame shapes keyed by
+  typed case: columns beyond hrT (other generated CSV banks);
+- the declared residuals below.
+
+Previous list for round II (kept for its older items):
 
 Next round (II) should start by re-reviewing round IH:
 
