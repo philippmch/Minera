@@ -495,8 +495,12 @@ StochasticMapFitResult fit_stochastic_map_with_report(
   validate_options(options);
   // Replay owns routing, duplicate-label selection and context validation. Unfit
   // traces still supply the activated path used by the public statistics.
-  const auto activation_sequences =
-      replay_token_activation_sequences(log, net, options.replay);
+  // pm4py's map of a frame (round IC) supplies each trace's firings.
+  if (options.activation_sequences && options.activation_sequences->size() != log.traces.size())
+    throw std::invalid_argument("stochastic map: one activation sequence per trace is required");
+  const auto activation_sequences = options.activation_sequences
+      ? *options.activation_sequences
+      : replay_token_activation_sequences(log, net, options.replay);
   StochasticMapFitResult result;
   // Labels pm4py's statistics read as falsy objects (round HM).
   std::vector<bool> falsy(net.activities().size(), false);
@@ -662,16 +666,20 @@ StochasticMapFitResult fit_stochastic_map_with_report(
           const auto activity = selected_activity(trace.events[event_index]);
           if (activity && *activity == net.activities()[*transition.activity]) ++event_index;
         }
-      } else if (event_index < trace.events.size()) {
-        const auto& event = trace.events[event_index];
+      } else if (!trace.events.empty()) {
+        // Past the trace's last event (firings of another case's replay, a
+        // frame's map: round IC) a visible firing is timed at the last event.
+        const std::size_t at = std::min(event_index, trace.events.size() - 1);
+        const auto& event = trace.events[at];
         const auto time = selected_time(event);
-        produced_token = {true, time, event_index};
+        produced_token = {true, time, at};
         // A sample with a missing time on either side is 0 (round GG,
         // observed black-box on events without a timestamp).
         if (arrival)
           performance = (time && arrival->time) ? elapsed_seconds(*arrival->time, *time) : 0.0;
         const auto activity = selected_activity(event);
-        if (activity && *activity == net.activities()[*transition.activity])
+        if (event_index < trace.events.size() && activity &&
+            *activity == net.activities()[*transition.activity])
           ++event_index;
       }
       for (const auto& arc : petri_reference_arcs(transition, false)) {

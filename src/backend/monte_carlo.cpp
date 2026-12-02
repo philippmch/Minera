@@ -1470,7 +1470,11 @@ MonteCarloOptions fit_monte_carlo_options(const EventLog& input_log,
   fit.replay.final_marking_keys = fitted.final_marking_keys;
   fit.replay.cancelled = fitted.cancelled;
   fit.falsy_labels = fitted.falsy_labels;
-  fitted.stochastic_map = fit_stochastic_map_with_report(input_log, net, fit).map;
+  MonteCarloOptions::FitSource source;
+  if (fitted.fit_source) source = fitted.fit_source(fit.replay);
+  fit.activation_sequences = source.activation_sequences;
+  fitted.stochastic_map = fit_stochastic_map_with_report(
+      source.log ? *source.log : input_log, net, fit).map;
   return fitted;
 }
 

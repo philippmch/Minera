@@ -6744,6 +6744,15 @@ std::vector<std::vector<std::size_t>> replay_token_activation_sequences(
   return result;
 }
 
+std::vector<std::vector<std::size_t>> detail::replay_token_activation_sequences_null_silent(
+    const EventLog& event_log, const PetriNet& net, TokenReplayOptions options) {
+  const auto rows = replay_token_trace_rows(event_log, net, std::move(options), false, true, false);
+  std::vector<std::vector<std::size_t>> result;
+  result.reserve(rows.size());
+  for (const auto& row : rows) result.push_back(row.activated_transitions);
+  return result;
+}
+
 AlignmentResult check_alignment(const EventLog& event_log,
                                 const PetriNet& net) {
   return check_alignment(event_log, net, AlignmentOptions{});

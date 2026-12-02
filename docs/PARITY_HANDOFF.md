@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IB (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IC (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12314,6 +12314,82 @@ fail on IA's binary). The 16 manifests replayed 2,673 responses unchanged.
 Full build 0 errors (1,127 steps); full ctest 718/718 passed (-j2; 530 before a container
 restart, the other 188 resumed with -I). No frontend or script change.
 Harness and probes: `review-harness/round-ib/`.
+
+Round IC re-reviewed IB. IB's CI run 46791353942 passed every job: the
+Linux, Windows and macOS builds and ctest, the parity verifier, the
+frontend and the script tests.
+IC1 the stochastic map (source=log) on an XES frame session fits as pm4py's
+get_map_from_log_and_net on the frame does (IB's finding): the variants
+come from to_event_log's conversion (the session log's events by
+input_order, grouped by xes_frame_case_keys kPandasConversion / kPolars);
+the replay reads the frame's cases (xes_frame_replay_log without the
+variant sort: pandas' sorted groupby without the rows of no case, its
+TypeError for mixed ids; the Polars copy as converted), null-silent on
+Polars and for Alpha's net; each conversion variant's first trace takes
+the activations of the replayed case at its index, raising pm4py's
+`IndexError: list index out of range` past the last case
+(StochasticMapFitOptions::activation_sequences). A visible firing after
+the trace's last event is timed at that event (pm4py's
+current_trace_index stays at len-1), where Minera skipped the timing.
+Monte Carlo fits through the same model (MonteCarloOptions::fit_source).
+A frame session whose miner has no cached prepared log (Alpha) fits from
+the session log.
+IC2 the dataframe and Polars discovery variants under a typed key print
+each label as the frame's column holds it (IB3): int64 '42', float64
+'1000.0' and 'nan', bool 'True', datetime64 by Timestamp's str, an object
+column each value's own str; a pandas pair's target comes from the
+shifted column (int64 and uint64 become float64: '42.0'; an object column
+of ints past int64 with negatives keeps its ints). A pandas NaN activity
+is listed among the activities, but groupby first/last skip it (a case of
+only NaN starts and ends with it) and its pairs are no groups; the Polars
+copy reads it as null. Python-equal values (0.0 and -0.0, 1 and 1.0) are
+one object of each collection, printed as the first of them there: the
+activity set's first in the frame, the start (end) activities' first in
+the order of the groups, a pandas pair's source (target) the first source
+(target) among the same-case pairs (those with a NaN side included: the
+column is factorized before NaN groups are dropped), a Polars pair the
+first equal pair. Parallel and sequence take a pair's reverse by Python
+equality (Footprint::start_order / end_order / dfg_order carry the
+orders).
+IC3 /api/align under a typed key on a CSV frame session raises pm4py's key
+errors (K1 on POWL with the state equation: TypeError) as on the log
+shape, where the frame session skipped the check.
+Sweeps (`ic/ct/smapf.py` with Alpha and Inductive added, `ic/ct/mcf.py`,
+`ic/ct/fpdisc.py`, `ic/ct/al3.py` passing the POWL/Inductive key fields,
+`ic/ct/cmrc.py` = HZ's cmr.py on CSV uploads): the stochastic map on 80
+hrT + 30 hfA XES frames, 4 miners, both shapes: 0 differing but the
+declared t100069 (Polars POWL, hash-seed ties; before 47 + 18 + 14 + 6
+pandas and 6 + 7 Polars differences); where the mine fails both sides
+fail with the same message. Monte Carlo agrees with the map and raises
+its errors. The discovery variants under concept:name and K1..K6 on 100
+hfA frames: pandas 0 differing (before 896 judgments on 50 files), Polars
+1 (f90058: the activity set's representative of 0.0/-0.0 follows Polars'
+unique() order, declared). /api/align on the 40 ibC CSV uploads, 3
+shapes, 5 nets: totals equal; tie moves and the easy-soundness message
+declared (before 40 K1 POWL and 40 K1 Inductive differences). Token
+replay on the ibC CSV frames (4 models, both shapes): 0 differing.
+Suite: the new IC test (`minera_server_review_ic_tests`, 269 cases: 96
+stochastic map + Monte Carlo, 107 discovery variants, 66 /api/align on
+CSV frames; the expected values are the ones the sweeps matched against pm4py).
+The 16 manifests replayed 2,673 responses unchanged. Full build 0 errors
+(953 steps); full ctest 719/719 passed (-j2, 32 min). No frontend or script
+change.
+Harness and probes: `review-harness/round-ic/`.
+
+Next round (ID) should start by re-reviewing round IC:
+
+- IC's CI run;
+- the stochastic map's other sources (model, provided) and the playout and
+  decorations routes on XES frame sessions (IC covered source=log and
+  Monte Carlo);
+- the frame discovery variants under typed keys on CSV frame shapes and
+  the trace_by_trace / entire_event_log variants under typed keys on the
+  log shape;
+- token replay and the footprints conformance on the CSV log shape with
+  case-id gaps (IC's cmrc.py read the frame shapes only);
+- the declared residuals and the carried items below.
+
+Previous list for round IC (kept for its older items):
 
 Next round (IC) should start by re-reviewing round IB:
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -159,6 +160,15 @@ struct MonteCarloOptions {
   std::optional<std::vector<std::vector<std::size_t>>> place_outgoing_transition_order;
   // Fitting-only: StochasticMapFitOptions::falsy_labels (round HM).
   std::vector<std::string> falsy_labels;
+  // Fitting-only (round IC): given the fit's replay options, the log the map
+  // is fitted from (null: the simulation log) and its
+  // StochasticMapFitOptions::activation_sequences (pm4py's map of an XES
+  // upload's frame). Unset: the simulation log is fitted as usual.
+  struct FitSource {
+    std::shared_ptr<const EventLog> log;
+    std::shared_ptr<const std::vector<std::vector<std::size_t>>> activation_sequences;
+  };
+  std::function<FitSource(const TokenReplayOptions&)> fit_source;
 };
 
 struct MonteCarloDiagnostics {

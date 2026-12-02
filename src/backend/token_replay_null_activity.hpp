@@ -13,4 +13,9 @@ namespace minera::detail {
                                                               const PetriNet& net,
                                                               TokenReplayOptions options = {});
 
+// replay_token_activation_sequences with the same match of a null activity
+// (round IC: pm4py's stochastic map of a Polars frame session).
+[[nodiscard]] std::vector<std::vector<std::size_t>> replay_token_activation_sequences_null_silent(
+    const EventLog& event_log, const PetriNet& net, TokenReplayOptions options = {});
+
 }  // namespace minera::detail

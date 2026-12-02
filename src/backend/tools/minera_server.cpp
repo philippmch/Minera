@@ -1470,17 +1470,39 @@ const minera::PetriNet& session_replay_net(const MinedSession& session, std::str
 // stochastic map does since round GF: pm4py fits the net it built, whose
 // replay ties go by its names and, on the POWL net, its consumer order. The
 // fit keeps the cached net's indices; the run simulates the cached net.
+// Round IC (frame_stochastic_fit, below).
+bool xes_frame_session(const MinedSession& session);
+const minera::EventLog& require_prepared_log(const MinedSession& session);
+struct FrameStochasticFit {
+  std::shared_ptr<const minera::EventLog> log;
+  std::shared_ptr<const std::vector<std::vector<std::size_t>>> sequences;
+};
+std::optional<FrameStochasticFit> frame_stochastic_fit(const MinedSession& session, std::string_view miner,
+                                                       const minera::EventLog& fit_log,
+                                                       const minera::PetriNet& replay_net,
+                                                       const minera::TokenReplayOptions& replay);
+
 minera::MonteCarloResult session_monte_carlo(const MinedSession& session, std::string_view miner,
                                              const minera::EventLog& log,
                                              const minera::PetriNet& net,
                                              minera::MonteCarloOptions options) {
+  const minera::PetriNet* fit_net = &net;
   if (options.place_names.empty() && options.transition_names.empty() &&
-      !options.place_outgoing_transition_order) {
-    const auto& fit_net =
-        session_replay_net(session, miner, net, &options.place_outgoing_transition_order);
-    if (&fit_net != &net)
-      return minera::monte_carlo(net, minera::fit_monte_carlo_options(log, fit_net, options));
-  }
+      !options.place_outgoing_transition_order)
+    fit_net = &session_replay_net(session, miner, net, &options.place_outgoing_transition_order);
+  // An XES frame session fits its map as pm4py does on the frame (round IC).
+  if (!options.fit_source && xes_frame_session(session))
+    options.fit_source = [&session, miner, &log, fit_net](const minera::TokenReplayOptions& replay) {
+      minera::MonteCarloOptions::FitSource source;
+      if (auto frame = frame_stochastic_fit(session, miner, miner == "powl" ? log : require_prepared_log(session),
+                                            *fit_net, replay)) {
+        source.log = std::move(frame->log);
+        source.activation_sequences = std::move(frame->sequences);
+      }
+      return source;
+    };
+  if (fit_net != &net)
+    return minera::monte_carlo(net, minera::fit_monte_carlo_options(log, *fit_net, options));
   return minera::monte_carlo(log, net, options);
 }
 
@@ -2219,6 +2241,19 @@ bool xes_frame_session(const MinedSession& session) {
   return kind == minera::EventDataKind::kEventTable || kind == minera::EventDataKind::kLazyEventTable;
 }
 
+// The log of a CSV upload mined as a pandas or Polars frame (the cells of
+// format_dataframe's frame), else nullptr.
+const minera::EventLog* csv_frame_session_log(const MinedSession& session) {
+  if (!session.active_source || session.active_source->file().format != "csv") return nullptr;
+  const auto kind = session.active_source->selected_kind();
+  if (kind != minera::EventDataKind::kEventTable && kind != minera::EventDataKind::kLazyEventTable) return nullptr;
+  try {
+    return &session.active_source->checked_log();
+  } catch (const std::exception&) {
+    return nullptr;
+  }
+}
+
 // The session's log when it holds an XES or CSV upload mined as its log
 // shape (read_xes' legacy log, convert_to_event_log's), else nullptr.
 const minera::EventLog* session_log_shape(const MinedSession& session) {
@@ -2243,6 +2278,19 @@ const minera::EventLog& cached_model_log(const MinedSession& session,
     return session_alpha_log(session);
   }
   return require_prepared_log(session);
+}
+
+// A miner's prepared log, or on an XES frame session whose miner prepared
+// none (Alpha refuses a frame's missing case id) the session's prepared log:
+// pm4py's stochastic map and Monte Carlo read the frame there (round IC).
+bool xes_frame_session(const MinedSession& session);
+const minera::EventLog* frame_session_model_log(const MinedSession& session, std::string_view miner) {
+  try {
+    return &cached_model_log(session, miner);
+  } catch (const std::invalid_argument&) {
+    if (!xes_frame_session(session)) throw;
+    return &require_prepared_log(session);
+  }
 }
 
 // The Inductive prepared log under an explicit activity key other than the
@@ -2817,6 +2865,154 @@ void name_footprint_objects(minera::Footprint& footprint, const minera::EventLog
   names.rename(footprint.end_activities, names.end);
 }
 
+// Round IC: the objects of the dataframe and Polars footprints variants on
+// an XES upload's frame as pm4py prints them (observed black-box on pm4py
+// 2.7.22, pandas 3.0.5, Polars 1.44.1): each value as the frame's column
+// holds it (frame_key_column.hpp: int64 '42', float64 '1000.0' and 'nan',
+// bool 'True', datetime64 Timestamp's str, an object column each value's
+// own str), the target of a directly-follows pair from pandas' shifted
+// column (int64 becomes float64: '42.0'). The Polars copy shifts no dtype
+// and reads a NaN as null: a null activity, in no pair.
+void name_frame_footprint_objects(minera::Footprint& footprint, const minera::EventTable& table,
+                                  const std::string& activity_key, bool polars) {
+  using minera::detail::FrameKeyDtype;
+  const auto found = std::find(table.columns.begin(), table.columns.end(), activity_key);
+  if (found == table.columns.end()) return;
+  const auto at = static_cast<std::size_t>(found - table.columns.begin());
+  std::vector<minera::python::Scalar> cells;
+  std::vector<const minera::EventAttribute*> fields;
+  for (const auto& row : table.rows) {
+    const auto* field = at < row.size() && row[at] ? &*row[at] : nullptr;
+    fields.push_back(field);
+    cells.push_back(minera::detail::frame_key_cell(field));
+  }
+  const auto dtype = minera::detail::frame_key_column(cells).dtype;
+  if (dtype == FrameKeyDtype::kStr) return;
+  // Integers past int64 make the column uint64 (all non-negative, within
+  // its range; shifted to float64 too) or object (no shift conversion).
+  bool shift_to_float = dtype == FrameKeyDtype::kInt64;
+  if (dtype == FrameKeyDtype::kInt64) {
+    bool beyond_int64 = false, negative = false, beyond_uint64 = false;
+    for (const auto& cell : cells) {
+      if (cell.kind != minera::python::Scalar::Kind::kInt) continue;
+      const auto compare = [&](std::string_view limit) {
+        return cell.digits.size() != limit.size() ? (cell.digits.size() < limit.size() ? -1 : 1)
+                                                  : cell.digits.compare(limit);
+      };
+      negative = negative || cell.negative;
+      beyond_int64 = beyond_int64 || (cell.negative ? compare("9223372036854775808") > 0
+                                                    : compare("9223372036854775807") > 0);
+      beyond_uint64 = beyond_uint64 || (!cell.negative && compare("18446744073709551615") > 0);
+    }
+    if (beyond_int64 && (negative || beyond_uint64)) shift_to_float = false;
+  }
+  const auto as_real = [](const minera::python::Scalar& value) {
+    if (value.kind != minera::python::Scalar::Kind::kInt) return value;
+    return minera::python::real((value.negative ? -1.0 : 1.0) * std::strtod(value.digits.c_str(), nullptr));
+  };
+  const auto print = [&](const minera::python::Scalar& value, bool shifted) {
+    if (dtype == FrameKeyDtype::kFloat64 || (!polars && shifted && shift_to_float))
+      return minera::python::str(as_real(value));
+    return minera::python::str(value);
+  };
+  // Python-equal values (0.0 and -0.0, 1 and 1.0) are one object of each
+  // collection, printed as the first of them there: the activity set's first
+  // in the frame, the start (end) activities' first in the order of the
+  // groups, a pandas pair's source (target) the first source (target) among
+  // the pairs, the Polars copy's pair the first such pair (round IC). Each
+  // name keeps its object's identity: pm4py takes a pair's reverse by Python
+  // equality (a uint64 source 2**63-1 against the target 2**63 its shifted
+  // float rounds to).
+  struct Shown {
+    std::string text, id;
+  };
+  std::map<std::string, Shown> source, target, label_names;
+  std::map<std::string, std::pair<Shown, Shown>> first_of;
+  std::map<std::string, Shown> first_label;
+  std::set<std::string> nulls;
+  for (std::size_t row = 0; row < cells.size(); ++row) {
+    if (!fields[row] || fields[row]->is_null) continue;
+    const auto& raw = fields[row]->value;
+    if (minera::python::is_missing(cells[row])) {
+      if (polars) {
+        nulls.insert(raw);
+      } else {
+        const Shown gap{dtype == FrameKeyDtype::kDatetime ? "NaT" : "nan", "Fnan"};
+        source.try_emplace(raw, gap);
+        target.try_emplace(raw, gap);
+        label_names.try_emplace(raw, gap);
+      }
+      continue;
+    }
+    const auto id = minera::python::identity(cells[row]);
+    const auto shifted = print(cells[row], true);
+    const auto shifted_id = shifted == minera::python::str(cells[row]) ? id
+        : minera::python::identity(as_real(cells[row]));
+    const auto& shown = first_of.try_emplace(raw, Shown{print(cells[row], false), id},
+                                             Shown{shifted, shifted_id}).first->second;
+    source.try_emplace(raw, shown.first);
+    target.try_emplace(raw, shown.second);
+    // The activity sets are Python sets of the objects (the Polars copy's
+    // too): one per Python-equal value.
+    label_names.try_emplace(raw, first_label.try_emplace(id, Shown{print(cells[row], false), id}).first->second);
+  }
+  const auto name = [](const std::map<std::string, Shown>& names, const std::string& label) {
+    const auto it = names.find(label);
+    return it == names.end() ? Shown{label, "S" + label} : it->second;
+  };
+  // The representatives, by identity, from the collections' own orders.
+  std::map<std::string, std::string> first_source, first_target, first_start, first_end;
+  std::map<std::pair<std::string, std::string>, minera::FootprintPair> first_pair;
+  for (const auto& pair : footprint.dfg_order) {
+    if (nulls.contains(pair.first) || nulls.contains(pair.second)) continue;
+    const auto from = name(source, pair.first), to = name(target, pair.second);
+    first_source.try_emplace(from.id, from.text);
+    first_target.try_emplace(to.id, to.text);
+    first_pair.try_emplace({from.id, to.id}, minera::FootprintPair{from.text, to.text});
+  }
+  for (const auto& label : footprint.start_order)
+    if (!nulls.contains(label)) first_start.try_emplace(name(source, label).id, name(source, label).text);
+  for (const auto& label : footprint.end_order)
+    if (!nulls.contains(label)) first_end.try_emplace(name(source, label).id, name(source, label).text);
+  const auto pick = [](const std::map<std::string, std::string>& first, const Shown& shown) {
+    const auto it = first.find(shown.id);
+    return it == first.end() ? shown.text : it->second;
+  };
+  std::map<minera::FootprintPair, std::uint64_t> dfg;
+  std::map<minera::FootprintPair, std::pair<std::string, std::string>> pair_ids;
+  for (const auto& [pair, count] : footprint.dfg) {
+    if (nulls.contains(pair.first) || nulls.contains(pair.second)) continue;
+    const auto from = name(source, pair.first), to = name(target, pair.second);
+    minera::FootprintPair shown{pick(first_source, from), pick(first_target, to)};
+    if (polars) {
+      const auto it = first_pair.find({from.id, to.id});
+      shown = it == first_pair.end() ? minera::FootprintPair{from.text, to.text} : it->second;
+    }
+    dfg[shown] += count;
+    pair_ids.try_emplace(shown, from.id, to.id);
+  }
+  footprint.dfg = std::move(dfg);
+  std::set<std::pair<std::string, std::string>> present;
+  for (const auto& [pair, ids] : pair_ids) present.insert(ids);
+  footprint.sequence.clear();
+  footprint.parallel.clear();
+  for (const auto& [pair, ids] : pair_ids)
+    (present.contains({ids.second, ids.first}) ? footprint.parallel : footprint.sequence).insert(pair);
+  const auto labels = [&](std::set<std::string>& items, bool& include_null,
+                          const std::map<std::string, std::string>* first) {
+    std::set<std::string> named;
+    for (const auto& label : items) {
+      if (nulls.contains(label)) include_null = true;
+      else if (first) named.insert(pick(*first, name(source, label)));
+      else named.insert(name(label_names, label).text);
+    }
+    items = std::move(named);
+  };
+  labels(footprint.activities, footprint.activities_include_null, nullptr);
+  labels(footprint.start_activities, footprint.start_activities_include_null, &first_start);
+  labels(footprint.end_activities, footprint.end_activities_include_null, &first_end);
+}
+
 // The conformance results name their pairs and start/end activities by the
 // log's (or the trace's) footprints objects, the sets they are taken from
 // (round HR, observed black-box); the activities a model always runs keep
@@ -3139,6 +3335,9 @@ minera::FootprintsAnalysis analyze_footprints_models(
     }
     analysis.entire_dataframe = minera::discover_footprints(
         *dataframe, frame_options);
+    if (active_source && active_source->file().format == "xes" &&
+        active_source->selected_kind() == minera::EventDataKind::kEventTable)
+      name_frame_footprint_objects(*analysis.entire_dataframe, *dataframe, frame_options.activity_attribute, false);
   }
   if (options.discovery_variants.contains("polars_lazyframes")) {
     if (!lazy_dataframe) {
@@ -3148,6 +3347,14 @@ minera::FootprintsAnalysis analyze_footprints_models(
     }
     analysis.polars_lazyframes = minera::discover_footprints(
         *lazy_dataframe, frame_options);
+    if (active_source && active_source->file().format == "xes" &&
+        active_source->selected_kind() == minera::EventDataKind::kLazyEventTable)
+    {
+      std::optional<minera::EventTable> materialized;
+      const auto* table = active_source->checked_table_if_available();
+      if (!table) table = &materialized.emplace(lazy_dataframe->materialize());
+      name_frame_footprint_objects(*analysis.polars_lazyframes, *table, frame_options.activity_attribute, true);
+    }
   }
   if (options.discovery_variants.contains("trace_by_trace")) {
     analysis.trace_by_trace = traces();
@@ -11027,6 +11234,88 @@ std::optional<minera::EventLog> xes_frame_cases_log(const minera::EventTable& ta
   }
 }
 
+// Round IC: pm4py's get_map_from_log_and_net on an XES upload's frame
+// (observed black-box on pm4py 2.7.22 with pandas 3.0.5 and Polars 1.44.1)
+// reads two case orders. Its variants and the timed traces are the frame's
+// to_event_log conversion (the rows grouped by case object in first-row
+// order, xes_frame_case_keys.hpp), while the token replay reads the frame's
+// own cases (xes_frame_token_replay.hpp: pandas' sorted groupby without the
+// rows lacking a case, raising its TypeErrors; the Polars copy in first-row
+// order). Each conversion variant is annotated with the firings of the
+// replayed case at the index of the variant's first trace (IndexError past
+// the last case), timed on each of the variant's own traces.
+// (FrameStochasticFit: declared before session_monte_carlo.)
+
+std::optional<FrameStochasticFit> frame_stochastic_fit(const MinedSession& session, std::string_view miner,
+                                                       const minera::EventLog& fit_log,
+                                                       const minera::PetriNet& replay_net,
+                                                       const minera::TokenReplayOptions& replay) {
+  if (!xes_frame_session(session)) return std::nullopt;
+  const auto* table = session.active_source->checked_table_if_available();
+  if (!table) return std::nullopt;
+  const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+  const std::string activity_key = replay.activity_attribute.empty() ? "concept:name" : replay.activity_attribute;
+  std::optional<std::size_t> case_at, activity_at;
+  for (std::size_t column = 0; column < table->columns.size(); ++column) {
+    if (table->columns[column] == "case:concept:name" && !case_at) case_at = column;
+    if (table->columns[column] == activity_key && !activity_at) activity_at = column;
+  }
+  if (!case_at || !activity_at) return std::nullopt;
+  // The fitted log's events by frame row (each event's input_order).
+  std::vector<std::pair<const minera::Trace*, const minera::Event*>> by_row(table->rows.size());
+  for (const auto& trace : fit_log.traces)
+    for (const auto& event : trace.events) {
+      if (event.input_order >= by_row.size() || by_row[event.input_order].second) return std::nullopt;
+      by_row[event.input_order] = {&trace, &event};
+    }
+  for (const auto& [trace, event] : by_row)
+    if (!event) return std::nullopt;
+  const auto keys = minera::detail::xes_frame_case_keys(
+      *table, *case_at,
+      polars ? minera::detail::XesFrameCaseKeyMode::kPolars : minera::detail::XesFrameCaseKeyMode::kPandasConversion);
+  auto converted = std::make_shared<minera::EventLog>();
+  converted->attributes = fit_log.attributes;
+  std::vector<std::vector<std::size_t>> rows_of;
+  std::map<std::optional<std::string>, std::size_t> trace_of;
+  for (std::size_t row = 0; row < by_row.size(); ++row) {
+    const auto [it, added] = trace_of.try_emplace(keys[row], converted->traces.size());
+    if (added) {
+      converted->traces.push_back(*by_row[row].first);
+      converted->traces.back().events.clear();
+      rows_of.emplace_back();
+    }
+    converted->traces[it->second].events.push_back(*by_row[row].second);
+    rows_of[it->second].push_back(row);
+  }
+  // Each conversion trace's variant (its activity objects; a missing label
+  // is one object) and the index of the variant's first trace.
+  const auto cell_identity = [&](std::size_t row) {
+    const auto& cells = table->rows[row];
+    const auto value = minera::detail::frame_key_cell(*activity_at < cells.size() && cells[*activity_at]
+                                                          ? &*cells[*activity_at] : nullptr);
+    return minera::python::is_missing(value) ? std::string("\x1fmissing") : minera::python::identity(value);
+  };
+  std::map<std::vector<std::string>, std::size_t> first_of;
+  std::vector<std::size_t> first(rows_of.size());
+  for (std::size_t t = 0; t < rows_of.size(); ++t) {
+    std::vector<std::string> variant;
+    for (const auto row : rows_of[t]) variant.push_back(cell_identity(row));
+    first[t] = first_of.try_emplace(std::move(variant), t).first->second;
+  }
+  const auto cases = minera::detail::xes_frame_replay_log(session_selected_view(session), "case:concept:name",
+                                                          activity_key, true);
+  const auto case_sequences = cases.polars || miner == "alpha"
+      ? minera::detail::replay_token_activation_sequences_null_silent(cases.log, replay_net, replay)
+      : minera::replay_token_activation_sequences(cases.log, replay_net, replay);
+  auto sequences = std::make_shared<std::vector<std::vector<std::size_t>>>();
+  sequences->reserve(first.size());
+  for (const auto index : first) {
+    if (index >= case_sequences.size()) throw std::invalid_argument("IndexError: list index out of range");
+    sequences->push_back(case_sequences[index]);
+  }
+  return FrameStochasticFit{std::move(converted), std::move(sequences)};
+}
+
 // nullopt where every object the adapter reads is text (the text path
 // stands) or Minera cannot tell the objects.
 std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEventSource& source,
@@ -11830,8 +12119,10 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
     // concatenate the first object that is no str (keyed_alignment_error,
     // round HH, observed black-box). Its less-memory variant matches the
     // objects themselves (not modelled here).
+    // A CSV upload's frames raise the same (round IC, observed black-box:
+    // get_traces reads format_dataframe's typed column).
     if (options.variant != minera::AlignmentVariant::kDijkstraLessMemory)
-      if (const auto* shape = session_log_shape(*session)) {
+      if (const auto* shape = session_log_shape(*session) ? session_log_shape(*session) : csv_frame_session_log(*session)) {
         const auto& key = options.activity_attribute;
         const auto keyed = session->active_source->file().format == "xes"
             ? minera::legacy_keyed_activities(*shape, key) : csv_keyed_family(*shape, key);
@@ -14556,8 +14847,7 @@ void handle_monte_carlo_json(const httplib::Request& request,
     validate_monte_carlo_server_limits(options, selected);
     options.cancelled = connection_cancel_hook(request);
     std::optional<minera::EventLog> projected_powl_log;
-    const minera::EventLog* simulation_log =
-        &cached_model_log(*session, selected_miner);
+    const minera::EventLog* simulation_log = frame_session_model_log(*session, selected_miner);
     if (selected_miner == "powl") {
       if (!present("monte_carlo_activity_key"))
         options.activity_key = session->powl_activity_key;
@@ -14840,8 +15130,9 @@ void handle_stochastic_map(const httplib::Request& request,
       if (it == session->nets.end())
         throw std::invalid_argument("unknown miner: " + miner);
       std::optional<minera::EventLog> projected_powl_log;
-      const minera::EventLog* fit_log =
-          &cached_model_log(*session, miner);
+      // An XES frame session fits from the frame (round IC, below), which
+      // needs no prepared log of the miner's own.
+      const minera::EventLog* fit_log = frame_session_model_log(*session, miner);
       if (miner == "powl") {
         projected_powl_log = project_powl_activity(
             require_prepared_log(*session), session->powl_activity_key,
@@ -14862,6 +15153,15 @@ void handle_stochastic_map(const httplib::Request& request,
       // The session's POWL and heuristics nets replay under pm4py's names
       // (round GF); the map's transitions keep the cached net's indices.
       const auto& replayed_net = session_replay_net(*session, miner, it->second, params.fit.replay);
+      // An XES frame session fits as pm4py does on the frame (round IC).
+      // (Its events are the session log's, each at its frame row; the
+      // miner's own prepared logs number their events otherwise.)
+      const auto frame_fit = frame_stochastic_fit(*session, miner, miner == "powl" ? *fit_log : require_prepared_log(*session),
+                                                  replayed_net, params.fit.replay);
+      if (frame_fit) {
+        fit_log = frame_fit->log.get();
+        params.fit.activation_sequences = frame_fit->sequences;
+      }
       const auto report = minera::fit_stochastic_map_with_report(
           *fit_log, replayed_net, params.fit);
       map = report.map;

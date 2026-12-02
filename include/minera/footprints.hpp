@@ -48,6 +48,13 @@ struct Footprint {
   bool activities_include_null = false;
   bool start_activities_include_null = false;
   bool end_activities_include_null = false;
+  // The frame variants' start and end labels (one per case, in the order the
+  // frame's groups list them) and directly-follows pairs (in row order), by
+  // which pm4py's Python objects pick a representative among Python-equal
+  // values (round IC). Empty for the other adapters.
+  std::vector<std::string> start_order;
+  std::vector<std::string> end_order;
+  std::vector<FootprintPair> dfg_order;
 };
 
 // Selectors shared by the event-log, table, lazy-table, and Petri discovery

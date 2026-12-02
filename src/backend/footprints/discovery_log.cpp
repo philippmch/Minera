@@ -139,6 +139,10 @@ struct TableRow {
   // Only the lazy adapter accepts null case ids and activities.
   bool case_null = false;
   bool activity_null = false;
+  // A held float NaN activity (round IC, observed black-box): the pandas
+  // variant lists it among the activities, but its first/last skip it and
+  // its shifted pairs drop it; the Polars copy reads it as null.
+  bool activity_nan = false;
   std::string timestamp;
   std::optional<double> timestamp_value;
   bool timestamp_present = false;
@@ -344,6 +348,13 @@ std::vector<TableRow> read_table_rows(const EventTable& table,
     else
       item.case_null = true;
     const auto* activity_cell = cell_value(row, activity_column);
+    if (activity_cell && activity_cell->kind == AttributeKind::kFloat) {
+      const auto& text = activity_cell->value;
+      if (text.size() == 3 && (text[0] | 0x20) == 'n' && (text[1] | 0x20) == 'a' && (text[2] | 0x20) == 'n') {
+        if (lazy_ordering) activity_cell = nullptr;
+        else item.activity_nan = true;
+      }
+    }
     item.activity_null = !activity_cell;
     if (activity_cell) item.activity = activity_cell->value;
     const auto timestamp_cell = cell_value(row, timestamp_column);
@@ -494,33 +505,57 @@ Footprint footprint_from_table_rows(const std::vector<TableRow>& rows, bool pand
 
   if (pandas) {
     // Each case's first and last row with an activity.
+    // A case whose activities are all NaN starts and ends with its NaN.
     std::map<CaseKey, std::pair<std::optional<std::size_t>, std::optional<std::size_t>>> ends;
+    std::map<CaseKey, std::size_t> nan_row;
     for (std::size_t i = 0; i < rows.size(); ++i) {
       if (!grouped(rows[i])) continue;
       auto& [first, last] = ends[case_key(rows[i])];
       if (rows[i].activity_null) continue;
+      if (rows[i].activity_nan) {
+        nan_row.try_emplace(case_key(rows[i]), i);
+        continue;
+      }
       if (!first) first = i;
       last = i;
     }
     for (const auto& [key, positions] : ends) {
-      (void)key;
-      if (positions.first) result.start_activities.insert(rows[*positions.first].activity);
-      else result.start_activities_include_null = true;
-      if (positions.second) result.end_activities.insert(rows[*positions.second].activity);
-      else result.end_activities_include_null = true;
+      const auto nan = nan_row.find(key);
+      const auto start = positions.first ? positions.first
+                         : nan != nan_row.end() ? std::optional<std::size_t>(nan->second) : std::nullopt;
+      const auto end = positions.second ? positions.second
+                       : nan != nan_row.end() ? std::optional<std::size_t>(nan->second) : std::nullopt;
+      if (start) {
+        result.start_activities.insert(rows[*start].activity);
+        result.start_order.push_back(rows[*start].activity);
+      } else {
+        result.start_activities_include_null = true;
+      }
+      if (end) {
+        result.end_activities.insert(rows[*end].activity);
+        result.end_order.push_back(rows[*end].activity);
+      } else {
+        result.end_activities_include_null = true;
+      }
     }
   }
   std::map<CaseKey, std::size_t> last_position;
   for (std::size_t i = 0; i < rows.size(); ++i)
     last_position[case_key(rows[i])] = i;
   std::set<CaseKey> first_seen;
+  std::set<FootprintPair> nan_pairs;
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto& row = rows[i];
     if (!pandas && first_seen.insert(case_key(row)).second) {
-      if (row.activity_null)
+      if (row.activity_null) {
         result.start_activities_include_null = true;
-      else
+      } else {
         result.start_activities.insert(row.activity);
+        result.start_order.push_back(row.activity);
+      }
+      // The case's last label, listed in the order of its first row.
+      const auto& last = rows[last_position.at(case_key(row))];
+      if (!last.activity_null) result.end_order.push_back(last.activity);
     }
     if (!pandas && last_position.at(case_key(row)) == i) {
       if (row.activity_null)
@@ -532,11 +567,20 @@ Footprint footprint_from_table_rows(const std::vector<TableRow>& rows, bool pand
     // belong to the same case. This preserves the unsorted adapter behavior
     // when cases are interleaved.
     // Null case ids and null activities never form a pair.
+    // A pandas pair with a NaN side is no group, but its other side still
+    // counts among its column's values (dfg_order, round IC).
     if (i > 0 && !row.case_null && !rows[i - 1].case_null &&
         rows[i - 1].case_id == row.case_id && !row.activity_null &&
-        !rows[i - 1].activity_null)
-      increment(result.dfg[{rows[i - 1].activity, row.activity}],
-               "footprint DFG");
+        !rows[i - 1].activity_null) {
+      const FootprintPair pair{rows[i - 1].activity, row.activity};
+      if (row.activity_nan || rows[i - 1].activity_nan) {
+        if (nan_pairs.insert(pair).second) result.dfg_order.push_back(pair);
+        continue;
+      }
+      auto& count = result.dfg[pair];
+      if (count == 0) result.dfg_order.push_back(pair);
+      increment(count, "footprint DFG");
+    }
   }
   derive_relations(result);
   return result;

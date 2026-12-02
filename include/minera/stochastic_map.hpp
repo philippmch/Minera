@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -88,6 +89,11 @@ struct StochasticMapFitOptions {
   // a falsy label as a hidden one, though its firing still consumes its
   // event (round HM, observed black-box).
   std::vector<std::string> falsy_labels;
+  // The activated transitions of each trace of the fitted log, replacing its
+  // own replay (round IC: pm4py's map of an XES upload's frame annotates
+  // each variant of the frame's to_event_log conversion with the replay of
+  // another case; see xes_frame_stochastic_map.hpp). Null: replay the log.
+  std::shared_ptr<const std::vector<std::vector<std::size_t>>> activation_sequences;
 };
 
 struct StochasticMapTransitionStatistics {
