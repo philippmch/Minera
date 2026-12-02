@@ -5,6 +5,7 @@
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
 #include "polars_sort.hpp"
+#include "xes_frame_route_stats.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -84,7 +85,7 @@ VariantStatisticsResult discover_variant_statistics(
 
 VariantStatisticsResult discover_variant_statistics(
     const LazyEventTable& frame, const VariantStatisticsOptions& options) {
-  const auto table = frame.materialize();
+  auto table = frame.materialize();
   const auto& key = options.activity_key;
   const std::string activity_column =
       key.empty() || key == "activity" || key == "concept:name" ? "concept:name" : key;
@@ -97,6 +98,19 @@ VariantStatisticsResult discover_variant_statistics(
   const auto case_at = column_of("case:concept:name");
   const auto time_at = column_of("time:timestamp");
   const auto activity_at = column_of(activity_column);
+  // An XES upload's Polars copy reads an object column (mixed kinds) as
+  // String, each cell spelled by Python's str() (round IH).
+  if (options.xes_polars_strings)
+    for (const auto at : {case_at, activity_at}) {
+      std::vector<python::Scalar> cells;
+      for (const auto& row : table.rows)
+        cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, table.columns[at]));
+      const auto column = detail::frame_key_column(std::move(cells));
+      if (column.dtype != detail::FrameKeyDtype::kObject) continue;
+      for (std::size_t row = 0; row < table.rows.size(); ++row)
+        if (!detail::frame_key_missing(column.cells[row]) && at < table.rows[row].size() && table.rows[row][at])
+          table.rows[row][at]->value = python::str(column.cells[row]);
+    }
   const auto dtype = [&](std::size_t at) {
     return at < table.dtypes.size() ? table.dtypes[at] : std::string();
   };
@@ -161,6 +175,20 @@ VariantStatisticsResult discover_variant_statistics(
 
 VariantStatisticsResult discover_variant_statistics_as_uploaded(
     const EventLog& log, const VariantStatisticsOptions& options) {
+  // An XES upload's frame (round IH): the server ran pm4py's column checks;
+  // the variants are np.unique's slices of read_xes' typed cells.
+  if (detail::xes_upload_frame(log)) {
+    const frame_times::Frame frame(log);
+    const auto key = frame_times::activity_column(options.activity_key);
+    if (frame.has(key)) {
+      std::map<std::vector<std::string>, std::uint64_t> counts;
+      for (auto& [activities, count] : detail::xes_frame_variants(frame, "case:concept:name", key))
+        counts[std::move(activities)] += count;
+      auto result = ranked_variants(std::move(counts), options);
+      result.activity_key = options.activity_key;
+      return result;
+    }
+  }
   // pm4py.get_variants checks the key column of the frame first, then reads
   // its cells, the upload's own case column too (round BT).
   if (const auto keyed = frame_keyed_activities(log, options.activity_key)) {

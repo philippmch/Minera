@@ -1,5 +1,6 @@
 #include "minera/chaotic_activities.hpp"
 #include "reference_activity_selector.hpp"
+#include "xes_frame_route_stats.hpp"
 #include "frame_cells.hpp"
 #include "python_list_sort.hpp"
 #include "minera/dataframe_columns.hpp"
@@ -288,7 +289,8 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   const std::string key = options.activity_key.empty() || options.activity_key == "activity"
                               ? std::string("concept:name")
                               : options.activity_key;
-  if (!log.dataframe_columns || key == "concept:name") return discover_chaotic_activities(log, options);
+  const bool xes = detail::xes_upload_frame(log);
+  if (!log.dataframe_columns || (key == "concept:name" && !xes)) return discover_chaotic_activities(log, options);
   if (options.max_activities == 0 || options.max_events == 0)
     throw std::invalid_argument("chaotic activities: safety bounds must be positive");
   if (options.alpha && (!std::isfinite(*options.alpha) || *options.alpha < 0.0))
@@ -302,7 +304,7 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   if (!frame_keys(log, FrameKeyScope::kDataFrame).contains(key)) throw std::invalid_argument("KeyError: '" + key + "'");
   const auto frame = dataframe_frame_event_log(log);
   const auto dtype = frame_column_type(frame, key);
-  const bool dates = dtype == DataFrameColumnType::kDate;
+  bool dates = dtype == DataFrameColumnType::kDate;
   struct Activity {
     python::Scalar value;
     std::string label;
@@ -328,7 +330,66 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   std::map<std::pair<python::Scalar::Kind, std::string>, std::size_t> ids;
   std::vector<std::vector<std::size_t>> raw_traces;
   std::size_t event_count = 0;
-  for (const auto& trace : frame.traces) {
+  const auto add_cell = [&](std::vector<std::size_t>& target, std::optional<python::Scalar> cell) {
+    if (!cell || python::is_missing(*cell)) {
+      if (dates) {
+        cell = python::Scalar{};
+        cell->kind = python::Scalar::Kind::kNone;
+        const auto [at, added] = ids.try_emplace({python::Scalar::Kind::kNone, "NaT"}, activities.size());
+        if (added) activities.push_back({*cell, "NaT"});
+        target.push_back(at->second);
+      } else {
+        target.push_back(activities.size());
+        activities.push_back({python::real(std::numeric_limits<double>::quiet_NaN()), "nan"});
+      }
+    } else {
+      auto label = cell->kind == python::Scalar::Kind::kText ? cell->text : python::str(*cell);
+      const auto [at, added] = ids.try_emplace(identity(*cell), activities.size());
+      if (added) activities.push_back({*cell, std::move(label)});
+      target.push_back(at->second);
+    }
+    if (activities.size() > options.max_activities)
+      throw std::invalid_argument("chaotic activities: activity safety bound exceeded");
+  };
+  // An XES upload's frame (round IH, observed black-box): the traces are
+  // np.unique's slices of read_xes' typed case column (each distinct case,
+  // sorted, as the rows from its first one on, as many as it has; numpy's
+  // object sort raises for ids Python cannot order), the activities the
+  // key column's typed cells (ints rounded in a float64 column).
+  if (xes) {
+    const frame_times::Frame typed(log);
+    const auto cases = detail::xes_frame_route_column(typed, "case:concept:name");
+    const auto column = detail::xes_frame_route_column(typed, key);
+    dates = column.dtype == detail::FrameKeyDtype::kDatetime;
+    // A valueless key's None in an object column is a value (None) there.
+    std::vector<std::optional<python::Scalar>> cells;
+    for (std::size_t row = 0; row < column.cells.size(); ++row)
+      cells.push_back(detail::frame_key_missing(column.cells[row]) && !column.none_object[row]
+                          ? std::nullopt
+                          : std::optional<python::Scalar>(column.cells[row]));
+    // A float64 column boxes a new NaN per row (each its own activity); a
+    // str or object column holds the one NaN read_xes filled in (round IH).
+    const bool shared_nan = column.dtype == detail::FrameKeyDtype::kStr || column.dtype == detail::FrameKeyDtype::kObject;
+    const auto add_shared = [&](std::vector<std::size_t>& target, const python::Scalar& value, const char* label) {
+      const auto [at, added] = ids.try_emplace({python::Scalar::Kind::kNone, label}, activities.size());
+      if (added) activities.push_back({value, label});
+      target.push_back(at->second);
+      if (activities.size() > options.max_activities)
+        throw std::invalid_argument("chaotic activities: activity safety bound exceeded");
+    };
+    for (const auto& [first, count] : detail::xes_frame_case_slices(cases)) {
+      auto& target = raw_traces.emplace_back();
+      for (std::size_t row = first; row < first + count && row < cells.size(); ++row) {
+        if (++event_count > options.max_events)
+          throw std::invalid_argument("chaotic activities: event safety bound exceeded");
+        if (column.none_object[row]) add_shared(target, python::none(), "None");
+        else if (!cells[row] && shared_nan) add_shared(target, python::real(std::numeric_limits<double>::quiet_NaN()), "nan");
+        else add_cell(target, cells[row]);
+      }
+    }
+  }
+  static const std::vector<Trace> kNoTraces;
+  for (const auto& trace : xes ? kNoTraces : frame.traces) {
     auto& target = raw_traces.emplace_back();
     for (const auto& event : trace.events) {
       if (++event_count > options.max_events)
@@ -374,6 +435,7 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
       return python::less(x, y);
     });
   } catch (const python::TypeError& error) {
+    if (xes) detail::xes_frame_route_type_error(error.what());
     throw std::invalid_argument(std::string("TypeError: ") + error.what());
   }
   std::vector<std::size_t> rank(order.size());

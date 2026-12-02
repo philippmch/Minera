@@ -3779,7 +3779,8 @@ std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::
 bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                              const std::optional<std::string>& timestamp_key,
                              const minera::EventTable** checked = nullptr,
-                             std::optional<minera::EventTable>* keep = nullptr);
+                             std::optional<minera::EventTable>* keep = nullptr,
+                             const std::string& case_key = "case:concept:name");
 
 // get_dfg_graph's sort of read_xes' frame after the column checks: an object
 // case column pandas cannot order raises Categorical's TypeError.
@@ -3821,7 +3822,8 @@ std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bo
 
 bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                              const std::optional<std::string>& timestamp_key,
-                             const minera::EventTable** checked, std::optional<minera::EventTable>* keep) {
+                             const minera::EventTable** checked, std::optional<minera::EventTable>* keep,
+                             const std::string& case_key) {
   if (!source || source->file().format != "xes") return false;
   const bool polars = source->selected_kind() == minera::EventDataKind::kLazyEventTable;
   std::optional<minera::EventTable> materialized;
@@ -3852,7 +3854,7 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
   typed.dtypes = std::move(dtypes);
   typed.categorical_dtypes.clear();
   minera::check_dataframe_columns(typed, minera::DataFrameColumnOptions{activity_key,
-                                                                       std::string("case:concept:name"),
+                                                                       case_key,
                                                                        timestamp_key, std::nullopt,
                                                                        polars});
   if (checked && !polars) *checked = &present;
@@ -10543,6 +10545,9 @@ void handle_profile_clustering(const httplib::Request& request,
   }
 }
 
+void check_xes_route_frame(const MinedSession& session, const std::string& activity_key,
+                           const std::string& case_key);
+
 void handle_chaotic_activities(const httplib::Request& request,
                                httplib::Response& response) {
   try {
@@ -10574,6 +10579,17 @@ void handle_chaotic_activities(const httplib::Request& request,
     if (options.max_activities > kServerChaoticMaxActivities ||
         options.max_events > kServerChaoticMaxEvents)
       throw std::invalid_argument("chaotic-activities safety bound exceeded");
+    // Round IH: pm4py's chaotic activities on an XES upload's frame run
+    // check_pandas_dataframe_columns without keys first (three columns, two
+    // of text, one of dates, as read_xes types them).
+    if (const auto* source = session->active_source.get();
+        source && source->file().format == "xes" && source->selected_kind() != minera::EventDataKind::kEventStream) {
+      std::optional<minera::EventTable> materialized;
+      const minera::EventTable* table = source->checked_table_if_available();
+      if (!table)
+        if (const auto* lazy = source->checked_lazy_if_available()) table = &materialized.emplace(lazy->materialize());
+      if (table) frame_default_columns_check(*table);
+    }
     response.set_content(
         minera::chaotic_activities_json(
             minera::discover_chaotic_activities_as_uploaded(require_prepared_log(*session), options)),
@@ -10667,6 +10683,21 @@ void handle_service_time(const httplib::Request& request,
   }
 }
 
+// pm4py's check_pandas_dataframe_columns over an XES upload's pandas frame
+// (round IH): the route's activity and case keys (the native aliases read as
+// concept:name and case:concept:name) and time:timestamp; nothing for other
+// sources or a frame outside the model.
+void check_xes_route_frame(const MinedSession& session, const std::string& activity_key,
+                           const std::string& case_key) {
+  const auto* source = session.active_source.get();
+  if (!source || source->file().format != "xes") return;
+  if (source->selected_kind() == minera::EventDataKind::kEventStream) return;
+  const auto activity = activity_key.empty() || activity_key == "activity" ? std::string("concept:name") : activity_key;
+  const auto cases = case_key.empty() || case_key == "case_id" ? std::string("case:concept:name") : case_key;
+  std::optional<minera::EventTable> keep;
+  (void)check_xes_frame_columns(source, activity, std::string("time:timestamp"), nullptr, &keep, cases);
+}
+
 void handle_rework(const httplib::Request& request,
                    httplib::Response& response) {
   try {
@@ -10694,6 +10725,10 @@ void handle_rework(const httplib::Request& request,
       return request.has_param(std::string(name));
     };
     const auto options = minera::parse_rework_params(lookup, present);
+    // Round IH: get_rework_cases_per_activity on an XES upload's frame runs
+    // pm4py's column checks first (the cases variant has none).
+    if (options.variant == minera::ReworkVariant::kActivities)
+      check_xes_route_frame(*session, options.activity_key, options.case_id_key);
     response.set_content(
         minera::rework_json(minera::discover_rework_as_uploaded(require_prepared_log(*session), options)),
         "application/json");
@@ -11002,6 +11037,9 @@ void handle_boundary_activities(const httplib::Request& request,
     };
     const auto options =
         minera::parse_boundary_activities_params(lookup, present);
+    // Round IH: get_start_activities / get_end_activities on an XES upload's
+    // frame run pm4py's column checks first.
+    check_xes_route_frame(*session, options.activity_key, {});
     response.set_content(
         minera::boundary_activities_json(
             minera::discover_boundary_activities_as_uploaded(require_prepared_log(*session), options)),
@@ -11039,12 +11077,26 @@ void handle_variant_statistics(const httplib::Request& request,
     const auto present = [&](std::string_view name) {
       return request.has_param(std::string(name));
     };
-    const auto options =
+    auto options =
         minera::parse_variant_statistics_params(lookup, present);
     // A Polars session counts its frame's variants as pm4py's get_variants
     // does on a LazyFrame (round FV).
     const bool lazy = session->active_source &&
         session->active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
+    // Round IH: get_variants on an XES upload's frame (or its Polars copy)
+    // runs pm4py's column checks first; the Polars copy keyed by its case
+    // column selects that column twice for the group_by.
+    check_xes_route_frame(*session, options.activity_key, {});
+    if (lazy && session->active_source->file().format == "xes" &&
+        options.activity_key == "case:concept:name") {
+      const auto columns = polars_frame_dfg_columns(*session->active_source);
+      throw std::invalid_argument(
+          "column with name 'case:concept:name' has more than one occurrence\n\nResolved plan until failure:\n\n"
+          "\t---> FAILED HERE RESOLVING 'group_by' <---\nSORT BY [col(\"case:concept:name\"), col(\"time:timestamp\")]\n  " +
+          minera::detail::polars_df_node(columns) +
+          "\n\nThis error occurred with the following context stack:\n\t[1] 'group_by'\n");
+    }
+    options.xes_polars_strings = lazy && session->active_source->file().format == "xes";
     response.set_content(
         minera::variant_statistics_json(lazy
             ? minera::discover_variant_statistics(

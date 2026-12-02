@@ -1,5 +1,6 @@
 #include "minera/boundary_activities.hpp"
 #include "reference_activity_selector.hpp"
+#include "xes_frame_route_stats.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/dataframe_validation.hpp"
 
@@ -76,6 +77,24 @@ BoundaryActivitiesResult discover_boundary_activities(
 
 BoundaryActivitiesResult discover_boundary_activities_as_uploaded(
     const EventLog& log, const BoundaryActivitiesOptions& options) {
+  // An XES upload's frame (round IH): the server ran pm4py's column checks;
+  // each case's first and last activity follow read_xes' typed cells.
+  if (detail::xes_upload_frame(log)) {
+    const frame_times::Frame frame(log);
+    const auto key = frame_times::activity_column(options.activity_key);
+    if (frame.has(key)) {
+      auto typed = detail::xes_frame_boundary(frame, "case:concept:name", key,
+                                              options.variant != BoundaryActivitiesVariant::kEnd,
+                                              options.variant != BoundaryActivitiesVariant::kStart);
+      BoundaryActivitiesResult result;
+      result.variant = options.variant;
+      result.starts = std::move(typed.starts);
+      result.ends = std::move(typed.ends);
+      result.start_order = std::move(typed.start_order);
+      result.end_order = std::move(typed.end_order);
+      return result;
+    }
+  }
   // Round CW: the frame's case columns too (case:concept:name keys each
   // case by its id); a column the frame lacks fails pm4py's column check
   // (observed black-box on XES uploads, whose frame has only its own keys).

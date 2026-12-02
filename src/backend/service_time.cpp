@@ -12,6 +12,7 @@
 #include "business_hours.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
+#include "xes_frame_route_stats.hpp"
 #include "performance_arithmetic.hpp"
 #include "minera/timestamp.hpp"
 
@@ -187,8 +188,23 @@ std::map<std::string, std::vector<double>> frame_service_durations(
   const auto fail = [](const std::string& message) { throw std::invalid_argument(message); };
   for (const auto* key : {&timestamp_key, &start_key})
     if (!frame.has(*key)) fail("KeyError: '" + *key + "'");
-  const auto end_type = frame.dtype(timestamp_key);
-  const auto start_type = frame.dtype(start_key);
+  // read_xes types an XES upload's columns from their values (round IH:
+  // dates beside valueless gaps are a datetime64 column).
+  const bool xes = detail::xes_upload_frame(log);
+  const auto column_type = [&](const std::string& key) -> std::optional<DataFrameColumnType> {
+    if (!xes || key == "time:timestamp") return frame.dtype(key);
+    switch (detail::xes_frame_route_column(frame, key).dtype) {
+      case detail::FrameKeyDtype::kDatetime: return DataFrameColumnType::kDate;
+      case detail::FrameKeyDtype::kInt64: return DataFrameColumnType::kInt64;
+      case detail::FrameKeyDtype::kFloat64: return DataFrameColumnType::kFloat64;
+      case detail::FrameKeyDtype::kBool: return DataFrameColumnType::kBool;
+      case detail::FrameKeyDtype::kStr: return DataFrameColumnType::kString;
+      case detail::FrameKeyDtype::kObject: return DataFrameColumnType::kObject;
+    }
+    return frame.dtype(key);
+  };
+  const auto end_type = column_type(timestamp_key);
+  const auto start_type = column_type(start_key);
   const auto is = [](std::optional<DataFrameColumnType> type, DataFrameColumnType wanted) { return type == wanted; };
   const auto no_accessor = [&] { fail("AttributeError: Can only use .dt accessor with datetimelike values"); };
   // In the frame's row order (an XES upload's file order; round BG).
@@ -200,6 +216,15 @@ std::map<std::string, std::vector<double>> frame_service_durations(
       ends.push_back(frame.cell(row.trace, row.event, timestamp_key));
       starts.push_back(frame.cell(row.trace, row.event, start_key));
     }
+    // An XES object column keeps a valueless key's None (round IH).
+    if (xes)
+      for (auto* side : {&ends, &starts}) {
+        const auto& key = side == &ends ? timestamp_key : start_key;
+        if (key == "time:timestamp") continue;
+        const auto column = detail::xes_frame_route_column(frame, key);
+        for (std::size_t row = 0; row < side->size() && row < column.none_object.size(); ++row)
+          if (column.none_object[row]) (*side)[row] = python::none();
+      }
     const auto difference = frame_times::column_subtraction(end_type, ends, start_type, starts);
     if (difference.error) fail("TypeError: " + *difference.error);
     if (!difference.timedelta) no_accessor();
@@ -241,8 +266,21 @@ std::map<std::string, std::vector<double>> frame_service_durations(
         {&trace, &event, detail::business_elapsed_microseconds(micros(*ends[0]), micros(*ends[1]), slots)});
   }
   if (!frame.has(activity_key)) fail("KeyError: '" + activity_key + "'");
-  std::map<std::string, std::string> names;
   std::map<std::string, std::vector<double>> durations;
+  // An XES upload's activity column as read_xes types it, grouped by
+  // pandas' sorted groupby (round IH: ids that round to one float are one
+  // key, a column Python cannot order raises).
+  if (xes) {
+    const auto activities = detail::xes_frame_route_column(frame, activity_key);
+    std::vector<std::vector<python::Scalar>> keys;
+    for (const auto& cell : activities.cells) keys.push_back({cell});
+    for (const auto& group : detail::xes_frame_route_groupby(keys)) {
+      auto& target = durations[python::str(group.labels.front())];
+      for (const auto row : group.rows) target.push_back(rows[row].duration);
+    }
+    return durations;
+  }
+  std::map<std::string, std::string> names;
   for (const auto& row : rows) {
     const auto activity = frame.cell(*row.trace, *row.event, activity_key);
     if (!activity) continue;

@@ -2,6 +2,7 @@
 #include "minera/dataframe_validation.hpp"
 #include "minera/frame_keys.hpp"
 #include "reference_activity_selector.hpp"
+#include "xes_frame_route_stats.hpp"
 
 #include <map>
 #include <optional>
@@ -128,6 +129,24 @@ ReworkResult discover_rework_as_uploaded(const EventLog& log, const ReworkOption
   const auto available = [&] { return dataframe_available_columns({columns.begin(), columns.end()}); };
   ReworkResult result;
   result.variant = options.variant;
+  // An XES upload's frame holds read_xes' typed columns in file order
+  // (round IH): the server ran pm4py's column checks for the activities
+  // variant; the groups follow the typed cells.
+  if (detail::xes_upload_frame(log)) {
+    const frame_times::Frame frame(log);
+    if (options.variant == ReworkVariant::kActivities) {
+      result.activity_cases = detail::xes_frame_rework_activities(frame, case_key, activity_key);
+      return result;
+    }
+    if (options.variant == ReworkVariant::kCases) {
+      if (!columns.contains(case_key)) throw std::invalid_argument("KeyError: '" + case_key + "'");
+      if (!columns.contains(activity_key)) throw std::invalid_argument("KeyError: 'Column not found: " + activity_key + "'");
+      const auto cases = detail::xes_frame_rework_cases(frame, case_key, activity_key);
+      if (!cases.empty() && case_key != "case:concept:name") throw std::invalid_argument("KeyError: 'case:concept:name'");
+      for (const auto& [id, stats] : cases) result.cases[id] = ReworkCaseStats{stats.number_activities, stats.rework};
+      return result;
+    }
+  }
   if (options.variant == ReworkVariant::kActivities) {
     // pm4py.get_rework_cases_per_activity checks the case column, then the
     // activity column, then counts the cases (groups of the case column)

@@ -3077,6 +3077,16 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_ig_tests minera_server)
     add_test(NAME minera_server_review_ig_tests
              COMMAND minera_server_review_ig_tests $<TARGET_FILE:minera_server>)
+    # Round IH: rework, boundary activities, variant statistics, service time
+    # and chaotic activities on XES sessions' typed frame columns.
+    add_executable(minera_server_review_ih_tests
+      src/backend/tests/test_server_review_ih.cpp)
+    target_include_directories(minera_server_review_ih_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_ih_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_ih_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_ih_tests minera_server)
+    add_test(NAME minera_server_review_ih_tests
+             COMMAND minera_server_review_ih_tests $<TARGET_FILE:minera_server>)
     # Round CW: rework, boundary activities and cycle time on upload frames.
     add_executable(minera_server_upload_frame_routes_tests
       src/backend/tests/test_server_upload_frame_routes.cpp)

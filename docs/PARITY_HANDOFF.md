@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IG (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IH (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12595,6 +12595,64 @@ spectrum, 125 EFG, 43 dfg-dataframe, 35 case statistics, 25 passed time,
 responses unchanged. Full build 0 errors; full ctest 723/723 passed (-j2, 33 min).
 No frontend or script change.
 Harness and probes: `review-harness/round-ig/`.
+
+Round IH re-reviewed IG. IG's CI run 46890419797 passed every job (Linux,
+macOS, Windows, the parity verifier, the frontend and the script tests).
+IH1 /api/rework (both variants), /api/boundary-activities and
+/api/variant-statistics on XES sessions read read_xes' frame the way pm4py
+does (xes_frame_route_stats.hpp): check_pandas_dataframe_columns first with
+the route's case and activity keys (rework cases checks the keys' presence
+only, as rework.cases.pandas does, and raises KeyError 'case:concept:name'
+after a non-empty result keyed by another case column); groups by the typed
+cells (int64, float64 beside a gap with ints merged, object mixes raising
+pandas' sorted-groupby TypeError, str() labels, a valueless None kept in an
+object column); start/end activities by groupby(sort=False) in first-seen
+order; get_variants slices each case by np.unique on the case column
+(numpy's stable object argsort, NaN last and collapsed in numeric columns,
+each NaN distinct beside numbers in object columns) and pm4py's
+count-from-first-row slices in file order. On the lazyframe shape the
+variants run on the Polars copy (object columns str()) and a
+case:concept:name activity key fails with Polars' duplicate column error.
+IH2 /api/service-time groups the activity column the same way and keeps a
+valueless start cell as None in object columns (None durations).
+IH3 /api/chaotic-activities on XES sessions runs the keyless default frame
+check, reads typed case/activity/date columns, shares one NaN across str
+and object columns (read_xes' fill) and boxes a new one per float64 row;
+its sort TypeError names datetime.datetime operands.
+Not fixed (declared): JSON label collisions (str 'True' vs bool True, '1'
+vs 1 merge in pm4py's dict but not in the probes' str() keys: hrT
+t100062/t100117 boundary on case:T5, t100009 service time on case:T5);
+chaotic TypeError operand order follows set hash order (varies with
+PYTHONHASHSEED, as in round CW: 16 hrT, 14 hfN error texts); NaN hashing.
+Sweeps (`ih/ct/upx.py`, `svx.py` on ieB, hfN, hrT and ifO): rework,
+boundary and variants 0 differing apart from the 2 collisions (before on
+IG's binary: ieB 512, hfN 567, hrT 1,784, ifO 555 differing judgments);
+lazyframe variants 0 (before 98-314 per bank); service time 0 apart from
+the 4 collisions and chaotic 0 apart from the hash-order texts (before
+ieB 118, hfN 662, hrT 762, ifO 204).
+Regression on the final binary: round CW's upload sweeps (sw.py CSV seeds
+300-329, XES 200-229) and chs.py (CSV 800-839, XES 700-719) 0 differing,
+as on IG's binary.
+Suite: the new IH test (`minera_server_review_ih_tests`, 690 cases: 160
+rework activities, 70 rework cases, 160 boundary, 160 variants on the 3
+shapes, 70 service time, 70 chaotic; 561 fail on IG's binary). The 16
+manifests replay 2,673 responses unchanged. Full build 0 errors; full ctest
+724/724 passed (-j2, 42 min). No frontend or script change.
+Harness and probes: `review-harness/round-ih/`.
+
+Next round (II) should start by re-reviewing round IH:
+
+- IH's CI run;
+- the remaining XES-session routes that group or shift typed case ids
+  (batches, the dotted chart, the events-per-time graphs, the temporal and
+  case-duration statistics) and the frame paths with their own case dtype
+  (pandas_diagnostics_case_column, the Polars LS/TS groupings, Declare's
+  np.unique slices) on valueless ids before big ints;
+- rework, boundary and variants on the CSV frame shapes keyed by typed
+  columns (IH covered XES sessions; CSV uploads keep round CW's model);
+- the declared residuals below.
+
+Previous list for round IH (kept for its older items):
 
 Next round (IH) should start by re-reviewing round IG:
 

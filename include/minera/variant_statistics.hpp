@@ -13,6 +13,9 @@ struct VariantStatisticsOptions {
   // Empty, "activity", and "concept:name" select Event::activity.
   std::string activity_key = "activity";
   std::size_t max_variants = 0;  // zero means return every variant
+  // The LazyFrame variant on an XES upload's Polars copy (round IH): object
+  // columns are String there, spelled as Python's str() spells each cell.
+  bool xes_polars_strings = false;
 };
 
 struct VariantStatisticsEntry {
