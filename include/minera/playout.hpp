@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -66,6 +67,8 @@ struct PlayoutOptions {
 // than by activity label (two transitions may legitimately share a label).
 // An empty vector means that every transition has weight 1.0.  When a vector
 // is supplied it must contain one entry per transition.
+struct TokenReplayOptions;  // minera/conformance.hpp
+
 struct StochasticPlayoutOptions {
   // Number of cases to simulate.
   std::size_t traces = 1000;
@@ -131,6 +134,16 @@ struct StochasticPlayoutOptions {
   // log's own first-class key. The server fits a POWL net under the key it
   // was mined by, as /api/stochastic-map does (round HN).
   std::string fitting_activity_attribute;
+  // Source-log fitting only (round ID): given the fit's replay options, the
+  // log the map is fitted from (null: the source log) and its
+  // StochasticMapFitOptions::activation_sequences, as the Monte Carlo fit's
+  // MonteCarloOptions::fit_source (pm4py's map of an XES upload's frame).
+  // Unset: the source log is fitted as usual.
+  struct FittingSource {
+    std::shared_ptr<const EventLog> log;
+    std::shared_ptr<const std::vector<std::vector<std::size_t>>> activation_sequences;
+  };
+  std::function<FittingSource(const TokenReplayOptions&)> fitting_source;
 };
 
 // Plays out a Petri net into a synthetic event log, as the reference

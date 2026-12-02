@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IC (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–ID (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12375,6 +12375,71 @@ The 16 manifests replayed 2,673 responses unchanged. Full build 0 errors
 (953 steps); full ctest 719/719 passed (-j2, 32 min). No frontend or script
 change.
 Harness and probes: `review-harness/round-ic/`.
+
+Round ID re-reviewed IC. IC's CI run 46807993791 passed the Linux and
+macOS builds and ctest, the parity verifier, the frontend and the script
+tests; Windows was still running at handoff.
+ID1 the stochastic playout fitted from the log (`/api/playout?mode=stochastic
+&stochastic_fit_from_log=true`) on an XES frame session fits its weights as
+pm4py's stochastic playout fits its map on the frame
+(get_map_from_log_and_net, IC1's model) through
+StochasticPlayoutOptions::fitting_source (the Monte Carlo fit's fit_source
+for playouts), where it fitted the session log: pm4py's IndexError and
+TypeError for mixed case ids were missing and weights differed. Alpha and
+Inductive fits read the session log where their miner prepared none
+(frame_session_model_log, as the map), and so does /api/playout's Monte
+Carlo mode.
+ID2 the dataframe and Polars footprints variants under a typed key on a CSV
+upload's frame read format_dataframe's frame (typed_csv_frame_table: each
+cell as read_csv typed it; the Polars copy) and print it as IC2 does on XES
+frames, where they read the CSV text ('-0', '0' and '0.0' apart, '' for a
+gap, int targets unshifted).
+ID3 pandas gaps of those variants (XES frames with keys missing, CSV NaN
+cells): listed as nan (NaT in a datetime64 column), a case without any
+value starts and ends with nan, or None in an object column (bools beside a
+gap); a pair with a missing side counts for the shifted column's
+representative like a NaN pair; ints beside a gap are one float64 object
+each (their Python-equal reverses parallel), unless ints past uint64, or
+past int64 beside a negative, keep the column object (no float printing); a
+column without values is float64. The Polars copy keeps None.
+Clean: the footprints variants (entire_event_log, trace_by_trace) under
+typed keys on the XES and CSV log shapes (hfA 50, hnZ 40, ibC 40); token
+replay and the model footprints of 4 models on the CSV log shape with
+case-id gaps (ibC + hnZ, 80 files); the stochastic playout on 30 hfA frames.
+Harness artifacts: `cmrl.py` compared footprints_model=powl with the POWL
+net's footprints (Minera gives the POWL model's, equal to pm4py's; GF);
+fpdisc.py with only entire_dataframe requested expects its KeyError
+"['K3'] not in index" where the route first raises the log footprint's
+KeyError 'K3' (the log_model conformance needs it).
+Not fixed (carried): an XES valueless attribute (`<string key="K1"/>`, hfN)
+is None in read_xes' frame (NaN in a numeric column, None in an object
+column); the frame variants read it as an empty string. Decorations stay
+Minera's own (firing counts of fitting traces, HL), not compared on frames.
+Sweeps (`id/ct/spfitf.py`, `id/ct/fpdisc.py`, `id/ct/cmrl.py`): the playout
+fit on 80 hrT XES frames, 4 miners, both shapes: 0 differing (before on 40
+files: 71 pandas and 15 Polars judgments differed, missing pm4py errors
+and error texts included); the
+CSV frame variants on hnZ 40 + ibC 40 under concept:name/K1..K6: 0
+differing (before most files differed under every typed key); hfG 60 XES
+frames: 0 (before NaN/NaT printing on most files and 6 big-int lines) but
+3 declared KeyError texts; Polars on hfA 1 (the declared f90058).
+Suite: the new ID test (`minera_server_review_id_tests`, 200 cases: 59
+stochastic playouts, 141 discovery variants; 184 fail on IC's binary). The
+16 manifests replayed 2,673 responses unchanged. Full build 0 errors
+(645 steps); full ctest 720/720 passed (-j2, 27 min). No frontend or script change.
+Harness and probes: `review-harness/round-id/`.
+
+Next round (IE) should start by re-reviewing round ID:
+
+- ID's CI run and IC's Windows job;
+- XES valueless attributes on the frame variants (above) and the other
+  frame paths that type a key column (frame_key_column treats ints beside a
+  gap as float64 even past uint64);
+- the stochastic map's performance_dfg source and the extensive/DFG
+  playouts on XES frame sessions;
+- the declared residuals and the carried items below.
+
+Previous list for round ID (kept for its older items):
 
 Next round (ID) should start by re-reviewing round IC:
 

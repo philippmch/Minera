@@ -569,6 +569,14 @@ Footprint footprint_from_table_rows(const std::vector<TableRow>& rows, bool pand
     // Null case ids and null activities never form a pair.
     // A pandas pair with a NaN side is no group, but its other side still
     // counts among its column's values (dfg_order, round IC).
+    // pandas holds a missing cell as NaN too (round ID): its pair is one
+    // more such pair.
+    if (pandas && i > 0 && !row.case_null && !rows[i - 1].case_null &&
+        rows[i - 1].case_id == row.case_id && (row.activity_null || rows[i - 1].activity_null)) {
+      const FootprintPair pair{rows[i - 1].activity, row.activity};
+      if (nan_pairs.insert(pair).second) result.dfg_order.push_back(pair);
+      continue;
+    }
     if (i > 0 && !row.case_null && !rows[i - 1].case_null &&
         rows[i - 1].case_id == row.case_id && !row.activity_null &&
         !rows[i - 1].activity_null) {

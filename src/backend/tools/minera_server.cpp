@@ -1509,11 +1509,25 @@ minera::MonteCarloResult session_monte_carlo(const MinedSession& session, std::s
 void fit_session_stochastic_playout(const MinedSession& session, std::string_view miner,
                                     const minera::EventLog& log, const minera::PetriNet& net,
                                     minera::StochasticPlayoutOptions& options) {
-  if (!options.transition_weights.empty() || options.fitting_place_outgoing_transition_order) return;
-  const auto& fit_net =
-      session_replay_net(session, miner, net, &options.fitting_place_outgoing_transition_order);
-  if (&fit_net != &net)
-    options.transition_weights = minera::fit_stochastic_transition_weights(fit_net, log, options);
+  if (!options.transition_weights.empty()) return;
+  const minera::PetriNet* fit_net = &net;
+  if (!options.fitting_place_outgoing_transition_order)
+    fit_net = &session_replay_net(session, miner, net, &options.fitting_place_outgoing_transition_order);
+  // An XES frame session fits its weights as pm4py's stochastic playout
+  // fits its map on the frame (get_map_from_log_and_net; round ID, as the
+  // map and Monte Carlo since round IC).
+  if (!options.fitting_source && xes_frame_session(session))
+    options.fitting_source = [&session, miner, &log, fit_net](const minera::TokenReplayOptions& replay) {
+      minera::StochasticPlayoutOptions::FittingSource source;
+      if (auto frame = frame_stochastic_fit(session, miner, miner == "powl" ? log : require_prepared_log(session),
+                                            *fit_net, replay)) {
+        source.log = std::move(frame->log);
+        source.activation_sequences = std::move(frame->sequences);
+      }
+      return source;
+    };
+  if (fit_net != &net || options.fitting_source)
+    options.transition_weights = minera::fit_stochastic_transition_weights(*fit_net, log, options);
 }
 
 const minera::EventLog& require_prepared_log(const MinedSession& session) {
@@ -2886,26 +2900,49 @@ void name_frame_footprint_objects(minera::Footprint& footprint, const minera::Ev
     fields.push_back(field);
     cells.push_back(minera::detail::frame_key_cell(field));
   }
-  const auto dtype = minera::detail::frame_key_column(cells).dtype;
-  if (dtype == FrameKeyDtype::kStr) return;
+  auto dtype = minera::detail::frame_key_column(cells).dtype;
+  // Integers beside a gap make the column float64, but ints past uint64, or
+  // past int64 beside a negative, keep it object (round ID, observed
+  // black-box: pandas' object inference).
+  bool beyond_int64 = false, negative = false, beyond_uint64 = false, reals = false;
+  for (const auto& cell : cells) {
+    if (cell.kind == minera::python::Scalar::Kind::kFloat) reals = true;
+    if (cell.kind != minera::python::Scalar::Kind::kInt) continue;
+    const auto compare = [&](std::string_view limit) {
+      return cell.digits.size() != limit.size() ? (cell.digits.size() < limit.size() ? -1 : 1)
+                                                : cell.digits.compare(limit);
+    };
+    negative = negative || cell.negative;
+    beyond_int64 = beyond_int64 || (cell.negative ? compare("9223372036854775808") > 0
+                                                  : compare("9223372036854775807") > 0);
+    beyond_uint64 = beyond_uint64 || (!cell.negative && compare("18446744073709551615") > 0);
+  }
+  const bool int_objects = beyond_int64 && (negative || beyond_uint64);
+  if (dtype == FrameKeyDtype::kFloat64 && !reals && int_objects) dtype = FrameKeyDtype::kObject;
+  // A column without any value (a CSV column read as all NaN) is float64.
+  if (std::all_of(cells.begin(), cells.end(), [](const auto& cell) { return minera::python::is_missing(cell); }))
+    dtype = FrameKeyDtype::kFloat64;
+  // A pandas gap the variant lists (an event without the key, a CSV cell
+  // read as NaN) is NaN, or NaT in a datetime64 column; the Polars copy's
+  // null stays None (round ID, observed black-box).
+  const auto name_gaps = [&] {
+    if (polars) return;
+    // groupby first/last of a case without any value: None in an object
+    // column, as the first of an all-NA object group.
+    const std::string gap = dtype == FrameKeyDtype::kDatetime ? "NaT" : "nan";
+    const std::string boundary = dtype == FrameKeyDtype::kObject ? "None" : gap;
+    const auto rename = [&](std::set<std::string>& items, bool& include_null, const std::string& label) {
+      if (include_null) items.insert(label);
+      include_null = false;
+    };
+    rename(footprint.activities, footprint.activities_include_null, gap);
+    rename(footprint.start_activities, footprint.start_activities_include_null, boundary);
+    rename(footprint.end_activities, footprint.end_activities_include_null, boundary);
+  };
+  if (dtype == FrameKeyDtype::kStr) return name_gaps();
   // Integers past int64 make the column uint64 (all non-negative, within
   // its range; shifted to float64 too) or object (no shift conversion).
-  bool shift_to_float = dtype == FrameKeyDtype::kInt64;
-  if (dtype == FrameKeyDtype::kInt64) {
-    bool beyond_int64 = false, negative = false, beyond_uint64 = false;
-    for (const auto& cell : cells) {
-      if (cell.kind != minera::python::Scalar::Kind::kInt) continue;
-      const auto compare = [&](std::string_view limit) {
-        return cell.digits.size() != limit.size() ? (cell.digits.size() < limit.size() ? -1 : 1)
-                                                  : cell.digits.compare(limit);
-      };
-      negative = negative || cell.negative;
-      beyond_int64 = beyond_int64 || (cell.negative ? compare("9223372036854775808") > 0
-                                                    : compare("9223372036854775807") > 0);
-      beyond_uint64 = beyond_uint64 || (!cell.negative && compare("18446744073709551615") > 0);
-    }
-    if (beyond_int64 && (negative || beyond_uint64)) shift_to_float = false;
-  }
+  const bool shift_to_float = dtype == FrameKeyDtype::kInt64 && !int_objects;
   const auto as_real = [](const minera::python::Scalar& value) {
     if (value.kind != minera::python::Scalar::Kind::kInt) return value;
     return minera::python::real((value.negative ? -1.0 : 1.0) * std::strtod(value.digits.c_str(), nullptr));
@@ -2944,7 +2981,8 @@ void name_frame_footprint_objects(minera::Footprint& footprint, const minera::Ev
       }
       continue;
     }
-    const auto id = minera::python::identity(cells[row]);
+    // A float64 column holds each int as its float (round ID).
+    const auto id = minera::python::identity(dtype == FrameKeyDtype::kFloat64 ? as_real(cells[row]) : cells[row]);
     const auto shifted = print(cells[row], true);
     const auto shifted_id = shifted == minera::python::str(cells[row]) ? id
         : minera::python::identity(as_real(cells[row]));
@@ -3011,6 +3049,7 @@ void name_frame_footprint_objects(minera::Footprint& footprint, const minera::Ev
   labels(footprint.activities, footprint.activities_include_null, nullptr);
   labels(footprint.start_activities, footprint.start_activities_include_null, &first_start);
   labels(footprint.end_activities, footprint.end_activities_include_null, &first_end);
+  name_gaps();
 }
 
 // The conformance results name their pairs and start/end activities by the
@@ -3327,27 +3366,44 @@ minera::FootprintsAnalysis analyze_footprints_models(
   // activities concept:name, but pm4py's dataframe and Polars variants
   // select the key's column of the frame itself.
   const auto frame_options = active_source || upload_frame ? footprints_discovery_options(options) : discovery_options;
+  // A CSV upload's frame under a typed key (round ID, observed black-box):
+  // pm4py's variants read format_dataframe's frame (or its Polars copy),
+  // each cell the object read_csv typed it as, printed as IC2's XES frame.
+  const auto csv_typed_frame = [&](minera::EventDataKind kind) -> std::optional<minera::EventTable> {
+    if (!active_source || active_source->file().format != "csv" || active_source->selected_kind() != kind ||
+        !footprints_custom_keys(options))
+      return std::nullopt;
+    return typed_csv_frame_table(*active_source, kind == minera::EventDataKind::kLazyEventTable);
+  };
   if (options.discovery_variants.contains("entire_dataframe")) {
+    auto typed = csv_typed_frame(minera::EventDataKind::kEventTable);
     if (!dataframe) {
-      dataframe = active_source ? active_source->checked_table()
+      dataframe = typed ? std::move(*typed)
+                  : active_source ? active_source->checked_table()
                   : upload_frame  ? *upload_frame
                                   : minera::prepare_footprints_event_table(selected_log, discovery_options);
     }
     analysis.entire_dataframe = minera::discover_footprints(
         *dataframe, frame_options);
-    if (active_source && active_source->file().format == "xes" &&
+    if (active_source && (active_source->file().format == "xes" || typed) &&
         active_source->selected_kind() == minera::EventDataKind::kEventTable)
       name_frame_footprint_objects(*analysis.entire_dataframe, *dataframe, frame_options.activity_attribute, false);
   }
   if (options.discovery_variants.contains("polars_lazyframes")) {
+    auto typed = csv_typed_frame(minera::EventDataKind::kLazyEventTable);
+    if (typed) {
+      lazy_dataframe = minera::LazyEventTable::from_table(*typed);
+      analysis.polars_lazyframes = minera::discover_footprints(*lazy_dataframe, frame_options);
+      name_frame_footprint_objects(*analysis.polars_lazyframes, *typed, frame_options.activity_attribute, true);
+    }
     if (!lazy_dataframe) {
       lazy_dataframe = active_source ? active_source->checked_lazy()
                        : upload_frame  ? minera::LazyEventTable::from_table(*upload_frame)
                                        : minera::prepare_footprints_lazy_table(selected_log, discovery_options);
     }
-    analysis.polars_lazyframes = minera::discover_footprints(
+    if (!typed) analysis.polars_lazyframes = minera::discover_footprints(
         *lazy_dataframe, frame_options);
-    if (active_source && active_source->file().format == "xes" &&
+    if (!typed && active_source && active_source->file().format == "xes" &&
         active_source->selected_kind() == minera::EventDataKind::kLazyEventTable)
     {
       std::optional<minera::EventTable> materialized;
@@ -15324,8 +15380,9 @@ void handle_playout(const httplib::Request& request,
       cached_imported_monte_carlo_context(request, *session, selected_miner, options);
       validate_monte_carlo_server_limits(options, selected);
       std::optional<minera::EventLog> projected_powl_log;
-      const minera::EventLog* simulation_log =
-          &cached_model_log(*session, selected_miner);
+      // As /api/monte-carlo (round ID): an XES frame session's Alpha fits
+      // from the session log.
+      const minera::EventLog* simulation_log = frame_session_model_log(*session, selected_miner);
       if (selected_miner == "powl") {
         if (!present("monte_carlo_activity_key"))
           options.activity_key = session->powl_activity_key;
@@ -15382,7 +15439,9 @@ void handle_playout(const httplib::Request& request,
       }
       std::optional<minera::EventLog> projected_powl_log;
       const minera::EventLog* fit_log = nullptr;
-      if (options.fit_from_log) fit_log = &cached_model_log(*session, selected_miner);
+      // An XES frame session whose miner prepared no log fits from the
+      // session's (frame_session_model_log, as /api/stochastic-map).
+      if (options.fit_from_log) fit_log = frame_session_model_log(*session, selected_miner);
       if (options.fit_from_log && selected_miner == "powl") {
         projected_powl_log = project_powl_activity(
             require_prepared_log(*session), session->powl_activity_key,
