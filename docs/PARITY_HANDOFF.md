@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IJ (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IK (2026-11-05 to 2026-12-02, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12772,6 +12772,89 @@ replay unchanged on the new server. The 16 manifests replay 2,673
 responses unchanged. Full build 0 errors (879 steps); full ctest 726/726 (-j2, 30 min).
 No frontend or script change.
 Harness and probes: `review-harness/round-ij/`.
+
+Round IK re-reviewed IJ. IJ's CI run 46955609724 passed macOS, Windows, the
+parity verifier, the frontend and the script tests (Linux passed too).
+IK1 batches on a CSV upload keyed by a completion or start column that is no
+gapless datetime column (`csv_frame_batches.hpp`, `csv_upload_batches`):
+pm4py's variants read format_dataframe's frame. The log variant reads
+convert_to_event_log's dicts in the frame's order (every column, a gap NaN:
+one shared np.nan outside float64 columns, a float of its own row inside;
+NaT in a date column), reading case, activity, resource, then the start's
+Timestamp.timestamp() (round(value / units, 6)), then the completion's: a
+NaT raises `ValueError: NaTType does not support timestamp`, anything else
+that is no date `AttributeError: '<type>' object has no attribute
+'timestamp'`; without a start key the start is time:timestamp, so the log
+variant takes this path for any other completion key. The pandas variant
+reads the frame as on an XES upload's frame (rounds II-IJ: set-ordered
+column selection, conversion before the dropna, groupby key collisions)
+with the frame's "@@index" as its default event id and a date column's
+integer units (us or ns) over 1e9. The Polars variant runs pm4py's column
+checks on the frame's Polars copy, which refuse such a column ("should be
+of type datetime", "should not contain any empty value"). read_csv's
+booleans beside a gap (even in a row format_dataframe drops) are an object
+column, not bool. A start key naming format_dataframe's time:timestamp copy
+of a timestamp column under another header (hcR's `ts`) is a date column
+of the frame; the older path read it unscaled (6 pandas runs on hcR gave
+no batches).
+IK2 a resource or activity key naming the completion or start column groups
+on the converted values (pandas converts before groupby's own dropna): an
+all-NaN float64 resource converted to INT64_MIN/1e9 is no longer NaN, so a
+row is left and the groupby's KeyError follows (hcS s68502). XES frames
+too.
+IK3 NaN instants (an object column's gap over 10**9, each its own float):
+`__merge_near_intervals` merges only when `next.start - end <= distance`,
+false for a NaN (Minera merged them); the batch type is Python's min() and
+max() over the sorted events compared with == (a NaN kept when it comes
+first, skipped otherwise). pm4py's own type for a batch with a NaN bound
+follows the set's iteration order, which depends on NaN's address-based
+hash: observed varying across runs (s68505, 8 runs, 6 different answers),
+so the sweeps match those batches on everything but the type.
+IK4 a kept batch's events are sorted from the set's iteration order: Minera
+now emulates CPython 3.11's set table for batch event tuples (tuplehash of
+float/int/bool/str members, str under PYTHONHASHSEED=0, an aware datetime
+as its UTC timedelta state (days, seconds, microseconds); {e} on an 8-slot
+table, a.union(b) = set_merge into an empty set then b's entries in table
+order, growth at fill*5 >= mask*3), only for groups whose case ids (or event
+ids) mix unorderable kinds; that order decides the TypeError's operands.
+hrT case:T1-T6 (pandas): 66 differing judgments before, 6 now, all with a
+NaN case id in the set (address hash; observed flipping operands across
+runs, declared).
+Sweeps (`ij/ct/csvb.py` with CCOL/ACOL/TCOL and NaN-tolerant types,
+`ij/ct/btx4.py` = btx3 with the same tolerance): CSV batches on hcS (120
+uploads, keys K1-K6 and start_timestamp as completion and start keys, 3
+variants), hcR (40, renamed headers, `ts`/`time:timestamp`/`act`/`cid`
+keys) and hcH (60): 0 differing judgments apart from the older path's
+`batches: '<' not supported ...` wording for pm4py's `TypeError: '<' ...`
+(Polars and log runs on gapless date keys with mixed resources, unchanged,
+older tests bind that wording). Before on hcS: every typed-key log and
+Polars judgment and half the pandas ones. XES: ieB, ifO, hfN with typed
+completion, start and event id keys 0 new differences; hrT as above.
+Not fixed (declared): batch types with a NaN bound and TypeError operands
+with a NaN case id follow pm4py's address-based NaN hashes; the log variant
+given an event id keeps Minera's refusal; naive datetimes, None and NaT
+members keep the union order (their CPython 3.11 hashes are by address or
+bytes); the round IJ items below.
+Suite: the new IK test (`minera_server_review_ik_tests`, 786 cases: CSV
+batches on hcS, hcR, hcH and dataframe sessions with typed completion and
+start keys, minimum sizes, and hrT TypeError set orders, each matched to
+pm4py when generated; 750 fail on IJ's binary). Round II's 1,018 and IJ's
+518 batches cases replay unchanged. The 16 manifests replay 2,673 responses
+unchanged. Full build 0 errors (1,155 steps); full ctest 727/727 (-j2, 29 min).
+No frontend or script change.
+Harness and probes: `review-harness/round-ik/`.
+
+Next round (IL) should start by re-reviewing round IK:
+
+- IK's CI run;
+- batches on CSV uploads with case: or @@ keys and the log variant's
+  trace attributes (they keep the older path), and event ids on CSV frames
+  beyond "@@index";
+- the stream-shape contract of the session statistics routes, the dotted
+  chart and events-per-time KDE on typed XES columns, and frame paths with
+  their own case dtype (older items below).
+
+Previous list for round IK (kept for its older items):
 
 Next round (IK) should start by re-reviewing round IJ:
 

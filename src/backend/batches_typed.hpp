@@ -30,6 +30,11 @@ struct BatchTypedEvent {
   // the same in every event of the trace (the trace's index).
   std::optional<std::size_t> activity_nan_trace;
   std::optional<std::size_t> resource_nan_trace;
+  // The log variant on a CSV frame's dicts (round IK): a NaN in a text or
+  // object column is pandas' one np.nan, the same in every row; any other
+  // NaN a float of its own row.
+  bool activity_shared_nan = false;
+  bool resource_shared_nan = false;
   // The Polars variant groups a null resource as its own key.
   bool resource_null = false;
   // A frame variant's event id, when the frame has the event id column

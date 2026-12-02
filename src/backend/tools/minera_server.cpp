@@ -248,6 +248,7 @@
 #include "../xes_frame_shifted_case.hpp"
 #include "minera/performance_spectrum.hpp"
 #include "minera/batches.hpp"
+#include "../csv_frame_batches.hpp"
 #include "../xes_frame_batches.hpp"
 #include "minera/petri_net.hpp"
 #include "minera/petri_net_reduction.hpp"
@@ -1289,12 +1290,18 @@ std::optional<minera::BatchDiscovery> xes_upload_batches(const minera::ActiveEve
   return minera::detail::xes_polars_batches(*log, options, polars_frame_dfg_columns(*source));
 }
 
+// The batch variants on a CSV upload keyed by a typed completion or start
+// column (round IK, csv_frame_batches.hpp); defined below.
+std::optional<minera::BatchDiscovery> csv_upload_batches(const minera::ActiveEventSource* source,
+                                                         const minera::BatchDiscoveryOptions& options);
+
 minera::BatchDiscovery discover_selected_batches(
     const minera::EventLog& log, const minera::BatchDiscoveryOptions& options,
     const minera::ActiveEventSource* active_source = nullptr,
     const minera::EventTable* frame_table = nullptr,
     const minera::LazyEventTable* frame_lazy = nullptr) {
   if (auto xes = xes_upload_batches(active_source, options)) return std::move(*xes);
+  if (auto csv = csv_upload_batches(active_source, options)) return std::move(*csv);
   switch (options.variant) {
     case minera::BatchDiscoveryVariant::kLog:
       return minera::BatchLogDiscovery::apply(active_source ? active_source->checked_log() : log, options);
@@ -1870,6 +1877,64 @@ std::optional<minera::EventTable> typed_csv_frame_table(const minera::ActiveEven
         minera::EventAttribute{minera::detail::kFrameColumnOrderProperty, "true", minera::AttributeKind::kString});
   }
   return slot;
+}
+
+std::optional<minera::BatchDiscovery> csv_upload_batches(const minera::ActiveEventSource* source,
+                                                         const minera::BatchDiscoveryOptions& options) {
+  if (!source || source->file().format != "csv") return std::nullopt;
+  const auto& timestamp_key = options.timestamp_attribute;
+  const auto& start_key = options.start_timestamp_attribute;
+  const bool custom_timestamp = !timestamp_key.empty() && timestamp_key != "timestamp" && timestamp_key != "time:timestamp";
+  if (!custom_timestamp && start_key.empty()) return std::nullopt;
+  std::optional<minera::EventTable> table;
+  try {
+    table = formatted_csv_frame_table(*source);
+  } catch (const std::exception&) {
+    return std::nullopt;  // the older path reports the source's own error
+  }
+  if (!table) return std::nullopt;
+  // read_csv's booleans beside a gap (even one in a row format_dataframe
+  // drops) are an object column.
+  if (const auto* frame = source->checked_log().dataframe_columns.get())
+    for (std::size_t at = 0; at < table->columns.size() && at < table->dtypes.size(); ++at)
+      if (table->dtypes[at] == "bool")
+        if (const auto column = csv_frame_column(*frame, table->columns[at]); column && column->missing_cell)
+          table->dtypes[at] = "object";
+  using minera::detail::csv_batch_typed_time_column;
+  // format_dataframe's time:timestamp copy of a timestamp column under
+  // another header reads as the frame's other date columns (the older path
+  // took the copy for that column's text).
+  const auto copy = [&](const std::string& key) {
+    return key == "time:timestamp" && source->selectors().timestamp_key != key;
+  };
+  const bool typed = (custom_timestamp && csv_batch_typed_time_column(*table, timestamp_key)) ||
+                     (!start_key.empty() && (csv_batch_typed_time_column(*table, start_key) || copy(start_key)));
+  const auto& resource = source->selectors().resource_key;
+  switch (options.variant) {
+    case minera::BatchDiscoveryVariant::kLog:
+      // Its start defaults to time:timestamp whatever the completion key.
+      if (!typed && !(custom_timestamp && start_key.empty())) return std::nullopt;
+      return minera::detail::csv_log_batches(*table, options, resource);
+    case minera::BatchDiscoveryVariant::kPandas:
+      if (!typed) return std::nullopt;
+      return minera::detail::csv_pandas_batches(*table, options, resource);
+    case minera::BatchDiscoveryVariant::kPolars: {
+      if (!typed) return std::nullopt;
+      // pm4py's column checks on the frame's Polars copy refuse the column;
+      // one that passes takes the older path.
+      auto copy = typed_csv_frame_table(*source, true);
+      if (!copy) return std::nullopt;
+      const auto keys = minera::detail::csv_batch_keys(*table, options, resource);
+      if (!keys) return std::nullopt;
+      copy->categorical_dtypes.clear();
+      minera::check_dataframe_columns(*copy, minera::DataFrameColumnOptions{
+                                                 keys->activity_key, keys->case_key, keys->timestamp_key,
+                                                 start_key.empty() ? std::nullopt : std::optional<std::string>(start_key),
+                                                 true});
+      return std::nullopt;
+    }
+  }
+  return std::nullopt;
 }
 
 const minera::EventTable* session_typed_frame_table(const MinedSession& session, bool polars = false) {
@@ -8799,6 +8864,7 @@ void handle_timing_discovery(const httplib::Request& request,
     } else {
       batches = [&]() -> minera::BatchDiscovery {
         if (auto xes = xes_upload_batches(session->active_source.get(), params.batch_options)) return std::move(*xes);
+        if (auto csv = csv_upload_batches(session->active_source.get(), params.batch_options)) return std::move(*csv);
         switch (params.batch_options.variant) {
           case minera::BatchDiscoveryVariant::kLog:
             return minera::BatchLogDiscovery::apply(*cached_source_view(*session,minera::EventDataKind::kEventLog).log(),params.batch_options);

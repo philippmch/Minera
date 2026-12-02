@@ -233,10 +233,9 @@ inline void xes_batch_nan_column(XesFrameRouteColumn& column) {
 
 // The pandas variant's seconds of a column that is no datetime64 column, per
 // frame row (see above).
-inline std::vector<double> xes_batch_pandas_numeric_seconds(const frame_times::Frame& frame, const std::string& key) {
+// `column`: the frame's column (a CSV frame's too, round IK).
+inline std::vector<double> batch_pandas_numeric_seconds(const XesFrameRouteColumn& column) {
   using Kind = python::Scalar::Kind;
-  auto column = xes_frame_route_column(frame, key);
-  xes_batch_nan_column(column);
   std::vector<double> out;
   out.reserve(column.cells.size());
   // An object or str column: int() of every cell first; one that raises
@@ -287,6 +286,12 @@ inline std::vector<double> xes_batch_pandas_numeric_seconds(const frame_times::F
     }
   }
   return out;
+}
+
+inline std::vector<double> xes_batch_pandas_numeric_seconds(const frame_times::Frame& frame, const std::string& key) {
+  auto column = xes_frame_route_column(frame, key);
+  xes_batch_nan_column(column);
+  return batch_pandas_numeric_seconds(column);
 }
 
 // A frame variant's event id cells, per frame row; nullopt when the frame
@@ -462,18 +467,33 @@ inline std::optional<BatchDiscovery> xes_pandas_batches(const EventLog& log, con
   std::vector<BatchTypedEvent> events;
   events.reserve(rows.size());
   for (std::size_t at = 0; at < rows.size(); ++at) {
-    // dropna over the activity and resource (None too).
-    if (python::is_missing(activities.cells[at]) || python::is_missing(resources.cells[at])) continue;
+    // groupby's dropna over the activity and resource (None too), a key
+    // naming the completion or start column read converted (round IK).
+    const auto converted = [&](const std::string& key) -> std::optional<double> {
+      if (key == timestamp_key) return completions[at];
+      if (!start_key.empty() && key == start_key) return starts[at];
+      return std::nullopt;
+    };
+    const auto key_cell = [&](const std::string& key, const XesFrameRouteColumn& column) {
+      if (const auto seconds = converted(key)) return python::real(*seconds);
+      return column.cells[at];
+    };
+    const auto activity_cell = key_cell(activity_key, activities);
+    const auto resource_cell = key_cell(resource_key, resources);
+    if (python::is_missing(activity_cell) || python::is_missing(resource_cell)) continue;
     const auto& row = rows[at];
     BatchTypedEvent event;
-    if (gap(cases, at)) {
+    if (const auto seconds = converted(case_key)) {
+      if (std::isnan(*seconds)) event.case_nan = true;
+      else event.case_value = python::real(*seconds);
+    } else if (gap(cases, at)) {
       event.case_nan = true;
       event.case_shared_nan = cases.dtype != FrameKeyDtype::kFloat64;
     } else {
       event.case_value = cases.cells[at];
     }
-    event.activity = activities.cells[at];
-    event.resource = resources.cells[at];
+    event.activity = activity_cell;
+    event.resource = resource_cell;
     event.complete = completions[at];
     event.start = start_key.empty() ? event.complete : starts[at];
     if (converted_ids) {

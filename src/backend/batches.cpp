@@ -25,6 +25,7 @@
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
 #include "python_scalar.hpp"
+#include "python_str_set.hpp"
 
 namespace minera {
 namespace {
@@ -356,11 +357,109 @@ void validate_options(const BatchDiscoveryOptions& options) {
 // a union keeps the left set's member of two equal ones. `identities` holds
 // the members' interned tuple identities (equal tuples share one id; see
 // event_identity), so set equality and inclusion are those of the tuples.
+// CPython 3.11's table of a set of event tuples (round IK, observed
+// black-box): its iteration order is the list a kept batch sorts, which
+// decides the operands of a TypeError between unorderable case ids. Sets are
+// only built and unioned (no deletions, no dummies): {e} adds one entry to
+// an 8-slot table, a.union(b) copies a (set_merge into an empty set) and
+// adds b's entries in b's table order; a table grows when fill * 5 >=
+// mask * 3. `known` is false when a member's hash is not reproducible (a
+// NaN, None or a date: CPython 3.11 hashes those by address or by bytes
+// this model does not follow); the batch then keeps its union order.
+struct SetTable {
+  struct Slot {
+    std::size_t member = 0;
+    std::uint64_t hash = 0;
+  };
+  std::vector<std::optional<Slot>> slots = std::vector<std::optional<Slot>>(8);
+  std::size_t used = 0;
+  bool known = true;
+};
+
+void set_insert_clean(std::vector<std::optional<SetTable::Slot>>& table, SetTable::Slot slot) {
+  const auto mask = table.size() - 1;
+  auto index = static_cast<std::size_t>(slot.hash & mask);
+  auto perturb = slot.hash;
+  for (;;) {
+    const std::size_t probes = index + 9 <= mask ? 9 : 0;
+    for (std::size_t offset = 0; offset <= probes; ++offset)
+      if (!table[index + offset]) {
+        table[index + offset] = slot;
+        return;
+      }
+    perturb >>= 5;
+    index = (index * 5 + 1 + static_cast<std::size_t>(perturb)) & mask;
+  }
+}
+
+void set_table_resize(SetTable& set, std::size_t minused) {
+  std::size_t size = 8;
+  while (size <= minused) size <<= 1;
+  auto old = std::move(set.slots);
+  set.slots = std::vector<std::optional<SetTable::Slot>>(size);
+  for (const auto& slot : old)
+    if (slot) set_insert_clean(set.slots, *slot);
+}
+
+// set_add_entry: an equal tuple (same hash, same identity) is not added.
+void set_add_entry(SetTable& set, SetTable::Slot slot, const std::vector<std::uint32_t>& identities) {
+  const auto mask = set.slots.size() - 1;
+  auto index = static_cast<std::size_t>(slot.hash & mask);
+  auto perturb = slot.hash;
+  for (;;) {
+    const std::size_t probes = index + 9 <= mask ? 9 : 0;
+    for (std::size_t offset = 0; offset <= probes; ++offset) {
+      auto& entry = set.slots[index + offset];
+      if (!entry) {
+        entry = slot;
+        ++set.used;
+        if (set.used * 5 >= mask * 3) set_table_resize(set, set.used > 50000 ? set.used * 2 : set.used * 4);
+        return;
+      }
+      if (entry->hash == slot.hash && identities[entry->member] == identities[slot.member]) return;
+    }
+    perturb >>= 5;
+    index = (index * 5 + 1 + static_cast<std::size_t>(perturb)) & mask;
+  }
+}
+
+// set_merge(into, other).
+void set_merge(SetTable& into, const SetTable& other, const std::vector<std::uint32_t>& identities) {
+  into.known = into.known && other.known;
+  if (other.used == 0) return;
+  if ((into.used + other.used) * 5 >= (into.slots.size() - 1) * 3) set_table_resize(into, (into.used + other.used) * 2);
+  if (into.used == 0 && into.slots.size() == other.slots.size()) {
+    into.slots = other.slots;
+    into.used = other.used;
+    return;
+  }
+  if (into.used == 0) {
+    for (const auto& slot : other.slots)
+      if (slot) set_insert_clean(into.slots, *slot);
+    into.used = other.used;
+    return;
+  }
+  for (const auto& slot : other.slots)
+    if (slot) set_add_entry(into, *slot, identities);
+}
+
+SetTable set_union(const SetTable& left, const SetTable& right, const std::vector<std::uint32_t>& identities) {
+  SetTable out;
+  if (!left.known || !right.known) {
+    out.known = false;
+    return out;
+  }
+  set_merge(out, left, identities);
+  set_merge(out, right, identities);
+  return out;
+}
+
 struct Interval {
   double start = 0.0;
   double end = 0.0;
   std::vector<std::size_t> members;
   std::set<std::uint32_t> identities;
+  SetTable table;
 };
 
 // Python's tuple comparison: start, then end, then the sets, where a set is
@@ -378,9 +477,10 @@ bool interval_less(const Interval& left, const Interval& right) {
 // copied, so growing one batch costs only the members it gains.
 Interval merged_interval(Interval&& left, const Interval& right,
                          const std::vector<std::uint32_t>& identities) {
+  auto table = set_union(left.table, right.table, identities);
   Interval merged{std::min(left.start, right.start),
                   std::max(left.end, right.end), std::move(left.members),
-                  std::move(left.identities)};
+                  std::move(left.identities), std::move(table)};
   for (const auto member : right.members)
     if (merged.identities.insert(identities[member]).second) merged.members.push_back(member);
   return merged;
@@ -439,9 +539,90 @@ void sift_up(IntervalList& heap, std::size_t position) {
 
 // The reference builds one interval per event in input order and heapifies
 // the list (Python heapq order) before merging.
+// The hash CPython 3.11 gives an event tuple (start, complete, case[, id])
+// under PYTHONHASHSEED=0 (xxHash-style tuplehash over the members' hashes),
+// nullopt for a member whose hash this model does not reproduce.
+constexpr std::uint64_t kTuplePrime1 = 11400714785074694791ULL, kTuplePrime2 = 14029467366897019727ULL,
+                        kTuplePrime5 = 2870177450012600261ULL;
+
+std::uint64_t python_tuple_hash(const std::vector<std::uint64_t>& lanes) {
+  std::uint64_t acc = kTuplePrime5;
+  for (const auto lane : lanes) {
+    acc += lane * kTuplePrime2;
+    acc = (acc << 31) | (acc >> 33);
+    acc *= kTuplePrime1;
+  }
+  acc += static_cast<std::uint64_t>(lanes.size()) ^ (kTuplePrime5 ^ 3527539ULL);
+  if (acc == ~std::uint64_t(0)) return 1546275796;
+  return acc;
+}
+
+std::optional<std::uint64_t> event_tuple_hash(const IndexedEvent& value) {
+  using Kind = ScalarValue::Kind;
+  const auto member = [](const ScalarValue& scalar) -> std::optional<std::uint64_t> {
+    // An aware datetime (or a Timestamp without nanoseconds) hashes as the
+    // tuple (days, seconds, microseconds) of its UTC instant since day one
+    // of year 1 (CPython's datetime_hash through timedelta's state).
+    if (scalar.kind == Kind::kDate) {
+      if (!scalar.date.timezone_aware || scalar.date.nanoseconds % 1000 != 0) return std::nullopt;
+      constexpr std::int64_t kDayOne = 719163;  // date(1970, 1, 1).toordinal()
+      const std::int64_t days_epoch = scalar.date.seconds >= 0 ? scalar.date.seconds / 86400
+                                                                : -((-scalar.date.seconds + 86399) / 86400);
+      const std::int64_t seconds = scalar.date.seconds - days_epoch * 86400;
+      return python_tuple_hash({python::numeric_hash(python::integer(days_epoch + kDayOne)),
+                                python::numeric_hash(python::integer(seconds)),
+                                python::numeric_hash(python::integer(scalar.date.nanoseconds / 1000))});
+    }
+    switch (scalar.kind) {
+      case Kind::kBool:
+      case Kind::kInt: return python::numeric_hash(scalar);
+      case Kind::kFloat:
+        if (std::isnan(scalar.real)) return std::nullopt;
+        return python::numeric_hash(scalar);
+      case Kind::kText: return detail::python_str_hash_seed0(scalar.text);
+      default: return std::nullopt;
+    }
+  };
+  std::vector<ScalarValue> items{python::real(value.event.start), python::real(value.event.complete)};
+  if (value.case_nan) return std::nullopt;
+  items.push_back(value.case_value);
+  if (value.event_id) {
+    if (!value.event.event_id.empty() && value.event.event_id == "NaT") return std::nullopt;
+    items.push_back(*value.event_id);
+  }
+  std::vector<std::uint64_t> lanes;
+  for (const auto& item : items) {
+    const auto lane = member(item);
+    if (!lane) return std::nullopt;
+    lanes.push_back(*lane);
+  }
+  return python_tuple_hash(lanes);
+}
+
+// Whether a group's batches can sort differently by their set order: case
+// ids (or event ids) of kinds that do not order against each other (text
+// beside numbers, or anything beside None or a date).
+bool set_order_matters(const std::vector<IndexedEvent>& values, const std::vector<std::size_t>& rows) {
+  using Kind = ScalarValue::Kind;
+  const auto kind = [](const ScalarValue& scalar) {
+    switch (scalar.kind) {
+      case Kind::kBool: case Kind::kInt: case Kind::kFloat: return 0;
+      case Kind::kText: return 1;
+      default: return 2;
+    }
+  };
+  std::set<int> cases, ids;
+  for (const auto row : rows) {
+    cases.insert(values[row].case_nan ? 0 : kind(values[row].case_value));
+    if (values[row].event_id) ids.insert(kind(*values[row].event_id));
+  }
+  return cases.size() > 1 || ids.size() > 1 || cases.contains(2) || ids.contains(2);
+}
+
 IntervalList heapified_intervals(const std::vector<IndexedEvent>& values,
                                  const std::vector<std::size_t>& rows,
                                  const std::vector<std::uint32_t>& identities) {
+  const bool track = set_order_matters(values, rows);
   if (rows.size() > std::numeric_limits<std::uint32_t>::max() / 2)
     throw std::invalid_argument("batches: too many events in one activity and resource group");
   IntervalList intervals;
@@ -449,7 +630,11 @@ IntervalList heapified_intervals(const std::vector<IndexedEvent>& values,
   intervals.order.reserve(rows.size());
   for (const auto row : rows) {
     intervals.order.push_back(static_cast<std::uint32_t>(intervals.pool.size()));
-    intervals.pool.push_back({values[row].event.start, values[row].event.complete, {row}, {identities[row]}});
+    intervals.pool.push_back({values[row].event.start, values[row].event.complete, {row}, {identities[row]}, {}});
+    auto& table = intervals.pool.back().table;
+    const auto hash = track ? event_tuple_hash(values[row]) : std::nullopt;
+    if (hash) set_add_entry(table, SetTable::Slot{row, *hash}, identities);
+    else table.known = false;
   }
   for (auto index = intervals.order.size() / 2; index > 0; --index)
     sift_up(intervals, index - 1);
@@ -494,7 +679,8 @@ void merge_near(IntervalList& intervals, double distance,
     changed = false;
     std::size_t index = 0;
     while (index + 1 < intervals.order.size()) {
-      if (intervals[index + 1].start - intervals[index].end > distance) {
+      // A NaN bound merges nothing (`<=` is false; round IK, observed).
+      if (!(intervals[index + 1].start - intervals[index].end <= distance)) {
         ++index;
         continue;
       }
@@ -505,19 +691,24 @@ void merge_near(IntervalList& intervals, double distance,
   }
 }
 
+// The reference's min() and max() of the sorted events' starts and ends,
+// compared with ==: Python's min keeps its first item unless a later one is
+// smaller (max: larger), so a NaN bound is kept when it comes first and
+// skipped otherwise (round IK, observed black-box; which comes first follows
+// the batch's set order, which pm4py does not fix when a bound is NaN).
 BatchType classify(const std::vector<BatchEvent>& events) {
   if (events.empty()) return BatchType::kConcurrent;
-  const double first_start = events.front().start;
-  const double first_complete = events.front().complete;
-  bool equal_starts = true;
-  bool equal_ends = true;
-  bool simultaneous = true;
+  double min_start = events.front().start, max_start = min_start;
+  double min_complete = events.front().complete, max_complete = min_complete;
   for (const auto& event : events) {
-    equal_starts = equal_starts && event.start == first_start;
-    equal_ends = equal_ends && event.complete == first_complete;
-    simultaneous = simultaneous && event.start == first_start &&
-                   event.complete == first_complete;
+    if (event.start < min_start) min_start = event.start;
+    if (event.start > max_start) max_start = event.start;
+    if (event.complete < min_complete) min_complete = event.complete;
+    if (event.complete > max_complete) max_complete = event.complete;
   }
+  const bool equal_starts = min_start == max_start;
+  const bool equal_ends = min_complete == max_complete;
+  const bool simultaneous = equal_starts && equal_ends;
   if (simultaneous) return BatchType::kSimultaneous;
   if (equal_starts) return BatchType::kBatchingOnStart;
   if (equal_ends) return BatchType::kBatchingOnEnd;
@@ -667,7 +858,13 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
       if (interval.members.size() < options.min_batch_size) continue;
       // The reference sorts a kept batch's event tuples; a number and a text
       // case (or id) with equal bounds cannot be ordered.
+      // In its set's iteration order where that is reproducible (round IK).
       auto ordered = interval.members;
+      if (interval.table.known && interval.table.used == interval.members.size()) {
+        ordered.clear();
+        for (const auto& slot : interval.table.slots)
+          if (slot) ordered.push_back(slot->member);
+      }
       python::sort(ordered, [&](std::size_t left, std::size_t right) {
         return compare_events(values[left], left, values[right], right, include_event_id) < 0;
       });
@@ -1192,6 +1389,8 @@ BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events, Batch
                                   typed.resource_null ? python::none() : std::move(typed.resource), typed.resource_null});
     values.back().activity_nan_trace = typed.activity_nan_trace;
     values.back().resource_nan_trace = typed.resource_nan_trace;
+    values.back().activity_shared_nan = typed.activity_shared_nan;
+    values.back().resource_shared_nan = typed.resource_shared_nan;
   }
   const bool table = options.variant != BatchDiscoveryVariant::kLog;
   return detect_grouped(std::move(values), std::move(options), table, grouped_error.empty() ? nullptr : &grouped_error);
