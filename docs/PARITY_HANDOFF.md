@@ -12642,7 +12642,7 @@ Harness and probes: `review-harness/round-ih/`.
 
 Round II re-reviewed IH. IH's CI run 46918514608 passed Linux, the parity
 verifier, the frontend and the script tests; macOS was cancelled before
-its first step and Windows was still running at handoff.
+its first step and Windows passed.
 II1 /api/discover-timing family=batches on XES sessions runs pm4py's three
 variants on what each reads (xes_frame_batches.hpp, batches_typed.hpp):
 - log: read_xes' legacy log, every <trace> on its own in file order (the
@@ -12696,7 +12696,7 @@ Harness and probes: `review-harness/round-ii/`.
 
 Next round (IJ) should start by re-reviewing round II:
 
-- II's CI run and IH's macOS/Windows jobs;
+- II's CI run (46934687127) and IH's cancelled macOS job;
 - batches on the XES stream shape (and event ids in batches);
 - the remaining XES-session routes that group or shift typed case ids (the
   dotted chart, the events-per-time graphs, the temporal and case-duration
