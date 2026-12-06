@@ -43,6 +43,15 @@ struct BatchTypedEvent {
   // one object like NaT), a NaN shared by every missing cell or its row's own.
   std::optional<python::Scalar> event_id;
   std::string event_id_text;
+  // A CSV frame's NaT (round IL): pandas' one NaT object, compared as the
+  // shared NaN stands in, printed 'NaT' (a case id, an activity or resource
+  // label).
+  bool case_nat = false;
+  // The log variant on a CSV frame: a NaN case: attribute is its trace's
+  // one float object (the trace's index).
+  std::optional<std::size_t> case_nan_trace;
+  bool activity_nat = false;
+  bool resource_nat = false;
   bool event_id_shared_nan = false;
   std::size_t trace_index = 0;
   std::size_t event_index = 0;

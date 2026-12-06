@@ -76,7 +76,35 @@ struct IndexedEvent {
   // same in every event of the trace (round FR): the trace's index.
   std::optional<std::size_t> activity_nan_trace;
   std::optional<std::size_t> resource_nan_trace;
+  // A CSV frame's NaT activity or resource label (round IL).
+  bool activity_nat = false;
+  bool resource_nat = false;
+  // A CSV frame's NaT case (one object, ordering against dates as neither
+  // less nor greater) and a NaN case that is its trace's one float object
+  // (round IL).
+  bool case_nat = false;
+  std::optional<std::size_t> case_nan_trace;
+  // A frame's NaT event id (its None stand-in printed 'NaT').
+  bool event_id_nat = false;
 };
+
+// The row standing for a tuple member's identity: a NaN case of its trace's
+// one object is the same in every row of the trace.
+constexpr std::size_t kTraceIdentity = std::size_t{1} << 62;
+std::size_t case_identity_row(const IndexedEvent& value, std::size_t row) {
+  return value.case_nan_trace ? kTraceIdentity + *value.case_nan_trace : row;
+}
+
+// Python's `<` of a NaT and another object (round IL): False against a
+// date or NaT, else TypeError.
+bool nat_less(const ScalarValue& a, bool a_nat, const ScalarValue& b, bool b_nat) {
+  const auto& other = a_nat ? b : a;
+  const bool other_nat = a_nat ? b_nat : a_nat;
+  if (other_nat || other.kind == ScalarValue::Kind::kDate) return false;
+  throw std::invalid_argument(std::string("batches: '<' not supported between instances of '") +
+                              (a_nat ? std::string("NaTType") : python::type_name(a)) + "' and '" +
+                              (b_nat ? std::string("NaTType") : python::type_name(b)) + "'");
+}
 
 struct TableSelector {
   std::string name;
@@ -739,7 +767,7 @@ std::string tuple_member(const ScalarValue& value, std::size_t row, bool shared_
 std::string event_identity(const IndexedEvent& value, std::size_t row, bool include_event_id) {
   std::string key = tuple_member(python::real(value.event.start), row) +
                     tuple_member(python::real(value.event.complete), row) +
-                    tuple_member(value.case_value, row, value.case_shared_nan);
+                    tuple_member(value.case_value, case_identity_row(value, row), value.case_shared_nan);
   if (include_event_id)
     key += tuple_member(value.event_id.value_or(python::none()), row, value.event_id_shared_nan);
   return key;
@@ -763,12 +791,17 @@ int compare_events(const IndexedEvent& a, std::size_t row_a, const IndexedEvent&
                    bool include_event_id) {
   if (a.event.start != b.event.start) return a.event.start < b.event.start ? -1 : 1;
   if (a.event.complete != b.event.complete) return a.event.complete < b.event.complete ? -1 : 1;
-  if (!same_member(a.case_value, row_a, a.case_shared_nan, b.case_value, row_b, b.case_shared_nan))
+  if (!same_member(a.case_value, case_identity_row(a, row_a), a.case_shared_nan, b.case_value,
+                   case_identity_row(b, row_b), b.case_shared_nan)) {
+    if (a.case_nat || b.case_nat) return nat_less(a.case_value, a.case_nat, b.case_value, b.case_nat) ? -1 : 0;
     return compare_scalars(a.case_value, b.case_value);
+  }
   if (!include_event_id) return 0;
   const auto id_a = a.event_id.value_or(python::none());
   const auto id_b = b.event_id.value_or(python::none());
+  if (a.event_id_nat && b.event_id_nat) return 0;  // one NaT object
   if (same_member(id_a, row_a, a.event_id_shared_nan, id_b, row_b, b.event_id_shared_nan)) return 0;
+  if (a.event_id_nat || b.event_id_nat) return nat_less(id_a, a.event_id_nat, id_b, b.event_id_nat) ? -1 : 0;
   return compare_scalars(id_a, id_b);
 }
 
@@ -843,6 +876,10 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
     BatchGroup group;
     ScalarValue activity;
     ScalarValue resource;
+    // A NaN label's object (round IL): "shared" (np.nan, NaT), its trace's
+    // or its row's own float; NaT labels.
+    std::string activity_object, resource_object;
+    bool activity_nat = false, resource_nat = false;
   };
   std::vector<KeyedGroup> result;
   for (const auto& group : groups) {
@@ -884,22 +921,43 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
                      });
     BatchGroup out;
     const bool null_resource = group.labels[1].kind == ScalarValue::Kind::kNone;
-    out.activity = python::str(group.labels[0]);
-    out.resource = null_resource ? std::string{} : python::str(group.labels[1]);
+    const auto& first = values[group.rows.front()];
+    out.activity = first.activity_nat ? std::string("NaT") : python::str(group.labels[0]);
+    out.resource = null_resource ? std::string{} : first.resource_nat ? std::string("NaT") : python::str(group.labels[1]);
     out.resource_is_null = null_resource;
     out.batch_count = batches.size();
     for (const auto& batch : batches) out.event_count += batch.events.size();
     out.batches = std::move(batches);
-    result.push_back({std::move(out), group.labels[0], group.labels[1]});
+    const auto object = [&](bool shared, const std::optional<std::size_t>& trace) {
+      if (shared) return std::string("shared");
+      if (trace) return "trace#" + std::to_string(*trace);
+      return "row#" + std::to_string(group.rows.front());
+    };
+    result.push_back({std::move(out), group.labels[0], group.labels[1],
+                      object(first.activity_shared_nan || first.activity_nat, first.activity_nan_trace),
+                      object(first.resource_shared_nan || first.resource_nat, first.resource_nan_trace),
+                      first.activity_nat, first.resource_nat});
   }
   // sorted(..., key=(batch count, (activity, resource)), reverse=True): a
   // number and a text, or a null resource and a text one, cannot be compared.
   python::sort_reverse(result, [](const KeyedGroup& left, const KeyedGroup& right) {
     if (left.group.batch_count != right.group.batch_count)
       return left.group.batch_count < right.group.batch_count;
-    if (!python::equal(left.activity, right.activity)) return compare_scalars(left.activity, right.activity) < 0;
-    if (python::equal(left.resource, right.resource)) return false;
-    return compare_scalars(left.resource, right.resource) < 0;
+    const auto nan = [](const ScalarValue& v) { return v.kind == ScalarValue::Kind::kFloat && std::isnan(v.real); };
+    // Python's tuple comparison: `is`, then ==, then `<`.
+    const auto same = [&](const ScalarValue& a, const std::string& a_object, const ScalarValue& b,
+                          const std::string& b_object) {
+      if (nan(a) && nan(b)) return a_object == b_object;
+      return python::equal(a, b);
+    };
+    const auto less = [&](const ScalarValue& a, bool a_nat, const ScalarValue& b, bool b_nat) {
+      if (a_nat || b_nat) return nat_less(a, a_nat, b, b_nat);
+      return compare_scalars(a, b) < 0;
+    };
+    if (!same(left.activity, left.activity_object, right.activity, right.activity_object))
+      return less(left.activity, left.activity_nat, right.activity, right.activity_nat);
+    if (same(left.resource, left.resource_object, right.resource, right.resource_object)) return false;
+    return less(left.resource, left.resource_nat, right.resource, right.resource_nat);
   });
   std::vector<BatchGroup> groups_out;
   groups_out.reserve(result.size());
@@ -1376,7 +1434,7 @@ BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events, Batch
   std::vector<IndexedEvent> values;
   values.reserve(events.size());
   for (auto& typed : events) {
-    const auto label = typed.case_nan ? std::string("nan") : python::str(typed.case_value);
+    const auto label = typed.case_nan ? std::string(typed.case_nat ? "NaT" : "nan") : python::str(typed.case_value);
     auto case_value = typed.case_nan ? python::real(std::numeric_limits<double>::quiet_NaN()) : typed.case_value;
     const auto id_text = !typed.event_id ? std::string() :
         !typed.event_id_text.empty() ? typed.event_id_text : python::str(*typed.event_id);
@@ -1391,6 +1449,11 @@ BatchDiscovery discover_batches_typed(std::vector<BatchTypedEvent> events, Batch
     values.back().resource_nan_trace = typed.resource_nan_trace;
     values.back().activity_shared_nan = typed.activity_shared_nan;
     values.back().resource_shared_nan = typed.resource_shared_nan;
+    values.back().activity_nat = typed.activity_nat;
+    values.back().resource_nat = typed.resource_nat;
+    values.back().case_nat = typed.case_nan && typed.case_nat;
+    values.back().case_nan_trace = typed.case_nan ? typed.case_nan_trace : std::nullopt;
+    values.back().event_id_nat = typed.event_id && typed.event_id_text == "NaT";
   }
   const bool table = options.variant != BatchDiscoveryVariant::kLog;
   return detect_grouped(std::move(values), std::move(options), table, grouped_error.empty() ? nullptr : &grouped_error);

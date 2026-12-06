@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IK (2026-11-05 to 2026-12-02, cloud container)
+## Review-fix loop, rounds T–IL (2026-11-05 to 2026-12-06, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12843,6 +12843,105 @@ pm4py when generated; 750 fail on IJ's binary). Round II's 1,018 and IJ's
 unchanged. Full build 0 errors (1,155 steps); full ctest 727/727 (-j2, 29 min).
 No frontend or script change.
 Harness and probes: `review-harness/round-ik/`.
+
+Round IL re-reviewed IK. IK's CI run 46979440232 passed Linux, macOS,
+Windows, the parity verifier, the frontend and the script tests.
+IL1 batches on a CSV upload keyed by case: or @@ columns, by a gapped or
+non-text column in a non-time role, or with colliding keys now take the
+frame models of round IK (`csv_batch_frame_keys`). The log variant reads
+convert_to_event_log's traces: traces in the case glue's first-appearance
+order, each trace's rows in frame order; a case: column is a trace
+attribute (every "case:" stripped from its name, a later column wins)
+holding the case's first row, re-prefixed on every event; a float64 gap of
+a trace attribute is that trace's own NaN (one more batch than a shared
+NaN would give), a gap elsewhere the shared np.nan, a date gap NaT. A key
+the dicts lack raises the KeyError. Before, case: and @@ keys gave
+"missing case-id attribute".
+IL2 NaT semantics in batches: NaT is one object printed 'NaT'; `<` against
+a date or NaT is False, against anything else `TypeError: '<' not supported
+between instances of 'NaTType' and '<type>'` (case ids, activity/resource
+group keys, event ids). Group keys are compared as tuples with object
+identity for NaN (shared np.nan, a trace's NaN, a row's float).
+IL3 the pandas variant raises groupby's KeyError when the case, start or
+event id key names the activity or resource column (pm4py's column set
+collapses them); the Polars variant runs check_pandas_dataframe_columns on
+its copy, where an object column (and a bool column with a gap) is a
+String column of str() texts ("should not contain any empty value" before
+"should be of type string"), then batches with ns * 1e-9 instants, a null
+resource as its own group and dates named datetime.datetime in TypeErrors
+(pandas paths keep 'Timestamp'). A case key equal to the activity or
+resource is allowed on Polars. The time:timestamp column prints +00:00.
+IL4 renamed headers (hcR): /api/discover-timing passes the request's own
+case, activity, timestamp and resource keys to the CSV batch models (empty
+= pm4py's defaults case:concept:name / concept:name / time:timestamp / the
+selected resource), not the overlay's selected columns, which made
+collisions and converted event ids that pm4py never sees.
+IL5 /api/attribute-kde on XES uploads reads the column as read_xes types
+it (`xes_frame_route_column`): ints beside a gap are float64, dates beside
+valueless keys a datetime64 column (TypeErrors name Timestamp). Integer
+columns follow numpy's array inference: int64, uint64 when non-negative,
+float64 for a negative int with one above int64 max, object beyond both;
+distinct ints that make one double give gaussian_kde's LinAlgError, an
+object array np.linspace's `UFuncTypeError: Cannot cast ufunc 'subtract'
+input 0/1 ...`, an int64 minimum of -2**63 with every value negative
+`ValueError: array must not contain infs or NaNs` (abs() wraps in
+geomspace). Date instants are Timestamp.timestamp() = round(ns / 1e9, 6).
+IL6 the batches read from an upload's frame (CSV and XES) skip the
+analysis payload's own reference checks, which matched each event's text
+in the session log and refused NaN bounds: case: trace attributes, @@
+columns and typed labels need not be the log's texts, and pm4py keeps NaN
+instants (the payload writes them as null; native_result as before). The
+log variant's event references name the session log's trace (by case id)
+and the event's place in it. Before, these runs answered "batch discovery
+event index is out of range", "... does not match its group", "... has
+invalid batch range" and similar in result_error, which the harness's
+generators (judging native_result alone) let through: 13 cases of rounds
+II and IK and 2 more of IK bound such refusals and now hold the results.
+The echoed options keep the selected columns (older tests bind them).
+IL7 the attribute KDE of a date column outside datetime64[ns] (years
+before 1677) keeps its exact microseconds (round BE1's OverflowError).
+Sweeps (`il/ct/csvx.py`, every key role over AK/CK/RK/TK/SK/EK, now also
+judging result_error; `il/ct/kdx.py`): the new ilC bank (120 hcS uploads
+plus typed case:K7/case:K8 columns): 621 of 1,860 judgments differed on
+the first 40 before; on il11 1 of 11,400 on the first 60 and 22 of 13,400
+on the last 60, all TypeError operand orders with a gap in the set (np.nan
+or None hash by address in CPython 3.11, observed flipping across runs);
+hrT CSVs with case:T keys 0 of 2,400; the dataframe shape only operand
+orders. On the final binary: hcR (40 uploads, renamed headers) 0 of 1,520,
+ilC log variant with case:/@@ keys (30 uploads) 0 of 390. XES batches
+regressions: hfN 0 of 1,140, hrT only the declared log-variant event id
+refusal. KDE: ieB, ifO, hrT (XES and CSV) 0 differences; hfA/hfN only the
+declared cases below.
+Not fixed (declared): TypeError operands whose set holds np.nan or None
+(address hashes); date KDE densities with a narrow spread at epoch scale
+differ around 1e-7 relative (np.cov's dot follows OpenBLAS's summation
+order, 11 hfA judgments); bools beside out-of-range ints in a KDE column;
+a single inf gives a NaN grid (as before); the log variant given an event
+id keeps Minera's refusal; the older path's `batches: '<' ...` wording
+where no frame key applies (Polars on hcR with a time:timestamp start key
+and None/str ids, 2 judgments).
+Suite: the new IL test (`minera_server_review_il_tests`, 770 cases: CSV
+batches on ilC with every key role, attribute KDE on ieB, hfN and hrT
+columns, each matched to pm4py when generated; 530 differ on IK's binary).
+Round II's and IK's tests: the 15 expectations named in IL6 updated, the
+rest unchanged; IJ unchanged. The 16 manifests replay 2,673 responses
+unchanged. Full build 0 errors; full ctest 728/728 (-j2, 27 min). No frontend or
+script change.
+Harness and probes: `review-harness/round-il/`.
+
+Next round (IM) should start by re-reviewing round IL:
+
+- IL's CI run;
+- the stream-shape contract of the session statistics routes (not
+  reached in IL);
+- frame paths with their own case dtype (pandas_diagnostics_case_column,
+  the Polars LS/TS groupings, Declare's np.unique slices) on valueless ids
+  before big ints;
+- events-per-time graphs on typed XES columns (the dotted chart is a
+  client-side view without a pm4py counterpart);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IL (kept for its older items):
 
 Next round (IL) should start by re-reviewing round IK:
 

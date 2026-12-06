@@ -123,6 +123,11 @@ thread_local const std::vector<std::size_t>* t_constraint_case_order = nullptr;
 
 thread_local const std::vector<std::size_t>* t_declare_case_order = nullptr;
 
+// AnalysisBatchFrameReferences: the batches came from a CSV frame's typed
+// cells, which the log's event texts need not spell, and may hold NaN
+// instants (round IL).
+thread_local bool t_batch_frame_references = false;
+
 // The trace position of the k-th constraint-list entry.
 std::size_t constraint_list_trace(std::size_t k, std::size_t count, bool declare = false) {
   const auto* order = declare && t_declare_case_order != nullptr ? t_declare_case_order : t_constraint_case_order;
@@ -3060,14 +3065,15 @@ void validate_batch_discovery(const BatchDiscovery& discovery,
       (void)batch_type_name(batch.type);
       // An event that starts after it completes is taken as it is (round
       // BN), so a batch of such events can end before it starts (round BO).
-      if (!std::isfinite(batch.start) || !std::isfinite(batch.complete)) {
+      // A CSV frame's NaN instants (round IK) are pm4py's own bounds.
+      if (!t_batch_frame_references && (!std::isfinite(batch.start) || !std::isfinite(batch.complete))) {
         throw std::invalid_argument("batch discovery has invalid batch range");
       }
       if (batch.events.empty() ||
           batch.events.size() < discovery.options.min_batch_size) {
         throw std::invalid_argument("batch discovery batch is smaller than the minimum size");
       }
-      if (batch.type != classify_batch_events(batch.events)) {
+      if (!t_batch_frame_references && batch.type != classify_batch_events(batch.events)) {
         throw std::invalid_argument("batch discovery type does not match event intervals");
       }
       if (batch.start < previous_start) {
@@ -3077,11 +3083,11 @@ void validate_batch_discovery(const BatchDiscovery& discovery,
       double previous_event_start = -std::numeric_limits<double>::infinity();
       for (const auto& event : batch.events) {
         const bool ordered = event.start <= event.complete && batch.start <= batch.complete;
-        if (!std::isfinite(event.start) || !std::isfinite(event.complete) ||
+        if ((!t_batch_frame_references && (!std::isfinite(event.start) || !std::isfinite(event.complete))) ||
             (ordered && (event.start < batch.start || event.complete > batch.complete))) {
           throw std::invalid_argument("batch discovery has invalid event range");
         }
-        if (discovery.variant == BatchDiscoveryVariant::kLog) {
+        if (discovery.variant == BatchDiscoveryVariant::kLog && !t_batch_frame_references) {
           if (event.trace_index >= log.traces.size() ||
               event.event_index >= log.traces[event.trace_index].events.size()) {
             throw std::invalid_argument(
@@ -3154,12 +3160,19 @@ void write_batch_discovery(std::ostream& out, const BatchDiscovery& discovery,
       const auto& batch = group.batches[j];
       out << "{\"type\": ";
       write_json_string(out, batch_type_name(batch.type));
-      out << ", \"start\": " << batch.start << ", \"complete\": "
-          << batch.complete << ", \"events\": [";
+      // A CSV frame's NaN instant (round IK) is written as null.
+      const auto instant = [&](double value) -> std::ostream& {
+        if (std::isfinite(value)) return out << value;
+        return out << "null";
+      };
+      out << ", \"start\": ";
+      instant(batch.start) << ", \"complete\": ";
+      instant(batch.complete) << ", \"events\": [";
       for (std::size_t k = 0; k < batch.events.size(); ++k) {
         const auto& event = batch.events[k];
-        out << "{\"start\": " << event.start << ", \"complete\": "
-            << event.complete << ", \"case_id\": ";
+        out << "{\"start\": ";
+        instant(event.start) << ", \"complete\": ";
+        instant(event.complete) << ", \"case_id\": ";
         write_json_string(out, event.case_id);
         out << ", \"trace_index\": " << event.trace_index
             << ", \"event_index\": " << event.event_index;
@@ -4475,6 +4488,15 @@ OmitAnalysisTraces::OmitAnalysisTraces(bool omit)
 
 OmitAnalysisTraces::~OmitAnalysisTraces() {
   t_omit_analysis_traces = previous_;
+}
+
+AnalysisBatchFrameReferences::AnalysisBatchFrameReferences(bool frame)
+    : previous_(t_batch_frame_references) {
+  t_batch_frame_references = previous_ || frame;
+}
+
+AnalysisBatchFrameReferences::~AnalysisBatchFrameReferences() {
+  t_batch_frame_references = previous_;
 }
 
 AnalysisConstraintCaseOrder::AnalysisConstraintCaseOrder(

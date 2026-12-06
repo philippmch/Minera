@@ -24,6 +24,22 @@ class OmitAnalysisTraces {
   bool previous_;
 };
 
+// While an instance lives on a thread, analysis_json takes the batches as
+// they are: batches read from a CSV upload's frame (case: trace attributes,
+// @@ columns, typed cells) name the log's trace and event but group by
+// values the log's event texts need not spell, and keep pm4py's NaN
+// instants (and the type it gives their batches).
+class AnalysisBatchFrameReferences {
+ public:
+  explicit AnalysisBatchFrameReferences(bool frame = true);
+  ~AnalysisBatchFrameReferences();
+  AnalysisBatchFrameReferences(const AnalysisBatchFrameReferences&) = delete;
+  AnalysisBatchFrameReferences& operator=(const AnalysisBatchFrameReferences&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // While an instance lives on a thread, analysis_json writes its
 // "log_skeleton_conformance" and "declare_conformance" lists in this order of
 // the log's traces (positions into log.traces, e.g. case_id_order for pm4py's
