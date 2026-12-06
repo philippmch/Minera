@@ -1,6 +1,8 @@
 #include "minera/boundary_activities.hpp"
 #include "reference_activity_selector.hpp"
 #include "xes_frame_route_stats.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/dataframe_validation.hpp"
 
@@ -175,6 +177,41 @@ ActivityPositionSummary get_activity_position_summary(
                      [](const auto& left, const auto& right) {
                        return left.second > right.second;
                      });
+  return result;
+}
+
+// get_start_activities / get_end_activities on an XES upload's EventStream
+// (round IM): each glued case's first and last event, skipped when it lacks
+// the key (a case: key is absent from every event).
+std::optional<BoundaryActivitiesResult> discover_boundary_activities_xes_stream(
+    const EventLog& log, const BoundaryActivitiesOptions& options) {
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto key = detail::xes_stream_key(options.activity_key, "activity", "concept:name");
+  BoundaryActivitiesResult result;
+  result.variant = options.variant;
+  const auto count = [&](bool first, std::map<std::string, std::uint64_t>& out,
+                         std::vector<std::string>& order) -> bool {
+    detail::XesStreamDict<std::uint64_t> counts;
+    for (const auto& rows : stream->cases) {
+      if (rows.empty()) continue;
+      const auto& row = stream->rows[first ? rows.front() : rows.back()];
+      const auto cell = detail::xes_stream_event_cell(row, key);
+      if (cell.state == LegacyDeclareCell::State::kAbsent) continue;
+      if (cell.state != LegacyDeclareCell::State::kValue) return false;
+      ++counts.at(detail::xes_stream_object_key(cell.value, &row.event), cell.value);
+    }
+    for (std::size_t i = 0; i < counts.values.size(); ++i) {
+      const auto [it, fresh] = out.try_emplace(counts.names[i], 0);
+      if (fresh) order.push_back(counts.names[i]);
+      it->second += counts.values[i];
+    }
+    return true;
+  };
+  if (options.variant != BoundaryActivitiesVariant::kEnd && !count(true, result.starts, result.start_order))
+    return std::nullopt;
+  if (options.variant != BoundaryActivitiesVariant::kStart && !count(false, result.ends, result.end_order))
+    return std::nullopt;
   return result;
 }
 

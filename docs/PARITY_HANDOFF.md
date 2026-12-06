@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IL (2026-11-05 to 2026-12-06, cloud container)
+## Review-fix loop, rounds T–IM (2026-11-05 to 2026-12-06, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -12928,6 +12928,107 @@ rest unchanged; IJ unchanged. The 16 manifests replay 2,673 responses
 unchanged. Full build 0 errors; full ctest 728/728 (-j2, 27 min). No frontend or
 script change.
 Harness and probes: `review-harness/round-il/`.
+
+Round IM re-reviewed IL. IL's CI run 47703356941 passed Linux, macOS, the
+parity verifier, the frontend and the script tests, Windows included.
+IM1 the session statistics routes on an XES upload mined as an EventStream
+(mining_input_shape=stream) now follow pm4py's log modules on
+convert_to_event_stream(read_xes(..., return_legacy_log_object=True)):
+each event holds its own attributes plus every trace attribute as
+case:<key> (the trace's value winning). Rework (activities), boundary
+activities, variants, service time, case statistics and case arrival /
+dispersion glue the stream back into traces by case:concept:name, as
+pm4py's simplified functions do: an event without it raises
+`KeyError: 'case:concept:name'` (an unnamed trace), cases come in first
+appearance order with their events in stream order (unsorted), case ids
+group as Python dict keys (2**63 and 2**63+1 apart, 1, 1.0 and True
+together, None one case, each NaN its own case), and the glue moves every
+case: key to the trace, so a case: activity key is absent from events
+(KeyError). The rework route's case key is not used on streams (pm4py
+glues by default). New files: `xes_stream_cases.hpp` (the glue over
+read_xes' rows) and `xes_stream_statistics.hpp`; the server routes a
+stream session there first (`xes_stream_session`) and keeps the older
+path when a model answers nullopt.
+IM2 per route: service time reads every event's activity first (KeyError),
+then each event's start (default time:timestamp, also when another
+timestamp key is given) and completion, `.timestamp()` raising
+`AttributeError: '<type>' object has no attribute 'timestamp'`; business
+hours count the legacy wall clocks. Case statistics take each case's first
+and last event in stream order (KeyError, then the AttributeError) and,
+with enable_sort, sort the cases by their id objects as Python does (mixed
+kinds raise the TypeError, dates named datetime.datetime). Case arrival
+keeps the cases whose first event holds the timestamp, sorts starts and
+ends as Python does (TypeErrors with the legacy type names) and averages
+the gaps as the EventLog path. The events distribution reads every value
+first (KeyError), then the calendar field (`AttributeError: '<type>'
+object has no attribute 'day'`, 'month', 'year', 'hour', 'weekday' or
+'isocalendar').
+IM3 the attribute KDE on a stream session reads the events in file order
+without the glue (case: keys readable, absent values skipped, None and
+NaN kept). The date variant runs fix_naivety/replace on each value
+(`TypeError: str.replace() takes no keyword arguments`, `AttributeError:
+'<type>' object has no attribute 'replace'`), then the common estimator on
+the unsorted instants (its sampled positions follow file order). The
+numeric variant follows np.array: texts beside numbers a str array, None
+or dates an object array sorted by numpy's introsort, one distinct value
+through float() unsorted (`float() argument must be a string or a real
+number, not 'NoneType'`), NaN or inf `ValueError: array must not contain
+infs or NaNs`. The frame KDE's model is now shared (`cells_attribute_kde`)
+and its one-distinct-value check compares by identity.
+IM4 the mine of a stream session whose trace ids are valueless no longer
+fails: the log skeleton family lists the stream's glued cases, and the
+analysis presentation checks the session log's traces (recomputed when the
+two counts differ).
+Sweeps (`im/ct/stx.py`, `im/ct/st2.py`, SHAPE=stream; banks hfA, hfN,
+hrT, ieB and the new imV of 60 uploads with valueless, NaN, big-int and
+typed trace ids): on the final binary 5 of 7,920 stx judgments differ
+(rework activities, boundary activities, variants and service time with
+the activity keys concept:name, case:concept:name, K1, K2 and case:K1,
+rework cases and chaotic activities left out as declared; all 5 the
+NaN-label JSON collisions below) and 1 of 4,454 st2 judgments
+(case statistics, case arrival, every KDE column and variant, events
+distribution; the single-NaN KDE below). On IL's binary these routes
+answered the log-shape result. Regressions on the log shape (IH's upx and
+svx, IL's kdx on hfA, hfN, hrT and ieB): 0 of 3,480 rework, boundary,
+variants, service time and chaotic judgments; KDE only the declared
+OpenBLAS dates (3) and single-NaN column (1).
+Not fixed (declared): rework cases and chaotic activities on a stream
+(pm4py's log-only modules raise `TypeError: string indices must be
+integers, not 'str'` on an EventStream; Minera keeps the frame/log
+answer); JSON key collisions where pm4py's dict holds several NaN or
+str-equal labels (boundary activities and variants sum them, service time
+keeps the first group); a KDE column whose only value is NaN (pm4py
+returns a NaN grid, the route refuses non-finite points); np.cov's
+OpenBLAS order in narrow date KDEs (~1e-7, as IL). Frame shapes of the imV
+bank (pre-existing, identical on IL's binary): heuristics, Heuristics++,
+Inductive, LS, TP and TS on a float64 case column of NaN beside ids above
+2**63 differ in a few edges and counts (pandas drops NaN case rows);
+Inductive and Declare on an object case column of None (or None beside
+ints beyond uint64) return models where pm4py raises `TypeError: '<' not
+supported between instances of 'NoneType' and 'NoneType'`; Declare on a
+float64 case column misses pm4py's "the dataframe should (at least)
+contain a column of type string for the case identifier" check.
+Suite: the new IM test (`minera_server_review_im_tests`, 1,925 cases:
+the eight routes on stream sessions of hfA, hfN, hrT, ieB and imV, each
+matched to pm4py when generated; 1,682 differ on IL's binary).
+Older review tests unchanged. The 16 manifests replay 2,673 responses
+unchanged. Full build 0 errors; full ctest 728/728 (-j2, 27 min) before
+the IM test, which passes on the final binary (1,682 of its checks fail on
+IL's). No frontend or script change.
+Harness and probes: `review-harness/round-im/`.
+
+Next round (IN) should start by re-reviewing round IM:
+
+- IM's CI run;
+- the frame-shape declarations of IM on the imV bank (float64 NaN case
+  columns beside big ints; None case columns for Inductive and Declare;
+  Declare's string case-id check);
+- the stream shape on the remaining session routes (performance spectrum,
+  passed time, dfg-dataframe, timing families) and rework cases / chaotic
+  activities if a stream contract is wanted;
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IM (kept for its older items):
 
 Next round (IM) should start by re-reviewing round IL:
 

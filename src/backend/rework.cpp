@@ -3,6 +3,8 @@
 #include "minera/frame_keys.hpp"
 #include "reference_activity_selector.hpp"
 #include "xes_frame_route_stats.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 
 #include <algorithm>
 #include <map>
@@ -205,6 +207,40 @@ ReworkResult discover_rework_as_uploaded(const EventLog& log, const ReworkOption
     return result;
   }
   throw std::invalid_argument("rework: unknown variant");
+}
+
+// get_rework_cases_per_activity on an XES upload's EventStream (round IM):
+// each glued case counts its events' activity objects (KeyError for an
+// event without the key); an activity held more than once counts the case.
+std::optional<ReworkResult> discover_rework_xes_stream(const EventLog& log, const ReworkOptions& options) {
+  if (options.variant != ReworkVariant::kActivities) return std::nullopt;
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto key = detail::xes_stream_key(options.activity_key, "activity", "concept:name");
+  detail::XesStreamDict<std::uint64_t> reworked;
+  for (const auto& rows : stream->cases) {
+    detail::XesStreamDict<std::uint64_t> counter;
+    std::vector<python::Scalar> objects;
+    for (const auto at : rows) {
+      const auto& row = stream->rows[at];
+      const auto cell = detail::xes_stream_event_cell(row, key);
+      if (cell.state == LegacyDeclareCell::State::kAbsent) throw std::invalid_argument(detail::xes_batch_key_error(key));
+      if (cell.state != LegacyDeclareCell::State::kValue) return std::nullopt;
+      const auto object_key = detail::xes_stream_object_key(cell.value, &row.event);
+      if (!counter.index.contains(object_key)) objects.push_back(cell.value);
+      ++counter.at(object_key, cell.value);
+    }
+    for (std::size_t i = 0; i < counter.values.size(); ++i) {
+      if (counter.values[i] < 2) continue;
+      const auto& object = objects[i];
+      // A NaN is its own object per event, so it is never held twice.
+      ++reworked.at(python::identity(object), object);
+    }
+  }
+  ReworkResult result;
+  result.variant = options.variant;
+  for (std::size_t i = 0; i < reworked.values.size(); ++i) result.activity_cases[reworked.names[i]] += reworked.values[i];
+  return result;
 }
 
 }  // namespace minera

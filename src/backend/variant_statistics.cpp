@@ -6,6 +6,8 @@
 #include "minera/timestamp.hpp"
 #include "polars_sort.hpp"
 #include "xes_frame_route_stats.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 
 #include <algorithm>
 #include <numeric>
@@ -205,6 +207,38 @@ VariantStatisticsResult discover_variant_statistics_as_uploaded(
   if (!log.dataframe_columns || log.dataframe_columns->csv_text)
     return discover_variant_statistics(log, options);
   return discover_variant_statistics(frame_slice_cases(log), options);
+}
+
+// get_variants on an XES upload's EventStream (round IM): each glued case's
+// tuple of activity objects in stream order (KeyError for an event without
+// the key), tuples equal in Python counted as one variant named by the
+// first case's objects.
+std::optional<VariantStatisticsResult> discover_variant_statistics_xes_stream(
+    const EventLog& log, const VariantStatisticsOptions& options) {
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto key = detail::xes_stream_key(options.activity_key, "activity", "concept:name");
+  std::map<std::vector<std::string>, std::size_t> index;
+  std::vector<std::pair<std::vector<std::string>, std::uint64_t>> variants;
+  for (const auto& rows : stream->cases) {
+    std::vector<std::string> identity, names;
+    for (const auto at : rows) {
+      const auto& row = stream->rows[at];
+      const auto cell = detail::xes_stream_event_cell(row, key);
+      if (cell.state == LegacyDeclareCell::State::kAbsent) throw std::invalid_argument(detail::xes_batch_key_error(key));
+      if (cell.state != LegacyDeclareCell::State::kValue) return std::nullopt;
+      identity.push_back(detail::xes_stream_object_key(cell.value, &row.event));
+      names.push_back(python::str(cell.value));
+    }
+    const auto [it, fresh] = index.try_emplace(std::move(identity), variants.size());
+    if (fresh) variants.emplace_back(std::move(names), 0);
+    ++variants[it->second].second;
+  }
+  std::map<std::vector<std::string>, std::uint64_t> counts;
+  for (auto& [names, count] : variants) counts[std::move(names)] += count;
+  auto result = ranked_variants(std::move(counts), options);
+  result.activity_key = options.activity_key;
+  return result;
 }
 
 }  // namespace minera

@@ -366,7 +366,21 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
     skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);
     native_returned = true;
     const auto ordered = in_constraint_order(*skeleton_conformance, skeleton_order());
-    return minera::serialize_active_source_skeleton_json(*skeleton, &ordered);
+    auto json = minera::serialize_active_source_skeleton_json(*skeleton, &ordered);
+    // An EventStream glues valueless case ids into one case (round IM): the
+    // family lists the stream's cases, the analysis presentation checks the
+    // session log's traces.
+    if (skeleton_conformance->size() != session_log(session).traces.size()) {
+      try {
+        skeleton_conformance =
+            minera::check_log_skeleton_conformance(session_log(session), *skeleton, params.log_skeleton);
+      } catch (const minera::OperationCancelled&) {
+        throw;
+      } catch (const std::exception&) {
+        skeleton_conformance.reset();
+      }
+    }
+    return json;
   });
 }
 

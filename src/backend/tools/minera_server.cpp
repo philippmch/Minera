@@ -244,6 +244,7 @@
 #include "minera/performance.hpp"
 #include "minera/passed_time.hpp"
 #include "minera/service_time.hpp"
+#include "../xes_stream_statistics.hpp"
 #include "minera/rework.hpp"
 #include "../xes_frame_shifted_case.hpp"
 #include "minera/performance_spectrum.hpp"
@@ -10806,6 +10807,15 @@ void handle_passed_time(const httplib::Request& request,
   }
 }
 
+// An XES upload mined as an EventStream (round IM): pm4py's simplified
+// statistics glue the stream back by case:concept:name in stream order
+// (xes_stream_statistics.hpp).
+bool xes_stream_session(const MinedSession& session) {
+  const auto* source = session.active_source.get();
+  return source && source->file().format == "xes" &&
+         source->selected_kind() == minera::EventDataKind::kEventStream;
+}
+
 void handle_service_time(const httplib::Request& request,
                          httplib::Response& response) {
   try {
@@ -10836,6 +10846,11 @@ void handle_service_time(const httplib::Request& request,
     };
     auto options = minera::parse_service_time_params(lookup, present);
     options.dataframe = dataframe_performance_source(session->active_source.get());
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_service_time_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::service_time_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::service_time_json(
             minera::discover_service_time(require_prepared_log(*session), options)),
@@ -10892,6 +10907,11 @@ void handle_rework(const httplib::Request& request,
     // pm4py's column checks first (the cases variant has none).
     if (options.variant == minera::ReworkVariant::kActivities)
       check_xes_route_frame(*session, options.activity_key, options.case_id_key);
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_rework_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::rework_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::rework_json(minera::discover_rework_as_uploaded(require_prepared_log(*session), options)),
         "application/json");
@@ -10990,6 +11010,11 @@ void handle_case_arrival(const httplib::Request& request,
     options.dataframe = !session->active_source ||
                         session->active_source->file().format == "csv" ||
                         session->active_source->file().format == "xes";
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_case_arrival_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::case_arrival_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::case_arrival_json(
             minera::discover_case_arrival(require_prepared_log(*session), options)),
@@ -11033,6 +11058,11 @@ void handle_case_statistics(const httplib::Request& request,
     };
     auto options = minera::parse_case_statistics_params(lookup, present);
     options.dataframe = dataframe_performance_source(session->active_source.get());
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_case_statistics_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::case_statistics_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::case_statistics_json(
             minera::discover_case_statistics(require_prepared_log(*session), options)),
@@ -11118,6 +11148,11 @@ void handle_attribute_distribution(const httplib::Request& request,
     };
     const auto options =
         minera::parse_attribute_distribution_params(lookup, present);
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_event_distribution_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::attribute_distribution_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::attribute_distribution_json(
             minera::discover_event_distribution(require_prepared_log(*session), options)),
@@ -11161,6 +11196,11 @@ void handle_attribute_kde(const httplib::Request& request,
         options.points_to_sample > kServerAttributeKdeMaxSamples) {
       throw std::invalid_argument("attribute KDE safety bound exceeded");
     }
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_attribute_kde_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::attribute_kde_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::attribute_kde_json(
             minera::discover_attribute_kde(require_prepared_log(*session), options)),
@@ -11203,6 +11243,12 @@ void handle_boundary_activities(const httplib::Request& request,
     // Round IH: get_start_activities / get_end_activities on an XES upload's
     // frame run pm4py's column checks first.
     check_xes_route_frame(*session, options.activity_key, {});
+    if (xes_stream_session(*session))
+      if (const auto stream =
+              minera::discover_boundary_activities_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::boundary_activities_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::boundary_activities_json(
             minera::discover_boundary_activities_as_uploaded(require_prepared_log(*session), options)),
@@ -11279,6 +11325,12 @@ void handle_variant_statistics(const httplib::Request& request,
       }
     }
     options.xes_polars_strings = lazy && session->active_source->file().format == "xes";
+    if (xes_stream_session(*session))
+      if (const auto stream =
+              minera::discover_variant_statistics_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::variant_statistics_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::variant_statistics_json(lazy
             ? minera::discover_variant_statistics(

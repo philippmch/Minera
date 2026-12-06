@@ -13,6 +13,8 @@
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "xes_frame_route_stats.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 #include "performance_arithmetic.hpp"
 #include "minera/timestamp.hpp"
 
@@ -356,6 +358,67 @@ ServiceTimeResult discover_service_time(const EventLog& log,
   for (auto& [activity, values] : durations)
     result.values.emplace(activity, aggregate(std::move(values), aggregation,
                                               log.dataframe_columns != nullptr));
+  return result;
+}
+
+// pm4py's get_service_time (service_time.log) on an XES upload's EventStream
+// (round IM): every event's activity is read first (KeyError), then event by
+// event the start and the completion, each read (KeyError) and converted by
+// datetime's timestamp() (AttributeError for anything else), the start
+// first; durations are grouped by the activity object (named by the first
+// one) and aggregated as the EventLog path does. Business hours count the
+// legacy datetimes' wall clocks.
+std::optional<ServiceTimeResult> discover_service_time_xes_stream(const EventLog& log,
+                                                                  const ServiceTimeOptions& options) {
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto activity_key = detail::xes_stream_key(options.activity_key, "activity", "concept:name");
+  const auto timestamp_key = detail::xes_stream_key(options.timestamp_key, "timestamp", "time:timestamp");
+  const auto start_key = detail::xes_stream_key(options.start_timestamp_key, "timestamp", "time:timestamp");
+  const auto aggregation =
+      scalar_aggregation(options.aggregation) ? options.aggregation : DfgPerformanceAggregation::kMean;
+  const auto slots = options.use_business_hours ? normalized_slots(options) : std::vector<BusinessHourSlot>{};
+  using State = LegacyDeclareCell::State;
+  const auto read = [&](const FrameRow& row, const std::string& key) -> std::optional<LegacyDeclareCell> {
+    auto cell = detail::xes_stream_event_cell(row, key);
+    if (cell.state == State::kAbsent) throw std::invalid_argument(detail::xes_batch_key_error(key));
+    if (cell.state != State::kValue) return std::nullopt;
+    return cell;
+  };
+  std::vector<std::pair<std::size_t, LegacyDeclareCell>> activities;
+  activities.reserve(stream->rows.size());
+  for (const auto& rows : stream->cases)
+    for (const auto at : rows) {
+      auto cell = read(stream->rows[at], activity_key);
+      if (!cell) return std::nullopt;
+      activities.emplace_back(at, std::move(*cell));
+    }
+  const auto micros = [](const LegacyDeclareCell& cell) -> std::int64_t {
+    if (cell.value.kind != python::Scalar::Kind::kDate)
+      throw std::invalid_argument("AttributeError: '" + cell.type + "' object has no attribute 'timestamp'");
+    return cell.value.date.seconds * 1000000 + static_cast<std::int64_t>(cell.value.date.nanoseconds / 1000);
+  };
+  detail::XesStreamDict<std::vector<double>> durations;
+  for (const auto& [at, activity] : activities) {
+    const auto& row = stream->rows[at];
+    const auto start = read(row, start_key);
+    if (!start) return std::nullopt;
+    const auto start_us = micros(*start);
+    const auto complete = read(row, timestamp_key);
+    if (!complete) return std::nullopt;
+    const auto complete_us = micros(*complete);
+    const double duration = slots.empty()
+        ? static_cast<double>(complete_us) / 1e6 - static_cast<double>(start_us) / 1e6
+        : detail::business_elapsed_seconds_microseconds(start_us, complete_us, slots);
+    durations.at(detail::xes_stream_object_key(activity.value, &row.event), activity.value).push_back(duration);
+  }
+  ServiceTimeResult result;
+  result.aggregation = aggregation;
+  for (std::size_t i = 0; i < durations.values.size(); ++i) {
+    // str() names that collide in JSON keep the first group (declared).
+    if (result.values.contains(durations.names[i])) continue;
+    result.values.emplace(durations.names[i], aggregate(std::move(durations.values[i]), aggregation, false));
+  }
   return result;
 }
 

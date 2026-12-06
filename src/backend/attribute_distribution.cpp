@@ -17,6 +17,8 @@
 #include "reference_activity_selector.hpp"
 #include "frame_times.hpp"
 #include "xes_frame_route_stats.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 
 namespace minera {
 namespace {
@@ -299,6 +301,41 @@ AttributeDistributionResult discover_event_distribution(
     result.counts.push_back(count);
   }
   return result;
+}
+
+// pm4py's events distribution (attributes.log) on an XES upload's
+// EventStream (round IM): the stream is glued first (KeyError
+// 'case:concept:name'), then every event's timestamp object is read
+// (KeyError) and then asked for its calendar field (AttributeError for
+// anything but a datetime). Dates count as on the frame, whose cells hold
+// the same wall clocks.
+std::optional<AttributeDistributionResult> discover_event_distribution_xes_stream(
+    const EventLog& log, const AttributeDistributionOptions& options) {
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto& key = options.timestamp_key;
+  using State = LegacyDeclareCell::State;
+  std::vector<LegacyDeclareCell> cells;
+  for (const auto& rows : stream->cases)
+    for (const auto at : rows) {
+      auto cell = detail::xes_stream_event_cell(stream->rows[at], key);
+      if (cell.state == State::kAbsent) throw std::invalid_argument(detail::xes_batch_key_error(key));
+      if (cell.state != State::kValue) return std::nullopt;
+      cells.push_back(std::move(cell));
+    }
+  const char* field = "day";
+  switch (options.distribution) {
+    case EventDistributionType::kDaysMonth: field = "day"; break;
+    case EventDistributionType::kMonths: field = "month"; break;
+    case EventDistributionType::kYears: field = "year"; break;
+    case EventDistributionType::kHours: field = "hour"; break;
+    case EventDistributionType::kDaysWeek: field = "weekday"; break;
+    case EventDistributionType::kWeeks: field = "isocalendar"; break;
+  }
+  for (const auto& cell : cells)
+    if (cell.value.kind != python::Scalar::Kind::kDate)
+      throw std::invalid_argument("AttributeError: '" + cell.type + "' object has no attribute '" + field + "'");
+  return discover_event_distribution(log, options);
 }
 
 }  // namespace minera

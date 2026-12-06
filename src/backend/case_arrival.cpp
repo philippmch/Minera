@@ -19,6 +19,8 @@
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "numpy_object_sort.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/timestamp.hpp"
 
@@ -360,6 +362,71 @@ CaseArrivalResult discover_case_arrival(const EventLog& log,
   return {average_gaps(std::move(arrival), dataframe),
           average_gaps(std::move(dispersion), dataframe),
           starts.size(), ends.size()};
+}
+
+// pm4py's case arrival and dispersion averages (traces.generic.log) on an
+// XES upload's EventStream (round IM): a glued case counts when its first
+// event in stream order holds the timestamp key; the arrival sorts those
+// first events' objects, the dispersion the cases' last events (KeyError
+// when one lacks the key), as Python sorts them (TypeError for objects it
+// cannot order), and averages the gaps between neighbours as the EventLog
+// path does (business hours on the legacy wall clocks). The arrival is
+// computed, and raises, first.
+std::optional<CaseArrivalResult> discover_case_arrival_xes_stream(const EventLog& log,
+                                                                  const CaseArrivalOptions& options) {
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto key = detail::xes_stream_key(options.timestamp_key, "timestamp", "time:timestamp");
+  const auto slots = options.use_business_hours ? normalized_slots(options) : std::vector<BusinessHourSlot>{};
+  using State = LegacyDeclareCell::State;
+  std::vector<std::size_t> kept;
+  for (std::size_t c = 0; c < stream->cases.size(); ++c) {
+    const auto cell = detail::xes_stream_event_cell(stream->rows[stream->cases[c].front()], key);
+    if (cell.state == State::kAbsent) continue;
+    if (cell.state != State::kValue) return std::nullopt;
+    kept.push_back(c);
+  }
+  // An unorderable pair raises Python's TypeError; any other object that is
+  // no date (numbers sort, then their gaps fail) keeps the older path.
+  const auto average = [&](std::vector<LegacyDeclareCell> cells) -> std::optional<double> {
+    const auto less = [](const LegacyDeclareCell& a, const LegacyDeclareCell& b) {
+      const bool dates = a.value.kind == python::Scalar::Kind::kDate && b.value.kind == python::Scalar::Kind::kDate;
+      if (!dates && !(python::is_number(a.value) && python::is_number(b.value)) &&
+          !(a.value.kind == python::Scalar::Kind::kText && b.value.kind == python::Scalar::Kind::kText))
+        throw std::invalid_argument("TypeError: '<' not supported between instances of '" + a.type + "' and '" +
+                                    b.type + "'");
+      return python::less(a.value, b.value);
+    };
+    try {
+      python::sort(cells, less);
+    } catch (const python::TypeError& error) {
+      throw std::invalid_argument(std::string("TypeError: ") + error.what());
+    }
+    std::vector<std::int64_t> instants;
+    for (const auto& cell : cells) {
+      if (cell.value.kind != python::Scalar::Kind::kDate) return std::nullopt;
+      instants.push_back(cell.value.date.seconds * 1000000 + static_cast<std::int64_t>(cell.value.date.nanoseconds / 1000));
+    }
+    std::vector<double> gaps;
+    for (std::size_t i = 1; i < instants.size(); ++i)
+      gaps.push_back(slots.empty() ? static_cast<double>(instants[i] - instants[i - 1]) / 1e6
+                                   : detail::business_elapsed_seconds_microseconds(instants[i - 1], instants[i], slots));
+    return average_gaps(std::move(gaps), false);
+  };
+  std::vector<LegacyDeclareCell> starts;
+  for (const auto c : kept) starts.push_back(detail::xes_stream_event_cell(stream->rows[stream->cases[c].front()], key));
+  const auto arrival = average(starts);
+  if (!arrival) return std::nullopt;
+  std::vector<LegacyDeclareCell> ends;
+  for (const auto c : kept) {
+    auto cell = detail::xes_stream_event_cell(stream->rows[stream->cases[c].back()], key);
+    if (cell.state == State::kAbsent) throw std::invalid_argument(detail::xes_batch_key_error(key));
+    if (cell.state != State::kValue) return std::nullopt;
+    ends.push_back(std::move(cell));
+  }
+  const auto dispersion = average(ends);
+  if (!dispersion) return std::nullopt;
+  return CaseArrivalResult{*arrival, *dispersion, starts.size(), ends.size()};
 }
 
 }  // namespace minera

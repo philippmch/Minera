@@ -12,6 +12,8 @@
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
 #include "performance_arithmetic.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
 
@@ -463,6 +465,66 @@ CaseStatisticsResult discover_case_statistics(
   }
   if (options.max_cases != 0 && result.cases.size() > options.max_cases)
     result.cases.resize(options.max_cases);
+  return result;
+}
+
+// pm4py's case statistics (traces.generic.log) on an XES upload's
+// EventStream (round IM): each glued case's first and last event in stream
+// order (nothing sorted), each timestamp read (KeyError) and converted by
+// timestamp() (AttributeError for anything else), the first one first; the
+// cases sorted by their case id objects as Python sorts them (TypeError for
+// ids it cannot order). A sort key or case key asked for keeps the older
+// path.
+std::optional<CaseStatisticsResult> discover_case_statistics_xes_stream(const EventLog& log,
+                                                                        const CaseStatisticsOptions& options) {
+  if (options.sort_by_given) return std::nullopt;
+  const auto& case_key = options.case_id_key;
+  if (!(case_key.empty() || case_key == "case_id" || case_key == "case:concept:name")) return std::nullopt;
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto key = detail::xes_stream_key(options.timestamp_key, "timestamp", "time:timestamp");
+  const auto slots = options.use_business_hours ? normalized_slots(options) : std::vector<BusinessHourSlot>{};
+  using State = LegacyDeclareCell::State;
+  const auto micros = [&](const FrameRow& row) -> std::optional<std::int64_t> {
+    const auto cell = detail::xes_stream_event_cell(row, key);
+    if (cell.state == State::kAbsent) throw std::invalid_argument(detail::xes_batch_key_error(key));
+    if (cell.state != State::kValue) return std::nullopt;
+    if (cell.value.kind != python::Scalar::Kind::kDate)
+      throw std::invalid_argument("AttributeError: '" + cell.type + "' object has no attribute 'timestamp'");
+    return cell.value.date.seconds * 1000000 + static_cast<std::int64_t>(cell.value.date.nanoseconds / 1000);
+  };
+  CaseStatisticsResult result;
+  result.options = options;
+  std::vector<std::pair<python::Scalar, CaseStatisticsEntry>> cases;
+  for (const auto& rows : stream->cases) {
+    const auto& first = stream->rows[rows.front()];
+    const auto start_us = micros(first);
+    if (!start_us) return std::nullopt;
+    const auto end_us = micros(stream->rows[rows.back()]);
+    if (!end_us) return std::nullopt;
+    const double start = static_cast<double>(*start_us) / 1e6;
+    const double end = static_cast<double>(*end_us) / 1e6;
+    const double duration = slots.empty() ? end - start
+                                          : detail::business_elapsed_seconds_microseconds(*start_us, *end_us, slots);
+    const auto id = detail::xes_batch_legacy_cell(first, "case:concept:name");
+    cases.push_back({id.value, CaseStatisticsEntry{python::str(id.value), start, end, duration}});
+  }
+  if (options.enable_sort) {
+    const auto less = [](const auto& a, const auto& b) { return python::less(a.first, b.first); };
+    try {
+      if (options.sort_ascending) python::sort(cases, less);
+      else python::sort_reverse(cases, less);
+    } catch (const python::TypeError& error) {
+      // the stream's dates are the legacy log's datetime.datetime objects
+      std::string message = error.what();
+      for (auto at = message.find("'Timestamp'"); at != std::string::npos; at = message.find("'Timestamp'", at + 19))
+        message.replace(at, 11, "'datetime.datetime'");
+      throw std::invalid_argument("TypeError: " + message);
+    }
+  }
+  result.cases.reserve(cases.size());
+  for (auto& [id, entry] : cases) result.cases.push_back(std::move(entry));
+  if (options.max_cases != 0 && result.cases.size() > options.max_cases) result.cases.resize(options.max_cases);
   return result;
 }
 
