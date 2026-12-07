@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -196,8 +197,10 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
             } else if (big_ints && std::holds_alternative<std::monostate>(cell.typed_value) &&
                        python::integer_literal(cell.value)) {
               // Round HV (observed black-box): an int past 64 bits, which
-              // read_csv keeps as a Python int in an object column.
-              beyond_64 = true;
+              // read_csv keeps as a Python int in an object column. Round IN
+              // (observed black-box): only when it comes before the first
+              // None ([None, 2**64] is float64).
+              if (!none) beyond_64 = true;
             } else {
               return std::nullopt;
             }
@@ -292,6 +295,11 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
         break;
       case Cell::kInt: {
         const auto* natural = std::get_if<std::uint64_t>(&cell.typed_value);
+        if (std::holds_alternative<std::monostate>(cell.typed_value) && dtype == Dtype::kFloat) {
+          out.kind = PlusCellKind::kFloat;
+          out.number = std::strtod(cell.value.c_str(), nullptr);
+          break;
+        }
         if (std::holds_alternative<std::monostate>(cell.typed_value)) {
           out.kind = PlusCellKind::kInt;
           out.text = python::str(*python::integer_literal(cell.value));

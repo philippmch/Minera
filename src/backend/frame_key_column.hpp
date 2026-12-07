@@ -82,7 +82,9 @@ inline bool frame_key_int_objects(const std::vector<python::Scalar>& cells) {
       above_int64 = above_int64 || (cell.negative ? compare(cell.digits, "9223372036854775808") > 0
                                                   : compare(cell.digits, "9223372036854775807") > 0);
     }
-    above_uint64 = above_uint64 || (!cell.negative && compare(cell.digits, "18446744073709551615") > 0);
+    // Round IN (observed black-box): past uint64 too, the range check stops
+    // at the first None ([None, 2**64] is float64, [2**64, None] object).
+    if (!valueless) above_uint64 = above_uint64 || (!cell.negative && compare(cell.digits, "18446744073709551615") > 0);
   }
   return (above_int64 && negative) || above_uint64;
 }
@@ -96,9 +98,12 @@ inline python::Scalar frame_key_object(const python::Scalar& cell, FrameKeyDtype
 
 inline FrameKeyColumn frame_key_column(std::vector<python::Scalar> cells) {
   using Kind = python::Scalar::Kind;
-  bool gap = false, date = false, integer = false, real = false, boolean = false, text = false;
+  bool gap = false, date = false, integer = false, real = false, boolean = false, text = false, plain_gap = false;
   for (const auto& cell : cells) {
-    if (frame_key_missing(cell)) gap = true;
+    if (frame_key_missing(cell)) {
+      gap = true;
+      plain_gap = plain_gap || !frame_key_is_valueless(cell);
+    }
     else if (cell.kind == Kind::kDate) date = true;
     else if (cell.kind == Kind::kInt) integer = true;
     else if (cell.kind == Kind::kFloat) real = true;
@@ -108,15 +113,19 @@ inline FrameKeyColumn frame_key_column(std::vector<python::Scalar> cells) {
   FrameKeyColumn column;
   column.cells = std::move(cells);
   const int kinds = date + (integer || real) + boolean + text;
-  if (kinds != 1) column.dtype = FrameKeyDtype::kObject;
+  // Round IN (observed black-box): gaps alone are float64 NaN once one is no
+  // None (a missing key or NaN beside valueless keys), object Nones else.
+  if (kinds == 0) column.dtype = plain_gap ? FrameKeyDtype::kFloat64 : FrameKeyDtype::kObject;
+  else if (kinds != 1) column.dtype = FrameKeyDtype::kObject;
   else if (date) column.dtype = FrameKeyDtype::kDatetime;
   else if (integer || real) column.dtype = real || gap ? FrameKeyDtype::kFloat64 : FrameKeyDtype::kInt64;
   else if (boolean) column.dtype = gap ? FrameKeyDtype::kObject : FrameKeyDtype::kBool;
   else column.dtype = FrameKeyDtype::kStr;
   // Ints past uint64, or past int64 beside a negative one, keep the column
   // object, gaps or not (round IE, observed black-box: pandas' inference;
-  // the earlier rule typed them int64, or float64 beside a gap).
-  if (integer && !real && kinds == 1 && frame_key_int_objects(column.cells)) column.dtype = FrameKeyDtype::kObject;
+  // the earlier rule typed them int64, or float64 beside a gap). Round IN
+  // (observed black-box): floats beside them too ([1.5, 2**64] is object).
+  if (integer && kinds == 1 && frame_key_int_objects(column.cells)) column.dtype = FrameKeyDtype::kObject;
   return column;
 }
 

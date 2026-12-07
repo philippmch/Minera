@@ -19,6 +19,21 @@
 
 namespace minera::detail {
 
+// Set while a route reads an XES stream session as pm4py's log modules do
+// (round IN): the EventStream glued back into an EventLog first.
+inline thread_local bool g_xes_stream_glue = false;
+class XesStreamGlue {
+ public:
+  explicit XesStreamGlue(bool on) : previous_(g_xes_stream_glue) { g_xes_stream_glue = on; }
+  ~XesStreamGlue() { g_xes_stream_glue = previous_; }
+  XesStreamGlue(const XesStreamGlue&) = delete;
+  XesStreamGlue& operator=(const XesStreamGlue&) = delete;
+
+ private:
+  bool previous_;
+};
+inline bool xes_stream_glue() { return g_xes_stream_glue; }
+
 struct XesStreamLog {
   std::vector<FrameRow> rows;                    // file order
   std::vector<std::vector<std::size_t>> cases;   // row indices, first appearance

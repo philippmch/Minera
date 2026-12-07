@@ -2338,7 +2338,7 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
   // (an int beside a str raises as a NaN beside a str does), a numeric or
   // datetime64 column never raises.
   if (!polars) {
-    const auto cases = detail::xes_typed_column(table, options.case_id_key);
+    const auto cases = detail::xes_typed_column(table, options.case_id_key, false, true);  // ints past 64 bits (round IN)
     const auto times = detail::xes_typed_column(table, options.timestamp_key, false, true);
     if (cases && times) {
       const auto order = detail::xes_pandas_sort_order({&*cases, &*times});
@@ -2349,11 +2349,15 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
         std::vector<python::Scalar> sorted;
         sorted.reserve(order.size());
         for (const auto row : order) {
+          // Round IN (observed black-box): a valueless case key is read_xes'
+          // None in an object column (None < None raises), other gaps NaN.
           auto value = row < table.rows.size() && case_at < table.rows[row].size() && table.rows[row][case_at]
-                           ? detail::frame_key_cell(&*table.rows[row][case_at])
+                           ? detail::frame_key_cell(&*table.rows[row][case_at], options.case_id_key)
                            : python::none();
-          sorted.push_back(python::is_missing(value) ? python::real(std::numeric_limits<double>::quiet_NaN())
-                                                     : std::move(value));
+          const bool none = cases->dtype != detail::XesFrameDtype::kString && detail::frame_key_is_valueless(value);
+          sorted.push_back(none ? python::none()
+                           : python::is_missing(value) ? python::real(std::numeric_limits<double>::quiet_NaN())
+                                                       : std::move(value));
         }
         try {
           (void)detail::numpy_object_stable_argsort(sorted.size(), [&](std::size_t a, std::size_t b) {

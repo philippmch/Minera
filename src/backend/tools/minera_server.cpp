@@ -247,6 +247,7 @@
 #include "../xes_stream_statistics.hpp"
 #include "minera/rework.hpp"
 #include "../xes_frame_shifted_case.hpp"
+#include "../xes_stream_cases.hpp"
 #include "minera/performance_spectrum.hpp"
 #include "minera/batches.hpp"
 #include "../csv_frame_batches.hpp"
@@ -3867,6 +3868,8 @@ std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bo
 // An XES upload mined as its log or a frame: pm4py's DFG reads read_xes' frame
 // and sorts each case by timestamp (round IF); its EventStream keeps the
 // file's order.
+bool xes_stream_session(const MinedSession& session);
+
 bool xes_frame_dfg_order(const minera::ActiveEventSource* source) {
   return source && source->file().format == "xes" && source->selected_kind() != minera::EventDataKind::kEventStream;
 }
@@ -8890,7 +8893,12 @@ void handle_timing_discovery(const httplib::Request& request,
             ? minera::EventDataKind::kLazyEventTable : minera::EventDataKind::kEventLog;
         // The frame variants read read_xes' typed case column and NaT cells,
         // the log variants its legacy log's unnamed traces (round IG).
-        const minera::detail::XesFrameCaseTyping typed_cases(xes_frame_dfg_order(session->active_source.get()));
+        // Round IN: a stream session's frame variants read read_xes' frame
+        // too; its log variants glue the EventStream first (pm4py's
+        // TO_EVENT_LOG conversion).
+        const bool stream = xes_stream_session(*session);
+        const minera::detail::XesFrameCaseTyping typed_cases(xes_frame_dfg_order(session->active_source.get()) || stream);
+        const minera::detail::XesStreamGlue glue(stream && kind == minera::EventDataKind::kEventLog);
         return minera::compute_performance_spectrum(cached_source_view(*session,kind),params.spectrum_activities,params.spectrum);
       }();
       for (const auto& activity : spectrum->activities) graph.ensure_activity(activity);

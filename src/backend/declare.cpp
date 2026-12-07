@@ -4,6 +4,7 @@
 #include "minera/cancellation.hpp"
 #include "minera/log_conversion.hpp"
 #include "frame_cells.hpp"
+#include "frame_key_column.hpp"
 #include "minera/dataframe_validation.hpp"
 #include "numpy_object_sort.hpp"
 #include "polars_sort.hpp"
@@ -2393,8 +2394,22 @@ void check_pandas_declare_frame(const EventTable& source, std::string_view case_
   };
   std::vector<python::Scalar> cases;
   cases.reserve(table.rows.size());
-  bool missing = false, named = false, dates_only = true;
-  for (const auto& row : table.rows) {
+  // Round IN (observed black-box): a valueless case key is read_xes' None in
+  // an object column, which no value orders with (None < None raises too).
+  std::vector<python::Scalar> key_cells;
+  key_cells.reserve(table.rows.size());
+  for (const auto& row : table.rows)
+    key_cells.push_back(detail::frame_key_cell(row[*case_at] ? &*row[*case_at] : nullptr, case_id_key));
+  const auto key_dtype = detail::frame_key_column(key_cells).dtype;
+  const bool none_objects = key_dtype == detail::FrameKeyDtype::kObject;
+  bool missing = false, named = false, dates_only = true, none = false;
+  for (std::size_t r = 0; r < table.rows.size(); ++r) {
+    const auto& row = table.rows[r];
+    if (none_objects && detail::frame_key_is_valueless(key_cells[r])) {
+      cases.push_back(python::none());
+      none = true;
+      continue;
+    }
     cases.push_back(scalar(row[*case_at]));
     (python::is_missing(cases.back()) ? missing : named) = true;
     if (!python::is_missing(cases.back()) && cases.back().kind != python::Scalar::Kind::kDate) dates_only = false;
@@ -2402,7 +2417,7 @@ void check_pandas_declare_frame(const EventTable& source, std::string_view case_
   // Dates beside other values are datetime.datetime objects (round HR);
   // dates beside gaps alone are read_xes' datetime64 column, whose NaT
   // compares with no TypeError (round HT, observed black-box).
-  if (missing && named && !dates_only) {
+  if (none || (missing && named && !dates_only)) {
     try {
       (void)detail::numpy_object_stable_argsort(cases.size(), [&](std::size_t a, std::size_t b) {
         return python::compare(cases[a], cases[b]);

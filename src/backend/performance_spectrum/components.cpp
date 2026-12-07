@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -19,6 +20,10 @@
 #include "../frame_times.hpp"
 #include "../xes_frame_case_keys.hpp"
 #include "../xes_frame_shifted_case.hpp"
+#include "../xes_stream_cases.hpp"
+#include "../xes_frame_typed.hpp"
+#include "../python_scalar.hpp"
+#include "../polars_missing_column.hpp"
 
 #include <cmath>
 
@@ -253,8 +258,95 @@ void sort_case_events(CaseEvents& events) {
                    });
 }
 
+// pm4py's log variants on an XES upload's legacy log (round IN, observed
+// black-box): filter_log_events_attr turns the log into a stream (each
+// event holding its trace's attributes as case:<key>), keeps the events
+// whose activity object is in the list (`x[key]`: KeyError for an event
+// without it; only a str equals the requested texts, so typed values never
+// match), and glues the kept events back by case:concept:name (cases in
+// first-appearance order; KeyError for a kept event of an unnamed trace).
+// The glue moves every case: key to the trace, so a case: activity key
+// raises KeyError at the first window read. On a stream session the
+// EventStream is glued first (KeyError for any event without
+// case:concept:name), each case's case: keys those of its first event.
+// nullopt outside the model.
+std::optional<Cases> project_xes_legacy(const EventLog& log, const std::set<std::string>& requested,
+                                        const PerformanceSpectrumOptions& options, std::size_t pattern_size) {
+  if (!detail::xes_upload_frame(log)) return std::nullopt;
+  const auto& akey_option = options.activity_attribute;
+  const std::string akey = akey_option.empty() || akey_option == "activity" ? std::string("concept:name") : akey_option;
+  static const std::string kCase = "case:concept:name";
+  const auto rows = frame_rows(log);
+  std::vector<std::size_t> order, owner(rows.size());
+  if (detail::xes_stream_glue()) {
+    const auto glued = detail::xes_stream_log(log);
+    if (!glued) return std::nullopt;
+    for (const auto& members : glued->cases)
+      for (const auto r : members) {
+        order.push_back(r);
+        owner[r] = members.front();
+      }
+  } else {
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+      order.push_back(r);
+      owner[r] = r;
+    }
+  }
+  std::vector<std::size_t> kept;
+  for (const auto r : order) {
+    const auto cell = detail::xes_batch_legacy_cell(rows[akey.starts_with("case:") ? owner[r] : r], akey);
+    using State = LegacyDeclareCell::State;
+    if (cell.state == State::kAbsent) throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(akey));
+    if (cell.state != State::kValue) return std::nullopt;
+    if (cell.value.kind == python::Scalar::Kind::kText && requested.contains(cell.value.text)) kept.push_back(r);
+  }
+  std::vector<std::vector<std::size_t>> groups;
+  std::unordered_map<std::string, std::size_t> index;
+  for (const auto r : kept) {
+    const auto cell = detail::xes_batch_legacy_cell(rows[owner[r]], kCase);
+    if (cell.state == LegacyDeclareCell::State::kAbsent) throw std::invalid_argument("KeyError: 'case:concept:name'");
+    if (cell.state != LegacyDeclareCell::State::kValue) return std::nullopt;
+    const auto [it, fresh] = index.try_emplace(detail::xes_stream_object_key(cell.value, &rows[owner[r]].trace), groups.size());
+    if (fresh) groups.emplace_back();
+    groups[it->second].push_back(r);
+  }
+  Cases cases;
+  for (std::size_t g = 0; g < groups.size(); ++g) {
+    CaseEvents events;
+    for (std::size_t position = 0; position < groups[g].size(); ++position) {
+      const auto r = groups[g][position];
+      const auto& event = rows[r].event;
+      const auto cell = detail::xes_batch_legacy_cell(rows[r], akey.starts_with("case:") ? kCase : akey);
+      const std::string activity = akey.starts_with("case:")
+          ? *requested.begin()
+          : cell.value.text;
+      // The case id the native result names: the group's first kept event's.
+      const auto& first = rows[groups[g].front()];
+      const std::string case_id = selected_case(first.trace, first.event, options.case_id_attribute);
+      const auto* stamp = event_attribute(event, options.timestamp_attribute);
+      if ((stamp == nullptr || stamp->empty()) && !options.sort_log) {
+        TimedEvent missing{case_id, activity, std::numeric_limits<double>::quiet_NaN(), position};
+        missing.missing_time = true;
+        events.push_back(std::move(missing));
+        continue;
+      }
+      const double instant = selected_timestamp(event, options.timestamp_attribute);
+      const auto& text = *event_attribute(event, options.timestamp_attribute);
+      events.push_back({case_id, activity, log_instant(text, instant), position, std::nullopt, order_key(text, instant)});
+    }
+    if (options.sort_log) sort_case_events(events);
+    cases.push_back(std::move(events));
+  }
+  if (akey.starts_with("case:"))
+    for (const auto& events : cases)
+      if (events.size() >= pattern_size) throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(akey));
+  return cases;
+}
+
 Cases project_log(const EventLog& log, const std::set<std::string>& requested,
-                  const PerformanceSpectrumOptions& options) {
+                  const PerformanceSpectrumOptions& options, std::size_t pattern_size) {
+  if (detail::xes_frame_case_typing())
+    if (auto xes = project_xes_legacy(log, requested, options, pattern_size)) return std::move(*xes);
   Cases cases;
   cases.reserve(log.traces.size());
   // An XES upload's legacy log (round IG, observed black-box): the log
@@ -450,10 +542,81 @@ Cases split_runs(std::vector<TimedEvent> events, bool sorted, bool group_all = f
   return cases;
 }
 
+// The activity labels of read_xes' typed activity column as a frame variant
+// matches them (round IN, observed black-box): the pandas variant casts the
+// column with astype("string") (str() of each value: ints of a float64
+// column as '0.0', dates as Timestamp text), the disconnected one keeps the
+// raw objects, so only text cells equal the requested texts; the Polars
+// variant casts its copy to Utf8 (Boolean 'true', floats with Polars'
+// exponent, Datetime with six fractional digits). nullopt for a text column
+// or outside the model; a gap is no label.
+std::optional<std::vector<std::optional<std::string>>> xes_typed_activity_labels(const EventTable& table,
+                                                                                std::size_t column,
+                                                                                Component component) {
+  if (!detail::xes_frame_case_typing()) return std::nullopt;
+  const bool polars = component == Component::kLazyframe || component == Component::kLazyframeDisconnected;
+  const bool disconnected = component == Component::kDataframeDisconnected;
+  if (component == Component::kLazyframeDisconnected) return std::nullopt;  // is_in's plan error: declared
+  detail::XesFrameDtype dtype = detail::XesFrameDtype::kString;
+  const auto cells = detail::xes_frame_cells(table, column, polars, &dtype, true);
+  if (!cells || dtype == detail::XesFrameDtype::kString) return std::nullopt;
+  const auto utc = [](std::int64_t micros, bool six) {
+    ParsedExactTimestamp date;
+    date.seconds = micros >= 0 ? micros / 1000000 : -((-micros + 999999) / 1000000);
+    date.nanoseconds = static_cast<std::uint32_t>((micros - date.seconds * 1000000) * 1000);
+    date.timezone_aware = true;
+    auto text = python::timestamp_str(date);
+    if (six && date.nanoseconds == 0) text.insert(19, ".000000");
+    return text;
+  };
+  std::vector<std::optional<std::string>> labels(cells->size());
+  for (std::size_t r = 0; r < cells->size(); ++r) {
+    const auto& cell = (*cells)[r];
+    using K = detail::PlusCellKind;
+    if (cell.kind == detail::kPlusDictCell) return std::nullopt;
+    if (disconnected) {
+      if (cell.kind == K::kText) labels[r] = cell.text;
+      continue;
+    }
+    switch (cell.kind) {
+      case K::kText: labels[r] = cell.text; break;
+      case K::kInt: labels[r] = cell.text.empty() ? std::to_string(cell.micros) : cell.text; break;
+      case K::kBool: labels[r] = polars ? (cell.micros ? "true" : "false") : (cell.micros ? "True" : "False"); break;
+      case K::kFloat: {
+        if (std::isnan(cell.number)) break;
+        auto text = python::float_repr(cell.number);
+        if (polars)
+          if (const auto e = text.find("e-0"); e != std::string::npos) text.erase(e + 2, 1);
+        labels[r] = std::move(text);
+        break;
+      }
+      case K::kTimestamp: labels[r] = utc(cell.micros, polars); break;
+      case K::kDatetime:
+        if (polars && dtype == detail::XesFrameDtype::kDatetime) labels[r] = utc(cell.micros, true);
+        else if (!cell.text.empty()) labels[r] = detail::plus_python_datetime_str(cell.text);
+        else return std::nullopt;
+        break;
+      default: break;
+    }
+  }
+  return labels;
+}
+
+// pandas' frame variants select [case, activity, timestamp]: an activity key
+// naming the case or timestamp column duplicates it (round IN).
+void check_xes_duplicate_selection(const TableColumns& columns, Component component) {
+  if (!detail::xes_frame_case_typing()) return;
+  if (component != Component::kDataframe && component != Component::kDataframeDisconnected) return;
+  if (columns.activity == columns.case_id || columns.activity == columns.timestamp)
+    throw std::invalid_argument("ValueError: cannot reindex on an axis with duplicate labels");
+}
+
 Cases project_table(const EventTable& table,
                     const std::set<std::string>& requested,
                     const PerformanceSpectrumOptions& options, Component component) {
   const auto columns = table_columns(table, options);
+  check_xes_duplicate_selection(columns, component);
+  const auto typed_labels = xes_typed_activity_labels(table, columns.activity, component);
   const auto units_per_second = pandas_units_per_second(table, columns.timestamp);
   const bool typed = detail::xes_frame_case_typing();
   std::optional<detail::ShiftedCaseColumn> case_column;
@@ -463,7 +626,8 @@ Cases project_table(const EventTable& table,
   events.reserve(table.rows.size());
   for (std::size_t row_index = 0; row_index < table.rows.size(); ++row_index) {
     const auto& row = table.rows[row_index];
-    const auto activity = table_cell_text(row, columns.activity);
+    if (typed_labels && !(*typed_labels)[row_index]) continue;
+    const auto activity = typed_labels ? *(*typed_labels)[row_index] : table_cell_text(row, columns.activity);
     if (!requested.contains(activity)) continue;
     const auto timestamp = table_cell_text(row, columns.timestamp);
     if (typed) {
@@ -513,9 +677,80 @@ Cases project_table(const EventTable& table,
   return split_runs(std::move(events), options.sort_log);
 }
 
+// The Polars variants' plan errors on read_xes' frame copy (round IN,
+// observed black-box): an activity key naming the case or timestamp column
+// duplicates the select's output (DuplicateError, resolving the select, or
+// the filter for the disconnected variant); the disconnected variant's
+// is_in(list of texts) on a column the copy does not hold as String.
+std::string polars_spectrum_frame_line(const std::vector<std::string>& columns) {
+  std::string frame = "DF [";
+  for (std::size_t i = 0; i < columns.size() && i < 4; ++i) frame += (i ? ", " : "") + detail::polars_frame_quoted(columns[i]);
+  if (columns.size() > 4) frame += ", ...";
+  return frame + "]; PROJECT */" + std::to_string(columns.size()) + " COLUMNS";
+}
+
+std::string polars_spectrum_stack(std::vector<std::string> entries) {
+  std::string out = "\n\nThis error occurred with the following context stack:\n";
+  for (std::size_t i = 0; i < entries.size(); ++i) out += "\t[" + std::to_string(i + 1) + "] " + entries[i] + "\n";
+  return out;
+}
+
+void check_xes_polars_selection(const LazyEventTable& table, const TableColumns& columns,
+                                const std::vector<std::string>& activities, Component component, bool sort) {
+  if (!detail::xes_frame_case_typing()) return;
+  const bool disconnected = component == Component::kLazyframeDisconnected;
+  const auto names = table.columns();
+  if (columns.activity >= names.size() || columns.case_id >= names.size() || columns.timestamp >= names.size()) return;
+  if (columns.activity == columns.case_id || columns.activity == columns.timestamp) {
+    std::vector<std::string> stack = {"'select'", "'filter'", "row_index"};
+    if (sort) stack.emplace_back("'select'");
+    // One with_columns per pattern step plus one (the disconnected variant: two).
+    const std::size_t steps = disconnected ? 2 : activities.size() + 1;
+    for (std::size_t i = 0; i < steps; ++i) stack.emplace_back("'with_columns'");
+    for (const auto* entry : {"'filter'", "'with_columns'", "'filter'"}) stack.emplace_back(entry);
+    if (!disconnected) stack.emplace_back("'select'");
+    throw std::invalid_argument(
+        "projections contained duplicate output name '" + names[columns.activity] +
+        "'. It's possible that multiple expressions are returning the same default column name. If this is the case, "
+        "try renaming the columns with `.alias(\"new_name\")` to avoid duplicate column names.\n\nResolved plan until "
+        "failure:\n\n\t---> FAILED HERE RESOLVING '" + std::string(disconnected ? "filter" : "select") + "' <---\n" +
+        polars_spectrum_frame_line(names) + polars_spectrum_stack(stack));
+  }
+  if (!disconnected) return;
+  const auto frame = table.materialize();
+  detail::XesFrameDtype dtype = detail::XesFrameDtype::kString;
+  const auto cells = detail::xes_frame_cells(frame, columns.activity, false, &dtype, true);
+  if (!cells) return;
+  std::string polars_dtype;
+  switch (dtype) {
+    case detail::XesFrameDtype::kInt:
+      polars_dtype = "Int64";
+      for (const auto& cell : *cells)
+        if (cell.kind == detail::PlusCellKind::kInt && !cell.text.empty()) polars_dtype = "UInt64";
+      break;
+    case detail::XesFrameDtype::kFloat:
+    case detail::XesFrameDtype::kNaNFloat: polars_dtype = "Float64"; break;
+    case detail::XesFrameDtype::kBool: polars_dtype = "Boolean"; break;
+    case detail::XesFrameDtype::kDatetime: polars_dtype = "Datetime('\xce\xbcs', 'UTC')"; break;
+    default: return;
+  }
+  std::string items;
+  for (std::size_t i = 0; i < activities.size(); ++i) items += (i ? ", " : "") + detail::polars_frame_quoted(activities[i]);
+  std::vector<std::string> stack = {"'filter' failed", "row_index"};
+  if (sort) stack.emplace_back("'select'");
+  for (const auto* entry : {"'with_columns'", "'with_columns'", "'filter'", "'with_columns'", "'filter'"}) stack.emplace_back(entry);
+  const auto col = [&](std::size_t at) { return "col(" + detail::polars_frame_quoted(names[at]) + ")"; };
+  throw std::invalid_argument("'is_in' cannot check for List(String) values in " + polars_dtype +
+                              " data\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'filter' <---\nFILTER " +
+                              col(columns.activity) + ".is_in([[" + items + "]])\nFROM\n  SELECT [" + col(columns.case_id) +
+                              ", " + col(columns.activity) + ", " + col(columns.timestamp) + "]\n    " +
+                              polars_spectrum_frame_line(names) + polars_spectrum_stack(stack));
+}
+
 Cases project_lazy_table(const LazyEventTable& table,
                          const std::set<std::string>& requested,
-                         const PerformanceSpectrumOptions& options, Component component) {
+                         const PerformanceSpectrumOptions& options, Component component,
+                         const std::vector<std::string>& activities) {
   EventTable pending;
   pending.columns = table.columns();
   pending.validate();
@@ -537,10 +772,18 @@ Cases project_lazy_table(const LazyEventTable& table,
 
   const bool typed = detail::xes_frame_case_typing();
   std::vector<std::size_t> event_rows;
+  // Round IN: read_xes' typed activity column through the copy's Utf8 cast.
+  std::optional<std::vector<std::optional<std::string>>> typed_labels;
+  if (typed && columns) {
+    check_xes_polars_selection(table, *columns, activities, component, options.sort_log);
+    const auto frame = table.materialize();
+    typed_labels = xes_typed_activity_labels(frame, columns->activity, component);
+  }
   const auto append_row = [&](const LazyEventTable::Row& row,
                               const TableColumns& selected,
                               std::size_t source_order) {
-    const auto activity = table_cell_text(row, selected.activity);
+    if (typed_labels && (source_order >= typed_labels->size() || !(*typed_labels)[source_order])) return;
+    const auto activity = typed_labels ? *(*typed_labels)[source_order] : table_cell_text(row, selected.activity);
     if (!requested.contains(activity)) return;
     const auto timestamp = table_cell_text(row, selected.timestamp);
     if (typed) {
@@ -1090,7 +1333,9 @@ PerformanceSpectrum run_component(
     const EventLog& log, std::vector<std::string> activities,
     PerformanceSpectrumOptions options, Component component) {
   std::set<std::string> requested(activities.begin(), activities.end());
-  auto cases = project_log(log, requested, options);
+  // The disconnected log variant reads every adjacent pair (round IN).
+  auto cases = project_log(log, requested, options,
+                           component == Component::kLogDisconnected ? std::size_t{2} : activities.size());
   return run_cases(std::move(cases), std::move(activities), std::move(options),
                    component);
 }
@@ -1116,7 +1361,7 @@ PerformanceSpectrum run_component(
     const LazyEventTable& table, std::vector<std::string> activities,
     PerformanceSpectrumOptions options, Component component) {
   std::set<std::string> requested(activities.begin(), activities.end());
-  auto cases = project_lazy_table(table, requested, options, component);
+  auto cases = project_lazy_table(table, requested, options, component, activities);
   return run_cases(std::move(cases), std::move(activities), std::move(options),
                    component);
 }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IM (2026-11-05 to 2026-12-06, cloud container)
+## Review-fix loop, rounds T–IN (2026-11-05 to 2026-12-07, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13016,6 +13016,100 @@ unchanged. Full build 0 errors; full ctest 728/728 (-j2, 27 min) before
 the IM test, which passes on the final binary (1,682 of its checks fail on
 IL's). No frontend or script change.
 Harness and probes: `review-harness/round-im/`.
+
+Round IN re-reviewed IM. IM's CI run 47716068767 passed Linux, the parity
+verifier, the frontend and the script tests; macOS failed 6 attribute-KDE
+checks of the IM test (stream KDE densities whose last bits move on Apple
+arm64, where clang contracts the arithmetic into fused multiply-adds);
+Windows was still running at IN's handoff.
+IN1 read_xes' key column typing (`frame_key_column.hpp`,
+`xes_frame_typed.hpp`): pandas' range check of ints past int64 stops at the
+first None for ints past uint64 too, so [None, 2**64, 2**64 + 1] is float64
+(both ids one case, 1.8446744073709552e+19) while [2**64, None] stays
+object; floats beside such ints make the column object ([1.5, 2**64]);
+gaps alone are float64 NaN once one gap is no None (a missing key or NaN
+beside valueless keys), object Nones otherwise. An int past 64 bits in a
+float64 column is its float. This closes IM's declared imV frame shapes:
+heuristics, Heuristics++, Inductive, log skeleton, temporal profile,
+transition system and Declare on a float64 case column of NaN beside ids
+above 2**63 (pandas drops the NaN rows, the ids collapse), and Declare's
+"column of type string for the case identifier" check there.
+IN2 Inductive's np.unique over an object case column reads read_xes' None
+for a valueless trace id (not NaN), and ints past 64 bits: `TypeError: '<'
+not supported between instances of 'NoneType' and 'NoneType'` (or 'int'
+and 'NoneType'); Declare's np.unique the same (an all-None column too).
+IN3 the Polars copy's log skeleton and transition system group a float64
+case column by each id's float (2**64 and 2**64 + 1 one case).
+IN4 the performance spectrum's log variants on an XES upload
+(`project_xes_legacy`): filter_log_events_attr streams the legacy log
+(case:<key> from the trace), keeps the events whose activity object is a
+requested str (typed values never equal the requested texts; an event
+without the key raises KeyError), and glues the kept events by
+case:concept:name in first-appearance order (KeyError for a kept event of
+an unnamed trace). The glue moves every case: key to the trace, so a case:
+activity key raises KeyError at the first window (a case with as many
+kept events as the pattern; any pair for the disconnected variant). On a
+stream session (mining_input_shape=stream) the EventStream is glued first
+(TO_EVENT_LOG: KeyError for any event without case:concept:name, a case's
+case: keys those of its first event); its frame variants read read_xes'
+frame with the typed case column as on the log shape (before, a stream
+session's frame variants grouped NaN case rows as a case).
+IN5 the spectrum's frame variants on XES with a typed activity column:
+pandas' connected variant casts with astype("string") (ints of a float64
+column '0.0', bools 'True', dates as Timestamp text), the disconnected one
+matches the raw objects (only text cells match; none left gives pandas'
+"all arrays must be same length"); Polars' connected variant casts its copy
+to Utf8 ('true', Polars' float exponent, Datetime with six fractional
+digits), the disconnected one raises is_in's InvalidOperationError with
+its plan for an Int64, UInt64, Float64, Boolean or Datetime column. An
+activity key naming the case or timestamp column raises pandas'
+`ValueError: cannot reindex on an axis with duplicate labels` or Polars'
+DuplicateError with its plan (one with_columns per pattern step plus one
+on the connected variant).
+IN6 the IM test compares the attribute KDE's numbers at 10 significant
+digits (the macOS failures above); the IN test does the same for family
+results.
+Sweeps (`in/ct/spst.py`, SHAPE=stream or log, KEYS over concept:name, K1-K6,
+case:concept:name, time:timestamp; hx's fam.py on imV, px2 and
+regressions): imV frame families (pandas and Polars) 187 of 2,880
+judgments differed on IM's binary, now 16 (declared below); the spectrum
+on imV stream sessions went from 1,193 differing of 2,880 to 0, on hfA
+stream sessions with typed keys from 1,356 of 2,880 to 0, on the log
+shape (imV, hfA, hrT, ieB) to 0.
+Regressions: families on hfA and hrT frames 0 differences; spectrum on
+hrT and ieB log shapes 0.
+Not fixed (declared): Inductive on a typed activity column where pm4py
+exceeds Python's recursion limit (`maximum recursion depth exceeded`,
+18 imV judgments, pandas and Polars); Declare's typed-label sort operands that follow the set
+order (1); the spectrum route refuses an empty requested activity
+(`spectrum_activities: values must not be empty`; pm4py matches empty
+texts); the pandas spectrum on an object date column keeps each value's
+own offset in str() while a datetime64 column prints UTC (not observed).
+Still open from IM: passed time, dfg-dataframe and rework cases / chaotic
+activities on stream sessions.
+Suite: the new IN test (`minera_server_review_in_tests`, 640
+cases: frame families on imV and px2 probes, the spectrum on imV and hfA
+stream and log sessions with typed keys, each matched to pm4py when
+generated; 467 differ on IM's binary). The IM test's 320 KDE
+expectations rehashed at 10 digits. The 16 manifests replay
+2,673 responses unchanged. Full build 0 errors; full ctest 727/730 (-j2,
+28 min): the IG, IM and IN tests failed on two slips (the spectrum's native
+result lost its case ids; the KDE rehash read numbers as text), both fixed
+and rerun (the spectrum, timing and IA-IM review tests 16 of 16, the IN
+test). No frontend or script change.
+Harness and probes: `review-harness/round-in/`.
+
+Next round (IO) should start by re-reviewing round IN:
+
+- IN's CI run (and IM's Windows job);
+- passed time, dfg-dataframe and the remaining session routes on stream
+  sessions; rework cases / chaotic activities if a stream contract is
+  wanted;
+- typed activity keys on the other timing and DFG routes (the spectrum's
+  astype/Utf8 casts may recur there);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IN (kept for its older items):
 
 Next round (IN) should start by re-reviewing round IM:
 

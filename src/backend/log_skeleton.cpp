@@ -841,8 +841,18 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
     detail::pandas_frame_records(copied);
     detail::polars_copy_records(copied);
     std::map<std::optional<std::string>, std::size_t> index;
+    // Round IN (observed black-box): a float64 column (ints beside a gap,
+    // past uint64 too once a None came first) keeps each int's float, so
+    // 2**64 and 2**64 + 1 are one case.
+    const bool float_cases = detail::frame_key_dtype(table, frame.case_at) == detail::FrameKeyDtype::kFloat64;
     for (std::size_t row = 0; row < table.rows.size(); ++row) {
-      const auto value = python::from_attribute(copied[row][0]);
+      auto value = python::from_attribute(copied[row][0]);
+      if (float_cases && !python::is_missing(value)) {
+        const auto& source = table.rows[row];
+        const auto at = frame.case_at;
+        if (at < source.size() && source[at] && !source[at]->is_null)
+          value = detail::frame_key_object(python::from_attribute(*source[at]), detail::FrameKeyDtype::kFloat64);
+      }
       const auto [it, added] = index.emplace(
           python::is_missing(value) ? std::nullopt : std::optional<std::string>(python::identity(value)),
           frame.groups.size());
