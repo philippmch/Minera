@@ -10772,6 +10772,15 @@ void handle_chaotic_activities(const httplib::Request& request,
   }
 }
 
+// An XES upload mined as an EventStream (round IM): pm4py's simplified
+// statistics glue the stream back by case:concept:name in stream order
+// (xes_stream_statistics.hpp).
+bool xes_stream_session(const MinedSession& session) {
+  const auto* source = session.active_source.get();
+  return source && source->file().format == "xes" &&
+         source->selected_kind() == minera::EventDataKind::kEventStream;
+}
+
 void handle_passed_time(const httplib::Request& request,
                         httplib::Response& response) {
   try {
@@ -10805,6 +10814,12 @@ void handle_passed_time(const httplib::Request& request,
     // A CSV or XES upload counts business hours on pm4py's DataFrame (UTC)
     // clock; a native table source on each timestamp's own wall clock.
     options.dataframe = dataframe_performance_source(session->active_source.get());
+    // Round IO: a stream session follows passed_time.log on the EventStream.
+    if (xes_stream_session(*session))
+      if (const auto stream = minera::discover_passed_time_xes_stream(require_prepared_log(*session), options)) {
+        response.set_content(minera::passed_time_json(*stream), "application/json");
+        return;
+      }
     response.set_content(
         minera::passed_time_json(
             minera::discover_passed_time(require_prepared_log(*session), options)),
@@ -10813,15 +10828,6 @@ void handle_passed_time(const httplib::Request& request,
     response.status = 400;
     response.set_content(error_json(error.what()), "application/json");
   }
-}
-
-// An XES upload mined as an EventStream (round IM): pm4py's simplified
-// statistics glue the stream back by case:concept:name in stream order
-// (xes_stream_statistics.hpp).
-bool xes_stream_session(const MinedSession& session) {
-  const auto* source = session.active_source.get();
-  return source && source->file().format == "xes" &&
-         source->selected_kind() == minera::EventDataKind::kEventStream;
 }
 
 void handle_service_time(const httplib::Request& request,
@@ -16597,12 +16603,16 @@ void handle_dfg_dataframe(const httplib::Request& request,
     // pandas names the activities str() of the frame's cells (round BT).
     const minera::EventLog* csv_frame = frame_table ? &session->active_source->checked_log() : nullptr;
     const auto& table = frame_table ? *frame_table : *table_view.table();
+    // Round IO: an XES upload's typed activity columns label the graph's
+    // pairs as pandas and Polars print the objects they hold.
+    const bool xes_upload = !frame_table && session->active_source && session->active_source->file().format == "xes";
     if (params.dfg_operation == minera::DfgTableOperation::kGraph) {
+      const minera::detail::XesFrameLabels typed_labels(xes_upload, true);
+      // A stream session reads read_xes' frame too (round IO); Polars its copy.
+      const minera::detail::XesFrameCaseTyping typed_cases(xes_upload);
       if (params.dfg_backend == minera::DfgTableBackend::kPandas) {
         const auto frame_start = dfg_frame_start_ranks(*session, table, frame_table.has_value());
         // pandas pairs read_xes' typed case column (round IG).
-        const minera::detail::XesFrameCaseTyping typed_cases(!frame_table &&
-                                                             xes_frame_dfg_order(session->active_source.get()));
         response.set_content(
             minera::serialize_dfg_dataframe_json(
                 minera::discover_pandas_dfg(table, params.dfg_table_options, csv_frame,

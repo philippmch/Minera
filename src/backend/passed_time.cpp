@@ -7,6 +7,7 @@
 #include <vector>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 
 #include "business_hours.hpp"
 #include "frame_cells.hpp"
@@ -15,6 +16,8 @@
 #include "python_scalar.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
+#include "xes_stream_cases.hpp"
+#include "xes_stream_statistics.hpp"
 
 #include <limits>
 #include <numeric>
@@ -501,6 +504,159 @@ PassedTimeResult frame_passed_time(const EventLog& log, const PassedTimeOptions&
 }
 
 }  // namespace
+
+// pm4py's passed_time.log variants on an XES upload mined as an EventStream
+// (round IO, observed black-box; xes_stream_statistics.hpp): the stream glued
+// by case:concept:name, each case's events in stream order. Every event of a
+// case with two or more events reads the activity key (KeyError where one
+// lacks it, before any time is read); successive events are a pair, grouped
+// by both activity objects as a dict groups them (1, 1.0 and True one key, a
+// pair named by the str() of its first objects), in first appearance. A
+// pair's time is the later event's start key (default time:timestamp) less
+// the earlier event's timestamp key, read in that order, as
+// timedelta.total_seconds clipped at 0: operands that are not both dates
+// raise Python's TypeError, two numbers the AttributeError of their
+// difference ('int' or 'float' object has no attribute 'total_seconds').
+// With business hours the earlier timestamp is read first and each operand
+// takes .replace(tzinfo=None) (an AttributeError of its type, str's
+// TypeError), the time the business seconds between the two UTC wall clocks.
+// The requested activity matches str objects of its text only. Each pair's
+// times aggregate as the EventLog path's DFG does; the averages weigh every
+// entry by its count.
+std::optional<PassedTimeResult> discover_passed_time_xes_stream(const EventLog& log,
+                                                                const PassedTimeOptions& options) {
+  if (!scalar_aggregation(options.performance_aggregation)) {
+    throw std::invalid_argument(
+        "passed time: aggregation must produce one scalar per edge");
+  }
+  const auto stream = detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  const auto activity_key = detail::xes_stream_key(options.activity_key, "activity", "concept:name");
+  const auto timestamp_key = detail::xes_stream_key(options.timestamp_key, "timestamp", "time:timestamp");
+  const auto start_key = detail::xes_stream_key(options.start_timestamp_key, "timestamp", "time:timestamp");
+  using State = LegacyDeclareCell::State;
+  using Scalar = python::Scalar;
+  const auto fail = [](const std::string& message) { throw std::invalid_argument(message); };
+  // The activity objects of every event of a case with a pair.
+  std::vector<std::vector<LegacyDeclareCell>> activities(stream->cases.size());
+  for (std::size_t c = 0; c < stream->cases.size(); ++c) {
+    const auto& rows = stream->cases[c];
+    if (rows.size() < 2) continue;
+    for (const auto at : rows) {
+      auto cell = detail::xes_stream_event_cell(stream->rows[at], activity_key);
+      if (cell.state == State::kAbsent) fail(detail::xes_batch_key_error(activity_key));
+      if (cell.state != State::kValue) return std::nullopt;
+      activities[c].push_back(std::move(cell));
+    }
+  }
+  const bool business = options.use_business_hours;
+  const auto slots = business ? detail::normalize_business_hour_slots(options.business_hour_slots,
+                                                                      !options.business_hour_slots.empty(),
+                                                                      "passed time")
+                              : std::vector<BusinessHourSlot>{};
+  const auto read = [&](const FrameRow& row, const std::string& key) -> std::optional<LegacyDeclareCell> {
+    auto cell = detail::xes_stream_event_cell(row, key);
+    if (cell.state == State::kAbsent) fail(detail::xes_batch_key_error(key));
+    if (cell.state != State::kValue) return std::nullopt;
+    return cell;
+  };
+  const auto micros = [](const Scalar& date) {
+    return date.date.seconds * 1000000 + static_cast<std::int64_t>(date.date.nanoseconds / 1000);
+  };
+  const auto numeric = [](const Scalar& value) {
+    return value.kind == Scalar::Kind::kInt || value.kind == Scalar::Kind::kFloat ||
+           value.kind == Scalar::Kind::kBool;
+  };
+  struct PairTimes {
+    std::vector<double> times;
+    std::uint64_t count = 0;
+    Scalar first, second;
+  };
+  std::unordered_map<std::string, std::size_t> index;
+  std::vector<PairTimes> pairs;
+  for (std::size_t c = 0; c < stream->cases.size(); ++c) {
+    const auto& rows = stream->cases[c];
+    for (std::size_t i = 1; i < rows.size(); ++i) {
+      const auto& earlier = stream->rows[rows[i - 1]];
+      const auto& later = stream->rows[rows[i]];
+      std::optional<LegacyDeclareCell> start, complete;
+      if (business) {
+        complete = read(earlier, timestamp_key);
+        if (!complete) return std::nullopt;
+        start = read(later, start_key);
+        if (!start) return std::nullopt;
+      } else {
+        start = read(later, start_key);
+        if (!start) return std::nullopt;
+        complete = read(earlier, timestamp_key);
+        if (!complete) return std::nullopt;
+      }
+      double time = 0.0;
+      if (business) {
+        for (const auto* cell : {&*complete, &*start}) {
+          if (cell->value.kind == Scalar::Kind::kDate) continue;
+          if (cell->value.kind == Scalar::Kind::kText) fail("TypeError: str.replace() takes no keyword arguments");
+          fail("AttributeError: '" + cell->type + "' object has no attribute 'replace'");
+        }
+        time = detail::business_elapsed_microseconds(micros(complete->value), micros(start->value), slots);
+      } else {
+        const bool dates = start->value.kind == Scalar::Kind::kDate && complete->value.kind == Scalar::Kind::kDate;
+        if (!dates) {
+          if (numeric(start->value) && numeric(complete->value)) {
+            const bool real = start->value.kind == Scalar::Kind::kFloat || complete->value.kind == Scalar::Kind::kFloat;
+            fail(std::string("AttributeError: '") + (real ? "float" : "int") + "' object has no attribute 'total_seconds'");
+          }
+          fail("TypeError: unsupported operand type(s) for -: '" + start->type + "' and '" + complete->type + "'");
+        }
+        const auto gap = micros(start->value) - micros(complete->value);
+        time = gap > 0 ? static_cast<double>(gap) / 1e6 : 0.0;
+      }
+      const auto& a = activities[c][i - 1];
+      const auto& b = activities[c][i];
+      const auto key = detail::xes_stream_object_key(a.value, &earlier.event) + "\x1f" +
+                       detail::xes_stream_object_key(b.value, &later.event);
+      const auto [it, fresh] = index.try_emplace(key, pairs.size());
+      if (fresh) pairs.push_back({{}, 0, a.value, b.value});
+      pairs[it->second].times.push_back(time);
+      ++pairs[it->second].count;
+    }
+  }
+  const auto value_of = [&](const std::vector<double>& times) {
+    const auto aggregates = detail::aggregate_performance(times, false);
+    switch (options.performance_aggregation) {
+      case DfgPerformanceAggregation::kMedian: return aggregates.median;
+      case DfgPerformanceAggregation::kMinimum: return aggregates.minimum;
+      case DfgPerformanceAggregation::kMaximum: return aggregates.maximum;
+      case DfgPerformanceAggregation::kStandardDeviation: return aggregates.stdev;
+      case DfgPerformanceAggregation::kSum: return aggregates.sum;
+      default: return aggregates.mean;
+    }
+  };
+  const auto wanted = [&](const Scalar& value) {
+    return value.kind == Scalar::Kind::kText && value.text == options.activity;
+  };
+  PassedTimeResult result;
+  result.variant = options.variant;
+  result.activity = options.activity;
+  const bool pre = options.variant != PassedTimeVariant::kPost;
+  const bool post = options.variant != PassedTimeVariant::kPre;
+  for (const auto& pair : pairs) {
+    if (pre && wanted(pair.second)) result.pre.push_back({python::str(pair.first), value_of(pair.times), pair.count});
+    if (post && wanted(pair.first)) result.post.push_back({python::str(pair.second), value_of(pair.times), pair.count});
+  }
+  const auto average = [](const std::vector<PassedTimeEntry>& entries) {
+    double total = 0.0;
+    std::uint64_t count = 0;
+    for (const auto& entry : entries) {
+      total += entry.performance * static_cast<double>(entry.frequency);
+      count += entry.frequency;
+    }
+    return count == 0 ? 0.0 : total / static_cast<double>(count);
+  };
+  result.pre_avg_perf = average(result.pre);
+  result.post_avg_perf = average(result.post);
+  return result;
+}
 
 const char* passed_time_variant_name(PassedTimeVariant variant) {
   switch (variant) {

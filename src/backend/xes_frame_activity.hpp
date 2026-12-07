@@ -25,6 +25,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace minera::detail {
@@ -152,6 +153,49 @@ inline std::optional<XesFrameActivityColumn> xes_frame_activity_column(const Eve
   // not always the XES text (True, a date's str(), a float's repr).
   if (column.dtype == XesFrameDtype::kObject) column.typed = true;
   return column;
+}
+
+// Set while /api/dfg-dataframe reads an XES upload's frame (round IO): the
+// table paths label each activity by the str() of the object pandas or
+// Polars holds, the target of get_dfg_graph's pairs read from pandas'
+// shifted copy (`shifted_target`).
+inline thread_local int g_xes_frame_labels = 0;  // 0 off, 1 on, 2 on with a shifted target
+class XesFrameLabels {
+ public:
+  XesFrameLabels(bool on, bool shifted_target) : previous_(g_xes_frame_labels) {
+    g_xes_frame_labels = on ? (shifted_target ? 2 : 1) : 0;
+  }
+  ~XesFrameLabels() { g_xes_frame_labels = previous_; }
+  XesFrameLabels(const XesFrameLabels&) = delete;
+  XesFrameLabels& operator=(const XesFrameLabels&) = delete;
+
+ private:
+  int previous_;
+};
+
+// Per row the label of the row's object in a typed XES activity column:
+// equal objects take the str() of the first in frame order (dict and
+// groupby keys); nullopt for a missing cell (groupby drops it). nullopt
+// overall for a column outside the model or holding text alone.
+inline std::optional<std::vector<std::optional<std::string>>> xes_frame_row_labels(const EventTable& table,
+                                                                                  const std::string& name,
+                                                                                  bool polars, bool shifted) {
+  const auto column = xes_frame_activity_column(table, name, polars);
+  if (!column || !column->typed) return std::nullopt;
+  std::vector<std::optional<std::string>> labels(column->cells.size());
+  std::unordered_map<std::string, std::string> first;
+  for (std::size_t r = 0; r < column->cells.size(); ++r) {
+    const auto cell = shifted ? xes_frame_activity_shifted(*column, column->cells[r]) : column->cells[r];
+    if (cell.missing) continue;
+    if (polars) {
+      labels[r] = xes_frame_activity_label(cell);
+      continue;
+    }
+    const auto [it, fresh] = first.try_emplace(xes_frame_activity_identity(cell), std::string());
+    if (fresh) it->second = xes_frame_activity_label(cell);
+    labels[r] = it->second;
+  }
+  return labels;
 }
 
 // A TypeError of values from an object column, whose dates are

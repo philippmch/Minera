@@ -129,4 +129,62 @@ inline std::vector<std::string> python_str_set_order(const std::vector<std::stri
   return ordered;
 }
 
+// list(set(base) | set(extra)) under PYTHONHASHSEED=0 (round IO, observed
+// black-box): the union copies set(base), first resizing its table to fit
+// (used + len(set(extra))) * 2 when that many would pass the fill limit,
+// then adds the extra strings. nullopt for text that is not valid UTF-8.
+inline std::optional<std::vector<std::string>> python_str_set_union_order(const std::vector<std::string>& base,
+                                                                         const std::vector<std::string>& extra) {
+  struct Entry { std::string text; std::uint64_t hash; };
+  const auto insert = [](const Entry& entry, std::vector<std::optional<Entry>>& table) {
+    const auto mask = table.size() - 1;
+    std::size_t index = static_cast<std::size_t>(entry.hash & mask);
+    auto perturb = entry.hash;
+    for (;;) {
+      const std::size_t probes = index + 9 < table.size() ? 9 : 0;
+      for (std::size_t offset = 0; offset <= probes; ++offset) {
+        auto& slot = table[index + offset];
+        if (!slot) { slot = entry; return true; }
+        if (slot->hash == entry.hash && slot->text == entry.text) return false;
+      }
+      perturb >>= 5;
+      index = (index * 5 + 1 + static_cast<std::size_t>(perturb)) & mask;
+    }
+  };
+  const auto resize = [&](std::vector<std::optional<Entry>>& table, std::size_t minused) {
+    std::size_t size = 8;
+    while (size <= minused) size *= 2;
+    auto old = std::move(table);
+    table = std::vector<std::optional<Entry>>(size);
+    for (const auto& slot : old)
+      if (slot) insert(*slot, table);
+  };
+  const auto build = [&](const std::vector<std::string>& texts, std::vector<std::optional<Entry>>& table,
+                         std::size_t& used) -> bool {
+    table.assign(8, std::nullopt);
+    used = 0;
+    for (const auto& text : texts) {
+      const auto hash = python_str_hash_seed0(text);
+      if (!hash) return false;
+      if (!insert({text, *hash}, table)) continue;
+      if (++used * 5 >= (table.size() - 1) * 3) resize(table, used * 4);
+    }
+    return true;
+  };
+  std::vector<std::optional<Entry>> table, other;
+  std::size_t used = 0, other_used = 0;
+  if (!build(base, table, used) || !build(extra, other, other_used)) return std::nullopt;
+  if (other_used) {
+    if ((used + other_used) * 5 >= (table.size() - 1) * 3) resize(table, (used + other_used) * 2);
+    for (const auto& slot : other) {
+      if (!slot || !insert(*slot, table)) continue;
+      if (++used * 5 >= (table.size() - 1) * 3) resize(table, used * 4);
+    }
+  }
+  std::vector<std::string> ordered;
+  for (const auto& slot : table)
+    if (slot) ordered.push_back(slot->text);
+  return ordered;
+}
+
 }  // namespace minera::detail

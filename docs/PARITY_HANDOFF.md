@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IN (2026-11-05 to 2026-12-07, cloud container)
+## Review-fix loop, rounds T–IO (2026-11-05 to 2026-12-07, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13098,6 +13098,93 @@ result lost its case ids; the KDE rehash read numbers as text), both fixed
 and rerun (the spectrum, timing and IA-IM review tests 16 of 16, the IN
 test). No frontend or script change.
 Harness and probes: `review-harness/round-in/`.
+
+Round IO re-reviewed IN. IN's CI run 47729777957 passed Linux, macOS, the
+parity verifier, the frontend and the script tests; Windows was still
+running at IO's start (IM's Windows job passed).
+IO1 passed time on a stream session (`discover_passed_time_xes_stream`,
+`passed_time.cpp`) follows pm4py's passed_time.log variants on the
+EventStream glued by case:concept:name: every event of a case with two or
+more events reads the activity key (KeyError for a missing one, before any
+time is read); pairs group the activity objects as a dict does, in first
+appearance, each named by the str() of its first object; a pair's time is
+the later event's start key (default time:timestamp) minus the earlier
+event's timestamp key, total_seconds clipped at 0 (start read first, or
+the timestamp first with business hours). Non-dates raise `TypeError:
+unsupported operand type(s) for -: 'A' and 'B'`, two numbers
+`AttributeError: 'int' object has no attribute 'total_seconds'`, and with
+business hours `AttributeError: 'X' object has no attribute 'replace'`
+(`TypeError: str.replace() takes no keyword arguments` for text). The
+requested activity matches str objects of its text only; pre/post averages
+weigh each entry by its frequency.
+IO2 the DFG table route (`/api/dfg-dataframe` graph) on an XES upload's
+frame labels typed activity columns with the str() of read_xes' objects
+(`XesFrameLabels`, `xes_frame_row_labels`): pandas reads the target from
+the shifted column (int64 and uint64 become float64, '42.0'), groups 0.0
+and -0.0 as one key named by the first in the sorted frame's pair order;
+Polars keeps its own objects ('42', Python datetime text) and groups floats
+bitwise. pandas' performance measure overwrites the shifted start column
+by np.maximum(start_2, timestamp), so a target naming the start column
+groups and is named by the clamped instants. Without a start column pandas
+adds start_timestamp as a copy of the timestamps (Polars aliases its start
+key, given or not, when the frame lacks it): an activity or target key
+naming that column reads the timestamps.
+IO3 missing columns on that route: pandas raises KeyError of a missing
+timestamp column, else `KeyError: "[...] not in index"` listing the
+missing names in the set order of list(set([case, activity, timestamp,
+start]) | {target}) (no union for a target among the four;
+`python_str_set_union_order` models the merge's resize). Polars raises its
+plan errors: a missing timestamp at the start alias (valid columns the
+whole frame), a missing case at the sort, a missing target at the group_by
+over SORT/SELECT, a missing activity beside a held target at the group_by
+over the shifted and filtered plan (valid columns with the "_2" copies and
+@@flow_time); a target naming the case, start or timestamp column, or a
+start key naming the timestamp, raises the duplicate "<key>_2"
+ComputeError first.
+IO4 case columns on that route: a stream session's frame and the Polars
+copy group read_xes' typed case column as each backend does (float64 ids
+rounded to one float are one Polars case, null pairs with nothing; big
+ints unsigned).
+Sweeps (`io/ct/ptx.py`, `io/ct/dfgx.py`, SHAPE stream or log): passed time
+on hfA stream sessions went from 134 differing judgments and 258 errors
+pm4py did not raise to 0, on imV streams from 148 + 180 + 216 to 0; hrT,
+ieB and hfG streams 0. The DFG table on hfA's typed keys (log shape) went
+from 156 pandas and 90 Polars differences plus 90 missed errors to 0 of
+7,200 (start and target keys over typed, missing and added columns,
+pandas and Polars); hrT 80 Polars error differences to 0; imV and ieB
+streams 0.
+Regressions: GU's dfg-dataframe (plain, business hours, gtP) 0
+differences; GU's passed time / cycle time on guX unchanged from IN's
+binary (its 40 residuals are pre-existing).
+Not fixed (declared): the passed-time route refuses an empty requested
+activity (`passed_time_activity: expected a value`; pm4py matches empty
+texts); pm4py's Polars DFG returns a dict, so 0.0 and -0.0 edges collapse
+into one key while the route lists both (6 hfA judgments); pandas passed
+time with business hours on an int64 timestamp key (pd.to_datetime of
+INT64_MIN is NaT, uint64 ints raise "cannot convert input ... with the
+unit 'ns'") where the route answers 0 s; the process map on stream
+sessions (pm4py.discover_performance_dfg on an EventStream raises
+KeyError: 0, the route answers) and /api/mine has no activity key field
+for XES process maps.
+Suite: the new IO test (`minera_server_review_io_tests`, 650 cases:
+passed time on hfA, hfG, hrT, ieB and imV stream sessions, the DFG table on
+hfA's typed keys and hrT (log shape) and on imV and ieB streams, each
+matched to pm4py when generated; 608 fail on IN's binary). The 16
+manifests replay 2,673 responses unchanged. Full build 0 errors; full
+ctest 731/731 (-j2, 28 min). No frontend or script change.
+Harness and probes: `review-harness/round-io/`.
+
+Next round (IP) should start by re-reviewing round IO:
+
+- IO's CI run (and IN's Windows job);
+- the remaining session routes on stream sessions (rework cases, chaotic
+  activities, the process map if a stream contract is wanted);
+- typed activity keys on the remaining timing routes (cycle time, the
+  timing families of /api/discover-timing beside the spectrum) and CSV
+  uploads' typed columns on the DFG table route;
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IO (kept for its older items):
 
 Next round (IO) should start by re-reviewing round IN:
 

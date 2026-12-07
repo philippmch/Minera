@@ -38,6 +38,7 @@
 #include "minera/case_arrival.hpp"
 #include "minera/case_statistics.hpp"
 #include "minera/event_log.hpp"
+#include "minera/passed_time.hpp"
 #include "minera/rework.hpp"
 #include "minera/service_time.hpp"
 #include "minera/variant_statistics.hpp"
@@ -54,6 +55,10 @@ namespace minera {
     const EventLog& log, const VariantStatisticsOptions& options);
 [[nodiscard]] std::optional<ServiceTimeResult> discover_service_time_xes_stream(const EventLog& log,
                                                                                 const ServiceTimeOptions& options);
+
+// Round IO: passed_time.log on the stream.
+[[nodiscard]] std::optional<PassedTimeResult> discover_passed_time_xes_stream(const EventLog& log,
+                                                                              const PassedTimeOptions& options);
 
 [[nodiscard]] std::optional<CaseStatisticsResult> discover_case_statistics_xes_stream(
     const EventLog& log, const CaseStatisticsOptions& options);
