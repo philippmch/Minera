@@ -2342,14 +2342,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "69591",
+        "Content-Length": "69621",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "xes-custom-clock-native-flat-stream.response.json",
         "path": "src/frontend/tests/fixtures/active-source-workbench/captures/xes-custom-clock-native-flat-stream.response.json",
-        "bytes": 69591,
-        "sha256": "ebf00c5a7478198cb2f47f4099a2c9bdd821c67de4916388ca2afbccb7dafb8c",
+        "bytes": 69621,
+        "sha256": "d874c95a37bb688ddb3b776f51f145a77a553a164d0c6187a48210b16567ef9d",
         "status": 200
       },
       "exports": {},

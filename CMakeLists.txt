@@ -3159,6 +3159,16 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_io_tests minera_server)
     add_test(NAME minera_server_review_io_tests
              COMMAND minera_server_review_io_tests $<TARGET_FILE:minera_server>)
+    # Round IP: the process map on XES stream sessions; the DFG table route
+    # on CSV uploads (Polars copies, start keys of no dates, pandas' clamp).
+    add_executable(minera_server_review_ip_tests
+      src/backend/tests/test_server_review_ip.cpp)
+    target_include_directories(minera_server_review_ip_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_ip_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_ip_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_ip_tests minera_server)
+    add_test(NAME minera_server_review_ip_tests
+             COMMAND minera_server_review_ip_tests $<TARGET_FILE:minera_server>)
     # Round CW: rework, boundary activities and cycle time on upload frames.
     add_executable(minera_server_upload_frame_routes_tests
       src/backend/tests/test_server_upload_frame_routes.cpp)

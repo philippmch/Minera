@@ -780,8 +780,61 @@ void handle_active_source_mining(const httplib::Request& request,
   std::optional<std::vector<minera::DurationStats>> durations;
   std::optional<std::vector<minera::EventuallyFollowsEdge>> eventually;
   std::string eventually_error;
+  // Round IP (observed black-box): pm4py.discover_dfg on an XES upload's
+  // EventStream glues it back by case:concept:name (xes_stream_cases.hpp:
+  // cases in first appearance, events in stream order, ids grouped as dict
+  // keys, each NaN its own case) before counting the pairs and the start and
+  // end activities. The process map takes those flows where they differ
+  // from the session graph's; a glue pm4py refuses (an unnamed trace's
+  // KeyError, a missing or typed concept:name) keeps the older map.
+  std::optional<std::vector<std::vector<std::string>>> stream_cases;
+  if (session->log_ready && session->graph_ready && session->active_source &&
+      session->active_source->file().format == "xes" &&
+      session->active_source->selected_kind() == minera::EventDataKind::kEventStream) {
+    try {
+      if (const auto glued = minera::detail::xes_stream_log(require_prepared_log(*session))) {
+        std::vector<std::vector<std::string>> cases;
+        bool modelled = true;
+        for (const auto& members : glued->cases) {
+          auto& activities = cases.emplace_back();
+          for (const auto at : members) {
+            const auto cell = minera::detail::xes_stream_event_cell(glued->rows[at], "concept:name");
+            if (cell.state != minera::LegacyDeclareCell::State::kValue ||
+                cell.value.kind != minera::python::Scalar::Kind::kText) {
+              modelled = false;
+              break;
+            }
+            activities.push_back(cell.value.text);
+          }
+          if (!modelled) break;
+        }
+        if (modelled) {
+          const auto& graph = require_graph(*session);
+          std::vector<std::vector<std::string_view>> views;
+          for (const auto& activities : cases) views.emplace_back(activities.begin(), activities.end());
+          const auto glued_graph = graph.with_flow_from(views);
+          bool same = glued_graph.edges().size() == graph.edges().size();
+          for (const auto& edge : glued_graph.edges())
+            same = same && graph.edge_count(graph.activities()[edge.source], graph.activities()[edge.target]) == edge.count;
+          for (const auto& name : graph.activities())
+            same = same && glued_graph.start_activity_count(name) == graph.start_activity_count(name) &&
+                   glued_graph.end_activity_count(name) == graph.end_activity_count(name);
+          if (!same) stream_cases = std::move(cases);
+        }
+      }
+    } catch (const std::exception&) {
+    }
+  }
+  const auto stream_flow = [&](const minera::DirectlyFollowsGraph& graph) {
+    std::vector<std::vector<std::string_view>> views;
+    for (const auto& activities : *stream_cases) views.emplace_back(activities.begin(), activities.end());
+    return graph.with_flow_from(views);
+  };
   run("log_statistics_preparation", "log", [&](bool& native_returned) {
-    const auto& log = require_prepared_log(*session); const auto& graph = require_graph(*session);
+    const auto& log = require_prepared_log(*session);
+    const auto stream_graph = stream_cases ? std::optional<minera::DirectlyFollowsGraph>(stream_flow(require_graph(*session)))
+                                           : std::nullopt;
+    const auto& graph = stream_graph ? *stream_graph : require_graph(*session);
     // pm4py's frame DFG reads an upload's start_timestamp column (round GU).
     frame_dfg_order = session_frame_dfg_order(session->active_source.get(), log);
     if (frame_dfg_order)
@@ -789,6 +842,20 @@ void handle_active_source_mining(const httplib::Request& request,
                                                         true, &*frame_dfg_order);
     else
       performance = minera::compute_performance_metrics(log, graph, dataframe_performance_source(session->active_source.get()));
+    // Round IP (observed black-box): pm4py.discover_performance_dfg on an XES
+    // upload's EventStream runs the log variant over it, each "trace" an
+    // event (a dict): t[0] raises KeyError: 0 at the first event with two or
+    // more attributes (the start activities at any non-empty one). The edges
+    // stay untimed with that error, as a start column of no dates leaves them.
+    if (session->active_source && session->active_source->file().format == "xes" &&
+        session->active_source->selected_kind() == minera::EventDataKind::kEventStream) {
+      const auto& stream = session->active_source->checked_stream();
+      if (std::any_of(stream.events.begin(), stream.events.end(),
+                      [](const minera::EventRecord& event) { return !event.fields.empty(); })) {
+        performance->edges_error = "KeyError: 0";
+        for (auto& edge : performance->edges) edge.stats = minera::DurationStats{};
+      }
+    }
     resources = minera::discover_resource_network(log);
     durations = minera::compute_variant_durations(log, graph);
     // pm4py's eventually-follows graph on the upload's frame, as /api/mine's
@@ -979,7 +1046,9 @@ void handle_active_source_mining(const httplib::Request& request,
       const minera::AnalysisConstraintCaseOrder constraint_list_order(
           constraint_order ? &*constraint_order : nullptr);
       analysis = minera::analysis_json(dataset, session_log(*session),
-          frame_dfg_order ? minera::frame_dfg_graph(graph, require_prepared_log(*session), *frame_dfg_order) : graph,
+          frame_dfg_order ? minera::frame_dfg_graph(graph, require_prepared_log(*session), *frame_dfg_order)
+          : stream_cases  ? stream_flow(graph)
+                          : graph,
           session->tree_ready ? &session->tree : nullptr, net("alpha"), heuristics ? &*heuristics : nullptr,
           &conformance, performance ? &*performance : nullptr, resources ? &*resources : nullptr,
           durations ? &*durations : nullptr, eventually ? &*eventually : nullptr,

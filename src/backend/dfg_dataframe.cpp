@@ -24,13 +24,18 @@
 #include <unordered_map>
 #include <utility>
 
+#include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
+#include "frame_cells.hpp"
+#include "python_scalar.hpp"
 #include "minera/timestamp.hpp"
 #include "business_hours.hpp"
 #include "frame_times.hpp"
 #include "full_double.hpp"
 #include "numpy_object_sort.hpp"
 #include "performance_arithmetic.hpp"
+#include "frame_key_column.hpp"
+#include "polars_frame_dfg_error.hpp"
 #include "polars_sort.hpp"
 
 namespace minera {
@@ -438,6 +443,117 @@ bool ranked_frame_start(const EventTable& table, const DfgTableOptions& options,
          exact_column(table, "start_timestamp").has_value();
 }
 
+// Round IP (observed black-box): the Polars copy of a frame (an XES
+// upload's, or a CSV upload's format_dataframe frame) whose start column
+// holds no dates. get_dfg_graph sorts by [case, start, timestamp] over the
+// column's own values (nulls first, String by its bytes); the performance
+// measures fail resolving max_horizontal(start_2, timestamp). The start
+// column is the explicit start key when the frame holds it, else
+// start_timestamp; nullopt for a date column, an aliased start (the
+// timestamps) or outside the typed frame paths.
+struct PolarsTypedStart {
+  std::string name;
+  std::vector<std::size_t> ranks;  // per table row
+  std::string dtype;               // the copy's: bool, i64, u64, f64, str
+};
+
+std::optional<PolarsTypedStart> polars_typed_start(const EventTable& table, const DfgTableOptions& options) {
+  if (!detail::g_xes_frame_labels || g_csv_frame) return std::nullopt;
+  const bool explicit_start = options.start_timestamp_attribute && !options.start_timestamp_attribute->empty();
+  const std::string name = explicit_start ? *options.start_timestamp_attribute : std::string("start_timestamp");
+  if (name == options.timestamp_attribute) return std::nullopt;
+  const auto found = std::find(table.columns.begin(), table.columns.end(), name);
+  if (found == table.columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(found - table.columns.begin());
+  std::vector<python::Scalar> cells;
+  cells.reserve(table.rows.size());
+  for (const auto& row : table.rows) {
+    const EventAttribute* cell = at < row.size() && row[at] && !row[at]->is_null ? &*row[at] : nullptr;
+    cells.push_back(detail::frame_key_cell(cell));
+  }
+  auto column = detail::frame_key_column(std::move(cells));
+  if (column.dtype == detail::FrameKeyDtype::kDatetime) return std::nullopt;
+  PolarsTypedStart result;
+  result.name = name;
+  const bool empty = std::all_of(column.cells.begin(), column.cells.end(), detail::frame_key_missing);
+  result.dtype = empty ? "f64" : detail::frame_key_polars_dtype(column.dtype);
+  if (column.dtype == detail::FrameKeyDtype::kInt64 &&
+      std::any_of(column.cells.begin(), column.cells.end(), [](const python::Scalar& cell) {
+        return cell.kind == python::Scalar::Kind::kInt && !cell.negative &&
+               (cell.digits.size() > 19 || (cell.digits.size() == 19 && cell.digits > "9223372036854775807"));
+      }))
+    result.dtype = "u64";
+  result.ranks = detail::frame_key_polars_ranks(column);
+  return result;
+}
+
+// Round IP (observed black-box): pandas' get_dfg_graph on a CSV upload's
+// frame with an explicit start key (not the timestamp key) naming a column
+// of no dates (int, float, bool, str or object). sort_values([case, start,
+// timestamp]) orders the rows by the column's own values (Categorical codes,
+// the gaps last; a mix it cannot order raises); the performance measures
+// clamp np.maximum(start_2, timestamp) over the shifted column's objects (an
+// int column shifts to floats, a gap is a float NaN), which compares the
+// first successive row's pair with >= and raises its TypeError. nullopt
+// outside a CSV frame or for a date column.
+struct PandasTypedStart {
+  std::string name;
+  std::vector<std::size_t> ranks;          // per table row
+  std::vector<std::string> shifted_types;  // per table row: the Python type of its shifted object
+};
+
+std::optional<PandasTypedStart> pandas_typed_start(const EventTable& table, const DfgTableOptions& options) {
+  if (!g_csv_frame) return std::nullopt;
+  if (!options.start_timestamp_attribute || options.start_timestamp_attribute->empty()) return std::nullopt;
+  const auto& name = *options.start_timestamp_attribute;
+  if (name == options.timestamp_attribute) return std::nullopt;
+  const auto found = std::find(table.columns.begin(), table.columns.end(), name);
+  if (found == table.columns.end()) return std::nullopt;
+  const auto type = frame_column_type(*g_csv_frame, name);
+  if (!type || *type == DataFrameColumnType::kDate) return std::nullopt;
+  const auto at = static_cast<std::size_t>(found - table.columns.begin());
+  DataFrameColumn column;
+  column.key = name;
+  column.type = *type;
+  std::vector<python::Scalar> cells;
+  PandasTypedStart result;
+  result.name = name;
+  for (const auto& row : table.rows) {
+    const EventAttribute* cell = at < row.size() && row[at] ? &*row[at] : nullptr;
+    if (!cell || cell->is_null || cell->value.empty()) {
+      cells.push_back(python::none());
+      result.shifted_types.push_back("float");
+      continue;
+    }
+    auto scalar = python::from_attribute(csv_dataframe_cell(column, cell->value));
+    // read_csv's object column of booleans beside a gap holds Python bools.
+    if (*type == DataFrameColumnType::kObject && scalar.kind == python::Scalar::Kind::kText) {
+      std::string lower = scalar.text;
+      for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      if (lower == "true" || lower == "false") scalar = python::boolean(lower == "true");
+    }
+    if (python::is_missing(scalar)) {
+      cells.push_back(python::none());
+      result.shifted_types.push_back("float");
+      continue;
+    }
+    const char* shifted = "str";
+    switch (scalar.kind) {
+      case python::Scalar::Kind::kInt:
+        shifted = *type == DataFrameColumnType::kObject ? "int" : "float";
+        break;
+      case python::Scalar::Kind::kFloat: shifted = "float"; break;
+      case python::Scalar::Kind::kBool: shifted = "bool"; break;
+      case python::Scalar::Kind::kDate: shifted = "Timestamp"; break;
+      default: break;
+    }
+    result.shifted_types.push_back(shifted);
+    cells.push_back(std::move(scalar));
+  }
+  result.ranks = detail::frame_key_pandas_ranks(detail::frame_key_column(std::move(cells)));
+  return result;
+}
+
 std::vector<TableRow> read_rows(const EventTable& table,
                                 const DfgTableOptions& options,
                                 DfgTableBackend backend,
@@ -535,6 +651,12 @@ std::vector<TableRow> read_rows(const EventTable& table,
   }
   const bool ranked_start =
       need_start && !start_uses_completion && ranked_frame_start(table, options, backend, overwrite_omitted_start);
+  const auto typed_start = need_start && !start_uses_completion && backend == DfgTableBackend::kPolars
+                               ? polars_typed_start(table, options)
+                               : std::nullopt;
+  const auto pandas_start = need_start && !start_uses_completion && backend == DfgTableBackend::kPandas
+                                ? pandas_typed_start(table, options)
+                                : std::nullopt;
   std::vector<TableRow> rows;
   rows.reserve(table.rows.size());
   for (std::size_t i = 0; i < table.rows.size(); ++i) {
@@ -583,6 +705,14 @@ std::vector<TableRow> read_rows(const EventTable& table,
       // A start column of no dates sorts by its own values (round GV).
       result.start_rank = i < g_frame_start->ranks.size() ? g_frame_start->ranks[i]
                                                           : std::numeric_limits<std::size_t>::max();
+      result.start_text.reset();
+    }
+    if (typed_start) {
+      result.start_rank = i < typed_start->ranks.size() ? typed_start->ranks[i] : 0;
+      result.start_text.reset();
+    }
+    if (pandas_start) {
+      result.start_rank = i < pandas_start->ranks.size() ? pandas_start->ranks[i] : 0;
       result.start_text.reset();
     }
     result.start = need_start ? parse_time(result.start_text, "start")
@@ -648,7 +778,11 @@ void sort_rows(std::vector<TableRow>& rows, const DfgTableOptions& options,
       const auto& lhs = rows[a];
       const auto& rhs = rows[b];
       if (lhs.case_value != rhs.case_value) return lhs.case_value < rhs.case_value;
-      if (const int by = compare(lhs.start_exact, rhs.start_exact)) return by < 0;
+      if (lhs.start_rank && rhs.start_rank) {
+        if (*lhs.start_rank != *rhs.start_rank) return *lhs.start_rank < *rhs.start_rank;
+      } else if (const int by = compare(lhs.start_exact, rhs.start_exact)) {
+        return by < 0;
+      }
       return compare(lhs.completion_exact, rhs.completion_exact) < 0;
     });
     std::vector<TableRow> sorted;
@@ -1293,14 +1427,19 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // start or timestamp column (or a start key naming the timestamp column)
   // names one copy twice (a ComputeError). Each error carries the plan
   // resolved so far.
-  if (detail::g_xes_frame_labels && !g_csv_frame && options.reduce_columns && !g_dfg_keys_checked &&
+  // Round IP: a CSV upload's pandas frame (g_csv_frame) the same.
+  if ((detail::g_xes_frame_labels || g_csv_frame) && options.reduce_columns && !g_dfg_keys_checked &&
       options.measure != DfgTableMeasure::kCost) {
     const auto& source = options.activity_attribute;
     const auto& target = options.target_activity_attribute.empty() ? source : options.target_activity_attribute;
     const auto& cases = options.case_id_attribute;
     const auto& timestamp = options.timestamp_attribute;
     const bool explicit_start = options.start_timestamp_attribute && !options.start_timestamp_attribute->empty();
+    // A CSV frame's table names format_dataframe's copies by the selected
+    // columns: the frame holds case:concept:name, concept:name and
+    // time:timestamp whatever the header.
     const auto held = [&](const std::string& name) {
+      if (g_csv_frame && (name == "case:concept:name" || name == "concept:name" || name == "time:timestamp")) return true;
       return std::find(table.columns.begin(), table.columns.end(), name) != table.columns.end();
     };
     if (!polars) {
@@ -1336,6 +1475,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
             selected.push_back(column);
         if (aliased) selected.push_back(start);
         std::vector<std::string> tail{"with_columns", "filter", "filter"};
+        if (options.keep_once_per_case) tail.push_back("unique");
         if (computes_duration) {
           tail.push_back("with_columns");
           if (!aliased && start != timestamp) tail.push_back("with_columns");
@@ -1372,7 +1512,11 @@ DfgTableResult discover_table_dfg(const EventTable& table,
               const std::vector<std::string> shifted{cases, target, start, timestamp};
               std::vector<std::string> valid = selected;
               for (const auto& name : shifted) valid.push_back(name + "_2");
-              if (computes_duration) valid.push_back("@@flow_time");
+              // keep_once_per_case's unique (a group_by) resolves first,
+              // over the filters: the flow columns come after it, as
+              // context frames (round IP, observed black-box).
+              const bool once = options.keep_once_per_case;
+              if (computes_duration && !once) valid.push_back("@@flow_time");
               std::string message = "unable to find column " + detail::polars_frame_quoted(source) + "; valid columns: [";
               for (std::size_t i = 0; i < valid.size(); ++i) message += (i ? ", " : "") + detail::polars_frame_quoted(valid[i]);
               message += "]";
@@ -1386,7 +1530,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
                 ++level;
               };
               const auto col = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
-              if (computes_duration) {
+              if (computes_duration && !once) {
                 with_columns("((" + col(start + "_2") + " - " + col(timestamp) + ")).dt.total_seconds().alias(\"@@flow_time\")");
                 if (!aliased) with_columns(col(start + "_2") + ".max_horizontal([" + col(timestamp) + "])");
               }
@@ -1396,14 +1540,20 @@ DfgTableResult discover_table_dfg(const EventTable& table,
               }
               std::string exprs;
               for (std::size_t i = 0; i < shifted.size(); ++i)
-                exprs += (i ? ", " : "") + col(shifted[i]) + ".shift([dyn int: -1]).over([" + col(cases) + "]).alias(" +
+                exprs += (i ? ", " : "") + col(shifted[i]) + ".shift([dyn int: -" + std::to_string(options.window) +
+                         "]).over([" + col(cases) + "]).alias(" +
                          detail::polars_frame_quoted(shifted[i] + "_2") + ")";
               with_columns(exprs);
               message += pad(level++) + "SORT BY " + detail::polars_plan_cols(sort_by) + "\n";
               message += pad(level++) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
               if (aliased) with_columns(col(timestamp) + ".alias(" + detail::polars_frame_quoted(start) + ")");
+              std::vector<std::string> frames;
+              if (once && computes_duration) frames.assign(aliased ? 1 : 2, "with_columns");
+              frames.push_back("group_by");
               message += pad(level) + detail::polars_df_node(table.columns) +
-                         "\n\nThis error occurred with the following context stack:\n\t[1] 'group_by'\n";
+                         "\n\nThis error occurred with the following context stack:\n";
+              for (std::size_t i = 0; i < frames.size(); ++i)
+                message += "\t[" + std::to_string(i + 1) + "] '" + frames[i] + "'\n";
               throw std::invalid_argument(message);
             }
           }
@@ -1428,13 +1578,14 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // start_timestamp as a copy of the timestamp column; Polars aliases its
   // start key (start_timestamp or the one given) to the timestamp column when
   // the frame lacks it. An activity or target activity key naming that added
-  // column reads the timestamps.
+  // column reads the timestamps (round IP: on CSV frames too).
   const bool given_start = options.start_timestamp_attribute && !options.start_timestamp_attribute->empty();
   const std::string added_start = given_start ? *options.start_timestamp_attribute : std::string("start_timestamp");
-  if (detail::g_xes_frame_labels && !g_csv_frame && !g_dfg_keys_checked && (polars || !given_start) &&
+  if ((detail::g_xes_frame_labels || g_csv_frame) && !g_dfg_keys_checked && (polars || !given_start) &&
       (options.activity_attribute == added_start || options.target_activity_attribute == added_start) &&
       std::find(table.columns.begin(), table.columns.end(), added_start) == table.columns.end() &&
-      std::find(table.columns.begin(), table.columns.end(), options.timestamp_attribute) != table.columns.end()) {
+      ((g_csv_frame && options.timestamp_attribute == "time:timestamp") ||
+       std::find(table.columns.begin(), table.columns.end(), options.timestamp_attribute) != table.columns.end())) {
     auto substituted = options;
     if (substituted.activity_attribute == added_start) substituted.activity_attribute = options.timestamp_attribute;
     if (substituted.target_activity_attribute == added_start)
@@ -1442,6 +1593,32 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     g_dfg_keys_checked = true;
     struct Reset { ~Reset() { g_dfg_keys_checked = false; } } reset;
     return discover_table_dfg(table, substituted, backend);
+  }
+  // Round IP: Polars' plan over a start column of no dates (polars_typed_start).
+  std::optional<PolarsTypedStart> typed_start;
+  if (polars && computes_duration && (typed_start = polars_typed_start(table, options))) {
+    const bool numeric = typed_start->dtype == "i64" || typed_start->dtype == "u64" || typed_start->dtype == "f64";
+    // With business hours a numeric start resolves (max_horizontal casts the
+    // timestamp to its dtype) and the business-time UDF fails at the first
+    // pair (checked below, once the pairs are known).
+    if (!(options.business_hours && numeric)) {
+      const auto declared = declared_datetime_unit(table, options.timestamp_attribute);
+      bool nanoseconds = declared.value_or(false);
+      if (!declared) {
+        const auto at = std::find(table.columns.begin(), table.columns.end(), options.timestamp_attribute);
+        if (at != table.columns.end()) {
+          const auto column = static_cast<std::size_t>(at - table.columns.begin());
+          for (const auto& row : table.rows)
+            if (column < row.size() && row[column] && sub_microsecond(row[column]->value)) nanoseconds = true;
+        }
+      }
+      const auto& target = options.target_activity_attribute.empty() ? options.activity_attribute
+                                                                     : options.target_activity_attribute;
+      throw std::invalid_argument(detail::polars_frame_dfg_error(typed_start->dtype, nanoseconds, table.columns,
+                                                                 options.case_id_attribute, options.activity_attribute,
+                                                                 options.timestamp_attribute, typed_start->name, &target,
+                                                                 options.window, options.keep_once_per_case));
+    }
   }
   auto rows = read_rows(table, options, backend, reads_timestamps,
                         reads_timestamps,
@@ -1452,7 +1629,85 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   if (polars && detail::xes_frame_case_typing()) type_polars_xes_frame_cases(table, options, rows);
   sort_rows(rows, options, polars, !polars, polars);
   assign_generated_indices(rows);
-  const auto pairs = graph_pairs(rows, options, backend);
+  auto pairs = graph_pairs(rows, options, backend);
+  // pandas' keep_once_per_case keeps a case's first successive row per
+  // source activity and target, before the clamp, the business-time
+  // conversion and the clamp's renaming of a target naming the start column
+  // (a missing activity or a NaT is a key of its own: such rows stay and
+  // still raise) (round IP, observed black-box).
+  bool once_picked = false;
+  if (!polars && options.keep_once_per_case) {
+    std::set<std::tuple<std::string, std::string, std::string>> first;
+    PairPositions once;
+    for (const auto& pair : pairs) {
+      const auto& source = rows[pair.first];
+      const auto& target = rows[pair.second];
+      if (!source.case_value) continue;
+      const auto activity = source.activity_value ? "v" + *source.activity_value : std::string("n");
+      const auto key = target.target_activity_value ? "v" + *target.target_activity_value : std::string("n");
+      if (first.emplace(*source.case_value, activity, key).second) once.push_back(pair);
+    }
+    pairs = std::move(once);
+    once_picked = true;
+  }
+  // Polars' business-time UDF over the filtered pairs (a non-null target
+  // activity and case), in the sorted frame's order: its first argument, a
+  // null timestamp, fails replace() ('NoneType'); a numeric start (the
+  // timestamp cast to its dtype by max_horizontal) fails the same way at the
+  // first pair. A UInt64 start fails its strict cast to Int64 before, listing
+  // the values past Int64 (round IP, observed black-box).
+  if (polars && computes_duration && options.business_hours) {
+    std::vector<std::pair<std::size_t, std::size_t>> kept;
+    for (const auto pair : pairs)
+      if (rows[pair.second].target_activity_value && rows[pair.first].case_value) kept.push_back(pair);
+    const std::string start_name = typed_start ? typed_start->name
+                                   : options.start_timestamp_attribute && !options.start_timestamp_attribute->empty()
+                                       ? *options.start_timestamp_attribute
+                                       : std::string("start_timestamp");
+    const auto udf_error = [&](const std::string& type) {
+      return "AttributeError: '" + type + "' object has no attribute 'replace'\n\nThis error occurred in the following "
+             "expression:\n\tas_struct(" + detail::polars_frame_quoted(options.timestamp_attribute) + ", " +
+             detail::polars_frame_quoted(start_name + "_2") + ").python_udf()\n";
+    };
+    if (typed_start && typed_start->dtype == "u64") {
+      const auto column = std::find(table.columns.begin(), table.columns.end(), typed_start->name);
+      const auto at = static_cast<std::size_t>(column - table.columns.begin());
+      std::vector<std::string> failing;
+      for (const auto& [source_position, target_position] : kept) {
+        (void)source_position;
+        const auto& cells = rows[target_position].cells;
+        if (at >= cells.size() || !cells[at] || cells[at]->is_null) continue;
+        std::string text = cells[at]->value;
+        if (const auto* big = std::get_if<std::uint64_t>(&cells[at]->typed_value)) text = std::to_string(*big);
+        const bool past = text.size() > 19 || (text.size() == 19 && text > "9223372036854775807");
+        if (past && text.find_first_not_of("0123456789") == std::string::npos) failing.push_back(text);
+      }
+      if (!failing.empty()) {
+        // Polars keeps the first ten failing values and prints the first
+        // two and the last kept past three.
+        std::string list;
+        if (failing.size() <= 3) {
+          for (std::size_t i = 0; i < failing.size(); ++i) list += (i ? ", " : "") + failing[i];
+        } else {
+          list = failing[0] + ", " + failing[1] + ", \xe2\x80\xa6 " + failing[std::min<std::size_t>(failing.size(), 10) - 1];
+        }
+        const auto q = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
+        throw std::invalid_argument("InvalidOperationError: conversion from `u64` to `i64` failed in column '" +
+                                    typed_start->name + "_2' for " + std::to_string(failing.size()) + " out of " +
+                                    std::to_string(kept.size()) + " values: [" + list + "]" +
+                                    (failing.size() > 10 ? "\n\nDid not show all failed cases as there were too many." : "") +
+                                    "\n\nThis error occurred in the following expression:\n\t" +
+                                    q(typed_start->name + "_2") + ".strict_cast(Int64)\nwhile evaluating this larger "
+                                    "expression:\n\t" + q(typed_start->name + "_2") + ".strict_cast(Int64).max_horizontal([" +
+                                    q(options.timestamp_attribute) + ".strict_cast(Int64)])\n");
+      }
+    }
+    for (const auto& [source_position, target_position] : kept) {
+      (void)target_position;
+      if (!rows[source_position].completion) throw std::invalid_argument(udf_error("NoneType"));
+      if (typed_start) throw std::invalid_argument(udf_error(typed_start->dtype == "f64" ? "float" : "int"));
+    }
+  }
   // Round IO: equal objects of an XES upload's typed activity column (0.0
   // and -0.0) group in pandas as one key named by its first object in the
   // pairs' order (the sorted frame's), each column apart.
@@ -1506,6 +1761,35 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     relabel(target_name, true);
   }
 
+  // Round IP (observed black-box): on a CSV upload's frame the same clamp
+  // overwrites the shifted start column a target activity key naming the
+  // (date) start column reads: each pair's target is named by the later of
+  // its start and the earlier row's timestamp (a NaT timestamp leaves NaT,
+  // which groups nowhere; a NaT start the timestamp).
+  if (g_csv_frame && !polars && computes_duration && options.start_timestamp_attribute &&
+      !options.start_timestamp_attribute->empty() && *options.start_timestamp_attribute != options.timestamp_attribute) {
+    const auto& start_key = *options.start_timestamp_attribute;
+    const auto target_name = options.target_activity_attribute.empty() ? options.activity_attribute
+                                                                       : options.target_activity_attribute;
+    if (target_name == start_key && frame_column_type(*g_csv_frame, start_key) == DataFrameColumnType::kDate) {
+      for (const auto& [source_position, target_position] : pairs) {
+        const auto& source = rows[source_position];
+        auto& target = rows[target_position];
+        if (!source.completion_exact) {
+          target.target_activity_value.reset();
+          continue;
+        }
+        const bool later = !target.start_exact || target.start_exact->seconds < source.completion_exact->seconds ||
+                           (target.start_exact->seconds == source.completion_exact->seconds &&
+                            target.start_exact->nanoseconds < source.completion_exact->nanoseconds);
+        if (later && source.completion_text)
+          if (auto label = csv_frame_cell_label(DataFrameColumnType::kDate, options.timestamp_attribute,
+                                                *source.completion_text, false))
+            target.target_activity_value = std::move(*label);
+      }
+    }
+  }
+
   DfgTableResult result;
   result.backend = backend;
   result.measure = options.measure;
@@ -1540,8 +1824,33 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // eager adapter's empty shifted frame holds the start as objects and its
   // flow subtraction raises, before any aggregation (round BM, observed
   // black-box).
-  if (!polars && computes_duration && clamp_start && pairs.empty())
-    throw std::invalid_argument("cannot subtract DatetimeArray from ndarray[object]");
+  // Round IP: with business hours the .dt accessor of that object column
+  // raises first. A start column of no dates (pandas_typed_start) clamps the
+  // first successive row's objects with >= and raises its TypeError.
+  const auto pandas_start = !polars && computes_duration ? pandas_typed_start(table, options) : std::nullopt;
+  if (!polars && computes_duration && (clamp_start || pandas_start) && pairs.empty())
+    throw std::invalid_argument(options.business_hours ? "AttributeError: Can only use .dt accessor with datetimelike values"
+                                                       : "cannot subtract DatetimeArray from ndarray[object]");
+  if (pandas_start) {
+    const auto& [source_position, target_position] = pairs.front();
+    const auto at = rows[target_position].original_position;
+    const auto& start_type = at < pandas_start->shifted_types.size() ? pandas_start->shifted_types[at] : std::string("float");
+    throw std::invalid_argument("TypeError: '>=' not supported between instances of '" + start_type + "' and '" +
+                                (rows[source_position].completion ? "Timestamp" : "NaTType") + "'");
+  }
+  // np.maximum of the clamp gives naive NaT seconds when every successive
+  // row's timestamp is NaT: the subtraction from the UTC timestamps raises
+  // (round IP, observed black-box).
+  if (!polars && computes_duration && clamp_start && !options.business_hours && !pairs.empty() &&
+      std::all_of(pairs.begin(), pairs.end(), [&](const auto& pair) { return !rows[pair.first].completion; }))
+    throw std::invalid_argument("TypeError: Cannot subtract tz-naive and tz-aware datetime-like objects.");
+  // pandas computes every successive row's business time before grouping: a
+  // NaT timestamp (the clamp keeps it) or, unclamped, a NaT start fails the
+  // conversion, whatever the rows' activities (round IP, observed black-box).
+  if (!polars && computes_duration && options.business_hours && !ranked_frame_start(table, options, backend, false))
+    for (const auto& [source_position, target_position] : pairs)
+      if (!rows[source_position].completion || (!clamp_start && !rows[target_position].start))
+        throw std::invalid_argument("ValueError: cannot convert float NaN to integer");
   // pandas subtracts the frame's start column of no dates from the
   // timestamps, pairs or not (round GV, observed black-box).
   if (computes_duration && ranked_frame_start(table, options, backend, false))
@@ -1589,7 +1898,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     }
     const DfgActivityPair pair{*source.activity_value,
                                *target.target_activity_value};
-    if (options.keep_once_per_case) {
+    if (options.keep_once_per_case && !once_picked) {
       const auto key = std::make_tuple(*source.case_value, pair.first, pair.second);
       if (!kept.insert(key).second) continue;
     }
@@ -1609,6 +1918,10 @@ DfgTableResult discover_table_dfg(const EventTable& table,
           performance_values[pair].push_back(0.0);
         else if (polars)
           (void)performance_values[pair];
+        else if (clamp_start)
+          // np.maximum keeps a NaT timestamp: the flow is NaN and the edge
+          // stays (round IP, observed black-box).
+          performance_values[pair].push_back(std::numeric_limits<double>::quiet_NaN());
         else if (!clamp_start) {
           // Unclamped (the frame's own start_timestamp column, which pm4py
           // takes as is) the flow is NaN, and the edge stays; business

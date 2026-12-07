@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IO (2026-11-05 to 2026-12-07, cloud container)
+## Review-fix loop, rounds T–IP (2026-11-05 to 2026-12-07, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13173,6 +13173,103 @@ matched to pm4py when generated; 608 fail on IN's binary). The 16
 manifests replay 2,673 responses unchanged. Full build 0 errors; full
 ctest 731/731 (-j2, 28 min). No frontend or script change.
 Harness and probes: `review-harness/round-io/`.
+
+Round IP re-reviewed IO. IO's CI run 47743198409 passed every job
+(Linux, macOS, Windows, the parity verifier, the frontend and the script
+tests).
+IP1 the process map of /api/mine on an XES stream session follows
+pm4py.discover_dfg on the EventStream, which glues its events by
+case:concept:name (`active_source_mining.hpp`, the `xes_stream_cases.hpp`
+model): edges and start/end counts are those of the glued cases
+(`DirectlyFollowsGraph::with_flow_from`), not of the parsed traces, so
+traces sharing a name merge. pm4py.discover_performance_dfg on an
+EventStream raises `KeyError: 0`; the route now reports that as the
+performance edges' error instead of answering.
+IP2 the Polars DFG table on a CSV upload (`/api/dfg-dataframe` graph,
+`handle_dfg_dataframe`) reads the session's typed frame as the plconv copy
+of format_dataframe's frame does (object columns as String of str(),
+NaN as null), with the same labels, groups and plan errors as XES frames;
+the graph branch defaults unsupplied case, activity and timestamp keys of
+a CSV upload to format_dataframe's column names.
+IP3 start keys naming a non-date column on that route
+(`polars_typed_start`, `pandas_typed_start`): Polars sorts by the typed
+start, raises its max_horizontal SchemaError (plan text with the target,
+window and keep-once-per-case UNIQUE node, `polars_frame_dfg_error.hpp`),
+or with business hours the python_udf AttributeError of the first kept
+pair ('NoneType' for a missing completion), and for a uint64 start the
+strict-cast InvalidOperationError (Polars' list format: the first two
+values, "...", the min(n,10)-th, "Did not show all failed cases" past
+ten). pandas compares the shifted start objects with the timestamps
+elementwise (`TypeError: '>=' not supported between instances of 'X' and
+'Timestamp'` / 'NaTType'; an int column's shifted values are floats, bools
+in an object column stay bools).
+IP4 pandas' np.maximum clamp on CSV frames: a NaT timestamp keeps NaT (the
+flow is NaN and the edge stays); every clamped value NaT gives a tz-naive
+column and `Cannot subtract tz-naive and tz-aware datetime-like objects`;
+no successive pair raises `cannot subtract DatetimeArray from
+ndarray[object]` (business hours: the .dt accessor AttributeError); with
+business hours a NaN flow raises `ValueError: cannot convert float NaN to
+integer`. A target naming the (date) start column is named by the clamped
+instant (the earlier row's timestamp when the start is NaT or earlier);
+pandas' keep_once_per_case picks a case's first successive row per source
+activity and raw target (missing activities and NaT starts are keys of
+their own, so they still raise) before the clamp, the business-time
+conversion and that renaming.
+IP5 keep_once_per_case and added start columns elsewhere on that route:
+Polars' unique (a group_by) over a missing activity beside a held target
+resolves first, over the filters (no flow columns, no @@flow_time among the
+valid columns; one 'with_columns' context frame per flow column, then
+'group_by'), on XES frames too; an activity or target key naming the
+start_timestamp column pandas adds to a CSV frame without one reads the
+timestamps (IO2's rule, now on CSV uploads).
+Sweeps (`ip/ct/dfgcsv.py`, IO's `ct/pmx.py`): the Polars DFG table on hcS
+CSV uploads went from 542 of 560 differing judgments to 0; hcS start, target
+and timestamp keys over typed columns 0 differences of ~20k judgments (A,
+B), hcH (headers case/act/ts, frame copies) 0 of ~38k, hcS lazyframe with
+windows 1-2 and keep_once_per_case 0 of 8,640, GU's guX and gtP CSV uploads
+with start_timestamp keys, business hours, windows and keep_once_per_case
+0 (960 pandas target=start differences and 586 keep-once differences
+fixed on the way), hcH and hcS targets naming the added start_timestamp
+column 0 (120 errors pm4py did not raise before), hfA's typed keys with
+keep_once_per_case (log shape) 0 (900 Polars plan differences before),
+hcR 0 except the declared empty timestamp column. The
+process map on hfA, imV, hrT, ieB and hfG stream sessions matches
+discover_dfg's edges and start/end counts, and the performance error.
+Regressions: GU's dfg-dataframe (business hours, gtP and guX) identical
+to IO's binary; IO's dfgx on hfA's typed keys (log shape) 0 differences.
+Not fixed (declared): a timestamp key naming an all-empty CSV column (a
+float64 column of NaN: pandas' .dt accessor / to_datetime of numbers,
+Polars' `SchemaError: expected Duration, got f64`; the route raises its own
+type errors; 676 hcR judgments); pm4py.discover_dfg on a stream whose
+traces lack a name raises `KeyError: 'case:concept:name'` (the route maps
+them); rework cases and chaotic activities on stream sessions stay
+declared (pm4py's log-only modules raise a TypeError on an EventStream,
+round BK).
+Suite: the new IP test (`minera_server_review_ip_tests`, 589 cases: the
+process map on hfA and imV stream sessions, the DFG table on hcS, hcH, hcR
+and GU's guX/gtP CSV uploads (pandas and Polars, start, target and
+timestamp keys, business hours, windows, keep_once_per_case), each matched
+to pm4py when generated; 569 fail on IO's binary). The 16 manifests replay
+2,672 responses unchanged; xes-custom-clock-native-flat-stream (a stream
+session) now carries the performance KeyError: 0 (rewritten; the two
+active-source vitest files pass, 298 tests). Full build 0 errors; full
+ctest 731/731 (-j2) before the last dfg_dataframe.cpp fixes, then the 181
+DFG, frame, upload and review tests 181/181 on the final build and the IP
+test 589/589. No script change.
+Harness and probes: `review-harness/round-ip/`.
+
+Next round (IQ) should start by re-reviewing round IP:
+
+- IP's CI run;
+- typed activity keys on the remaining timing routes (cycle time, the
+  timing families of /api/discover-timing beside the spectrum);
+- the DFG table's cost measure and custom aggregations on CSV uploads
+  (not swept in IP);
+- a timestamp key naming a non-date CSV column if a contract is wanted
+  (declared in IP);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IP (kept for its older items):
 
 Next round (IP) should start by re-reviewing round IO:
 

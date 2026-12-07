@@ -123,6 +123,19 @@ DirectlyFollowsGraph DirectlyFollowsGraph::with_edges_from(
   return result;
 }
 
+DirectlyFollowsGraph DirectlyFollowsGraph::with_flow_from(
+    const std::vector<std::vector<std::string_view>>& cases) const {
+  DirectlyFollowsGraph result = with_edges_from(cases);
+  std::fill(result.start_activity_counts_.begin(), result.start_activity_counts_.end(), 0);
+  std::fill(result.end_activity_counts_.begin(), result.end_activity_counts_.end(), 0);
+  for (const auto& activities : cases) {
+    if (activities.empty()) continue;
+    if (const auto first = activity_id(activities.front())) ++result.start_activity_counts_[*first];
+    if (const auto last = activity_id(activities.back())) ++result.end_activity_counts_[*last];
+  }
+  return result;
+}
+
 std::size_t DirectlyFollowsGraph::intern_activity(
     const std::string& activity) {
   auto [it, inserted] = activity_ids_.emplace(activity, activities_.size());

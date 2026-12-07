@@ -64,6 +64,11 @@ class DirectlyFollowsGraph {
   // with nothing.
   [[nodiscard]] DirectlyFollowsGraph with_edges_from(
       const std::vector<std::vector<std::string_view>>& cases) const;
+  // The same with the start and end activity counts recounted from `cases`
+  // too (round IP: pm4py's DFG of an XES upload's EventStream, glued back by
+  // case:concept:name). Activity counts, rework and variants stay.
+  [[nodiscard]] DirectlyFollowsGraph with_flow_from(
+      const std::vector<std::vector<std::string_view>>& cases) const;
 
   [[nodiscard]] std::uint64_t activity_count(std::string_view activity) const;
   [[nodiscard]] std::uint64_t start_activity_count(

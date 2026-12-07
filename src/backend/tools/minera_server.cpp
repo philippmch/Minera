@@ -16607,6 +16607,18 @@ void handle_dfg_dataframe(const httplib::Request& request,
     // pairs as pandas and Polars print the objects they hold.
     const bool xes_upload = !frame_table && session->active_source && session->active_source->file().format == "xes";
     if (params.dfg_operation == minera::DfgTableOperation::kGraph) {
+      // Round IP (observed black-box): pm4py's get_dfg_graph on a CSV
+      // upload's frame takes an unsupplied key as its own default, the
+      // columns format_dataframe adds (case:concept:name, concept:name,
+      // time:timestamp), not the upload's selected columns.
+      if (session->active_source && session->active_source->file().format == "csv") {
+        const auto standard = [&](const char* field, std::string& key, const char* name) {
+          if (!request.has_param(field)) key = name;
+        };
+        standard("dfg_case_id_attribute", params.dfg_table_options.case_id_attribute, "case:concept:name");
+        standard("dfg_activity_attribute", params.dfg_table_options.activity_attribute, "concept:name");
+        standard("dfg_timestamp_attribute", params.dfg_table_options.timestamp_attribute, "time:timestamp");
+      }
       const minera::detail::XesFrameLabels typed_labels(xes_upload, true);
       // A stream session reads read_xes' frame too (round IO); Polars its copy.
       const minera::detail::XesFrameCaseTyping typed_cases(xes_upload);
@@ -16619,6 +16631,18 @@ void handle_dfg_dataframe(const httplib::Request& request,
                                             frame_start ? &*frame_start : nullptr)),
             "application/json");
       } else {
+        // Round IP (observed black-box): Polars reads a CSV upload as the
+        // copy of format_dataframe's frame (typed columns, gaps null, an
+        // object column str() of each cell), labelling the pairs by str() of
+        // its objects as on an XES frame.
+        const bool csv_upload = session->active_source && session->active_source->file().format == "csv";
+        if (const auto* typed = csv_upload ? session_typed_frame_lazy(*session) : nullptr) {
+          const minera::detail::XesFrameLabels csv_labels(true, false);
+          response.set_content(
+              minera::serialize_dfg_dataframe_json(minera::discover_polars_dfg(*typed, params.dfg_table_options)),
+              "application/json");
+          return;
+        }
         const auto lazy_view = cached_source_view(*session,minera::EventDataKind::kLazyEventTable);
         const auto& lazy = *lazy_view.lazy_table();
         response.set_content(

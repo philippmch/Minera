@@ -12,6 +12,7 @@
 #include "frame_key_column.hpp"
 #include "performance_arithmetic.hpp"
 #include "polars_missing_column.hpp"
+#include "polars_frame_dfg_error.hpp"
 #include "polars_sort.hpp"
 #include "python_scalar.hpp"
 #include "xes_frame_checks.hpp"
@@ -39,52 +40,6 @@ python::Scalar sort_cell(const DataFrameColumns& frame, const DataFrameColumn& c
     if (equals_ignoring_case(cell->value, "false")) return python::boolean(false);
   }
   return detail::frame_key_cell(&*cell);
-}
-
-// Polars' error resolving the performance DFG's plan over a start column of
-// no dates (`dtype` the copy's: i64, u64, f64, str or bool), the frame's columns
-// in `columns` (round GV, observed black-box).
-std::string polars_frame_dfg_error(std::string_view dtype, bool nanoseconds, const std::vector<std::string>& columns,
-                                   const std::string& case_key, const std::string& activity_key,
-                                   const std::string& timestamp_key, const std::string& start_key) {
-  const std::string datetime = nanoseconds ? "datetime[ns, UTC]" : "datetime[\xce\xbcs, UTC]";
-  const auto q = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
-  std::vector<std::string> selected;
-  for (const auto& name : columns)
-    if (name == case_key || name == activity_key || name == timestamp_key || name == start_key) selected.push_back(name);
-  const auto shift = [&](const std::string& name) {
-    return q(name) + ".shift([dyn int: -1]).over([" + q(case_key) + "]).alias(" +
-           detail::polars_frame_quoted(name + "_2") + ")";
-  };
-  // The plan below the failing node, each line indented by `pad` more.
-  const auto body = [&](const std::string& pad) {
-    return pad + "FILTER " + q(activity_key + "_2") + ".is_not_null()\n" + pad + "FROM\n" + pad + "  FILTER " +
-           q(case_key + "_2") + ".is_not_null()\n" + pad + "  FROM\n" + pad + "     WITH_COLUMNS:\n" + pad +
-           "     [" + shift(case_key) + ", " + shift(activity_key) + ", " + shift(start_key) + ", " +
-           shift(timestamp_key) + "] \n" + pad + "      SORT BY [" + q(case_key) + ", " + q(start_key) + ", " +
-           q(timestamp_key) + "]\n" + pad + "        SELECT " + detail::polars_plan_cols(selected) + "\n" + pad +
-           "          " + detail::polars_df_node(columns) + "\n";
-  };
-  const std::string head = "\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\n";
-  if (dtype == "bool")
-    return "failed to determine supertype of bool and " + datetime + head + body("") +
-           "\nThis error occurred with the following context stack:\n\t[1] 'with_columns'\n\t[2] 'with_columns'\n"
-           "\t[3] 'group_by'\n";
-  const bool unsigned_start = dtype == "u64";
-  if (unsigned_start) dtype = "i64";
-  const bool numeric = dtype == "i64" || dtype == "f64";
-  const std::string horizontal = " WITH_COLUMNS:\n [" + q(start_key + "_2") +
-                                 (unsigned_start ? ".strict_cast(Int64)" : "") + ".max_horizontal([" + q(timestamp_key) +
-                                 (numeric ? std::string(".strict_cast(") + (dtype == "i64" ? "Int64" : "Float64") + ")"
-                                          : std::string()) +
-                                 "])] \n";
-  if (numeric)
-    return "- not allowed on " + std::string(dtype) + " and " + datetime + head + horizontal + body("  ") +
-           "\nThis error occurred with the following context stack:\n\t[1] 'with_columns'\n\t[2] 'group_by'\n";
-  return "got invalid or ambiguous dtypes: '[str, " + datetime + "]' in expression 'max_horizontal'\n\nConsider "
-         "explicitly casting your input types to resolve potential ambiguity." + head + horizontal + body("  ") +
-         "\nThis error occurred with the following context stack:\n\t[1] 'with_columns' failed\n\t[2] "
-         "'with_columns'\n\t[3] 'group_by'\n";
 }
 
 }  // namespace
@@ -187,7 +142,7 @@ std::optional<FrameDfgStartOrder> frame_dfg_start_order(const EventLog& log, boo
       for (const auto& entry : frame.columns)
         if (entry.role == FirstClassAttributeRole::kTimestamp) timestamp = &entry;
       const auto& names = columns ? *columns : frame.order;
-      result.subtraction_error = polars_frame_dfg_error(dtype, timestamp && timestamp->nanoseconds, names,
+      result.subtraction_error = detail::polars_frame_dfg_error(dtype, timestamp && timestamp->nanoseconds, names,
                                                         "case:concept:name", "concept:name", "time:timestamp",
                                                         "start_timestamp");
       result.business_hours_error = result.subtraction_error;
