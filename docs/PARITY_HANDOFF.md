@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IR (2026-11-05 to 2026-12-09, cloud container)
+## Review-fix loop, rounds T–IS (2026-11-05 to 2026-12-09, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13389,6 +13389,86 @@ stream sessions, each matched to pm4py when generated; 572 fail
 on IQ's binary). The 16 manifests replay 2,673 responses unchanged. Full
 build 0 errors; full ctest 734/734 (-j2, 46 min). No frontend or script change.
 Harness and probes: `review-harness/round-ir/`.
+
+Round IS re-reviewed IR. IR's CI run 48390369496 passed Linux, macOS,
+the parity verifier, the frontend and the script tests (Windows was in
+its ctest step at IS's handoff).
+IS1 the DFG variants of `/api/discover-dfg` on XES stream sessions with
+typed activity keys (native, frequency triples, case attributes and the
+causal variants' DFG): the glued EventLog reads the legacy objects
+(`dfg_legacy_objects.hpp`, set by `analyze_dfg_variants` for a stream
+session's glued log): ints stay ints, a valueless value is None and each
+NaN is its own key (`legacy_keyed_activities`), each key prints as
+Python's str() (`write_activity_label` strips the NaN suffixes), and a
+key absent from an event raises `KeyError: 'K'` only when the variant
+reads that event (`legacy_reads_absent`: native pairs at its window,
+performance pairs at window 1, triples every event of a trace with at
+least 3, case attributes only in traces holding a requested attribute).
+Case-attribute values print as their objects ('None' for valueless,
+values equal by identity share the first label).
+IS2 clean and clean_time read read_xes' frame on every session shape
+(`xes_frame_cases`): rows grouped by the typed case column in sorted order
+(`shifted_case_ranks`), a missing case id its own case; clean_time raises
+get_group's KeyError for a missing id (`KeyError: np.float64(nan)` in a
+float64 column, `KeyError: None` in an object column holding None), and a
+key no event holds is `KeyError: "['K'] not in index"`.
+IS3 frame typing (`dataframe_columns.cpp`): ints both below zero and past
+int64 give an object column unless a None cell came before both were seen
+(then float64); only None cells count as missing there (a row without the
+key and NaN cells do not), and a column of None cells only is object.
+IS4 the DFG table's partial order and concurrency on CSV uploads (the
+declared IR item; dataframe and lazy-frame shapes): pm4py's standard keys
+(case:concept:name, concept:name, time:timestamp) unless the request names
+others, each event labelled by str() of the frame's object
+(`CsvFrameEventLabels`: '2.5', Timestamps, 'nan' for a gap, 'NaT' in a
+dates column, 'None' for Polars), and pandas' keep_first_following
+reduction gives an object column's all-missing group None. A start key
+naming an int64 or float64 column (a start of no dates): pandas' partial
+order raises `Invalid comparison between dtype=datetime64[us, UTC] and
+ndarray`, pandas' concurrency `AttributeError: 'float' object has no
+attribute 'timestamp'` ('int') when a case has two complete rows (else no
+pair), and Polars raises `- not allowed on f64 and datetime[μs, UTC]`
+(operands reversed for concurrency) with its resolved plan
+(`polars_numeric_start_error`, built for the default sorts and column
+reduction without business hours).
+Sweeps (`is/ct/dvs.py`, `is/ct/poagg.py`, final binary, 30,470 matching
+judgments emitted): imV streams with case attributes 0 differences; hfA,
+hfG and hfN streams and clean / clean_time on hfA, hfG, hfN and imV (log,
+dataframe, lazyframe) equal except the declared printing below; CSV
+partial order and concurrency on hcH with keys K1-K6 and start keys K3/K4
+(dataframe, lazyframe) and hfA lazy-frame sessions: 0 differences (IR's
+binary: 336 hcH labels on the IR regression lane alone). IR's regression
+lanes are unchanged on the final binary except the declared Polars
+first/last/skew after keep_once_per_case (run to run).
+Not fixed (declared): equal values printed differently (1 against 1.0,
+-0.0 against 0.0) where pm4py keeps the first object it met per dict key;
+a start key naming a typed non-date column of an XES upload's frame (str,
+object, bool, int, float: pandas raises comparison, subtraction or
+Timestamp errors by dtype and content, Polars its plan errors), 14 hfN
+judgments and the `is/gen/genxs.py` bank, next round.
+Suite: the new IS test (`minera_server_review_is_tests`, 346 cases: the
+DFG variants on imV, hfA, hfG and hfN stream sessions, clean and
+clean_time on every shape, partial order and concurrency on hcH CSV
+uploads and hfA lazy-frame sessions, each matched to pm4py when generated;
+313 fail on IR's binary). The 16 manifests replay 2,673 responses
+unchanged. Full build 0 errors; full ctest 735/735 (-j2, 47 min). No frontend or script change.
+Harness and probes: `review-harness/round-is/`.
+
+Next round (IT) should start by re-reviewing round IS:
+
+- IS's CI run (and IR's Windows job);
+- a start key naming a typed non-date column of an XES upload's frame
+  (str, object, bool, int, float, big ints; pandas' comparison,
+  subtraction and Timestamp errors, Polars' plan errors with the resolved
+  plan): `is/gen/genxs.py` and the hfN K4 judgments, then the same keys on
+  lazy-frame sessions;
+- the DFG variants on XES uploads' log and frame shapes with typed keys
+  beyond clean (the frame variants' dict grouping);
+- a timestamp key naming a non-date CSV column if a contract is wanted
+  (declared in IP);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IS (kept for its older items):
 
 Next round (IS) should start by re-reviewing round IR:
 

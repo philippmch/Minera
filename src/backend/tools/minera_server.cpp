@@ -79,6 +79,7 @@
 #include "../json_utf8.hpp"
 #include "footprints_diagnostics_frame.hpp"
 #include "frame_case_groups.hpp"
+#include "../dfg_legacy_objects.hpp"
 #include "../xes_frame_checks.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
@@ -4677,10 +4678,16 @@ minera::DfgVariantsAnalysis analyze_dfg_variants(
     }
     return options;
   };
+  // Round IS: the glued EventLog holds the legacy objects (activity keys,
+  // case attributes; dfg_legacy_objects.hpp).
+  const auto legacy_objects = [&](minera::DfgStatisticalVariant variant) {
+    return &variant_log(variant) != &log;
+  };
   for (const auto& name : statistical_variants) {
     auto options = shared_options;
     options.variant = dfg_statistical_variant(name);
     options = event_log_options(options);
+    const minera::detail::DfgLegacyObjects scope(legacy_objects(options.variant));
     result.statistical.push_back(
         {name, minera::discover_dfg_statistics(variant_log(options.variant), options)});
   }
@@ -4690,6 +4697,7 @@ minera::DfgVariantsAnalysis analyze_dfg_variants(
     auto frequency_options = shared_options;
     frequency_options.variant = minera::DfgStatisticalVariant::kNative;
     frequency_options = event_log_options(frequency_options);
+    const minera::detail::DfgLegacyObjects scope(legacy_objects(frequency_options.variant));
     const auto frequency =
         minera::discover_dfg_statistics(variant_log(frequency_options.variant), frequency_options).frequency_dfg;
     result.causal.reserve(causal_variants.size());
@@ -16616,6 +16624,16 @@ std::optional<minera::DfgFrameStartRanks> dfg_frame_start_ranks(const MinedSessi
   return result;
 }
 
+
+// Round IS: a CSV upload's format_dataframe frame, whose objects name the
+// partial order's and concurrency's events (nullptr for an XES upload or a
+// native log).
+const minera::EventLog* csv_partial_labels_frame(const MinedSession& session, bool xes_upload) {
+  if (xes_upload || !session.active_source || session.active_source->file().format != "csv") return nullptr;
+  const auto& log = session.active_source->checked_log();
+  return log.dataframe_columns && log.dataframe_columns->csv_text ? &log : nullptr;
+}
+
 void handle_dfg_dataframe(const httplib::Request& request,
                           httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
@@ -16671,11 +16689,12 @@ void handle_dfg_dataframe(const httplib::Request& request,
     // Round IO: an XES upload's typed activity columns label the graph's
     // pairs as pandas and Polars print the objects they hold.
     const bool xes_upload = !frame_table && session->active_source && session->active_source->file().format == "xes";
-    if (params.dfg_operation == minera::DfgTableOperation::kGraph) {
-      // Round IP (observed black-box): pm4py's get_dfg_graph on a CSV
-      // upload's frame takes an unsupplied key as its own default, the
-      // columns format_dataframe adds (case:concept:name, concept:name,
-      // time:timestamp), not the upload's selected columns.
+    // Round IP (observed black-box): pm4py's get_dfg_graph on a CSV
+    // upload's frame takes an unsupplied key as its own default, the
+    // columns format_dataframe adds (case:concept:name, concept:name,
+    // time:timestamp), not the upload's selected columns; round IS: the
+    // partial order and concurrency too.
+    const auto apply_csv_standard_keys = [&] {
       if (session->active_source && session->active_source->file().format == "csv") {
         const auto standard = [&](const char* field, std::string& key, const char* name) {
           if (!request.has_param(field)) key = name;
@@ -16684,6 +16703,9 @@ void handle_dfg_dataframe(const httplib::Request& request,
         standard("dfg_activity_attribute", params.dfg_table_options.activity_attribute, "concept:name");
         standard("dfg_timestamp_attribute", params.dfg_table_options.timestamp_attribute, "time:timestamp");
       }
+    };
+    if (params.dfg_operation == minera::DfgTableOperation::kGraph) {
+      apply_csv_standard_keys();
       const minera::detail::XesFrameLabels typed_labels(xes_upload, true);
       // A stream session reads read_xes' frame too (round IO); Polars its copy.
       const minera::detail::XesFrameCaseTyping typed_cases(xes_upload);
@@ -16717,9 +16739,13 @@ void handle_dfg_dataframe(const httplib::Request& request,
       }
     } else if (params.dfg_operation ==
                minera::DfgTableOperation::kPartialOrder) {
+      apply_csv_standard_keys();
       // Round IR: the pairs' events name a typed XES activity as Python
-      // prints the frame's object.
-      const minera::detail::XesFrameEventLabels event_labels(xes_upload);
+      // prints the frame's object; round IS: a CSV upload's as its
+      // format_dataframe frame prints it.
+      const auto* csv_labels = csv_partial_labels_frame(*session, xes_upload);
+      const minera::detail::XesFrameEventLabels event_labels(xes_upload || csv_labels);
+      const minera::detail::CsvFrameEventLabels csv_event_labels(csv_labels);
       if (params.dfg_backend == minera::DfgTableBackend::kPandas) {
         response.set_content(
             minera::serialize_dfg_partial_order_json(
@@ -16744,7 +16770,10 @@ void handle_dfg_dataframe(const httplib::Request& request,
             "application/json");
       }
     } else {
-      const minera::detail::XesFrameEventLabels event_labels(xes_upload);
+      apply_csv_standard_keys();
+      const auto* csv_labels = csv_partial_labels_frame(*session, xes_upload);
+      const minera::detail::XesFrameEventLabels event_labels(xes_upload || csv_labels);
+      const minera::detail::CsvFrameEventLabels csv_event_labels(csv_labels);
       if (params.dfg_backend == minera::DfgTableBackend::kPandas) {
         response.set_content(
             minera::serialize_dfg_concurrent_events_json(

@@ -10,12 +10,16 @@
 #include <set>
 #include <stdexcept>
 #include <string_view>
+#include <unordered_map>
 
 #include "minera/frame_dfg.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
 
 #include "business_hours.hpp"
+#include "dfg_legacy_objects.hpp"
+#include "xes_frame_shifted_case.hpp"
+#include "xes_legacy_cell.hpp"
 #include "python_scalar.hpp"
 #include "performance_arithmetic.hpp"
 
@@ -400,9 +404,37 @@ DfgCaseAttributeAnalysis discover_case_attribute_dfg(
   DfgCaseAttributeAnalysis result;
   const std::set<std::string> requested(options.case_attributes.begin(),
                                         options.case_attributes.end());
+  // Round IS: the glued EventLog of a stream session's legacy objects
+  // (dfg_legacy_objects.hpp) prints each trace attribute's object: None for
+  // a valueless one, values equal as dict keys under the first one's str(),
+  // each NaN its own key (trailing \x1f, stripped when written).
+  const bool legacy = detail::dfg_legacy_objects();
+  std::unordered_map<std::string, std::string> label_of;
+  std::unordered_map<std::string, std::size_t> printed;
+  std::size_t fresh = 0;
+  const auto legacy_value = [&](const Trace& trace, const std::string& attribute) -> std::optional<std::string> {
+    const EventAttribute* cell = nullptr;
+    if (attribute == "concept:name" && trace.case_id_attribute) {
+      cell = &*trace.case_id_attribute;
+    } else {
+      for (const auto& entry : trace.attributes)
+        if (entry.key == attribute) cell = &entry;
+    }
+    if (!cell) return case_attribute_value(trace, attribute);
+    const auto object = legacy_declare_attribute(*cell);
+    if (object.state != LegacyDeclareCell::State::kValue) return case_attribute_value(trace, attribute);
+    const bool nan = object.value.kind == python::Scalar::Kind::kFloat && std::isnan(object.value.real);
+    const auto id = nan ? "nan#" + std::to_string(fresh++) : python::identity(object.value);
+    auto at = label_of.find(id);
+    if (at == label_of.end()) {
+      const auto shown = python::str(object.value);
+      at = label_of.emplace(id, shown + std::string(printed[shown]++, '\x1f')).first;
+    }
+    return at->second;
+  };
   for (const auto& trace : log.traces) {
     for (const auto& attribute : requested) {
-      const auto value = case_attribute_value(trace, attribute);
+      const auto value = legacy ? legacy_value(trace, attribute) : case_attribute_value(trace, attribute);
       if (!value) continue;
       for (std::size_t i = 1; i < trace.events.size(); ++i) {
         ++result.edges[{activity_value(trace.events[i - 1], options),
@@ -566,6 +598,106 @@ DfgCleanTime discover_clean_time_dfg(
 
 namespace {
 
+// Round IS (observed black-box): pm4py's CLEAN and CLEAN_TIME modules on an
+// XES upload's frame sort it by [case, timestamp] and group the rows by the
+// typed case column (read_xes types it from its values,
+// xes_frame_shifted_case.hpp): traces whose ids the column holds alike (a
+// float64 column's rounded ints, an object column's equal objects) are one
+// case, their rows merged by timestamp in frame order; a row whose id is
+// missing belongs to no group (CLEAN: its shifted neighbours are NaN, so it
+// starts and ends a case alone; CLEAN_TIME: get_group of the missing id
+// raises KeyError). Cases follow pandas' sort of the ids (CLEAN_TIME sums
+// the offsets in that order); a mix the sort cannot order raises.
+struct XesFrameCases {
+  std::vector<std::vector<std::pair<std::size_t, std::size_t>>> cases;  // (trace, event) rows
+  std::vector<bool> missing_case;                                        // per case: a missing id's row
+  std::string missing_error;  // CLEAN_TIME's KeyError, empty when every row has an id
+};
+
+std::optional<XesFrameCases> xes_frame_cases(const EventLog& log) {
+  if (!log.dataframe_columns || log.dataframe_columns->csv_text) return std::nullopt;
+  std::vector<python::Scalar> raw;
+  std::vector<std::pair<std::size_t, std::size_t>> rows;
+  bool any_none = false;
+  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+    const auto& trace = log.traces[t];
+    // The trace's own attribute: a null one is a valueless key (None).
+    python::Scalar cell;
+    if (trace.case_id_attribute) cell = detail::frame_key_cell(&*trace.case_id_attribute, "");
+    else if (trace.case_id_state == FirstClassAttributeState::kMissing && trace.case_id.empty()) cell = python::none();
+    else cell = python::text(trace.case_id);
+    for (std::size_t e = 0; e < trace.events.size(); ++e) {
+      if (cell.kind == python::Scalar::Kind::kNone) any_none = true;
+      raw.push_back(cell);
+      rows.emplace_back(t, e);
+    }
+  }
+  if (rows.empty()) return std::nullopt;
+  const auto column = detail::shifted_case_column(std::move(raw));
+  std::vector<std::size_t> all(rows.size());
+  std::iota(all.begin(), all.end(), std::size_t{0});
+  const auto ranks = detail::shifted_case_ranks(column, all);
+  XesFrameCases out;
+  std::map<std::string, std::size_t> group_of;
+  std::vector<std::size_t> group_rank;
+  std::vector<std::pair<std::size_t, std::size_t>> missing;
+  for (std::size_t r = 0; r < rows.size(); ++r) {
+    if (!column.held[r]) {
+      missing.push_back(rows[r]);
+      continue;
+    }
+    const auto [it, inserted] = group_of.try_emplace(*column.held[r], out.cases.size());
+    if (inserted) {
+      out.cases.emplace_back();
+      group_rank.push_back(ranks[r]);
+    }
+    out.cases[it->second].push_back(rows[r]);
+  }
+  std::vector<std::size_t> order(out.cases.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::stable_sort(order.begin(), order.end(),
+                   [&](std::size_t a, std::size_t b) { return group_rank[a] < group_rank[b]; });
+  XesFrameCases sorted;
+  for (const auto at : order) sorted.cases.push_back(std::move(out.cases[at]));
+  sorted.missing_case.assign(sorted.cases.size(), false);
+  for (const auto& row : missing) {
+    sorted.cases.push_back({row});
+    sorted.missing_case.push_back(true);
+  }
+  if (!missing.empty())
+    sorted.missing_error = std::string("KeyError: ") +
+                           (column.column.dtype == detail::FrameKeyDtype::kFloat64 ? "np.float64(nan)"
+                            : any_none                                             ? "None"
+                                                                                   : "nan");
+  return sorted;
+}
+
+// `log` regrouped into those cases (each event's input order its frame row,
+// so equal timestamps keep the frame's order); `missing`, when given, the
+// per-event flags regrouped alike.
+EventLog xes_frame_case_log(const EventLog& log, const XesFrameCases& cases,
+                            std::vector<std::vector<bool>>* missing = nullptr) {
+  EventLog out = log;
+  out.traces.clear();
+  out.traces.reserve(cases.cases.size());
+  std::vector<std::vector<bool>> regrouped;
+  std::size_t order = 0;
+  for (const auto& rows : cases.cases) {
+    Trace trace;
+    copy_trace_context(log.traces[rows.front().first], trace);
+    auto& flags = regrouped.emplace_back();
+    for (const auto& [t, e] : rows) {
+      auto event = log.traces[t].events[e];
+      event.input_order = order++;
+      trace.events.push_back(std::move(event));
+      if (missing) flags.push_back((*missing)[t][e]);
+    }
+    out.traces.push_back(std::move(trace));
+  }
+  if (missing) *missing = std::move(regrouped);
+  return out;
+}
+
 // pm4py's CLEAN variant on the frame keyed by a typed column (round BT,
 // observed black-box): a missing cell is no row of the case, and the rows on
 // either side of it are separate runs, each with its own start, end and
@@ -718,7 +850,13 @@ DfgStatisticalAnalysis frame_keyed_dfg_statistics(const FrameKeyedActivities& ke
       result.performance_dfg = discover_performance_dfg(keyed.log, projected);
       return result;
     case DfgStatisticalVariant::kClean:
-      result.clean = frame_keyed_clean_dfg(keyed, projected);
+      if (const auto cases = xes_frame_cases(keyed.log)) {
+        auto grouped = keyed;
+        grouped.log = xes_frame_case_log(keyed.log, *cases, &grouped.missing);
+        result.clean = frame_keyed_clean_dfg(grouped, projected);
+      } else {
+        result.clean = frame_keyed_clean_dfg(keyed, projected);
+      }
       result.frequency_dfg = result.clean.graph;
       return result;
     case DfgStatisticalVariant::kCleanTime:
@@ -730,6 +868,13 @@ DfgStatisticalAnalysis frame_keyed_dfg_statistics(const FrameKeyedActivities& ke
                                                                        : options.timestamp_attribute;
           options.activity_attribute == timestamp)
         throw std::invalid_argument("ValueError: The column label '" + timestamp + "' is not unique.");
+      if (const auto cases = xes_frame_cases(keyed.log)) {
+        if (!cases->missing_error.empty()) throw std::invalid_argument(cases->missing_error);
+        if (keyed.any_missing)
+          throw std::invalid_argument("TypeError: dtype datetime64[s] cannot be converted to timedelta64[ns]");
+        result.clean_time = discover_clean_time_dfg(xes_frame_case_log(keyed.log, *cases), projected);
+        return result;
+      }
       if (keyed.any_missing)
         throw std::invalid_argument("TypeError: dtype datetime64[s] cannot be converted to timedelta64[ns]");
       result.clean_time = discover_clean_time_dfg(keyed.log, projected);
@@ -833,8 +978,72 @@ DfgStatisticalAnalysis discover_dfg_statistics(
 
 namespace {
 
+// Round IS (observed black-box): the CLEAN and CLEAN_TIME modules select
+// the key's column from an upload's frame, so a key no event holds (no
+// column of the frame) raises pandas' KeyError there.
+void check_frame_key_column(const EventLog& log, const DfgStatisticalOptions& options) {
+  const auto& key = options.activity_attribute;
+  if (!log.dataframe_columns || key.empty() || key == "concept:name" || key == "activity") return;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) {
+      if (dfg_event_field_value(event, key)) return;
+      for (const auto& attribute : event.attributes)
+        if (attribute.key == key) return;
+    }
+  throw std::invalid_argument("KeyError: \"['" + key + "'] not in index\"");
+}
+
+// Whether pm4py's EventLog variant reads an event of `keyed.absent` (the
+// pairs at the window, the triples, a case attribute's pairs and nodes of a
+// trace holding one of the attributes).
+bool legacy_reads_absent(const FrameKeyedActivities& keyed, const EventLog& log,
+                         const DfgStatisticalOptions& options) {
+  for (std::size_t t = 0; t < keyed.absent.size(); ++t) {
+    const auto& absent = keyed.absent[t];
+    const auto size = absent.size();
+    std::vector<bool> read(size, false);
+    const auto pairs = [&](std::size_t window) {
+      for (std::size_t i = window; i < size; ++i) read[i - window] = read[i] = true;
+    };
+    switch (options.variant) {
+      case DfgStatisticalVariant::kNative: pairs(options.window); break;
+      case DfgStatisticalVariant::kPerformance: pairs(1); break;
+      case DfgStatisticalVariant::kFrequencyTriples:
+        if (size >= 3) read.assign(size, true);
+        break;
+      case DfgStatisticalVariant::kCaseAttributes: {
+        const auto& trace = log.traces[t];
+        bool holds = false;
+        for (const auto& name : options.case_attributes) {
+          if (name == "concept:name" && (trace.case_id_attribute || trace.has_case_id())) holds = true;
+          for (const auto& entry : trace.attributes) holds = holds || entry.key == name;
+        }
+        if (!holds) break;
+        if (options.return_node_attributes) read.assign(size, true);
+        else pairs(1);
+        break;
+      }
+      default: break;
+    }
+    for (std::size_t e = 0; e < size; ++e)
+      if (absent[e] && read[e]) return true;
+  }
+  return false;
+}
+
 DfgStatisticalAnalysis discover_dfg_statistics_unselected(
     const EventLog& log, const DfgStatisticalOptions& options) {
+  // Round IS: a stream session's glued EventLog reads the key's legacy
+  // objects (dfg_legacy_objects.hpp; an event without the key or with a
+  // dict there keeps the older path).
+  if (detail::dfg_legacy_objects())
+    if (auto keyed = legacy_keyed_activities(log, options.activity_attribute); keyed && !keyed->any_dict) {
+      // trace[i][key] of an event without the key raises KeyError where the
+      // variant reads that event (round IS, observed black-box).
+      if (keyed->any_absent && legacy_reads_absent(*keyed, log, options))
+        throw std::invalid_argument("KeyError: '" + options.activity_attribute + "'");
+      if (keyed->non_text) return frame_keyed_dfg_statistics(*keyed, options, &log);
+    }
   // pm4py's EventLog variants keyed by a typed column of an upload's frame
   // read its cells as Python objects (round BT).
   if (auto keyed = dfg_frame_keyed(log, options)) {
@@ -865,13 +1074,23 @@ DfgStatisticalAnalysis discover_dfg_statistics_unselected(
   } else if (options.variant == DfgStatisticalVariant::kCaseAttributes) {
     result.case_attributes = discover_case_attribute_dfg(log, options);
   } else if (options.variant == DfgStatisticalVariant::kClean) {
-    result.clean = discover_clean_dfg(log, options);
+    check_frame_key_column(log, options);
+    if (const auto cases = xes_frame_cases(log))
+      result.clean = discover_clean_dfg(xes_frame_case_log(log, *cases), options);
+    else
+      result.clean = discover_clean_dfg(log, options);
     result.frequency_dfg = result.clean.graph;
   } else if (options.variant == DfgStatisticalVariant::kCleanPolars) {
     result.clean = discover_clean_polars_dfg(log, options);
     result.frequency_dfg = result.clean.graph;
   } else if (options.variant == DfgStatisticalVariant::kCleanTime) {
-    result.clean_time = discover_clean_time_dfg(log, options);
+    check_frame_key_column(log, options);
+    if (const auto cases = xes_frame_cases(log)) {
+      if (!cases->missing_error.empty()) throw std::invalid_argument(cases->missing_error);
+      result.clean_time = discover_clean_time_dfg(xes_frame_case_log(log, *cases), options);
+    } else {
+      result.clean_time = discover_clean_time_dfg(log, options);
+    }
   }
   return result;
 }

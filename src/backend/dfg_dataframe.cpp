@@ -2698,18 +2698,142 @@ std::set<std::size_t> label_frame_events(std::vector<TableRow>& rows, const Even
   std::set<std::size_t> missing;
   if (!detail::g_xes_frame_event_labels) return missing;
   const bool polars = backend == DfgTableBackend::kPolars;
+  // Round IS: a CSV upload's frame names a typed cell by str() of its
+  // object and a gap as its column prints it.
+  if (const auto* csv = detail::g_csv_frame_event_labels) {
+    const auto& key = options.activity_attribute.empty() ? std::string("concept:name") : options.activity_attribute;
+    const auto type = csv_frame_label_type(*csv, key);
+    const bool dates = frame_column_type(*csv, key) == DataFrameColumnType::kDate;
+    for (auto& row : rows) {
+      std::optional<std::string> label = row.activity_value;
+      if (label && type)
+        if (auto printed = csv_frame_cell_label(*type, key, *label, false)) label = std::move(printed);
+      if (!label) missing.insert(row.original_position);
+      row.event.activity = label ? *label : std::string(polars ? "None" : dates ? "NaT" : "nan");
+      if (!label) row.activity_value.reset();
+    }
+    return missing;
+  }
+  // Round IS: a missing cell prints as its object does (pandas: NaN 'nan',
+  // a valueless None 'None', NaT 'NaT').
   const auto labels = g_csv_frame ? std::nullopt
-                                  : detail::xes_frame_row_own_labels(table, options.activity_attribute, polars);
+                                  : detail::xes_frame_row_printed_labels(table, options.activity_attribute, polars);
   for (auto& row : rows) {
     std::optional<std::string> label = row.activity_value;
-    if (labels) label = row.original_position < labels->size() ? (*labels)[row.original_position] : std::nullopt;
+    std::string shown = polars ? "None" : "nan";
+    if (labels) {
+      label.reset();
+      if (row.original_position < labels->size()) {
+        const auto& [printed, absent] = (*labels)[row.original_position];
+        if (absent) shown = printed;
+        else label = printed;
+      }
+    }
     if (!label) missing.insert(row.original_position);
-    row.event.activity = label ? *label : std::string(polars ? "None" : "nan");
+    row.event.activity = label ? *label : shown;
     // pandas' concurrency drops a pair whose activity is NaN (observed
     // black-box), as for any other missing activity.
     if (!label) row.activity_value.reset();
   }
   return missing;
+}
+
+// Whether the frame's activity column is an object column (a CSV upload's
+// booleans beside a gap or mixed kinds, an XES upload's mixed objects).
+bool object_activity_column(const EventTable& table, const DfgTableOptions& options, bool polars) {
+  const auto& key = options.activity_attribute.empty() ? std::string("concept:name") : options.activity_attribute;
+  if (const auto* csv = detail::g_csv_frame_event_labels) return frame_column_type(*csv, key) == DataFrameColumnType::kObject;
+  if (!detail::g_xes_frame_event_labels || g_csv_frame) return false;
+  const auto column = detail::xes_frame_activity_column(table, key, polars);
+  return column && column->dtype == detail::XesFrameDtype::kObject;
+}
+
+// Round IS (observed black-box): a CSV upload's explicit start key naming
+// an int64 or float64 column of format_dataframe's frame (a start of no
+// dates). pandas' partial order compares it with the completions and raises;
+// pandas' concurrency takes Timestamp.timestamp() of the larger start of a
+// joined pair (int or float); Polars subtracts the columns while planning.
+struct CsvNumericStart {
+  std::string python;  // int, float
+  std::string polars;  // i64, f64
+  std::size_t column = 0;
+};
+
+std::optional<CsvNumericStart> csv_numeric_start(const EventTable& table, const DfgTableOptions& options) {
+  const auto* csv = detail::g_csv_frame_event_labels;
+  if (!csv || !options.start_timestamp_attribute || options.start_timestamp_attribute->empty()) return std::nullopt;
+  const auto& name = *options.start_timestamp_attribute;
+  if (name == options.timestamp_attribute) return std::nullopt;
+  const auto found = std::find(table.columns.begin(), table.columns.end(), name);
+  if (found == table.columns.end()) return std::nullopt;
+  const auto type = frame_column_type(*csv, name);
+  if (type != DataFrameColumnType::kInt64 && type != DataFrameColumnType::kFloat64) return std::nullopt;
+  CsvNumericStart out;
+  out.python = type == DataFrameColumnType::kInt64 ? "int" : "float";
+  out.polars = type == DataFrameColumnType::kInt64 ? "i64" : "f64";
+  out.column = static_cast<std::size_t>(found - table.columns.begin());
+  return out;
+}
+
+std::string polars_datetime_name(const EventTable& table, const DfgTableOptions& options) {
+  return std::string("datetime[") +
+         (declared_datetime_unit(table, options.timestamp_attribute).value_or(false) ? "ns" : "\u03bcs") + ", UTC]";
+}
+
+// The error with the plan Polars resolved until it (the default sorts and
+// column reduction without business hours; else its first paragraph).
+std::string polars_numeric_start_error(const EventTable& table, const DfgTableOptions& options,
+                                       const CsvNumericStart& numeric, bool concurrent) {
+  const auto& start = *options.start_timestamp_attribute;
+  const auto& ts = options.timestamp_attribute;
+  const auto& cases = options.case_id_attribute;
+  const auto& activity = options.activity_attribute;
+  std::string message = "InvalidOperationError: - not allowed on " +
+                        (concurrent ? polars_datetime_name(table, options) + " and " + numeric.polars
+                                    : numeric.polars + " and " + polars_datetime_name(table, options));
+  if (!options.reduce_columns || !options.sort_caseid_required || !options.sort_timestamp_along_case_id ||
+      options.business_hours)
+    return message;
+  const auto col = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
+  // format_dataframe's frame: the upload's columns, the standard copies it
+  // adds, then its index columns (the table keeps the copies apart).
+  std::vector<std::string> columns;
+  for (const auto& column : table.columns)
+    if (column != "@@index" && column != "@@case_index") columns.push_back(column);
+  for (const char* name : {"case:concept:name", "concept:name", "time:timestamp"})
+    if (std::find(columns.begin(), columns.end(), name) == columns.end()) columns.emplace_back(name);
+  columns.emplace_back("@@index");
+  columns.emplace_back("@@case_index");
+  std::vector<std::string> selected;
+  for (const auto& column : columns)
+    if (column == cases || column == activity || column == start || column == ts ||
+        (!concurrent && column == "@@index"))
+      selected.push_back(column);
+  const std::string base = concurrent ? "  " : "";
+  const auto pad = [&](std::size_t level) { return base + std::string(2 * level, ' '); };
+  const bool unique = !concurrent && options.keep_first_following;
+  message += "\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING '" +
+             std::string(concurrent ? "select" : unique ? "unique" : "with_columns") + "' <---\n";
+  if (concurrent)
+    message += " WITH_COLUMNS:\n [" + col(start) + ".max_horizontal([" + col(start + "_2") +
+               "]).alias(\"@@max_start_column\"), " + col(ts) + ".min_horizontal([" + col(ts + "_2") +
+               "]).alias(\"@@min_complete_column\")] \n";
+  const std::string cast = numeric.polars == "i64" ? "Int64" : "Float64";
+  message += pad(0) + "FILTER " + col(ts) + ".cast(" + cast + ") <= " + col(start + "_2") + "\n" + pad(0) + "FROM\n";
+  message += pad(1) + "FILTER col(\"@@index\") < col(\"@@index_2\")\n" + pad(1) + "FROM\n";
+  message += pad(2) + "INNER JOIN:\n";
+  for (const char* side : {"LEFT", "RIGHT"}) {
+    std::size_t level = 3;
+    message += pad(2) + side + " PLAN ON: [" + col(cases) + "]\n";
+    if (concurrent) message += pad(level++) + "ROW INDEX name: @@index, offset: 0\n";
+    message += pad(level++) + "SORT BY " + detail::polars_plan_cols({cases, start, ts}) + "\n";
+    message += pad(level++) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
+    message += pad(level) + detail::polars_df_node(columns) + "\n";
+  }
+  message += pad(2) + "END INNER JOIN\n\nThis error occurred with the following context stack:\n\t[1] 'with_columns'\n";
+  if (concurrent) message += "\t[2] 'filter'\n\t[3] 'select'\n";
+  else if (unique) message += "\t[2] 'select'\n\t[3] 'unique'\n";
+  return message;
 }
 
 DfgPartialOrderResult discover_partial_table(const EventTable& table,
@@ -2723,6 +2847,14 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
       options.event_index_attribute != "@@index") {
     throw std::out_of_range(
         "DFG table discovery: eager first-following reduction requires @@index");
+  }
+  if (const auto numeric = csv_numeric_start(table, options)) {
+    if (backend == DfgTableBackend::kPandas)
+      throw std::invalid_argument(std::string("Invalid comparison between dtype=datetime64[") +
+                                  (declared_datetime_unit(table, options.timestamp_attribute).value_or(false) ? "ns"
+                                                                                                              : "us") +
+                                  ", UTC] and ndarray");
+    throw std::invalid_argument(polars_numeric_start_error(table, options, *numeric, false));
   }
   auto rows = read_rows(table, options, backend, true, true, true, false);
   const auto missing_activities = label_frame_events(rows, table, options, backend);
@@ -2820,6 +2952,18 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
       held.target.activity = pair.target.activity;
       filled.insert(pair.source_index_value);
     }
+    // Round IS (observed black-box): an object column's group without any
+    // value takes None there (a float64 column NaN, a dates column NaT).
+    if (fill_target && object_activity_column(table, options, false)) {
+      std::set<std::string> missing_sources;
+      for (const auto& row : rows)
+        if (missing_activities.contains(row.original_position)) missing_sources.insert(output_index_text(row));
+      for (auto& held : first) {
+        if (missing_sources.contains(held.source_index_value)) held.source.activity = "None";
+        if (missing_targets.contains(held.target_index_value) && !filled.contains(held.source_index_value))
+          held.target.activity = "None";
+      }
+    }
     pairs = std::move(first);
   }
   result.pairs = std::move(pairs);
@@ -2834,6 +2978,31 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
   // The concurrency adapters use their conventional generated index; unlike
   // partial-order discovery this operation has no custom index parameter.
   effective_options.event_index_attribute = "@@index";
+  if (const auto numeric = csv_numeric_start(table, options)) {
+    if (!pandas)
+      throw std::invalid_argument(polars_numeric_start_error(table, options, *numeric, true));
+    // The join keeps the pairs of a case's rows without a gap in the
+    // reduced columns; the first raises on its start.
+    auto plain = effective_options;
+    plain.start_timestamp_attribute.reset();
+    const auto plain_rows = read_rows(table, plain, backend, true, true, true, false, pandas, pandas);
+    std::map<std::optional<std::string>, std::size_t> complete_rows;
+    for (const auto& row : plain_rows) {
+      const auto& cells = row.cells;
+      const bool start = numeric->column < cells.size() && cells[numeric->column] &&
+                         !cells[numeric->column]->is_null && !cells[numeric->column]->value.empty();
+      if (!start || !row.completion) continue;
+      if (options.reduce_columns ? !row.activity_value : !row_has_no_nulls(row)) continue;
+      if (++complete_rows[row.case_value] > 1)
+        throw std::invalid_argument("AttributeError: '" + numeric->python + "' object has no attribute 'timestamp'");
+    }
+    DfgConcurrentResult empty;
+    empty.backend = backend;
+    empty.max_start_column = options.max_start_column;
+    empty.min_complete_column = options.min_complete_column;
+    empty.overlap_column = options.overlap_column;
+    return empty;
+  }
   auto rows = read_rows(table, effective_options, backend, true, true, true,
                         false, pandas, pandas);
   label_frame_events(rows, table, effective_options, backend);

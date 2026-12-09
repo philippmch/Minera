@@ -3900,7 +3900,7 @@ void write_dfg_named_attribute_counts(
     for (const auto& [value, count] : values) {
       if (value_index++ != 0) out << ", ";
       out << "{\"value\": ";
-      write_json_string(out, value);
+      write_activity_label(out, value);
       out << ", \"count\": " << count << '}';
     }
     out << "]}";

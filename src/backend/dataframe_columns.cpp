@@ -191,18 +191,44 @@ struct SeenColumn {
   bool above_int64 = false;
   bool negative = false;
   bool nan = false;  // a float NaN cell (no kind of its own)
+  std::size_t none = 0;  // valueless cells (None)
+  // Round IS (observed black-box): pandas' object inference reads the rows
+  // in order and gives up on ints once it has met one below zero and one
+  // above INT64_MAX, unless a None cell came first (neither a NaN nor a
+  // row without the key counts): then the column is float64.
+  bool missing_seen = false;
+  bool mixed_decided = false;
+  bool mixed_float = false;
 };
 
+void note_mixed_ints(SeenColumn& entry) {
+  if (!entry.mixed_decided && entry.above_int64 && entry.negative) {
+    entry.mixed_decided = true;
+    entry.mixed_float = entry.missing_seen;
+  }
+}
+
 void note_cell(std::map<std::string, SeenColumn>& seen, const std::string& key,
-               const EventAttribute& value) {
+               const EventAttribute& value, std::size_t row) {
   auto [entry, inserted] = seen.try_emplace(key);
   if (inserted) entry->second.order = seen.size();
+  (void)row;  // rows without the key are filled in after the inference
   // A float NaN cell (pm4py writes a frame's NaN as <float value="nan">) is
   // a missing value to pandas' inference: text with NaN is a str column,
   // dates with NaN a datetime column (observed on read_xes).
   if (const auto* real = std::get_if<double>(&value.typed_value);
       real && std::isnan(*real) && cell_type(value) == CellType::kFloat) {
     entry->second.nan = true;
+    return;
+  }
+  // Round IS (observed black-box): a valueless value (None) is a missing
+  // value to pandas' inference as well: ints beside it are a float64 column,
+  // text a str column, dates a datetime column, booleans objects; a column
+  // of None alone stays objects.
+  if (value.is_null && value.container == AttributeContainerKind::kScalar && value.children.empty() &&
+      !value.scalar_wrapper && !value.scalar_children_list) {
+    ++entry->second.none;
+    entry->second.missing_seen = true;
     return;
   }
   ++entry->second.count;
@@ -212,6 +238,7 @@ void note_cell(std::map<std::string, SeenColumn>& seen, const std::string& key,
       entry->second.above_int64 = true;
   if (const auto* integer = std::get_if<std::int64_t>(&value.typed_value))
     if (*integer < 0) entry->second.negative = true;
+  note_mixed_ints(entry->second);
 }
 
 // The columns in first-seen order, each typed as pandas types its cells over
@@ -226,8 +253,11 @@ std::vector<DataFrameColumn> typed_columns(const std::map<std::string, SeenColum
     for (const bool present : entry.types) kinds += present ? 1 : 0;
     DataFrameColumn column;
     column.key = key;
-    if (kinds == 0) column.type = DataFrameColumnType::kFloat64;  // NaN only
-    else if (entry.above_int64 && entry.negative) column.type = DataFrameColumnType::kObject;
+    if (kinds == 0)  // NaN only (None alone objects)
+      column.type = entry.none > 0 && !entry.nan && entry.none >= rows ? DataFrameColumnType::kObject
+                                                                       : DataFrameColumnType::kFloat64;
+    else if (entry.above_int64 && entry.negative && !(entry.mixed_float && kinds == 1 && has(CellType::kInt)))
+      column.type = DataFrameColumnType::kObject;
     else if (kinds == 1 && has(CellType::kInt) && !missing) column.type = DataFrameColumnType::kInt64;
     else if ((has(CellType::kInt) || has(CellType::kFloat)) &&
              kinds == (has(CellType::kInt) ? 1 : 0) + (has(CellType::kFloat) ? 1 : 0))
@@ -289,7 +319,7 @@ DataFrameColumns xes_dataframe_columns(const EventLog& log) {
       for (const auto& attribute : trace.attributes)
         if (!trace_case_id_attribute(trace, attribute))
           if (auto value = xes_trace_value(trace, attribute.key)) cells[attribute.key] = std::move(*value);
-      for (const auto& [key, value] : cells) note_cell(trace_seen, key, value);
+      for (const auto& [key, value] : cells) note_cell(trace_seen, key, value, traces - 1);
     }
     for (const auto& event : trace.events) {
       ++events;
@@ -305,7 +335,7 @@ DataFrameColumns xes_dataframe_columns(const EventLog& log) {
         if (*field.attribute)
           if (auto value = xes_value(event, (*field.attribute)->key))
             cells[(*field.attribute)->key] = std::move(*value);
-      for (const auto& [key, value] : cells) note_cell(seen, key, value);
+      for (const auto& [key, value] : cells) note_cell(seen, key, value, events - 1);
     }
   }
   DataFrameColumns result;

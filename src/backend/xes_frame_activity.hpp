@@ -212,6 +212,39 @@ inline std::optional<std::vector<std::optional<std::string>>> xes_frame_row_own_
   return labels;
 }
 
+// Round IS: the same with each missing cell's own printing (pandas: NaN
+// 'nan', None 'None', NaT 'NaT'; Polars' null 'None'), and whether it is
+// missing.
+inline std::optional<std::vector<std::pair<std::string, bool>>> xes_frame_row_printed_labels(
+    const EventTable& table, const std::string& name, bool polars) {
+  const auto column = xes_frame_activity_column(table, name, polars);
+  if (!column) return std::nullopt;
+  std::vector<std::pair<std::string, bool>> labels(column->cells.size());
+  for (std::size_t r = 0; r < column->cells.size(); ++r) {
+    const auto& cell = column->cells[r];
+    labels[r] = {cell.missing && polars ? std::string("None") : xes_frame_activity_label(cell), cell.missing};
+  }
+  return labels;
+}
+
+// Round IS: a CSV upload's format_dataframe frame (its checked log) while
+// /api/dfg-dataframe's partial order or concurrency reads that upload: the
+// pairs' events name a typed activity cell by str() of the frame's object,
+// a gap 'nan' ('NaT' in a dates column; Polars' null 'None').
+inline thread_local const EventLog* g_csv_frame_event_labels = nullptr;
+class CsvFrameEventLabels {
+ public:
+  explicit CsvFrameEventLabels(const EventLog* frame) : previous_(g_csv_frame_event_labels) {
+    g_csv_frame_event_labels = frame;
+  }
+  ~CsvFrameEventLabels() { g_csv_frame_event_labels = previous_; }
+  CsvFrameEventLabels(const CsvFrameEventLabels&) = delete;
+  CsvFrameEventLabels& operator=(const CsvFrameEventLabels&) = delete;
+
+ private:
+  const EventLog* previous_;
+};
+
 // Set while /api/dfg-dataframe's partial order or concurrency reads an
 // upload's frame (round IR): each pair's events name their activity by that
 // str() (a CSV frame's by its frame labels), a missing one as pandas' NaN
