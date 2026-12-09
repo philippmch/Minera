@@ -22,6 +22,16 @@
 namespace minera {
 
 namespace {
+
+// Round IQ: aggregation names get_dfg_graph hands to pandas' or Polars'
+// groupby as they are (the route answers each backend's own error for a
+// name the other one knows).
+bool is_table_aggregation_key(const std::string& value) {
+  static const std::set<std::string> names = {
+      "std", "var", "count", "size", "first", "last", "nunique", "n_unique",
+      "prod", "product", "sem", "skew", "len", "null_count"};
+  return names.contains(value);
+}
 // Structured request values. Python's JSON encoder also
 // emits NaN/Infinity/-Infinity, which preserve the observed nonfinite values.
 class HeuristicDecorationValueParser {
@@ -3549,6 +3559,7 @@ MineParams parse_mine_params(const FieldLookup& field,
     }
     params.dfg_statistics.timestamp_attribute = value;
   }
+  std::string table_aggregation_key;  // round IQ
   if (const auto value = field("dfg_performance_aggregation");
       present ? present("dfg_performance_aggregation") : !value.empty()) {
     if (value == "mean")
@@ -3575,6 +3586,10 @@ MineParams parse_mine_params(const FieldLookup& field,
     else if (value == "all")
       params.dfg_statistics.performance_aggregation =
           DfgPerformanceAggregation::kAll;
+    else if (is_table_aggregation_key(value))
+      // Round IQ: the DFG table hands any name to the backend's groupby
+      // (checked below, where the table's own fields are known).
+      table_aggregation_key = value;
     else
       throw std::invalid_argument(
           "dfg_performance_aggregation: expected mean, median, min, max, "
@@ -3665,6 +3680,13 @@ MineParams parse_mine_params(const FieldLookup& field,
       table_supplied("dfg_overlap_column") || table_supplied("dfg_strict") ||
       table_supplied("dfg_keep_first_following");
   params.dfg_dataframe_requested = table_specific_supplied;
+  if (!table_aggregation_key.empty()) {
+    if (!table_specific_supplied)
+      throw std::invalid_argument(
+          "dfg_performance_aggregation: expected mean, median, min, max, "
+          "stdev, sum, raw_values, or all, got '" + table_aggregation_key + "'");
+    params.dfg_table_options.aggregation_key = table_aggregation_key;
+  }
 
   if (table_supplied("dfg_operation")) {
     const auto value = table_value("dfg_operation");

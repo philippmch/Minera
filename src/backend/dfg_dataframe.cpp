@@ -16,6 +16,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <regex>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -1249,6 +1250,57 @@ DfgPerformanceValue select_value(const DfgPerformanceSummary& summary,
   throw std::invalid_argument("DFG table discovery: unsupported aggregation");
 }
 
+// Round IQ (observed black-box): an aggregation name get_dfg_graph hands to
+// the backend's groupby as it is. pandas' values hold NaN for a NaN flow
+// (count, first, last, nunique and the moments skip it, size counts it);
+// Polars' hold its non-null values. var and the moments follow the
+// groupby's running (Welford) updates; pandas' skew is bias-corrected (NaN
+// below three values, 0 for equal ones), Polars' the biased ratio of the
+// same moments.
+double extra_aggregate(const std::vector<double>& values, const DfgPerformanceSummary& summary,
+                       const std::string& key, bool polars) {
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  std::vector<double> present;
+  for (const double value : values)
+    if (!std::isnan(value)) present.push_back(value);
+  const auto n = static_cast<double>(present.size());
+  if (key == "std") return summary.standard_deviation;
+  if (key == "count") return n;
+  if (key == "size" || key == "len") return static_cast<double>(values.size());
+  if (key == "null_count") return 0.0;
+  if (key == "first") return polars ? (values.empty() ? nan : values.front()) : (present.empty() ? nan : present.front());
+  if (key == "last") return polars ? (values.empty() ? nan : values.back()) : (present.empty() ? nan : present.back());
+  if (key == "nunique" || key == "n_unique") {
+    std::set<double> distinct(present.begin(), present.end());
+    return static_cast<double>(distinct.size()) + (polars && present.size() != values.size() ? 1.0 : 0.0);
+  }
+  if (key == "prod" || key == "product") {
+    double product = 1.0;
+    for (const double value : present) product *= value;
+    return product;
+  }
+  double mean = 0.0, m2 = 0.0, m3 = 0.0, count = 0.0;
+  for (const double value : present) {
+    count += 1.0;
+    const double delta = value - mean;
+    const double delta_n = delta / count;
+    const double term = delta * delta_n * (count - 1.0);
+    m3 += term * delta_n * (count - 2.0) - 3.0 * delta_n * m2;
+    m2 += term;
+    mean += delta_n;
+  }
+  if (key == "var") return present.size() < 2 ? nan : m2 / (n - 1.0);
+  if (key == "sem") return present.size() < 2 ? nan : std::sqrt(m2 / (n - 1.0)) / std::sqrt(n);
+  if (key == "skew") {
+    // Polars' group-by skew: the same running moments, biased.
+    if (polars) return m2 == 0.0 ? nan : std::sqrt(n) * m3 / std::pow(m2, 1.5);
+    if (present.size() < 3) return nan;
+    if (m2 == 0.0) return 0.0;
+    return (n * std::sqrt(n - 1.0) / (n - 2.0)) * (m3 / std::pow(m2, 1.5));
+  }
+  throw std::invalid_argument("DFG table discovery: unsupported aggregation");
+}
+
 DfgPerformanceStatistics performance_statistics(
     const std::vector<double>& observations, const DfgTableOptions& options,
     bool polars) {
@@ -1260,6 +1312,8 @@ DfgPerformanceStatistics performance_statistics(
   if (polars && observations.empty())
     summary = {0, nan, nan, nan, nan, nan, 0.0};
   if (polars && observations.size() == 1) summary.standard_deviation = nan;
+  if (!options.aggregation_key.empty() && !options.custom_aggregation)
+    return {summary, observations, extra_aggregate(observations, summary, options.aggregation_key, polars)};
   return {summary, observations, select_value(summary, observations, options)};
 }
 
@@ -1385,6 +1439,559 @@ void type_polars_xes_frame_cases(const EventTable& table, const DfgTableOptions&
     if (row.original_position < keys.size()) row.case_value = keys[row.original_position];
 }
 
+// Round IQ (observed black-box): get_dfg_graph's cost measure over a typed
+// cost column of a frame (a CSV upload's format_dataframe frame, an XES
+// upload's read_xes frame, or their Polars copies). pandas fills the gaps
+// with fillna(0) (an int 0 in an object or text column, 0.0 in a float one)
+// and aggregates the shifted objects; Polars fills them with fill_null(0)
+// ("0" in a String column; a Datetime column fails resolving it).
+struct TypedCost {
+  bool polars = false;
+  // pandas: int, float, bool, object, str, date; Polars: i64, u64, f64,
+  // bool, str, datetime.
+  std::string dtype;
+  bool gaps = false;  // a missing cell anywhere in the column
+  bool nanoseconds = false;  // a datetime column's unit
+  struct Cell {
+    char kind = 'z';  // 'n' a number, 's' text, 'd' a date, 'z' a gap (filled)
+    char python = 'i';  // a number's Python type: 'i' int, 'f' float, 'b' bool
+    double number = 0.0;
+    std::optional<std::int64_t> integer;  // an int within int64, exactly
+    std::optional<std::uint64_t> bits;  // an int within uint64 magnitude, mod 2^64
+    std::string text;
+  };
+  std::vector<Cell> cells;  // per table row
+};
+
+std::optional<TypedCost> typed_cost(const EventTable& table, const DfgTableOptions& options, DfgTableBackend backend) {
+  if (options.measure != DfgTableMeasure::kCost || !options.cost_attribute || options.cost_attribute->empty())
+    return std::nullopt;
+  const bool polars = backend == DfgTableBackend::kPolars;
+  const bool csv_pandas = !polars && g_csv_frame;
+  const bool typed_frame = detail::g_xes_frame_labels && !g_csv_frame;
+  if (!csv_pandas && !typed_frame) return std::nullopt;
+  const auto& name = *options.cost_attribute;
+  const auto found = std::find(table.columns.begin(), table.columns.end(), name);
+  if (found == table.columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(found - table.columns.begin());
+  TypedCost result;
+  result.polars = polars;
+  const auto set_cell = [&](TypedCost::Cell& cell, const python::Scalar& scalar) {
+    switch (scalar.kind) {
+      case python::Scalar::Kind::kInt: {
+        cell.kind = 'n';
+        cell.number = std::stod(scalar.digits) * (scalar.negative ? -1.0 : 1.0);
+        std::uint64_t magnitude = 0;
+        const auto parsed = std::from_chars(scalar.digits.data(), scalar.digits.data() + scalar.digits.size(), magnitude);
+        if (parsed.ec == std::errc() && magnitude <= (scalar.negative ? 9223372036854775808ULL : 9223372036854775807ULL))
+          cell.integer = scalar.negative ? static_cast<std::int64_t>(0 - magnitude) : static_cast<std::int64_t>(magnitude);
+        if (parsed.ec == std::errc()) cell.bits = scalar.negative ? 0 - magnitude : magnitude;
+        break;
+      }
+      case python::Scalar::Kind::kFloat: cell.kind = 'n'; cell.python = 'f'; cell.number = scalar.real; break;
+      case python::Scalar::Kind::kBool: cell.kind = 'n'; cell.python = 'b'; cell.number = scalar.boolean ? 1.0 : 0.0; break;
+      case python::Scalar::Kind::kText: cell.kind = 's'; cell.text = scalar.text; break;
+      case python::Scalar::Kind::kDate: cell.kind = 'd'; cell.text = scalar.text; break;
+      default: cell.kind = 'z'; result.gaps = true; break;
+    }
+  };
+  if (csv_pandas) {
+    const auto type = frame_column_type(*g_csv_frame, name);
+    if (!type) return std::nullopt;
+    DataFrameColumn column;
+    column.key = name;
+    column.type = *type;
+    switch (*type) {
+      case DataFrameColumnType::kInt64: result.dtype = "int"; break;
+      case DataFrameColumnType::kFloat64: result.dtype = "float"; break;
+      case DataFrameColumnType::kBool: result.dtype = "bool"; break;
+      case DataFrameColumnType::kString: result.dtype = "str"; break;
+      case DataFrameColumnType::kObject: result.dtype = "object"; break;
+      case DataFrameColumnType::kDate: result.dtype = "date"; break;
+    }
+    for (const auto& row : table.rows) {
+      TypedCost::Cell cell;
+      const EventAttribute* field = at < row.size() && row[at] ? &*row[at] : nullptr;
+      if (!field || field->is_null || field->value.empty()) {
+        result.gaps = true;
+      } else {
+        auto scalar = python::from_attribute(csv_dataframe_cell(column, field->value));
+        // read_csv's object column of booleans beside a gap holds Python bools.
+        if (*type == DataFrameColumnType::kObject && scalar.kind == python::Scalar::Kind::kText) {
+          std::string lower = scalar.text;
+          for (auto& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          if (lower == "true" || lower == "false") scalar = python::boolean(lower == "true");
+        }
+        if (python::is_missing(scalar)) result.gaps = true;
+        else set_cell(cell, scalar);
+      }
+      result.cells.push_back(std::move(cell));
+    }
+  } else {
+    std::vector<python::Scalar> scalars;
+    for (const auto& row : table.rows) {
+      const EventAttribute* field = at < row.size() && row[at] && !row[at]->is_null ? &*row[at] : nullptr;
+      scalars.push_back(detail::frame_key_cell(field));
+    }
+    auto column = detail::frame_key_column(std::move(scalars));
+    const bool empty = std::all_of(column.cells.begin(), column.cells.end(), detail::frame_key_missing);
+    if (polars) {
+      result.dtype = empty ? "f64" : column.dtype == detail::FrameKeyDtype::kDatetime ? "datetime"
+                                                                                       : detail::frame_key_polars_dtype(column.dtype);
+      // An int column past int64 (read_xes' uint64) copies to UInt64.
+      if (column.dtype == detail::FrameKeyDtype::kInt64 &&
+          std::any_of(column.cells.begin(), column.cells.end(), [](const python::Scalar& cell) {
+            return cell.kind == python::Scalar::Kind::kInt && !cell.negative &&
+                   (cell.digits.size() > 19 || (cell.digits.size() == 19 && cell.digits > "9223372036854775807"));
+          }))
+        result.dtype = "u64";
+    } else {
+      switch (column.dtype) {
+        case detail::FrameKeyDtype::kInt64: result.dtype = "int"; break;
+        case detail::FrameKeyDtype::kFloat64: result.dtype = "float"; break;
+        case detail::FrameKeyDtype::kBool: result.dtype = "bool"; break;
+        case detail::FrameKeyDtype::kStr: result.dtype = "str"; break;
+        case detail::FrameKeyDtype::kObject: result.dtype = "object"; break;
+        case detail::FrameKeyDtype::kDatetime: result.dtype = "date"; break;
+      }
+      if (empty) result.dtype = "float";
+    }
+    for (const auto& scalar : column.cells) {
+      TypedCost::Cell cell;
+      if (python::is_missing(scalar)) result.gaps = true;
+      else if (polars && result.dtype == "str") { cell.kind = 's'; cell.text = python::str(scalar); }
+      else set_cell(cell, scalar);
+      result.cells.push_back(std::move(cell));
+    }
+  }
+  if (result.dtype == "datetime" || result.dtype == "date") {
+    const auto declared = declared_datetime_unit(table, name);
+    result.nanoseconds = declared.value_or(false);
+    if (!declared)
+      for (const auto& row : table.rows)
+        if (at < row.size() && row[at] && sub_microsecond(row[at]->value)) result.nanoseconds = true;
+  }
+  // Polars' fill_null(0) on a String column writes "0".
+  if (polars && result.dtype == "str")
+    for (auto& cell : result.cells)
+      if (cell.kind == 'z') { cell.kind = 's'; cell.text = "0"; }
+  return result;
+}
+
+// Python's float() of a text: the number, or nullopt where it raises.
+std::optional<double> python_float_text(const std::string& text) {
+  static const std::regex number(
+      R"(\s*[+-]?((\d(_?\d)*)(\.(\d(_?\d)*)?)?|\.\d(_?\d)*)([eE][+-]?\d(_?\d)*)?\s*)");
+  static const std::regex word(R"(\s*[+-]?(inf|infinity|nan)\s*)", std::regex::icase);
+  if (std::regex_match(text, number)) {
+    std::string digits;
+    for (const char c : text)
+      if (c != '_' && !std::isspace(static_cast<unsigned char>(c))) digits.push_back(c);
+    return std::strtod(digits.c_str(), nullptr);
+  }
+  if (std::regex_match(text, word)) {
+    std::string lower;
+    for (const char c : text)
+      if (!std::isspace(static_cast<unsigned char>(c))) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    const bool negative = lower[0] == '-';
+    if (lower.find("nan") != std::string::npos) return std::numeric_limits<double>::quiet_NaN();
+    return negative ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
+  }
+  return std::nullopt;
+}
+
+// Python's repr of a text (single quotes unless it holds one and no double).
+std::string python_text_repr(const std::string& text) {
+  const bool double_quotes = text.find('\'') != std::string::npos && text.find('"') == std::string::npos;
+  const char quote = double_quotes ? '"' : '\'';
+  std::string out(1, quote);
+  for (const char c : text) {
+    if (c == '\\') out += "\\\\";
+    else if (c == quote) out += std::string("\\") + quote;
+    else if (c == '\n') out += "\\n";
+    else if (c == '\t') out += "\\t";
+    else out.push_back(c);
+  }
+  return out + quote;
+}
+
+// The Polars plan get_dfg_graph's cost measure resolves (round IQ): the
+// flow-time node, the start clamp when the frame holds the start column,
+// keep_once_per_case's UNIQUE, the shifted and filtered pairs, the sort,
+// fill_null, the selected columns and the start alias.
+std::string polars_cost_plan(const EventTable& table, const DfgTableOptions& options, const std::string& fill) {
+  const auto q = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
+  const auto& case_key = options.case_id_attribute;
+  const auto& activity_key = options.activity_attribute;
+  const auto& target = options.target_activity_attribute.empty() ? activity_key : options.target_activity_attribute;
+  const auto& timestamp_key = options.timestamp_attribute;
+  const auto& cost_key = *options.cost_attribute;
+  const std::string start_key = options.start_timestamp_attribute && !options.start_timestamp_attribute->empty()
+                                    ? *options.start_timestamp_attribute : std::string("start_timestamp");
+  const bool aliased = std::find(table.columns.begin(), table.columns.end(), start_key) == table.columns.end();
+  std::vector<std::string> selected;
+  for (const auto& name : table.columns)
+    if (name == case_key || name == activity_key || name == target || name == timestamp_key || name == start_key ||
+        name == cost_key)
+      selected.push_back(name);
+  if (aliased) selected.push_back(start_key);
+  const auto shift = [&](const std::string& name) {
+    return q(name) + ".shift([dyn int: -" + std::to_string(options.window) + "]).over([" + q(case_key) + "]).alias(" +
+           detail::polars_frame_quoted(name + "_2") + ")";
+  };
+  const auto spaces = [](std::size_t n) { return std::string(n, ' '); };
+  std::string out = " WITH_COLUMNS:\n [" +
+                    (options.business_hours
+                         ? q(timestamp_key) + ".as_struct([" + q(start_key + "_2") + "]).python_udf()"
+                         : "((" + q(start_key + "_2") + " - " + q(timestamp_key) + ")).dt.total_seconds()") +
+                    ".alias(\"@@flow_time\")] \n";
+  std::size_t pad = 2;
+  if (!aliased && start_key != timestamp_key) {
+    out += spaces(3) + "WITH_COLUMNS:\n" + spaces(3) + "[" + q(start_key + "_2") + ".max_horizontal([" +
+           q(timestamp_key) + "])] \n";
+    pad = 4;
+  }
+  if (options.keep_once_per_case) {
+    out += spaces(pad) + "UNIQUE[maintain_order: false, keep_strategy: First] BY Some([" +
+           detail::polars_frame_quoted(case_key) + ", " + detail::polars_frame_quoted(activity_key) + ", " +
+           detail::polars_frame_quoted(target + "_2") + "])\n";
+    pad += 2;
+  }
+  out += spaces(pad) + "FILTER " + q(target + "_2") + ".is_not_null()\n" + spaces(pad) + "FROM\n" + spaces(pad + 2) +
+         "FILTER " + q(case_key + "_2") + ".is_not_null()\n" + spaces(pad + 2) + "FROM\n" + spaces(pad + 5) +
+         "WITH_COLUMNS:\n" + spaces(pad + 5) + "[" + shift(case_key) + ", " + shift(target) + ", " + shift(start_key) +
+         ", " + shift(timestamp_key) + ", " + shift(cost_key) + "] \n" + spaces(pad + 6) + "SORT BY [" + q(case_key) +
+         ", " + q(start_key) + ", " + q(timestamp_key) + "]\n" + spaces(pad + 9) + "WITH_COLUMNS:\n" + spaces(pad + 9) +
+         "[" + q(cost_key) + ".fill_null([" + fill + "])] \n";
+  const std::size_t select = pad + 10;
+  out += spaces(select) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
+  if (aliased)
+    out += spaces(select + 3) + "WITH_COLUMNS:\n" + spaces(select + 3) + "[" + q(timestamp_key) + ".alias(" +
+           detail::polars_frame_quoted(start_key) + ")] \n" + spaces(select + 4) + detail::polars_df_node(table.columns) + "\n";
+  else
+    out += spaces(select + 2) + detail::polars_df_node(table.columns) + "\n";
+  return out;
+}
+
+// Polars fails fill_null(0) on a Datetime cost column while resolving it,
+// before any other step of the cost measure (round IQ).
+void check_polars_datetime_cost(const EventTable& table, const DfgTableOptions& options, const TypedCost& cost) {
+  if (!cost.polars || cost.dtype != "datetime") return;
+  const auto q = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
+  const auto& cost_key = *options.cost_attribute;
+  const std::string start_key = options.start_timestamp_attribute && !options.start_timestamp_attribute->empty()
+                                    ? *options.start_timestamp_attribute : std::string("start_timestamp");
+  const bool aliased = std::find(table.columns.begin(), table.columns.end(), start_key) == table.columns.end();
+  const auto& target = options.target_activity_attribute.empty() ? options.activity_attribute
+                                                                 : options.target_activity_attribute;
+  std::vector<std::string> selected;
+  for (const auto& name : table.columns)
+    if (name == options.case_id_attribute || name == options.activity_attribute || name == target ||
+        name == options.timestamp_attribute || name == start_key || name == cost_key)
+      selected.push_back(name);
+  if (aliased) selected.push_back(start_key);
+  const std::string datetime = cost.nanoseconds ? "datetime[ns, UTC]" : "datetime[\xce\xbcs, UTC]";
+  std::string text = "InvalidOperationError: got invalid or ambiguous dtypes: '[" + datetime +
+                     ", dyn int]' in expression 'fill_null'\n\nConsider explicitly casting your input types to resolve "
+                     "potential ambiguity.\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'with_columns' "
+                     "failed <---\n WITH_COLUMNS:\n [" + q(cost_key) + ".fill_null([dyn int: 0])] \n  SELECT " +
+                     detail::polars_plan_cols(selected) + "\n";
+  if (aliased)
+    text += "     WITH_COLUMNS:\n     [" + q(options.timestamp_attribute) + ".alias(" +
+            detail::polars_frame_quoted(start_key) + ")] \n      " + detail::polars_df_node(table.columns) + "\n";
+  else
+    text += "    " + detail::polars_df_node(table.columns) + "\n";
+  throw std::invalid_argument(text + "\nThis error occurred with the following context stack:\n\t[1] 'with_columns' failed\n");
+}
+
+// The aggregation's name as the backend calls it.
+std::string cost_aggregation_name(const DfgTableOptions& options) {
+  if (!options.aggregation_key.empty()) return options.aggregation_key;
+  switch (options.performance_aggregation) {
+    case DfgPerformanceAggregation::kMean: return "mean";
+    case DfgPerformanceAggregation::kMedian: return "median";
+    case DfgPerformanceAggregation::kMinimum: return "min";
+    case DfgPerformanceAggregation::kMaximum: return "max";
+    case DfgPerformanceAggregation::kStandardDeviation: return "stdev";
+    case DfgPerformanceAggregation::kSum: return "sum";
+    case DfgPerformanceAggregation::kRawValues: return "raw_values";
+    case DfgPerformanceAggregation::kAll: return "all";
+  }
+  return "mean";
+}
+
+// The cost measure's outcome over the typed cells of each group (in the
+// groupby's key order, each in the sorted frame's row order): throws the
+// backend's error, or the route's own where pm4py answers objects the JSON
+// does not carry (texts, Timestamps); returns per-group values that replace
+// the numeric aggregate (counts over texts, NaN for Polars' text moments,
+// pandas' std over float() of an object column's texts), or nothing when
+// every value is a number.
+using CostGroups = std::map<std::pair<std::string, std::string>, std::vector<std::size_t>>;
+std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_outcome(
+    const EventTable& table, const DfgTableOptions& options, const TypedCost& cost, const CostGroups& groups,
+    const std::vector<std::size_t>& kept_order) {
+  bool text = false, date = false;
+  for (const auto& [key, positions] : groups)
+    for (const auto position : positions) {
+      text = text || cost.cells[position].kind == 's';
+      date = date || cost.cells[position].kind == 'd';
+    }
+  const auto agg = cost_aggregation_name(options);
+  const auto declared = [] {
+    return std::invalid_argument("DFG table discovery: cost values must be finite numbers");
+  };
+  std::map<std::pair<std::string, std::string>, double> values;
+  const auto python_key = [&](const TypedCost::Cell& cell) {
+    if (cell.kind == 's') return "s" + cell.text;
+    if (cell.kind == 'd') return "d" + cell.text;
+    const double number = cell.kind == 'z' ? 0.0 : cell.number;
+    char buffer[40];
+    std::snprintf(buffer, sizeof buffer, "%.17g", number == 0.0 ? 0.0 : number);
+    return "n" + std::string(buffer);
+  };
+  const auto counts = [&](bool distinct) {
+    for (const auto& [key, positions] : groups) {
+      std::set<std::string> seen;
+      for (const auto position : positions) seen.insert(python_key(cost.cells[position]));
+      values[key] = static_cast<double>(distinct ? seen.size() : positions.size());
+    }
+    return values;
+  };
+  if (cost.polars) {
+    // An Int64 or UInt64 column sums and multiplies in its own dtype,
+    // wrapping around.
+    if ((cost.dtype == "i64" || cost.dtype == "u64") && (agg == "sum" || agg == "all" || agg == "product")) {
+      const bool product = agg == "product";
+      for (const auto& [key, positions] : groups) {
+        std::uint64_t total = product ? 1 : 0;
+        for (const auto position : positions) {
+          const auto& cell = cost.cells[position];
+          const std::uint64_t bits = cell.kind == 'n' ? cell.bits.value_or(0) : 0;  // a gap is filled with 0
+          total = product ? total * bits : total + bits;
+        }
+        values[key] = cost.dtype == "u64" ? static_cast<double>(total) : static_cast<double>(static_cast<std::int64_t>(total));
+      }
+      return values;
+    }
+    if (cost.dtype != "str") return std::nullopt;  // datetime failed earlier
+    if (agg == "count" || agg == "len") return counts(false);
+    if (agg == "n_unique") return counts(true);
+    if (agg == "null_count") {
+      for (const auto& [key, positions] : groups) values[key] = 0.0;
+      return values;
+    }
+    if (agg == "mean" || agg == "median" || agg == "std" || agg == "var") {
+      for (const auto& [key, positions] : groups) values[key] = std::numeric_limits<double>::quiet_NaN();
+      return values;
+    }
+    if (agg == "sum" || agg == "all")
+      throw std::invalid_argument("InvalidOperationError: `sum` operation not supported for dtype `str`\n\nResolved plan "
+                                  "until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\n" +
+                                  polars_cost_plan(table, options, "\"0\"") +
+                                  "\nThis error occurred with the following context stack:\n\t[1] 'group_by'\n");
+    const auto q = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
+    const auto shifted = q(*options.cost_attribute + "_2");
+    if (agg == "product")
+      throw std::invalid_argument("InvalidOperationError: `product` operation not supported for dtype `str`\n\nThis "
+                                  "error occurred in the following expression:\n\t" + shifted + ".product()\n");
+    if (agg == "skew") {
+      std::vector<std::string> failing;
+      for (const auto position : kept_order) {
+        const auto& cell = cost.cells[position];
+        if (!python_float_text(cell.text)) failing.push_back("\"" + cell.text + "\"");
+      }
+      if (!failing.empty()) {
+        std::string list;
+        if (failing.size() <= 3) {
+          for (std::size_t i = 0; i < failing.size(); ++i) list += (i ? ", " : "") + failing[i];
+        } else {
+          list = failing[0] + ", " + failing[1] + ", \xe2\x80\xa6 " + failing[std::min<std::size_t>(failing.size(), 10) - 1];
+        }
+        throw std::invalid_argument("InvalidOperationError: conversion from `str` to `f64` failed in column '" +
+                                    *options.cost_attribute + "_2' for " + std::to_string(failing.size()) + " out of " +
+                                    std::to_string(kept_order.size()) + " values: [" + list + "]" +
+                                    (failing.size() > 10 ? "\n\nDid not show all failed cases as there were too many." : "") +
+                                    "\n\nThis error occurred in the following expression:\n\t" + shifted +
+                                    ".strict_cast(Float64)\nwhile evaluating this larger expression:\n\t" + shifted +
+                                    ".strict_cast(Float64).skew()\n");
+      }
+    }
+    throw declared();
+  }
+  // pandas. A text column without gaps keeps pandas' str dtype, a date
+  // column without gaps its datetime64 dtype: both refuse the arithmetic
+  // aggregations by their dtype, kept rows or not.
+  const bool str_dtype = cost.dtype == "str" && !cost.gaps;
+  const bool date_dtype = cost.dtype == "date" && !cost.gaps;
+  if (str_dtype) {
+    if (agg == "count" || agg == "size") return counts(false);
+    if (agg == "nunique") return counts(true);
+    if (agg == "mean" || agg == "median" || agg == "std" || agg == "var" || agg == "sem" || agg == "skew" ||
+        agg == "prod" || agg == "all")
+      throw std::invalid_argument("TypeError: dtype 'str' does not support operation '" +
+                                  (agg == "all" ? std::string("mean") : agg) + "'");
+    throw declared();
+  }
+  if (date_dtype) {
+    if (agg == "count" || agg == "size") return counts(false);
+    if (agg == "nunique") return counts(true);
+    if (agg == "sum" || agg == "all" || agg == "prod" || agg == "var" || agg == "skew")
+      throw std::invalid_argument("TypeError: datetime64 type does not support operation '" +
+                                  (agg == "all" ? std::string("sum") : agg) + "'");
+    throw declared();
+  }
+  if (!text && !date) return std::nullopt;
+  if (agg == "count" || agg == "size") return counts(false);
+  if (agg == "nunique") return counts(true);
+  // An object column (the gaps filled with 0): the groupby falls back to
+  // Python, wrapping a failure with the dtype the kept values infer (str for
+  // texts alone, datetime64 for Timestamps alone, else object).
+  bool all_text = true, all_dates = true;
+  for (const auto position : kept_order) {
+    all_text = all_text && cost.cells[position].kind == 's';
+    all_dates = all_dates && cost.cells[position].kind == 'd';
+  }
+  const std::string inferred = all_text ? "str"
+                               : all_dates ? (cost.nanoseconds ? "datetime64[ns, UTC]" : "datetime64[us, UTC]")
+                                           : "object";
+  const auto kinds = [&](const std::vector<std::size_t>& positions) {
+    bool s = false, d = false, n = false;
+    for (const auto position : positions) {
+      const char kind = cost.cells[position].kind;
+      s = s || kind == 's';
+      d = d || kind == 'd';
+      n = n || kind == 'n' || kind == 'z';
+    }
+    return std::make_tuple(s, d, n);
+  };
+  const auto failed = [&](const std::string& how) {
+    return std::invalid_argument("TypeError: agg function failed [how->" + how + ",dtype->" + inferred + "]");
+  };
+  if (agg == "var") throw failed("var");
+  // median converts each edge's objects to floats (texts of numbers beside
+  // numbers average); an edge of texts alone infers pandas' str dtype and
+  // fails, and so does an edge with Timestamps.
+  if (agg == "median" && !all_dates) {
+    for (const auto& [key, positions] : groups) {
+      const auto [s, d, n] = kinds(positions);
+      if ((s && !n) || d) throw failed("median");
+      for (const auto position : positions) {
+        const auto& cell = cost.cells[position];
+        if (cell.kind == 's' && !python_float_text(cell.text)) throw failed("median");
+      }
+    }
+    for (const auto& [key, positions] : groups) {
+      std::vector<double> numbers;
+      for (const auto position : positions) {
+        const auto& cell = cost.cells[position];
+        numbers.push_back(cell.kind == 's' ? *python_float_text(cell.text) : cell.kind == 'z' ? 0.0 : cell.number);
+      }
+      std::sort(numbers.begin(), numbers.end());
+      const auto middle = numbers.size() / 2;
+      values[key] = numbers.empty() ? std::numeric_limits<double>::quiet_NaN()
+                    : numbers.size() % 2 ? numbers[middle] : (numbers[middle - 1] + numbers[middle]) / 2.0;
+    }
+    return values;
+  }
+  if (agg == "mean" || agg == "median" || agg == "all") {
+    if (!all_dates) throw failed(agg == "all" ? "mean" : agg);
+    if (agg == "all") {
+      for (const auto& [key, positions] : groups) {
+        std::size_t stamps = 0;
+        for (const auto position : positions) stamps += cost.cells[position].kind == 'd';
+        if (stamps >= 2)
+          throw std::invalid_argument("TypeError: unsupported operand type(s) for +: 'Timestamp' and 'Timestamp'");
+      }
+      throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not 'Timestamp'");
+    }
+    throw declared();
+  }
+  if (agg == "prod" && (all_text || all_dates)) throw failed("prod");
+  if (agg == "sum") {
+    // Each edge's running Python sum over the kept rows in the frame's
+    // order, starting from its first object.
+    std::map<std::pair<std::string, std::string>, char> running;  // 'i', 'f', 'b', 's', 'd'
+    std::map<std::size_t, std::pair<std::string, std::string>> group_of;
+    for (const auto& [key, positions] : groups)
+      for (const auto position : positions) group_of[position] = key;
+    const auto name = [](char type) -> std::string {
+      switch (type) {
+        case 'f': return "float";
+        case 'b': return "bool";
+        case 's': return "str";
+        case 'd': return "Timestamp";
+        default: return "int";
+      }
+    };
+    for (const auto position : kept_order) {
+      const auto& cell = cost.cells[position];
+      const char type = cell.kind == 's' ? 's' : cell.kind == 'd' ? 'd' : cell.kind == 'z' ? 'i' : cell.python;
+      const auto found = group_of.find(position);
+      if (found == group_of.end()) continue;
+      auto [slot, first] = running.emplace(found->second, type);
+      if (first) continue;
+      const char held = slot->second;
+      const bool held_number = held != 's' && held != 'd', number = type != 's' && type != 'd';
+      if (held_number && number) {
+        slot->second = held == 'f' || type == 'f' ? 'f' : 'i';
+      } else if (held == 's' && type == 's') {
+      } else if (held == 's') {
+        throw std::invalid_argument("TypeError: can only concatenate str (not \"" + name(type) + "\") to str");
+      } else if ((held == 'd' && number) || (held_number && type == 'd')) {
+        throw std::invalid_argument("TypeError: Addition/subtraction of integers and integer-arrays with Timestamp is no "
+                                    "longer supported.  Instead of adding/subtracting `n`, use `n * obj.freq`");
+      } else {
+        throw std::invalid_argument("TypeError: unsupported operand type(s) for +: '" + name(held) + "' and '" +
+                                    name(type) + "'");
+      }
+    }
+    for (const auto& [key, type] : running)
+      if (type == 's' || type == 'd') throw declared();
+    return std::nullopt;
+  }
+  if (agg == "min" || agg == "max") {
+    for (const auto& [key, positions] : groups) {
+      const auto [s, d, n] = kinds(positions);
+      if ((s || d) && n) throw std::invalid_argument("TypeError: agg function failed [how->" + agg + ",dtype->object]");
+    }
+    throw declared();
+  }
+  if (agg == "std" || agg == "sem" || agg == "skew") {
+    // float() of each kept value in the frame's order, then the moments.
+    std::map<std::size_t, double> converted;
+    for (const auto position : kept_order) {
+      const auto& cell = cost.cells[position];
+      if (cell.kind == 'd')
+        throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not 'Timestamp'");
+      if (cell.kind == 's') {
+        const auto number = python_float_text(cell.text);
+        if (!number)
+          throw std::invalid_argument("ValueError: could not convert string to float: " + python_text_repr(cell.text));
+        converted[position] = *number;
+      } else {
+        converted[position] = cell.kind == 'z' ? 0.0 : cell.number;
+      }
+    }
+    for (const auto& [key, positions] : groups) {
+      std::vector<double> numbers;
+      for (const auto position : positions) numbers.push_back(converted[position]);
+      DfgPerformanceSummary summary;
+      double mean = 0.0, m2 = 0.0, count = 0.0;
+      for (const double value : numbers) {
+        count += 1.0;
+        const double delta = value - mean;
+        mean += delta / count;
+        m2 += delta * (value - mean);
+      }
+      summary.standard_deviation = numbers.size() < 2 ? std::numeric_limits<double>::quiet_NaN() : std::sqrt(m2 / (count - 1.0));
+      values[key] = extra_aggregate(numbers, summary, agg, false);
+    }
+    return values;
+  }
+  throw declared();
+}
+
 DfgTableResult discover_table_dfg(const EventTable& table,
                                   const DfgTableOptions& options,
                                   DfgTableBackend backend) {
@@ -1407,13 +2014,21 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       computes_duration ||
       (backend == DfgTableBackend::kPandas && timestamp_sort_requested);
   const bool polars = backend == DfgTableBackend::kPolars;
+  // Round IQ: a typed cost column of a frame (typed_cost).
+  const auto cost_model = typed_cost(table, options, backend);
+  if (cost_model) check_polars_datetime_cost(table, options, *cost_model);
   if (polars && (computes_duration || options.measure == DfgTableMeasure::kCost) &&
       !options.custom_aggregation) {
     // The lazy adapter names its aggregations differently from the eager one.
-    if (options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation)
+    if (options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation && options.aggregation_key.empty())
       throw std::invalid_argument("Unsupported aggregation key: stdev");
-    if (options.performance_aggregation == DfgPerformanceAggregation::kRawValues)
+    if (options.performance_aggregation == DfgPerformanceAggregation::kRawValues && options.aggregation_key.empty())
       throw std::invalid_argument("'ExprListNameSpace' object is not callable");
+    // Round IQ: pm4py checks hasattr(pl.Expr, key) before collecting.
+    static const std::set<std::string> polars_keys = {"std", "var", "count", "len", "first", "last",
+                                                       "n_unique", "product", "skew", "null_count"};
+    if (!options.aggregation_key.empty() && !polars_keys.contains(options.aggregation_key))
+      throw std::invalid_argument("ValueError: Unsupported aggregation key: " + options.aggregation_key);
   }
   // Round IO (observed black-box): pm4py's get_dfg_graph on an XES upload's
   // frame (reduce_columns) selects the case, activity, target activity,
@@ -1595,8 +2210,10 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     return discover_table_dfg(table, substituted, backend);
   }
   // Round IP: Polars' plan over a start column of no dates (polars_typed_start).
+  // Polars computes the flow times for the cost measure too (round IQ).
+  const bool polars_flow = polars && (computes_duration || options.measure == DfgTableMeasure::kCost);
   std::optional<PolarsTypedStart> typed_start;
-  if (polars && computes_duration && (typed_start = polars_typed_start(table, options))) {
+  if (polars_flow && (typed_start = polars_typed_start(table, options))) {
     const bool numeric = typed_start->dtype == "i64" || typed_start->dtype == "u64" || typed_start->dtype == "f64";
     // With business hours a numeric start resolves (max_horizontal casts the
     // timestamp to its dtype) and the business-time UDF fails at the first
@@ -1614,17 +2231,31 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       }
       const auto& target = options.target_activity_attribute.empty() ? options.activity_attribute
                                                                      : options.target_activity_attribute;
+      // The cost column as fill_null resolves it.
+      std::string fill;
+      if (cost_model) {
+        if (cost_model->dtype == "bool") fill = ".strict_cast(Int32).fill_null([0])";
+        else if (cost_model->dtype == "f64") fill = ".fill_null([0.0])";
+        else if (cost_model->dtype == "str") fill = ".fill_null([\"0\"])";
+        else fill = ".fill_null([0])";
+      }
       throw std::invalid_argument(detail::polars_frame_dfg_error(typed_start->dtype, nanoseconds, table.columns,
                                                                  options.case_id_attribute, options.activity_attribute,
                                                                  options.timestamp_attribute, typed_start->name, &target,
-                                                                 options.window, options.keep_once_per_case));
+                                                                 options.window, options.keep_once_per_case,
+                                                                 cost_model ? &*options.cost_attribute : nullptr, fill));
     }
   }
   auto rows = read_rows(table, options, backend, reads_timestamps,
                         reads_timestamps,
-                        false, options.measure == DfgTableMeasure::kCost, false,
+                        false, options.measure == DfgTableMeasure::kCost && !cost_model, false,
                         backend == DfgTableBackend::kPandas,
                         requires_completion);
+  if (cost_model)
+    for (auto& row : rows) {
+      const auto& cell = cost_model->cells[row.original_position];
+      row.cost = cell.kind == 'n' ? cell.number : cell.kind == 'z' ? 0.0 : std::numeric_limits<double>::quiet_NaN();
+    }
   if (!polars && detail::xes_frame_case_typing()) type_xes_frame_cases(table, options, rows);
   if (polars && detail::xes_frame_case_typing()) type_polars_xes_frame_cases(table, options, rows);
   sort_rows(rows, options, polars, !polars, polars);
@@ -1656,7 +2287,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // timestamp cast to its dtype by max_horizontal) fails the same way at the
   // first pair. A UInt64 start fails its strict cast to Int64 before, listing
   // the values past Int64 (round IP, observed black-box).
-  if (polars && computes_duration && options.business_hours) {
+  if (polars_flow && options.business_hours) {
     std::vector<std::pair<std::size_t, std::size_t>> kept;
     for (const auto pair : pairs)
       if (rows[pair.second].target_activity_value && rows[pair.first].case_value) kept.push_back(pair);
@@ -1866,10 +2497,16 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     throw std::invalid_argument("'>=' not supported between instances of 'float' and 'Timestamp'");
   if (!polars && (computes_duration || options.measure == DfgTableMeasure::kCost) &&
       !options.custom_aggregation &&
-      options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation)
+      options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation && options.aggregation_key.empty())
     // The eager adapter calls a groupby method named after the key, and
     // pandas has no SeriesGroupBy.stdev.
     throw std::invalid_argument("'SeriesGroupBy' object has no attribute 'stdev'");
+  // Round IQ: nor n_unique, product, len or null_count.
+  static const std::set<std::string> pandas_keys = {"std", "var", "count", "size", "first", "last",
+                                                     "nunique", "prod", "sem", "skew"};
+  if (!polars && (computes_duration || options.measure == DfgTableMeasure::kCost) && !options.custom_aggregation &&
+      !options.aggregation_key.empty() && !pandas_keys.contains(options.aggregation_key))
+    throw std::invalid_argument("AttributeError: 'SeriesGroupBy' object has no attribute '" + options.aggregation_key + "'");
   // Polars subtracts a start and a completion column of different units in
   // microseconds (flow_time).
   const bool polars_microseconds =
@@ -1878,6 +2515,8 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // is null in the performance result, but neither counts in frequency.
   std::map<std::string, std::vector<double>> null_source_values;
   std::set<std::pair<std::string, std::string>> kept_null_source;
+  CostGroups cost_groups;               // round IQ: the typed cost cells per edge
+  std::vector<std::size_t> cost_order;  // and in the sorted frame's order
   for (const auto [source_position, target_position] : pairs) {
     const auto& source = rows[source_position];
     const auto& target = rows[target_position];
@@ -1888,8 +2527,10 @@ DfgTableResult discover_table_dfg(const EventTable& table,
           !kept_null_source.emplace(*source.case_value, *target.target_activity_value).second)
         continue;
       auto& values = null_source_values[*target.target_activity_value];
-      if (options.measure == DfgTableMeasure::kCost)
+      if (options.measure == DfgTableMeasure::kCost) {
         values.push_back(target.cost.value_or(0.0));
+        cost_order.push_back(target.original_position);
+      }
       else if (source.completion && target.start)
         values.push_back(flow_time(source, target, options, clamp_start, polars, polars_microseconds));
       else if (source.completion && clamp_start)
@@ -1908,6 +2549,8 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     if (!calculate_performance) continue;
     if (options.measure == DfgTableMeasure::kCost) {
       performance_values[pair].push_back(target.cost.value_or(0.0));
+      cost_groups[pair].push_back(target.original_position);
+      cost_order.push_back(target.original_position);
     } else {
       if (!source.completion || !target.start) {
         // Polars clamps the start with max_horizontal(start, completion),
@@ -1936,9 +2579,18 @@ DfgTableResult discover_table_dfg(const EventTable& table,
           flow_time(source, target, options, clamp_start, polars, polars_microseconds));
     }
   }
+  std::optional<std::map<std::pair<std::string, std::string>, double>> cost_values;
+  if (cost_model) cost_values = typed_cost_outcome(table, options, *cost_model, cost_groups, cost_order);
   finish_performance(performance_values, options, polars, result.performance);
   finish_performance(null_source_values, options, polars,
                      result.null_source_performance);
+  if (cost_values)
+    for (const auto& [pair, value] : *cost_values)
+      if (const auto found = result.performance.find(pair); found != result.performance.end()) {
+        // "all" keeps its summary with the replaced sum (Polars' Int64 sum).
+        if (auto* summary = std::get_if<DfgPerformanceSummary>(&found->second.value)) summary->sum = value;
+        else found->second.value = value;
+      }
   return result;
 }
 

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IP (2026-11-05 to 2026-12-07, cloud container)
+## Review-fix loop, rounds T–IQ (2026-11-05 to 2026-12-09, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13257,6 +13257,81 @@ ctest 731/731 (-j2) before the last dfg_dataframe.cpp fixes, then the 181
 DFG, frame, upload and review tests 181/181 on the final build and the IP
 test 589/589. No script change.
 Harness and probes: `review-harness/round-ip/`.
+
+Round IQ re-reviewed IP. IP's CI run 47764194466 passed every job (Linux,
+macOS, Windows, the parity verifier, the frontend and the script tests).
+IQ1 the DFG table route's cost measure reads the cost column as the frame
+types it (`dfg_dataframe.cpp`, `typed_cost` / `typed_cost_outcome`): a CSV
+upload's format_dataframe frame, an XES upload's read_xes frame, or their
+Polars copies. Numbers, booleans and gaps (pandas fillna(0), Polars
+fill_null(0)) aggregate as numbers. pandas refuses a gapless str or
+datetime64 column's arithmetic by its dtype (`agg function failed
+[how->X,dtype->D]`; count, size and nunique still answer); an object
+column's per its kept values, with the dtype the kept values infer (str,
+datetime64[us, UTC] or object): mean, median and all fail unless every
+value is a date (then the `+` or float() TypeError), median converts with
+float() unless an edge holds only text or a Timestamp, std, sem and skew
+convert with float(), sum is a running Python sum per edge in frame order
+(its TypeError texts), min/max fail on an edge mixing text or dates with
+numbers, prod fails over all-text or all-date columns, var always fails.
+Polars fails fill_null on a Datetime column (InvalidOperationError with
+the plan), fills a String column with "0" and answers null moments over it
+(count, len, n_unique, null_count answer; sum and all raise the group_by
+plan error, product and skew their cast errors with Polars' failing-value
+list); Int64 and UInt64 columns (read_xes' ints past int64) sum and
+multiply in their own dtype, wrapping around. The cost measure computes
+@@flow_time too, so a start key of no dates fails its plan (the cost
+column joins the plan's SELECT, shifts and fill node,
+`polars_frame_dfg_error.hpp`) and business hours run the UDF.
+IQ2 aggregation names beyond the enumerated ones
+(`DfgTableOptions::aggregation_key`, header change): std, var, count,
+size, first, last, nunique, n_unique, prod, product, sem, skew, len and
+null_count, accepted only with the table's fields (`request_params.cpp`).
+pandas takes std, var, count, size, first, last, nunique, prod, sem and
+skew (others: `AttributeError: 'SeriesGroupBy' object has no attribute
+'X'`), Polars std, var, count, len, first, last, n_unique, product, skew
+and null_count (others: `ValueError: Unsupported aggregation key: X`);
+pandas' first/last skip NaN, its skew is the bias-corrected moment (NaN
+under three values, 0 for a constant group), Polars' the biased one.
+IQ3 the remaining timing routes on typed activity keys: passed time on
+hfA's XES uploads (log shape) and hcH's CSV uploads 0 differences (3,378
+CSV judgments; 36 hfA judgments are the declared empty activity); cycle
+time's contract is unchanged; the batch families were done in II/IJ.
+Sweeps (`iq/ct/dfgagg.py`, final binary): the new iqC bank (114 CSV
+uploads, one cost column per kind: ints, floats, bools with and without
+gaps, text, dates, mixes) with 23 aggregation names, pandas 2,317 and
+Polars 2,399 matching judgments and 0 Polars differences; hcH (K1-K6)
+pandas 3,644 and Polars 3,806 matching, 0 Polars differences; hfA XES
+uploads 0 differences (6 Int64/UInt64 wrap differences fixed on the
+final binary); hcS 0; the performance aggregations on hcH (business hours,
+both measures) 0 of 3,680; gtP and iqCv with business hours, windows and
+keep_once_per_case 0 pandas differences, the Polars ones all declared
+below.
+Not fixed (declared): costs whose aggregate is text, a Timestamp or
+infinite (the route keeps `DFG table discovery: cost values must be
+finite numbers`); pandas' object-column prod (Python's product over mixed
+objects, 23 judgments); Polars' first/last after keep_once_per_case (its
+unique is unordered) and the order of a skew's failing values there;
+Polars' skew of symmetric groups differs in the last bits.
+Suite: the new IQ test (`minera_server_review_iq_tests`, 620 cases:
+the cost measure and aggregation names on iqC, hcH, hcS and hfA uploads,
+performance aggregations on hcH and gtP, iqC variants with business
+hours, windows and keep_once_per_case, each matched to pm4py when
+generated; 603 fail on IP's binary). The 16 manifests replay 2,673
+responses unchanged. Full build 0 errors; full ctest 733/733 (-j2, 27
+min). No script change.
+Harness and probes: `review-harness/round-iq/`.
+
+Next round (IR) should start by re-reviewing round IQ:
+
+- IQ's CI run;
+- the cost measure and aggregation names on XES stream sessions and on
+  the other DFG routes that take a performance aggregation;
+- a timestamp key naming a non-date CSV column if a contract is wanted
+  (declared in IP);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IQ (kept for its older items):
 
 Next round (IQ) should start by re-reviewing round IP:
 

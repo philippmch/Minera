@@ -57,6 +57,10 @@ struct DfgTableOptions {
   // takes precedence over performance_aggregation. It is the typed native
   // counterpart of an arbitrary aggregation callable.
   DfgTableAggregation custom_aggregation;
+  // Round IQ: a pandas or Polars aggregation name beyond the enumerated ones
+  // (std, var, count, first, ...), which get_dfg_graph hands to the
+  // backend's groupby as it is; empty for performance_aggregation.
+  std::string aggregation_key;
 
   bool sort_caseid_required = true;
   bool sort_timestamp_along_case_id = true;
