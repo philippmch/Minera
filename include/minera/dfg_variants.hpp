@@ -179,6 +179,15 @@ struct DfgStatisticalOptions {
   // An XES upload's frame (not its EventStream): each case ordered by its
   // timestamps as get_dfg_graph sorts read_xes' frame (round IF).
   bool xes_frame_order = false;
+  // Round IR: the performance variant's aggregation as
+  // pm4py.discover_performance_dfg selects it. `aggregation_key` is a name
+  // beyond the enumerated ones (std, var, count, ...): the EventLog path
+  // answers the mean for any name, a frame hands it to its backend's groupby.
+  // `frame_backend` names that frame (an upload mined as a dataframe or a lazy
+  // frame); kNone keeps the EventLog path's selection.
+  std::string aggregation_key;
+  enum class FrameBackend { kNone, kPandas, kPolars };
+  FrameBackend frame_backend = FrameBackend::kNone;
   // Accepted for compatibility with table adapters. The pinned calculation
   // does not consult this opaque calendar value.
   std::any workcalendar;

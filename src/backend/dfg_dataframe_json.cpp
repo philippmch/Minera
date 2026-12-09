@@ -131,7 +131,12 @@ void write_typed_value(std::ostream& out, const NativeAttributeValue& value) {
           // would silently change identifiers above 2^53.
           out << item;
         } else if constexpr (std::is_same_v<T, double>) {
-          write_number(out, item, "typed attribute value");
+          // Round IR: a float attribute of an XES upload may hold NaN or an
+          // infinity (pm4py's partial order and concurrency frames keep
+          // them); null and Python's str() of the infinities.
+          if (std::isnan(item)) out << "null";
+          else if (std::isinf(item)) write_string(out, item > 0 ? "inf" : "-inf");
+          else write_number(out, item, "typed attribute value");
         } else if constexpr (std::is_same_v<T, bool>) {
           out << (item ? "true" : "false");
         } else if constexpr (std::is_same_v<T, NativeDate>) {

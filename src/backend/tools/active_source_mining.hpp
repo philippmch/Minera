@@ -757,7 +757,8 @@ void handle_active_source_mining(const httplib::Request& request,
   if (!params.dfg_statistical_variants.empty() || !params.dfg_causal_variants.empty())
     run("dfg_variants", "log", [&](bool& native_returned) {
       dfg_variants = analyze_dfg_variants(require_prepared_log(*session), params.dfg_statistical_variants,
-          params.dfg_causal_variants, dfg_statistics_for_source(params.dfg_statistics, session->active_source.get()));
+          params.dfg_causal_variants, dfg_statistics_for_source(params.dfg_statistics, session->active_source.get()),
+          session->active_source.get());
       native_returned = true;
       return "{\"representation\":\"analysis_presentation\"}";
     });

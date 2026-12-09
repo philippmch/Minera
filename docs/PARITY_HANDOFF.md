@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IQ (2026-11-05 to 2026-12-09, cloud container)
+## Review-fix loop, rounds T–IR (2026-11-05 to 2026-12-09, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13321,6 +13321,87 @@ generated; 603 fail on IP's binary). The 16 manifests replay 2,673
 responses unchanged. Full build 0 errors; full ctest 733/733 (-j2, 27
 min). No script change.
 Harness and probes: `review-harness/round-iq/`.
+
+Round IR re-reviewed IQ. IQ's CI run 48358173821 passed Linux, macOS,
+the parity verifier, the frontend and the script tests (Windows was still
+running at IR's handoff).
+IR1 the DFG table's cost measure and aggregation names on XES stream
+sessions (`/api/dfg-dataframe` graph, stream sessions read read_xes' frame
+since IO): 0 differences on hfA (5,014 of 5,520 judgments equal, the rest
+the declared text and Timestamp costs) and imV (2,760 of 2,760).
+IR2 the DFG performance variant (`/api/discover-dfg` and `/api/mine` with
+`dfg_statistical_variants=performance`) selects its aggregation as
+pm4py.discover_performance_dfg does (`dfg_variants.cpp`,
+`DfgStatisticalOptions::aggregation_key` and `frame_backend`, header
+change): an upload's frame (the log shape reads it too, rounds GU and IF,
+and the dataframe shape) hands the name to pandas' groupby: std, var,
+count, size, first, last, nunique, prod, sem and skew computed as the DFG
+table computes them (IQ), `AttributeError: 'SeriesGroupBy' object has no
+attribute 'X'` for stdev and the other names, a null deviation for one
+observation (also in `all`); the lazy shape's Polars copy checks the name
+before planning (`ValueError: Unsupported aggregation key: X`, stdev
+included, `TypeError: 'ExprListNameSpace' object is not callable` for
+raw_values) and computes std, var, count, len, first, last, n_unique,
+product, skew and null_count over the non-null durations. The EventLog
+path (stream sessions, native tables) answers the mean for a name it does
+not know. `request_params.cpp` hands the table names to the variant when
+no table field is given (before: refused). On an XES stream session the
+variant modules (native, performance, freq_triples, case_attributes and
+the causal variants' DFG) read the EventStream glued back by
+case:concept:name (`xes_stream_glued_log`, the IM/IP model: cases in first
+appearance, events in stream order, KeyError 'case:concept:name' for an
+unnamed trace) with the EventLog path's arithmetic (raw values in that
+order).
+IR3 the DFG table's partial order and concurrency on XES uploads (log and
+stream shapes; new area): a NaN float attribute no longer fails the whole
+response (`dfg_dataframe_json.cpp` writes null, infinities as 'inf' /
+'-inf'); each pair's events name a typed or missing activity as Python
+prints the frame's object (`XesFrameEventLabels`,
+`xes_frame_row_own_labels`: '1000.0', 'False', 'nan' for pandas, 'None'
+for Polars); pandas' keep_first_following reduction (groupby first()) takes
+a kept pair's missing target activity from the group's next present one;
+pandas' concurrency drops a pair whose activity is NaN and raises
+`KeyError: 'X'` for a start key naming no column.
+Sweeps (`ir/ct/ddagg.py`, `ir/ct/poagg.py`, final binary): the
+performance variant with 23 aggregation names and both business-hour
+settings on hfA (log, dataframe, lazyframe, stream: 4,600 judgments each),
+hcH (log, dataframe, lazyframe: 1,380 each), gtP and guX with start
+columns (3,220 each) and imV streams (1,840): all equal but 2 Polars skews
+of symmetric groups (declared in IQ); before the fixes every table name
+was refused, the frame shapes answered stdev and singleton deviations, and
+24 of 40 imV streams differed (9 by the glue, 15 answered where pm4py
+raises the KeyError). Partial order and concurrency on hfA with typed
+activity keys K1-K6 and start keys K4/start_timestamp (log and stream):
+0 differences of 5,840 judgments (IQ's binary: 2,448 differ, 1,828 of
+them responses failing on a NaN attribute, 380 activity labels, 240
+start-column KeyErrors).
+Not fixed (declared): an aggregation name neither backend knows ('bogus')
+stays refused by the route (pm4py's EventLog path answers the mean, the
+frame backends raise); the partial order and concurrency on CSV uploads
+label typed and missing activity cells by the CSV text (pandas prints the
+frame's objects: '2.5', Timestamps, 'nan'), 336 hcH judgments with equal
+pairs and flow times; the DFG variant's summary keeps 0 for a singleton
+deviation.
+Suite: the new IR test (`minera_server_review_ir_tests`, 586
+cases: the performance variant's aggregations on hfA, hcH, gtP, guX and
+imV sessions of every shape, partial order and concurrency on hfA log and
+stream sessions, each matched to pm4py when generated; 572 fail
+on IQ's binary). The 16 manifests replay 2,673 responses unchanged. Full
+build 0 errors; full ctest 734/734 (-j2, 46 min). No frontend or script change.
+Harness and probes: `review-harness/round-ir/`.
+
+Next round (IS) should start by re-reviewing round IR:
+
+- IR's CI run (and IQ's Windows job);
+- the DFG variants other than performance on stream sessions with typed
+  case ids (the glue's dict grouping) and the clean variants there;
+- the partial order and concurrency on CSV uploads (typed labels, the
+  declared IR item) and on lazy-frame sessions with typed keys;
+- a timestamp key naming a non-date CSV column if a contract is wanted
+  (declared in IP);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IR (kept for its older items):
 
 Next round (IR) should start by re-reviewing round IQ:
 

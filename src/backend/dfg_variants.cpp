@@ -746,7 +746,94 @@ DfgStatisticalAnalysis frame_keyed_dfg_statistics(const FrameKeyedActivities& ke
 
 }  // namespace
 
+namespace detail {
+double dfg_extra_aggregate(const std::vector<double>& values, const DfgPerformanceSummary& summary,
+                           const std::string& key, bool polars);
+}  // namespace detail
+
+namespace {
+
+// Round IR (observed black-box): pm4py.discover_performance_dfg on a frame
+// hands the aggregation name to get_dfg_graph, whose eager adapter calls the
+// pandas groupby method of that name after computing the durations and whose
+// lazy adapter checks the name against pl.Expr before planning (stdev and
+// raw_values are names neither backend has as such).
+void check_polars_frame_aggregation(const DfgStatisticalOptions& options) {
+  if (options.variant != DfgStatisticalVariant::kPerformance ||
+      options.frame_backend != DfgStatisticalOptions::FrameBackend::kPolars)
+    return;
+  if (options.dataframe_arithmetic && !options.frame_check_error.empty())
+    throw std::invalid_argument(options.frame_check_error);
+  static const std::set<std::string> polars_keys = {"std", "var", "count", "len", "first", "last",
+                                                     "n_unique", "product", "skew", "null_count"};
+  if (!options.aggregation_key.empty()) {
+    if (!polars_keys.contains(options.aggregation_key))
+      throw std::invalid_argument("ValueError: Unsupported aggregation key: " + options.aggregation_key);
+    return;
+  }
+  if (options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation)
+    throw std::invalid_argument("ValueError: Unsupported aggregation key: stdev");
+  if (options.performance_aggregation == DfgPerformanceAggregation::kRawValues)
+    throw std::invalid_argument("TypeError: 'ExprListNameSpace' object is not callable");
+}
+
+// The selected value of each edge as the session's object answers it: the
+// EventLog path takes the mean for a name it does not know; pandas' and
+// Polars' groupby give a single observation a null deviation (also in
+// "all") and compute the further names over the edge's durations (pandas
+// keeps NaN durations in the group, Polars drops them).
+void select_frame_aggregation(DfgPerformance& performance, const DfgStatisticalOptions& options) {
+  using Backend = DfgStatisticalOptions::FrameBackend;
+  if (options.frame_backend == Backend::kNone) {
+    if (!options.aggregation_key.empty())
+      for (auto& [pair, statistics] : performance) statistics.value = statistics.summary.mean;
+    return;
+  }
+  const bool polars = options.frame_backend == Backend::kPolars;
+  static const std::set<std::string> pandas_keys = {"std", "var", "count", "size", "first", "last",
+                                                     "nunique", "prod", "sem", "skew"};
+  if (!polars) {
+    if (!options.aggregation_key.empty() && !pandas_keys.contains(options.aggregation_key))
+      throw std::invalid_argument("AttributeError: 'SeriesGroupBy' object has no attribute '" +
+                                  options.aggregation_key + "'");
+    if (options.aggregation_key.empty() &&
+        options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation)
+      throw std::invalid_argument("AttributeError: 'SeriesGroupBy' object has no attribute 'stdev'");
+  }
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (auto& [pair, statistics] : performance) {
+    std::vector<double> values;
+    for (const double value : statistics.raw_values)
+      if (!polars || !std::isnan(value)) values.push_back(value);
+    const auto present = static_cast<std::size_t>(
+        std::count_if(values.begin(), values.end(), [](double value) { return !std::isnan(value); }));
+    auto summary = statistics.summary;
+    if (present < 2) summary.standard_deviation = nan;
+    if (!options.aggregation_key.empty())
+      statistics.value = detail::dfg_extra_aggregate(values, summary, options.aggregation_key, polars);
+    else if (options.performance_aggregation == DfgPerformanceAggregation::kAll)
+      statistics.value = summary;
+  }
+}
+
+DfgStatisticalAnalysis discover_dfg_statistics_unselected(
+    const EventLog& log, const DfgStatisticalOptions& options);
+
+}  // namespace
+
 DfgStatisticalAnalysis discover_dfg_statistics(
+    const EventLog& log, const DfgStatisticalOptions& options) {
+  if (options.variant != DfgStatisticalVariant::kPerformance)
+    return discover_dfg_statistics_unselected(log, options);
+  check_polars_frame_aggregation(options);
+  auto result = discover_dfg_statistics_unselected(log, options);
+  select_frame_aggregation(result.performance_dfg, options);
+  return result;
+}
+
+namespace {
+
+DfgStatisticalAnalysis discover_dfg_statistics_unselected(
     const EventLog& log, const DfgStatisticalOptions& options) {
   // pm4py's EventLog variants keyed by a typed column of an upload's frame
   // read its cells as Python objects (round BT).
@@ -788,6 +875,8 @@ DfgStatisticalAnalysis discover_dfg_statistics(
   }
   return result;
 }
+
+}  // namespace
 
 std::vector<std::string> dfg_variant_activities(const DfgVariantsAnalysis& analysis) {
   std::vector<std::string> out;

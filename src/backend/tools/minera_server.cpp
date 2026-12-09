@@ -4605,28 +4605,93 @@ minera::DfgStatisticalOptions dfg_statistics_for_source(
                             (options.timestamp_attribute.empty() || options.timestamp_attribute == "time:timestamp");
   options.frame_check_error = xes_frame_dfg_case_error(source, default_keys);
   options.xes_frame_order = xes_frame_dfg_order(source);
+  // Round IR: an upload's performance DFG selects its aggregation as pandas'
+  // groupby does on the frame (the log shape reads the frame too, rounds GU,
+  // IF) or Polars' on the lazy shape's copy; a stream session keeps the
+  // EventLog path's selection (the variant module on the EventStream).
+  if (source && options.dataframe_arithmetic) {
+    if (source->selected_kind() == minera::EventDataKind::kLazyEventTable)
+      options.frame_backend = minera::DfgStatisticalOptions::FrameBackend::kPolars;
+    else if (source->selected_kind() != minera::EventDataKind::kEventStream)
+      options.frame_backend = minera::DfgStatisticalOptions::FrameBackend::kPandas;
+  }
   return options;
+}
+
+// Round IR (observed black-box): pm4py's DFG variant modules (native,
+// performance, freq_triples, case_attributes) on an XES upload's
+// EventStream convert it to an EventLog first, glued by case:concept:name
+// (xes_stream_cases.hpp: cases in first appearance, events in stream order,
+// each NaN its own case; a row without a name raises KeyError
+// 'case:concept:name'). nullopt: not a stream session, or a glue outside the
+// model (the parsed traces stay).
+std::optional<minera::EventLog> xes_stream_glued_log(const minera::EventLog& log,
+                                                     const minera::ActiveEventSource* source) {
+  if (!source || source->file().format != "xes" || source->selected_kind() != minera::EventDataKind::kEventStream)
+    return std::nullopt;
+  const auto stream = minera::detail::xes_stream_log(log);
+  if (!stream) return std::nullopt;
+  minera::EventLog glued = log;
+  glued.traces.clear();
+  glued.traces.reserve(stream->cases.size());
+  for (const auto& members : stream->cases) {
+    auto trace = stream->rows[members.front()].trace;
+    trace.events.clear();
+    for (const auto at : members) trace.events.push_back(stream->rows[at].event);
+    glued.traces.push_back(std::move(trace));
+  }
+  return glued;
+}
+
+bool stream_glued_dfg_variant(minera::DfgStatisticalVariant variant) {
+  return variant == minera::DfgStatisticalVariant::kNative || variant == minera::DfgStatisticalVariant::kPerformance ||
+         variant == minera::DfgStatisticalVariant::kFrequencyTriples ||
+         variant == minera::DfgStatisticalVariant::kCaseAttributes;
 }
 
 minera::DfgVariantsAnalysis analyze_dfg_variants(
     const minera::EventLog& log,
     const std::vector<std::string>& statistical_variants,
     const std::vector<std::string>& causal_variants,
-    const minera::DfgStatisticalOptions& shared_options) {
+    const minera::DfgStatisticalOptions& shared_options,
+    const minera::ActiveEventSource* source = nullptr) {
   minera::DfgVariantsAnalysis result;
   result.statistical.reserve(statistical_variants.size());
+  std::optional<std::optional<minera::EventLog>> glued;
+  const auto variant_log = [&](minera::DfgStatisticalVariant variant) -> const minera::EventLog& {
+    if (!stream_glued_dfg_variant(variant)) return log;
+    if (!glued) glued.emplace(xes_stream_glued_log(log, source));
+    return *glued ? **glued : log;
+  };
+  // The glued EventLog takes the EventLog path's arithmetic: traces in
+  // first appearance (raw values in that order), Python sum and statistics
+  // moments, no frame start column or frame checks.
+  const auto event_log_options = [&](minera::DfgStatisticalOptions options) {
+    if (&variant_log(options.variant) != &log) {
+      options.dataframe_arithmetic = false;
+      options.business_hours_utc_clock = false;
+      options.polars_frame = false;
+      options.frame_check_error.clear();
+      options.xes_frame_order = false;
+      options.frame_backend = minera::DfgStatisticalOptions::FrameBackend::kNone;
+    }
+    return options;
+  };
   for (const auto& name : statistical_variants) {
     auto options = shared_options;
     options.variant = dfg_statistical_variant(name);
+    options = event_log_options(options);
     result.statistical.push_back(
-        {name, minera::discover_dfg_statistics(log, options)});
+        {name, minera::discover_dfg_statistics(variant_log(options.variant), options)});
   }
   if (!causal_variants.empty()) {
     // The causal relations read the native DFG, keyed as the statistical
     // variants are (round BT: a typed column of an upload's frame).
     auto frequency_options = shared_options;
     frequency_options.variant = minera::DfgStatisticalVariant::kNative;
-    const auto frequency = minera::discover_dfg_statistics(log, frequency_options).frequency_dfg;
+    frequency_options = event_log_options(frequency_options);
+    const auto frequency =
+        minera::discover_dfg_statistics(variant_log(frequency_options.variant), frequency_options).frequency_dfg;
     result.causal.reserve(causal_variants.size());
     for (const auto& name : causal_variants) {
       const auto variant = name == "heuristic"
@@ -8133,7 +8198,7 @@ void handle_dfg_discovery(const httplib::Request& request,
     if (params.dfg_statistical_variants.empty() && params.dfg_causal_variants.empty()) throw std::invalid_argument("select at least one statistical or causal DFG variant");
     auto graph = minera::discover_directly_follows_graph(require_prepared_log(*session));
     register_activity_selector_values(graph, require_prepared_log(*session), params.dfg_statistics.activity_attribute);
-    const auto variants = analyze_dfg_variants(require_prepared_log(*session), params.dfg_statistical_variants, params.dfg_causal_variants, dfg_statistics_for_source(params.dfg_statistics, session->active_source.get()));
+    const auto variants = analyze_dfg_variants(require_prepared_log(*session), params.dfg_statistical_variants, params.dfg_causal_variants, dfg_statistics_for_source(params.dfg_statistics, session->active_source.get()), session->active_source.get());
     for (const auto& activity : minera::dfg_variant_activities(variants)) graph.ensure_activity(activity);
     std::optional<minera::OmitAnalysisTraces> omit_traces(std::in_place, !analysis_include_traces(request));
     const auto frame_dfg_order = session_frame_dfg_order(session->active_source.get(), require_prepared_log(*session));
@@ -16652,6 +16717,9 @@ void handle_dfg_dataframe(const httplib::Request& request,
       }
     } else if (params.dfg_operation ==
                minera::DfgTableOperation::kPartialOrder) {
+      // Round IR: the pairs' events name a typed XES activity as Python
+      // prints the frame's object.
+      const minera::detail::XesFrameEventLabels event_labels(xes_upload);
       if (params.dfg_backend == minera::DfgTableBackend::kPandas) {
         response.set_content(
             minera::serialize_dfg_partial_order_json(
@@ -16676,6 +16744,7 @@ void handle_dfg_dataframe(const httplib::Request& request,
             "application/json");
       }
     } else {
+      const minera::detail::XesFrameEventLabels event_labels(xes_upload);
       if (params.dfg_backend == minera::DfgTableBackend::kPandas) {
         response.set_content(
             minera::serialize_dfg_concurrent_events_json(

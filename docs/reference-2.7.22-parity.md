@@ -18844,7 +18844,11 @@ Declared:
 - **Singleton and `stdev` deviations on CSV/XES (declared).** The DataFrame
   reference gives NaN for one observation and raises for
   `perf_aggregation_key="stdev"`; the map and DFG variant report 0 and
-  Welford's deviation (the pandas table DFG follows the reference).
+  Welford's deviation (the pandas table DFG follows the reference). Since
+  round IR the DFG variant's selected value follows the reference on an
+  upload's frame (log and dataframe shapes: pandas' AttributeError for
+  stdev, a null deviation for one observation, also in `all`; lazyframe:
+  Polars' errors for stdev and raw_values); the summary keeps 0.
 - **Business-hour values (declared).** Within 1e-9 relative, not bitwise
   (the reference works on float timestamps).
 - **Decoration semantics (declared).** Minera decorates only traces whose

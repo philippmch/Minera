@@ -596,6 +596,10 @@ std::vector<TableRow> read_rows(const EventTable& table,
                                    FirstClassAttributeRole::kTimestamp);
       if (!start_available && require_explicit_start &&
           backend == DfgTableBackend::kPandas) {
+        // Round IR (observed black-box): pandas' concurrency on an XES
+        // upload's frame selects the missing column.
+        if (detail::g_xes_frame_event_labels)
+          throw std::invalid_argument("KeyError: '" + *options.start_timestamp_attribute + "'");
         throw std::invalid_argument(
             selector_error("start timestamp",
                            *options.start_timestamp_attribute));
@@ -2596,6 +2600,15 @@ DfgTableResult discover_table_dfg(const EventTable& table,
 
 }  // namespace
 
+namespace detail {
+// Round IR: the same groupby aggregations for the DFG performance variant on
+// a frame (pm4py.discover_performance_dfg hands the name to get_dfg_graph).
+double dfg_extra_aggregate(const std::vector<double>& values, const DfgPerformanceSummary& summary,
+                           const std::string& key, bool polars) {
+  return extra_aggregate(values, summary, key, polars);
+}
+}  // namespace detail
+
 DfgTableResult discover_pandas_dfg(const EventTable& table,
                                    const DfgTableOptions& options) {
   return discover_table_dfg(table, options, DfgTableBackend::kPandas);
@@ -2676,6 +2689,29 @@ DfgTripleTable discover_triples_table(const EventTable& table,
   return table_result;
 }
 
+// Round IR: each event of an upload's activity column named by the str() of
+// its own object, a missing one 'nan' (pandas) or 'None' (Polars)
+// (XesFrameEventLabels). Returns the rows (by original position) whose
+// activity is missing.
+std::set<std::size_t> label_frame_events(std::vector<TableRow>& rows, const EventTable& table,
+                                         const DfgTableOptions& options, DfgTableBackend backend) {
+  std::set<std::size_t> missing;
+  if (!detail::g_xes_frame_event_labels) return missing;
+  const bool polars = backend == DfgTableBackend::kPolars;
+  const auto labels = g_csv_frame ? std::nullopt
+                                  : detail::xes_frame_row_own_labels(table, options.activity_attribute, polars);
+  for (auto& row : rows) {
+    std::optional<std::string> label = row.activity_value;
+    if (labels) label = row.original_position < labels->size() ? (*labels)[row.original_position] : std::nullopt;
+    if (!label) missing.insert(row.original_position);
+    row.event.activity = label ? *label : std::string(polars ? "None" : "nan");
+    // pandas' concurrency drops a pair whose activity is NaN (observed
+    // black-box), as for any other missing activity.
+    if (!label) row.activity_value.reset();
+  }
+  return missing;
+}
+
 DfgPartialOrderResult discover_partial_table(const EventTable& table,
                                              const DfgTableOptions& options,
                                              DfgTableBackend backend) {
@@ -2689,6 +2725,7 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
         "DFG table discovery: eager first-following reduction requires @@index");
   }
   auto rows = read_rows(table, options, backend, true, true, true, false);
+  const auto missing_activities = label_frame_events(rows, table, options, backend);
   // A start column blank in every row (a CSV's) is a float column there,
   // which the eager adapter compares with the completions (round BM,
   // observed black-box).
@@ -2759,11 +2796,29 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
     }
     // Both adapters reduce on the source index alone. Existing duplicate
     // indices across cases therefore share one retained pair.
-    std::set<std::string> seen;
+    // Round IR (observed black-box): pandas' groupby first() takes each
+    // column's first non-null value in the group, so a kept pair whose
+    // target activity is missing names the next pair's present one.
+    const bool fill_target = backend == DfgTableBackend::kPandas && !missing_activities.empty();
+    std::set<std::string> missing_targets;
+    if (fill_target)
+      for (const auto& row : rows)
+        if (missing_activities.contains(row.original_position)) missing_targets.insert(output_index_text(row));
+    std::map<std::string, std::size_t> kept;
     std::vector<DfgPartialOrderPair> first;
+    std::set<std::string> filled;
     for (auto& pair : pairs) {
-      if (seen.insert(pair.source_index_value).second)
+      const auto [it, fresh] = kept.try_emplace(pair.source_index_value, first.size());
+      if (fresh) {
         first.push_back(std::move(pair));
+        continue;
+      }
+      if (!fill_target || filled.contains(pair.source_index_value)) continue;
+      auto& held = first[it->second];
+      if (!missing_targets.contains(held.target_index_value)) continue;
+      if (missing_targets.contains(pair.target_index_value)) continue;
+      held.target.activity = pair.target.activity;
+      filled.insert(pair.source_index_value);
     }
     pairs = std::move(first);
   }
@@ -2781,6 +2836,7 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
   effective_options.event_index_attribute = "@@index";
   auto rows = read_rows(table, effective_options, backend, true, true, true,
                         false, pandas, pandas);
+  label_frame_events(rows, table, effective_options, backend);
   if (pandas) {
     // The eager adapter always regenerates its conventional index before the
     // self-join, even when an input column with that name already exists.

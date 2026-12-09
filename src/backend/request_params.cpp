@@ -3681,11 +3681,12 @@ MineParams parse_mine_params(const FieldLookup& field,
       table_supplied("dfg_keep_first_following");
   params.dfg_dataframe_requested = table_specific_supplied;
   if (!table_aggregation_key.empty()) {
-    if (!table_specific_supplied)
-      throw std::invalid_argument(
-          "dfg_performance_aggregation: expected mean, median, min, max, "
-          "stdev, sum, raw_values, or all, got '" + table_aggregation_key + "'");
-    params.dfg_table_options.aggregation_key = table_aggregation_key;
+    // Round IR: the DFG performance variant takes the names too, as
+    // pm4py.discover_performance_dfg does (dfg_variants.cpp).
+    if (table_specific_supplied)
+      params.dfg_table_options.aggregation_key = table_aggregation_key;
+    else
+      params.dfg_statistics.aggregation_key = table_aggregation_key;
   }
 
   if (table_supplied("dfg_operation")) {

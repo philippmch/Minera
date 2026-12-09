@@ -198,6 +198,36 @@ inline std::optional<std::vector<std::optional<std::string>>> xes_frame_row_labe
   return labels;
 }
 
+// Round IR: each row's own str() in an XES activity column, as pm4py's
+// partial order and concurrency frames hold the objects row by row; nullopt
+// for a missing cell, and overall for a column outside the model.
+inline std::optional<std::vector<std::optional<std::string>>> xes_frame_row_own_labels(const EventTable& table,
+                                                                                      const std::string& name,
+                                                                                      bool polars) {
+  const auto column = xes_frame_activity_column(table, name, polars);
+  if (!column) return std::nullopt;
+  std::vector<std::optional<std::string>> labels(column->cells.size());
+  for (std::size_t r = 0; r < column->cells.size(); ++r)
+    if (!column->cells[r].missing) labels[r] = xes_frame_activity_label(column->cells[r]);
+  return labels;
+}
+
+// Set while /api/dfg-dataframe's partial order or concurrency reads an
+// upload's frame (round IR): each pair's events name their activity by that
+// str() (a CSV frame's by its frame labels), a missing one as pandas' NaN
+// ('nan') or Polars' null ('None') prints.
+inline thread_local bool g_xes_frame_event_labels = false;
+class XesFrameEventLabels {
+ public:
+  explicit XesFrameEventLabels(bool on) : previous_(g_xes_frame_event_labels) { g_xes_frame_event_labels = on; }
+  ~XesFrameEventLabels() { g_xes_frame_event_labels = previous_; }
+  XesFrameEventLabels(const XesFrameEventLabels&) = delete;
+  XesFrameEventLabels& operator=(const XesFrameEventLabels&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // A TypeError of values from an object column, whose dates are
 // datetime.datetime objects (python::Scalar names a date Timestamp).
 inline std::string xes_frame_activity_type_error(const XesFrameActivityColumn& column, std::string message) {
