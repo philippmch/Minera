@@ -536,11 +536,17 @@ inline std::optional<std::int64_t> xes_text_date_micros(const std::string& text)
 }
 
 // Whether every text reads as a date, as DatetimeArray._from_sequence reads
-// a string array (each on its own).
+// a string array (each on its own). Round IU (observed black-box): an empty
+// text and the NaT spellings read as NaT, "now" and "today" as dates (as the
+// DFG table's comparison reads them, dfg_dataframe.cpp).
 inline bool xes_texts_read_as_dates(const std::vector<const std::string*>& texts) {
   for (const auto* text : texts) {
+    if (*text == "now" || *text == "today") continue;
+    pandas_to_datetime::Cell cell;
+    cell.kind = pandas_to_datetime::Cell::Kind::kText;
+    cell.text = *text;
     try {
-      if (!pandas_to_datetime::to_datetime(std::vector<std::string_view>{*text}).has_value()) return false;
+      if (!pandas_to_datetime::to_datetime_utc_mixed({cell}).has_value()) return false;
     } catch (const std::exception&) {
       return false;
     }

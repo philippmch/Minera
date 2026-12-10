@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IT (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–IU (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13526,6 +13526,74 @@ cases, each matched to pm4py when generated; 523 fail on IS's
 binary). The 16 manifests replay 2,673 responses unchanged. Full build
 0 errors; full ctest 735/735 (-j2, 32 min), then the new test alone. No frontend or script change.
 Harness and probes: `review-harness/round-it/`.
+
+Round IU re-reviewed IT. IT's CI run 48445620295 passed every job
+(Windows and macOS included).
+IU1 the temporal profile (`/api/mine`) and its conformance
+(`/api/analyze-behavior`) on XES frame sessions with a start column of
+other values than dates (an explicit start key naming a typed column, or
+the frame's own `start_timestamp` attribute): when pandas compares each
+pair's timestamp with the later row's start, an empty text and the NaT
+spellings read as NaT and "now"/"today" as dates
+(`xes_texts_read_as_dates` in `xes_frame_typed.hpp`, as the DFG table's
+comparison reads them since IT). A str column of empty texts and gaps, or
+an object column whose compared starts are such texts (read_xes' object
+column sorts its datetimes before its texts), therefore reaches the
+subtraction (`cannot subtract DatetimeArray from ndarray[object]`), and
+with business hours the empty `@@flow_time` assignment or, for a kept
+text start, `str.replace() takes no keyword arguments`.
+IU2 a CSV column of ints past int64 beside a gap or a negative cell, which
+read_csv keeps as written (pandas 3 `str`), keeps its blank cells as '' and
+its NA spellings as their text (`csv_event_log_importer.cpp`: each such row
+holds the attribute). The frame then sorts '' first (the process map's
+start order when that column is `start_timestamp`: 9 iuC uploads whose
+edges differed) and cycle time reads a 'str' cell
+(`'str' object has no attribute 'timestamp'`).
+IU3 cycle time on a CSV upload's lazy-frame session starts each interval
+at the timestamp: the LazyFrame carries no attrs naming the start column,
+so pm4py's Polars cycle time reads (timestamp, timestamp)
+(`handle_cycle_time`; 433 iuC and 411 iuN lazy-frame judgments).
+Sweeps (`iu/ct/tpd.py`, `tpc.py`, `ptc.py`, `pmap2.py`, `svx.py`; final
+binary, 16,280 matching judgments emitted): new banks iuS (IT's itX/itY
+with K4 renamed `start_timestamp`), iuM (the same with about half the
+valued starts turned into dates, so object columns of dates, texts and
+gaps), iuC/iuN (their frames as CSV uploads) and itX/itY with
+`s:K4`: the temporal profile and its conformance on dataframe and
+lazy-frame sessions (with and without business hours), the legacy mine's
+process map and DFG performance variant, cycle time and passed time on
+every shape, service time with the typed start keys: 0 differences (before:
+7 to 9 per XES lane, 9 process maps, 1 cycle time per CSV shape, 844
+lazy-frame cycle times). The Polars temporal profile and conformance were
+already equal. IT's CSV regression lanes (d8, e1, c5, c6) and GU's gtP/guX
+start-column banks (process map, cycle and passed time) are unchanged.
+Not fixed (declared): cycle time with an explicit start key on lazy-frame
+sessions keeps the classic algorithm's errors (round CW; pm4py's Polars
+variant uses a non-date start's raw value); "now" and "today" stay
+approximated; a short CSV row's missing cell in a literal column stays
+missing.
+Suite: the new IU test (`minera_server_review_iu_tests`, 182
+cases, each matched to pm4py when generated; 123 fail on IT's
+binary). The 16 manifests replay 2,673 responses unchanged. Full build
+0 errors; full ctest 736/736 (-j2, 36 min), then the new test alone. No frontend or script change.
+Harness and probes: `review-harness/round-iu/`.
+
+Next round (IV) should start by re-reviewing round IU:
+
+- IU's CI run;
+- the literal CSV columns (ints past int64 beside a gap or a negative
+  cell) on the other frame routes that read event columns (attribute
+  filters, features, the DFG table, Declare and log skeleton keys), now
+  that each row holds its '' or NA text;
+- cycle time with an explicit start key on lazy-frame sessions (pm4py's
+  Polars variant: raw values of a non-date start, ColumnNotFoundError), if
+  a contract change is wanted;
+- the DFG variants on XES uploads with typed (int) case ids, if a
+  contract is wanted (convert_to_event_log refuses them);
+- a timestamp key naming a non-date CSV column if a contract is wanted
+  (declared in IP);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IU (kept for its older items):
 
 Next round (IU) should start by re-reviewing round IT:
 

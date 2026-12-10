@@ -2367,6 +2367,9 @@ CsvEventData import_csv_event_data_impl(
     Event event;
     std::vector<EventAttribute> case_attributes;
     EventTable::Row table_row;
+    // Round IU: the extra attribute cells the row holds blank or as an NA
+    // spelling (header index, text), which a literal-text column keeps.
+    std::vector<std::pair<std::size_t, std::string>> na_cells;
   };
   std::vector<std::string> case_tokens;
   std::vector<std::string> activity_tokens;
@@ -2530,8 +2533,10 @@ CsvEventData import_csv_event_data_impl(
       // A blank cell means the event simply has no such attribute; a short row
       // reads the same way rather than erroring, since these columns are extra.
       if (index >= fields.size() || fields[index].empty() ||
-          na_attribute_cell(index, fields[index]))
+          na_attribute_cell(index, fields[index])) {
+        if (reference_batch && index < fields.size()) row.na_cells.emplace_back(index, fields[index]);
         continue;
+      }
       event.attributes.push_back(
           EventAttribute{header[index], fields[index], AttributeKind::kString});
     }
@@ -2742,6 +2747,26 @@ CsvEventData import_csv_event_data_impl(
       if (column.type == DataFrameColumnType::kString && date_cells(cells, typed.text)) {
         column.type = DataFrameColumnType::kDate;
         column.nanoseconds = nanosecond_cells(cells, typed.text);
+      }
+      if (literal && column.type == DataFrameColumnType::kString && role == FirstClassAttributeRole::kNone) {
+        // Round IU (observed black-box): read_csv keeps such a column's
+        // cells as written (ints past int64 beside a gap or a negative
+        // cell), its blank cells '' and its NA spellings their text, so
+        // each row holds a value there (the frame sorts '' first, cycle
+        // time reads a 'str').
+        const auto place = [&](const std::string& key) {
+          const auto found = std::find(header.begin(), header.end(), key);
+          return static_cast<std::size_t>(found - header.begin());
+        };
+        for (auto& row : pending) {
+          const auto cell = std::find_if(row.na_cells.begin(), row.na_cells.end(),
+                                         [&](const auto& entry) { return entry.first == index; });
+          if (cell == row.na_cells.end()) continue;
+          auto& attributes = row.event.attributes;
+          const auto at = std::find_if(attributes.begin(), attributes.end(),
+                                       [&](const EventAttribute& attribute) { return place(attribute.key) > index; });
+          attributes.insert(at, EventAttribute{header[index], cell->second, AttributeKind::kString});
+        }
       }
       unique = keys.insert(column.key).second && unique;
       columns->columns.push_back(std::move(column));

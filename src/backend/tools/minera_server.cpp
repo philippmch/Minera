@@ -11046,6 +11046,10 @@ void handle_cycle_time(const httplib::Request& request,
     // pm4py.get_cycle_time reads; read_xes names none.
     const auto csv_start_column = [&] {
       if (!session->active_source || session->active_source->file().format != "csv") return false;
+      // Round IU (observed black-box): a lazy-frame session's LazyFrame
+      // carries no attrs, so pm4py's Polars cycle time starts each interval
+      // at the timestamp.
+      if (session->active_source->selected_kind() == minera::EventDataKind::kLazyEventTable) return false;
       const auto& log = require_prepared_log(*session);
       if (!log.dataframe_columns) return false;
       for (const auto& column : log.dataframe_columns->columns)
