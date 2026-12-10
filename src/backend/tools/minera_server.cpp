@@ -375,6 +375,30 @@ std::optional<minera::FrameKeyedActivities> csv_keyed_family(const minera::Event
   minera::distinct_float_gap_labels(*keyed);
   return keyed;
 }
+
+// pm4py's EventLog families on a CSV upload's log shape read each event's
+// key from convert_to_event_log's events, which hold the frame's columns
+// other than the case: ones (moved to the traces, case:concept:name
+// included): a key no event holds raises KeyError once an event is read
+// (round IW, observed black-box). Minera's own selectors also take the case
+// id under its aliases (case, case_id, case:id, case:concept:name), and its
+// temporal profile skips an absent key; `alias_only` limits the check to
+// those aliases. `min_events`: the trace length at which the family reads
+// its first key (the temporal profile reads none on a single-event trace).
+void check_csv_log_absent_key(const minera::EventLog& log, const std::string& key, std::size_t min_events,
+                              bool alias_only) {
+  if (key.empty() || key == "concept:name" || key == "activity" || !log.dataframe_columns ||
+      !log.dataframe_columns->csv_text || log.dataframe_columns->order.empty())
+    return;
+  const bool alias = key == "case" || key == "case_id" || key == "case:id" || key == "case:concept:name";
+  if (alias_only && !alias) return;
+  const auto& order = log.dataframe_columns->order;
+  if (key.rfind("case:", 0) != 0 && std::find(order.begin(), order.end(), key) != order.end()) return;
+  if (std::none_of(log.traces.begin(), log.traces.end(),
+                   [&](const minera::Trace& trace) { return trace.events.size() >= min_events; }))
+    return;
+  throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key));
+}
 // pm4py's log skeleton on a log shape keyed by objects equal as dict keys
 // but printed apart names each relation's pairs by the first pair its own
 // pass meets (round HO, detail::name_log_skeleton_pairs). `printed` is str()
@@ -5215,6 +5239,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       }
     auto temporal_options = params.temporal_profile;
     if (temporal_keyed) temporal_options.activity_attribute = "concept:name";
+    if (!xes_input) check_csv_log_absent_key(log, params.temporal_profile.activity_attribute, 2, false);
     {
       const auto& tp = params.temporal_profile;
       check_csv_log_temporal_reads(log,
@@ -5403,6 +5428,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
                                       minera::detail::frame_python_str_repr(params.log_skeleton.activity_key));
         if (legacy->any_dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
       }
+    if (!xes_input) check_csv_log_absent_key(log, params.log_skeleton.activity_key, 1, true);
     const auto skeleton_keyed = xes_input ? legacy_keyed_family(log, params.log_skeleton.activity_key)
                                           : csv_keyed_family(log, params.log_skeleton.activity_key);
     auto skeleton_options = params.log_skeleton;
@@ -5475,6 +5501,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // model and its conformance (discover_declare_typed_frame), whose errors
     // fail the mine.
     std::optional<minera::TypedDeclareResult> declare_typed;
+    if (!xes_input) check_csv_log_absent_key(log, params.declare_options.activity_key, 1, true);
     // Round IV: a default key over an activity column read_csv keeps as
     // written ('' activities) too. Where its conformance raises (a key
     // collapsed to its first activity unpacked), the legacy mine stays

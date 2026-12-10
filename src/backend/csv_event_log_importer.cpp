@@ -2640,6 +2640,14 @@ CsvEventData import_csv_event_data_impl(
   // the event exactly when it is no NA spelling (see na_attribute_cell), so
   // a present cell that reads as one was padded and is a value.
   std::shared_ptr<DataFrameColumns> frame_columns;
+  // The case: columns read_csv keeps as written (round IW), by their
+  // unprefixed keys: their blank and NA texts are values on the rows and the
+  // traces.
+  std::unordered_set<std::string> literal_case_keys;
+  // Other cells of a case: column that read_csv reads as NA although they
+  // are no NA spelling (INT64_MIN in an int column with a gap, which upcasts
+  // it to float: round IW, observed black-box), by unprefixed key.
+  std::unordered_map<std::string, std::unordered_set<std::string>> case_na_texts;
   if (reference_batch) {
     auto columns = std::make_shared<DataFrameColumns>();
     std::unordered_set<std::string> keys;
@@ -2847,6 +2855,18 @@ CsvEventData import_csv_event_data_impl(
         column.type = DataFrameColumnType::kDate;
         column.nanoseconds = nanosecond_cells(cells, typed.text);
       }
+      // Round IW (observed black-box): a case: column read_csv keeps as
+      // written (ints past int64 beside a gap or a negative cell) holds its
+      // blank cells as '' and its NA spellings as their text, as an event
+      // column does (IU).
+      if (literal && column.type == DataFrameColumnType::kString) {
+        column.literal_text = true;
+        column.missing_cell = false;
+        literal_case_keys.insert(column.key);
+      }
+      for (std::size_t i = 0; i < cells.size(); ++i)
+        if (!typed.text[i] && !cells[i].empty() && !is_reference_na_token(cells[i]))
+          case_na_texts[column.key].insert(cells[i]);
       unique = trace_keys.insert(column.key).second && unique;
       columns->trace_columns.push_back(std::move(column));
     }
@@ -3013,9 +3033,23 @@ CsvEventData import_csv_event_data_impl(
       // The DataFrame keeps every row's case cells: case filters and
       // statistics test them per row (a blank or NA cell is null there).
       // Rows of a case that repeat the previous row's cells share its list.
+      // The frame's own cell of such a column is NaN too (case_na_texts).
+      if (preserve_table && !case_na_texts.empty())
+        for (std::size_t j = 0; j < case_attribute_indices.size() && j < row.case_attributes.size(); ++j) {
+          const auto na_texts = case_na_texts.find(row.case_attributes[j].key);
+          const auto index = case_attribute_indices[j];
+          if (na_texts == case_na_texts.end() || !na_texts->second.contains(row.case_attributes[j].value) ||
+              index >= row.table_row.size() || !row.table_row[index])
+            continue;
+          row.table_row[index]->value.clear();
+          row.table_row[index]->is_null = true;
+        }
       std::vector<EventAttribute> cells = row.case_attributes;
       for (auto& cell : cells) {
-        if (cell.value.empty() || is_reference_na_token(cell.value)) {
+        if (literal_case_keys.contains(cell.key)) continue;
+        const auto na_texts = case_na_texts.find(cell.key);
+        if (cell.value.empty() || is_reference_na_token(cell.value) ||
+            (na_texts != case_na_texts.end() && na_texts->second.contains(cell.value))) {
           cell.value.clear();
           cell.is_null = true;
         }
@@ -3119,7 +3153,11 @@ CsvEventData import_csv_event_data_impl(
       }
       if (!chosen) continue;
       for (auto& attribute : row_case_attributes[chosen->input_order]) {
-        if (attribute.value.empty() || is_reference_na_token(attribute.value))
+        if ((attribute.value.empty() || is_reference_na_token(attribute.value)) &&
+            !literal_case_keys.contains(attribute.key))
+          continue;
+        if (const auto na_texts = case_na_texts.find(attribute.key);
+            na_texts != case_na_texts.end() && na_texts->second.contains(attribute.value))
           continue;
         trace.attributes.push_back(std::move(attribute));
       }

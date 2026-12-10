@@ -201,6 +201,13 @@ const std::string& selected_activity(const Event& event,
   // BN): the column still answers for its key, as in pm4py's frame.
   if (!event.activity_source_key.empty() && event.activity_source_key == options.activity_attribute)
     return event.activity;
+  // The case column of a flat upload likewise: format_dataframe copies it to
+  // case:concept:name and keeps the column itself on every event (round IW).
+  // A case: column (an XES frame's trace id included) is trace scope.
+  if (!event.case_id_source_key.empty() && event.case_id_source_key == options.activity_attribute &&
+      !options.activity_attribute.starts_with("case:") &&
+      event.case_id_state != FirstClassAttributeState::kNull)
+    return event.case_id;
   throw std::invalid_argument(
       "Heuristics Miner: event is missing activity attribute '" +
       options.activity_attribute + "'");
@@ -3855,12 +3862,21 @@ HeuristicsNet discover_heuristics_net_csv_frame(
   // and any column the frame lacks. Keyed by such a column, a directly-follows
   // pair fails (Minera names the key); a log of single-event traces (the
   // rows without a timestamp dropped) leaves a net without activities.
+  // Heuristics++ reads that event log too: a case: column raises KeyError
+  // on the first event (round IW, observed black-box).
+  if (options.variant == HeuristicMinerVariant::kPlusPlus &&
+      options.activity_attribute.rfind("case:", 0) == 0 && (data.kind() == EventDataKind::kEventTable || polars))
+    throw HeuristicPandasError("builtins.KeyError", python_str_repr(options.activity_attribute));
   if (options.variant == HeuristicMinerVariant::kClassic && !standard_activity_attribute(options.activity_attribute) &&
       (data.kind() == EventDataKind::kEventTable || polars)) {
     const auto& key = options.activity_attribute;
+    // The frame's own column order lists the activity column under its
+    // header too (round IW: pm4py lists the activities of single-event traces
+    // keyed by it).
     const bool held = key.rfind("case:", 0) != 0 &&
-                      std::any_of(columns.columns.begin(), columns.columns.end(),
-                                  [&](const DataFrameColumn& column) { return column.key == key; });
+                      (std::any_of(columns.columns.begin(), columns.columns.end(),
+                                   [&](const DataFrameColumn& column) { return column.key == key; }) ||
+                       std::find(columns.order.begin(), columns.order.end(), key) != columns.order.end());
     if (!held) {
       const auto log = classic_event_log(data, options);
       if (std::all_of(log.traces.begin(), log.traces.end(), [](const Trace& trace) { return trace.events.size() < 2; })) {
@@ -3869,6 +3885,9 @@ HeuristicsNet discover_heuristics_net_csv_frame(
         net.activity_ids_are_local = true;
         return net;
       }
+      // A case: column of the frame is a trace attribute there: the first
+      // pair raises pandas' KeyError (round IW, observed black-box).
+      if (key.rfind("case:", 0) == 0) throw HeuristicPandasError("builtins.KeyError", python_str_repr(key));
     }
   }
   // The classic performance view with business hours or a start key reads
@@ -4169,9 +4188,25 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
     const auto clock = column_named(options.timestamp_attribute);
     if (clock == columns.columns.end() || clock->role != FirstClassAttributeRole::kTimestamp) return std::nullopt;
   }
-  const auto listed = column_named(key);
-  if (listed == columns.columns.end() || listed->role == FirstClassAttributeRole::kCaseId) return std::nullopt;
+  const auto found = column_named(key);
   auto log = classic_event_log(data, options);
+  // The activity column under its own header, typed as read_csv read it
+  // (format_dataframe only copies it to concept:name as text; round IW).
+  DataFrameColumn activity_column;
+  const bool activity_header = found == columns.columns.end() && columns.csv_text &&
+                               columns.activity_type != DataFrameColumnType::kString && !log.traces.empty() &&
+                               !log.traces.front().events.empty() &&
+                               log.traces.front().events.front().activity_source_key == key;
+  if (found == columns.columns.end() && !activity_header) return std::nullopt;
+  if (activity_header) {
+    activity_column.key = key;
+    activity_column.type = columns.activity_type;
+  }
+  const DataFrameColumn* listed = activity_header ? &activity_column : &*found;
+  // The case column under its own header (round IW): format_dataframe keeps
+  // it on every row beside its copy case:concept:name, typed as read_csv
+  // read it.
+  const bool case_column = listed->role == FirstClassAttributeRole::kCaseId;
   if (!log.dataframe_columns) log.dataframe_columns = std::make_shared<const DataFrameColumns>(columns);
   const auto framed = dataframe_frame_event_log(log);
   // Round HC: the Polars copy of an object column (Python ints, or
@@ -4184,6 +4219,17 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
   for (const auto& trace : framed.traces)
     for (const auto& event : trace.events) {
       auto& row = cells.rows.emplace_back(1);
+      if (case_column || activity_header) {
+        const auto& text = case_column ? event.case_id : event.activity;
+        const auto state = case_column ? event.case_id_state : event.activity_state;
+        if (state == FirstClassAttributeState::kPresent || (!case_column && !text.empty())) {
+          auto cell = csv_dataframe_cell(*listed, text);
+          cell.key = key;
+          row[0] = objects ? EventAttribute{key, python::str(python::from_attribute(cell)), AttributeKind::kString}
+                           : std::move(cell);
+        }
+        continue;
+      }
       for (const auto& attribute : event.attributes) {
         if (attribute.key != key) continue;
         const auto* number = std::get_if<double>(&attribute.typed_value);

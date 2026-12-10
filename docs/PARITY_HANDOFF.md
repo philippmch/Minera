@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IV (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–IW (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13631,6 +13631,69 @@ passes). Full build 0 errors (676 steps); full ctest 736/737 (-j2, 39 min):
 activity text throws; it now expects IV2's '' labels (an empty timestamp
 still throws) and passes, as does the new IV test.
 Harness and probes: `review-harness/round-iv/`.
+
+Round IW re-reviewed IV. IV's CI run 48476857576: every job passed (Windows and macOS included).
+IW1 Heuristics and Heuristics++ keyed by the CSV case column under its own
+header (format_dataframe keeps the column beside its copy
+case:concept:name) mine on every shape (`selected_activity` reads the case
+projection whose source key the key names; a case: header stays trace
+scope); on the frames an int case column is typed as read_csv read it
+(`csv_frame_typed_heuristics`: the classic miner's TypeError
+`'int' object is not subscriptable` on a pair), and so is an int, float or
+bool activity column keyed by its own header.
+IW2 the classic miner on a frame of single-event traces keyed by the
+activity column's own header lists the activities (the frame's column
+order holds that header; it returned no activities). Keyed by a case:
+column of the frame, both variants raise pandas' KeyError (the classic
+miner once a trace has two events), as the frame's event log holds those
+columns on the traces.
+IW3 the legacy (log-shape) mine of a CSV upload keyed by a case-id alias no
+event holds (case, case_id, case:id, case:concept:name) or by a case:
+column: Declare and the log skeleton raised nothing (Minera's selectors
+take the case id under its aliases); keyed by any key no event holds, the
+temporal profile returned an empty profile. pm4py's EventLog families
+raise KeyError (the temporal profile once a trace has two events):
+`check_csv_log_absent_key`.
+IW4 case: columns read_csv keeps as written (ints past int64 beside a gap, a
+negative cell or an NA spelling): their '' and NA texts are values on the
+rows and the traces (`literal_case_keys`; `literal_text_column` answers
+for their case: names, so the frame views keep them too), and an int
+column's INT64_MIN beside a gap is NaN there as in an event column
+(`case_na_texts`).
+Sweeps (`iw/ct/csvk2.py`, `csvfam.py` with the classic Heuristics family,
+`trx.py`; final binary, 7,962 judgments emitted): new banks iwK (ivL
+with the case header cid), iwN (int case ids), iwP (a case: case column),
+iwT (K1-K6 as case: columns), iwS (single-event traces), iwI (int, float and
+bool activity columns): Heuristics and Heuristics++ keyed by the case column on every shape (iwK, iwN), by the activity column on the frames (iwI, iwS), by a case: column (iwP, iwT), the legacy mine's Declare, log skeleton and temporal profile keyed by the aliases and an absent key, every frame family keyed by case: columns on lazy-frame sessions, trace-scope and event-scope attribute statistics and case-attribute features: 0 differences except the declared ones below (before: 80 to 160 failed Heuristics mines per lane, 466 statistics and feature differences on iwT, about 1,600 lazy-frame family differences on iwT, 30 to 70 log-shape families per alias that mined where pm4py raises).
+Not fixed (declared): the DFG table's cost measure with `cost_attribute`
+equal to the activity key (IV); Inductive and Declare (Polars) keyed by an
+int case column or by an int activity column's own header on the frames,
+and Alpha's shifted floats ('9.0') there; Alpha on the frames keyed by
+case:concept:name; numeric log-to-features over text case attributes
+(message class: "invalid numeric attribute" vs ValueError); the Inductive
+Miner's operand order in its '<' TypeError over NaN/None cells.
+Suite: the new IW test (`minera_server_review_iw_tests`, 201
+cases, each matched to pm4py when generated; 193 fail on IV's
+binary). The 16 manifests replay 2,673 responses unchanged. Full build 0 errors (1,146 steps); full ctest 738/738 (-j2, 45 min), then the new test via ctest (it passes standalone on the final binary). No frontend or script change.
+Harness and probes: `review-harness/round-iw/`.
+
+Next round (IX) should start by re-reviewing round IW:
+
+- IW's CI run;
+- the int (or float, bool) activity column keyed by its own header on the
+  frame shapes for the other families: Alpha reads pandas' shifted floats
+  ('9.0' where a shift meets a gap), Inductive and Declare (Polars) raise
+  TypeErrors natively absent;
+- Inductive and Declare keyed by an int case column on the frames;
+- Alpha on the frames keyed by case:concept:name (pm4py mines the frame's
+  column, Minera refuses it);
+- the message class of numeric log-to-features over text case attributes;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round IW (kept for its older items):
 
 Next round (IW) should start by re-reviewing round IV:
 

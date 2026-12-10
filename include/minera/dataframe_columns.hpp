@@ -94,12 +94,16 @@ struct DataFrameColumns {
   std::vector<std::string> order;
 };
 
-// Whether `key` names a CSV event column read_csv keeps as written
-// (DataFrameColumn::literal_text): its blank and NA texts are values.
+// Whether `key` names a CSV event (or case:) column read_csv keeps as
+// written (DataFrameColumn::literal_text): its blank and NA texts are values.
 [[nodiscard]] inline bool literal_text_column(const DataFrameColumns* frame, std::string_view key) {
   if (!frame || !frame->csv_text) return false;
   for (const auto& column : frame->columns)
     if (column.key == key && column.literal_text) return true;
+  // A case: column likewise (round IW), under its prefixed frame name.
+  if (key.starts_with("case:"))
+    for (const auto& column : frame->trace_columns)
+      if (column.literal_text && key.substr(5) == column.key) return true;
   return !frame->literal_activity_key.empty() && frame->literal_activity_key == key;
 }
 
