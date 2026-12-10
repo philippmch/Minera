@@ -484,7 +484,7 @@ void handle_active_source_mining(const httplib::Request& request,
     const std::string alpha_start =
         params.alpha.start_timestamp_attribute.empty() ? "start_timestamp" : params.alpha.start_timestamp_attribute;
     if (!params.alpha.short_loops && !xes_frame)
-      if (const auto typed = csv_typed_frame_view_any_key(*session, params.alpha.activity_attribute, &alpha_start)) {
+      if (const auto typed = csv_typed_frame_view_any_key(*session, params.alpha.activity_attribute, &alpha_start, true, true)) {
         auto typed_options = params.alpha;
         typed_options.case_id_attribute =
             frame_key("alpha_case_id_attribute", typed_options.case_id_attribute, "case:concept:name");
@@ -567,7 +567,7 @@ void handle_active_source_mining(const httplib::Request& request,
     // stays on the texts (the typed tree where they fail).
     std::optional<minera::ProcessTree> tree_typed;
     if (!xes_frame)
-      if (const auto typed = csv_typed_frame_view_any_key(*session, params.inductive.activity_key, nullptr, true)) {
+      if (const auto typed = csv_typed_frame_view_any_key(*session, params.inductive.activity_key, nullptr, true, true)) {
         auto typed_options = params.inductive;
         typed_options.case_id_key = frame_key("inductive_case_id_key", typed_options.case_id_key, "case:concept:name");
         typed_options.timestamp_key = frame_key("inductive_timestamp_key", typed_options.timestamp_key, "time:timestamp");

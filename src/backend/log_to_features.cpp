@@ -19,6 +19,7 @@
 #include "minera/timestamp.hpp"
 #include "frame_cells.hpp"
 #include "frame_times.hpp"
+#include "polars_missing_column.hpp"
 #include "python_scalar.hpp"
 #include "root_cause_dates.hpp"
 #include "root_cause_trace_key.hpp"
@@ -221,16 +222,34 @@ std::vector<std::string> event_feature_keys(const EventLog& log, bool standard_k
   return {keys.begin(), keys.end()};
 }
 
+// pm4py's trace-based numeric features take float() of each cell (round IX,
+// observed black-box): a text that is no float literal raises ValueError
+// with the text's repr, a frame's date TypeError on its Timestamp.
+double feature_number(const EventAttribute& attribute) {
+  if (attribute.kind == AttributeKind::kDate || std::holds_alternative<NativeDate>(attribute.typed_value))
+    throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not 'Timestamp'");
+  if (attribute.kind == AttributeKind::kString && !attribute.is_null &&
+      std::holds_alternative<std::monostate>(attribute.typed_value)) {
+    try {
+      return native_attribute_number(attribute);
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument("ValueError: could not convert string to float: " +
+                                  detail::frame_python_str_repr(attribute.value));
+    }
+  }
+  return native_attribute_number(attribute);
+}
+
 double numeric_attribute_value(const Event& event, const std::string& key,
                                double fallback) {
   if (const auto attribute = numeric_cell(event, key))
-    return native_attribute_number(*attribute);
+    return feature_number(*attribute);
   return fallback;
 }
 
 double numeric_trace_value(const Trace& trace, const std::string& key) {
   if (const auto attribute = numeric_cell(trace, key))
-    return native_attribute_number(*attribute);
+    return feature_number(*attribute);
   throw std::invalid_argument("log_to_features: trace has no numeric trace attribute: " + key);
 }
 

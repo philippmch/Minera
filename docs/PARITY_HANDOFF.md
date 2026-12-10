@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IW (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–IX (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13676,6 +13676,68 @@ Suite: the new IW test (`minera_server_review_iw_tests`, 201
 cases, each matched to pm4py when generated; 193 fail on IV's
 binary). The 16 manifests replay 2,673 responses unchanged. Full build 0 errors (1,146 steps); full ctest 738/738 (-j2, 45 min), then the new test via ctest (it passes standalone on the final binary). No frontend or script change.
 Harness and probes: `review-harness/round-iw/`.
+
+Round IX re-reviewed IW. IW's CI run 48496921966: every job passed (Windows and macOS included).
+IX1 the activity column under its own header (ints, floats, booleans) as
+the key on the frame shapes: Alpha on pandas reads the frame's typed cells
+(pandas' shifted floats, '2.0' beside '1'), the Inductive Miner raises its
+TypeError on a label that is no str (`can only concatenate str (not
+"int") to str`, `__str__ returned non-string` for a one-leaf tree) on both
+shapes, Declare on Polars raises "the activity column should be of type
+string." (`csv_typed_frame_view`'s `first_class` and
+`csv_polars_declare_view`).
+IX2 the int case column as the key: the Inductive Miner's TypeError on both
+shapes, Polars Declare's activity-column check (pandas Declare, Alpha, log
+skeleton, temporal profile and transition system already matched).
+IX3 case:concept:name as the key: Alpha on pandas mines format_dataframe's
+copy (Minera refused the column), Declare on Polars mines the copy's
+String column (Minera listed the frame without it).
+IX4 the DFG table (`/api/dfg-dataframe`, pandas) keyed by a supplied
+concept:name read the typed activity column under its own header ('2.0'
+pairs where pm4py's text copy has '2'); a supplied copy name now reads the
+copy as the default does, on every shape.
+IX5 trace-based log-to-features with numeric case or event attributes over
+text: Python's float() messages (`ValueError: could not convert string to
+float: '#N/A'`, `TypeError: float() argument must be a string or a real
+number, not 'Timestamp'`) instead of Minera's "invalid numeric attribute".
+Sweeps (`ix/ct/csvk2.py` with a transition-system family, `csvfam.py`,
+`trx2.py`, `dfgagg.py`; final binary, 15,541 judgments emitted) over IW's
+banks iwI and iwS (typed activity columns), iwN (int case ids), iwK, iwT
+and IV's ivL: every family keyed by the activity header or the case column
+on both frame shapes and the log shape, case:concept:name on the frames,
+the DFG table keyed by the headers and the copies on every shape, numeric
+features over text case and event columns: 0 differences (before: 42
+Alpha mines, 90 to 180 Inductive and Polars Declare mines per lane, 40
+case:concept:name mines per shape, 42 pandas DFG tables per shape and
+measure, 587 feature error texts). IV's and IW's regression lanes are
+unchanged.
+Not fixed (declared, unchanged): the DFG table's cost measure with
+`cost_attribute` equal to the activity key; the Inductive Miner's operand
+order in its '<' TypeError over NaN/None; Inductive over a column with
+gaps (pm4py's RecursionError); cycle time with an explicit start key on
+lazy frames, the DFG variants with int case ids on XES, timestamp keys
+naming non-date CSV columns, np.cov's OpenBLAS order (contracts, as
+before).
+Suite: the new IX test (`minera_server_review_ix_tests`, 125
+cases, each matched to pm4py when generated; 102 fail on IW's binary). The
+16 manifests replay 2,673 responses unchanged. Full build 0 errors; full ctest 739/739 (-j3, 31 min), then the new test via ctest. No frontend or script change.
+Harness and probes: `review-harness/round-ix/`.
+
+Next round (IY) should start by re-reviewing round IX:
+
+- IX's CI run;
+- the activity column under its own header and the case column as keys on
+  the other frame routes (footprints, POWL, the performance DFG, the LLM
+  abstractions), typed as read_csv typed them (variants, start and end
+  activities, rework and the prefix tree were spot-checked equal in IX);
+- log-to-features' event-based variant and its numeric attributes over
+  text, and the message of a trace without the numeric attribute;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round IX (kept for its older items):
 
 Next round (IX) should start by re-reviewing round IW:
 

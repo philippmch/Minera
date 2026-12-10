@@ -680,8 +680,15 @@ std::vector<TableRow> read_rows(const EventTable& table,
   // pandas' labels of a typed key column of a CSV upload's frame.
   std::optional<DataFrameColumnType> activity_type, target_type;
   if (g_csv_frame && backend == DfgTableBackend::kPandas) {
-    activity_type = csv_frame_label_type(*g_csv_frame, activity_selector.name);
-    target_type = csv_frame_label_type(*g_csv_frame, target_selector.name);
+    // A key the selector resolved to another column (concept:name to the
+    // activity column under its own header) reads format_dataframe's text
+    // copy (round IX, observed black-box).
+    const auto& target_key =
+        options.target_activity_attribute.empty() ? options.activity_attribute : options.target_activity_attribute;
+    if (options.activity_attribute == activity_selector.name)
+      activity_type = csv_frame_label_type(*g_csv_frame, activity_selector.name);
+    if (target_key == target_selector.name)
+      target_type = csv_frame_label_type(*g_csv_frame, target_selector.name);
   }
   const auto frame_label = [](std::optional<std::string>& value, const std::optional<DataFrameColumnType>& type,
                               const std::string& key, bool shifted) {

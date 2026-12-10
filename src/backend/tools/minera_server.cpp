@@ -2021,7 +2021,8 @@ const minera::LazyEventTable* session_typed_frame_lazy(const MinedSession& sessi
 // other sessions, a key naming no column of the frame, the case column or
 // a column the frame's copies replace.
 std::optional<minera::EventDataView> csv_typed_frame_view(const MinedSession& session, std::string key,
-                                                          const std::string* start_key = nullptr) {
+                                                          const std::string* start_key = nullptr,
+                                                          bool first_class = false) {
   const auto* frame = csv_frame_columns(session);
   if (!frame) return std::nullopt;
   const auto& source = *session.active_source;
@@ -2052,6 +2053,28 @@ std::optional<minera::EventDataView> csv_typed_frame_view(const MinedSession& se
       return view();
   }
   if (key.empty()) key = "concept:name";
+  // Round IX (observed black-box): with `first_class`, the activity column
+  // under its own header and the case column (format_dataframe keeps both
+  // beside their text copies) read as read_csv typed them when that is no
+  // text: pandas' numbers and booleans (an object column too), the Polars
+  // copy's Int64, Float64 and Boolean columns (its object columns are
+  // String, as the text frame answers).
+  if (first_class && key != "case:concept:name" && key != "concept:name" && key != "time:timestamp" &&
+      !csv_frame_replaced_column(source, key) && held(key)) {
+    std::optional<minera::DataFrameColumn> header;
+    if (key == source.selectors().activity_key) header = minera::DataFrameColumn{key, frame->activity_type};
+    else if (const auto cased = csv_frame_column(*frame, key); cased && cased->role == minera::FirstClassAttributeRole::kCaseId)
+      header = cased;
+    if (header) {
+      const auto type = header->type;
+      const bool objects = type == minera::DataFrameColumnType::kObject ||
+                           (type == minera::DataFrameColumnType::kBool && header->missing_cell);
+      if (type == minera::DataFrameColumnType::kString || type == minera::DataFrameColumnType::kDate ||
+          (polars && objects))
+        return std::nullopt;
+      return view();
+    }
+  }
   if (key == "case:concept:name" || key == "concept:name" || key == "time:timestamp" ||
       key == source.selectors().case_id_key || key == source.selectors().activity_key ||
       csv_frame_replaced_column(source, key))
@@ -2073,8 +2096,8 @@ std::optional<minera::EventDataView> csv_typed_frame_view(const MinedSession& se
 // temporal profile: pm4py's KeyError or ValueError of the column read twice).
 std::optional<minera::EventDataView> csv_typed_frame_view_any_key(const MinedSession& session, const std::string& key,
                                                                   const std::string* start_key = nullptr,
-                                                                  bool case_key = false) {
-  if (auto typed = csv_typed_frame_view(session, key, start_key)) return typed;
+                                                                  bool case_key = false, bool first_class = false) {
+  if (auto typed = csv_typed_frame_view(session, key, start_key, first_class)) return typed;
   if (!csv_frame_columns(session)) return std::nullopt;
   const bool polars = session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable;
   const auto* table = session_typed_frame_table(session, polars);
@@ -4962,10 +4985,61 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
   const auto& log = source.checked_log();
   if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
   const auto key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
-  const auto column = csv_frame_column(*log.dataframe_columns, key);
+  auto column = csv_frame_column(*log.dataframe_columns, key);
+  // Round IX (observed black-box): the activity column under its own header
+  // and the case column are columns of the copy too, typed as read_csv typed
+  // them (format_dataframe drops their gaps' rows).
+  if (key == source.selectors().activity_key && key != "concept:name" && !csv_frame_replaced_column(source, key))
+    column = minera::DataFrameColumn{key, log.dataframe_columns->activity_type};
+  // format_dataframe's case:concept:name, str() of each case cell (round IX).
+  if (key == "case:concept:name" && source.selectors().case_id_key != key) {
+    const auto case_key = source.selectors().case_id_key;
+    const auto cased = csv_frame_column(*log.dataframe_columns, case_key);
+    std::optional<minera::EventTable> table;
+    try {
+      table = csv_frame_table(source, false);
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+    if (!table || !cased || table->dtypes.size() != table->columns.size()) return std::nullopt;
+    const auto found = std::find(table->columns.begin(), table->columns.end(), case_key);
+    if (found == table->columns.end()) return std::nullopt;
+    const auto at = static_cast<std::size_t>(found - table->columns.begin());
+    // A header column of that name is replaced by the copy.
+    if (const auto held = std::find(table->columns.begin(), table->columns.end(), key); held != table->columns.end()) {
+      const auto index = static_cast<std::size_t>(held - table->columns.begin());
+      for (auto& row : table->rows)
+        if (index < row.size()) row[index] = std::nullopt;
+      table->columns[index] = "\x01declare:replaced";
+    }
+    table->columns.push_back(key);
+    table->dtypes.push_back("str");
+    if (!table->categorical_dtypes.empty()) table->categorical_dtypes.emplace_back();
+    for (auto& row : table->rows) {
+      std::optional<minera::EventAttribute> copy;
+      if (at < row.size() && row[at] && !row[at]->is_null)
+        copy = minera::EventAttribute{key,
+                                      minera::python::str(minera::python::from_attribute(
+                                          minera::csv_dataframe_cell(*cased, row[at]->value))),
+                                      minera::AttributeKind::kString};
+      row.resize(table->columns.size());
+      row.back() = std::move(copy);
+    }
+    return minera::LazyEventTable::from_table(*table);
+  }
+  if (column && column->role == minera::FirstClassAttributeRole::kCaseId) {
+    // The case column as the activity: its numbers or booleans are no
+    // String (the copy's case:concept:name is, so the activity check fails).
+    if (column->type == minera::DataFrameColumnType::kInt64 || column->type == minera::DataFrameColumnType::kFloat64 ||
+        (column->type == minera::DataFrameColumnType::kBool && !column->missing_cell))
+      throw std::invalid_argument("the activity column should be of type string.");
+    return std::nullopt;
+  }
   // Round HX: a key naming no column of the Polars copy, whose columns
-  // include the index columns pm4py adds.
-  if (!column && !csv_frame_replaced_column(source, key)) {
+  // include the index columns pm4py adds (and format_dataframe's copies,
+  // round IX).
+  if (!column && !csv_frame_replaced_column(source, key) && key != "case:concept:name" &&
+      key != "concept:name" && key != "time:timestamp") {
     std::optional<minera::EventTable> frame;
     try {
       frame = csv_frame_table(source, false);
@@ -16755,8 +16829,10 @@ void handle_dfg_dataframe(const httplib::Request& request,
     // partial order and concurrency too.
     const auto apply_csv_standard_keys = [&] {
       if (session->active_source && session->active_source->file().format == "csv") {
+        // A supplied copy name reads the copy too (round IX: concept:name is
+        // the activity column's text, not its typed cells).
         const auto standard = [&](const char* field, std::string& key, const char* name) {
-          if (!request.has_param(field)) key = name;
+          if (!request.has_param(field) || request.get_param_value(field) == name) key = name;
         };
         standard("dfg_case_id_attribute", params.dfg_table_options.case_id_attribute, "case:concept:name");
         standard("dfg_activity_attribute", params.dfg_table_options.activity_attribute, "concept:name");
