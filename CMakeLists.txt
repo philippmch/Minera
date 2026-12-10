@@ -3199,6 +3199,17 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_is_tests minera_server)
     add_test(NAME minera_server_review_is_tests
              COMMAND minera_server_review_is_tests $<TARGET_FILE:minera_server>)
+    # Round IT: typed non-date start keys on XES uploads (the table's partial
+    # order, concurrency and graph), the DFG variants on XES log and frame
+    # shapes, the performance variant with a start key.
+    add_executable(minera_server_review_it_tests
+      src/backend/tests/test_server_review_it.cpp)
+    target_include_directories(minera_server_review_it_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_it_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_it_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_it_tests minera_server)
+    add_test(NAME minera_server_review_it_tests
+             COMMAND minera_server_review_it_tests $<TARGET_FILE:minera_server>)
     # Round CW: rework, boundary activities and cycle time on upload frames.
     add_executable(minera_server_upload_frame_routes_tests
       src/backend/tests/test_server_upload_frame_routes.cpp)

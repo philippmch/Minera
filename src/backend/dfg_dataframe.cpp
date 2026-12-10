@@ -38,6 +38,7 @@
 #include "frame_key_column.hpp"
 #include "polars_frame_dfg_error.hpp"
 #include "polars_sort.hpp"
+#include "pandas_to_datetime.hpp"
 
 namespace minera {
 namespace {
@@ -468,7 +469,14 @@ std::optional<PolarsTypedStart> polars_typed_start(const EventTable& table, cons
   const auto at = static_cast<std::size_t>(found - table.columns.begin());
   std::vector<python::Scalar> cells;
   cells.reserve(table.rows.size());
+  // Round IT (observed black-box): on an XES upload's frame a column of
+  // valueless keys alone is an object column of None, a String copy.
+  const bool xes_frame = detail::g_xes_frame_labels == 2;
   for (const auto& row : table.rows) {
+    if (xes_frame) {
+      cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, name));
+      continue;
+    }
     const EventAttribute* cell = at < row.size() && row[at] && !row[at]->is_null ? &*row[at] : nullptr;
     cells.push_back(detail::frame_key_cell(cell));
   }
@@ -477,7 +485,8 @@ std::optional<PolarsTypedStart> polars_typed_start(const EventTable& table, cons
   PolarsTypedStart result;
   result.name = name;
   const bool empty = std::all_of(column.cells.begin(), column.cells.end(), detail::frame_key_missing);
-  result.dtype = empty ? "f64" : detail::frame_key_polars_dtype(column.dtype);
+  result.dtype = empty && !(xes_frame && column.dtype == detail::FrameKeyDtype::kObject)
+                     ? "f64" : detail::frame_key_polars_dtype(column.dtype);
   if (column.dtype == detail::FrameKeyDtype::kInt64 &&
       std::any_of(column.cells.begin(), column.cells.end(), [](const python::Scalar& cell) {
         return cell.kind == python::Scalar::Kind::kInt && !cell.negative &&
@@ -504,12 +513,43 @@ struct PandasTypedStart {
 };
 
 std::optional<PandasTypedStart> pandas_typed_start(const EventTable& table, const DfgTableOptions& options) {
-  if (!g_csv_frame) return std::nullopt;
+  if (!g_csv_frame && !detail::g_xes_frame_labels) return std::nullopt;
   if (!options.start_timestamp_attribute || options.start_timestamp_attribute->empty()) return std::nullopt;
   const auto& name = *options.start_timestamp_attribute;
   if (name == options.timestamp_attribute) return std::nullopt;
   const auto found = std::find(table.columns.begin(), table.columns.end(), name);
   if (found == table.columns.end()) return std::nullopt;
+  if (!g_csv_frame) {
+    // Round IT (observed black-box): an XES upload's frame, its column typed
+    // as read_xes types it. The shift makes an int64 column float64; a gap
+    // shifts as NaN, a valueless None of an object column as None.
+    const auto at = static_cast<std::size_t>(found - table.columns.begin());
+    std::vector<python::Scalar> cells;
+    cells.reserve(table.rows.size());
+    for (const auto& row : table.rows)
+      cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, name));
+    auto column = detail::frame_key_column(std::move(cells));
+    if (column.dtype == detail::FrameKeyDtype::kDatetime) return std::nullopt;
+    PandasTypedStart result;
+    result.name = name;
+    for (auto& cell : column.cells) {
+      const char* shifted = "float";
+      if (detail::frame_key_is_valueless(cell) && column.dtype == detail::FrameKeyDtype::kObject) shifted = "NoneType";
+      else if (!python::is_missing(cell))
+        switch (cell.kind) {
+          case python::Scalar::Kind::kInt: shifted = column.dtype == detail::FrameKeyDtype::kObject ? "int" : "float"; break;
+          case python::Scalar::Kind::kBool: shifted = "bool"; break;
+          case python::Scalar::Kind::kText: shifted = "str"; break;
+          case python::Scalar::Kind::kDate: shifted = "datetime"; break;
+          default: break;
+        }
+      result.shifted_types.push_back(shifted);
+      cell = detail::frame_key_object(cell, column.dtype);
+      if (python::is_missing(cell)) cell = python::none();
+    }
+    result.ranks = detail::frame_key_pandas_ranks(column);
+    return result;
+  }
   const auto type = frame_column_type(*g_csv_frame, name);
   if (!type || *type == DataFrameColumnType::kDate) return std::nullopt;
   const auto at = static_cast<std::size_t>(found - table.columns.begin());
@@ -2782,58 +2822,369 @@ std::string polars_datetime_name(const EventTable& table, const DfgTableOptions&
 
 // The error with the plan Polars resolved until it (the default sorts and
 // column reduction without business hours; else its first paragraph).
-std::string polars_numeric_start_error(const EventTable& table, const DfgTableOptions& options,
-                                       const CsvNumericStart& numeric, bool concurrent) {
+// `dtype` is the copy's start dtype (i64, u64, f64, bool, or str for a
+// String column); round IT: an XES upload's frame (its own columns, no
+// @@index, so both operations insert the row index).
+std::string polars_start_plan_error(const EventTable& table, const DfgTableOptions& options, const std::string& dtype,
+                                    bool concurrent, bool xes_frame) {
   const auto& start = *options.start_timestamp_attribute;
   const auto& ts = options.timestamp_attribute;
   const auto& cases = options.case_id_attribute;
   const auto& activity = options.activity_attribute;
-  std::string message = "InvalidOperationError: - not allowed on " +
-                        (concurrent ? polars_datetime_name(table, options) + " and " + numeric.polars
-                                    : numeric.polars + " and " + polars_datetime_name(table, options));
-  if (!options.reduce_columns || !options.sort_caseid_required || !options.sort_timestamp_along_case_id ||
-      options.business_hours)
-    return message;
+  const bool string = dtype == "str";
+  std::string message =
+      string ? std::string("InvalidOperationError: cannot compare 'date/datetime/time' to a string value (create "
+                           "native python { 'date', 'datetime', 'time' } or compare to a temporal column)")
+             : "InvalidOperationError: - not allowed on " +
+                   (concurrent ? polars_datetime_name(table, options) + " and " + dtype
+                               : dtype + " and " + polars_datetime_name(table, options));
+  // Round IT (observed black-box): business hours keep the plan of a String
+  // start (the comparison fails resolving); a numeric one evaluates eagerly
+  // (xes_typed_start_polars_business).
+  if (options.business_hours && !(xes_frame && string)) return message;
   const auto col = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
-  // format_dataframe's frame: the upload's columns, the standard copies it
-  // adds, then its index columns (the table keeps the copies apart).
   std::vector<std::string> columns;
-  for (const auto& column : table.columns)
-    if (column != "@@index" && column != "@@case_index") columns.push_back(column);
-  for (const char* name : {"case:concept:name", "concept:name", "time:timestamp"})
-    if (std::find(columns.begin(), columns.end(), name) == columns.end()) columns.emplace_back(name);
-  columns.emplace_back("@@index");
-  columns.emplace_back("@@case_index");
+  if (xes_frame) {
+    columns = table.columns;
+  } else {
+    // format_dataframe's frame: the upload's columns, the standard copies it
+    // adds, then its index columns (the table keeps the copies apart).
+    for (const auto& column : table.columns)
+      if (column != "@@index" && column != "@@case_index") columns.push_back(column);
+    for (const char* name : {"case:concept:name", "concept:name", "time:timestamp"})
+      if (std::find(columns.begin(), columns.end(), name) == columns.end()) columns.emplace_back(name);
+    columns.emplace_back("@@index");
+    columns.emplace_back("@@case_index");
+  }
   std::vector<std::string> selected;
   for (const auto& column : columns)
     if (column == cases || column == activity || column == start || column == ts ||
         (!concurrent && column == "@@index"))
       selected.push_back(column);
-  const std::string base = concurrent ? "  " : "";
+  const bool clamps = concurrent && !string;
+  const std::string base = clamps ? "  " : "";
   const auto pad = [&](std::size_t level) { return base + std::string(2 * level, ' '); };
   const bool unique = !concurrent && options.keep_first_following;
   message += "\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING '" +
              std::string(concurrent ? "select" : unique ? "unique" : "with_columns") + "' <---\n";
-  if (concurrent)
+  if (clamps)
     message += " WITH_COLUMNS:\n [" + col(start) + ".max_horizontal([" + col(start + "_2") +
                "]).alias(\"@@max_start_column\"), " + col(ts) + ".min_horizontal([" + col(ts + "_2") +
                "]).alias(\"@@min_complete_column\")] \n";
-  const std::string cast = numeric.polars == "i64" ? "Int64" : "Float64";
-  message += pad(0) + "FILTER " + col(ts) + ".cast(" + cast + ") <= " + col(start + "_2") + "\n" + pad(0) + "FROM\n";
+  const std::string left_cast = dtype == "i64" || dtype == "u64" ? ".cast(Int64)" : dtype == "f64" ? ".cast(Float64)" : "";
+  const std::string right_cast = dtype == "u64" ? ".cast(Int64)" : "";
+  message += pad(0) + "FILTER " + col(ts) + left_cast + " <= " + col(start + "_2") + right_cast + "\n" + pad(0) +
+             "FROM\n";
   message += pad(1) + "FILTER col(\"@@index\") < col(\"@@index_2\")\n" + pad(1) + "FROM\n";
   message += pad(2) + "INNER JOIN:\n";
   for (const char* side : {"LEFT", "RIGHT"}) {
     std::size_t level = 3;
     message += pad(2) + side + " PLAN ON: [" + col(cases) + "]\n";
-    if (concurrent) message += pad(level++) + "ROW INDEX name: @@index, offset: 0\n";
-    message += pad(level++) + "SORT BY " + detail::polars_plan_cols({cases, start, ts}) + "\n";
-    message += pad(level++) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
+    // The row index is inserted unless the (reduced) frame holds @@index
+    // (round IT: a CSV frame's concurrency without the reduction keeps it).
+    const auto& kept_columns = options.reduce_columns ? selected : columns;
+    if (std::find(kept_columns.begin(), kept_columns.end(), "@@index") == kept_columns.end())
+      message += pad(level++) + "ROW INDEX name: @@index, offset: 0\n";
+    // Round IT: the sort and the column reduction as the options ask.
+    if (options.sort_caseid_required)
+      message += pad(level++) + "SORT BY " +
+                 detail::polars_plan_cols(options.sort_timestamp_along_case_id ? std::vector<std::string>{cases, start, ts}
+                                                                               : std::vector<std::string>{cases}) +
+                 "\n";
+    if (options.reduce_columns) message += pad(level++) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
     message += pad(level) + detail::polars_df_node(columns) + "\n";
   }
-  message += pad(2) + "END INNER JOIN\n\nThis error occurred with the following context stack:\n\t[1] 'with_columns'\n";
+  message += pad(2) + "END INNER JOIN\n\nThis error occurred with the following context stack:\n";
+  if (string) {
+    message += "\t[1] 'filter' failed\n\t[2] 'with_columns'\n";
+    if (concurrent) message += "\t[3] 'with_columns'\n\t[4] 'filter'\n\t[5] 'select'\n";
+    else if (unique) message += "\t[3] 'select'\n\t[4] 'unique'\n";
+    return message;
+  }
+  message += "\t[1] 'with_columns'\n";
   if (concurrent) message += "\t[2] 'filter'\n\t[3] 'select'\n";
   else if (unique) message += "\t[2] 'select'\n\t[3] 'unique'\n";
   return message;
+}
+
+std::string polars_numeric_start_error(const EventTable& table, const DfgTableOptions& options,
+                                       const CsvNumericStart& numeric, bool concurrent) {
+  return polars_start_plan_error(table, options, numeric.polars, concurrent, false);
+}
+
+// Round IT (observed black-box): an XES upload's explicit start key (not the
+// timestamp key) naming a column of read_xes' frame that holds no dates
+// (int64, uint64, float64, bool, str or object). The cells as pandas holds
+// them (an int of a float64 column its float, a gap None) and the Polars
+// copy's dtype (i64, u64, f64, bool; str for a String column, object columns
+// included).
+struct XesTypedStart {
+  detail::FrameKeyColumn column;
+  std::string polars;
+};
+
+std::optional<XesTypedStart> xes_typed_start(const EventTable& table, const DfgTableOptions& options) {
+  if (!detail::g_xes_frame_event_labels || detail::g_csv_frame_event_labels || g_csv_frame) return std::nullopt;
+  if (!options.start_timestamp_attribute || options.start_timestamp_attribute->empty()) return std::nullopt;
+  const auto& name = *options.start_timestamp_attribute;
+  if (name == options.timestamp_attribute) return std::nullopt;
+  const auto found = std::find(table.columns.begin(), table.columns.end(), name);
+  if (found == table.columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(found - table.columns.begin());
+  std::vector<python::Scalar> cells;
+  cells.reserve(table.rows.size());
+  for (const auto& row : table.rows)
+    cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, name));
+  auto column = detail::frame_key_column(std::move(cells));
+  if (column.dtype == detail::FrameKeyDtype::kDatetime) return std::nullopt;
+  XesTypedStart out;
+  switch (column.dtype) {
+    case detail::FrameKeyDtype::kInt64:
+      out.polars = std::any_of(column.cells.begin(), column.cells.end(),
+                               [](const python::Scalar& cell) {
+                                 return cell.kind == python::Scalar::Kind::kInt && !cell.negative &&
+                                        (cell.digits.size() > 19 ||
+                                         (cell.digits.size() == 19 && cell.digits > "9223372036854775807"));
+                               })
+                       ? "u64"
+                       : "i64";
+      break;
+    case detail::FrameKeyDtype::kFloat64: out.polars = "f64"; break;
+    case detail::FrameKeyDtype::kBool: out.polars = "bool"; break;
+    default: out.polars = "str"; break;
+  }
+  for (auto& cell : column.cells) {
+    cell = detail::frame_key_object(cell, column.dtype);
+    if (python::is_missing(cell)) cell = python::none();
+  }
+  out.column = std::move(column);
+  return out;
+}
+
+// The rows of pandas' sort_values([case, start, timestamp]) over the typed
+// start column (its Categorical codes, the gaps last; a mix it cannot order
+// raises).
+std::vector<TableRow> xes_typed_start_rows(const EventTable& table, const DfgTableOptions& options,
+                                           const XesTypedStart& start, bool need_index) {
+  auto plain = options;
+  plain.start_timestamp_attribute.reset();
+  auto rows = read_rows(table, plain, DfgTableBackend::kPandas, true, false, need_index, false);
+  const auto ranks = detail::frame_key_pandas_ranks(start.column);
+  for (auto& row : rows) {
+    row.start_rank = row.original_position < ranks.size() ? ranks[row.original_position] : 0;
+    row.start.reset();
+    row.start_exact.reset();
+  }
+  sort_rows(rows, options, false, true, false);
+  return rows;
+}
+
+// Whether pandas reads the text as a date when a datetime64 column compares
+// with it (each text on its own; empty and NaT spellings are NaT).
+bool pandas_compared_text_is_date(const std::string& text) {
+  if (text == "now" || text == "today") return true;
+  pandas_to_datetime::Cell cell;
+  cell.kind = pandas_to_datetime::Cell::Kind::kText;
+  cell.text = text;
+  try {
+    return pandas_to_datetime::to_datetime_utc_mixed({cell}).has_value();
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+}
+
+// pandas' get_partial_order_dataframe: the join of each case's rows with
+// the later ones, then `timestamp <= start_2`. A numeric or bool start
+// column is no comparison operand; a str column's texts must all read as
+// dates (else StringArray is none); an object column's values are read as
+// dates when all are texts, else compared one by one, the first present
+// value raising. Once compared, the flow time subtracts the completions from
+// the column, which pandas refuses.
+[[noreturn]] void xes_typed_start_pandas_partial(const EventTable& table, const DfgTableOptions& options,
+                                                 const XesTypedStart& start) {
+  const auto rows = xes_typed_start_rows(table, options, start, true);
+  const std::string unit =
+      declared_datetime_unit(table, options.timestamp_attribute).value_or(false) ? "ns" : "us";
+  const std::string invalid = "TypeError: Invalid comparison between dtype=datetime64[" + unit + ", UTC] and ";
+  const auto dtype = start.column.dtype;
+  if (detail::frame_key_numeric(dtype)) throw std::invalid_argument(invalid + "ndarray");
+  std::vector<const python::Scalar*> compared;
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    for (std::size_t j = i + 1; j < rows.size(); ++j)
+      if (same_case(rows[i], rows[j], true)) {
+        const auto position = rows[j].original_position;
+        if (position < start.column.cells.size() && !python::is_missing(start.column.cells[position]))
+          compared.push_back(&start.column.cells[position]);
+      }
+  const bool texts = std::all_of(compared.begin(), compared.end(),
+                                 [](const python::Scalar* cell) { return cell->kind == python::Scalar::Kind::kText; });
+  const bool dates = texts && std::all_of(compared.begin(), compared.end(), [](const python::Scalar* cell) {
+                       return pandas_compared_text_is_date(cell->text);
+                     });
+  if (!dates) {
+    if (dtype == detail::FrameKeyDtype::kStr) throw std::invalid_argument(invalid + "StringArray");
+    throw std::invalid_argument("TypeError: '<=' not supported between instances of 'Timestamp' and '" +
+                                python::type_name(*compared.front()) + "'");
+  }
+  if (!options.business_hours) throw std::invalid_argument("TypeError: cannot subtract DatetimeArray from ndarray[object]");
+  // Business hours measure each kept pair from its completion to the text
+  // (which has no replace(tzinfo=...)); no kept pair assigns the empty frame
+  // apply() gives to the flow column.
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    for (std::size_t j = i + 1; j < rows.size(); ++j) {
+      if (!same_case(rows[i], rows[j], true) || !rows[i].completion_exact) continue;
+      const auto position = rows[j].original_position;
+      if (position >= start.column.cells.size() || python::is_missing(start.column.cells[position])) continue;
+      const auto& text = start.column.cells[position].text;
+      bool kept = text == "now" || text == "today";
+      if (!kept) {
+        pandas_to_datetime::Cell cell;
+        cell.kind = pandas_to_datetime::Cell::Kind::kText;
+        cell.text = text;
+        const auto read = pandas_to_datetime::to_datetime_utc_mixed({cell});
+        if (read && !read->empty() && read->front()) {
+          const auto& at = *read->front();
+          const auto& done = *rows[i].completion_exact;
+          kept = std::pair(done.seconds, done.nanoseconds) <= std::pair(at.seconds, at.nanoseconds);
+        }
+      }
+      if (kept) throw std::invalid_argument("TypeError: str.replace() takes no keyword arguments");
+    }
+  throw std::invalid_argument("ValueError: Cannot set a DataFrame with multiple columns to the single column " +
+                              std::string("@@flow_time"));
+}
+
+// Polars' partial order with business hours collects the joined frame: a
+// Boolean start fails the comparison while evaluating it; a numeric one
+// compares the completions cast to the column's dtype, and a kept pair fails
+// the business-hours measure on the start's number (no replace()); no kept
+// pair is an empty frame.
+void polars_numeric_start_business(const EventTable& table, const DfgTableOptions& options,
+                                   const std::vector<python::Scalar>& cells, const std::string& dtype,
+                                   bool frame_index) {
+  const auto& ts = options.timestamp_attribute;
+  const auto& key = *options.start_timestamp_attribute;
+  const auto col = [](const std::string& name) { return "(col(" + detail::polars_frame_quoted(name) + "))"; };
+  const bool nanoseconds = declared_datetime_unit(table, ts).value_or(false);
+  if (dtype == "bool")
+    throw std::invalid_argument(
+        "SchemaError: could not evaluate '<=' comparison between series '" + ts +
+        "' of dtype: Datetime('" + std::string(nanoseconds ? "ns" : "\u03bcs") + "', 'UTC') and series '" +
+        key + "_2'" +
+        " of dtype: Boolean\n\nThis error occurred in the following expression:\n\t[" + col(ts) + " <= " +
+        col(key + "_2") + "]\nwhile evaluating this larger expression:\n\t[([(col(\"@@index\")) < "
+        "(col(\"@@index_2\"))]) & ([" + col(ts) + " <= " + col(key + "_2") + "])]\n");
+  auto plain = options;
+  plain.start_timestamp_attribute.reset();
+  auto rows = read_rows(table, plain, DfgTableBackend::kPolars, true, false, true, false);
+  // The pairs order by the frame's own @@index (a CSV upload's), else by the
+  // row index inserted after the sort.
+  std::vector<double> order(table.rows.size(), 0.0);
+  if (frame_index) {
+    for (const auto& row : rows) {
+      const auto index = numeric_index(row);
+      if (row.original_position < order.size())
+        order[row.original_position] = index ? *index : static_cast<double>(row.original_position);
+    }
+  } else {
+    detail::FrameKeyColumn column;
+    column.cells = cells;
+    column.dtype = dtype == "f64" ? detail::FrameKeyDtype::kFloat64 : detail::FrameKeyDtype::kInt64;
+    const auto ranks = detail::frame_key_polars_ranks(column);
+    for (auto& row : rows) {
+      row.start_rank = row.original_position < ranks.size() ? ranks[row.original_position] : 0;
+      row.start.reset();
+      row.start_exact.reset();
+    }
+    sort_rows(rows, options, true, false, true);
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      if (rows[i].original_position < order.size()) order[rows[i].original_position] = static_cast<double>(i);
+  }
+  for (const auto& source : rows)
+    for (const auto& target : rows) {
+      if (!same_case(source, target, false) || !source.completion_exact) continue;
+      if (!(order[source.original_position] < order[target.original_position])) continue;
+      const auto position = target.original_position;
+      if (position >= cells.size() || python::is_missing(cells[position])) continue;
+      const auto& done = *source.completion_exact;
+      const std::int64_t count = done.seconds * (nanoseconds ? 1000000000LL : 1000000LL) +
+                                 (nanoseconds ? done.nanoseconds : done.nanoseconds / 1000);
+      const auto completion = dtype == "f64" ? python::real(static_cast<double>(count)) : python::integer(count);
+      if (python::compare(completion, cells[position]) <= 0)
+        throw std::invalid_argument(std::string("AttributeError: '") + (dtype == "f64" ? "float" : "int") +
+                                    "' object has no attribute 'replace'\n\nThis error occurred in the following "
+                                    "expression:\n\tas_struct(" + detail::polars_frame_quoted(ts) + ", " +
+                                    detail::polars_frame_quoted(key + "_2") + ").python_udf()\n");
+    }
+}
+
+// pandas' get_concurrent_events_dataframe: the join of each case's rows with
+// the later ones, keeping rows without a gap, then the larger start of each
+// pair (an object column compares the pair's values with >= and raises the
+// first TypeError), whose Timestamp.timestamp() the first pair's value lacks.
+// No pair: an empty frame.
+std::optional<std::string> xes_typed_start_pandas_concurrent(const EventTable& table, const DfgTableOptions& options,
+                                                             const XesTypedStart& start) {
+  const auto rows = xes_typed_start_rows(table, options, start, false);
+  std::vector<std::size_t> kept;
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    const auto& row = rows[i];
+    const auto position = row.original_position;
+    if (position >= start.column.cells.size() || python::is_missing(start.column.cells[position])) continue;
+    if (!row.completion) continue;
+    if (options.reduce_columns ? !row.activity_value : !row_has_no_nulls(row)) continue;
+    kept.push_back(i);
+  }
+  const auto value = [&](std::size_t at) -> const python::Scalar& {
+    return start.column.cells[rows[at].original_position];
+  };
+  std::optional<std::string> first;
+  for (std::size_t a = 0; a < kept.size(); ++a)
+    for (std::size_t b = a + 1; b < kept.size(); ++b) {
+      if (!same_case(rows[kept[a]], rows[kept[b]], true)) continue;
+      const auto& left = value(kept[a]);
+      const auto& right = value(kept[b]);
+      std::string type;
+      switch (start.column.dtype) {
+        case detail::FrameKeyDtype::kInt64: type = "int"; break;
+        case detail::FrameKeyDtype::kFloat64: type = "float"; break;
+        case detail::FrameKeyDtype::kBool: type = "bool"; break;
+        case detail::FrameKeyDtype::kStr: type = "str"; break;
+        default: {
+          int order = 0;
+          try {
+            order = python::compare(left, right);
+          } catch (const python::TypeError&) {
+            throw std::invalid_argument("TypeError: '>=' not supported between instances of '" +
+                                        python::type_name(left) + "' and '" + python::type_name(right) + "'");
+          }
+          type = python::type_name(order >= 0 ? left : right);
+        }
+      }
+      if (!first) first = type;
+    }
+  if (first) return "AttributeError: '" + *first + "' object has no attribute 'timestamp'";
+  return std::nullopt;
+}
+
+// Round IT (observed black-box): an explicit start key naming no column of
+// an upload's frame, which the activity key names too. pandas' partial order
+// adds the start column as a copy of the timestamps and Polars aliases it, so
+// the activities read the timestamps; pandas' concurrency sorts by the
+// missing column first.
+std::optional<DfgTableOptions> added_start_activity(const EventTable& table, const DfgTableOptions& options,
+                                                    bool concurrent, DfgTableBackend backend) {
+  if (!detail::g_xes_frame_event_labels) return std::nullopt;
+  if (!options.start_timestamp_attribute || options.start_timestamp_attribute->empty()) return std::nullopt;
+  const auto& start = *options.start_timestamp_attribute;
+  if (options.activity_attribute != start || start == options.timestamp_attribute) return std::nullopt;
+  if (std::find(table.columns.begin(), table.columns.end(), start) != table.columns.end()) return std::nullopt;
+  if (std::find(table.columns.begin(), table.columns.end(), options.timestamp_attribute) == table.columns.end())
+    return std::nullopt;
+  if (concurrent && backend == DfgTableBackend::kPandas) throw std::invalid_argument("KeyError: '" + start + "'");
+  auto substituted = options;
+  substituted.activity_attribute = options.timestamp_attribute;
+  return substituted;
 }
 
 DfgPartialOrderResult discover_partial_table(const EventTable& table,
@@ -2848,13 +3199,43 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
     throw std::out_of_range(
         "DFG table discovery: eager first-following reduction requires @@index");
   }
+  if (const auto substituted = added_start_activity(table, options, false, backend))
+    return discover_partial_table(table, *substituted, backend);
+  if (const auto typed = xes_typed_start(table, options)) {
+    if (backend == DfgTableBackend::kPandas) xes_typed_start_pandas_partial(table, options, *typed);
+    if (!options.business_hours || typed->polars == "str")
+      throw std::invalid_argument(polars_start_plan_error(table, options, typed->polars, false, true));
+    polars_numeric_start_business(table, options, typed->column.cells, typed->polars, false);
+    DfgPartialOrderResult empty;
+    empty.backend = backend;
+    return empty;
+  }
   if (const auto numeric = csv_numeric_start(table, options)) {
     if (backend == DfgTableBackend::kPandas)
       throw std::invalid_argument(std::string("Invalid comparison between dtype=datetime64[") +
                                   (declared_datetime_unit(table, options.timestamp_attribute).value_or(false) ? "ns"
                                                                                                               : "us") +
                                   ", UTC] and ndarray");
-    throw std::invalid_argument(polars_numeric_start_error(table, options, *numeric, false));
+    if (!options.business_hours) throw std::invalid_argument(polars_numeric_start_error(table, options, *numeric, false));
+    std::vector<python::Scalar> cells;
+    cells.reserve(table.rows.size());
+    for (const auto& row : table.rows) {
+      const EventAttribute* cell = numeric->column < row.size() && row[numeric->column] ? &*row[numeric->column] : nullptr;
+      if (!cell || cell->is_null || cell->value.empty()) {
+        cells.push_back(python::none());
+        continue;
+      }
+      if (numeric->polars == "f64") {
+        cells.push_back(python::real(std::strtod(cell->value.c_str(), nullptr)));
+      } else {
+        auto parsed = python::integer_literal(cell->value);
+        cells.push_back(parsed ? *parsed : python::real(std::strtod(cell->value.c_str(), nullptr)));
+      }
+    }
+    polars_numeric_start_business(table, options, cells, numeric->polars, true);
+    DfgPartialOrderResult empty;
+    empty.backend = backend;
+    return empty;
   }
   auto rows = read_rows(table, options, backend, true, true, true, false);
   const auto missing_activities = label_frame_events(rows, table, options, backend);
@@ -2914,6 +3295,12 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
       pairs.push_back(std::move(pair));
     }
   }
+  // Round IT (observed black-box): pandas measures business hours with
+  // apply(axis=1), which gives an empty frame no pair kept; assigning it to
+  // the flow column raises.
+  if (backend == DfgTableBackend::kPandas && options.business_hours && pairs.empty())
+    throw std::invalid_argument("ValueError: Cannot set a DataFrame with multiple columns to the single column " +
+                                std::string("@@flow_time"));
   if (options.keep_first_following) {
     if (backend == DfgTableBackend::kPolars) {
       std::stable_sort(pairs.begin(), pairs.end(), [](const auto& lhs,
@@ -2978,6 +3365,19 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
   // The concurrency adapters use their conventional generated index; unlike
   // partial-order discovery this operation has no custom index parameter.
   effective_options.event_index_attribute = "@@index";
+  if (const auto substituted = added_start_activity(table, options, true, backend))
+    return discover_concurrent_table(table, *substituted, backend);
+  if (const auto typed = xes_typed_start(table, options)) {
+    if (!pandas) throw std::invalid_argument(polars_start_plan_error(table, options, typed->polars, true, true));
+    if (const auto error = xes_typed_start_pandas_concurrent(table, effective_options, *typed))
+      throw std::invalid_argument(*error);
+    DfgConcurrentResult empty;
+    empty.backend = backend;
+    empty.max_start_column = options.max_start_column;
+    empty.min_complete_column = options.min_complete_column;
+    empty.overlap_column = options.overlap_column;
+    return empty;
+  }
   if (const auto numeric = csv_numeric_start(table, options)) {
     if (!pandas)
       throw std::invalid_argument(polars_numeric_start_error(table, options, *numeric, true));

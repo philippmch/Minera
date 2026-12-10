@@ -22,6 +22,8 @@
 #include "xes_legacy_cell.hpp"
 #include "python_scalar.hpp"
 #include "performance_arithmetic.hpp"
+#include "frame_key_column.hpp"
+#include "polars_missing_column.hpp"
 
 namespace minera {
 namespace {
@@ -43,9 +45,9 @@ std::string_view start_timestamp(const Event& event,
             event, options.start_timestamp_attribute)) {
       return *value;
     }
-    throw std::invalid_argument(
-        "DFG discovery: event is missing start timestamp attribute '" +
-        options.start_timestamp_attribute + "'");
+    // pm4py's EventLog variant reads trace[i][start_timestamp_key] (round
+    // IT, observed black-box).
+    throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(options.start_timestamp_attribute));
   }
   const auto selector = options.timestamp_attribute.empty()
                             ? std::string_view("time:timestamp")
@@ -344,6 +346,15 @@ DfgPerformance discover_performance_dfg(
                                options.business_hour_slots_explicit,
                                "DFG discovery")
                          : std::vector<BusinessHourSlot>{};
+  // Round IT (observed black-box): an explicit start key naming a date
+  // column of an upload's frame reads convert_to_event_log of the frame,
+  // where a missing cell is NaT: the duration is NaN, kept as 0 by the
+  // variant's max, and business hours fail its conversion to int.
+  bool nat_starts = false;
+  if (dataframe && !options.start_timestamp_attribute.empty() && log.dataframe_columns)
+    for (const auto& column : log.dataframe_columns->columns)
+      if (column.key == options.start_timestamp_attribute && column.type == DataFrameColumnType::kDate)
+        nat_starts = true;
   for (const auto* trace_pointer :
        detail::traces_in_aggregation_order(log, dataframe)) {
     const auto& trace = *trace_pointer;
@@ -353,6 +364,12 @@ DfgPerformance discover_performance_dfg(
       const auto previous_complete_text = timestamp_value(previous, options);
       const double previous_complete =
           required_timestamp(previous_complete_text, "completion");
+      if (nat_starts && !dfg_event_field_value(current, options.start_timestamp_attribute)) {
+        if (options.use_business_hours)
+          throw std::invalid_argument("ValueError: cannot convert float NaN to integer");
+        observations[{activity_value(previous, options), activity_value(current, options)}].push_back(0.0);
+        continue;
+      }
       const auto current_start_text = start_timestamp(current, options);
       const double current_start =
           required_timestamp(current_start_text, "start");
@@ -909,6 +926,9 @@ void check_polars_frame_aggregation(const DfgStatisticalOptions& options) {
     return;
   if (options.dataframe_arithmetic && !options.frame_check_error.empty())
     throw std::invalid_argument(options.frame_check_error);
+  // Round IT: an explicit start key runs pm4py's EventLog variant on
+  // convert_to_event_log of the frame, which takes any aggregation name.
+  if (!options.start_timestamp_attribute.empty()) return;
   static const std::set<std::string> polars_keys = {"std", "var", "count", "len", "first", "last",
                                                      "n_unique", "product", "skew", "null_count"};
   if (!options.aggregation_key.empty()) {
@@ -961,6 +981,47 @@ void select_frame_aggregation(DfgPerformance& performance, const DfgStatisticalO
   }
 }
 
+// Round IT (observed black-box): the performance variant with an explicit
+// start key on an upload's frame reads convert_to_event_log of the frame
+// (pm4py's EventLog variant): a start column of no dates gives each event the
+// frame's object (an int of a float64 column its float, a gap NaN, a
+// valueless key of an XES object column None), and the first successive
+// event of the first trace with two subtracts the previous completion from it
+// (business hours: replace(tzinfo=None) on it). No such event: no edge.
+// nullopt outside that case; an empty string for the empty result.
+std::optional<std::string> typed_start_performance_error(const EventLog& log, const DfgStatisticalOptions& options) {
+  if (!options.dataframe_arithmetic || options.start_timestamp_attribute.empty() || !log.dataframe_columns)
+    return std::nullopt;
+  const auto& key = options.start_timestamp_attribute;
+  if (key == "concept:name" || key == "activity" || key == options.timestamp_attribute ||
+      (options.timestamp_attribute.empty() && key == "time:timestamp"))
+    return std::nullopt;
+  const auto keyed = frame_keyed_activities(log, key);
+  if (!keyed || keyed->column == DataFrameColumnType::kDate) return std::nullopt;
+  const bool xes = !log.dataframe_columns->csv_text;
+  for (std::size_t t = 0; t < keyed->log.traces.size() && t < log.traces.size(); ++t) {
+    if (keyed->log.traces[t].events.size() < 2) continue;
+    std::string type = keyed->types[t][1];
+    if (type.empty()) type = "str";
+    if (keyed->missing[t][1]) {
+      type = "float";
+      if (xes && keyed->column == DataFrameColumnType::kObject) {
+        const EventAttribute* field = nullptr;
+        for (const auto& attribute : log.traces[t].events[1].attributes)
+          if (attribute.key == key) field = &attribute;
+        if (field && detail::frame_key_is_valueless(detail::frame_key_cell(field, key))) type = "NoneType";
+      }
+    } else if (type == "int" && keyed->column == DataFrameColumnType::kFloat64) {
+      type = "float";
+    }
+    if (options.use_business_hours)
+      return type == "str" ? std::string("TypeError: str.replace() takes no keyword arguments")
+                           : "AttributeError: '" + type + "' object has no attribute 'replace'";
+    return "TypeError: unsupported operand type(s) for -: '" + type + "' and 'Timestamp'";
+  }
+  return std::string();
+}
+
 DfgStatisticalAnalysis discover_dfg_statistics_unselected(
     const EventLog& log, const DfgStatisticalOptions& options);
 
@@ -972,6 +1033,14 @@ DfgStatisticalAnalysis discover_dfg_statistics(
     return discover_dfg_statistics_unselected(log, options);
   check_polars_frame_aggregation(options);
   auto result = discover_dfg_statistics_unselected(log, options);
+  if (!options.start_timestamp_attribute.empty()) {
+    // Round IT: the EventLog variant's selection (convert_to_event_log of
+    // the frame for an explicit start key, see check_polars_frame_aggregation).
+    auto event_log = options;
+    event_log.frame_backend = DfgStatisticalOptions::FrameBackend::kNone;
+    select_frame_aggregation(result.performance_dfg, event_log);
+    return result;
+  }
   select_frame_aggregation(result.performance_dfg, options);
   return result;
 }
@@ -1047,15 +1116,29 @@ DfgStatisticalAnalysis discover_dfg_statistics_unselected(
   // pm4py's EventLog variants keyed by a typed column of an upload's frame
   // read its cells as Python objects (round BT).
   if (auto keyed = dfg_frame_keyed(log, options)) {
-    // convert_to_event_log gives each gap of a CSV upload's float64 column
+    // convert_to_event_log gives each gap of an upload's float64 column
     // its own NaN object, so pm4py's EventLog counters (native, triples,
     // case attributes) key one node per gap; the frame variants group the
     // column's values (round GT).
     const bool event_log_counter = options.variant == DfgStatisticalVariant::kNative ||
                                    options.variant == DfgStatisticalVariant::kFrequencyTriples ||
                                    options.variant == DfgStatisticalVariant::kCaseAttributes;
-    if (event_log_counter && log.dataframe_columns && log.dataframe_columns->csv_text)
-      distinct_float_gap_labels(*keyed);
+    // Round IT (observed black-box): an XES upload's log and frame shapes
+    // read convert_to_event_log of read_xes' frame alike.
+    if (event_log_counter && log.dataframe_columns) distinct_float_gap_labels(*keyed);
+    // A valueless key of an XES upload's object column is None there, one
+    // activity apart from the column's NaN gaps.
+    if (event_log_counter && log.dataframe_columns && !log.dataframe_columns->csv_text &&
+        keyed->column == DataFrameColumnType::kObject)
+      for (std::size_t t = 0; t < keyed->log.traces.size() && t < log.traces.size(); ++t)
+        for (std::size_t e = 0; e < keyed->log.traces[t].events.size() && e < log.traces[t].events.size(); ++e) {
+          if (!keyed->missing[t][e]) continue;
+          const EventAttribute* field = nullptr;
+          for (const auto& attribute : log.traces[t].events[e].attributes)
+            if (attribute.key == options.activity_attribute) field = &attribute;
+          if (field && detail::frame_key_is_valueless(detail::frame_key_cell(field, options.activity_attribute)))
+            keyed->log.traces[t].events[e].activity = "None";
+        }
     return frame_keyed_dfg_statistics(*keyed, options, &log);
   }
   DfgStatisticalAnalysis result;
@@ -1067,6 +1150,10 @@ DfgStatisticalAnalysis discover_dfg_statistics_unselected(
   } else if (options.variant == DfgStatisticalVariant::kPerformance) {
     if (options.dataframe_arithmetic && !options.frame_check_error.empty())
       throw std::invalid_argument(options.frame_check_error);
+    if (auto error = typed_start_performance_error(log, options)) {
+      if (!error->empty()) throw std::invalid_argument(*error);
+      return result;
+    }
     if (auto frame = frame_start_performance_dfg(log, log, options))
       result.performance_dfg = std::move(*frame);
     else

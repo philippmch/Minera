@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IS (2026-11-05 to 2026-12-09, cloud container)
+## Review-fix loop, rounds T–IT (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13453,6 +13453,93 @@ uploads and hfA lazy-frame sessions, each matched to pm4py when generated;
 313 fail on IR's binary). The 16 manifests replay 2,673 responses
 unchanged. Full build 0 errors; full ctest 735/735 (-j2, 47 min). No frontend or script change.
 Harness and probes: `review-harness/round-is/`.
+
+Round IT re-reviewed IS. IS's CI run 48423428309 passed every job
+(Windows and macOS included).
+IT1 the DFG table's partial order and concurrency (`/api/dfg-dataframe`)
+with a start key naming a typed non-date column of an XES upload's frame
+(`xes_typed_start` in `dfg_dataframe.cpp`; str, object, bool, int64,
+uint64, float64): rows sort by case, start and timestamp on the column's
+ranks (`frame_key_pandas_ranks`, gaps last). pandas' partial order raises
+`Invalid comparison between dtype=datetime64[us, UTC] and ndarray` for a
+numeric or bool column; a str column parses its texts as dates
+(element-wise mixed; "now" and "today" count as dates) and raises the
+comparison error `... and StringArray` when one fails, else `cannot
+subtract DatetimeArray from ndarray[object]`; an object column parses only
+when every value is a str that parses, else the first non-missing start of
+the join (left-major) raises `'<=' not supported between instances of
+'Timestamp' and 'T'`. With business hours a passing comparison with no
+kept pair raises `Cannot set a DataFrame with multiple columns to the
+single column @@flow_time` (for any start column, CSV included) and a
+kept pair `str.replace() takes no keyword arguments`. pandas' concurrency
+drops rows without start, completion or activity, takes max(axis=1)
+(`'>=' not supported ...` for mixed objects) and raises `'T' object has
+no attribute 'timestamp'` at the first pair (no pair: empty). Polars
+raises its plan errors (`- not allowed on {i64|u64|f64|bool} and
+datetime[μs, UTC]`, operands reversed for concurrency; `cannot compare
+'date/datetime/time' to a string value ...` for String) with the resolved
+plan (`polars_start_plan_error`: ROW INDEX unless @@index is kept, the
+sorts and the column reduction as requested, each dtype's casts and
+context stack); with business hours a Boolean column raises the
+comparison SchemaError, a numeric one compares the completion cast to
+the column's numbers and raises `'float' object has no attribute
+'replace'` ('int') with the python_udf expression at a kept pair, else
+no pair (`polars_numeric_start_business`, CSV numeric start columns
+too). An activity key equal to a start key that names no column reads
+the timestamps (pandas concurrency: `KeyError`).
+IT2 the table's graph with typed start keys on XES frames
+(`pandas_typed_start`, `polars_typed_start`): pandas' shifted types (int
+to float, a gap 'float', a valueless key of an object column 'NoneType')
+and ranks, Polars' all-valueless object column a String column.
+IT3 native, frequency triples, case attributes and the causal variants
+on XES log, dataframe and lazy-frame sessions read convert_to_event_log of
+read_xes' frame: each gap of a float64 key column its own node, a
+valueless key of an object column 'None' (`dfg_variants.cpp`).
+IT4 the performance variant with an explicit start key
+(`dfg_start_timestamp_attribute`) runs pm4py's EventLog variant on
+convert_to_event_log of the frame on every shape
+(`typed_start_performance_error`): a typed non-date start raises
+`unsupported operand type(s) for -: 'T' and 'Timestamp'` at the first
+trace with two events (business hours: `'T' object has no attribute
+'replace'`, str `str.replace() takes no keyword arguments`); a date
+column's gap (NaT) gives 0 and fails business hours with `cannot convert
+float NaN to integer`; a key no event holds is `KeyError: 'K'`; the
+aggregation is the EventLog variant's for every name (no Polars
+aggregation check, a single observation's stdev 0, unknown names the
+mean).
+Sweeps (`it/ct/poagg.py`, `dfgagg.py`, `dvs2.py`, `ddagg2.py`, final
+binary, 79,261 matching judgments emitted): `it/banks/itX` and `itY`
+(genxs.py), hfA, hfG, hfN and imV XES, hcH CSV; every shape and the
+sort, reduction and business-hours options: 0 differences except the
+declared printing. IS's lanes on the final binary are unchanged except
+the 14 hfN K4 judgments IS declared (now equal); IR's regression lanes
+unchanged (the gtP/guX lanes need round-gu's banks unpacked).
+Not fixed (declared): equal values printed differently (per pair tuple,
+pm4py keeps the first object it met: 1 against 1.0, -0.0 against 0.0;
+one c:alpha -0.0 per lane); imV typed (int) case ids on log and frame
+EventLog variants, where convert_to_event_log raises `the dataframe should
+(at least) contain a column of type string` (contract question); a uint64
+start column past int64 in Polars' business-hours cast; "now" and "today"
+are approximated as dates.
+Suite: the new IT test (`minera_server_review_it_tests`, 553
+cases, each matched to pm4py when generated; 523 fail on IS's
+binary). The 16 manifests replay 2,673 responses unchanged. Full build
+0 errors; full ctest 735/735 (-j2, 32 min), then the new test alone. No frontend or script change.
+Harness and probes: `review-harness/round-it/`.
+
+Next round (IU) should start by re-reviewing round IT:
+
+- IT's CI run;
+- start keys naming typed columns on the remaining routes that take one
+  (the frame performance DFG without the variant selection, cycle and
+  waiting times, the temporal profile) on XES and CSV uploads;
+- the DFG variants on XES uploads with typed (int) case ids, if a
+  contract is wanted (convert_to_event_log refuses them);
+- a timestamp key naming a non-date CSV column if a contract is wanted
+  (declared in IP);
+- optionally np.cov's OpenBLAS summation order for narrow date KDEs.
+
+Previous list for round IT (kept for its older items):
 
 Next round (IT) should start by re-reviewing round IS:
 
