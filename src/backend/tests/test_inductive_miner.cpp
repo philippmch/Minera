@@ -618,8 +618,19 @@ void public_event_data_projection_preserves_strict_errors_and_literal_keys() {
       for (const auto& cell : table.rows[0]) if (cell) item.fields.push_back(*cell);
       stream.events.push_back(std::move(item));
       const auto lazy = LazyEventTable::from_table(table);
-      for (const auto view : {EventDataView(table), EventDataView(stream), EventDataView(lazy)})
-        assert(throws([&] { (void)prepare_inductive_event_log(view, options); }));
+      // An empty text case id or activity is a value (round IV: pandas
+      // groups '' as a case and pm4py mines '' as a label); an empty
+      // timestamp stays an error.
+      const bool empty_label = invalid == 2 && column < 2;
+      for (const auto view : {EventDataView(table), EventDataView(stream), EventDataView(lazy)}) {
+        if (!empty_label) {
+          assert(throws([&] { (void)prepare_inductive_event_log(view, options); }));
+          continue;
+        }
+        const auto prepared = prepare_inductive_event_log(view, options);
+        assert(prepared.traces.size() == 1 && prepared.traces[0].events.size() == 1);
+        assert(column == 0 ? prepared.traces[0].case_id.empty() : prepared.traces[0].events[0].activity.empty());
+      }
       assert(table.rows == original && lazy.materialize().rows == original);
     }
   auto bad_time = table_from_rows({"case", "act", "when"}, {

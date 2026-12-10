@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace minera {
@@ -43,6 +44,11 @@ struct DataFrameColumn {
   // (read_csv's integer parse, upcast by a gap): its "-0" reads 0.0, where a
   // column parsed as floats reads -0.0 (round HN, observed black-box).
   bool integer_cells = false;
+  // A CSV column read_csv keeps as written (ints past int64 beside a gap or a
+  // negative cell, pandas 3 str): its blank cells are '' and its NA
+  // spellings their text, values rather than NaN (round IU/IV, observed
+  // black-box). Only for ordinary attribute columns.
+  bool literal_text = false;
 };
 
 // The event columns of a log's frame. For a CSV log (csv_text) the cells are
@@ -75,6 +81,10 @@ struct DataFrameColumns {
   // (format_dataframe only copies it to concept:name as text): ints of an
   // int column are ints there (observed black-box).
   DataFrameColumnType activity_type = DataFrameColumnType::kString;
+  // The header of a CSV activity column read_csv keeps as written (ints past
+  // int64 beside a gap or a negative cell): its blank and NA texts are
+  // activities (round IV). Empty otherwise.
+  std::string literal_activity_key;
   // A CSV frame's column names in its order: read_csv's header (`case:`
   // columns included), then format_dataframe's copies case:concept:name,
   // concept:name and time:timestamp that the header lacks (a column of that
@@ -83,6 +93,15 @@ struct DataFrameColumns {
   // each key over the converted event stream.
   std::vector<std::string> order;
 };
+
+// Whether `key` names a CSV event column read_csv keeps as written
+// (DataFrameColumn::literal_text): its blank and NA texts are values.
+[[nodiscard]] inline bool literal_text_column(const DataFrameColumns* frame, std::string_view key) {
+  if (!frame || !frame->csv_text) return false;
+  for (const auto& column : frame->columns)
+    if (column.key == key && column.literal_text) return true;
+  return !frame->literal_activity_key.empty() && frame->literal_activity_key == key;
+}
 
 // The event columns of an XES log's frame (read_xes): every event key other
 // than the selected activity and timestamp, typed as pandas types a column of

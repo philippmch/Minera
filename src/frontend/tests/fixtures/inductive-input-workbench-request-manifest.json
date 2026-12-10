@@ -6386,7 +6386,7 @@
         "bytes": 6248,
         "sha256": "ec4a266aa04514c5dde3ddcae3f6e39ab3134bc84839ca2f7b32d51c84c9a012"
       },
-      "expected_status": 400,
+      "expected_status": 200,
       "input": {
         "filename": "owned-flat-case-empty.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/inputs/owned-flat-case-empty.json",
@@ -6396,15 +6396,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "19892",
+        "Content-Length": "38337",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-flat-case-empty.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-case-empty.response.json",
-        "bytes": 19892,
-        "sha256": "478f0406d4072f45a28ee6500ab83d1520b2efe2cf432a020fac6c8db83854ab",
-        "status": 400
+        "bytes": 38337,
+        "sha256": "de0ea0f4c6182bc86cecf0ab6409a887e51692915eaf59e956a2f32f7ede707f",
+        "status": 200
       },
       "family": "inductive",
       "variant": "log",
@@ -6412,12 +6412,38 @@
       "adapter": "dataframe",
       "input_shape": "dataframe",
       "input_format": "table",
-      "computed": false,
-      "error": {
-        "type": "native_error",
-        "message": "inductive miner: case id field 'batch' is missing or null at row 0"
-      },
-      "exports": {}
+      "computed": true,
+      "error": null,
+      "exports": {
+        "bpmn": {
+          "filename": "typed-flat-case-empty.bpmn.bpmn",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-case-empty.bpmn.bpmn",
+          "bytes": 5321,
+          "sha256": "be0296fa4556f71560fbf00656d5fd92f4f15d75f0d2f8d114d8be528c55a914",
+          "format": "bpmn"
+        },
+        "pnml": {
+          "filename": "typed-flat-case-empty.pnml.pnml",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-case-empty.pnml.pnml",
+          "bytes": 2534,
+          "sha256": "f1dbff829c4037a657e3b1f18037b6661752dab3389509f5ec64027ee92bdec4",
+          "format": "pnml"
+        },
+        "ptml": {
+          "filename": "typed-flat-case-empty.ptml.ptml",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-case-empty.ptml.ptml",
+          "bytes": 686,
+          "sha256": "188b9cae6f07df4d5a8c091c998b2c004322764341b95bba3c413df26e151565",
+          "format": "ptml"
+        },
+        "source_xes": {
+          "filename": "typed-flat-case-empty.source_xes.xes",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-case-empty.source_xes.xes",
+          "bytes": 896,
+          "sha256": "da83ae24aa0b86e8d627607c404bbbc1d31ce7c65ee5ed50d2db0af5bfdfa66b",
+          "format": "xes"
+        }
+      }
     },
     {
       "id": "typed-flat-activity-missing",
@@ -6578,7 +6604,7 @@
         "bytes": 6252,
         "sha256": "db4091d906a94417e1bc373ee8ea315934bc0354428e0e60276d5c1af4401efc"
       },
-      "expected_status": 400,
+      "expected_status": 200,
       "input": {
         "filename": "owned-flat-activity-empty.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/inputs/owned-flat-activity-empty.json",
@@ -6588,15 +6614,15 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "19897",
+        "Content-Length": "38018",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "typed-flat-activity-empty.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-activity-empty.response.json",
-        "bytes": 19897,
-        "sha256": "a490363ba7b850359a857ab249c01cfa5b71ef2c9489ab22bfe601af0e022d0d",
-        "status": 400
+        "bytes": 38018,
+        "sha256": "96bf14e347da32effc43abd9a4885684e6e99578fadf0386defaf38f78bb243e",
+        "status": 200
       },
       "family": "inductive",
       "variant": "log",
@@ -6604,12 +6630,38 @@
       "adapter": "dataframe",
       "input_shape": "dataframe",
       "input_format": "table",
-      "computed": false,
-      "error": {
-        "type": "native_error",
-        "message": "inductive miner: activity field 'phase' is missing or null at row 0"
-      },
-      "exports": {}
+      "computed": true,
+      "error": null,
+      "exports": {
+        "bpmn": {
+          "filename": "typed-flat-activity-empty.bpmn.bpmn",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-activity-empty.bpmn.bpmn",
+          "bytes": 4990,
+          "sha256": "5b8acee186b5f0a2420aefac09db212584e998983d39e8b7fb06c5f74201582c",
+          "format": "bpmn"
+        },
+        "pnml": {
+          "filename": "typed-flat-activity-empty.pnml.pnml",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-activity-empty.pnml.pnml",
+          "bytes": 2609,
+          "sha256": "96ee12d0d272454a6e98b86d5c6719301f6b7d46450645d47948fdc938342b1a",
+          "format": "pnml"
+        },
+        "ptml": {
+          "filename": "typed-flat-activity-empty.ptml.ptml",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-activity-empty.ptml.ptml",
+          "bytes": 784,
+          "sha256": "72c63bf0e6a103ab14df2f51b97d6cdf1e972cb4e465900ee9128498108fa9cb",
+          "format": "ptml"
+        },
+        "source_xes": {
+          "filename": "typed-flat-activity-empty.source_xes.xes",
+          "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/typed-flat-activity-empty.source_xes.xes",
+          "bytes": 839,
+          "sha256": "eeff5a0ff6a43ab442330d95cc091669204df4e4b5e3db83e588708cb0469e52",
+          "format": "xes"
+        }
+      }
     },
     {
       "id": "typed-flat-timestamp-missing",

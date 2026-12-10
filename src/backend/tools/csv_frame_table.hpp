@@ -194,14 +194,22 @@ inline std::optional<minera::EventTable> csv_frame_table(const minera::ActiveEve
 // holds them (round BN, observed black-box: the DFG adapters without column
 // reduction drop a row with any, the pandas batches drop a row without a
 // resource and the Polars ones group it under a null resource).
-inline void mark_csv_nan_cells(minera::EventTable& table) {
+// A column read_csv keeps as written holds its blank and NA texts as values
+// (literal_text, round IV).
+inline void mark_csv_nan_cells(minera::EventTable& table, const minera::DataFrameColumns* frame = nullptr) {
+  std::vector<char> literal(table.columns.size(), 0);
+  for (std::size_t index = 0; index < table.columns.size(); ++index)
+    if (minera::literal_text_column(frame, table.columns[index])) literal[index] = 1;
   for (auto& row : table.rows)
-    for (auto& cell : row)
+    for (std::size_t index = 0; index < row.size(); ++index) {
+      auto& cell = row[index];
+      if (index < literal.size() && literal[index]) continue;
       if (cell && !cell->is_null && cell->kind == minera::AttributeKind::kString &&
           minera::is_pandas_csv_na_text(cell->value)) {
         cell->value.clear();
         cell->is_null = true;
       }
+    }
 }
 
 // A CSV frame's present cells as read_csv typed their columns (the table
@@ -242,7 +250,7 @@ inline void type_csv_frame_cells(minera::EventTable& table, const minera::DataFr
 inline std::optional<minera::EventTable> indexed_csv_frame_table(const minera::ActiveEventSource& source) {
   auto table = csv_frame_table(source, true);
   if (!table) return table;
-  mark_csv_nan_cells(*table);
+  mark_csv_nan_cells(*table, source.checked_log().dataframe_columns.get());
   const auto& log = source.checked_log();
   if (log.dataframe_columns)
     type_csv_frame_cells(*table, *log.dataframe_columns, source.selectors().activity_key);

@@ -623,7 +623,8 @@ std::optional<detail::PlusCell> csv_typed_cell(const DataFrameColumn& column, co
   using detail::PlusCellKind;
   PlusCell cell;
   const auto type = column.type;
-  if (!text || text->empty() || (type == DataFrameColumnType::kString && is_pandas_csv_na_text(*text))) {
+  if (!text || (!column.literal_text &&
+                (text->empty() || (type == DataFrameColumnType::kString && is_pandas_csv_na_text(*text))))) {
     cell.kind = polars ? PlusCellKind::kNone
                        : type == DataFrameColumnType::kDate ? PlusCellKind::kNaT : PlusCellKind::kNaN;
     return cell;
@@ -3921,7 +3922,7 @@ HeuristicsNet discover_heuristics_net_csv_frame(
       for (auto& event : trace.events)
         for (auto& cell : event.attributes) {
           if (cell.key != options.lifecycle_instance_attribute || cell.is_null) continue;
-          if (cell.value.empty() || is_pandas_csv_na_text(cell.value)) {
+          if (!instance_column->literal_text && (cell.value.empty() || is_pandas_csv_na_text(cell.value))) {
             cell.is_null = true;
           } else {
             auto typed = csv_dataframe_cell(*instance_column, cell.value);
@@ -4188,8 +4189,8 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
         const auto* number = std::get_if<double>(&attribute.typed_value);
         // read_csv's gaps (an empty cell or pandas' NA text): one NaN object
         // in an object column.
-        if (!attribute.is_null && !(number && std::isnan(*number)) && !attribute.value.empty() &&
-            !is_pandas_csv_na_text(attribute.value)) {
+        if (!attribute.is_null && !(number && std::isnan(*number)) &&
+            (listed->literal_text || (!attribute.value.empty() && !is_pandas_csv_na_text(attribute.value)))) {
           row[0] = attribute;
           if (objects)
             row[0] = EventAttribute{key, python::str(python::from_attribute(attribute)), AttributeKind::kString};

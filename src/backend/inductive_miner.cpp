@@ -2272,7 +2272,12 @@ std::string required_record_value(const EventRecord& record,
                                   std::string_view role,
                                   std::size_t row) {
   const auto* field = record.field(key);
-  if (!field || field->is_null || field->value.empty()) {
+  // An empty text activity or case id is a value for pandas (round IV,
+  // observed black-box: a CSV column read_csv keeps as written holds ''
+  // cells).
+  const bool empty_label = field && !field->is_null && field->value.empty() &&
+                           (role == "activity" || role == "case id") && field->kind == AttributeKind::kString;
+  if (!field || field->is_null || (field->value.empty() && !empty_label)) {
     throw std::invalid_argument(
         "inductive miner: " + std::string(role) + " field '" +
         std::string(key) + "' is missing or null at row " +

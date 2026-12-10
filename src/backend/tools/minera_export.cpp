@@ -6817,7 +6817,7 @@ int run_export_impl(int argc, char** argv, ExactExportState& exact) {
           const auto& source = frame_source;
           const bool pandas = params.dfg_backend == minera::DfgTableBackend::kPandas;
           frame = csv_frame_table(*source, pandas);
-          if (frame && pandas) mark_csv_nan_cells(*frame);
+          if (frame && pandas) mark_csv_nan_cells(*frame, source->checked_log().dataframe_columns.get());
           if (frame) {
             using Role = minera::FirstClassAttributeRole;
             auto& keys = params.dfg_table_options;

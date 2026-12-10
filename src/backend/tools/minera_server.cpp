@@ -4892,10 +4892,26 @@ std::vector<Result> in_constraint_order(const std::vector<Result>& results,
 // gaps, holds format_dataframe's typed cells (read_csv's NaN cells), as
 // discover_declare_typed_frame reads them; nullopt where the column is text
 // without gaps (the frame's texts answer).
+// The key column of a CSV upload read_csv keeps as written ('' cells and NA
+// texts as values): pm4py's Polars Declare keys its rules as pandas' does,
+// a pair whose second activity is '' under its first alone (round IV,
+// observed black-box).
+bool csv_literal_declare_key(const MinedSession& session, const minera::DeclareDiscoveryOptions& options) {
+  if (!session.active_source || session.active_source->file().format != "csv") return false;
+  const auto& log = session.active_source->checked_log();
+  const auto* frame = log.dataframe_columns.get();
+  if (!frame) return false;
+  const auto& key = options.activity_key;
+  if (key.empty() || key == "concept:name" || key == "activity" || key == session.active_source->selectors().activity_key)
+    return !frame->literal_activity_key.empty();
+  return minera::literal_text_column(frame, key);
+}
 bool csv_typed_declare_input(const MinedSession& session, const minera::DeclareDiscoveryOptions& options) {
-  return session.active_source && session.active_source->file().format == "csv" &&
-         session.active_source->selected_kind() == minera::EventDataKind::kEventTable &&
-         !options.considered_activities;
+  if (!session.active_source || session.active_source->file().format != "csv" || options.considered_activities)
+    return false;
+  const auto kind = session.active_source->selected_kind();
+  return kind == minera::EventDataKind::kEventTable ||
+         (kind == minera::EventDataKind::kLazyEventTable && csv_literal_declare_key(session, options));
 }
 std::optional<minera::TypedDeclareResult> csv_typed_declare(const MinedSession& session,
                                                             const minera::DeclareDiscoveryOptions& options) {
@@ -4967,7 +4983,8 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
     if (at >= row.size()) continue;
     auto& cell = row[at];
     if (!cell) cell = minera::EventAttribute{key, "", minera::AttributeKind::kString};
-    if (cell->is_null || cell->value.empty() || minera::is_pandas_csv_na_text(cell->value)) {
+    if (cell->is_null ||
+        (!column->literal_text && (cell->value.empty() || minera::is_pandas_csv_na_text(cell->value)))) {
       changed = true;
       cell->value.clear();
       cell->is_null = true;
@@ -5458,11 +5475,20 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // model and its conformance (discover_declare_typed_frame), whose errors
     // fail the mine.
     std::optional<minera::TypedDeclareResult> declare_typed;
+    // Round IV: a default key over an activity column read_csv keeps as
+    // written ('' activities) too. Where its conformance raises (a key
+    // collapsed to its first activity unpacked), the legacy mine stays
+    // standing (the HS rule) on the older text model (declared).
+    const bool declare_literal_activity =
+        !xes_input && log.dataframe_columns && !log.dataframe_columns->literal_activity_key.empty() &&
+        (params.declare_options.activity_key.empty() || params.declare_options.activity_key == "concept:name");
     if (!xes_input && !params.declare_options.considered_activities &&
-        csv_keyed_family(log, params.declare_options.activity_key) &&
+        (csv_keyed_family(log, params.declare_options.activity_key) || declare_literal_activity) &&
         params.declare_conformance_options.activity_key == params.declare_options.activity_key)
       if (const auto frame = formatted_csv_frame_table(*active_source))
         declare_typed = minera::discover_declare_typed_frame(*frame, params.declare_options);
+    if (declare_typed && declare_literal_activity && !declare_typed->conformance.error.empty())
+      declare_typed.reset();
     // Round HE: an XES upload's log shape (the hybrid legacy log) keyed by
     // an attribute of other values than text keys the rules frame by the
     // objects its importer stores (discover_declare_typed_log).
@@ -8484,10 +8510,11 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
     }
   } else {
     const auto type = minera::csv_frame_label_type(require_prepared_log(session), key);
+    const bool literal = minera::literal_text_column(require_prepared_log(session).dataframe_columns.get(), key);
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
       if (at >= table.rows[r].size() || !table.rows[r][at]) continue;
       const auto& cell = *table.rows[r][at];
-      if (cell.is_null || minera::is_pandas_csv_na_text(cell.value)) labels[r] = std::optional<std::string>();
+      if (cell.is_null || (!literal && minera::is_pandas_csv_na_text(cell.value))) labels[r] = std::optional<std::string>();
       else if (type) {
         auto label = minera::csv_frame_cell_label(*type, key, cell.value, false);
         zero_row[r] = label && *type == minera::DataFrameColumnType::kFloat64 && is_zero(*label);
@@ -8546,6 +8573,7 @@ std::optional<minera::EventTable> csv_frame_keyed_table(const MinedSession& sess
   if (found == table.columns.end()) return std::nullopt;
   const auto at = static_cast<std::size_t>(found - table.columns.begin());
   const auto type = minera::csv_frame_label_type(require_prepared_log(session), key);
+  const bool literal = minera::literal_text_column(require_prepared_log(session).dataframe_columns.get(), key);
   bool changed = false;
   if (zero_printed) zero_printed->assign(table.rows.size(), std::nullopt);
   bool negative_zero = false, positive_zero = false;
@@ -8554,7 +8582,7 @@ std::optional<minera::EventTable> csv_frame_keyed_table(const MinedSession& sess
     if (at >= row.size() || !row[at] || (row[at]->is_null && !conformance)) continue;
     auto& cell = *row[at];
     std::optional<std::string> label;
-    if (!cell.is_null && !minera::is_pandas_csv_na_text(cell.value))
+    if (!cell.is_null && (literal || !minera::is_pandas_csv_na_text(cell.value)))
       label = type ? minera::csv_frame_cell_label(*type, key, cell.value, false) : cell.value;
     if (zero_printed && !conformance && label && type == minera::DataFrameColumnType::kFloat64 &&
         (*label == "0.0" || *label == "-0.0")) {
@@ -16686,7 +16714,7 @@ void handle_dfg_dataframe(const httplib::Request& request,
     // reduction drop a row with any (round BN, observed black-box).
     auto frame_table = params.dfg_backend == minera::DfgTableBackend::kPandas
                            ? csv_frame_table(*session) : std::nullopt;
-    if (frame_table) mark_csv_nan_cells(*frame_table);
+    if (frame_table) mark_csv_nan_cells(*frame_table, session->active_source->checked_log().dataframe_columns.get());
     // pandas names the activities str() of the frame's cells (round BT).
     const minera::EventLog* csv_frame = frame_table ? &session->active_source->checked_log() : nullptr;
     const auto& table = frame_table ? *frame_table : *table_view.table();
@@ -16761,7 +16789,7 @@ void handle_dfg_dataframe(const httplib::Request& request,
         // (format_dataframe's order), not by a sort on the start key (round
         // FS, observed black-box).
         auto polars_frame = csv_frame_table(*session);
-        if (polars_frame) mark_csv_nan_cells(*polars_frame);
+        if (polars_frame) mark_csv_nan_cells(*polars_frame, session->active_source->checked_log().dataframe_columns.get());
         const auto lazy_view = cached_source_view(*session,minera::EventDataKind::kLazyEventTable);
         const auto frame_lazy = polars_frame ? std::optional<minera::LazyEventTable>(
                                                    minera::LazyEventTable::from_table(*polars_frame))

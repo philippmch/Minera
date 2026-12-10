@@ -84,7 +84,8 @@ inline void check_plus_plus_csv_frame(const ActiveEventSource& source, const Heu
   // Round HY: so does a `case:` column (to_event_log moves it to the trace).
   if (options.activity_attribute.starts_with("case:")) return;
   const auto text = [&](const EventTable::Row& row, std::size_t at) -> const std::string* {
-    if (at >= row.size() || !row[at] || row[at]->is_null || is_pandas_csv_na_text(row[at]->value)) return nullptr;
+    if (at >= row.size() || !row[at] || row[at]->is_null) return nullptr;
+    if (!literal_text_column(&frame, table->columns[at]) && is_pandas_csv_na_text(row[at]->value)) return nullptr;
     return &row[at]->value;
   };
   // Cases in the frame's order (format_dataframe sorts them by first row),

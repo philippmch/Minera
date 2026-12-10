@@ -3220,6 +3220,16 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_iu_tests minera_server)
     add_test(NAME minera_server_review_iu_tests
              COMMAND minera_server_review_iu_tests $<TARGET_FILE:minera_server>)
+    # Round IV: CSV columns read_csv keeps as written on the frame routes,
+    # Declare keys, the DFG table and empty text labels.
+    add_executable(minera_server_review_iv_tests
+      src/backend/tests/test_server_review_iv.cpp)
+    target_include_directories(minera_server_review_iv_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_iv_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_iv_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_iv_tests minera_server)
+    add_test(NAME minera_server_review_iv_tests
+             COMMAND minera_server_review_iv_tests $<TARGET_FILE:minera_server>)
     # Round CW: rework, boundary activities and cycle time on upload frames.
     add_executable(minera_server_upload_frame_routes_tests
       src/backend/tests/test_server_upload_frame_routes.cpp)

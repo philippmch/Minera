@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IU (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–IV (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13576,6 +13576,78 @@ cases, each matched to pm4py when generated; 123 fail on IT's
 binary). The 16 manifests replay 2,673 responses unchanged. Full build
 0 errors; full ctest 736/736 (-j2, 36 min), then the new test alone. No frontend or script change.
 Harness and probes: `review-harness/round-iu/`.
+
+Round IV re-reviewed IU. IU's CI run 48460241889 passed every job
+(Windows and macOS included).
+IV1 the frame views of a CSV upload keep the texts of a column read_csv
+keeps as written (ints past int64 beside a gap, a negative cell or an NA
+spelling: pandas 3 `str`): its '' cells and NA spellings are values, not
+NaN, on the pandas and Polars frame tables (`mark_csv_nan_cells`, the
+keyed and MSD tables, the typed Heuristics/Heuristics++ cells, the DFG
+table's typed start). `DataFrameColumn::literal_text` and
+`DataFrameColumns::literal_activity_key` mark them
+(`literal_text_column`); the importer sets them and restores each row's
+table text.
+IV2 the Inductive Miner takes an empty text activity or case id
+(`required_record_value`): pandas groups '' as a case and pm4py mines ''
+as a label. This also changes two inductive-input fixtures
+(`typed-flat-case-empty`, `typed-flat-activity-empty`: they were native
+errors, now they mine pm4py's trees `X( ->( 'X', 'Y' ), 'A', 'B' )` and
+`X( ->( 'X', 'Y' ), ->( 'A', '' ) )`); the manifest is refreshed.
+IV3 the DFG table's cost measure over a literal column reads it as text
+(pandas: `dtype 'str' does not support operation 'mean'`, or the object
+column's `agg function failed`), and a '' start is a value.
+IV4 Declare keyed by a literal column, on lazy-frame sessions too: pm4py
+files a binary rule whose second activity is '' under its first activity
+alone, and its conformance then raises (`too many values to unpack
+(expected 2)` or `string index out of range`); the typed frame Declare now
+serves those keys on both shapes.
+IV5 a literal case or activity column of the CSV upload itself ('' cases
+and activities): the frame views and the log-shape families keep them; on
+the log shape a default-key Declare goes through the typed frame model.
+Sweeps (`iv/ct/csvk.py`, `csvk2.py`, `csvfam.py`, `dfgagg.py`,
+`poagg.py`, `ivx.py`; final binary, 31,334 judgments emitted): new banks
+ivL (80 CSVs, K1-K6 literal and control columns: gap/neg/na/mix,
+uint64, float, object), ivA (the activity column literal) and ivC (the
+case column literal): every family keyed by K1-K6 on the frame shapes,
+the log-shape families, the DFG table (frequency, performance, cost),
+statistics and features. 0 differences except the declared ones below
+(before: frame families read '' and NA texts as NaN, the DFG table dropped
+'' pairs).
+Not fixed (declared): a default-key Declare on the log shape over a literal
+activity column keeps the older text model where pm4py's conformance
+raises (43 ivA mines; the legacy mine must stand, HS); Inductive's message
+class on an object column (2 judgments, pre-existing); the DFG table's
+cost measure with `cost_attribute` equal to the activity key (pandas
+fillna(0) turns gap activities into "0"; Polars raises a duplicate-name
+ComputeError with its plan): 26 pandas and 480 Polars judgments;
+Heuristics h_K3/hpp_K3 with an all-gap key (20 each, pm4py raises).
+Suite: the new IV test (`minera_server_review_iv_tests`, 287
+cases, each matched to pm4py when generated; 241 checks fail on IU's
+binary). Frontend: the inductive-input fixtures only. The 16 manifests replay 2,671 responses unchanged and the 2 IV2
+fixtures changed (refreshed; vitest for the inductive-input workbench
+passes). Full build 0 errors (676 steps); full ctest 736/737 (-j2, 39 min):
+`minera_inductive_miner_tests` held the old contract that an empty case or
+activity text throws; it now expects IV2's '' labels (an empty timestamp
+still throws) and passes, as does the new IV test.
+Harness and probes: `review-harness/round-iv/`.
+
+Next round (IW) should start by re-reviewing round IV:
+
+- IV's CI run;
+- Heuristics and Heuristics++ keyed by the CSV case column under its own
+  header fail natively on every shape ("event is missing activity
+  attribute 'cid'") while pm4py mines it;
+- Heuristics classic on a log where every trace has one event: native
+  returns no activities, pm4py lists them;
+- the DFG table's cost measure with `cost_attribute` equal to the activity
+  key (pandas fillna(0) on activities; Polars duplicate-name ComputeError);
+- `case:` (trace) attribute columns read as written;
+- the older items: cycle time with an explicit start key on lazy frames,
+  the DFG variants with int case ids on XES, timestamp keys naming non-date
+  CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round IV (kept for its older items):
 
 Next round (IV) should start by re-reviewing round IU:
 

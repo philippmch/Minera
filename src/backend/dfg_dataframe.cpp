@@ -559,9 +559,11 @@ std::optional<PandasTypedStart> pandas_typed_start(const EventTable& table, cons
   std::vector<python::Scalar> cells;
   PandasTypedStart result;
   result.name = name;
+  // A column read_csv keeps as written holds '' cells (round IV).
+  const bool literal = literal_text_column(g_csv_frame->dataframe_columns.get(), name);
   for (const auto& row : table.rows) {
     const EventAttribute* cell = at < row.size() && row[at] ? &*row[at] : nullptr;
-    if (!cell || cell->is_null || cell->value.empty()) {
+    if (!cell || cell->is_null || (cell->value.empty() && !literal)) {
       cells.push_back(python::none());
       result.shifted_types.push_back("float");
       continue;
@@ -1553,10 +1555,12 @@ std::optional<TypedCost> typed_cost(const EventTable& table, const DfgTableOptio
       case DataFrameColumnType::kObject: result.dtype = "object"; break;
       case DataFrameColumnType::kDate: result.dtype = "date"; break;
     }
+    // A column read_csv keeps as written holds '' cells (round IV).
+    const bool literal = literal_text_column(g_csv_frame->dataframe_columns.get(), name);
     for (const auto& row : table.rows) {
       TypedCost::Cell cell;
       const EventAttribute* field = at < row.size() && row[at] ? &*row[at] : nullptr;
-      if (!field || field->is_null || field->value.empty()) {
+      if (!field || field->is_null || (field->value.empty() && !literal)) {
         result.gaps = true;
       } else {
         auto scalar = python::from_attribute(csv_dataframe_cell(column, field->value));

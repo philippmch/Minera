@@ -2597,6 +2597,8 @@ CsvEventData import_csv_event_data_impl(
   std::vector<std::optional<std::string>> activities;
   ReferenceCsvColumnKind case_kind = ReferenceCsvColumnKind::kText;
   bool case_ints = false;
+  bool case_kept_literal = false;
+  bool activity_kept_literal = false;
   ReferenceCsvColumnKind activity_kind = ReferenceCsvColumnKind::kText;
   bool activity_ints = false;
   between_passes();
@@ -2606,6 +2608,7 @@ CsvEventData import_csv_event_data_impl(
     bool case_literal = false;
     auto typed_cases = infer_reference_column(case_tokens, &case_padded_na, &case_literal);
     case_kind = typed_cases.kind;
+    case_kept_literal = case_literal;
     if (case_kind == ReferenceCsvColumnKind::kObject && !case_literal) {
       case_ints = true;
       for (std::size_t i = 0; i < typed_cases.text.size() && case_ints; ++i)
@@ -2616,6 +2619,7 @@ CsvEventData import_csv_event_data_impl(
     bool activity_literal = false;
     auto typed_activities = infer_reference_column(activity_tokens, &activity_padded_na, &activity_literal);
     activity_kind = typed_activities.kind;
+    activity_kept_literal = activity_literal;
     if (activity_kind == ReferenceCsvColumnKind::kObject && !activity_literal) {
       activity_ints = true;
       for (std::size_t i = 0; i < typed_activities.text.size() && activity_ints; ++i)
@@ -2706,6 +2710,10 @@ CsvEventData import_csv_event_data_impl(
         column.type = role == FirstClassAttributeRole::kTimestamp
                           ? DataFrameColumnType::kDate
                           : column_type(case_kind, case_ints);
+        // Round IV (observed black-box): a case column read_csv keeps as
+        // written holds its blank and NA texts as case ids in the frame.
+        column.literal_text = role == FirstClassAttributeRole::kCaseId && case_kept_literal &&
+                              column.type == DataFrameColumnType::kString;
         unique = keys.insert(column.key).second && unique;
         columns->columns.push_back(std::move(column));
         return;
@@ -2758,6 +2766,10 @@ CsvEventData import_csv_event_data_impl(
           const auto found = std::find(header.begin(), header.end(), key);
           return static_cast<std::size_t>(found - header.begin());
         };
+        // Round IV: the frame views read the table's cells, so they keep
+        // that text too (the table cleared NA spellings) and skip the NaN
+        // marking (literal_text).
+        column.literal_text = true;
         for (auto& row : pending) {
           const auto cell = std::find_if(row.na_cells.begin(), row.na_cells.end(),
                                          [&](const auto& entry) { return entry.first == index; });
@@ -2766,6 +2778,7 @@ CsvEventData import_csv_event_data_impl(
           const auto at = std::find_if(attributes.begin(), attributes.end(),
                                        [&](const EventAttribute& attribute) { return place(attribute.key) > index; });
           attributes.insert(at, EventAttribute{header[index], cell->second, AttributeKind::kString});
+          if (index < row.table_row.size() && row.table_row[index]) row.table_row[index]->value = cell->second;
         }
       }
       unique = keys.insert(column.key).second && unique;
@@ -2847,6 +2860,10 @@ CsvEventData import_csv_event_data_impl(
       columns->columns.push_back(std::move(copy));
     }
     columns->activity_type = column_type(activity_kind, activity_ints);
+    // Round IV: an activity column read_csv keeps as written holds its blank
+    // and NA texts as activities (observed black-box).
+    if (activity_kept_literal && columns->activity_type == DataFrameColumnType::kString)
+      columns->literal_activity_key = header[activity_index];
     // A column the copies replace leaves its place: the copies follow the
     // header's other columns (round BO, observed black-box).
     columns->order.clear();
