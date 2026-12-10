@@ -339,8 +339,30 @@ std::string check(const BankCase& item) {
 }
 }  // namespace
 
+// Round JA: an empty label keeps its separator in a place key, so places
+// whose activity sets differ only by '' never share a key.
+std::size_t check_empty_label_keys() {
+  using Kind = ReferenceGeneticPlaceKind;
+  const ReferenceGeneticPlace with_empty{Kind::kShared, "", {"", "a"}, {"b"}};
+  const ReferenceGeneticPlace without{Kind::kShared, "", {"a"}, {"b"}};
+  const ReferenceGeneticPlace output_empty{Kind::kOutput, "a", {}, {"", "b"}};
+  const ReferenceGeneticPlace output{Kind::kOutput, "a", {}, {"b"}};
+  std::size_t failures = 0;
+  const auto expect = [&](const ReferenceGeneticPlace& place, const std::string& key) {
+    if (reference_genetic_place_key(place) == key) return;
+    ++failures;
+    std::cerr << "place key " << reference_genetic_place_key(place) << " != " << key << '\n';
+  };
+  expect(with_empty, "p:,a:b");
+  expect(without, "p:a:b");
+  expect(output_empty, "o:a:,b");
+  expect(output, "o:a:b");
+  expect({Kind::kInput, "", {"", ""}, {}}, "i::,");
+  return failures;
+}
+
 int main() {
-  std::size_t calls = 0, failures = 0;
+  std::size_t calls = 0, failures = check_empty_label_keys();
   for (const auto& item : cases()) {
     ++calls;
     const auto failure = item.kind == "partition" ? check_partition(item) : check(item);

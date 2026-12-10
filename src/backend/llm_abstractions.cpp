@@ -710,8 +710,52 @@ struct DescribedColumn {
   ColumnClass kind = ColumnClass::kInfer;
 };
 
+// A frame cell as Python holds it, from str() of the cell and its type name
+// (frame_keys' `printed` and `types`; "" for a str).
+python::Scalar typed_cell(const std::string& printed, const std::string& type) {
+  if (type.empty()) return python::text(printed);
+  if (type == "bool") return python::boolean(printed == "True");
+  if (type == "int") {
+    if (auto value = python::integer_literal(printed)) return *value;
+  }
+  if (type == "float") return python::real(std::strtod(printed.c_str(), nullptr));
+  if (type == "Timestamp") {
+    if (auto value = python::date_literal(printed)) return *value;
+  }
+  return python::text(printed);
+}
+
+// Python's a == b on two cells: numbers by value across int, float and bool
+// (exact past 2^53; a NaN equals nothing), anything else by type and value.
+bool python_cells_equal(const python::Scalar& a, const python::Scalar& b) {
+  if (python::is_number(a) && python::is_number(b)) {
+    if ((a.kind == python::Scalar::Kind::kFloat && std::isnan(a.real)) ||
+        (b.kind == python::Scalar::Kind::kFloat && std::isnan(b.real)))
+      return false;
+    return python::compare_numbers(a, b) == 0;
+  }
+  return python::identity(a) == python::identity(b);
+}
+
+// Python's a < b on two cells, its TypeError spelled as pm4py's message.
+bool python_cells_less(const python::Scalar& a, const python::Scalar& b) {
+  try {
+    return python::less(a, b);
+  } catch (const python::TypeError& error) {
+    throw std::invalid_argument(std::string("TypeError: ") + error.what());
+  }
+}
+
 bool numeric_cell_kind(CellKind kind) {
   return kind == CellKind::kInt || kind == CellKind::kFloat || kind == CellKind::kBool;
+}
+
+// A number cell as the Python object (an int exact past 2^53).
+python::Scalar number_scalar(const Cell& cell) {
+  if (cell.kind == CellKind::kBool) return python::boolean(cell.number != 0.0);
+  if (cell.kind == CellKind::kInt)
+    if (auto value = python::integer_literal(cell.text)) return *value;
+  return python::real(cell.number);
 }
 
 // The described columns, in order. With merge_numbers (a DataFrame's object
@@ -728,6 +772,30 @@ std::string describe_columns(const std::vector<DescribedColumn>& columns, std::s
     std::string text, head;
   };
   std::vector<Piece> pieces;
+  // Round JA (observed black-box): pm4py sorts every column's value counts
+  // as one list of (column, value, count) in reverse by (count, column,
+  // value), so a text and a number of one column tied on count raise
+  // Python's TypeError at the first comparison CPython's sort makes.
+  struct Ranked {
+    std::size_t count;
+    std::string column;
+    python::Scalar value;
+  };
+  std::vector<Ranked> ranked;
+  std::string unorderable;
+  const auto cell_scalar = [](const Cell& cell) {
+    if (cell.kind == CellKind::kString) return python::text(cell.text);
+    if (cell.kind == CellKind::kDate) {
+      python::Scalar value;
+      value.kind = python::Scalar::Kind::kDate;
+      const std::int64_t nanos = cell_nanos(cell);
+      value.date.seconds = nanos / 1000000000 - (nanos % 1000000000 < 0);
+      value.date.nanoseconds = static_cast<std::uint32_t>(nanos - value.date.seconds * 1000000000);
+      value.date.timezone_aware = cell.aware;
+      return value;
+    }
+    return number_scalar(cell);
+  };
   for (const auto& described : columns) {
     const auto& key = described.key;
     const auto& column = described.cells;
@@ -800,7 +868,7 @@ std::string describe_columns(const std::vector<DescribedColumn>& columns, std::s
       };
       const auto same = [&](const Cell& a, const Cell& b) {
         if (merge_numbers && numeric_cell_kind(a.kind) && numeric_cell_kind(b.kind))
-          return a.kind == CellKind::kInt && b.kind == CellKind::kInt ? a.text == b.text : a.number == b.number;
+          return python_cells_equal(number_scalar(a), number_scalar(b));
         return a.kind == b.kind && a.text == b.text && a.number == b.number && a.micros == b.micros &&
                a.nanos == b.nanos;
       };
@@ -818,21 +886,40 @@ std::string describe_columns(const std::vector<DescribedColumn>& columns, std::s
       };
       for (std::size_t i = 0; i < counts.size(); ++i)
         for (std::size_t j = i + 1; j < counts.size(); ++j)
-          if (counts[i].count == counts[j].count && family(*counts[i].cell) != family(*counts[j].cell))
-            throw std::invalid_argument("column " + key + " ties values that cannot be ordered");
+          if (unorderable.empty() && counts[i].count == counts[j].count &&
+              family(*counts[i].cell) != family(*counts[j].cell))
+            unorderable = key;
+      // value_counts: by count, ties where first met.
+      {
+        auto by_count = counts;
+        std::stable_sort(by_count.begin(), by_count.end(),
+                         [](const Count& left, const Count& right) { return left.count > right.count; });
+        for (const auto& entry : by_count) ranked.push_back({entry.count, key, cell_scalar(*entry.cell)});
+      }
       std::sort(counts.begin(), counts.end(), [&](const Count& left, const Count& right) {
         if (left.count != right.count) return left.count > right.count;
         const auto& a = *left.cell;
         const auto& b = *right.cell;
         if (family(a) == 0) return a.text > b.text;
         if (family(a) == 2) return cell_nanos(a) > cell_nanos(b);
-        return a.number > b.number;
+        // Python orders the numbers exactly (two ints past 2^53, an int
+        // beside a float; round JA).
+        return python::compare_numbers(number_scalar(a), number_scalar(b)) > 0;
       });
       for (std::size_t rank = 0; rank < counts.size(); ++rank)
         pieces.push_back({counts[rank].count, key, rank,
                           " (" + cell_str(*counts[rank].cell) + "; freq. " + std::to_string(counts[rank].count) + ")",
                           key + "  empty: " + empty + " values:"});
     }
+  }
+  if (!unorderable.empty()) {
+    detail::python_list_sort(ranked, [](const Ranked& left, const Ranked& right) {
+      if (left.count != right.count) return left.count < right.count;
+      if (left.column != right.column) return left.column < right.column;
+      if (python_cells_equal(left.value, right.value)) return false;
+      return python_cells_less(left.value, right.value);
+    }, true);
+    throw std::invalid_argument("column " + unorderable + " ties values that cannot be ordered");
   }
   std::stable_sort(pieces.begin(), pieces.end(), [](const Piece& left, const Piece& right) {
     if (left.count != right.count) return left.count > right.count;
@@ -1158,6 +1245,27 @@ std::string llm_log_dfg_description(const EventLog& log, const LlmAbstractionOpt
   // "7.0"), and a pair with a missing cell dropped (round BT).
   const auto keyed = frame_activity_key(log, options, true);
   const bool int_targets = keyed && keyed->column == DataFrameColumnType::kInt64;
+  // Round JA (observed black-box): keyed by an object column (an XES key of
+  // ints, floats, bools and texts), an arc is a pair of the cells
+  // themselves: '1' and 1 stay apart, 1 and 1.0 meet (printed as the arc's
+  // first pair in the frame's case order), and the pairs sort as Python
+  // compares them.
+  const bool typed_object = keyed && keyed->non_text && keyed->column == DataFrameColumnType::kObject;
+  const auto arc_label = [&](std::size_t t, std::size_t e) {
+    const auto& label = keyed->log.traces[t].events[e].activity;
+    if (!typed_object) return label;
+    const auto& type = keyed->types[t][e];
+    const char tag = type.empty() ? 's' : type == "int" || type == "bool" || type == "float" ? 'n' : 'o';
+    return std::string(1, tag) + label;
+  };
+  struct ArcCells {
+    python::Scalar source, target;
+    std::string source_text, target_text;
+  };
+  std::map<std::pair<std::string, std::string>, ArcCells> arc_cells;
+  // Each trace's successive events (source, target), a missing cell's
+  // pair too: its other cell still names its level's class.
+  std::vector<std::vector<std::pair<std::size_t, std::size_t>>> pairs(typed_object ? log.traces.size() : 0);
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
     const auto& trace = keyed ? keyed->log.traces[t] : log.traces[t];
     struct Item {
@@ -1172,10 +1280,12 @@ std::string llm_log_dfg_description(const EventLog& log, const LlmAbstractionOpt
                      [](const auto& left, const auto& right) { return left.instant < right.instant; });
     std::map<std::pair<std::string, std::string>, bool> seen;
     for (std::size_t i = 1; i < events.size(); ++i) {
+      if (typed_object) pairs[t].emplace_back(events[i - 1].index, events[i].index);
       if (keyed && (keyed->missing[t][events[i - 1].index] || keyed->missing[t][events[i].index])) continue;
-      std::string target = events[i].event->activity;
+      std::string target = typed_object ? arc_label(t, events[i].index) : events[i].event->activity;
       if (int_targets) target = python::float_repr(std::strtod(target.c_str(), nullptr));
-      const std::pair<std::string, std::string> arc{events[i - 1].event->activity, std::move(target)};
+      const std::pair<std::string, std::string> arc{
+          typed_object ? arc_label(t, events[i - 1].index) : events[i - 1].event->activity, std::move(target)};
       arcs[arc].push_back(clock.seconds(events[i - 1].instant, events[i].instant));
       if (!seen[arc]) {
         seen[arc] = true;
@@ -1216,14 +1326,134 @@ std::string llm_log_dfg_description(const EventLog& log, const LlmAbstractionOpt
     const auto a = real(left), b = real(right);
     return a < b ? -1 : a > b ? 1 : 0;
   };
-  std::sort(order.begin(), order.end(), [&](const auto& left, const auto& right) {
-    if (left.second != right.second) return left.second > right.second;
-    if (const int c = compare_source(left.first.first, right.first.first)) return c > 0;
-    return compare_target(left.first.second, right.first.second) > 0;
-  });
+  if (typed_object) {
+    // pandas' groupby names each level's class of equal cells after its
+    // first cell among the successive rows in the frame's order (case ids
+    // sorted, then times), a row whose other cell is missing included: the
+    // arc (1e+18, True) prints its source as an earlier source 10**18.
+    std::vector<std::size_t> cases(log.traces.size());
+    std::iota(cases.begin(), cases.end(), std::size_t{0});
+    std::stable_sort(cases.begin(), cases.end(), [&](std::size_t left, std::size_t right) {
+      return log.traces[left].case_id < log.traces[right].case_id;
+    });
+    std::map<std::string, std::pair<python::Scalar, std::string>> source_of, target_of;
+    for (const auto t : cases)
+      for (const auto& [source, sink] : pairs[t]) {
+        const auto& printed = keyed->printed[t];
+        if (!keyed->missing[t][source])
+          source_of.try_emplace(arc_label(t, source), typed_cell(printed[source], keyed->types[t][source]),
+                                printed[source]);
+        if (!keyed->missing[t][sink])
+          target_of.try_emplace(arc_label(t, sink), typed_cell(printed[sink], keyed->types[t][sink]), printed[sink]);
+      }
+    // Each level then becomes an Index of those cells, typed as pandas
+    // infers it: ints with floats (no negative int beside one past int64,
+    // none past uint64) become float64, so 2**53 + 1
+    // prints and compares as 9007199254740992.0 (round JA, observed
+    // black-box); a bool beside a number, a text or any other object keeps
+    // the objects.
+    const auto as_floats = [](const std::map<std::string, std::pair<python::Scalar, std::string>>& level) {
+      bool floats = false, signed_int = false, wide = false;
+      for (const auto& [label, cell] : level) {
+        const auto& value = cell.first;
+        if (value.kind == python::Scalar::Kind::kFloat) floats = true;
+        else if (value.kind == python::Scalar::Kind::kInt) {
+          if (value.negative) {
+            signed_int = true;
+            if (python::compare_digits(value.digits, "9223372036854775808") > 0) return false;
+          } else if (python::compare_digits(value.digits, "9223372036854775807") > 0) {
+            wide = true;
+            if (python::compare_digits(value.digits, "18446744073709551615") > 0) return false;
+          }
+        } else {
+          return false;
+        }
+      }
+      return floats && !(signed_int && wide);
+    };
+    const bool float_sources = as_floats(source_of), float_targets = as_floats(target_of);
+    const auto converted = [](const std::pair<python::Scalar, std::string>& cell, bool floats) {
+      if (!floats || cell.first.kind != python::Scalar::Kind::kInt) return cell;
+      const double value = std::strtod(((cell.first.negative ? "-" : "") + cell.first.digits).c_str(), nullptr);
+      return std::pair{python::real(value), python::float_repr(value)};
+    };
+    std::map<std::pair<std::string, std::string>, std::pair<python::Scalar, python::Scalar>> original;
+    for (const auto& [arc, values] : arcs) {
+      const auto& source = source_of.at(arc.first);
+      const auto& target = target_of.at(arc.second);
+      original[arc] = {source.first, target.first};
+      const auto source_cell = converted(source, float_sources), target_cell = converted(target, float_targets);
+      arc_cells[arc] = {source_cell.first, target_cell.first, source_cell.second, target_cell.second};
+    }
+    // pandas' groupby lists the pairs by each level's sorted cells (numbers,
+    // then texts, then other objects); pm4py's sorted(reverse=True) on
+    // (count, pair) then asks Python's questions in CPython's order, so a
+    // text tied with a number on count raises TypeError.
+    const auto rank = [](const python::Scalar& cell) {
+      return python::is_number(cell) ? 0 : cell.kind == python::Scalar::Kind::kText ? 1 : 2;
+    };
+    const auto level_less = [&](const python::Scalar& a, const python::Scalar& b) {
+      if (rank(a) != rank(b)) return rank(a) < rank(b);
+      if (python_cells_equal(a, b)) return false;
+      try {
+        return python::less(a, b);
+      } catch (const python::TypeError&) {
+        return python::type_name(a) < python::type_name(b);
+      }
+    };
+    std::stable_sort(order.begin(), order.end(), [&](const auto& left, const auto& right) {
+      const auto& a = original.at(left.first);
+      const auto& b = original.at(right.first);
+      if (level_less(a.first, b.first)) return true;
+      if (level_less(b.first, a.first)) return false;
+      return level_less(a.second, b.second);
+    });
+    // Two pairs equal once converted are one key of pm4py's dict: the later
+    // pair's counts and times replace the earlier's, in its place.
+    {
+      std::map<std::string, std::size_t> kept;
+      std::vector<std::pair<std::pair<std::string, std::string>, std::size_t>> unique;
+      for (auto& entry : order) {
+        const auto& cells = arc_cells.at(entry.first);
+        const auto id = python::identity(cells.source) + "\x1d" + python::identity(cells.target);
+        const auto found = kept.find(id);
+        if (found == kept.end()) {
+          kept.emplace(id, unique.size());
+          unique.push_back(entry);
+          continue;
+        }
+        auto& earlier = unique[found->second];
+        earlier.second = entry.second;
+        arcs[earlier.first] = arcs[entry.first];
+      }
+      order = std::move(unique);
+    }
+    detail::python_list_sort(order, [&](const auto& left, const auto& right) {
+      if (left.second != right.second) return left.second < right.second;
+      const auto& a = arc_cells.at(left.first);
+      const auto& b = arc_cells.at(right.first);
+      if (!python_cells_equal(a.source, b.source)) return python_cells_less(a.source, b.source);
+      if (!python_cells_equal(a.target, b.target)) return python_cells_less(a.target, b.target);
+      return false;
+    }, true);
+  } else {
+    std::sort(order.begin(), order.end(), [&](const auto& left, const auto& right) {
+      if (left.second != right.second) return left.second > right.second;
+      if (const int c = compare_source(left.first.first, right.first.first)) return c > 0;
+      return compare_target(left.first.second, right.first.second) > 0;
+    });
+  }
   std::string text = options.response_header ? "If I have a process with flow:\n\n" : "\n\n";
   for (const auto& [arc, count] : order) {
     if (code_points(text) > options.max_len) break;
+    if (typed_object) {
+      const auto& cells = arc_cells.at(arc);
+      text += cells.source_text + " -> " + cells.target_text + " ( frequency = " +
+              frequency_text(count, nonempty_cases(log), options.relative_frequency);
+      if (options.include_performance) text += performance_text(arcs[arc], options, true);
+      text += " )\n";
+      continue;
+    }
     text += arc.first + " -> " + arc.second + " ( frequency = " +
             frequency_text(count, nonempty_cases(log), options.relative_frequency);
     if (options.include_performance) text += performance_text(arcs[arc], options, true);
@@ -1240,13 +1470,23 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
   const auto keyed = frame_activity_key(log, options, false);
   std::map<std::vector<std::string>, std::vector<std::string>> types;
   const auto clock = log_clock(log);
+  // Round JA: with cells that are no str, a variant's labels carry their
+  // cell's family first ('1' and 1 are other variants; 1 and 1.0 one).
+  const bool tagged = keyed && keyed->non_text;
+  const auto variant_label = [&](std::size_t t, std::size_t e) {
+    const auto& trace = keyed ? keyed->log.traces[t] : log.traces[t];
+    if (!tagged) return trace.events[e].activity;
+    const auto& type = keyed->types[t][e];
+    const char tag = type.empty() ? 's' : type == "int" || type == "bool" || type == "float" ? 'n' : 'o';
+    return std::string(1, tag) + trace.events[e].activity;
+  };
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
     const auto& trace = keyed ? keyed->log.traces[t] : log.traces[t];
     if (trace.events.empty()) continue;
     std::vector<std::string> activities;
     std::int64_t first = 0, last = 0;
     for (std::size_t i = 0; i < trace.events.size(); ++i) {
-      activities.push_back(trace.events[i].activity);
+      activities.push_back(variant_label(t, i));
       const auto micros = clock.instant(trace.events[i]);
       first = i ? std::min(first, micros) : micros;
       last = i ? std::max(last, micros) : micros;
@@ -1271,7 +1511,7 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
       const auto& trace = keyed->log.traces[t];
       if (trace.events.empty()) continue;
       std::vector<std::string> activities;
-      for (const auto& event : trace.events) activities.push_back(event.activity);
+      for (std::size_t e = 0; e < trace.events.size(); ++e) activities.push_back(variant_label(t, e));
       met.emplace(std::move(activities), met.size());
     }
   }
@@ -1307,9 +1547,16 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
       const auto& type = types.at(*entry.activities)[i];
       return type.empty() ? std::string("str") : type;
     };
-    const auto number = [](const std::string& label) {
-      return label == "True" ? 1.0 : label == "False" ? 0.0 : std::strtod(label.c_str(), nullptr);
+    // A number's label is str() of the first of its equal cells (1, 1.0 and
+    // True are one dict key): Python compares the values exactly (two ints
+    // past 2^53 apart, an int with a float).
+    const auto number = [](const std::string& tagged_label) {
+      const auto label = tagged_label.substr(1);
+      if (label == "True" || label == "False") return python::boolean(label == "True");
+      if (auto value = python::integer_literal(label)) return *value;
+      return python::real(std::strtod(label.c_str(), nullptr));
     };
+    const auto numeric = [](const std::string& type) { return type == "int" || type == "float" || type == "bool"; };
     const auto less = [&](const Entry& left, const Entry& right) {
       if (left.durations->size() != right.durations->size()) return left.durations->size() < right.durations->size();
       if (left.performance.has_value() != right.performance.has_value())
@@ -1319,13 +1566,18 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
       const auto& b = *right.activities;
       for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
         const auto ta = type_of(left, i), tb = type_of(right, i);
-        if (ta == tb && a[i] == b[i]) continue;  // the same cell (pandas' NaN and NaT are one object)
+        if (a[i] == b[i]) continue;  // equal cells (pandas' NaN and NaT are one object)
+        if (numeric(ta) && numeric(tb)) {
+          const auto x = number(a[i]), y = number(b[i]);
+          if (python_cells_equal(x, y)) continue;
+          return python::less(x, y);
+        }
         if ((ta == "str") != (tb == "str"))
           throw std::invalid_argument("TypeError: '<' not supported between instances of '" + ta + "' and '" + tb + "'");
         if (ta == "str") return a[i] < b[i];
         if (ta == "NaTType" || tb == "NaTType") return false;
         if (ta == "Timestamp") return a[i] < b[i];
-        return number(a[i]) < number(b[i]);
+        return python::less(number(a[i]), number(b[i]));
       }
       return a.size() < b.size();
     };
@@ -1341,7 +1593,8 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
                                       ": expected str instance, " + found->second[i] + " found");
     // " -> ".join: an empty label still takes its separators.
     std::string joined;
-    for (std::size_t i = 0; i < entry.activities->size(); ++i) joined += (i ? " -> " : "") + (*entry.activities)[i];
+    for (std::size_t i = 0; i < entry.activities->size(); ++i)
+      joined += (i ? " -> " : "") + (tagged ? (*entry.activities)[i].substr(1) : (*entry.activities)[i]);
     text += " " + joined + " ( frequency = " +
             frequency_text(entry.durations->size(), nonempty_cases(log), options.relative_frequency);
     if (options.include_performance) text += performance_text(*entry.durations, options, false);

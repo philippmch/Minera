@@ -186,9 +186,11 @@ std::vector<std::string> graph_heads(const std::vector<std::string>& transitions
   return heads;
 }
 
+// The members joined by ","; an empty label still takes its separator, so
+// {"", "a"} and {"a"} key two places (round JA).
 std::string joined(const Set& members) {
   std::string text;
-  for (const auto& member : members) text += (text.empty() ? "" : ",") + member;
+  for (std::size_t i = 0; i < members.size(); ++i) text += (i ? "," : "") + members[i];
   return text;
 }
 

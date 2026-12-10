@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IZ (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–JA (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13830,6 +13830,85 @@ A first IZ build used __int128, which minera_portable_integers refuses
 (MSVC has none): the comparisons now read exact decimal texts. The 16
 manifests replay 2,673 responses unchanged.
 Harness and probes: `review-harness/round-iz/`.
+
+Round JA re-reviewed IZ. IZ's CI run 48588271376: Linux, the parity
+verifier, the frontend and the script tests passed; the macOS job was
+cancelled because GitHub never acquired a macOS runner ("not acquired by
+Runner of type hosted", capacity), so JA's own run covers IZ's code there;
+Windows passed.
+JA1 /api/llm-context's DFG description keyed by an XES attribute whose
+frame column holds objects of several types (ints past 2^53, int64,
+uint64, floats, bools, texts): Minera keyed the arcs by the printed labels
+and sorted them as texts. pm4py's pairs hold the cells themselves: '1' and
+1 are other arcs, 1 and 1.0 one; each level (source, target) names a class
+of equal cells after its first cell among the successive rows of the
+frame's case order, a row whose other cell is missing included; a level
+whose cells are ints and floats only becomes float64 as pandas' Index
+infers it (not beside a bool or a text, not with a negative int beside an
+int past int64, none past uint64), so 2**53 + 1 prints and compares as
+9007199254740992.0 and pairs equal once converted are one dict key (the
+later one's counts); the pairs then sort in reverse by (count, pair) as
+CPython compares them, from pandas' groupby order (each level's numbers,
+then texts), so a text tied with a number on count raises the TypeError.
+JA2 the variants description on such a column: tied variants compare their
+typed cells exactly (an int past 2^53 against a float, two ints past 2^53),
+and equal numbers (1, 1.0, True) go on to the next cell; '1' and 1 are
+other variants. Visible as which variant's " -> ".join TypeError is raised
+("int found" against "float found").
+JA3 the log attributes description: an object column's value counts merged
+an int with a float of equal double and ordered numbers as doubles; Python
+keeps 2**53 + 1 apart from 2**53.0 and orders them exactly. A text tied
+with a number on count raised Minera's own "ties values that cannot be
+ordered"; pm4py's single sort over every column's (column, value, count)
+raises TypeError at CPython's first such comparison (operands in that
+order).
+JA4 the genetic reference's place keys joined an activity set without the
+separator after an empty label, so {'', 'a'} and {'a'} shared a key
+(`joined`, like IZ1); unit check in `minera_genetic_discovery_parity_tests`.
+/api/mine refuses logs with '' activities in its Declare family, so no
+route sweep reaches it.
+Sweeps (`ja/ct/llmx.py`) over two new XES banks: jaX (350 logs; "k" mixing
+ints near 2^53, 2^63 and 2^64, floats, bools and texts) and jaV (150 logs
+of one- and two-event traces whose cells tie on count and performance).
+Final binary: 3,006 judgments (DFG, variants, log attributes, both option
+sets), 0 differences (before: 27 of 80 DFG files, 23 of 150 log-attribute
+files, 44 TypeError texts, variants join errors on tied typed cells; the
+event stream was already equal); the same lanes on log-shape sessions
+(80 jaX logs, 480 judgments) are equal too. IZ's CSV lanes (llm2 over iwI K1/K4/K6 and
+izA I/U/F/B/S) rerun unchanged. Footprints keyed by typed columns on
+lazy-frame sessions (heuristic, inductive over izB): 160 judgments, all
+the same error as pm4py. The Alpha footprints lane was stopped after 35
+minutes inside pm4py (as in IZ).
+Not fixed (open, next round): the model descriptions keyed by such an
+object column (`ja/ct/llm3x.py` over jaX): Minera's Declare, log skeleton
+and temporal profile print the text labels ('0') where pm4py prints the
+objects (0), list the temporal profile's pairs in another order and do not
+raise pm4py's TypeError where an int ties a text (32 Declare, 61 log
+skeleton, 39 temporal profile differences of 120); the log features
+describe such a column where pm4py raises "could not convert string to
+float" (13).
+Suite: the new JA test (`minera_server_review_ja_tests`, 87 cases, each
+matched to pm4py when generated; 60 fail on IZ's binary). The 16 manifests
+replay 2,673 responses unchanged. Full build 0 errors;
+full ctest 742/742 (-j3, 36 min), then the new test via ctest. No frontend
+or script change.
+Harness and probes: `review-harness/round-ja/`.
+
+Next round (JB) should start by re-reviewing round JA:
+
+- JA's CI run (and whether macOS ran);
+- the LLM model descriptions keyed by an XES object column (above): the
+  typed reprs in the log skeleton, Declare and temporal profile, their
+  order and TypeErrors, and the log features' float() error;
+- the DFG description's level typing on Polars frames (lazy sessions)
+  with such columns, and the dict-key merge of equal
+  converted pairs where their counts differ;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round JA (kept for its older items):
 
 Next round (JA) should start by re-reviewing round IZ:
 
