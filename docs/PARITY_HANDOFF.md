@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IY (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–IZ (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13772,6 +13772,81 @@ binary that still had the POWL check, whose one failure
 (`minera_server_review_ic_tests`) passes after the revert; then the new
 test via ctest. vitest 10,734 of 10,734 (no frontend change).
 Harness and probes: `review-harness/round-iy/`.
+
+Round IZ re-reviewed IY. IY's CI run 48545442373 passed every job (Linux,
+macOS, which ran this time, Windows, the parity verifier, the frontend and
+the script tests).
+IZ1 /api/llm-context's variants description keyed by a CSV text column
+holding '' texts (IY's open item): the join skipped the separator after an
+empty first label, so ('', '') printed as one empty label and ('', 'x') as
+'x'; pm4py's " -> ".join keeps every separator.
+IZ2 the LLM DFG description keyed by a number column (int64, uint64 past
+int64, float64, bool): arcs tied on their count sort by the pair in
+reverse, and pm4py's pair holds the typed cells (an int source, the shifted
+float target), so 9 sorts below 10 and 1e+19 below 1.8446744073709552e+19;
+Minera compared the printed texts.
+IZ3 /api/discover-graph's footprints on a CSV log shape keyed by a float64
+column with gaps beside a model mined under the text copies: IY's internal
+mark (a leading \x1e on the log's labels) defeated the naming of equal
+objects printed apart, so every NaN (each its own object in pm4py) merged
+into one, and the trace footprints printed the mark in their traces.
+`FootprintObjectNames::pick` reads a marked label as its text and
+`unmark_footprints_labels` drops the mark once the conformance compared.
+IZ4 the footprints key against a model's key where both are typed but of
+other types (a float64 or bool key against a model mined under an int
+header on the frames): pm4py compares the objects by ==, so 1.0 and True
+meet the model's 1 (`python_number_labels_equal`; the log's label takes the
+model's and still prints as the log's object). Minera compared texts.
+IZ5 the LLM log features of a frame whose activity column holds ints, keyed
+by any other column (or concept:name): Minera one-hot encoded the column as
+text beside its numeric description ("Value '4' for Event Attribute
+'act'"); pm4py's frame holds ints there, which are no str.
+IZ6 the LLM Declare description keyed by a CSV text column holding '':
+pm4py's DataFrame rule table files a binary rule whose second activity is
+'' (falsy) under its first activity alone, printed as a unary key (round
+IV's rule for the Declare model, now in the description too).
+Sweeps (`iz/ct/llm2.py` IY's LLM sweep, `llm3.py` the model and features
+descriptions, `fp2.py` IY's footprints sweep) over IW's banks iwI, iwK,
+iwS and two new banks: izA (60 CSVs; int columns with multi-digit and
+negative values, uint64, float with gaps, bool, text that may read as
+numbers, text with gaps) and izB (40 CSVs; an int activity column beside
+int, float, text, bool and uint64 copies of it). Final binary: 23 lanes,
+about 8,700 judgments, 0 differences (before: 11 to 47 LLM DFG orders per
+key, 25 of 50 variants, 10 to 30 of 30 features per key, 17 to 25 Declare
+per key, 32 to 40 POWL footprints conformances per key on the frames, 3 to 4 on
+the log shape). IY's footprints lanes h1-h3 rerun clean.
+Declared (hash order): pm4py's Declare and log-skeleton descriptions list
+families and rules in set order, which follows PYTHONHASHSEED (the family
+order too); Minera keeps its sorted order, compared as sets. The LLM
+features of a frame column mixing text with NaN pick numeric or text by the
+first element of a Python set (raises float('b') under seed 0 only).
+Alpha footprints lanes over izB and IY's h4 were stopped after 25 minutes
+inside pm4py (slow Alpha on frames keyed by number columns).
+Suite: the new IZ test (`minera_server_review_iz_tests`, 60 cases, each
+matched to pm4py when generated; 53 fail on IY's binary). Seven cases of
+IY's test were refreshed: their footprints JSON listed the \x1e-marked
+names as activities and in the traces (fp2 still matches pm4py on them).
+A first IZ build used __int128, which minera_portable_integers refuses
+(MSVC has none): the comparisons now read exact decimal texts. The 16
+manifests replay 2,673 responses unchanged.
+Harness and probes: `review-harness/round-iz/`.
+
+Next round (JA) should start by re-reviewing round IZ:
+
+- IZ's CI run;
+- the LLM variants' sort of typed cells past double precision (two uint64
+  values that differ beyond 2^53 compare equal as doubles; Python compares
+  ints exactly), and which variant's join error is raised first;
+- the footprints typed equality on the other models (Alpha, whose pm4py
+  lanes are slow: use few files) and on lazy frames with typed keys;
+- the genetic reference's place keys joining activity sets with an empty
+  label (`joined` in genetic_reference.cpp drops the separator like IZ1);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round IZ (kept for its older items):
 
 Next round (IZ) should start by re-reviewing round IY:
 

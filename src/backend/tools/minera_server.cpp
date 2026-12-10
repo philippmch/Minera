@@ -3015,8 +3015,13 @@ struct FootprintObjectNames {
     return text;
   }
   // A label keeps its text where its first object prints as another label.
+  // Round IZ: a label kept apart from the model's (round IY, a leading \x1e)
+  // compares as its text, so each NaN of a float column stays its own.
   std::string pick(const std::string& label, const std::string& shown) const {
-    if (shown == strip(label) || (shown != label && labels.contains(shown))) return label;
+    const bool marked = !label.empty() && label.front() == '\x1e';
+    const std::string text = marked ? label.substr(1) : label;
+    const std::string other = marked ? "\x1e" + shown : shown;
+    if (shown == strip(text) || (other != label && labels.contains(other))) return label;
     return shown;
   }
   std::string name(const std::map<std::string, std::string>& names, const std::string& label) const {
@@ -3394,6 +3399,101 @@ bool footprints_custom_keys(const minera::FootprintsOptions& options) {
          (!options.case_id_attribute.empty() && options.case_id_attribute != "case:concept:name");
 }
 
+// Round IZ: whether two labels of typed CSV cells (str() of an int, a float
+// or a bool) name values Python's == finds equal: 1 == 1.0 == True, an int
+// and a float only where the float holds that exact integer, a NaN never.
+bool python_number_labels_equal(std::string left, std::string right) {
+  // An int (or a bool, or a float holding an integer) as its exact decimal
+  // text; a float holding no integer as its value. A typed column's ints
+  // lie within int64 or uint64.
+  struct Number {
+    bool ok = false, integral = false, real_cell = false;
+    std::string whole;
+    double real = 0;
+  };
+  const auto parse = [](std::string text) {
+    while (!text.empty() && text.back() == '\x1f') text.pop_back();
+    Number out;
+    if (text == "True" || text == "False") {
+      out.ok = out.integral = true;
+      out.whole = text == "True" ? "1" : "0";
+      return out;
+    }
+    const std::size_t sign = !text.empty() && text.front() == '-';
+    if (text.size() > sign && std::all_of(text.begin() + static_cast<std::ptrdiff_t>(sign), text.end(),
+                                          [](char c) { return c >= '0' && c <= '9'; })) {
+      out.ok = out.integral = true;
+      out.whole = text == "-0" ? "0" : text;
+      return out;
+    }
+    char* end = nullptr;
+    out.real = std::strtod(text.c_str(), &end);
+    if (text.empty() || end != text.c_str() + text.size() || std::isnan(out.real)) return out;
+    out.ok = out.real_cell = true;
+    if (std::isfinite(out.real) && std::floor(out.real) == out.real) {
+      out.integral = true;
+      if (out.real >= -9223372036854775808.0 && out.real < 0)
+        out.whole = std::to_string(static_cast<std::int64_t>(out.real));
+      else if (out.real >= 0 && out.real < 18446744073709551616.0)
+        out.whole = std::to_string(static_cast<std::uint64_t>(out.real));
+      else
+        out.whole = "beyond";  // equal to no int of a typed column
+      if (out.whole == "-0") out.whole = "0";
+    }
+    return out;
+  };
+  const auto a = parse(std::move(left)), b = parse(std::move(right));
+  if (!a.ok || !b.ok) return false;
+  if (a.real_cell && b.real_cell) return a.real == b.real;
+  return a.integral && b.integral && a.whole == b.whole && a.whole != "beyond";
+}
+
+// Round IZ: drops the leading \x1e of the log's labels kept apart from the
+// model's (round IY) once the conformance compared them.
+void unmark_footprints_labels(minera::FootprintsAnalysis& analysis) {
+  const auto label = [](std::string text) {
+    if (!text.empty() && text.front() == '\x1e') text.erase(text.begin());
+    return text;
+  };
+  const auto pairs = [&](std::set<minera::FootprintPair>& items) {
+    std::set<minera::FootprintPair> out;
+    for (const auto& item : items) out.insert({label(item.first), label(item.second)});
+    items = std::move(out);
+  };
+  const auto names = [&](std::set<std::string>& items) {
+    std::set<std::string> out;
+    for (const auto& item : items) out.insert(label(item));
+    items = std::move(out);
+  };
+  const auto footprint = [&](minera::Footprint& item) {
+    std::map<minera::FootprintPair, std::uint64_t> dfg;
+    for (const auto& [pair, count] : item.dfg) dfg[{label(pair.first), label(pair.second)}] += count;
+    item.dfg = std::move(dfg);
+    pairs(item.sequence);
+    pairs(item.parallel);
+    pairs(item.atomic_interleaving);
+    names(item.start_activities);
+    names(item.end_activities);
+    names(item.activities);
+    if (item.activities_always_happening) names(*item.activities_always_happening);
+    if (item.trace)
+      for (auto& entry : *item.trace) entry = label(entry);
+  };
+  const auto extensive = [&](minera::FootprintsExtensiveResult& item) {
+    pairs(item.footprints);
+    names(item.start_activities);
+    names(item.end_activities);
+    names(item.activities_always_happening);
+  };
+  if (analysis.entire_event_log) footprint(*analysis.entire_event_log);
+  if (analysis.trace_by_trace)
+    for (auto& item : *analysis.trace_by_trace) footprint(item);
+  if (analysis.log_model) pairs(*analysis.log_model);
+  if (analysis.log_extensive) extensive(*analysis.log_extensive);
+  if (analysis.trace_extensive)
+    for (auto& item : *analysis.trace_extensive) extensive(item);
+}
+
 // The footprints bundle over the models it reads; a model the session lacks
 // (nullptr: its discovery failed on the upload) raises only when the
 // selected model or a requested variant reads it (round GD).
@@ -3407,7 +3507,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
     const minera::ActiveEventSource* active_source = nullptr,
     const minera::EventTable* upload_frame = nullptr,
     const std::string* missing_activity_label = nullptr,
-    bool distinct_model_labels = false) {
+    bool distinct_model_labels = false, bool typed_model_labels = false) {
   const auto need = [](const auto* model, const char* message) -> const auto& {
     if (!model) throw std::invalid_argument(message);
     return *model;
@@ -3574,6 +3674,44 @@ minera::FootprintsAnalysis analyze_footprints_models(
   // caller sets `distinct_model_labels` when the two keys read such
   // different columns: the log's labels are kept apart internally and
   // printed as they are.
+  // Round IZ (observed black-box): two typed columns compare by Python's ==,
+  // so the log's 1.0 or True meets the model's 1 (int, float and bool cells
+  // of one value are one dict key). Each log label equal to one of the
+  // model's labels takes it; it still prints as the log's own object.
+  if (typed_model_labels && keyed_log && keyed_printed.size() == keyed_log->traces.size() &&
+      options.model != "dfg") {
+    minera::Footprint model;
+    if (options.model == "process_tree") {
+      if (tree_model) model = minera::discover_footprints(*tree_model);
+    } else if (options.model == "powl") {
+      if (powl_model) model = minera::discover_footprints(*powl_model);
+    } else {
+      const minera::PetriNet* net = options.model == "alpha" ? alpha_model
+                                    : options.model == "heuristic" ? heuristic_model
+                                                                   : inductive_model;
+      if (net) model = minera::discover_footprints(*net, discovery_options);
+    }
+    std::map<std::string, std::string> equal_label;
+    for (auto& trace : keyed_log->traces)
+      for (auto& event : trace.events) {
+        auto found = equal_label.find(event.activity);
+        if (found == equal_label.end()) {
+          std::string same = event.activity;
+          for (const auto& label : model.activities)
+            if (label != event.activity && python_number_labels_equal(event.activity, label)) {
+              same = label;
+              break;
+            }
+          found = equal_label.emplace(event.activity, same).first;
+        }
+        if (found->second == event.activity) continue;
+        event.activity = found->second;
+        if (event.activity_attribute) event.activity_attribute->value = event.activity;
+        for (auto& attribute : event.attributes)
+          if (attribute.key == "concept:name") attribute.value = event.activity;
+      }
+  }
+  bool marked_labels = false;
   if (distinct_model_labels && (keyed_log || discovery_options.activity_attribute.empty() ||
                                 discovery_options.activity_attribute == "concept:name" ||
                                 discovery_options.activity_attribute == "activity")) {
@@ -3587,6 +3725,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
       }
     }
     // A custom key's log (rounds GR, HH) names its activities concept:name.
+    marked_labels = true;
     for (auto& trace : keyed_log->traces)
       for (auto& event : trace.events) {
         event.activity.insert(event.activity.begin(), '\x1e');
@@ -3790,6 +3929,9 @@ minera::FootprintsAnalysis analyze_footprints_models(
       }
     }
   }
+  // Round IZ: the labels kept apart from the model's print as their text
+  // (the traces of the trace footprints printed the internal mark).
+  if (marked_labels) unmark_footprints_labels(analysis);
   return analysis;
 }
 
@@ -9300,7 +9442,7 @@ void handle_graph_discovery(const httplib::Request& request,
       }
       // Round IY: the footprints key and the model's key reading text
       // against typed labels on a CSV upload.
-      bool distinct_model_labels = false;
+      bool distinct_model_labels = false, typed_model_labels = false;
       if (!xes_frame_session(*session)) {
         const auto& model = params.footprints.model;
         const std::string* model_key = model == "heuristic" ? &session->heuristic_activity_attribute
@@ -9316,6 +9458,7 @@ void handle_graph_discovery(const httplib::Request& request,
                                                                  : params.footprints.activity_attribute);
           const int model_class = csv_key_label_class(*session, *model_key);
           distinct_model_labels = log_class && model_class && log_class != model_class;
+          typed_model_labels = log_class == 2 && model_class == 2;
         }
       }
       footprints = analyze_footprints_models(require_prepared_log(*session), graph,
@@ -9323,7 +9466,7 @@ void handle_graph_discovery(const httplib::Request& request,
         session->tree_ready ? &session->tree : nullptr, session->powl ? &*session->powl : nullptr,
         session_net("inductive"), session_net("alpha"), session_net("heuristic"), session_net("powl"),
         params.footprints, session->active_source.get(), nullptr, missing_label ? &*missing_label : nullptr,
-        distinct_model_labels);
+        distinct_model_labels, typed_model_labels);
       // A custom key's labels (rounds GR, HQ: the log shapes' and CSV
       // frames' typed objects too).
       if (footprints_custom_keys(params.footprints)) register_footprints_activities(graph, *footprints);

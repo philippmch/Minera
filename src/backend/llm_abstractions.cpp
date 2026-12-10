@@ -1186,8 +1186,40 @@ std::string llm_log_dfg_description(const EventLog& log, const LlmAbstractionOpt
   std::vector<std::pair<std::pair<std::string, std::string>, std::size_t>> order;
   for (const auto& [arc, values] : arcs)
     order.emplace_back(arc, options.relative_frequency ? cases[arc] : values.size());
-  std::sort(order.begin(), order.end(), [](const auto& left, const auto& right) {
-    return left.second != right.second ? left.second > right.second : left.first > right.first;
+  // Arcs tied on their count sort by the pair in reverse; keyed by a number
+  // column the pair holds the typed cells (an int source, the shifted float
+  // target), so 9 sorts below 10 and 1e+19 above 1.8446744073709552e+19 does
+  // not (round IZ, observed black-box).
+  const bool numbers = keyed && keyed->column &&
+                       (*keyed->column == DataFrameColumnType::kInt64 || *keyed->column == DataFrameColumnType::kFloat64 ||
+                        *keyed->column == DataFrameColumnType::kBool);
+  const auto real = [](const std::string& label) {
+    return label == "True" ? 1.0L : label == "False" ? 0.0L : std::strtold(label.c_str(), nullptr);
+  };
+  // -1, 0 or 1 as Python compares two cells of the column.
+  const auto compare_source = [&](const std::string& left, const std::string& right) -> int {
+    if (!numbers) return left < right ? -1 : left > right ? 1 : 0;
+    if (*keyed->column == DataFrameColumnType::kInt64) {
+      // str() of two ints (past int64 too): compared exactly as decimals.
+      const bool negative_left = left.starts_with('-'), negative_right = right.starts_with('-');
+      if (negative_left != negative_right) return negative_left ? -1 : 1;
+      const std::string_view a = std::string_view(left).substr(negative_left);
+      const std::string_view b = std::string_view(right).substr(negative_right);
+      const int magnitude = a.size() != b.size() ? (a.size() < b.size() ? -1 : 1) : a < b ? -1 : a > b ? 1 : 0;
+      return negative_left ? -magnitude : magnitude;
+    }
+    const auto a = real(left), b = real(right);
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
+  const auto compare_target = [&](const std::string& left, const std::string& right) -> int {
+    if (!numbers) return left < right ? -1 : left > right ? 1 : 0;
+    const auto a = real(left), b = real(right);
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
+  std::sort(order.begin(), order.end(), [&](const auto& left, const auto& right) {
+    if (left.second != right.second) return left.second > right.second;
+    if (const int c = compare_source(left.first.first, right.first.first)) return c > 0;
+    return compare_target(left.first.second, right.first.second) > 0;
   });
   std::string text = options.response_header ? "If I have a process with flow:\n\n" : "\n\n";
   for (const auto& [arc, count] : order) {
@@ -1307,8 +1339,9 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
         if (!found->second[i].empty())
           throw std::invalid_argument("TypeError: sequence item " + std::to_string(i) +
                                       ": expected str instance, " + found->second[i] + " found");
+    // " -> ".join: an empty label still takes its separators.
     std::string joined;
-    for (const auto& activity : *entry.activities) joined += (joined.empty() ? "" : " -> ") + activity;
+    for (std::size_t i = 0; i < entry.activities->size(); ++i) joined += (i ? " -> " : "") + (*entry.activities)[i];
     text += " " + joined + " ( frequency = " +
             frequency_text(entry.durations->size(), nonempty_cases(log), options.relative_frequency);
     if (options.include_performance) text += performance_text(*entry.durations, options, false);

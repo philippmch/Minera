@@ -66,7 +66,14 @@ void petri(Text& text,const PetriNet& net,const PnmlDocument* document,bool head
 LlmContextResult model_context(const EventLog& log,const LlmContextOptions&,const LlmContextOptions& options){
  if(options.variant=="log_skeleton")return exact("log_skeleton",options,[&](const LlmAbstractionOptions& o){return llm_log_skeleton_description(log,o);});
  // The reference model descriptions have no character budget.
- if(options.variant=="declare")return whole("declare",abstract_declare(discover_declare(log.dataframe_columns?frame_slice_cases(log):log),options.include_header));
+ if(options.variant=="declare"){
+  auto model=discover_declare(log.dataframe_columns?frame_slice_cases(log):log);
+  // Round IZ (observed black-box): pm4py's DataFrame rule table files a
+  // binary rule whose second activity is '' (falsy) under its first
+  // activity alone, which the description prints as a unary key.
+  if(log.dataframe_columns)for(auto& [family,rules]:model.rules)for(auto& rule:rules)if(rule.binary&&rule.second.empty())rule.binary=false;
+  return whole("declare",abstract_declare(model,options.include_header));
+ }
  // A CSV or XES upload reaches pm4py as a DataFrame, whose temporal profile
  // takes pandas' durations and groupby statistics (round BH).
  return whole("temporal_profile",abstract_temporal_profile(log.dataframe_columns?discover_temporal_profile_frame(log):discover_temporal_profile(log),options.include_header));

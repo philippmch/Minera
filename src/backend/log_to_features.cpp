@@ -366,7 +366,11 @@ std::vector<std::string> inferred_event_attributes(const EventLog& log,
   for (const auto& [key, count] : occurrences)
     // The default trace-based selection never takes lifecycle:transition
     // (observed black-box: another header with the same cells is taken).
+    // Round IZ: on a frame a column of numbers (the CSV's int activity
+    // column under its own header) holds no str, so it is no string
+    // attribute (Minera's events keep the activity as text).
     if (count == trace_count && has_string.contains(key) != numeric &&
+        !(frame && !numeric && frame_set_numeric(log, key).has_value()) &&
         (numeric || string_values[key].size() <= 12) && key != "lifecycle:transition")
       result.push_back(key);
   return result;
