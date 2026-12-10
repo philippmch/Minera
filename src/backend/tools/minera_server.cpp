@@ -5010,7 +5010,7 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
       const auto index = static_cast<std::size_t>(held - table->columns.begin());
       for (auto& row : table->rows)
         if (index < row.size()) row[index] = std::nullopt;
-      table->columns[index] = "\x01declare:replaced";
+      table->columns[index] = "\x01" "declare:replaced";
     }
     table->columns.push_back(key);
     table->dtypes.push_back("str");
