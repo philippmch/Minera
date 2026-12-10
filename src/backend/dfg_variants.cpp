@@ -1031,6 +1031,15 @@ DfgStatisticalAnalysis discover_dfg_statistics(
     const EventLog& log, const DfgStatisticalOptions& options) {
   if (options.variant != DfgStatisticalVariant::kPerformance)
     return discover_dfg_statistics_unselected(log, options);
+  // Round IY (observed black-box): discover_performance_dfg checks the
+  // frame's columns before the lazy adapter checks the aggregation name, so
+  // a typed (or gapped) activity column of the Polars copy raises its
+  // check_pandas_dataframe_columns message first.
+  if (options.frame_backend == DfgStatisticalOptions::FrameBackend::kPolars && options.dataframe_arithmetic &&
+      options.frame_check_error.empty())
+    if (const auto keyed = frame_keyed_activities(log, options.activity_attribute))
+      if (const auto error = frame_activity_column_error(*keyed); !error.empty())
+        throw std::invalid_argument(error);
   check_polars_frame_aggregation(options);
   auto result = discover_dfg_statistics_unselected(log, options);
   if (!options.start_timestamp_attribute.empty()) {

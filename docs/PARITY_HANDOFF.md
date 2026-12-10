@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–IX (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–IY (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13722,6 +13722,74 @@ Suite: the new IX test (`minera_server_review_ix_tests`, 125
 cases, each matched to pm4py when generated; 102 fail on IW's binary). The
 16 manifests replay 2,673 responses unchanged. Full build 0 errors; full ctest 739/739 (-j3, 31 min), then the new test via ctest. No frontend or script change.
 Harness and probes: `review-harness/round-ix/`.
+
+Round IY re-reviewed IX. IX's CI run 48517787380: Linux, the parity
+verifier, the frontend and the script tests passed; the macOS and Windows
+builds failed on `"\x01declare:replaced"` (minera_server.cpp, IX's Declare
+placeholder column), a hex escape clang and MSVC read as `\x01dec` (out of
+range; gcc only warns). Fixed alone first (604c483: `"\x01" "declare:replaced"`);
+its run 48523513115 passed on Linux, its macOS job was cancelled before a
+runner took it (no steps), Windows was still running at handoff.
+IY1 /api/discover-graph's footprints on a CSV session whose model failed:
+pm4py raises that model's own discovery error (Heuristics' `'int' object is
+not subscriptable`, the Inductive Miner's TypeError), as round IA did for
+XES frames; Minera answered "cached ... Petri net is unavailable".
+IY2 the footprints key against the model's key on CSV sessions (the frames
+mine under the upload's headers, the log shape under format_dataframe's
+copies): a text key (concept:name, a text column) against a model mined
+under an int, float or bool column never matches a label in pm4py ('1' !=
+1), so every log start and end activity is a violation (`csv_key_label_class`,
+`distinct_model_labels` in analyze_footprints_models: the log's labels are
+kept apart internally and printed as they are).
+IY3 /api/discover-dfg's performance variant on a Polars session keyed by an
+int activity column: pm4py's column check comes before the lazy adapter's
+raw_values error (`'ExprListNameSpace' object is not callable`).
+Sweeps (`iy/ct/fp2.py` footprints via /api/discover-graph with models
+heuristic, inductive, powl; `pw2.py` POWL; `ddagg3.py` the performance DFG
+keyed by `dfg_activity_attribute`; `llm2.py` /api/llm-context keyed by
+`activity_attribute`) over IW's banks iwS, iwI, iwN, iwK on both frame
+shapes and the log shape: 0 differences on the final binary (before: 8 to
+30 footprints conformances per lane, 22 to 40 model errors, 40 Polars
+raw_values errors). POWL keyed by the activity header or the int case
+column already matched pm4py's algorithm apply (round FY's contract: the
+mine's families mirror the algorithm applies, which skip the simplified
+interface's check_pandas_dataframe_columns; a first IY change that added
+that check broke round IC's POWL alignments and was reverted). The LLM
+context keyed by the activity header matched (dfg, variants, event stream
+on the frame).
+Harness notes: footprints_model=dfg stays uncompared (declared in HW);
+footprints_model=powl mirrors pm4py's footprints of the POWL object (its
+always-happening activities), not of the converted net; /api/llm-context
+mirrors the pandas frame (pm4py's LLM abstractions refuse a LazyFrame).
+Found, not fixed: the LLM variants keyed by a CSV text column holding ''
+texts (iwI v0005 keyed by K1: pm4py lists the '' labels, Minera drops or
+merges them).
+Suite: the new IY test (`minera_server_review_iy_tests`, 54 cases, each
+matched to pm4py when generated, stable under PYTHONHASHSEED 1; 49 fail on
+IX's binary). The 16 manifests replay 2,673 responses unchanged. Full build
+0 errors; full ctest 739/740 (-j3, about 60 min next to the sweeps) on the
+binary that still had the POWL check, whose one failure
+(`minera_server_review_ic_tests`) passes after the revert; then the new
+test via ctest. vitest 10,734 of 10,734 (no frontend change).
+Harness and probes: `review-harness/round-iy/`.
+
+Next round (IZ) should start by re-reviewing round IY:
+
+- IY's CI run (and 604c483's Windows job);
+- the LLM variants keyed by a CSV text column with '' texts (above);
+- the footprints key against the model key where both are typed but of
+  other types (int against float: equal objects, other texts) and object
+  columns, and the /api/mine footprints bundle on CSV sessions (a Minera
+  bundle of every model, not compared);
+- the routes that mirror pm4py's simplified discover_* interface (and so
+  its check_pandas_dataframe_columns) on CSV frames keyed by typed headers,
+  against those that mirror the algorithm applies;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round IY (kept for its older items):
 
 Next round (IY) should start by re-reviewing round IX:
 

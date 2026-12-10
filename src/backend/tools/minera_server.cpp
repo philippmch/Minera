@@ -3364,6 +3364,30 @@ void throw_frame_footprints_model_failure(const MinedSession& session, const min
   throw std::invalid_argument("requested footprint bundle requires successfully discovered source models");
 }
 
+// Round IY: how a CSV upload's key reads in pm4py's objects: 1 text
+// (format_dataframe's copies, a text column), 2 numbers or booleans read_csv
+// typed (an int column beside a gap is float64), 0 otherwise (other
+// uploads, object columns, unknown keys).
+int csv_key_label_class(const MinedSession& session, std::string key) {
+  if (!session.active_source || session.active_source->file().format != "csv") return 0;
+  const auto& source = *session.active_source;
+  const auto* frame = source.checked_log().dataframe_columns.get();
+  if (!frame || !frame->csv_text) return 0;
+  if (key.empty() || key == "activity") key = "concept:name";
+  if (key == "concept:name" || key == "case:concept:name") return 1;
+  std::optional<minera::DataFrameColumn> column;
+  if (key == source.selectors().activity_key) column = minera::DataFrameColumn{key, frame->activity_type};
+  else column = csv_frame_column(*frame, key);
+  if (!column) return 0;
+  switch (column->type) {
+    case minera::DataFrameColumnType::kString: return 1;
+    case minera::DataFrameColumnType::kInt64:
+    case minera::DataFrameColumnType::kFloat64: return 2;
+    case minera::DataFrameColumnType::kBool: return column->missing_cell ? 0 : 2;
+    default: return 0;
+  }
+}
+
 // Whether footprints options name a key other than the frame's standard ones.
 bool footprints_custom_keys(const minera::FootprintsOptions& options) {
   return (!options.activity_attribute.empty() && options.activity_attribute != "concept:name") ||
@@ -3382,7 +3406,8 @@ minera::FootprintsAnalysis analyze_footprints_models(
     const minera::FootprintsOptions& options,
     const minera::ActiveEventSource* active_source = nullptr,
     const minera::EventTable* upload_frame = nullptr,
-    const std::string* missing_activity_label = nullptr) {
+    const std::string* missing_activity_label = nullptr,
+    bool distinct_model_labels = false) {
   const auto need = [](const auto* model, const char* message) -> const auto& {
     if (!model) throw std::invalid_argument(message);
     return *model;
@@ -3541,6 +3566,34 @@ minera::FootprintsAnalysis analyze_footprints_models(
                   minera::EventAttribute{"concept:name", *missing_activity_label, minera::AttributeKind::kString};
             }
     }
+  }
+  // Round IY (observed black-box): on a CSV upload pm4py compares the log's
+  // objects under the footprints key with the model's labels under the
+  // model's key by ==, so text labels (concept:name, a text column) never
+  // meet the ints, floats or booleans of a typed column ('1' != 1). The
+  // caller sets `distinct_model_labels` when the two keys read such
+  // different columns: the log's labels are kept apart internally and
+  // printed as they are.
+  if (distinct_model_labels && (keyed_log || discovery_options.activity_attribute.empty() ||
+                                discovery_options.activity_attribute == "concept:name" ||
+                                discovery_options.activity_attribute == "activity")) {
+    if (!keyed_log) {
+      keyed_log = labelled_log ? *labelled_log : checked_log;
+      keyed_printed.clear();
+      discovery_options.activity_attribute = "concept:name";
+      for (const auto& trace : keyed_log->traces) {
+        auto& row = keyed_printed.emplace_back();
+        for (const auto& event : trace.events) row.push_back(event.activity);
+      }
+    }
+    // A custom key's log (rounds GR, HH) names its activities concept:name.
+    for (auto& trace : keyed_log->traces)
+      for (auto& event : trace.events) {
+        event.activity.insert(event.activity.begin(), '\x1e');
+        if (event.activity_attribute) event.activity_attribute->value = event.activity;
+        for (auto& attribute : event.attributes)
+          if (attribute.key == "concept:name") attribute.value = event.activity;
+      }
   }
   const auto& selected_log = keyed_log ? *keyed_log : labelled_log ? *labelled_log : checked_log;
   analysis.activity_attribute = options.activity_attribute;
@@ -9216,8 +9269,11 @@ void handle_graph_discovery(const httplib::Request& request,
     }
     const minera::EventLog* input = nullptr;
     if (family == "footprints") {
-      // An XES frame session raises the model's own discovery error (round IA).
-      if (xes_frame_session(*session))
+      // An XES frame session raises the model's own discovery error (round IA),
+      // and so does a CSV upload's session on every shape (round IY: pm4py
+      // mines the model on format_dataframe's frame, its Polars copy or the
+      // EventLog of it, under the upload's headers).
+      if (xes_frame_session(*session) || (session->active_source && session->active_source->file().format == "csv"))
         throw_frame_footprints_model_failure(*session, params.footprints, present("footprints_discovery_variants"));
       input = params.footprints.model == "alpha" && !xes_frame_session(*session) ? &cached_model_log(*session, "alpha")
                                                                                   : &require_prepared_log(*session);
@@ -9242,11 +9298,32 @@ void handle_graph_discovery(const httplib::Request& request,
                  : present) = true;
         if (any && present) graph.ensure_activity(*missing_label);
       }
+      // Round IY: the footprints key and the model's key reading text
+      // against typed labels on a CSV upload.
+      bool distinct_model_labels = false;
+      if (!xes_frame_session(*session)) {
+        const auto& model = params.footprints.model;
+        const std::string* model_key = model == "heuristic" ? &session->heuristic_activity_attribute
+            : model == "alpha" ? &session->alpha_activity_attribute
+            : model == "powl" ? &session->powl_activity_key
+            : model == "inductive" || model == "process_tree" ? &session->inductive_options.activity_key
+            : nullptr;
+        if (model_key) {
+          // A supplied copy name (concept:name) reads the text copy, which
+          // the cached source's selectors map to the upload's header.
+          const int log_class = csv_key_label_class(
+              *session, present("footprints_activity_attribute") ? lookup("footprints_activity_attribute")
+                                                                 : params.footprints.activity_attribute);
+          const int model_class = csv_key_label_class(*session, *model_key);
+          distinct_model_labels = log_class && model_class && log_class != model_class;
+        }
+      }
       footprints = analyze_footprints_models(require_prepared_log(*session), graph,
         session->alpha_log_ready ? &session_alpha_log(*session) : nullptr,
         session->tree_ready ? &session->tree : nullptr, session->powl ? &*session->powl : nullptr,
         session_net("inductive"), session_net("alpha"), session_net("heuristic"), session_net("powl"),
-        params.footprints, session->active_source.get(), nullptr, missing_label ? &*missing_label : nullptr);
+        params.footprints, session->active_source.get(), nullptr, missing_label ? &*missing_label : nullptr,
+        distinct_model_labels);
       // A custom key's labels (rounds GR, HQ: the log shapes' and CSV
       // frames' typed objects too).
       if (footprints_custom_keys(params.footprints)) register_footprints_activities(graph, *footprints);
