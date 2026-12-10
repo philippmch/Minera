@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JB (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–JC (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13949,6 +13949,89 @@ replay 2,673 responses unchanged. Full build 0 errors (1,024
 steps); full ctest 743/743 (-j3, 25 min), then the new test via ctest. No
 frontend or script change.
 Harness and probes: `review-harness/round-jb/`.
+
+Round JC re-reviewed JB. JB's CI run 48638677597: Linux, Windows, the
+parity verifier, the frontend and the script tests passed; GitHub acquired
+a macOS runner again (first time since IY), and the macOS job was still
+running at JC's commit.
+JC1 the log features (/api/llm-context log_features and
+/api/log-to-features on upload frames): pm4py types a column by the first
+element of the Python set of its cells (PYTHONHASHSEED=0). Minera now
+hashes an XES object column's dates as aware datetimes (the tuple of days,
+seconds, microseconds of the UTC instant) beside the numbers and texts: a
+text first makes a string attribute of str() of every cell (True, -1,
+'', a date's str()) when every case has a cell and at most 12 differ; a
+date first leaves the column out of both kinds; a number first makes it
+numeric, and float() of a date raises "not 'datetime.datetime'" (Minera
+said 'Timestamp'). Case (trace) columns of numbers and texts follow the
+same rule (frame_trace_set_numeric stopped at a text), and CSV text
+columns join the set beside their NaN cells. The description ranks
+features by the sample deviation over the mean (0 for one value: a lone
+inf ranked as NaN before) and sorts with CPython's list.sort (a NaN
+variation lands where CPython leaves it).
+JC2 the Declare, log skeleton and temporal profile descriptions keyed by a
+CSV column read_csv keeps as Python ints (an int past 64 bits beside
+others, no gap): pm4py holds the ints, Minera described the texts
+('18446744073709551616' quoted, other order).
+JC3 the temporal profile keyed by an XES object column with
+timestamp_attribute naming another date column: the typed objects timed
+by that column (Minera fell back to the text labels).
+JC4 the DFG, variants, column, log skeleton and temporal profile
+descriptions keyed by an XES object column holding dates beside numbers or
+texts: read_xes holds the dates as datetime.datetime (TypeErrors name
+them so; the log skeleton prints datetime.datetime(...) reprs); pandas'
+groupby sorts a level's dates with the numbers, before the texts, and
+raises numpy's TypeError where a level holds a number beside a date (DFG,
+temporal profile); the variants compare dates with dates only. An XES
+float NaN of the event's own is an object of its own (equal to nothing),
+only the NaN pandas fills in for an absent value is one shared object
+(variants sort).
+JC5 the column descriptions' quantiles follow numpy's _get_indexes: at or
+past the last index the value is read with gamma = index + 1, so a lone
+-0.0 stays -0.0 (fuzzed against numpy.quantile).
+Sweeps (`jc/ct/llmc.py`, `jc/ct/feat.py`, round JC binary): new banks jcX
+(150 XES: k mixing dates, '' texts, gaps, ints, floats, bools; a second
+date t2; a case attribute ck of numbers and texts) and jcC (120 CSV:
+columns of ints past int64/uint64 with and without gaps, '' beside
+numbers, number-like texts, inf); all eight LLM descriptions, both header
+and performance settings: 11,098 judgments equal to pm4py (before: about
+1,900 differences); JA's jaX (200 logs) and JB's jbN on all eight, 0
+differences; the IY, IZ, JA and JB tests pass on the new binary;
+/api/log-to-features on frames (`jc/ct/ftsweep.py`) over jcX 51 → 0
+differences, jcC/jaX/izA unchanged.
+Declared: features of a text column beside NaN cells (CSV or XES): since
+Python 3.10 a NaN hashes by its address, so pm4py's set order (numeric or
+not) changes with the process's allocations (the same file errors in one
+sweep process and not in a fresh one); the features order with a NaN
+variation (an inf cell) follows pm4py's input order, the seed-0 set order
+of the attribute names, which Minera does not model (24 of 120 jcC files).
+Open: an XES attribute holding dates and an explicit float NaN is a
+datetime64 column in pandas (the NaN read as NaT; features print 'NaT'),
+Minera keeps the column as objects ('nan'); object columns' dates with an
+offset other than UTC (Minera reads them as UTC instants).
+Suite: the new JC test (`minera_server_review_jc_tests`, 151 cases, each
+matched to pm4py when generated; 128 fail on JB's binary). The 16 manifests
+replay 2,673 responses unchanged. Full build 0 errors; full ctest 743/744
+(-j3; the object-centric features description kept its own ranking after
+JC1's change reached it, then the LLM, features and review tests pass),
+then the new test via ctest. No frontend or script change.
+Harness and probes: `review-harness/round-jc/`.
+
+Next round (JD) should start by re-reviewing round JC:
+
+- JC's CI run (and whether macOS finished JB's and JC's jobs);
+- the open items above (dates beside an explicit NaN, non-UTC offsets in
+  object columns), and the JC classes on other routes reading the same
+  frames: /api/mine families and the DFG table keyed by an XES object
+  column with dates, case statistics and filters on such columns;
+- the features' input order for a NaN variation (seed-0 set order of the
+  attribute names), if worth modeling;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round JC (kept for its older items):
 
 Next round (JC) should start by re-reviewing round JB:
 

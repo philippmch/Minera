@@ -188,9 +188,16 @@ double numpy_std(const std::vector<double>& values, std::size_t ddof = 0) {
 // numpy.quantile(method="linear") of an already sorted array.
 double numpy_quantile(const std::vector<double>& sorted, double q) {
   const double virtual_index = static_cast<double>(sorted.size() - 1) * q;
+  // numpy's _get_indexes: an index at or past the last one reads the last
+  // value with gamma = index + 1 (its previous index is -1), so a lone -0.0
+  // stays -0.0 (round JC, fuzzed against numpy.quantile).
+  if (virtual_index >= static_cast<double>(sorted.size() - 1)) {
+    const double b = sorted.back(), difference = b - b, gamma = virtual_index + 1.0;
+    return gamma >= 0.5 ? b - difference * (1.0 - gamma) : b + difference * gamma;
+  }
   const double previous = std::floor(virtual_index);
   const auto low = static_cast<std::size_t>(previous);
-  const auto high = std::min(low + 1, sorted.size() - 1);
+  const auto high = low + 1;
   const double gamma = virtual_index - previous;
   const double a = sorted[low], b = sorted[high], difference = b - a;
   return gamma >= 0.5 ? b - difference * (1.0 - gamma) : a + difference * gamma;
@@ -601,7 +608,7 @@ std::string performance_text(const std::vector<double>& values, const LlmAbstrac
 // by descending count, coefficient of variation and description.
 std::string describe_features(const std::vector<std::string>& descriptions,
                               const std::vector<std::vector<double>>& columns, std::string text,
-                              std::size_t max_len) {
+                              std::size_t max_len, bool log_features = false) {
   struct Entry {
     std::size_t count;
     double variation;
@@ -613,16 +620,32 @@ std::string describe_features(const std::vector<std::string>& descriptions,
     for (const double value : columns[column])
       if (value > 0.0) values.push_back(value);
     if (values.empty()) continue;
-    const double variation = numpy_std(values) / numpy_mean(values);
+    // The log features rank by the sample deviation over the mean, 0 for
+    // one value (round JC, observed black-box: a lone inf ranks as 0, not
+    // NaN); the object-centric features by the population deviation.
+    const double variation = log_features ? (values.size() < 2 ? 0.0 : numpy_std(values, 1)) / numpy_mean(values)
+                                          : numpy_std(values) / numpy_mean(values);
     entries.push_back({values.size(), variation, descriptions[column],
                        descriptions[column] + ":    number of non-zero values: " + std::to_string(values.size()) +
                            " ; quantiles of the non-zero: " + quantile_dict(values, py_float) + "\n"});
   }
-  std::stable_sort(entries.begin(), entries.end(), [](const Entry& left, const Entry& right) {
-    if (left.count != right.count) return left.count > right.count;
-    if (left.variation != right.variation) return left.variation > right.variation;
-    return left.description > right.description;
-  });
+  // Round JC (observed black-box): sorted(reverse=True) on the tuples
+  // (count, variation, description), so a NaN variation (a column of NaN
+  // cells) is neither above nor below another and lands where CPython's
+  // sort leaves it.
+  if (log_features) {
+    detail::python_list_sort(entries, [](const Entry& left, const Entry& right) {
+      if (left.count != right.count) return left.count < right.count;
+      if (left.variation != right.variation) return left.variation < right.variation;
+      return left.description < right.description;
+    }, true);
+  } else {
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry& left, const Entry& right) {
+      if (left.count != right.count) return left.count > right.count;
+      if (left.variation != right.variation) return left.variation > right.variation;
+      return left.description > right.description;
+    });
+  }
   // The features descriptions stop once the text reaches max_len, so a text
   // exactly max_len long takes no further line (round BT, observed
   // black-box; the DFG, variants and stream descriptions stop only past it).
@@ -739,12 +762,51 @@ bool python_cells_equal(const python::Scalar& a, const python::Scalar& b) {
 }
 
 // Python's a < b on two cells, its TypeError spelled as pm4py's message.
+// A typed cell beside another type sits in an object column, whose dates
+// read_xes holds as datetime.datetime (round JC, observed black-box).
+std::string object_column_type_error(std::string message) {
+  for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+    message.replace(at, 11, "'datetime.datetime'");
+  return "TypeError: " + message;
+}
+
 bool python_cells_less(const python::Scalar& a, const python::Scalar& b) {
   try {
     return python::less(a, b);
   } catch (const python::TypeError& error) {
-    throw std::invalid_argument(std::string("TypeError: ") + error.what());
+    throw std::invalid_argument(object_column_type_error(error.what()));
   }
+}
+
+// pandas' groupby sorts each level's distinct objects (in order of first
+// appearance) with safe_sort: a number beside a date raises the TypeError of
+// the first comparison numpy's argsort makes (round JC, observed black-box).
+void check_level_sortable(const std::vector<python::Scalar>& uniques) {
+  try {
+    (void)python::safe_sort_order(uniques);
+  } catch (const python::TypeError& error) {
+    throw std::invalid_argument(object_column_type_error(error.what()));
+  }
+}
+
+// The distinct objects of `cells` in order of first appearance (equal
+// numbers one object).
+void add_unique(std::vector<python::Scalar>& uniques, std::set<std::string>& seen, const python::Scalar& cell) {
+  if (seen.insert(python::identity(cell)).second) uniques.push_back(cell);
+}
+
+// repr() of a datetime.datetime read_xes holds in an object column (its
+// UTC instant: the frame's dates are UTC).
+std::string datetime_repr(const python::Scalar& value) {
+  const auto text = python::str(value);  // YYYY-MM-DD HH:MM:SS[.ffffff]+00:00
+  const auto number = [&](std::size_t at, std::size_t length) { return std::stoll(text.substr(at, length)); };
+  std::string out = "datetime.datetime(" + std::to_string(number(0, 4)) + ", " + std::to_string(number(5, 2)) + ", " +
+                    std::to_string(number(8, 2)) + ", " + std::to_string(number(11, 2)) + ", " + std::to_string(number(14, 2));
+  const long long second = number(17, 2);
+  const long long micro = text.size() > 19 && text[19] == '.' ? number(20, 6) : 0;
+  if (second || micro) out += ", " + std::to_string(second);
+  if (micro) out += ", " + std::to_string(micro);
+  return out + ", tzinfo=datetime.timezone.utc)";
 }
 
 bool numeric_cell_kind(CellKind kind) {
@@ -1338,15 +1400,23 @@ std::string llm_log_dfg_description(const EventLog& log, const LlmAbstractionOpt
       return log.traces[left].case_id < log.traces[right].case_id;
     });
     std::map<std::string, std::pair<python::Scalar, std::string>> source_of, target_of;
+    std::vector<python::Scalar> source_uniques, target_uniques;
+    std::set<std::string> source_seen, target_seen;
     for (const auto t : cases)
       for (const auto& [source, sink] : pairs[t]) {
         const auto& printed = keyed->printed[t];
-        if (!keyed->missing[t][source])
+        if (!keyed->missing[t][source]) {
           source_of.try_emplace(arc_label(t, source), typed_cell(printed[source], keyed->types[t][source]),
                                 printed[source]);
-        if (!keyed->missing[t][sink])
+          add_unique(source_uniques, source_seen, typed_cell(printed[source], keyed->types[t][source]));
+        }
+        if (!keyed->missing[t][sink]) {
           target_of.try_emplace(arc_label(t, sink), typed_cell(printed[sink], keyed->types[t][sink]), printed[sink]);
+          add_unique(target_uniques, target_seen, typed_cell(printed[sink], keyed->types[t][sink]));
+        }
       }
+    check_level_sortable(source_uniques);
+    check_level_sortable(target_uniques);
     // Each level then becomes an Index of those cells, typed as pandas
     // infers it: ints with floats (no negative int beside one past int64,
     // none past uint64) become float64, so 2**53 + 1
@@ -1390,9 +1460,8 @@ std::string llm_log_dfg_description(const EventLog& log, const LlmAbstractionOpt
     // then texts, then other objects); pm4py's sorted(reverse=True) on
     // (count, pair) then asks Python's questions in CPython's order, so a
     // text tied with a number on count raises TypeError.
-    const auto rank = [](const python::Scalar& cell) {
-      return python::is_number(cell) ? 0 : cell.kind == python::Scalar::Kind::kText ? 1 : 2;
-    };
+    // Round JC: dates sort with the numbers, before the texts.
+    const auto rank = [](const python::Scalar& cell) { return cell.kind == python::Scalar::Kind::kText ? 1 : 0; };
     const auto level_less = [&](const python::Scalar& a, const python::Scalar& b) {
       if (rank(a) != rank(b)) return rank(a) < rank(b);
       if (python_cells_equal(a, b)) return false;
@@ -1479,6 +1548,16 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
     if (!tagged) return trace.events[e].activity;
     const auto& type = keyed->types[t][e];
     const char tag = type.empty() ? 's' : type == "int" || type == "bool" || type == "float" ? 'n' : 'o';
+    // Round JC (observed black-box): an XES float NaN of the event's own is
+    // an object of its own (equal to none, a variant of its own); only the
+    // NaN pandas fills in for an absent value is one shared object.
+    if (keyed->missing[t][e] && keyed->column && *keyed->column == DataFrameColumnType::kObject &&
+        !keyed->log.dataframe_columns->csv_text) {
+      const auto& attributes = log.traces[t].events[e].attributes;
+      if (std::any_of(attributes.begin(), attributes.end(),
+                      [&](const EventAttribute& attribute) { return attribute.key == options.activity_key; }))
+        return std::string(1, tag) + trace.events[e].activity + "\x1f" + std::to_string(t) + "." + std::to_string(e);
+    }
     return std::string(1, tag) + trace.events[e].activity;
   };
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
@@ -1544,8 +1623,11 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
     // asks the same questions in the same order (python_list_sort.hpp).
     std::sort(order.begin(), order.end(),
               [&](const Entry& left, const Entry& right) { return met.at(*left.activities) < met.at(*right.activities); });
+    // An object column's dates are datetime.datetime (round JC).
+    const bool object_column = keyed->column && *keyed->column == DataFrameColumnType::kObject;
     const auto type_of = [&](const Entry& entry, std::size_t i) {
       const auto& type = types.at(*entry.activities)[i];
+      if (type == "Timestamp" && object_column) return std::string("datetime.datetime");
       return type.empty() ? std::string("str") : type;
     };
     // A number's label is str() of the first of its equal cells (1, 1.0 and
@@ -1573,11 +1655,15 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
           if (python_cells_equal(x, y)) continue;
           return python::less(x, y);
         }
-        if ((ta == "str") != (tb == "str"))
-          throw std::invalid_argument("TypeError: '<' not supported between instances of '" + ta + "' and '" + tb + "'");
+        const auto unorderable = [&] {
+          return std::invalid_argument("TypeError: '<' not supported between instances of '" + ta + "' and '" + tb + "'");
+        };
+        if ((ta == "str") != (tb == "str")) throw unorderable();
         if (ta == "str") return a[i] < b[i];
         if (ta == "NaTType" || tb == "NaTType") return false;
-        if (ta == "Timestamp") return a[i] < b[i];
+        const bool da = ta == "Timestamp" || ta == "datetime.datetime", db = tb == "Timestamp" || tb == "datetime.datetime";
+        if (da != db) throw unorderable();
+        if (da) return python_cells_less(typed_cell(a[i].substr(1), "Timestamp"), typed_cell(b[i].substr(1), "Timestamp"));
         return python::less(number(a[i]), number(b[i]));
       }
       return a.size() < b.size();
@@ -1590,8 +1676,12 @@ std::string llm_log_variants_description(const EventLog& log, const LlmAbstracti
     if (const auto found = types.find(*entry.activities); found != types.end())
       for (std::size_t i = 0; i < found->second.size(); ++i)
         if (!found->second[i].empty())
-          throw std::invalid_argument("TypeError: sequence item " + std::to_string(i) +
-                                      ": expected str instance, " + found->second[i] + " found");
+          throw std::invalid_argument(
+              "TypeError: sequence item " + std::to_string(i) + ": expected str instance, " +
+              (found->second[i] == "Timestamp" && keyed->column && *keyed->column == DataFrameColumnType::kObject
+                   ? std::string("datetime.datetime")
+                   : found->second[i]) +
+              " found");
     // " -> ".join: an empty label still takes its separators.
     std::string joined;
     for (std::size_t i = 0; i < entry.activities->size(); ++i)
@@ -1620,7 +1710,7 @@ std::string llm_log_features_description(const EventLog& log, const LlmAbstracti
       columns[column].push_back(value ? *value : 0.0);
     }
   return describe_features(descriptions, columns,
-                           options.include_header ? "\n Given the following features:\n\n" : "\n", options.max_len);
+                           options.include_header ? "\n Given the following features:\n\n" : "\n", options.max_len, true);
 }
 
 std::string llm_event_stream_description(const EventLog& log, const LlmAbstractionOptions& options) {
@@ -1718,6 +1808,7 @@ namespace {
 
 // repr() of a typed cell (a str quoted, a number as str()).
 std::string scalar_repr(const python::Scalar& value) {
+  if (value.kind == python::Scalar::Kind::kDate) return datetime_repr(value);
   return value.kind == python::Scalar::Kind::kText ? py_repr(value.text) : python::str(value);
 }
 
@@ -1862,6 +1953,8 @@ TemporalProfile llm_typed_temporal_profile(const FrameKeyedActivities& keyed) {
   };
   std::map<std::pair<std::string, std::string>, Sums> groups;
   std::map<std::string, python::Scalar> source_of, target_of;
+  std::vector<python::Scalar> source_uniques, target_uniques;
+  std::set<std::string> source_seen, target_seen;
   for (const auto t : events.grouped) {
     const auto& trace = keyed.log.traces[t];
     std::vector<std::pair<std::int64_t, std::size_t>> rows;
@@ -1872,6 +1965,8 @@ TemporalProfile llm_typed_temporal_profile(const FrameKeyedActivities& keyed) {
         const auto a = rows[i].second, b = rows[j].second;
         source_of.try_emplace(events.classes[t][a], events.cells[t][a]);
         target_of.try_emplace(events.classes[t][b], events.cells[t][b]);
+        add_unique(source_uniques, source_seen, events.cells[t][a]);
+        add_unique(target_uniques, target_seen, events.cells[t][b]);
         const std::int64_t gap = rows[j].first - rows[i].first;
         const std::int64_t unit = clock.nanoseconds ? 1000000000 : 1000000;
         const double value = static_cast<double>(gap / unit) +
@@ -1907,14 +2002,15 @@ TemporalProfile llm_typed_temporal_profile(const FrameKeyedActivities& keyed) {
     }
     return floats && !(signed_int && wide);
   };
+  check_level_sortable(source_uniques);
+  check_level_sortable(target_uniques);
   const bool float_sources = as_floats(source_of), float_targets = as_floats(target_of);
   const auto converted = [](const python::Scalar& cell, bool floats) {
     if (!floats || cell.kind != python::Scalar::Kind::kInt) return cell;
     return python::real(std::strtod(((cell.negative ? "-" : "") + cell.digits).c_str(), nullptr));
   };
-  const auto rank = [](const python::Scalar& cell) {
-    return python::is_number(cell) ? 0 : cell.kind == python::Scalar::Kind::kText ? 1 : 2;
-  };
+  // Round JC: dates sort with the numbers, before the texts.
+  const auto rank = [](const python::Scalar& cell) { return cell.kind == python::Scalar::Kind::kText ? 1 : 0; };
   const auto level_less = [&](const python::Scalar& a, const python::Scalar& b) {
     if (rank(a) != rank(b)) return rank(a) < rank(b);
     if (python_cells_equal(a, b)) return false;

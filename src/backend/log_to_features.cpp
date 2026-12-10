@@ -314,32 +314,75 @@ bool trace_inference_hashable(EventAttribute attribute) {
 // is typed the same way, each str hashed as under PYTHONHASHSEED=0: a
 // number first makes it numeric (float() of each text then, '1' read 1.0,
 // 'b' raising ValueError), a str first leaves the text rule (nullopt).
-std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& key) {
+// Round JC: the rule on the cells themselves, added to the set in order
+// (frame_set_numeric's events, frame_trace_set_numeric's cases).
+// hash() of an aware datetime (an XES object column's date): the tuple
+// (days, seconds, microseconds) of its UTC instant, days from day one of
+// year 1 (CPython's datetime_hash through timedelta's state).
+std::optional<std::uint64_t> aware_datetime_hash(const python::Scalar& date) {
+  if (!date.date.timezone_aware || date.date.nanoseconds % 1000 != 0) return std::nullopt;
+  constexpr std::uint64_t kPrime1 = 11400714785074694791ULL, kPrime2 = 14029467366897019727ULL,
+                          kPrime5 = 2870177450012600261ULL;
+  constexpr std::int64_t kDayOne = 719163;  // date(1970, 1, 1).toordinal()
+  const std::int64_t days = date.date.seconds >= 0 ? date.date.seconds / 86400 : -((-date.date.seconds + 86399) / 86400);
+  const std::int64_t seconds = date.date.seconds - days * 86400;
+  std::uint64_t acc = kPrime5;
+  for (const auto lane : {python::numeric_hash(python::integer(days + kDayOne)), python::numeric_hash(python::integer(seconds)),
+                          python::numeric_hash(python::integer(date.date.nanoseconds / 1000))}) {
+    acc += lane * kPrime2;
+    acc = (acc << 31) | (acc >> 33);
+    acc *= kPrime1;
+  }
+  acc += std::uint64_t{3} ^ (kPrime5 ^ 3527539ULL);
+  return acc == ~std::uint64_t(0) ? 1546275796 : acc;
+}
+
+std::optional<std::uint64_t> set_cell_hash(const python::Scalar& value) {
+  if (value.kind == python::Scalar::Kind::kText) return detail::python_str_hash_seed0(value.text);
+  if (value.kind == python::Scalar::Kind::kDate) return aware_datetime_hash(value);
+  return python::numeric_hash(value);
+}
+
+std::optional<bool> cells_set_numeric(std::vector<python::Scalar> cells, bool* object_first = nullptr, bool* date_first = nullptr) {
+  bool numbers = false, dates = false, strs = false;
+  for (const auto& cell : cells) {
+    dates = dates || cell.kind == python::Scalar::Kind::kDate;
+    strs = strs || cell.kind == python::Scalar::Kind::kText;
+    // Round JC (observed black-box): an XES object column's dates join the
+    // set beside numbers and texts (a date first leaves the column out, a
+    // number first makes float() raise on the date).
+    if (cell.kind == python::Scalar::Kind::kText || cell.kind == python::Scalar::Kind::kDate) {
+      if (!set_cell_hash(cell)) return std::nullopt;
+    } else if (!python::is_number(cell)) {
+      return std::nullopt;
+    } else {
+      numbers = true;
+    }
+  }
+  if (cells.empty() || (!numbers && !(dates && strs))) return std::nullopt;
+  const auto order = python::hashed_set_order(cells, [](const python::Scalar& value) -> std::uint64_t {
+    return *set_cell_hash(value);
+  });
+  const auto& first = cells[order.front()];
+  // A str first makes a string attribute of the column, a date first
+  // leaves it out of both kinds.
+  if (object_first) *object_first = first.kind == python::Scalar::Kind::kText;
+  if (date_first) *date_first = first.kind == python::Scalar::Kind::kDate;
+  if (!python::is_number(first)) return std::nullopt;
+  return first.kind != python::Scalar::Kind::kBool;
+}
+
+std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& key, bool* object_first = nullptr,
+                                      bool* date_first = nullptr) {
   if (!frame_column_type(frame, key)) return std::nullopt;
   std::vector<python::Scalar> cells;
-  bool texts = false, numbers = false;
   for (const auto& trace : frame.traces)
     for (const auto& event : trace.events) {
       auto cell = frame_row_scalar(frame, trace, event, key);
       if (!cell) cell = python::real(std::numeric_limits<double>::quiet_NaN());
-      if (cell->kind == python::Scalar::Kind::kText && !frame.dataframe_columns->csv_text) {
-        if (!detail::python_str_hash_seed0(cell->text)) return std::nullopt;
-        texts = true;
-      } else if (!python::is_number(*cell)) {
-        return std::nullopt;
-      } else {
-        numbers = true;
-      }
       cells.push_back(std::move(*cell));
     }
-  if (cells.empty() || !numbers) return std::nullopt;
-  const auto order = python::hashed_set_order(cells, [](const python::Scalar& value) -> std::uint64_t {
-    if (value.kind == python::Scalar::Kind::kText) return *detail::python_str_hash_seed0(value.text);
-    return python::numeric_hash(value);
-  });
-  const auto& first = cells[order.front()];
-  if (texts && first.kind == python::Scalar::Kind::kText) return std::nullopt;
-  return first.kind != python::Scalar::Kind::kBool;
+  return cells_set_numeric(std::move(cells), object_first, date_first);
 }
 
 std::vector<std::string> inferred_event_attributes(const EventLog& log,
@@ -368,13 +411,15 @@ std::vector<std::string> inferred_event_attributes(const EventLog& log,
     }
     for (const auto& key : seen) ++occurrences[key];
   }
-  std::vector<std::string> result;
   if (frame && numeric) {
+    std::vector<std::string> result;
     for (const auto& key : keys) {
-      const auto set_numeric = frame_set_numeric(log, key);
+      bool object_first = false, date_first = false;
+      const auto set_numeric = frame_set_numeric(log, key, &object_first, &date_first);
       const auto counted = occurrences.find(key);
+      // A text or date first in the set is no number (round JC).
       const bool taken = set_numeric ? *set_numeric
-                                     : counted != occurrences.end() && counted->second == trace_count &&
+                                     : !object_first && !date_first && counted != occurrences.end() && counted->second == trace_count &&
                                            !has_string.contains(key);
       if (taken && key != "lifecycle:transition") result.push_back(key);
     }
@@ -382,6 +427,30 @@ std::vector<std::string> inferred_event_attributes(const EventLog& log,
     result.erase(std::unique(result.begin(), result.end()), result.end());
     return result;
   }
+  // Round JC (observed black-box): on a frame a column whose set of cells
+  // starts with a text beside numbers or dates is a string attribute of
+  // str() of every cell (True, -1, a date, ''), taken when every case has a
+  // cell and at most 12 values are distinct.
+  std::set<std::string> object_first_keys;
+  if (frame && !numeric)
+    for (const auto& key : keys) {
+      bool object_first = false;
+      if (frame_set_numeric(log, key, &object_first) || !object_first || key == "lifecycle:transition") continue;
+      std::set<std::string> values;
+      bool every = true;
+      for (const auto& trace : log.traces) {
+        bool present = false;
+        for (const auto& event : trace.events)
+          if (const auto cell = frame_row_scalar(log, trace, event, key); cell && !python::is_missing(*cell)) {
+            values.insert(python::str(*cell));
+            present = true;
+          }
+        every = every && present;
+      }
+      if (every && values.size() <= 12) object_first_keys.insert(key);
+    }
+  std::vector<std::string> result;
+  for (const auto& key : object_first_keys) result.push_back(key);
   for (const auto& [key, count] : occurrences)
     // The default trace-based selection never takes lifecycle:transition
     // (observed black-box: another header with the same cells is taken).
@@ -390,8 +459,10 @@ std::vector<std::string> inferred_event_attributes(const EventLog& log,
     // attribute (Minera's events keep the activity as text).
     if (count == trace_count && has_string.contains(key) != numeric &&
         !(frame && !numeric && frame_set_numeric(log, key).has_value()) &&
-        (numeric || string_values[key].size() <= 12) && key != "lifecycle:transition")
+        (numeric || string_values[key].size() <= 12) && key != "lifecycle:transition" &&
+        !object_first_keys.contains(key))
       result.push_back(key);
+  std::sort(result.begin(), result.end());
   return result;
 }
 
@@ -407,11 +478,11 @@ std::optional<bool> frame_trace_set_numeric(const EventLog& frame, const std::st
     if (trace.events.empty()) continue;
     auto cell = frame_row_scalar(frame, trace, trace.events.front(), column);
     if (!cell) cell = python::real(std::numeric_limits<double>::quiet_NaN());
-    if (!python::is_number(*cell)) return std::nullopt;
     cells.push_back(std::move(*cell));
   }
-  if (cells.empty()) return std::nullopt;
-  return cells[python::number_set_order(cells).front()].kind != python::Scalar::Kind::kBool;
+  // Round JC (observed black-box): numbers beside texts as in
+  // frame_set_numeric.
+  return cells_set_numeric(std::move(cells));
 }
 
 std::vector<std::string> inferred_trace_attributes(const EventLog& log,
@@ -1494,7 +1565,17 @@ LogToFeaturesResult log_to_features(const EventLog& source,
         bool found = false;
         for (const auto& e : t.events) {
           if (numeric_cell(e, n)) {
-            value = numeric_attribute_value(e, n, options.default_not_present);
+            try {
+              value = numeric_attribute_value(e, n, options.default_not_present);
+            } catch (const std::invalid_argument& error) {
+              // An XES object column holds datetime.datetime cells (round JC).
+              std::string message = error.what();
+              const auto at = message.find("'Timestamp'");
+              if (at == std::string::npos || !log.dataframe_columns || log.dataframe_columns->csv_text ||
+                  frame_column_type(log, n) != DataFrameColumnType::kObject)
+                throw;
+              throw std::invalid_argument(message.replace(at, 11, "'datetime.datetime'"));
+            }
             found = true;
           }
         }

@@ -98,14 +98,22 @@ std::optional<FrameKeyedActivities> model_frame_key(const EventLog& source,const
 // str() of a key, a pair ending in a falsy object under its first, the
 // auto-selection's TypeError), and the log skeleton and temporal profile on
 // the typed cells (llm_abstractions). nullopt for a text column.
+// Round JC (observed black-box): a CSV column read_csv keeps as Python ints
+// (one past 64 bits beside others, no gap) describes the same way.
 std::optional<LlmContextResult> typed_model_context(const EventLog& source,const FrameKeyedActivities& keyed,const LlmContextOptions& options){
  const auto& key=options.activity_attribute;
- if(!keyed.non_text||keyed.any_missing||keyed.column!=DataFrameColumnType::kObject||!source.dataframe_columns||source.dataframe_columns->csv_text)return std::nullopt;
+ if(!keyed.non_text||keyed.any_missing||keyed.column!=DataFrameColumnType::kObject||!source.dataframe_columns)return std::nullopt;
+ const bool csv=source.dataframe_columns->csv_text;
+ if(csv)for(const auto& types:keyed.types)for(const auto& type:types)if(type!="int")return std::nullopt;
  if(options.variant=="declare"){
   EventTable table;table.columns={"case:concept:name",key,"time:timestamp"};
-  for(const auto& trace:source.traces)for(const auto& event:trace.events){
+  for(std::size_t t=0;t<source.traces.size();++t)for(std::size_t e=0;e<source.traces[t].events.size();++e){
+   const auto& trace=source.traces[t];const auto& event=trace.events[e];
+   // A CSV cell as the Python int pandas holds (read as an int of any width).
+   EventAttribute csv_cell;
+   if(csv){csv_cell.key=key;csv_cell.value=keyed.printed[t][e];csv_cell.kind=AttributeKind::kInt;}
    const auto found=std::find_if(event.attributes.begin(),event.attributes.end(),[&](const EventAttribute& attribute){return attribute.key==key;});
-   if(found==event.attributes.end()||found->is_null)return std::nullopt;const auto* cell=&*found;
+   if(!csv&&(found==event.attributes.end()||found->is_null))return std::nullopt;const auto* cell=csv?&csv_cell:&*found;
    EventAttribute id;id.key="case:concept:name";id.value=trace.case_id;id.kind=AttributeKind::kString;
    EventAttribute time;time.key="time:timestamp";time.value=event.timestamp;time.kind=AttributeKind::kDate;
    table.rows.push_back(EventTable::Row{std::optional<EventAttribute>(id),std::optional<EventAttribute>(*cell),std::optional<EventAttribute>(time)});
@@ -166,6 +174,12 @@ std::optional<LlmContextResult> frame_timestamp_context(const EventLog& source,c
   if(!options.activity_attribute.empty()&&options.activity_attribute!="concept:name")(void)model_frame_key(source,plain);
   frame_timestamp_check(source,key);
   if(variant!="temporal_profile")return build_llm_context(source,plain,net,document);
+  // Round JC (observed black-box): keyed by an object column of typed
+  // cells, the profile of those objects timed by the key's dates.
+  if(!options.activity_attribute.empty()&&options.activity_attribute!="concept:name")
+   if(const auto timed=frame_timestamped(source,key))
+    if(const auto keyed=model_frame_key(*timed,plain))
+     if(auto typed=typed_model_context(*timed,*keyed,plain))return std::move(*typed);
   if(const auto profile=discover_temporal_profile_frame(source,options.activity_attribute.empty()?std::string("concept:name"):options.activity_attribute,key))
    return whole("temporal_profile",abstract_temporal_profile(*profile,options.include_header));
   return std::nullopt;
