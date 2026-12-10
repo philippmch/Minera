@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JA (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–JB (2026-11-05 to 2026-12-10, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -13893,6 +13893,78 @@ replay 2,673 responses unchanged. Full build 0 errors;
 full ctest 742/742 (-j3, 36 min), then the new test via ctest. No frontend
 or script change.
 Harness and probes: `review-harness/round-ja/`.
+
+Round JB re-reviewed JA. JA's CI run 48613976677: Linux, the parity
+verifier, the frontend and the script tests passed; the macOS job was
+cancelled again because GitHub never acquired a macOS runner (capacity, as
+in IZ), so macOS last ran IY's code; Windows was still running at JB's
+commit.
+JB1 /api/llm-context's Declare description keyed by an XES attribute whose
+frame column holds objects of several types: Minera discovered on the text
+labels. pm4py's rules frame holds the objects (the typed model Minera
+already mines for /api/mine, discover_declare_typed_frame): repr() of each
+object of a pair ((0, 'b'), (True, 2.5)), str() of a key, a pair ending in
+a falsy object (0, 0.0, False) filed under its first activity, the
+levels' float64 typing, and the auto-selection's sort, whose TypeError
+("'<' not supported between instances of 'int' and 'str'") pm4py raises
+where an int and a text tie. The typed model now gives each rule's printed
+text (TypedDeclareResult::described).
+JB2 the log skeleton description on such a column: the relations are keyed
+by the objects ('1' and 1 two activities, 1, 1.0 and True one), each
+relation printed by repr() of the objects first inserted into its Counter
+(the first variant holding it, cases by sorted id: equivalence the
+variant's first object of each activity, always before/after and
+directly-follows the pair's own positions), never together from
+value_counts' objects; activ_freq by str() of the first case's object,
+else value_counts'.
+JB3 the temporal profile description on such a column: pandas groups the
+pairs (cases by sorted id, rows by time, each row with the later ones) by
+both objects: each level's class named by its first object there, a level
+of ints and floats typed float64, the groups ordered by each level's sorted
+objects (numbers, then texts); pm4py's dict then merges groups equal once
+typed (the later's times in the earlier's place). Minera printed the text
+labels in text order.
+JB4 the log features description (and /api/log-to-features on XES frames)
+on a column of numbers and texts: pm4py types the column by the first
+element of the Python set of its values; under PYTHONHASHSEED=0 a number
+first makes it numeric, and float() of each text then reads '1' as 1.0 or
+raises "could not convert string to float: 'b'". Minera one-hot encoded
+it. frame_set_numeric now orders such a set with each str's seed-0 hash
+(python::hashed_set_order).
+Sweeps (`ja/ct/llm3x.py` with the round JB binary): jaX (350 logs) on all
+four model descriptions, both header settings: 2,800 judgments, 0
+differences (before: 32 Declare, 61 log skeleton, 39 temporal profile and
+13 features differences of 120 files); a new bank jbN (120 logs; colliding
+ints near 2**53 and 10**18 with floats, a text or bool only in one-event
+traces so the pair levels are float64): DFG, the four model descriptions,
+0 differences. The same lanes on log-shape and lazy-frame sessions (both
+mirror read_xes' frame) and JA's DFG/variants/stream/attributes lanes over
+jaX and jaV rerun unchanged.
+Declared: the Declare key of a class of equal objects of several types
+(1 and True) follows the rules frame's column (hash) order, as HD
+declared; the features set order follows PYTHONHASHSEED (seed 0 modeled).
+Suite: the new JB test (`minera_server_review_jb_tests`, 93 cases, each
+matched to pm4py when generated; 92 fail on JA's binary). The 16 manifests
+replay 2,673 responses unchanged. Full build 0 errors (1,024
+steps); full ctest 743/743 (-j3, 25 min), then the new test via ctest. No
+frontend or script change.
+Harness and probes: `review-harness/round-jb/`.
+
+Next round (JC) should start by re-reviewing round JB:
+
+- JB's CI run (and whether macOS ran at all; it has not since IY);
+- the typed model descriptions on other typed keys: CSV columns read_csv
+  keeps as objects (ints past int64 beside a gap), XES columns with dates
+  beside numbers, '' texts beside numbers (falsy in Declare), the
+  temporal profile with an explicit start key;
+- the features' numeric typing on trace (case:) columns of numbers and
+  texts (frame_trace_set_numeric still stops at a text);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round JB (kept for its older items):
 
 Next round (JB) should start by re-reviewing round JA:
 

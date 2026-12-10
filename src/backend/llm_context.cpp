@@ -80,7 +80,7 @@ LlmContextResult model_context(const EventLog& log,const LlmContextOptions&,cons
 }
 // The frame-keyed log of a model description keyed by a column of an
 // upload's frame (nullopt for the events' own activity or another variant).
-std::optional<EventLog> model_frame_key(const EventLog& source,const LlmContextOptions& options){
+std::optional<FrameKeyedActivities> model_frame_key(const EventLog& source,const LlmContextOptions& options){
  const auto& key=options.activity_attribute;
  if(!source.dataframe_columns||key.empty()||key=="concept:name"||!options.timestamp_attribute.empty()||(options.variant!="log_skeleton"&&options.variant!="declare"&&options.variant!="temporal_profile"))return std::nullopt;
  const auto columns=frame_keys(source,FrameKeyScope::kDataFrame);
@@ -89,7 +89,39 @@ std::optional<EventLog> model_frame_key(const EventLog& source,const LlmContextO
  if(!keyed)return std::nullopt;
  if(const auto error=frame_activity_column_error(*keyed);!error.empty())throw std::invalid_argument(error);
  if(options.variant=="temporal_profile"&&key=="case:concept:name")throw std::invalid_argument("KeyError: \"['case:concept:name_2'] not in index\"");
- return std::move(keyed->log);
+ return keyed;
+}
+// Round JB (observed black-box): keyed by an object column of an XES
+// upload's frame (ints, floats, bools and texts), pm4py's model
+// descriptions print the column's objects themselves: Declare's typed rules
+// frame (discover_declare_typed_frame: repr() of each object of a pair,
+// str() of a key, a pair ending in a falsy object under its first, the
+// auto-selection's TypeError), and the log skeleton and temporal profile on
+// the typed cells (llm_abstractions). nullopt for a text column.
+std::optional<LlmContextResult> typed_model_context(const EventLog& source,const FrameKeyedActivities& keyed,const LlmContextOptions& options){
+ const auto& key=options.activity_attribute;
+ if(!keyed.non_text||keyed.any_missing||keyed.column!=DataFrameColumnType::kObject||!source.dataframe_columns||source.dataframe_columns->csv_text)return std::nullopt;
+ if(options.variant=="declare"){
+  EventTable table;table.columns={"case:concept:name",key,"time:timestamp"};
+  for(const auto& trace:source.traces)for(const auto& event:trace.events){
+   const auto found=std::find_if(event.attributes.begin(),event.attributes.end(),[&](const EventAttribute& attribute){return attribute.key==key;});
+   if(found==event.attributes.end()||found->is_null)return std::nullopt;const auto* cell=&*found;
+   EventAttribute id;id.key="case:concept:name";id.value=trace.case_id;id.kind=AttributeKind::kString;
+   EventAttribute time;time.key="time:timestamp";time.value=event.timestamp;time.kind=AttributeKind::kDate;
+   table.rows.push_back(EventTable::Row{std::optional<EventAttribute>(id),std::optional<EventAttribute>(*cell),std::optional<EventAttribute>(time)});
+  }
+  DeclareDiscoveryOptions discovery;discovery.activity_key=key;discovery.case_id_key="case:concept:name";
+  auto typed=discover_declare_typed_frame(table,discovery);
+  if(!typed)return std::nullopt;
+  // Each rule printed as pm4py prints it (a key verbatim).
+  DeclareModel shown=typed->model;
+  for(auto& [family,rules]:shown.rules){const auto found=typed->described.find(family);for(std::size_t i=0;i<rules.size();++i){rules[i].binary=false;rules[i].second.clear();if(found!=typed->described.end()&&i<found->second.size())rules[i].first=found->second[i];}}
+  return whole("declare",abstract_declare(shown,options.include_header));
+ }
+ LlmAbstractionOptions described;described.include_header=options.include_header;
+ if(options.variant=="log_skeleton")return whole("log_skeleton",LlmContextResult{"log_skeleton",llm_typed_log_skeleton_description(keyed,described),0,false});
+ if(options.variant=="temporal_profile")return whole("temporal_profile",abstract_temporal_profile(llm_typed_temporal_profile(keyed),options.include_header));
+ return std::nullopt;
 }
 // Whether `key` names the timestamp pm4py's frame of the upload already
 // holds: time:timestamp, or the CSV's own timestamp column, which
@@ -175,7 +207,7 @@ LlmContextResult build_llm_context(const EventLog& source,const LlmContextOption
  // black-box): the key is checked as a DataFrame activity column (a column
  // the frame lacks, then one of another dtype than str, then a gap), and the
  // temporal profile keyed by the case column itself fails on its merge.
- if(const auto keyed=model_frame_key(source,options)){projection.activity_attribute.clear();return model_context(*keyed,projection,options);}
+ if(const auto keyed=model_frame_key(source,options)){projection.activity_attribute.clear();if(auto typed=typed_model_context(source,*keyed,options))return std::move(*typed);return model_context(keyed->log,projection,options);}
  const auto log=projected(source,projection);
  // Reference abstractions (pm4py.llm abstract_dfg, abstract_variants,
  // abstract_log_attributes, abstract_log_features, abstract_event_stream,

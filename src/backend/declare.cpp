@@ -2562,6 +2562,11 @@ TypedDeclareResult typed_declare_result(const TypedDeclareTraces& traces, const 
   TypedDeclareRules rules;
   TypedDeclareResult out;
   out.model = typed_declare_model(traces, options, &rules);
+  for (const auto& [family, keys] : rules)
+    for (const auto& key : keys)
+      out.described[family].push_back(key.collapsed ? typed_label_str(key.first)
+                                                     : "(" + typed_label_repr(key.first) + ", " +
+                                                           typed_label_repr(key.second) + ")");
   out.conformance.case_ids = traces.case_ids;
   try {
     out.conformance.results = typed_declare_conformance(traces, rules);

@@ -599,7 +599,15 @@ inline std::uint64_t numeric_hash(const Scalar& s) {
 // starts at 8 slots, probes linearly within 9 slots when they fit and
 // otherwise perturbs (i * 5 + 1 + perturb, perturb >>= 5), and grows to the
 // smallest power of two above four times its size once filled to 3/5.
+template <class Hash>
+std::vector<std::size_t> hashed_set_order(const std::vector<Scalar>& values, const Hash& hash_of);
 inline std::vector<std::size_t> number_set_order(const std::vector<Scalar>& values) {
+  return hashed_set_order(values, [](const Scalar& value) { return numeric_hash(value); });
+}
+// The same with each value's hash from `hash_of` (round JB: a str's under
+// PYTHONHASHSEED=0 beside the numbers).
+template <class Hash>
+std::vector<std::size_t> hashed_set_order(const std::vector<Scalar>& values, const Hash& hash_of) {
   struct Slot {
     std::size_t index = 0;
     std::uint64_t hash = 0;
@@ -623,7 +631,7 @@ inline std::vector<std::size_t> number_set_order(const std::vector<Scalar>& valu
     }
   };
   for (std::size_t index = 0; index < values.size(); ++index) {
-    const auto hash = numeric_hash(values[index]);
+    const std::uint64_t hash = hash_of(values[index]);
     const auto key = identity(values[index]);
     bool added = false;
     probe(table, hash, [&](Slot& slot, std::size_t) {

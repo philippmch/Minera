@@ -5,6 +5,7 @@
 
 #include "minera/event_log.hpp"
 #include "minera/ocel.hpp"
+#include "minera/temporal_profile.hpp"
 
 namespace minera {
 
@@ -75,6 +76,14 @@ struct LlmAbstractionOptions {
 // The default log skeleton of the log. Relation pairs follow the native sorted
 // order (the reference prints Python set order); activity occurrences follow
 // first appearance in the log.
+struct FrameKeyedActivities;
+// Round JB: the log skeleton and temporal profile descriptions of a frame
+// keyed by an object column of typed cells (frame_keyed_activities of an
+// XES upload's frame): the objects as pm4py's DataFrame discoveries hold
+// them, printed by repr() in pairs and by str() alone.
+[[nodiscard]] std::string llm_typed_log_skeleton_description(const FrameKeyedActivities& keyed,
+                                                             const LlmAbstractionOptions& options);
+[[nodiscard]] TemporalProfile llm_typed_temporal_profile(const FrameKeyedActivities& keyed);
 [[nodiscard]] std::string llm_log_skeleton_description(const EventLog& log,
                                                        const LlmAbstractionOptions& options = {});
 

@@ -25,6 +25,7 @@
 #include "minera/log_conversion.hpp"
 #include "minera/log_skeleton.hpp"
 #include "minera/log_to_features.hpp"
+#include "minera/temporal_profile.hpp"
 #include "python_list_sort.hpp"
 #include "python_scalar.hpp"
 #include "minera/ocel_features.hpp"
@@ -1711,6 +1712,252 @@ std::string llm_log_skeleton_description(const EventLog& log, const LlmAbstracti
   text += "\n\n";
   pairs("Directly-Follows Constraints", model.directly_follows);
   return text;
+}
+
+namespace {
+
+// repr() of a typed cell (a str quoted, a number as str()).
+std::string scalar_repr(const python::Scalar& value) {
+  return value.kind == python::Scalar::Kind::kText ? py_repr(value.text) : python::str(value);
+}
+
+// Each event's object of a frame keyed by an object column, its class (the
+// Python objects equal to it) and the traces of the frame's groupby (case
+// ids sorted, events in row order, empty traces left out).
+struct TypedFrameEvents {
+  std::vector<std::vector<python::Scalar>> cells;
+  std::vector<std::vector<std::string>> classes;
+  std::vector<std::size_t> grouped;
+};
+
+TypedFrameEvents typed_frame_events(const FrameKeyedActivities& keyed) {
+  TypedFrameEvents out;
+  const auto& traces = keyed.log.traces;
+  out.cells.resize(traces.size());
+  out.classes.resize(traces.size());
+  for (std::size_t t = 0; t < traces.size(); ++t)
+    for (std::size_t e = 0; e < traces[t].events.size(); ++e) {
+      out.cells[t].push_back(typed_cell(keyed.printed[t][e], keyed.types[t][e]));
+      out.classes[t].push_back(python::identity(out.cells[t].back()));
+    }
+  for (std::size_t t = 0; t < traces.size(); ++t)
+    if (!traces[t].events.empty()) out.grouped.push_back(t);
+  std::stable_sort(out.grouped.begin(), out.grouped.end(),
+                   [&](std::size_t left, std::size_t right) { return traces[left].case_id < traces[right].case_id; });
+  return out;
+}
+
+}  // namespace
+
+// Round JB (observed black-box): pm4py's log skeleton on a frame keyed by an
+// object column holds the column's objects (1, '1', True, 1.0): equal ones
+// are one activity ('1' and 1 two), and each relation is the pair of objects
+// first inserted into its Counter: from the first variant (cases by sorted
+// id) holding it, the variant's own objects (equivalence: each activity's
+// first object there), never together from value_counts' objects (the first
+// row of each), activ_freq named by the first case's object else
+// value_counts'. Pairs print repr() of each object, activ_freq str().
+std::string llm_typed_log_skeleton_description(const FrameKeyedActivities& keyed,
+                                               const LlmAbstractionOptions& options) {
+  const auto events = typed_frame_events(keyed);
+  EventLog classed = keyed.log;
+  for (std::size_t t = 0; t < classed.traces.size(); ++t)
+    for (std::size_t e = 0; e < classed.traces[t].events.size(); ++e)
+      classed.traces[t].events[e].activity = events.classes[t][e];
+  const auto model = discover_log_skeleton(classed);
+  using Key = std::pair<std::string, std::string>;
+  using Objects = std::pair<python::Scalar, python::Scalar>;
+  std::map<Key, Objects> equivalent, after, before, follows;
+  // value_counts: each activity's first object in row order, the counts.
+  std::map<std::string, python::Scalar> counted;
+  std::vector<std::pair<std::string, std::size_t>> counts;
+  std::map<std::string, std::size_t> position;
+  for (std::size_t t = 0; t < classed.traces.size(); ++t)
+    for (std::size_t e = 0; e < classed.traces[t].events.size(); ++e) {
+      const auto& label = events.classes[t][e];
+      counted.try_emplace(label, events.cells[t][e]);
+      const auto [it, added] = position.emplace(label, counts.size());
+      if (added) counts.push_back({label, 0});
+      ++counts[it->second].second;
+    }
+  std::set<std::vector<std::string>> variants;
+  for (const auto t : events.grouped) {
+    const auto& labels = events.classes[t];
+    const auto& cells = events.cells[t];
+    if (!variants.insert(labels).second) continue;
+    std::vector<std::size_t> first;
+    std::map<std::string, std::size_t> occurrences;
+    for (std::size_t i = 0; i < labels.size(); ++i)
+      if (occurrences[labels[i]]++ == 0) first.push_back(i);
+    for (const auto x : first)
+      for (const auto y : first)
+        if (labels[x] != labels[y] && occurrences[labels[x]] == occurrences[labels[y]])
+          equivalent.try_emplace({labels[x], labels[y]}, cells[x], cells[y]);
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+      for (std::size_t j = i + 1; j < labels.size(); ++j) after.try_emplace({labels[i], labels[j]}, cells[i], cells[j]);
+      for (std::size_t j = 0; j < i; ++j) before.try_emplace({labels[i], labels[j]}, cells[i], cells[j]);
+      if (i + 1 < labels.size()) follows.try_emplace({labels[i], labels[i + 1]}, cells[i], cells[i + 1]);
+    }
+  }
+  std::string text = llm_log_skeleton_description(EventLog{}, options);
+  text.resize(text.find("Equivalence: "));
+  const auto pairs = [&](const char* label, const std::vector<LogSkeletonPair>& entries,
+                         const std::map<Key, Objects>* reps) {
+    text += std::string(label) + ": ";
+    for (const auto& entry : entries) {
+      const Key key{entry.source, entry.target};
+      python::Scalar a = counted.at(entry.source), b = counted.at(entry.target);
+      if (reps)
+        if (const auto found = reps->find(key); found != reps->end()) std::tie(a, b) = found->second;
+      text += " (" + scalar_repr(a) + ", " + scalar_repr(b) + ")";
+    }
+    text += "\n\n";
+  };
+  pairs("Equivalence", model.equivalence, &equivalent);
+  pairs("Always Before", model.always_before, &before);
+  pairs("Always After", model.always_after, &after);
+  pairs("Never Together", model.never_together, nullptr);
+  std::vector<std::string> activities;
+  std::map<std::string, python::Scalar> named;
+  const auto add = [&](const std::string& label, const python::Scalar& cell) {
+    if (named.try_emplace(label, cell).second) activities.push_back(label);
+  };
+  if (!events.grouped.empty()) {
+    const auto t = events.grouped.front();
+    for (std::size_t e = 0; e < events.classes[t].size(); ++e) add(events.classes[t][e], events.cells[t][e]);
+  }
+  std::stable_sort(counts.begin(), counts.end(),
+                   [](const auto& left, const auto& right) { return left.second > right.second; });
+  for (const auto& entry : counts) add(entry.first, counted.at(entry.first));
+  text += "Activity Occurrences: ";
+  for (const auto& activity : activities) {
+    const auto found = model.activ_freq.find(activity);
+    if (found == model.activ_freq.end()) continue;
+    std::vector<std::string> numbers;
+    for (const auto count : found->second) numbers.push_back(std::to_string(count));
+    std::sort(numbers.begin(), numbers.end());
+    text += " " + python::str(named.at(activity)) + ":";
+    for (std::size_t i = 0; i < numbers.size(); ++i) text += (i ? ", " : " ") + numbers[i];
+    text += ";";
+  }
+  text += "\n\n";
+  pairs("Directly-Follows Constraints", model.directly_follows, &follows);
+  return text;
+}
+
+// Round JB (observed black-box): pm4py's DataFrame temporal profile keyed by
+// an object column pairs each case's rows (cases by sorted id, rows by
+// time) with the later ones and groups the pairs by both objects as pandas
+// does (each level's class of equal objects named by its first object
+// there, a level of ints and floats typed float64, the groups by the
+// levels' sorted objects: numbers, then texts), then keys a dict by them, so
+// two groups equal once typed are one entry (the later's times in the
+// earlier's place). str() of each object.
+TemporalProfile llm_typed_temporal_profile(const FrameKeyedActivities& keyed) {
+  const auto events = typed_frame_events(keyed);
+  const auto clock = log_clock(keyed.log);
+  struct Sums {
+    std::uint64_t count = 0;
+    double sum = 0.0, compensation = 0.0, mean = 0.0, squares = 0.0;
+  };
+  std::map<std::pair<std::string, std::string>, Sums> groups;
+  std::map<std::string, python::Scalar> source_of, target_of;
+  for (const auto t : events.grouped) {
+    const auto& trace = keyed.log.traces[t];
+    std::vector<std::pair<std::int64_t, std::size_t>> rows;
+    for (std::size_t e = 0; e < trace.events.size(); ++e) rows.push_back({clock.instant(trace.events[e]), e});
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& left, const auto& right) { return left.first < right.first; });
+    for (std::size_t i = 0; i < rows.size(); ++i)
+      for (std::size_t j = i + 1; j < rows.size(); ++j) {
+        const auto a = rows[i].second, b = rows[j].second;
+        source_of.try_emplace(events.classes[t][a], events.cells[t][a]);
+        target_of.try_emplace(events.classes[t][b], events.cells[t][b]);
+        const std::int64_t gap = rows[j].first - rows[i].first;
+        const std::int64_t unit = clock.nanoseconds ? 1000000000 : 1000000;
+        const double value = static_cast<double>(gap / unit) +
+                             (clock.nanoseconds ? static_cast<double>((gap % unit) / 1000) * 1e-6 +
+                                                      static_cast<double>(gap % 1000) * 1e-9
+                                                : static_cast<double>(gap % unit) * 1e-6);
+        auto& sums = groups[{events.classes[t][a], events.classes[t][b]}];
+        ++sums.count;
+        const double y = value - sums.compensation;
+        const double total = sums.sum + y;
+        sums.compensation = total - sums.sum - y;
+        sums.sum = total;
+        const double previous = sums.mean;
+        sums.mean += (value - previous) / static_cast<double>(sums.count);
+        sums.squares += (value - sums.mean) * (value - previous);
+      }
+  }
+  const auto as_floats = [](const std::map<std::string, python::Scalar>& level) {
+    bool floats = false, signed_int = false, wide = false;
+    for (const auto& [label, value] : level) {
+      if (value.kind == python::Scalar::Kind::kFloat) floats = true;
+      else if (value.kind == python::Scalar::Kind::kInt) {
+        if (value.negative) {
+          signed_int = true;
+          if (python::compare_digits(value.digits, "9223372036854775808") > 0) return false;
+        } else if (python::compare_digits(value.digits, "9223372036854775807") > 0) {
+          wide = true;
+          if (python::compare_digits(value.digits, "18446744073709551615") > 0) return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return floats && !(signed_int && wide);
+  };
+  const bool float_sources = as_floats(source_of), float_targets = as_floats(target_of);
+  const auto converted = [](const python::Scalar& cell, bool floats) {
+    if (!floats || cell.kind != python::Scalar::Kind::kInt) return cell;
+    return python::real(std::strtod(((cell.negative ? "-" : "") + cell.digits).c_str(), nullptr));
+  };
+  const auto rank = [](const python::Scalar& cell) {
+    return python::is_number(cell) ? 0 : cell.kind == python::Scalar::Kind::kText ? 1 : 2;
+  };
+  const auto level_less = [&](const python::Scalar& a, const python::Scalar& b) {
+    if (rank(a) != rank(b)) return rank(a) < rank(b);
+    if (python_cells_equal(a, b)) return false;
+    try {
+      return python::less(a, b);
+    } catch (const python::TypeError&) {
+      return python::type_name(a) < python::type_name(b);
+    }
+  };
+  std::vector<std::pair<std::string, std::string>> order;
+  for (const auto& [key, sums] : groups) order.push_back(key);
+  std::stable_sort(order.begin(), order.end(), [&](const auto& left, const auto& right) {
+    const auto& a = source_of.at(left.first);
+    const auto& b = source_of.at(right.first);
+    if (level_less(a, b)) return true;
+    if (level_less(b, a)) return false;
+    return level_less(target_of.at(left.second), target_of.at(right.second));
+  });
+  TemporalProfile profile;
+  std::map<std::string, std::size_t> kept;
+  for (const auto& key : order) {
+    const auto source = converted(source_of.at(key.first), float_sources);
+    const auto target = converted(target_of.at(key.second), float_targets);
+    const auto& sums = groups.at(key);
+    TemporalProfileEntry entry;
+    entry.source = python::str(source);
+    entry.target = python::str(target);
+    entry.count = sums.count;
+    entry.mean_seconds = sums.sum / static_cast<double>(sums.count);
+    entry.standard_deviation_seconds =
+        sums.count > 1 ? std::sqrt(sums.squares / static_cast<double>(sums.count - 1)) : 0.0;
+    const auto id = python::identity(source) + "\x1d" + python::identity(target);
+    if (const auto found = kept.find(id); found != kept.end()) {
+      auto& earlier = profile.entries[found->second];
+      entry.source = earlier.source;
+      entry.target = earlier.target;
+      earlier = std::move(entry);
+      continue;
+    }
+    kept.emplace(id, profile.entries.size());
+    profile.entries.push_back(std::move(entry));
+  }
+  return profile;
 }
 
 std::string llm_ocel_ocdfg_description(const Ocel& log, const LlmAbstractionOptions& options) {

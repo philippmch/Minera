@@ -230,6 +230,10 @@ struct TypedDeclareResult {
   // not subscriptable", or IndexError "tuple index out of range" for a str
   // key under a binary template. Empty when every key reads.
   std::string playout_error;
+  // Each rule as pm4py.llm.abstract_declare prints it (round JB, observed
+  // black-box): str() of a key, repr() of each object of a pair; parallel
+  // to model.rules.
+  std::map<std::string, std::vector<std::string>> described;
 };
 [[nodiscard]] std::optional<TypedDeclareResult> discover_declare_typed_frame(
     const EventTable& frame, const DeclareDiscoveryOptions& options = {});

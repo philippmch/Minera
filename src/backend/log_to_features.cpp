@@ -21,6 +21,7 @@
 #include "frame_times.hpp"
 #include "polars_missing_column.hpp"
 #include "python_scalar.hpp"
+#include "python_str_set.hpp"
 #include "root_cause_dates.hpp"
 #include "root_cause_trace_key.hpp"
 
@@ -309,18 +310,36 @@ bool trace_inference_hashable(EventAttribute attribute) {
 // it out (round BC, observed black-box and fuzzed against pm4py). nullopt
 // for a column holding anything else (text, dates), whose set order
 // follows the hash seed.
+// Round JB (observed black-box): an XES object column of numbers and texts
+// is typed the same way, each str hashed as under PYTHONHASHSEED=0: a
+// number first makes it numeric (float() of each text then, '1' read 1.0,
+// 'b' raising ValueError), a str first leaves the text rule (nullopt).
 std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& key) {
   if (!frame_column_type(frame, key)) return std::nullopt;
   std::vector<python::Scalar> cells;
+  bool texts = false, numbers = false;
   for (const auto& trace : frame.traces)
     for (const auto& event : trace.events) {
       auto cell = frame_row_scalar(frame, trace, event, key);
       if (!cell) cell = python::real(std::numeric_limits<double>::quiet_NaN());
-      if (!python::is_number(*cell)) return std::nullopt;
+      if (cell->kind == python::Scalar::Kind::kText && !frame.dataframe_columns->csv_text) {
+        if (!detail::python_str_hash_seed0(cell->text)) return std::nullopt;
+        texts = true;
+      } else if (!python::is_number(*cell)) {
+        return std::nullopt;
+      } else {
+        numbers = true;
+      }
       cells.push_back(std::move(*cell));
     }
-  if (cells.empty()) return std::nullopt;
-  return cells[python::number_set_order(cells).front()].kind != python::Scalar::Kind::kBool;
+  if (cells.empty() || !numbers) return std::nullopt;
+  const auto order = python::hashed_set_order(cells, [](const python::Scalar& value) -> std::uint64_t {
+    if (value.kind == python::Scalar::Kind::kText) return *detail::python_str_hash_seed0(value.text);
+    return python::numeric_hash(value);
+  });
+  const auto& first = cells[order.front()];
+  if (texts && first.kind == python::Scalar::Kind::kText) return std::nullopt;
+  return first.kind != python::Scalar::Kind::kBool;
 }
 
 std::vector<std::string> inferred_event_attributes(const EventLog& log,
