@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JI (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JJ (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14367,6 +14367,74 @@ manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 750/750 (-j3, 27 min), then the new test
 via ctest.
 Harness and probes: `review-harness/round-ji/`.
+
+Round JJ re-reviewed JI. JI's CI run 48772293966 and JH's macOS job
+(48755359976) passed on every job.
+Main target: the families on the log shape of XES uploads whose trace
+names repeat apart from each other, keyed by typed attributes (round HF's
+lanes compared the unmerged legacy log). New banks (`jj/gen/genjj.py`:
+names drawn from half the case count, a fifth of the time steps backwards;
+jjA 120 typed, jjG 80 with gaps, jjN 60 without the key on some events),
+against pm4py on the merged legacy log (M), the unmerged one (L), read_xes'
+frame (D) and convert_to_event_log of it (C). Keyed by typed objects
+(K1..K5) every family matches M; keyed by concept:name or a text attribute
+(K6) the frame, as JI's hybrid says.
+JJ1 pm4py's classic Alpha miner on such a log names each class of equal
+objects (-0.0 beside 0.0; 1, 1.0 and True) after the first object its
+directly-follows pairs meet (pairs in log order, source before target),
+then after a one-event trace's object; Minera kept the first object in log
+order (jjA K2 f67, the al probes). `alpha_pair_labels` renames the keyed
+log before discovery; /api/mine's Alpha token replay (keyed or by an
+explicit key) and /api/evaluate's replay of the Alpha model read the log
+by the same names. Alpha+ (short loops) keeps the first object in log
+order, as do the other families.
+JJ2 /api/mine's Declare keyed by a text attribute some events lack (''
+among the text) read the merged legacy log; pm4py reads read_xes' frame as
+for the other text keys: each case as its slice of the frame's rows
+(`frame_slice_cases`). K6 and concept:name now equal the frame on model
+and conformance (98/98 and 150/150 before the final sweep).
+JJ3 the log skeleton conformance keyed by typed objects listed the cases in
+the frame's case order: pm4py's EventLog conformance lists them in the
+merged legacy log's order (/api/mine and /api/discover-constraints;
+round HG's routes harness had 91 order-only differences). Text keys and
+concept:name keep the frame's order.
+Sweeps (JJ binary, `jj/ct/xesfamm.py`, `jj/ct/lscm.py`, `jj/ct/dcxm.py`,
+`hg/ct/routes.py` with MERGE=1): Alpha, log skeleton, transition system,
+heuristics (classic and plusplus with their token replay) keyed by K1..K6
+and concept:name on jjA 4,200 and on the al/p2 probes 1,200, all equal to
+the contract's reference; on jjG+jjN 4,900, 110 Alpha replay messages
+differ only in the operand order of None beside an object (declared
+class); log skeleton conformance lists in order 1,820 equal; Declare typed
+keys K1..K5 1,729 judgments (models, conformance, errors) and text keys against the frame 441 of 443 (2 declared: which
+rule sharing a collapsed key survives decides an IndexError beside pm4py's
+ValueError); the constraints route's log skeleton 1,440 (K6's 33 compared
+against the merged log differ in order only, as the hybrid says).
+Declared: the Alpha and heuristics replay's sort TypeError operand order
+(object addresses), Inductive's recursion and int/float concat messages,
+the first-object printing of equal values in the log skeleton, temporal
+profile and transition system, Declare's typed rule survivor.
+Suite: the new JJ test (`minera_server_review_jj_tests`, 170 cases, each
+matched to pm4py when generated; 136 fail on JI's binary). The 16
+manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 751/751 (-j3, 32 min), then the new test
+via ctest.
+Harness and probes: `review-harness/round-jj/`.
+
+Next round (JK) should start by re-reviewing round JJ:
+
+- JJ's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the remaining log-shape routes on uploads with repeated trace
+  names (the behavior and constraints routes' other families, /api/evaluate
+  with the heuristics models, the transition system's views);
+- streams (selected_stream) of NaN-only and date object columns, JC's
+  non-UTC offsets in object columns;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JJ (kept for its older items):
 
 Next round (JJ) should start by re-reviewing round JI:
 

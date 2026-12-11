@@ -710,6 +710,39 @@ std::optional<FrameKeyedActivities> legacy_keyed_activities_in(const EventLog& l
   return legacy_keyed_activities_impl(log, standard(key) ? std::string("concept:name") : key, &model_key);
 }
 
+std::map<std::string, std::string> alpha_pair_labels(const FrameKeyedActivities& keyed) {
+  std::map<std::string, std::string> shown;  // class label -> str() of its naming object
+  const auto meet = [&](std::size_t t, std::size_t e) {
+    if (keyed.absent[t][e]) return;
+    shown.try_emplace(keyed.log.traces[t].events[e].activity, keyed.printed[t][e]);
+  };
+  for (std::size_t t = 0; t < keyed.log.traces.size(); ++t)
+    for (std::size_t e = 1; e < keyed.log.traces[t].events.size(); ++e) {
+      meet(t, e - 1);
+      meet(t, e);
+    }
+  for (std::size_t t = 0; t < keyed.log.traces.size(); ++t)
+    for (std::size_t e = 0; e < keyed.log.traces[t].events.size(); ++e) meet(t, e);
+  std::set<std::string> used;
+  for (const auto& [label, printed] : shown) used.insert(label);
+  std::map<std::string, std::string> names;
+  for (const auto& [label, printed] : shown) {
+    if (printed_activity_label(label) == printed) continue;
+    std::string name = printed;
+    while (used.count(name)) name += '\x1f';
+    used.insert(name);
+    names.emplace(label, std::move(name));
+  }
+  return names;
+}
+
+void rename_keyed_activities(EventLog& log, const std::map<std::string, std::string>& names) {
+  if (names.empty()) return;
+  for (auto& trace : log.traces)
+    for (auto& event : trace.events)
+      if (const auto found = names.find(event.activity); found != names.end()) event.activity = found->second;
+}
+
 void distinct_float_gap_labels(FrameKeyedActivities& keyed) {
   if (keyed.column != DataFrameColumnType::kFloat64 || !keyed.any_missing) return;
   std::string label = "nan";

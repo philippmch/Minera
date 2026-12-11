@@ -2629,7 +2629,7 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
   if (options.considered_activities) return std::nullopt;
   const std::string key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
   std::vector<std::vector<LegacyDeclareCell>> cells(log.traces.size());
-  bool absent = false, dict = false, typed = false;
+  bool absent = false, dict = false, typed = false, text = true;
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
     cells[t].reserve(log.traces[t].events.size());
     for (const auto& event : log.traces[t].events) {
@@ -2637,6 +2637,7 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
       if (cell.state == State::kUnmodelled) return std::nullopt;
       absent = absent || cell.state == State::kAbsent;
       dict = dict || cell.state == State::kDict;
+      text = text && cell.state == State::kValue && cell.value.kind == python::Scalar::Kind::kText;
       // An empty str is falsy too: a binary rule ending in it is stored under
       // its first activity alone (round HF, as a typed column's 0 or False).
       typed = typed || (cell.state == State::kValue && (cell.value.kind != python::Scalar::Kind::kText ||
@@ -2648,6 +2649,10 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
   if (absent) throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(key));
   if (dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
   if (!typed) return std::nullopt;
+  // A key of text alone ('' among it) reads read_xes' frame as the text
+  // keys do: each case as its slice of the frame's rows (round JJ, observed
+  // black-box on uploads whose traces share a name).
+  if (text && log.dataframe_columns) return discover_declare_typed_log(frame_slice_cases(log), options);
   TypedDeclareTraces traces;
   traces.dtype = detail::XesFrameDtype::kObject;
   std::unordered_map<std::string, std::size_t> class_of;

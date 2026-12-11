@@ -1029,6 +1029,33 @@ void check_legacy_replay_keyed(const minera::FrameKeyedActivities& keyed_activit
   minera::detail::check_keyed_replay_variant_sort(cells);
 }
 
+// The classic Alpha net names each class of equal objects as its
+// directly-follows pairs meet it (round JJ, minera::alpha_pair_labels): a
+// keyed replay log (`replay`, named as legacy_keyed_activities_in names
+// it) takes the same names; a replay value no model object equals keeps a
+// name of its own.
+void rename_alpha_replay(const std::map<std::string, std::string>& alpha_names, minera::EventLog& replay) {
+  if (alpha_names.empty()) return;
+  std::set<std::string> taken;
+  for (const auto& [old_name, name] : alpha_names) taken.insert(name);
+  std::map<std::string, std::string> names = alpha_names;
+  for (const auto& trace : replay.traces)
+    for (const auto& event : trace.events)
+      if (!alpha_names.count(event.activity) && taken.count(event.activity) && !names.count(event.activity)) {
+        std::string own = event.activity;
+        while (taken.count(own)) own += '\x1f';
+        taken.insert(own);
+        names.emplace(event.activity, std::move(own));
+      }
+  minera::rename_keyed_activities(replay, names);
+}
+
+std::map<std::string, std::string> alpha_model_names(const minera::EventLog& log, const std::string& model_key) {
+  const auto named_by = minera::legacy_keyed_activities(log, model_key);
+  if (!named_by || named_by->any_dict) return {};
+  return minera::alpha_pair_labels(*named_by);
+}
+
 // pm4py's alignments of such a keyed log (the alignment-based replay fitness,
 // explicit or picked for an easy-sound net, and the automaton-after-align
 // precision; round HH, observed black-box): after the net's easy-soundness
@@ -1470,6 +1497,7 @@ struct MinedSession {
   minera::TokenReplayOptions token_replay;
   minera::InductiveMinerOptions inductive_options;
   std::string alpha_activity_attribute = "concept:name";
+  bool alpha_short_loops = false;  // Alpha+ (round JJ: the classic net names classes by its pairs)
   std::string alpha_case_id_attribute = "case:concept:name";
   std::string powl_activity_key = "concept:name";
   // The POWL net's labels of falsy key objects (minera::powl_falsy_labels).
@@ -5736,8 +5764,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     auto skeleton_options = params.log_skeleton;
     if (skeleton_keyed) skeleton_options.activity_key = "concept:name";
     const auto& skeleton_log = skeleton_keyed ? skeleton_keyed->log : log;
-    auto log_skeleton = constraint_order
-        ? minera::discover_log_skeleton(skeleton_log, skeleton_options, *constraint_order)
+    // Keyed by typed objects, pm4py's EventLog log skeleton meets and lists
+    // the merged log's traces in log order (round JJ, observed black-box on
+    // uploads whose traces share a name); text keys keep the frame's order.
+    const auto skeleton_case_order = xes_input && skeleton_keyed ? std::nullopt : constraint_order;
+    auto log_skeleton = skeleton_case_order
+        ? minera::discover_log_skeleton(skeleton_log, skeleton_options, *skeleton_case_order)
         : minera::discover_log_skeleton(skeleton_log, skeleton_options);
     // pm4py pairs two activities a != b: a NaN or NaT is unequal to itself,
     // so each is its own equivalence (round GR, observed black-box).
@@ -5768,7 +5800,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // Pairs of equal objects printed apart take the first pair met (round HO).
     if (skeleton_keyed)
       name_log_skeleton_pairs_as_met(log_skeleton, log_skeleton_conformance, skeleton_keyed->log,
-                                     skeleton_keyed->printed, constraint_order, skeleton_keyed->missing);
+                                     skeleton_keyed->printed, skeleton_case_order, skeleton_keyed->missing);
     // A custom key's labels (round GR).
     for (const auto* relation : {&log_skeleton.equivalence, &log_skeleton.always_after, &log_skeleton.always_before,
                                  &log_skeleton.never_together, &log_skeleton.directly_follows})
@@ -5905,12 +5937,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // CSV upload's log shape (convert_to_event_log's cells, round HG).
     std::optional<minera::FrameKeyedActivities> alpha_legacy = alpha_csv_keyed, heuristic_legacy;
     if (xes_input && !params.token_replay_activity_attribute_supplied)
-      if (const auto legacy = legacy_keyed_family(log, alpha_key, true);
+      if (auto legacy = legacy_keyed_family(log, alpha_key, true);
           legacy && !legacy->any_dict && single_absent(*legacy)) {
+        // The classic net names each class as its pairs meet it (round JJ).
+        const auto names = params.alpha.short_loops ? std::map<std::string, std::string>{}
+                                                    : minera::alpha_pair_labels(*legacy);
+        minera::rename_keyed_activities(legacy->log, names);
         check_legacy_alpha_transition_names(*legacy, net);
         if (legacy->any_absent)
           throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(alpha_key));
         alpha_keyed_log = minera::detail::legacy_log_keyed_replay_log(log, alpha_key);
+        if (alpha_keyed_log) minera::rename_keyed_activities(*alpha_keyed_log, names);
         alpha_legacy = legacy;
       }
     // With another replay key the Alpha miner's own KeyError stands: it reads
@@ -6015,10 +6052,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         const std::string model_key = is_inductive ? params.inductive.activity_key
                                       : is_alpha   ? params.alpha.activity_attribute
                                                    : params.heuristic.activity_attribute;
+        std::map<std::string, std::string> alpha_names;
         if (!is_inductive)
-          if (const auto named_by = legacy_keyed_family(log, model_key, true); named_by && !named_by->any_dict)
+          if (auto named_by = legacy_keyed_family(log, model_key, true); named_by && !named_by->any_dict) {
+            if (is_alpha && !params.alpha.short_loops) {
+              alpha_names = minera::alpha_pair_labels(*named_by);  // round JJ
+              minera::rename_keyed_activities(named_by->log, alpha_names);
+            }
             check_legacy_alpha_transition_names(*named_by, is_alpha ? net : heuristic_net);
+          }
         explicit_legacy = legacy_replay_keyed(log, replay_options.activity_attribute, model_key);
+        if (explicit_legacy) rename_alpha_replay(alpha_names, explicit_legacy->log);
         if (explicit_legacy) {
           conformance_log = &explicit_legacy->log;
           replay_options.activity_attribute = "concept:name";
@@ -6138,8 +6182,11 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
 
     checkpoint("Writing the response");
     const minera::AnalysisConstraintCaseOrder constraint_list_order(
-        constraint_order ? &*constraint_order : nullptr);
-    const minera::AnalysisDeclareCaseOrder declare_list_order(declare_order ? &*declare_order : nullptr);
+        skeleton_case_order ? &*skeleton_case_order : nullptr);
+    // Declare's list falls back on the frame's case order (round JJ split the
+    // log skeleton's off).
+    const auto& declare_list_cases = declare_order ? declare_order : constraint_order;
+    const minera::AnalysisDeclareCaseOrder declare_list_order(declare_list_cases ? &*declare_list_cases : nullptr);
     std::string body = minera::analysis_json(
         dataset, log, frame_dfg_order ? minera::frame_dfg_graph(graph, log, *frame_dfg_order) : graph,
         &tree, &net, &heuristics, &conformance,
@@ -6198,6 +6245,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         session_log(*session), params.token_replay, params.token_replay_activity_attribute_supplied);
     session->inductive_options = params.inductive;
     session->alpha_activity_attribute = params.alpha.activity_attribute;
+    session->alpha_short_loops = params.alpha.short_loops;
     session->alpha_case_id_attribute = params.alpha.case_id_attribute;
     session->heuristic_activity_attribute = params.heuristic.activity_attribute;
     session->heuristic_case_id_attribute = params.heuristic.case_id_attribute;
@@ -9613,7 +9661,7 @@ void handle_constraint_discovery(const httplib::Request& request,
     std::string diagnostics, diagnostics_error, playout_xes, playout_result, playout_error;
     // An XES source's cases in pm4py's DataFrame order (see constraint_case_order);
     // the diagnostics table keeps the frame's (file) order, as the reference's does.
-    const auto constraint_order = session->active_source && session->log_ready
+    auto constraint_order = session->active_source && session->log_ready
         ? (family == "declare"
                ? constraint_case_order(*session->active_source, session_selected_view(*session),
                      params.declare_conformance_options.activity_key, params.declare_conformance_options.case_id_key)
@@ -9769,6 +9817,8 @@ void handle_constraint_discovery(const httplib::Request& request,
               throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key));
             if (legacy->any_dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
             skeleton_keyed = std::move(legacy);
+            // Typed objects: the EventLog log skeleton's log order (round JJ).
+            constraint_order.reset();
           }
         if (!xes_shape) skeleton_keyed = csv_keyed_family(*shape, key);
         if (conformance_activity == key) {
@@ -14880,6 +14930,8 @@ void handle_evaluate(const httplib::Request& request,
         const auto model_key = std::string(model_activity);
         if (session->active_source->file().format == "xes") {
           evaluation_legacy = legacy_replay_keyed(*shape, replay_key, model_key, !deferred_key_checks);
+          if (evaluation_legacy && miner == "alpha" && !session->alpha_short_loops)
+            rename_alpha_replay(alpha_model_names(*shape, model_key), evaluation_legacy->log);  // round JJ
           if (evaluation_legacy)
             token_key_checks = [shape, replay_key, keyed = &*evaluation_legacy] {
               check_legacy_replay_keyed(*keyed, *shape, replay_key);

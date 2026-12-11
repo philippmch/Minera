@@ -146,6 +146,18 @@ struct FrameKeyedActivities {
                                                                              const std::string& key,
                                                                              const std::string& model_key);
 
+// Round JJ (observed black-box): pm4py's classic Alpha miner on such a log
+// names each class of equal objects after the first object its
+// directly-follows pairs meet (pairs in log order, source before target),
+// then after its first event in log order (a trace of one event); the other
+// families, Alpha+ included, keep the first object in log order. The
+// renaming of the classes whose printed name changes (empty when none), each
+// new name made unique with trailing \x1f; events without the key are left
+// out.
+[[nodiscard]] std::map<std::string, std::string> alpha_pair_labels(const FrameKeyedActivities& keyed);
+// Renames each event's activity found in `names`.
+void rename_keyed_activities(EventLog& log, const std::map<std::string, std::string>& names);
+
 // nullopt when the log has no frame, or the key is concept:name (or
 // "activity") or no column of the frame. With every cell text (non_text
 // false) the labels are the cells' text, which the log's own lookup reads

@@ -502,7 +502,7 @@ std::vector<Place> maximal_places(const Footprint& fp) {
 // each transition str() of the cell (round BS): the frame-keyed log under
 // concept:name, or nullopt for the log's own activities.
 std::optional<EventLog> alpha_frame_keyed_log(const EventLog& log,
-                                              const AlphaMinerOptions& options) {
+                                              const AlphaMinerOptions& options, bool classic = false) {
   // An XES upload's log shape reads read_xes' legacy objects (round HF):
   // each NaN its own transition, 1 and 1.0 one, a date str() of its
   // datetime. An event without the key in a trace of one event is left out
@@ -519,6 +519,9 @@ std::optional<EventLog> alpha_frame_keyed_log(const EventLog& log,
         if (keyed->any_dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
         for (std::size_t t = 0; t < keyed->absent.size(); ++t)
           if (keyed->absent[t].size() == 1 && keyed->absent[t][0]) keyed->log.traces[t].events.clear();
+        // The classic miner names each class after its directly-follows
+        // pairs' first object (round JJ); Alpha+ keeps log order.
+        if (classic) rename_keyed_activities(keyed->log, alpha_pair_labels(*keyed));
         return std::move(keyed->log);
       }
     }
@@ -540,7 +543,7 @@ AlphaMinerOptions concept_name_options(AlphaMinerOptions options) {
 
 EventLog normalize_alpha_event_log(const EventLog& event_log,
                                    const AlphaMinerOptions& options) {
-  if (const auto keyed = alpha_frame_keyed_log(event_log, options))
+  if (const auto keyed = alpha_frame_keyed_log(event_log, options, !options.short_loops))
     return normalize_alpha_event_log(*keyed, concept_name_options(options));
   check_alpha_row_limit(event_log, options);
   EventLog normalized = event_log;
@@ -949,7 +952,7 @@ PetriNet discover_alpha_plus(const EventLog& log,
 
 PetriNet discover_petri_net(const EventLog& log,
                             const AlphaMinerOptions& options) {
-  if (const auto keyed = alpha_frame_keyed_log(log, options))
+  if (const auto keyed = alpha_frame_keyed_log(log, options, !options.short_loops))
     return discover_petri_net(*keyed, concept_name_options(options));
   return options.short_loops ? discover_alpha_plus(log, options)
                              : discover_alpha_classic(log, options);
