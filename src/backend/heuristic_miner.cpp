@@ -148,6 +148,8 @@ struct Interval {
   // A CSV upload's exact instants, nanoseconds included (round FR).
   std::optional<ParsedExactTimestamp> start_exact;
   std::optional<ParsedExactTimestamp> complete_exact;
+  // The trace's event that completes the interval (0-based).
+  std::size_t event_index = static_cast<std::size_t>(-1);
 };
 
 using NamePair = std::pair<std::string, std::string>;
@@ -1185,7 +1187,8 @@ IntervalTrace to_intervals(const Trace& trace,
                           business_start,
                           business_complete,
                           start_exact,
-                          complete_exact});
+                          complete_exact,
+                          position - 1});
       continue;
     }
 
@@ -1254,7 +1257,8 @@ IntervalTrace to_intervals(const Trace& trace,
                         business_start,
                         business_complete,
                         start_exact,
-                        complete_exact});
+                        complete_exact,
+                        position - 1});
   }
   IntervalTrace result;
   result.sorted = intervals;
@@ -4289,13 +4293,16 @@ std::map<std::string, std::vector<std::string>> plus_label_comparisons(
     const EventLog& log, const HeuristicMinerOptions& projected, const HeuristicMinerOptions& options,
     bool pre_interval, InstanceKeyMode instance_mode,
     const std::function<void(const std::string&, const std::string&)>& less,
-    const std::function<void(const std::string&, const std::string&)>& target_less = {}) {
+    const std::function<void(const std::string&, const std::string&, std::size_t, std::size_t)>& target_less = {}) {
   std::map<std::string, std::vector<std::string>> targets;
   std::vector<std::string> order;
   std::set<std::string> known;
   std::map<std::string, std::uint64_t> occurrences;
   std::map<NamePair, std::uint64_t> follows;
-  for (const auto& trace : log.traces) {
+  // Each pair's first follower (trace, event): the dict keeps that object.
+  std::map<NamePair, std::pair<std::size_t, std::size_t>> first_follower;
+  for (std::size_t trace_index = 0; trace_index < log.traces.size(); ++trace_index) {
+    const auto& trace = log.traces[trace_index];
     const auto converted = to_intervals(trace, projected, pre_interval, false, instance_mode);
     const auto& intervals = converted.sorted;
     for (const auto& interval : converted.performance_order) {
@@ -4312,8 +4319,11 @@ std::map<std::string, std::vector<std::string>> plus_label_comparisons(
     for (std::size_t i = 0; i < intervals.size(); ++i)
       for (std::size_t j = i + 1; j < intervals.size(); ++j)
         if (complete_instant(intervals[i]) <= start_instant(intervals[j])) {
-          if (follows[{intervals[i].activity, intervals[j].activity}]++ == 0)
+          if (follows[{intervals[i].activity, intervals[j].activity}]++ == 0) {
             targets[intervals[i].activity].push_back(intervals[j].activity);
+            first_follower[{intervals[i].activity, intervals[j].activity}] = {trace_index,
+                                                                              intervals[j].event_index};
+          }
           break;
         }
   }
@@ -4325,7 +4335,14 @@ std::map<std::string, std::vector<std::string>> plus_label_comparisons(
     for (const auto& to : found->second)
       if (min_activity.accepts(occurrences[from]) && min_activity.accepts(occurrences[to]) &&
           min_frequency.accepts(follows[{from, to}]))
-        (target_less ? target_less : less)(to, from);
+      {
+        if (target_less) {
+          const auto& at = first_follower.at({from, to});
+          target_less(to, from, at.first, at.second);
+        } else {
+          less(to, from);
+        }
+      }
   }
   return targets;
 }
@@ -4953,31 +4970,19 @@ HeuristicsNet discover_heuristics_net_xes_frame(
       };
       // calculate_dependency's sorted((act1, act2)) compares act1 as the
       // activity counts name it (the first object in row order) with act2 as
-      // the eventually-follows frame's target level names it: the first
-      // object of the class among the rows that follow another of their case,
-      // cases sorted (round JD, observed black-box: 0 counted first, False
-      // first followed).
-      std::map<std::string, const FrameActivityCell*> target_value_of;
-      if (typed) {
-        std::vector<std::size_t> ordered(log.traces.size());
-        std::iota(ordered.begin(), ordered.end(), std::size_t{0});
-        std::stable_sort(ordered.begin(), ordered.end(), [&](std::size_t x, std::size_t y) {
-          return log.traces[x].case_id < log.traces[y].case_id;
-        });
-        for (const auto t : ordered)
-          for (std::size_t at = 1; at < trace_rows[t].size(); ++at) {
-            const auto r = trace_rows[t][at];
-            target_value_of.try_emplace(typed->names[r], &typed->cells[r]);
-          }
-      }
-      const auto target_less = [&](const std::string& left, const std::string& right) {
-        const auto found = target_value_of.find(left);
-        (void)frame_activity_less(found != target_value_of.end() ? *found->second : *typed->value_of.at(left),
+      // the dependency matrix keys it: the object of the pair's first
+      // follower in the log (traces in the order their case first appears;
+      // rounds JD, JE, observed black-box: 0 counted first, False first
+      // followed, int 1 in the first trace beside float 1.0 in the next).
+      const auto target_less = [&](const std::string& left, const std::string& right, std::size_t trace,
+                                   std::size_t event) {
+        const auto& rows = trace_rows.at(trace);
+        (void)frame_activity_less(event < rows.size() ? typed->cells[rows[event]] : *typed->value_of.at(left),
                                   *typed->value_of.at(right));
       };
+      using TargetLess = std::function<void(const std::string&, const std::string&, std::size_t, std::size_t)>;
       targets = plus_label_comparisons(log, projected, options, start_at.has_value(), frame_instance_mode, less,
-                                       typed ? std::function<void(const std::string&, const std::string&)>(target_less)
-                                             : std::function<void(const std::string&, const std::string&)>{});
+                                       typed ? TargetLess(target_less) : TargetLess{});
     }
     // The frame's instance cells: pandas' Python objects, Polars' column text.
     std::function<bool(const std::string&, const std::string&)> python_less;

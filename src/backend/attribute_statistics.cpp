@@ -145,25 +145,39 @@ std::string python_text_repr(const std::string& text) {
 // text, then by value (numbers numerically, other values by text).
 struct GroupPosition {
   std::string case_id;
+  // safe_sort's level order (round JE, observed black-box): the non-str
+  // values sorted (numbers, or dates by instant), then the strings sorted.
+  int rank = 2;
   bool numeric = false;
   double number = 0.0;
+  std::pair<long long, long long> instant{0, 0};
+  bool timed = false;
   std::string text;
 };
 
 bool group_before(const GroupPosition& left, const GroupPosition& right) {
   if (left.case_id != right.case_id) return left.case_id < right.case_id;
-  if (left.numeric != right.numeric) return left.numeric;
+  if (left.rank != right.rank) return left.rank < right.rank;
   if (left.numeric && left.number != right.number) return left.number < right.number;
+  if (left.timed && right.timed && left.instant != right.instant) return left.instant < right.instant;
   return left.text < right.text;
 }
 
 GroupPosition group_position(const std::string& case_id,
                              const std::pair<std::string, std::string>& key,
                              const std::string& text) {
-  GroupPosition position{case_id, false, 0.0, text};
+  GroupPosition position{case_id, 2, false, 0.0, {0, 0}, false, text};
   if (key.first.starts_with("n:") || key.first.starts_with("f:")) {
+    position.rank = 0;
     position.numeric = true;
     position.number = std::strtod(key.first.c_str() + 2, nullptr);
+  } else if (key.first.starts_with("d:")) {
+    position.rank = 1;
+    long long seconds = 0, nanoseconds = 0;
+    if (std::sscanf(key.first.c_str() + 2, "%lld:%lld", &seconds, &nanoseconds) == 2) {
+      position.timed = true;
+      position.instant = {seconds, nanoseconds};
+    }
   }
   return position;
 }
@@ -324,7 +338,12 @@ AttributeStatisticsResult discover_attribute_statistics(
       try {
         (void)python::groupby(group_keys);
       } catch (const python::TypeError& error) {
-        throw std::invalid_argument(std::string("attribute statistics: TypeError: ") + error.what());
+        // Round JE (observed black-box): a frame column of dates beside
+        // other values is read_xes' object column of datetime.datetime.
+        std::string message = error.what();
+        for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+          message.replace(at, 11, "'datetime.datetime'");
+        throw std::invalid_argument("attribute statistics: TypeError: " + message);
       }
     }
   } else if (options.scope == AttributeStatisticsScope::kEvents) {

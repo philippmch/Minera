@@ -46,6 +46,14 @@ struct XesFrameActivityColumn {
   bool typed = false;
 };
 
+// Round JE (observed black-box): a column of explicit float NaN values
+// alone (with or without gaps) is a float64 column of NaN in read_xes' frame
+// (Polars' copy all null); the typed paths read it as they read a float
+// column's gaps.
+inline bool xes_frame_activity_nan_only(const std::optional<XesFrameActivityColumn>& column) {
+  return column && column->dtype == XesFrameDtype::kNaNFloat && !column->cells.empty();
+}
+
 // str() of the object.
 inline std::string xes_frame_activity_label(const XesFrameActivityCell& cell) {
   if (cell.nat) return "NaT";

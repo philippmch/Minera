@@ -278,8 +278,9 @@ PetriNet discover_classic_table(const EventTable& table,
     typed_activity = detail::xes_frame_activity_column(table, activity, polars);
     // A pandas column without any value (a CSV upload's, round HC) is a
     // float64 column of NaN: each case's boundary activities new objects.
-    const bool nan_column = typed_activity && !polars && typed_activity->dtype == detail::XesFrameDtype::kNaNFloat &&
-                            !typed_activity->cells.empty();
+    // Round JE: Polars' copy of such a column is all null (one None
+    // activity), an XES column of explicit NaN values too.
+    const bool nan_column = detail::xes_frame_activity_nan_only(typed_activity);
     if (typed_activity && ((!typed_activity->typed && !nan_column) || typed_activity->cells.size() != stream.events.size()))
       typed_activity.reset();
   }

@@ -2437,10 +2437,23 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
     // Round JD (observed black-box): get_alphabet's sorted(set(...)) lists
     // the objects in CPython's set order (PYTHONHASHSEED=0; a NaN hashes by
     // its address, Minera's stand-in slot: declared).
+    // Round JE (observed black-box): the set keeps the first of equal
+    // objects (int 1, float 1.0, True) in project_univariate's order, the
+    // rows sorted by case and timestamp.
     {
+      std::vector<std::size_t> rows(typed->cells.size());
+      std::iota(rows.begin(), rows.end(), std::size_t{0});
+      {
+        const auto cases = detail::xes_typed_column(table, options.case_id_key, false, true);
+        const auto times = detail::xes_typed_column(table, options.timestamp_key, false, true);
+        if (cases && times) {
+          auto order = detail::xes_pandas_sort_order({&*cases, &*times});
+          if (order.size() == rows.size()) rows = std::move(order);
+        }
+      }
       std::vector<python::Scalar> values;
       std::vector<std::string> identities;
-      for (std::size_t r = 0; r < typed->cells.size(); ++r) {
+      for (const auto r : rows) {
         const auto& cell = typed->cells[r];
         if (cell.nat) continue;
         values.push_back(cell.value);
@@ -2458,8 +2471,16 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
     }
     return;
   }
+  // Round JE (observed black-box): a column of explicit float NaN values
+  // alone is float64 NaN (Polars' copy null): each such cell is missing.
+  const auto missing_activity_cell = [&](const EventTable::Row& row, std::size_t at) {
+    if (missing(row, at)) return true;
+    const auto& cell = *row[at];
+    const auto* number = std::get_if<double>(&cell.typed_value);
+    return cell.kind == AttributeKind::kFloat && number && std::isnan(*number);
+  };
   bool named_activity = false, missing_activity = false;
-  for (const auto& row : table.rows) (missing(row, activity_at) ? missing_activity : named_activity) = true;
+  for (const auto& row : table.rows) (missing_activity_cell(row, activity_at) ? missing_activity : named_activity) = true;
   // Round JD (observed black-box): Polars' None beside the texts sorts in
   // CPython's set order (None's hash is its fixed address, the texts'
   // PYTHONHASHSEED=0), so the operands follow it; pandas' NaN hashes by its
@@ -2468,7 +2489,7 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
     std::vector<python::Scalar> values;
     std::vector<std::string> identities;
     for (const auto& row : table.rows) {
-      if (missing(row, activity_at)) {
+      if (missing_activity_cell(row, activity_at)) {
         values.push_back(python::none());
         identities.emplace_back("N");
       } else {
@@ -3142,8 +3163,17 @@ static std::optional<ProcessTree> all_gap_activity_tree(const EventDataView& dat
   const auto case_at = static_cast<std::size_t>(cases - table.columns.begin());
   std::unordered_map<std::string, std::size_t> length;
   bool single = true;
+  // Round JE (observed black-box): read_xes types a column of explicit
+  // float NaN values (with or without gaps) as float64 NaN, which the
+  // miners meet as they meet a column of gaps (Polars' copy null).
+  const auto explicit_nan = [](const EventAttribute& cell) {
+    const auto* number = std::get_if<double>(&cell.typed_value);
+    return !cell.is_null && cell.kind == AttributeKind::kFloat && cell.container == AttributeContainerKind::kScalar &&
+           !cell.scalar_wrapper && !cell.scalar_children_list && cell.children.empty() && number && std::isnan(*number);
+  };
   for (const auto& row : table.rows) {
-    if (at < row.size() && row[at] && row[at]->xes_public_shape != XesPublicShape::kAbsent) return std::nullopt;
+    if (at < row.size() && row[at] && row[at]->xes_public_shape != XesPublicShape::kAbsent && !explicit_nan(*row[at]))
+      return std::nullopt;
     if (case_at >= row.size() || !row[case_at] || row[case_at]->is_null) return std::nullopt;
     single = ++length[row[case_at]->value] == 1 && single;
   }

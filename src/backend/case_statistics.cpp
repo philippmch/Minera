@@ -195,9 +195,11 @@ void frame_cases(const EventLog& log, const CaseStatisticsOptions& options,
   try {
     grouped = python::groupby(keys);
   } catch (const python::TypeError& error) {
-    // read_xes' object column holds its dates as datetime.datetime (round IG).
+    // read_xes' object column holds its dates as datetime.datetime (round IG;
+    // round JE: any case column of an upload's frame, a CSV column holding
+    // no dates).
     std::string message = error.what();
-    if (typed_cases && typed_cases->xes)
+    if (!typed_cases || typed_cases->xes)
       for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
         message.replace(at, 11, "'datetime.datetime'");
     throw std::invalid_argument("TypeError: " + message);

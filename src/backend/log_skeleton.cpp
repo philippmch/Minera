@@ -829,7 +829,9 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
   frame.case_at = *column_of(case_key);
   frame.activity_at = *column_of(activity_key);
   if (typed_labels) frame.typed = detail::xes_frame_activity_column(table, activity_key, frame.polars);
-  if (frame.typed && (!frame.typed->typed || frame.typed->cells.size() != table.rows.size())) frame.typed.reset();
+  if (frame.typed && ((!frame.typed->typed && !detail::xes_frame_activity_nan_only(frame.typed)) ||
+                      frame.typed->cells.size() != table.rows.size()))
+    frame.typed.reset();
   if (frame.polars) {
     // Round HW: the Polars copy's case cells (an object column holds str()
     // of each value, so True and "True" are one case; HR2's grouping).

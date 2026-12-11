@@ -1204,6 +1204,31 @@ void listen_temporal_frame_pairs(const std::function<void(std::size_t, std::size
   discover();
 }
 
+// Each row's activity text as the frame's groupby keys it: one text per
+// class of equal objects (its first row's), where pandas keeps objects
+// printed alike apart (str '1' beside int 1, round JE observed black-box)
+// a later class's text takes trailing U+001F; Polars' copy of an object
+// column holds str() of each value, so those classes are one there.
+static std::vector<std::optional<std::string>> xes_frame_tp_class_texts(const EventTable& table,
+                                                                        const detail::XesFrameActivityColumn& column,
+                                                                        std::size_t at, bool polars) {
+  std::vector<std::optional<std::string>> texts(table.rows.size());
+  std::map<std::string, std::string> first_text;
+  std::set<std::string> taken;
+  for (std::size_t r = 0; r < table.rows.size() && r < column.cells.size(); ++r) {
+    const auto& row = table.rows[r];
+    if (column.cells[r].missing || at >= row.size() || !row[at]) continue;
+    const auto& cell = column.cells[r];
+    const auto key = polars && column.dtype == detail::XesFrameDtype::kObject ? "s" + detail::xes_frame_activity_label(cell)
+                                                                              : detail::xes_frame_activity_identity(cell);
+    const auto [it, added] = first_text.try_emplace(key, row[at]->value);
+    if (added)
+      while (!taken.insert(it->second).second) it->second += '\x1f';
+    texts[r] = it->second;
+  }
+  return texts;
+}
+
 TemporalProfile temporal_profile_xes_frame_labels(const EventDataView& data, const TemporalProfileOptions& options,
                                                   bool explicit_start_key, TemporalProfile profile) {
   const bool polars = data.kind() == EventDataKind::kLazyEventTable;
@@ -1216,11 +1241,11 @@ TemporalProfile temporal_profile_xes_frame_labels(const EventDataView& data, con
   if (!column || !column->typed) return profile;
   const auto at = static_cast<std::size_t>(std::find(table.columns.begin(), table.columns.end(), activity) -
                                            table.columns.begin());
+  const auto texts = xes_frame_tp_class_texts(table, *column, at, polars);
   std::map<std::string, std::string> label_of;
   for (std::size_t r = 0; r < table.rows.size() && r < column->cells.size(); ++r) {
-    const auto& row = table.rows[r];
-    if (column->cells[r].missing || at >= row.size() || !row[at]) continue;
-    label_of.try_emplace(row[at]->value, detail::xes_frame_activity_label(column->cells[r]));
+    if (!texts[r]) continue;
+    label_of.try_emplace(*texts[r], detail::xes_frame_activity_label(column->cells[r]));
   }
   // Round HN (observed black-box): pandas' groupby factorizes each column of
   // the pair frame on its own, so a class of equal objects printed apart
@@ -1237,13 +1262,31 @@ TemporalProfile temporal_profile_xes_frame_labels(const EventDataView& data, con
       class_of[r] = detail::xes_frame_activity_identity(column->cells[r]);
       shown[r] = detail::xes_frame_activity_label(column->cells[r]);
       shown_of_class[*class_of[r]].insert(*shown[r]);
-      class_of_text.try_emplace(row[at]->value, *class_of[r]);
+      if (texts[r]) class_of_text.try_emplace(*texts[r], *class_of[r]);
     }
-    if (std::any_of(shown_of_class.begin(), shown_of_class.end(),
-                    [](const auto& item) { return item.second.size() > 1; })) {
+    // Round JE (observed black-box): a level whose objects are ints beside
+    // floats alone becomes a float64 index (python::float_level), so its
+    // classes named by an int print as floats; the other level apart.
+    bool ints = false, floats = false;
+    for (const auto& cell : column->cells) {
+      if (cell.missing) continue;
+      ints = ints || cell.value.kind == python::Scalar::Kind::kInt;
+      floats = floats || cell.value.kind == python::Scalar::Kind::kFloat;
+    }
+    std::vector<python::Scalar> source_objects, target_objects;
+    std::set<std::string> source_seen, target_seen;
+    std::map<std::string, python::Scalar> source_value, target_value;
+    if ((ints && floats) || std::any_of(shown_of_class.begin(), shown_of_class.end(),
+                                        [](const auto& item) { return item.second.size() > 1; })) {
       const std::function<void(std::size_t, std::size_t)> listener = [&](std::size_t i, std::size_t j) {
-        if (i < class_of.size() && class_of[i]) source_label.try_emplace(*class_of[i], *shown[i]);
-        if (j < class_of.size() && class_of[j]) target_label.try_emplace(*class_of[j], *shown[j]);
+        if (i < class_of.size() && class_of[i]) {
+          if (source_label.try_emplace(*class_of[i], *shown[i]).second) source_value.emplace(*class_of[i], column->cells[i].value);
+          if (source_seen.insert(*class_of[i]).second) source_objects.push_back(column->cells[i].value);
+        }
+        if (j < class_of.size() && class_of[j]) {
+          if (target_label.try_emplace(*class_of[j], *shown[j]).second) target_value.emplace(*class_of[j], column->cells[j].value);
+          if (target_seen.insert(*class_of[j]).second) target_objects.push_back(column->cells[j].value);
+        }
       };
       struct Reset {
         ~Reset() { g_frame_pair_listener = nullptr; }
@@ -1255,6 +1298,16 @@ TemporalProfile temporal_profile_xes_frame_labels(const EventDataView& data, con
         source_label.clear();
         target_label.clear();
       }
+      const auto floated = [](const std::vector<python::Scalar>& objects, std::map<std::string, std::string>& labels,
+                              const std::map<std::string, python::Scalar>& values) {
+        if (!python::float_level(objects)) return;
+        for (auto& [identity, label] : labels)
+          if (const auto found = values.find(identity);
+              found != values.end() && found->second.kind == python::Scalar::Kind::kInt)
+            label = python::str(python::real(std::strtod(python::str(found->second).c_str(), nullptr)));
+      };
+      floated(source_objects, source_label, source_value);
+      floated(target_objects, target_label, target_value);
     }
   }
   const auto name = [&](const std::string& text, const std::map<std::string, std::string>& first) {
@@ -1365,10 +1418,10 @@ TemporalProfile discover_temporal_profile_xes_frame(
   const EventTable* source = polars ? &materialized.emplace(data.lazy_table()->materialize()) : data.table();
   const auto& table = detail::xes_frame_present_columns(*source, storage, polars);
   if (const auto column = detail::xes_frame_activity_column(table, options.activity_attribute, polars);
-      column && column->typed) {
+      column && (column->typed || detail::xes_frame_activity_nan_only(column))) {
     const auto at = static_cast<std::size_t>(
         std::find(table.columns.begin(), table.columns.end(), options.activity_attribute) - table.columns.begin());
-    std::map<std::string, std::string> first_text;
+    const auto texts = xes_frame_tp_class_texts(table, *column, at, polars);
     for (std::size_t r = 0; r < table.rows.size() && r < column->cells.size(); ++r) {
       const auto& row = table.rows[r];
       if (at >= row.size() || !row[at]) continue;
@@ -1382,11 +1435,7 @@ TemporalProfile discover_temporal_profile_xes_frame(
         }
         continue;
       }
-      const auto& cell = column->cells[r];
-      const auto key = polars && column->dtype == detail::XesFrameDtype::kObject
-                           ? "s" + detail::xes_frame_activity_label(cell)
-                           : detail::xes_frame_activity_identity(cell);
-      const auto& text = first_text.try_emplace(key, row[at]->value).first->second;
+      const auto& text = *texts[r];
       if (text == row[at]->value) continue;
       if (!merged) merged = table;
       merged->rows[r][at]->value = text;

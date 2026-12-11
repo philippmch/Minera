@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JD (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JE (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14079,6 +14079,87 @@ hold no typed value and `selected_stream` gives them back as float NaN
 t100038 (case:T5) now expects pm4py's 'datetime.datetime' and 'float'
 operands (checked under seeds 0-7; IH's recorded 'int' and 'str' was stale).
 Harness and probes: `review-harness/round-jd/`.
+
+Round JE re-reviewed JD. JD's CI run 48689914374 passed on every job
+(Linux, Windows, macOS, the parity verifier, the frontend and the script
+tests); so did JC's run 48668136927, macOS included.
+JE1 a column of explicit float NaN values alone (float64 in read_xes,
+null in the Polars copy) keyed the families: the log skeleton and the
+temporal profile keep the typed column (one NaN activity per pandas
+object, as pm4py's groupby and sets see them); Alpha on the Polars copy
+gives one None activity; Inductive counts explicit NaN cells as gaps, so
+pandas raises the gap errors (the str() of a float when there is one
+event, the recursion limit when every case has one event, otherwise the
+str + float concatenation) and the Polars copy gives tau or "None cannot
+be a node"; the text projection check treats a float NaN cell as missing.
+JE2 the temporal profile with str '1' beside int 1 (or True, 1.0): each
+class of equal objects gets its own text (pandas keys by object, the
+Polars copy by the str), so the classes no longer merge; when a level
+holds ints beside floats pandas' groupby makes it float64, and the
+int-named labels print as the float's str (per level, source and target).
+JE3 /api/dfg-dataframe cost on an XES object column with dates: the
+values are datetime.datetime objects, so float() and '+' name
+'datetime.datetime' (not 'Timestamp'), and the int + Timestamp message
+of datetime64 columns does not apply; min/max fail when a group holds
+two of text, date and number; median follows lib.infer_dtype per group
+(any int makes it "mixed-integer" and convertible; without one, two of
+bool, float and str fail, as does a text-only group).
+JE4 attribute statistics on such columns: the once-per-case groupby
+TypeError names 'datetime.datetime'; value_counts ties follow safe_sort
+(numbers, then dates by instant, then texts).
+JE5 case statistics on XES frames: the groupby TypeError's rename runs on
+every XES frame (it ran only for untyped cases).
+JE6 Heuristics++ on a typed column (pandas): calculate_dependency
+compares act2 as the dependency matrix keys it, the object of the
+pair's first follower in the event log, whose traces keep the order
+their case first appears (JD's model sorted the cases: int 1 in the
+first trace beside float 1.0 in a later one named 'float').
+JE7 Inductive on a typed column (pandas): get_alphabet's set keeps the
+first of equal objects (int 1, float 1.0, True) in project_univariate's
+order, the rows sorted by case and timestamp (Minera took row order).
+Sweeps (`je/ct/stx.py` attribute statistics, case statistics, cycle time
+and case arrival; round JD's `xesk.py` families as data frame and lazy
+frame; round IX's `dfgagg.py` cost on k and t2; round BV's `logattr.py`
+log attribute filters with dates; JE binary): the new banks jeX (150 XES,
+genx4.py: NaN-only k with and without gaps, '1'/1/True/1.0 mixes, dates
+beside numbers, texts and NaN, a second date t2, a case attribute ck) and
+jeN (11 NaN-only shapes), the temporal profile float-label probes, JD's
+jdX and JC's jcX: 34,754 judgments equal to pm4py (attribute statistics
+2,652, case statistics 11,934, cycle time 2,652, case arrival 884; the
+families 4,687; the DFG cost 11,939), 0 differences outside the declared
+classes; Heuristics++ and Inductive rerun on 442 logs after JE6/JE7.
+Declared: the log skeleton with str '1' beside int 1 (its activ_freq
+object cannot hold two keys printed alike); DFG cost results that are
+objects (Timestamps, Timedelta, str: the route's JSON is numeric);
+Inductive's operand order where the column holds a NaN (as JD).
+Open: Inductive with NaT beside dates (y5_028: the loop's child order
+names 'NaTType' where pm4py names 'Timestamp'); a cost attribute missing
+from some logs (pandas raises KeyError
+"[...] not in index" listing the missing columns in set order, Polars a
+ColumnNotFoundError with its plan text).
+Suite: the new JE test (`minera_server_review_je_tests`, 120 cases, each
+matched to pm4py when generated; 81 fail on JD's binary). The 16
+manifests replay 2,673 responses unchanged. Full build 0 errors; full
+ctest 746/746 (-j3), then the new test via ctest.
+Harness and probes: `review-harness/round-je/`.
+
+Next round (JF) should start by re-reviewing round JE:
+
+- JE's CI run;
+- the open items above (missing cost column messages, Inductive with
+  NaT beside dates) and the log skeleton's representation of '1' beside 1;
+- other routes on the JE classes: the DFG table's frequency and
+  performance measures on NaN-only columns, streams (selected_stream)
+  of NaN-only and date object columns, the filters' frame paths
+  (attribute values, timestamp filters) on XES object date columns;
+- JC's open items (non-UTC offsets in object columns), the features'
+  input order for a NaN variation;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round JE (kept for its older items):
 
 Next round (JE) should start by re-reviewing round JD:
 

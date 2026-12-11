@@ -1505,6 +1505,9 @@ struct TypedCost {
   std::string dtype;
   bool gaps = false;  // a missing cell anywhere in the column
   bool nanoseconds = false;  // a datetime column's unit
+  // Round JE (observed black-box): read_xes' object column holds its dates
+  // as datetime.datetime (Python's own TypeErrors name them so).
+  bool object_dates = false;
   struct Cell {
     char kind = 'z';  // 'n' a number, 's' text, 'd' a date, 'z' a gap (filled)
     char python = 'i';  // a number's Python type: 'i' int, 'f' float, 'b' bool
@@ -1610,6 +1613,7 @@ std::optional<TypedCost> typed_cost(const EventTable& table, const DfgTableOptio
         case detail::FrameKeyDtype::kDatetime: result.dtype = "date"; break;
       }
       if (empty) result.dtype = "float";
+      result.object_dates = result.dtype == "object";
     }
     for (const auto& scalar : column.cells) {
       TypedCost::Cell cell;
@@ -1793,6 +1797,7 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
       date = date || cost.cells[position].kind == 'd';
     }
   const auto agg = cost_aggregation_name(options);
+  const std::string date_name = cost.object_dates ? "datetime.datetime" : "Timestamp";
   const auto declared = [] {
     return std::invalid_argument("DFG table discovery: cost values must be finite numbers");
   };
@@ -1931,6 +1936,18 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
     for (const auto& [key, positions] : groups) {
       const auto [s, d, n] = kinds(positions);
       if ((s && !n) || d) throw failed("median");
+      // Round JE (observed black-box): each edge's objects convert to
+      // numbers only where lib.infer_dtype finds them convertible: any int
+      // (a filled gap is the int 0) makes them "mixed-integer"; without one,
+      // two of bools, floats and texts are "mixed" and fail.
+      bool has_int = false, has_bool = false, has_float = false;
+      for (const auto position : positions) {
+        const auto& cell = cost.cells[position];
+        if (cell.kind == 'z' || (cell.kind == 'n' && cell.python == 'i')) has_int = true;
+        else if (cell.kind == 'n' && cell.python == 'b') has_bool = true;
+        else if (cell.kind == 'n') has_float = true;
+      }
+      if (!has_int && int(has_bool) + int(has_float) + int(s) > 1) throw failed("median");
       for (const auto position : positions) {
         const auto& cell = cost.cells[position];
         if (cell.kind == 's' && !python_float_text(cell.text)) throw failed("median");
@@ -1956,9 +1973,11 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
         std::size_t stamps = 0;
         for (const auto position : positions) stamps += cost.cells[position].kind == 'd';
         if (stamps >= 2)
-          throw std::invalid_argument("TypeError: unsupported operand type(s) for +: 'Timestamp' and 'Timestamp'");
+          throw std::invalid_argument("TypeError: unsupported operand type(s) for +: '" + date_name + "' and '" +
+                                      date_name + "'");
       }
-      throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not 'Timestamp'");
+      throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not '" + date_name +
+                                  "'");
     }
     throw declared();
   }
@@ -1970,12 +1989,12 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
     std::map<std::size_t, std::pair<std::string, std::string>> group_of;
     for (const auto& [key, positions] : groups)
       for (const auto position : positions) group_of[position] = key;
-    const auto name = [](char type) -> std::string {
+    const auto name = [&](char type) -> std::string {
       switch (type) {
         case 'f': return "float";
         case 'b': return "bool";
         case 's': return "str";
-        case 'd': return "Timestamp";
+        case 'd': return date_name;
         default: return "int";
       }
     };
@@ -1993,7 +2012,7 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
       } else if (held == 's' && type == 's') {
       } else if (held == 's') {
         throw std::invalid_argument("TypeError: can only concatenate str (not \"" + name(type) + "\") to str");
-      } else if ((held == 'd' && number) || (held_number && type == 'd')) {
+      } else if (!cost.object_dates && ((held == 'd' && number) || (held_number && type == 'd'))) {
         throw std::invalid_argument("TypeError: Addition/subtraction of integers and integer-arrays with Timestamp is no "
                                     "longer supported.  Instead of adding/subtracting `n`, use `n * obj.freq`");
       } else {
@@ -2008,7 +2027,10 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
   if (agg == "min" || agg == "max") {
     for (const auto& [key, positions] : groups) {
       const auto [s, d, n] = kinds(positions);
-      if ((s || d) && n) throw std::invalid_argument("TypeError: agg function failed [how->" + agg + ",dtype->object]");
+      // Round JE (observed black-box): any two kinds that Python does not
+      // order (a text beside a date too).
+      if (int(s) + int(d) + int(n) > 1)
+        throw std::invalid_argument("TypeError: agg function failed [how->" + agg + ",dtype->object]");
     }
     throw declared();
   }
@@ -2018,7 +2040,8 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
     for (const auto position : kept_order) {
       const auto& cell = cost.cells[position];
       if (cell.kind == 'd')
-        throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not 'Timestamp'");
+        throw std::invalid_argument("TypeError: float() argument must be a string or a real number, not '" + date_name +
+                                    "'");
       if (cell.kind == 's') {
         const auto number = python_float_text(cell.text);
         if (!number)
