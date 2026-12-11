@@ -42,7 +42,7 @@ namespace minera::detail {
 // One replayed cell: its value, a gap (NaN or NaT) and its identity (equal
 // cells by Python's ==; a shared NaN equal to itself).
 struct KeyedReplayCell {
-  enum class Gap { kNone, kNaN, kNaT };
+  enum class Gap { kNone, kNaN, kNaT, kNull };  // kNull: Python's None (a Polars null)
   python::Scalar value;
   Gap gap = Gap::kNone;
   std::string identity;
@@ -59,6 +59,7 @@ inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedR
     if (!cell.type.empty()) return cell.type;
     if (cell.gap == Gap::kNaT) return "NaTType";
     if (cell.gap == Gap::kNaN) return "float";
+    if (cell.gap == Gap::kNull) return "NoneType";
     return python::type_name(cell.value);
   };
   std::vector<const std::vector<Cell>*> variants;
@@ -88,6 +89,7 @@ inline void check_keyed_replay_variant_sort(const std::vector<std::vector<KeyedR
         unorderable(a, b);
       }
     }
+    if (a.gap == Gap::kNull || b.gap == Gap::kNull) unorderable(a, b);
     const auto numeric = [](const Cell& c) { return c.gap == Gap::kNaN || (c.gap == Gap::kNone && python::is_number(c.value)); };
     const auto dated = [](const Cell& c) {
       return c.gap == Gap::kNaT || (c.gap == Gap::kNone && c.value.kind == python::Scalar::Kind::kDate);
@@ -190,9 +192,20 @@ inline std::optional<EventLog> csv_log_keyed_replay_log(const EventLog& log, con
 // replayed cells) with the log to replay under concept:name; raises the
 // variant sort's TypeError. nullopt when the log is no CSV upload's log
 // shape or either key names no column of its frame.
+// pm4py's evaluations of the CSV upload's frame itself (round JL, observed
+// black-box; /api/evaluate's flat input adapters) meet the net mined on the
+// log shape with other objects: a pandas DataFrame (each case's cells from
+// groupby(case) in sorted case-id order) or the frame's event stream (cases in
+// the frame's order) holds a fresh NaN in each float64 gap, unequal to every
+// label, the shared NaN of a text or object column and NaT as the log does;
+// the Polars LazyFrame (cases in the frame's order) holds None in every gap
+// and datetime.datetime dates, an object column's cells as their str().
+enum class CsvFlatShape { kLog, kPandas, kStream, kPolars };
+
 inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLog& log, const std::string& replay_key,
                                                                    const std::string& model_key,
-                                                                   bool sort_variants = true) {
+                                                                   bool sort_variants = true,
+                                                                   CsvFlatShape shape = CsvFlatShape::kLog) {
   if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
   const auto standard = [](const std::string& k) { return k.empty() || k == "concept:name" || k == "activity"; };
   if (standard(replay_key) && standard(model_key)) return std::nullopt;
@@ -204,7 +217,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
     bool gap = false;
     python::Scalar value;
   };
-  const auto cells_of = [&](const std::string& key) -> std::optional<std::vector<std::vector<Cell>>> {
+  const auto cells_of = [&](const std::string& key, CsvFlatShape flat) -> std::optional<std::vector<std::vector<Cell>>> {
     std::vector<std::vector<Cell>> out(frame.traces.size());
     const auto column = standard(key) ? std::optional<DataFrameColumnType>(DataFrameColumnType::kString)
                                       : frame_column_type(frame, key);
@@ -219,27 +232,41 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
                                                    FrameKeyScope::kEventLog);
                    value && !python::is_missing(*value)) {
           cell.value = *value;
+        } else if (flat == CsvFlatShape::kPolars) {
+          cell.gap = true;
+          cell.type = "NoneType";
+          cell.shown = "None";
+          cell.identity = "None";
+          out[t].push_back(std::move(cell));
+          continue;
         } else {
           cell.gap = true;
           const bool dates = *column == DataFrameColumnType::kDate;
           cell.type = dates ? "NaTType" : "float";
           cell.shown = dates ? "NaT" : "nan";
           cell.identity = dates ? "NaT"
-              : *column == DataFrameColumnType::kFloat64 ? key + "#nan#" + std::to_string(t) + ":" + std::to_string(e)
+              : *column == DataFrameColumnType::kFloat64
+                  ? (flat == CsvFlatShape::kLog ? "" : "flat#") + key + "#nan#" + std::to_string(t) + ":" + std::to_string(e)
               : "nan";
           out[t].push_back(std::move(cell));
           continue;
         }
+        // The Polars copy holds an object column's cells as their str().
+        if (flat == CsvFlatShape::kPolars && *column == DataFrameColumnType::kObject &&
+            cell.value.kind != python::Scalar::Kind::kText)
+          cell.value = python::text(python::str(cell.value));
         cell.identity = python::identity(cell.value);
         cell.shown = cell.value.kind == python::Scalar::Kind::kText ? cell.value.text : python::str(cell.value);
-        if (cell.value.kind != python::Scalar::Kind::kText) cell.type = python::type_name(cell.value);
+        if (cell.value.kind != python::Scalar::Kind::kText)
+          cell.type = flat == CsvFlatShape::kPolars && cell.value.kind == python::Scalar::Kind::kDate
+              ? "datetime.datetime" : python::type_name(cell.value);
         out[t].push_back(std::move(cell));
       }
     }
     return out;
   };
-  const auto model = cells_of(model_key);
-  const auto replay = cells_of(replay_key);
+  const auto model = cells_of(model_key, CsvFlatShape::kLog);
+  const auto replay = cells_of(replay_key, shape);
   if (!model || !replay) return std::nullopt;
   // The model's labels as its miner names them.
   std::optional<FrameKeyedActivities> model_keyed;
@@ -286,13 +313,34 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
       out.any_missing = out.any_missing || cell.gap;
       KeyedReplayCell sorted;
       if (cell.gap) {
-        sorted.gap = cell.type == "NaTType" ? KeyedReplayCell::Gap::kNaT : KeyedReplayCell::Gap::kNaN;
+        sorted.gap = cell.type == "NaTType" ? KeyedReplayCell::Gap::kNaT
+            : cell.type == "NoneType" ? KeyedReplayCell::Gap::kNull : KeyedReplayCell::Gap::kNaN;
       } else {
         sorted.value = cell.value;
+        if (cell.type == "datetime.datetime") sorted.type = cell.type;
       }
       sorted.identity = cell.identity;
       sorted_cells[t].push_back(std::move(sorted));
     }
+  if (shape == CsvFlatShape::kPandas) {
+    // groupby(case) lists the cases in sorted order (format_dataframe's str
+    // case ids, by code point).
+    std::vector<std::size_t> order(out.log.traces.size());
+    for (std::size_t t = 0; t < order.size(); ++t) order[t] = t;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      return log.traces[a].case_id < log.traces[b].case_id;
+    });
+    FrameKeyedActivities sorted_out = out;
+    std::vector<std::vector<KeyedReplayCell>> sorted_tuples(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      sorted_out.log.traces[i] = out.log.traces[order[i]];
+      sorted_out.types[i] = out.types[order[i]];
+      sorted_out.missing[i] = out.missing[order[i]];
+      sorted_tuples[i] = sorted_cells[order[i]];
+    }
+    out = std::move(sorted_out);
+    sorted_cells = std::move(sorted_tuples);
+  }
   if (sort_variants) check_keyed_replay_variant_sort(sorted_cells);
   return out;
 }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JK (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JL (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14478,6 +14478,85 @@ reads the frame (JK4) and raises the sort TypeError (operand order by
 seed; 'float' and 'str' at seed 0, rechecked under seeds 0..3), expectation
 updated; then the JJ and new JK tests via ctest 2/2.
 Harness and probes: `review-harness/round-jk/`.
+
+Round JL re-reviewed JK. JK's CI run 48822281499 passed on every job
+(Linux, macOS, Windows, the parity verifier, the frontend and the script
+tests).
+Main target: /api/evaluate with nets mined from CSV uploads keyed by typed
+columns (Alpha, Heuristics++, classic heuristics; every evaluation family
+and the alignment-based variants; the evaluation key equal to the model's,
+concept:name or another column; the log, dataframe, stream and lazyframe
+input adapters).
+JL1 Align-ETConformance precision of a keyed net checks the net's easy
+soundness before it joins the prefixes: an unsound net reports its
+unsoundness where Minera raised the prefixes' TypeError ("sequence item
+0: expected str instance, ..."). The check now waits for the evaluation
+(`align_precision_key_error` in `handle_evaluate`).
+JL2 the flat input adapters of a CSV upload's log-shape session keyed by a
+typed column ignored the keyed path (fitness 0 or partial where pm4py
+matches): pm4py evaluates the frame's own objects against the net mined on
+the log shape. pandas (`get_traces`: groupby(case) in sorted case-id order)
+and the frame's event stream (cases in frame order) hold a fresh NaN in
+each float64 gap, unequal to every label (the log shape's NaN label is one
+of the log's own objects), the shared NaN of a text or object column and
+NaT as the log does; the Polars LazyFrame (cases in frame order) holds
+None in every gap, datetime.datetime dates and an object column's cells
+as their str(). `csv_log_keyed_replay_in` takes a `CsvFlatShape`
+(`kPandas`, `kStream`, `kPolars`; `KeyedReplayCell::Gap::kNull` sorts as
+None) and `handle_evaluate` evaluates that keyed log for the flat
+adapters (no custom evaluation case id).
+JL3 the ETConformance precisions replay only the prefixes' fake log, never
+the log's variants: a CSV log keyed by a column whose last cells hold NaN
+beside text (equal variant counts) gave pm4py's precision while Minera
+raised the variant sort's TypeError (`sorted_variants` in
+`handle_evaluate`; the log path too).
+Sweeps (`jl/ct/evh.py`, round HG's routes.py extended with classic
+heuristics, EVKEY, EVF (alignment variants), EVAD (input adapter); banks
+hcS (120 CSV) and hfA (100 XES), new bank `jl/banks/v` (24 CSV, gaps in
+last positions)): log adapter 4,740 per lane equal (model key, explicit
+key, concept:name, K6); dataframe and stream 4,740 equal per lane after
+JL2; lazyframe equal but 5 judgments (declared below); XES log-shape
+alignment variants 2,201 equal after JL1; constraints route log skeleton
+keyed K1..K6 on CSV log shapes 1,440 equal; stream shape on NaN-only
+columns (jeN 11, jeX 150 keyed k/t2/ck) 2,250 equal but pm4py's own
+EventStream failures (declared since BK). Final EMIT lanes: 8,816
+judgments.
+Inductive with NaT beside dates (JE item): root cause found, not fixed.
+pm4py's UVCL start and end activities test `t[0] == a`, so NaT (and any
+NaN) is never a start or end activity; the loop cut's `x == a` checks and
+the activity-concurrent fall-through's filters fail on it too. The tree's
+first leaf in `fold`'s str() names the TypeError's type, and some logs
+recurse without end. Modelling it needs those equality rules inside the
+IM cuts and fall-throughs (and the unsorted child order); declared.
+Declared: the Polars adapter's None cell fires the silent transition that
+pm4py's `trans_map` keys under the label None (the last silent transition
+by name) in heuristics nets (5 judgments); the XES uploads' flat adapters
+(dataframe, stream, lazyframe) on keyed nets keep the earlier behaviour
+(next round).
+Suite: the new JL test (`minera_server_review_jl_tests`, 510 cases, each
+matched to pm4py when generated; 484 fail on JK's binary). The 16
+manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 753/753 (-j3, 35 min), then the JK and
+new JL tests via ctest 2/2.
+Harness and probes: `review-harness/round-jl/`.
+
+Next round (JM) should start by re-reviewing round JL:
+
+- JL's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); /api/evaluate's flat adapters (dataframe, stream, lazyframe)
+  on XES uploads keyed by typed attributes (read_xes' frame cells against
+  the legacy log's labels; the stream of the merged legacy log); the
+  Polars None cell firing a silent transition (pm4py's `trans_map[None]`);
+  other routes with input adapters on keyed sessions (/api/evaluate-
+  metrics, token replay and alignment workbenches);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JL (kept for its older items):
 
 Next round (JL) should start by re-reviewing round JK:
 

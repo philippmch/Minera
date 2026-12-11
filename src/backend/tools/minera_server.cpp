@@ -14976,10 +14976,15 @@ void handle_evaluate(const httplib::Request& request,
          params.replay_fitness_variant != minera::ReplayFitnessVariant::TOKEN_BASED) ||
         (params.family == minera::EvaluationFamily::kPrecision &&
          params.precision_variant == minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN);
+    // The ETConformance precisions replay the prefixes' fake log, never the
+    // log's variants: no variant sort raises (round JL, observed black-box).
+    const bool sorted_variants = !deferred_key_checks &&
+        !(params.family == minera::EvaluationFamily::kPrecision &&
+          params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN);
     std::optional<minera::FrameKeyedActivities> evaluation_legacy;
     std::optional<minera::EventLog> evaluation_csv_log;
     std::function<void()> token_key_checks;
-    std::string evaluation_alignment_key;
+    std::string evaluation_alignment_key, align_precision_key_error;
     // The POWL net keyed by the log's objects (round HM): pm4py's
     // ETConformance precision joins them as on the Alpha net (round HG).
     if (!model_only && adapter == "log" && miner == "powl" && !session->powl_precision_error.empty() &&
@@ -15006,14 +15011,14 @@ void handle_evaluate(const httplib::Request& request,
           evaluation_legacy = csv_keyed_family(*shape, replay_key);
           if (evaluation_legacy)
             evaluation_csv_log =
-                minera::detail::csv_log_keyed_replay_log(*shape, replay_key, nullptr, nullptr, !deferred_key_checks);
+                minera::detail::csv_log_keyed_replay_log(*shape, replay_key, nullptr, nullptr, sorted_variants);
           if (!evaluation_csv_log) evaluation_legacy.reset();
           token_key_checks = [shape, replay_key] {
             (void)minera::detail::csv_log_keyed_replay_log(*shape, replay_key);
           };
         } else {
           // Another column's cells meet the net by Python's == (round HG).
-          evaluation_legacy = minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, !deferred_key_checks);
+          evaluation_legacy = minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, sorted_variants);
           token_key_checks = [shape, replay_key, model_key] {
             (void)minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key);
           };
@@ -15027,14 +15032,57 @@ void handle_evaluate(const httplib::Request& request,
           if (params.family == minera::EvaluationFamily::kReplayFitness)
             params.replay_fitness_options.trace_order = session_case_order(session->active_source.get(), *evaluation_log);
           // Both ETConformance variants (and the composite's precision).
+          // Align-ETConformance checks the net's easy soundness before it
+          // reads the prefixes (round JL, observed black-box): its check
+          // waits for the evaluation (align_precision_key_error).
           if ((params.family == minera::EvaluationFamily::kPrecision &&
-               params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN) ||
+               params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN &&
+               params.precision_variant != minera::PrecisionVariant::ALIGN_ETCONFORMANCE) ||
               params.family == minera::EvaluationFamily::kComposite)
             if (const auto error = legacy_precision_error(*evaluation_legacy); !error.empty())
               throw std::invalid_argument(error);
+          if (params.family == minera::EvaluationFamily::kPrecision &&
+              params.precision_variant == minera::PrecisionVariant::ALIGN_ETCONFORMANCE)
+            align_precision_key_error = legacy_precision_error(*evaluation_legacy);
         }
       }
-    if (!model_only && adapter != "log") {
+    // The flat adapters of a CSV upload's log shape keyed by a typed column
+    // (round JL, observed black-box): pm4py evaluates the frame itself, a
+    // pandas DataFrame, its event stream or a Polars LazyFrame, against the
+    // net mined on the log shape (csv_log_keyed_replay_in's CsvFlatShape).
+    bool flat_keyed = false;
+    if (!model_only && adapter != "log" && (miner == "alpha" || miner == "heuristic") &&
+        !present("evaluation_case_id_attribute"))
+      if (const auto* shape = session_log_shape(*session); shape && session->active_source->file().format == "csv") {
+        const auto model_key = std::string(model_activity);
+        const auto replay_key = present("evaluation_activity_attribute")
+            ? audited_param_value(request, "evaluation_activity_attribute") : model_key;
+        const auto flat = adapter == "dataframe" ? minera::detail::CsvFlatShape::kPandas
+            : adapter == "stream" ? minera::detail::CsvFlatShape::kStream : minera::detail::CsvFlatShape::kPolars;
+        evaluation_legacy = minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, sorted_variants, flat);
+        if (evaluation_legacy) {
+          flat_keyed = true;
+          evaluation_alignment_key = replay_key;
+          if (deferred_key_checks)
+            token_key_checks = [shape, replay_key, model_key, flat] {
+              (void)minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, true, flat);
+            };
+          evaluation_log = &evaluation_legacy->log;
+          for (auto* key : {&params.replay_fitness_options.activity_attribute, &params.precision_options.activity_attribute,
+                            &params.generalization_options.activity_attribute, &params.composite_options.activity_attribute})
+            *key = "concept:name";
+          if ((params.family == minera::EvaluationFamily::kPrecision &&
+               params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN &&
+               params.precision_variant != minera::PrecisionVariant::ALIGN_ETCONFORMANCE) ||
+              params.family == minera::EvaluationFamily::kComposite)
+            if (const auto error = legacy_precision_error(*evaluation_legacy); !error.empty())
+              throw std::invalid_argument(error);
+          if (params.family == minera::EvaluationFamily::kPrecision &&
+              params.precision_variant == minera::PrecisionVariant::ALIGN_ETCONFORMANCE)
+            align_precision_key_error = legacy_precision_error(*evaluation_legacy);
+        }
+      }
+    if (!model_only && adapter != "log" && !flat_keyed) {
       overlay_cached_source_selectors(request, *session, params, true);
       if (!present("evaluation_activity_attribute") && session->active_source) {
         const auto& source = *session->active_source;
@@ -15137,8 +15185,12 @@ void handle_evaluate(const httplib::Request& request,
       result.simplicity = evaluation_document
           ? minera::evaluate_simplicity(*evaluation_document,params.simplicity_variant,params.simplicity_options)
           : minera::evaluate_simplicity(selected,params.simplicity_variant,params.simplicity_options);
-    } else if (adapter == "log") {
+    } else if (adapter == "log" || flat_keyed) {
       evaluate_input(*evaluation_log);
+      if (!align_precision_key_error.empty() && result.precision &&
+          (result.precision->computed || (result.precision->error != "model is not easy sound" &&
+                                          result.precision->error != "final marking is unreachable")))
+        throw std::invalid_argument(align_precision_key_error);
       if (evaluation_legacy && deferred_key_checks) {
         // pm4py's alignments raise after the net's easy-soundness check; an
         // evaluation that fell back to the token replay checks its keys now.
