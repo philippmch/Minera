@@ -432,6 +432,27 @@ struct HeuristicClassicDfgInput {
     const HeuristicMinerOptions& options = {});
 
 // A native exception retaining the public Python error category for adapters.
+// Round JG: while one is alive (on this thread), a heuristics net keyed by
+// an XES upload's legacy objects records the type pm4py's Petri conversion
+// fails on (petri_conversion_type) instead of raising it with the
+// discovery (/api/mine's stream families convert in a family of their own),
+// and Heuristics++ names each node after the object its activity counts
+// meet first (each trace in time order) rather than the first in log order
+// that the log shape's replay labels use.
+inline thread_local bool g_defer_heuristics_conversion = false;
+class DeferHeuristicsConversion {
+ public:
+  explicit DeferHeuristicsConversion(bool on) : previous_(g_defer_heuristics_conversion) {
+    g_defer_heuristics_conversion = on;
+  }
+  ~DeferHeuristicsConversion() { g_defer_heuristics_conversion = previous_; }
+  DeferHeuristicsConversion(const DeferHeuristicsConversion&) = delete;
+  DeferHeuristicsConversion& operator=(const DeferHeuristicsConversion&) = delete;
+
+ private:
+  bool previous_;
+};
+
 class HeuristicPandasError : public std::invalid_argument {
  public:
   HeuristicPandasError(std::string reference_type, std::string message)

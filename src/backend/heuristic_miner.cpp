@@ -3670,6 +3670,9 @@ bool legacy_activity_less(const LegacyActivityValue& a, const LegacyActivityValu
                                                        legacy_type_name(b.kind) + "'");
 }
 
+std::optional<std::string> typed_conversion_type(const HeuristicsNet& net, const std::vector<std::string>& appearance,
+                                                 const std::function<std::string(const std::string&)>& python_type);
+
 std::optional<HeuristicsNet> legacy_keyed_heuristics(const EventLog& log, const HeuristicMinerOptions& options) {
   const auto& key = options.activity_attribute;
   std::vector<std::vector<LegacyActivityValue>> values(log.traces.size());
@@ -3694,21 +3697,25 @@ std::optional<HeuristicsNet> legacy_keyed_heuristics(const EventLog& log, const 
       if (trace[i - 1].kind != LegacyKind::kStr)
         throw HeuristicPandasError("builtins.TypeError", std::string("'") + legacy_type_name(trace[i - 1].kind) +
                                                              "' object is not subscriptable");
-  // One node per Python-equal value, named after the first seen.
+  // One node per Python-equal value, named after the first seen. Round JG
+  // (observed black-box): each NaN is its own float object, so its own node,
+  // and values printed alike but unequal ('1' beside 1) are nodes apart; the
+  // later ones take trailing \x1f (printed_activity_label), as
+  // legacy_keyed_activities names them.
   std::map<std::string, std::string> label_of;  // identity -> label
-  std::map<std::string, std::string> identity_of_label;
+  std::map<std::string, std::size_t> printed;   // label -> nodes printed so
   std::map<std::string, const LegacyActivityValue*> value_of_label;
-  for (const auto& trace : values)
-    for (const auto& value : trace) {
+  std::vector<std::vector<std::string>> identities(values.size());
+  std::size_t fresh_nan = 0;
+  for (std::size_t t = 0; t < values.size(); ++t)
+    for (const auto& value : values[t]) {
+      auto& identity = identities[t].emplace_back();
       if (value.kind == LegacyKind::kAbsent) continue;
-      if (value.nan) {
-        if (label_of.contains("nan")) return std::nullopt;
-      }
-      const auto [it, inserted] = label_of.emplace(value.identity, value.label);
-      if (!inserted) continue;
-      const auto [named, fresh] = identity_of_label.emplace(value.label, value.identity);
-      if (!fresh && named->second != value.identity) return std::nullopt;
-      value_of_label[value.label] = &value;
+      identity = value.nan ? "nan#" + std::to_string(fresh_nan++) : value.identity;
+      if (label_of.contains(identity)) continue;
+      const auto label = value.label + std::string(printed[value.label]++, '\x1f');
+      label_of.emplace(identity, label);
+      value_of_label[label] = &value;
     }
   EventLog projected = log;
   projected.traces.clear();
@@ -3717,7 +3724,7 @@ std::optional<HeuristicsNet> legacy_keyed_heuristics(const EventLog& log, const 
     auto trace = log.traces[t];
     for (std::size_t e = 0; e < trace.events.size(); ++e) {
       auto& event = trace.events[e];
-      event.activity = label_of.at(values[t][e].identity);
+      event.activity = label_of.at(identities[t][e]);
       event.activity_state = FirstClassAttributeState::kPresent;
       event.activity_source_key.clear();
       event.activity_attribute.reset();
@@ -3730,10 +3737,12 @@ std::optional<HeuristicsNet> legacy_keyed_heuristics(const EventLog& log, const 
   const auto appearance = check_successor_sort(net, projected, [&](std::size_t a, std::size_t b) {
     return legacy_activity_less(*value_of_label.at(net.activities[a]), *value_of_label.at(net.activities[b]));
   });
-  check_typed_conversion(net, appearance, [&](const std::string& name) {
+  const auto python_type = [&](const std::string& name) {
     const auto found = value_of_label.find(name);
     return found == value_of_label.end() ? std::string("str") : std::string(legacy_type_name(found->second->kind));
-  });
+  };
+  if (g_defer_heuristics_conversion) net.petri_conversion_type = typed_conversion_type(net, appearance, python_type);
+  else check_typed_conversion(net, appearance, python_type);
   net.activity_attribute = options.activity_attribute;
   net.activity_ids_are_local = true;
   return net;
@@ -4544,17 +4553,41 @@ std::optional<HeuristicsNet> legacy_keyed_plus_plus(const EventLog& log, const H
       typed.cells.push_back(std::move(cell));
     }
   std::size_t r = 0;
-  for (const auto& trace : keyed->log.traces)
-    for (const auto& event : trace.events) {
-      typed.names.push_back(event.activity);
-      typed.value_of.try_emplace(event.activity, &typed.cells[r++]);
-    }
+  std::vector<std::size_t> first_row;  // each trace's first cell
+  for (const auto& trace : keyed->log.traces) {
+    first_row.push_back(r);
+    for (const auto& event : trace.events) typed.names.push_back(event.activity);
+    r += trace.events.size();
+  }
   auto projected = options;
   projected.activity_attribute = "concept:name";
+  // The activity counts name a class after the first object they meet: each
+  // trace's events in their time order (round JG, observed black-box: 1.0
+  // logged before an earlier True names the class True).
+  for (std::size_t t = 0; t < keyed->log.traces.size(); ++t) {
+    const auto& events = keyed->log.traces[t].events;
+    const auto converted = to_intervals(keyed->log.traces[t], projected, pre_interval, false, InstanceKeyMode::kPythonLog);
+    for (const auto& interval : converted.performance_order)
+      if (interval.event_index < events.size())
+        typed.value_of.try_emplace(events[interval.event_index].activity, &typed.cells[first_row[t] + interval.event_index]);
+  }
+  for (std::size_t t = 0; t < keyed->log.traces.size(); ++t)
+    for (std::size_t e = 0; e < keyed->log.traces[t].events.size(); ++e)
+      typed.value_of.try_emplace(keyed->log.traces[t].events[e].activity, &typed.cells[first_row[t] + e]);
+  // calculate_dependency's sorted((act1, act2)) compares act1 as the
+  // activity counts name it (the first object in log order) with act2 as
+  // the dependency matrix keys it: the object of the pair's first follower
+  // (round JG, observed black-box: True or 1 of one class, as on the
+  // frame, round JE).
   const auto targets = plus_label_comparisons(
       keyed->log, projected, options, pre_interval, InstanceKeyMode::kPythonLog,
       [&](const std::string& left, const std::string& right) {
         (void)frame_activity_less(*typed.value_of.at(left), *typed.value_of.at(right));
+      },
+      [&](const std::string& left, const std::string& right, std::size_t trace, std::size_t event) {
+        const bool held = trace < first_row.size() && event < keyed->log.traces[trace].events.size();
+        (void)frame_activity_less(held ? typed.cells[first_row[trace] + event] : *typed.value_of.at(left),
+                                  *typed.value_of.at(right));
       });
   auto net = discover_plus_plus(keyed->log, projected, std::nullopt,
                                 [&](const std::string& left, const std::string& right) {
@@ -4565,6 +4598,14 @@ std::optional<HeuristicsNet> legacy_keyed_plus_plus(const EventLog& log, const H
                                   }
                                 });
   finish_typed_plus_net(net, typed, targets);
+  // /api/mine's stream families show each node as the counts name it (round
+  // JG); the log shape's replay keeps the labels it names in log order.
+  if (g_defer_heuristics_conversion) {
+    std::map<std::string, std::size_t> copies;
+    for (auto& activity : net.activities)
+      if (const auto found = typed.value_of.find(activity); found != typed.value_of.end())
+        activity = found->second->label + std::string(copies[found->second->label]++, '\x1f');
+  }
   net.activity_attribute = key;
   net.activity_ids_are_local = true;
   return net;

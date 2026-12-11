@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JF (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JG (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14208,6 +14208,73 @@ named the aggregation first, which led to JF6), then on the final binary
 every server test (95/95), the DFG table tests (43/43) and the new test
 via ctest.
 Harness and probes: `review-harness/round-jf/`.
+
+Round JG re-reviewed JF. JF's CI run 48721834289 passed on every job
+(Linux, Windows, macOS, the parity verifier, the frontend and the script
+tests).
+JG1 /api/mine with the stream shape on XES uploads and a non-default
+activity key (alpha, heuristics, Heuristics++, temporal profile,
+transition system): pm4py's EventStream reaches each algorithm through
+its log conversion, which groups the events by their case:concept:name
+object (cases in order of first appearance, events in stream order,
+case: keys moved to the trace), so a trace without a name fails with
+KeyError 'case:concept:name' for every key; the families now run the
+legacy keyed paths on that glued log instead of the stream's own
+columns, and print each class by its object (bool 'True', dates as
+str(datetime)), labels printed alike kept apart.
+JG2 Alpha on that log names each class by the first object met in its
+directly-follows pairs (traces of two or more events), then in the
+single-event traces; an absent key fails only in traces with more than
+one event (also for the heuristics).
+JG3 the heuristics: str '1' beside int 1 and each NaN stay their own
+class (no longer merged or refused); the Petri net conversion's error
+waits for the conversion (a thread-local DeferHeuristicsConversion flag),
+so the net's own error matches pm4py's. Heuristics++ names a class by
+the first object its activity counts meet in performance order (each
+trace stably sorted by time) and compares a pair's second activity as
+the pair's first follower object, which fixes the bool/int operand order
+of its TypeError.
+JG4 the temporal profile reads the source key for every event but the
+last and a target key only where the target is not earlier than the
+source (r2_047, r3_051: KeyError only on those reads; a dict value is
+TypeError unhashable).
+Sweeps (round JD's `xesk.py` with SHAPE=stream on the legacy-log
+stream, `jg/ct/xesk.py`; JG binary): keyed by k, t2 and case:ck on jeX,
+jdX, jeN, jcX and JG's t1..t3 probes (stream) 5,005, the generated
+cases' lanes 7,415, concept:name on t3 and jeX 1,800: 14,220 judgments
+equal to pm4py, 0 differences. The log shape (round HF's family lanes)
+is unchanged apart from pm4py's own per-process NoneType operand order.
+Open: the DFG variants route (/api/discover-dfg) on stream and data
+frame shapes merges str '1' with int 1 and prints a pair by its first
+object (declared in IT), and pm4py raises "'<' not supported between
+'int' and 'datetime.datetime'" there; the partial order and concurrency
+routes with a missing key column ("['k'] not in index" on pandas,
+KeyError 'k' on Polars; native names an invalid selector, y5_092).
+Suite: the new JG test (`minera_server_review_jg_tests`, 179 cases, each
+matched to pm4py when generated; 170 fail on JF's binary). The 16
+manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 748/748 (-j3, 25 min), then the new test
+via ctest.
+Harness and probes: `review-harness/round-jg/`.
+
+Next round (JH) should start by re-reviewing round JG:
+
+- JG's CI run;
+- the open items above (the DFG variants route with '1' beside 1, typed
+  XES keys and int/datetime comparisons on stream and data frame shapes;
+  the partial order and concurrency routes' missing-column messages);
+- whether the log route's temporal profile key check needs JG4's time
+  order (not verified);
+- the filters' frame paths on XES object date columns (attribute values,
+  timestamp filters), streams (selected_stream) of NaN-only and date
+  object columns, JC's non-UTC offsets in object columns;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, the features' input order for a NaN variation,
+  np.cov's OpenBLAS order.
+
+Previous list for round JG (kept for its older items):
 
 Next round (JG) should start by re-reviewing round JF:
 

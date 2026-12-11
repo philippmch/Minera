@@ -384,6 +384,141 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
   });
 }
 
+// Round JG (observed black-box): pm4py's Alpha, heuristics, temporal profile
+// and transition system take an XES upload's EventStream
+// (mining_input_shape=stream) through TO_EVENT_LOG: cases glued by their
+// case:concept:name object in first appearance, events in stream order, the
+// case: keys moved to the trace (xes_stream_log, round IM). Keyed by an
+// attribute some event holds as no text or lacks, they then read its legacy
+// objects as on the log shape (legacy_keyed_activities, round HF): KeyError
+// for an event without the key, labels as Python prints the objects (True,
+// a date's str()), 1, 1.0 and True one activity, '1' beside 1 and each NaN
+// apart. nullopt for a key every event holds as text (the stream's own path)
+// and outside that model.
+std::optional<minera::EventLog> xes_stream_keyed_log(const MinedSession& session, const std::string& key) {
+  if (!session.active_source || session.active_source->selected_kind() != minera::EventDataKind::kEventStream)
+    return std::nullopt;
+  const auto& log = require_prepared_log(session);
+  if (!log.dataframe_columns || log.dataframe_columns->csv_text) return std::nullopt;
+  // The glue reads every event's case:concept:name first: an unnamed trace's
+  // event raises KeyError whatever the key.
+  const auto glued = minera::detail::xes_stream_log(log);
+  if (!glued) return std::nullopt;
+  if (key.empty() || key == "concept:name" || key == "activity") return std::nullopt;
+  if (!legacy_keyed_family(log, key, true)) return std::nullopt;
+  minera::EventLog out = log;
+  out.traces.clear();
+  out.traces.reserve(glued->cases.size());
+  for (const auto& rows : glued->cases) {
+    auto& trace = out.traces.emplace_back(glued->rows[rows.front()].trace);
+    trace.events.clear();
+    for (const auto row : rows) trace.events.push_back(glued->rows[row].event);
+  }
+  return out;
+}
+
+// The glued stream's labels as printed: values printed alike but unequal
+// ('1' beside 1, each NaN) keep trailing \x1f apart (round JG). String
+// values drop it; an object's keys keep it, so that they stay distinct.
+std::string xes_stream_printed_json(const std::string& json) {
+  static const std::string kSuffix = "\\u001f";
+  if (json.find(kSuffix) == std::string::npos) return json;
+  std::string out;
+  out.reserve(json.size());
+  for (std::size_t at = 0; at < json.size();) {
+    if (json[at] != '"') {
+      out += json[at++];
+      continue;
+    }
+    auto end = at + 1;
+    while (end < json.size() && json[end] != '"') end += json[end] == '\\' ? 2 : 1;
+    auto token = json.substr(at, end + 1 - at);
+    auto next = end + 1;
+    while (next < json.size() && (json[next] == ' ' || json[next] == '\n' || json[next] == '\t' || json[next] == '\r')) ++next;
+    if (next >= json.size() || json[next] != ':')
+      for (auto found = token.find(kSuffix); found != std::string::npos; found = token.find(kSuffix, found))
+        token.erase(found, kSuffix.size());
+    out += token;
+    at = end + 1;
+  }
+  return out;
+}
+
+// Round JG (observed black-box): pm4py's Alpha names a class of equal objects
+// (1 and True) after the first it meets in its directly-follows pairs
+// (traces of two or more events, in order), then in its start activities
+// (the event of a trace of one). `activities` are the net's labels under
+// legacy_keyed_activities, which names a class after its first object in
+// log order.
+std::vector<std::string> xes_stream_alpha_names(const minera::EventLog& glued, const std::string& key,
+                                                std::vector<std::string> activities) {
+  const auto keyed = legacy_keyed_family(glued, key, true);
+  if (!keyed) return activities;
+  std::map<std::string, std::string> chosen;  // class label -> printed object
+  for (const bool pairs : {true, false})
+    for (std::size_t t = 0; t < keyed->log.traces.size(); ++t) {
+      const auto& events = keyed->log.traces[t].events;
+      if ((events.size() > 1) != pairs) continue;
+      for (std::size_t e = 0; e < events.size(); ++e)
+        if (!keyed->absent[t][e]) chosen.try_emplace(events[e].activity, keyed->printed[t][e]);
+    }
+  std::map<std::string, std::size_t> copies;
+  for (auto& activity : activities)
+    if (const auto found = chosen.find(activity); found != chosen.end())
+      activity = found->second + std::string(copies[found->second]++, '\x1f');
+  return activities;
+}
+
+// pm4py's temporal profile on the glued log reads the source's activity of
+// each event but a trace's last, then each later event's where the target
+// is not earlier than the source (round JG, observed black-box): an event
+// without the key read so raises KeyError, a dict in such a pair TypeError.
+// A pair whose times Minera cannot read is read.
+void check_xes_stream_temporal_keys(const minera::FrameKeyedActivities& keyed, const std::string& key,
+                                    const minera::TemporalProfileOptions& options) {
+  const auto configured = [](const std::string& primary, const std::string& alias) {
+    const auto& name = primary.empty() ? alias : primary;
+    return name.empty() ? std::string("time:timestamp") : name;
+  };
+  const auto source_key = configured(options.source_timestamp_attribute, options.source_completion_timestamp_attribute);
+  const auto target_key = configured(options.target_timestamp_attribute, options.target_start_timestamp_attribute);
+  const auto instant = [](const minera::Event& event, const std::string& name)
+      -> std::optional<std::pair<std::int64_t, std::int64_t>> {
+    const auto cell = minera::legacy_declare_cell(event, name);
+    if (cell.state != minera::LegacyDeclareCell::State::kValue ||
+        cell.value.kind != minera::python::Scalar::Kind::kDate)
+      return std::nullopt;
+    return std::pair<std::int64_t, std::int64_t>{cell.value.date.seconds, cell.value.date.nanoseconds};
+  };
+  for (std::size_t t = 0; t < keyed.absent.size(); ++t) {
+    const auto& events = keyed.log.traces[t].events;
+    const auto& absent = keyed.absent[t];
+    const auto& types = keyed.types[t];
+    const auto key_error = [&] { return std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key)); };
+    for (std::size_t i = 0; i + 1 < absent.size(); ++i) {
+      if (absent[i]) throw key_error();
+      for (std::size_t j = i + 1; j < absent.size(); ++j) {
+        const auto source = instant(events[i], source_key), target = instant(events[j], target_key);
+        if (source && target && *target < *source) continue;
+        if (absent[j]) throw key_error();
+        if (types[i] == "dict" || types[j] == "dict") throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+      }
+    }
+  }
+}
+
+// An event of the glued stream without the key: pm4py's KeyError (round JG).
+// `paired`: only in a trace of two or more events (Alpha and the heuristics
+// miners leave a trace of one out, observed black-box).
+void check_xes_stream_key_held(const minera::EventLog& glued, const std::string& key, bool paired = false) {
+  const auto keyed = legacy_keyed_family(glued, key, true);
+  if (!keyed || !keyed->any_absent) return;
+  for (const auto& trace : keyed->absent)
+    if (!paired || trace.size() > 1)
+      for (const bool absent : trace)
+        if (absent) throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key));
+}
+
 void handle_active_source_mining(const httplib::Request& request,
     httplib::Response& response, const std::string& dataset,
     const minera::MineParams& params,
@@ -483,6 +618,17 @@ void handle_active_source_mining(const httplib::Request& request,
     // values than dates reads the typed frame too.
     const std::string alpha_start =
         params.alpha.start_timestamp_attribute.empty() ? "start_timestamp" : params.alpha.start_timestamp_attribute;
+    // Round JG: an XES upload's EventStream keyed by a typed attribute.
+    if (!params.alpha.short_loops)
+      if (const auto glued = xes_stream_keyed_log(*session, params.alpha.activity_attribute)) {
+        check_xes_stream_key_held(*glued, params.alpha.activity_attribute, true);
+        alpha = minera::discover_petri_net(*glued, params.alpha);
+        session->nets.emplace("alpha", *alpha);
+        native_returned = true;
+        auto shown = *alpha;
+        shown.set_activities(xes_stream_alpha_names(*glued, params.alpha.activity_attribute, alpha->activities()));
+        return xes_stream_printed_json(minera::workflow_input_petri_json(shown));
+      }
     if (!params.alpha.short_loops && !xes_frame)
       if (const auto typed = csv_typed_frame_view_any_key(*session, params.alpha.activity_attribute, &alpha_start, true, true)) {
         auto typed_options = params.alpha;
@@ -526,6 +672,15 @@ void handle_active_source_mining(const httplib::Request& request,
     // An XES upload's frame converts to an EventLog the way pm4py's does (round FZ).
     // A CSV upload's frame raises Heuristics++'s errors as pm4py's does (round GI).
     if (!xes_frame) minera::tools::check_plus_plus_csv_frame(*session->active_source, params.heuristic);
+    // Round JG: an XES upload's EventStream keyed by a typed attribute.
+    if (const auto glued = xes_stream_keyed_log(*session, params.heuristic.activity_attribute)) {
+      check_xes_stream_key_held(*glued, params.heuristic.activity_attribute, true);
+      // Its Petri conversion is a family of its own (petri_conversion_type).
+      const minera::DeferHeuristicsConversion deferred(true);
+      heuristics = minera::discover_heuristics_net(*glued, params.heuristic);
+      native_returned = true;
+      return xes_stream_printed_json(minera::workflow_input_heuristics_json(*heuristics));
+    }
     const auto* csv_columns = csv_frame_columns(*session);
     // Round HC: Heuristics++ keyed by a typed or gapped column of a CSV
     // upload's frame reads format_dataframe's typed cells as on an XES
@@ -642,6 +797,22 @@ void handle_active_source_mining(const httplib::Request& request,
     // Round HC: a CSV upload's frame keyed by a typed or gapped column
     // reads format_dataframe's typed cells as on an XES upload's frame; the
     // session's profile stays on the texts (the typed one where they fail).
+    // Round JG: an XES upload's EventStream keyed by a typed attribute reads
+    // the glued log's legacy objects (a pair with an event without the key
+    // raises KeyError; equal objects printed apart name an entry after the
+    // first pair of them met).
+    if (const auto glued = xes_stream_keyed_log(*session, temporal_options.activity_attribute))
+      if (auto legacy = legacy_keyed_family(*glued, temporal_options.activity_attribute, true)) {
+        check_xes_stream_temporal_keys(*legacy, temporal_options.activity_attribute, temporal_options);
+        auto keyed_options = temporal_options;
+        keyed_options.activity_attribute = "concept:name";
+        auto profile = minera::discover_temporal_profile_named_start(minera::EventDataView(legacy->log), keyed_options,
+                                                                     start_name, timestamp_name);
+        minera::name_temporal_pairs_as_met(profile, legacy->log, legacy->printed, keyed_options);
+        temporal = profile;
+        native_returned = true;
+        return xes_stream_printed_json(minera::serialize_active_source_temporal_profile_json(profile));
+      }
     const auto tp_typed = !xes_frame && verdict == CsvFrameTpVerdict::kRun
                               ? csv_typed_frame_view_any_key(*session, temporal_options.activity_attribute, nullptr, true)
                               : std::nullopt;
@@ -690,6 +861,19 @@ void handle_active_source_mining(const httplib::Request& request,
     const auto& transition_key = params.transition_system.activity_attribute.empty()
                                      ? params.transition_system.activity_key
                                      : params.transition_system.activity_attribute;
+    // Round JG: an XES upload's EventStream keyed by a typed attribute.
+    if (const auto glued = xes_stream_keyed_log(*session, transition_key)) {
+      check_xes_stream_key_held(*glued, transition_key);
+      if (const auto keyed = transition_keyed_log(*glued, transition_key, true)) {
+        auto options = params.transition_system;
+        options.activity_attribute = options.activity_key = "concept:name";
+        const auto objects = transition_event_objects(*glued, *keyed, true, transition_key);
+        transition = objects ? minera::discover_transition_system(*keyed, options, *objects)
+                             : minera::discover_transition_system(*keyed, options);
+        native_returned = true;
+        return xes_stream_printed_json(minera::serialize_active_source_transition_json(*transition));
+      }
+    }
     const auto transition_typed = xes_frame ? std::nullopt : csv_typed_frame_view_any_key(*session, transition_key);
     transition = xes_frame ? minera::discover_transition_system_xes_frame(data(), params.transition_system)
                  : transition_typed
