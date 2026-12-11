@@ -1869,8 +1869,21 @@ TemporalConformanceResult conform_table(const EventTable& table, const TemporalP
                                   "\"; valid columns: []");
     throw std::invalid_argument("KeyError: '" + options.activity_attribute + "'");
   }
-  if (!lazy && !merge_dtype.empty() && pandas_pair_rows(log, ranks) > 0)
-    throw std::invalid_argument(detail::pandas_profile_merge_error(merge_dtype, options.activity_attribute));
+  if (!lazy && !merge_dtype.empty()) {
+    // pandas' pair frame keeps the rows whose activity is missing (an XES
+    // frame's NaN-only float column, round JI, observed black-box): they
+    // count towards the pairs that make the merge raise.
+    static const std::function<void(std::size_t, std::size_t)> kIgnorePairs = [](std::size_t, std::size_t) {};
+    struct Reset {
+      const std::function<void(std::size_t, std::size_t)>* previous;
+      ~Reset() { g_frame_pair_listener = previous; }
+    } reset{g_frame_pair_listener};
+    g_frame_pair_listener = &kIgnorePairs;
+    PairRanks gap_ranks;
+    const auto gap_log = temporal_table_to_log(table, options, nullptr, &gap_ranks, nullptr);
+    if (pandas_pair_rows(gap_log, gap_ranks) > 0)
+      throw std::invalid_argument(detail::pandas_profile_merge_error(merge_dtype, options.activity_attribute));
+  }
   if (lazy && whole_seconds) {
     validate_slots(options);
     check_polars_business_pairs(table, options, polars_start_name, polars_timestamp_name);

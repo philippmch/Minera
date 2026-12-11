@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JH (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JI (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14309,6 +14309,81 @@ manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 749/749 (-j3, 31 min), then the new test
 via ctest.
 Harness and probes: `review-harness/round-jh/`.
+
+Round JI re-reviewed JH. JH's CI run 48755359976: Linux, Windows, the
+parity verifier, the frontend and the script tests passed; macOS was still
+running at handoff.
+JH's open item, the log shape on XES uploads whose trace names repeat
+apart: /api/mine's temporal profile keyed by concept:name (and by a text
+attribute every event holds) is pm4py's DataFrame discovery on read_xes'
+frame (rounds BI/BK), which groups the rows by case id and pairs them by
+time: equal on 544 of 544 probes (JG's t2/t3, JH's tp1..tp4, JI's u1/u2
+unsorted and repeated names). Keyed by typed objects (round HF's legacy
+path) it is pm4py's EventLog algorithm on the log shape's legacy log
+(traces sharing a name merged into the first, file order), as the
+behavior route's log variant gives.
+JI1 /api/mine's temporal profile keyed by typed XES objects ran the
+DataFrame arithmetic over the keyed log (time order, missing keys as ""
+or NaN pairs): it now runs the EventLog algorithm on the merged log, each
+event paired with the later ones in file order (`temporal_legacy`).
+JI2 /api/analyze-behavior's temporal profile and conformance with
+variant=stream on an XES log shape glue the EventStream back by
+case:concept:name first: an unnamed trace raises KeyError
+'case:concept:name' as pm4py does (`xes_stream_log`).
+JI3 the temporal conformance on the log shape keyed by typed objects
+(behavior route variant=log, /api/temporal-conformance) reads an event's
+key only where pm4py's loop does: the source of each event but a trace's
+last, a later target not earlier than the source (round HF read every
+pair and raised KeyError for keys pm4py never reads).
+JI4 the data frame conformance on an XES frame whose activity column is
+float64 (NaN only): pandas' pair frame keeps the rows with a missing
+activity, so the merge with the profile's str labels raises "You are
+trying to merge on float64 and str columns" (5 jeX, 3 jeN probes; HM's
+pair count left those rows out).
+Sweeps (`ji/ct/tpm.py` against the legacy, merged, time-sorted, frame
+and convert_to_event_log references; `ji/ct/bhm.py`, `ji/ct/bh2.py`: round
+HL's bh.py on the merged log; JI binary): /api/mine temporal profile keyed
+by k and concept:name on t2/t3/tp/u1..u4 1,088 (typed keys equal to the
+merged EventLog algorithm, text keys and concept:name to the DataFrame
+discovery), behavior route profile and conformance on the same 4,320 and
+on jeX/jdX keyed by k and t2 3,240 (JH's binary gave the same 3,240 but
+5), jeN/jcX conformance 161; JG's stream families on t3/u4 1,050: all
+equal to pm4py. CSV conformance responses on jcC (1,440) unchanged.
+Filters on XES uploads (`ji/ct/filt.py`, `ji/ct/filtt.py`): time ranges
+with plain bounds 205/205 equal on mixed-offset uploads (ISO bounds are
+Minera's declared extension); attribute value filters
+(keep/remove_attribute_values) compare the form's text labels with typed
+cells by Minera's text of the cell (ints, floats and booleans by their
+XES text, dates by Minera's ISO UTC text; CSV int columns alike), where
+pandas' isin on the frame never matches a str with a typed cell: a
+contract question for Philipp, not changed. An unnamed trace with a
+filter: pm4py's frame filters raise on the empty case id (declared).
+Declared: /api/mine's temporal profile keyed by a text attribute every
+event holds stays the DataFrame discovery (BK), the behavior route's log
+variant the EventLog algorithm.
+Suite: the new JI test (`minera_server_review_ji_tests`, 112 cases, each
+matched to pm4py when generated; 76 fail on JH's binary). The 16
+manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 750/750 (-j3, 27 min), then the new test
+via ctest.
+Harness and probes: `review-harness/round-ji/`.
+
+Next round (JJ) should start by re-reviewing round JI:
+
+- JI's CI run (and JH's macOS job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the families on the log shape of uploads with repeated trace
+  names keyed by typed objects beyond the temporal profile (Alpha,
+  heuristics, transition system, log skeleton: round HF's lanes compared
+  the unmerged legacy log);
+- streams (selected_stream) of NaN-only and date object columns, JC's
+  non-UTC offsets in object columns;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JI (kept for its older items):
 
 Next round (JI) should start by re-reviewing round JH:
 

@@ -594,19 +594,41 @@ void check_legacy_footprints_keys(const minera::FrameKeyedActivities& keyed, con
   if (keyed.any_absent) throw key_error();
 }
 
-// pm4py's temporal profile on such a log reads the key of both events of
-// every pair of a trace, (i, j) for i < j in order, and keys its dict by the
-// pair: KeyError for an event without it, TypeError for a dict there; a
-// trace of one event reads nothing (round HF, observed black-box).
-void check_legacy_temporal_keys(const minera::FrameKeyedActivities& keyed, const std::string& key) {
+// pm4py's temporal profile conformance on such a log reads the source's key
+// of each event but a trace's last, then each later event's where the target
+// is not earlier than the source (round JI, observed black-box: as the
+// discovery of round JG; round HF read every pair), and looks the pair up:
+// KeyError for an event without it, TypeError for a dict there. A pair whose
+// times Minera cannot read is read.
+void check_legacy_temporal_keys(const minera::FrameKeyedActivities& keyed, const std::string& key,
+                                const minera::TemporalProfileOptions& options) {
+  const auto configured = [](const std::string& primary, const std::string& alias) {
+    const auto& name = primary.empty() ? alias : primary;
+    return name.empty() ? std::string("time:timestamp") : name;
+  };
+  const auto source_key = configured(options.source_timestamp_attribute, options.source_completion_timestamp_attribute);
+  const auto target_key = configured(options.target_timestamp_attribute, options.target_start_timestamp_attribute);
+  const auto instant = [](const minera::Event& event, const std::string& name)
+      -> std::optional<std::pair<std::int64_t, std::int64_t>> {
+    const auto cell = minera::legacy_declare_cell(event, name);
+    if (cell.state != minera::LegacyDeclareCell::State::kValue ||
+        cell.value.kind != minera::python::Scalar::Kind::kDate)
+      return std::nullopt;
+    return std::pair<std::int64_t, std::int64_t>{cell.value.date.seconds, cell.value.date.nanoseconds};
+  };
   for (std::size_t t = 0; t < keyed.absent.size(); ++t) {
+    const auto& events = keyed.log.traces[t].events;
     const auto& absent = keyed.absent[t];
     const auto& types = keyed.types[t];
-    for (std::size_t i = 0; i < absent.size(); ++i)
+    for (std::size_t i = 0; i + 1 < absent.size(); ++i) {
+      if (absent[i]) throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key));
       for (std::size_t j = i + 1; j < absent.size(); ++j) {
-        if (absent[i] || absent[j]) throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key));
+        const auto source = instant(events[i], source_key), target = instant(events[j], target_key);
+        if (source && target && *target < *source) continue;
+        if (absent[j]) throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key));
         if (types[i] == "dict" || types[j] == "dict") throw std::invalid_argument("TypeError: unhashable type: 'dict'");
       }
+    }
   }
 }
 
@@ -720,14 +742,15 @@ std::optional<minera::TransitionSystemEventObjects> transition_event_objects(con
 
 // pm4py's temporal profile conformance on an XES upload's log shape keyed by
 // an event attribute (round HG, observed black-box): every pair (i, j) of a
-// trace reads both events' keys (check_legacy_temporal_keys) and looks the
+// trace pm4py reads (check_legacy_temporal_keys) and looks the
 // pair up in the profile, whose names JSON carries as text: a str value
 // matches the entry of its text, any other value (an int, a float, a bool, a
 // date, None) none. nullopt where the log's objects are all text.
-std::optional<minera::EventLog> legacy_temporal_conformance_log(const minera::EventLog& log, const std::string& key) {
+std::optional<minera::EventLog> legacy_temporal_conformance_log(const minera::EventLog& log, const std::string& key,
+                                                                const minera::TemporalProfileOptions& options) {
   auto keyed = legacy_keyed_family(log, key, true);
   if (!keyed) return std::nullopt;
-  check_legacy_temporal_keys(*keyed, key);
+  check_legacy_temporal_keys(*keyed, key, options);
   for (std::size_t t = 0; t < keyed->log.traces.size(); ++t)
     for (std::size_t e = 0; e < keyed->log.traces[t].events.size(); ++e) {
       auto& activity = keyed->log.traces[t].events[e].activity;
@@ -5496,6 +5519,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // skeleton and Declare below.
     std::optional<minera::EventLog> temporal_keyed;
     std::vector<std::vector<std::string>> temporal_printed;
+    bool temporal_legacy = false;
     if (auto keyed = csv_keyed_family(log, params.temporal_profile.activity_attribute)) {
       temporal_printed = std::move(keyed->printed);
       temporal_keyed = std::move(keyed->log);
@@ -5507,6 +5531,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         check_xes_stream_temporal_keys(*legacy, params.temporal_profile.activity_attribute, params.temporal_profile);
         temporal_printed = std::move(legacy->printed);
         temporal_keyed = std::move(legacy->log);
+        temporal_legacy = true;
       }
     auto temporal_options = params.temporal_profile;
     if (temporal_keyed) temporal_options.activity_attribute = "concept:name";
@@ -5519,8 +5544,14 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
                                    tp.target_timestamp_attribute.empty() ? tp.target_start_timestamp_attribute
                                                                          : tp.target_timestamp_attribute);
     }
+    // Round JI (observed black-box): an XES log shape keyed by typed objects
+    // is pm4py's EventLog algorithm on the log shape's legacy log (traces
+    // sharing a name merged in file order): each event pairs with the later
+    // ones in that order, not by time as the DataFrame discovery would.
     auto temporal_profile =
-        minera::discover_temporal_profile_as_uploaded(temporal_keyed ? *temporal_keyed : log, temporal_options, cancelled);
+        temporal_legacy ? minera::discover_temporal_profile(*temporal_keyed, temporal_options, cancelled)
+                        : minera::discover_temporal_profile_as_uploaded(temporal_keyed ? *temporal_keyed : log,
+                                                                       temporal_options, cancelled);
     // Pairs of equal objects printed apart take the first pair's (round HN).
     if (temporal_keyed)
       minera::name_temporal_pairs_as_met(temporal_profile, *temporal_keyed, temporal_printed, temporal_options);
@@ -9038,8 +9069,13 @@ void handle_behavior_analysis(const httplib::Request& request,
         if (const auto* shape = session_log_shape(*session)) {
           const auto key = params.temporal_profile.activity_attribute;
           const bool xes_shape = session->active_source->file().format == "xes";
+          // Round JI (observed black-box): the stream variant on an XES log
+          // shape is pm4py's EventStream of the legacy log, glued back by
+          // case:concept:name first: an unnamed trace's event raises KeyError.
+          if (adapter == "stream" && xes_shape) (void)minera::detail::xes_stream_log(*shape);
           if (conform) {
-            legacy_temporal = xes_shape ? legacy_temporal_conformance_log(*shape, key) : csv_temporal_conformance_log(*shape, key);
+            legacy_temporal = xes_shape ? legacy_temporal_conformance_log(*shape, key, params.temporal_profile)
+                                        : csv_temporal_conformance_log(*shape, key);
           } else if (!xes_shape) {
             if (auto keyed = csv_keyed_family(*shape, key)) {
               legacy_printed = std::move(keyed->printed);
@@ -17732,7 +17768,7 @@ void handle_temporal_conformance(const httplib::Request& request,
       std::optional<minera::EventLog> legacy_temporal;
       if (const auto* shape = session_log_shape(*session)) {
         legacy_temporal = session->active_source->file().format == "xes"
-            ? legacy_temporal_conformance_log(*shape, options.activity_attribute)
+            ? legacy_temporal_conformance_log(*shape, options.activity_attribute, options)
             : csv_temporal_conformance_log(*shape, options.activity_attribute);
         if (legacy_temporal) options.activity_attribute = "concept:name";
       }
