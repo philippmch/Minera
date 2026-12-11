@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JM (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JN (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14604,6 +14604,82 @@ replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 754/754 (-j3, 25 min), then the JL and
 new JM tests via ctest 2/2.
 Harness and probes: `review-harness/round-jm/`.
+
+Round JN re-reviewed JM. JM's CI run 48873202951 passed on every job
+(Linux, macOS, Windows, the parity verifier, the frontend and the script
+tests).
+Main target: /api/replay-token-workbench and /api/align-petri-workbench on
+XES uploads with repeated trace names, unnamed traces, gaps and valueless
+values, and on CSV uploads, every key and adapter, against pm4py's token
+replay and alignments on the same input (log and stream: read_xes' legacy
+log; dataframe and lazyframe: read_xes' frame and its Polars copy; CSV:
+format_dataframe and its EventLog conversion), with PNML models exported
+by Minera (Alpha keyed nets) or pm4py's Inductive on str() of the key.
+JN1 an XES upload's log adapter replayed and aligned the source's log,
+which holds the frame's cases (traces sharing a name merged): pm4py's
+legacy log keeps them apart. Both workbenches re-import the upload as it
+stands (`workbench_xes_legacy_log`, typed by the frame's columns so a
+supplied key still reads the legacy objects).
+JN2 the token replay workbench keyed by an attribute or column that holds
+other objects than text compared the cells' text with the PNML labels:
+pm4py maps each transition's label (text, None for a silent transition)
+and fires the one whose label equals the event's object as a dict key, so
+an int, float, bool or date fires nothing, a text cell its label and None
+(a valueless XES value, a Polars gap) a silent transition. The replay now
+reads the adapter's own objects (`workbench_keyed_input`, as the alignment
+workbench since HK; the Polars copy's str and object columns hold str() of
+each value), with one activity per class of equal objects and each NaN its
+own unless the column shares one, and raises the variant sort's TypeError
+first (`check_keyed_replay_variant_sort`; `TokenReplayOptions::
+variant_order_checked` keeps the core's own sort from raising after it).
+JN3 an XES upload's frames on the token replay workbench grouped their
+cases by sorted case id for both adapters and refused unnamed traces: pm4py
+reads them as `get_traces` groups them (`xes_frame_replay_log`: pandas'
+sorted groupby without the unnamed traces, the Polars copy's first-row
+order with them as one case), after the variant sort, a pandas NaN label
+firing nothing. With every trace unnamed the frames lack the case column:
+pandas' KeyError, Polars' ColumnNotFoundError (both workbenches;
+`xes_frame_cases_log` now checks the columns). The keyed event stream of
+an upload with unnamed traces raises KeyError: 'case:concept:name' (both
+workbenches).
+Sweeps (`jm/ct/tw.py`, HK's `ct/wb.py` with Dijkstra less-memory): token
+replay keyed K1..K6 on jmD 2,880 equal (before: 115 printed diffs), jmU
+1,117, hfA 1,919, hfG 1,964, hfN 1,921, CSV hcS 3,009 and JL's v 511;
+concept:name on jmU/jmH 1,264; alignments on jmD 2,580, jmU 397, hfG 982,
+hcS 1,162, concept:name 816 (left: declared classes).
+Declared: a None label beside several enabled silent transitions fires the
+first of `enabled_transitions`' set, ordered by object id (the reference
+varies between processes; seen on Polars gaps and valueless values with
+Inductive nets); alignment ties between equal-cost model moves and the
+less-memory search's set representative of equal objects (-0.0 shown for
+0.0); an unsound net's alignments stay Minera's computed=false result.
+Suite: the new JN test (`minera_server_review_jn_tests`, 374 cases, each
+matched to pm4py when generated; 294 fail on JM's binary).
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 755/755 (-j3, 19 min), then the JM and new JN tests
+via ctest 2/2.
+Harness and probes: `review-harness/round-jn/`.
+
+Next round (JO) should start by re-reviewing round JN:
+
+- JN's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the token replay workbench's backwards variant and its
+  PLTR/return-names options on keyed inputs (pm4py's backwards replay
+  groups variants through `variants_filter`, not the forward sort); other
+  routes that read an XES upload's log adapter through the merged source
+  log where pm4py reads the legacy log (other workbenches with input
+  adapters); /api/evaluate's Polars None cell firing a silent transition
+  (the workbench now replays it; the evaluation families need the same
+  null activity); the pandas precision's start activities of unnamed
+  traces;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JN (kept for its older items):
 
 Next round (JN) should start by re-reviewing round JM:
 

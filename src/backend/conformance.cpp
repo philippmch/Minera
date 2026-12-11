@@ -6521,6 +6521,7 @@ TokenReplayResult replay_token_result(
     };
     if ((nan(left) && native_scalar_order_kind(right) == NativeScalarOrderKind::kNumeric) ||
         (nan(right) && native_scalar_order_kind(left) == NativeScalarOrderKind::kNumeric)) return false;
+    if (options.variant_order_checked && (left.is_null || right.is_null)) return left.is_null && !right.is_null;
     if ((left.is_null && native_scalar_order_kind(right) == NativeScalarOrderKind::kString) ||
         (right.is_null && native_scalar_order_kind(left) == NativeScalarOrderKind::kString))
       throw std::invalid_argument("'<' not supported between instances of 'str' and 'NoneType'");

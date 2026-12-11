@@ -12305,6 +12305,23 @@ void handle_token_replay(const httplib::Request& request,
 
 // Independent replay keeps the original uploads and never changes the cached
 // mining session. CSV flat inputs use the parser's original rectangular rows.
+// read_xes' legacy log of an XES upload (round JN, observed black-box): the
+// file's traces as they stand, traces that share a name apart (the source's
+// log holds the frame's cases).
+minera::EventLog workbench_xes_legacy_log(const std::string& bytes, const minera::MineParams& params) {
+  SourceReadStream input(bytes);
+  auto log = minera::import_xes_event_log(input, params.xes);
+  // The frame's columns type the legacy objects as the source's log does.
+  log.dataframe_columns = std::make_shared<minera::DataFrameColumns>(minera::xes_dataframe_columns(log));
+  return log;
+}
+
+std::optional<minera::EventLog> workbench_token_replay_keyed_log(const minera::ActiveEventSource& source,
+                                                                 const minera::EventLog& log,
+                                                                 const std::string& adapter,
+                                                                 const std::string& key,
+                                                                 const minera::PetriNet& net);
+
 void handle_token_replay_workbench(const httplib::Request& request,
                                    httplib::Response& response) {
   try {
@@ -12368,11 +12385,59 @@ void handle_token_replay_workbench(const httplib::Request& request,
       throw std::invalid_argument(
           "place/transition fitness, return-names and variant grouping require forward replay");
     reject_unconsulted_controls(field_audit, request);
+    const std::string reported_activity = options.activity_attribute;
     std::optional<minera::EventStream> stream;
     std::optional<minera::EventTable> table;
     std::optional<minera::LazyEventTable> lazy;
     minera::EventLog replay_log;
-    if (adapter == "log") replay_log = source_log;
+    // Round JN (observed black-box): an XES upload's log adapter is read_xes'
+    // legacy log, whose traces that share a name stay apart; a supplied key
+    // holding other objects than text replays the adapter's own objects
+    // (workbench_token_replay_keyed_log); an XES frame replays its cases as
+    // get_traces groups them (xes_frame_replay_log: pandas' sorted groupby
+    // without the unnamed traces, the Polars copy's first-row order with
+    // them as one case), after the variant sort.
+    std::optional<minera::EventLog> legacy_log;
+    if (is_xes && adapter == "log") legacy_log = workbench_xes_legacy_log(file.content, source_params);
+    const auto& adapter_log = legacy_log ? *legacy_log : source_log;
+    std::optional<minera::EventLog> keyed_log;
+    if (forward && present("token_replay_activity_attribute"))
+      keyed_log = workbench_token_replay_keyed_log(owned_source, adapter_log, adapter, options.activity_attribute,
+                                                   document.net);
+    if (keyed_log) {
+      replay_log = std::move(*keyed_log);
+      options.activity_attribute = "concept:name";
+      options.variant_order_checked = true;
+    } else if (forward && is_xes && (adapter == "dataframe" || adapter == "lazyframe")) {
+      const auto key = options.activity_attribute.empty() || options.activity_attribute == "activity"
+          ? std::string("concept:name") : options.activity_attribute;
+      const auto& frame_table = owned_source.checked_table();
+      std::optional<minera::LazyEventTable> frame_lazy;
+      if (adapter == "lazyframe") frame_lazy = minera::LazyEventTable::from_table(frame_table);
+      const auto view = frame_lazy ? minera::EventDataView(*frame_lazy) : minera::EventDataView(frame_table);
+      minera::detail::check_xes_frame_replay_columns(view, "case:concept:name", key);
+      auto cases = minera::detail::xes_frame_replay_log(view, "case:concept:name", key, true);
+      // A pandas NaN label fires nothing; Polars' None a silent transition.
+      if (!cases.polars) {
+        std::set<std::string> taken;
+        for (const auto& transition : document.net.transitions())
+          if (transition.activity) taken.insert(document.net.activities().at(*transition.activity));
+        for (const auto& trace : cases.log.traces)
+          for (const auto& event : trace.events)
+            if (event.activity_state == minera::FirstClassAttributeState::kPresent) taken.insert(event.activity);
+        std::string nan_label = "nan\x1f";
+        while (taken.contains(nan_label)) nan_label += '\x1f';
+        for (auto& trace : cases.log.traces)
+          for (auto& event : trace.events)
+            if (event.activity_state != minera::FirstClassAttributeState::kPresent) {
+              event.activity = nan_label;
+              event.activity_state = minera::FirstClassAttributeState::kPresent;
+            }
+      }
+      replay_log = std::move(cases.log);
+      options.activity_attribute = key;
+      options.variant_order_checked = true;
+    } else if (adapter == "log") replay_log = adapter_log;
     else {
       const auto adapter_table = adapter_source_table(owned_source, source_table);
       if (adapter == "stream") {
@@ -12407,7 +12472,7 @@ void handle_token_replay_workbench(const httplib::Request& request,
         ",\"source_event_count\":" + std::to_string(source_log.event_count()) +
         ",\"evaluated_case_count\":" + std::to_string(replay_log.trace_count()) +
         ",\"evaluated_event_count\":" + std::to_string(replay_log.event_count()) +
-        ",\"activity_attribute\":" + quote(options.activity_attribute) +
+        ",\"activity_attribute\":" + quote(reported_activity) +
         ",\"case_id_attribute\":" + quote(options.case_id_attribute) +
         "},\"model_context\":{\"places\":[";
     for (std::size_t p = 0; p < document.net.place_count(); ++p) {
@@ -12529,6 +12594,14 @@ minera::CorrelationKeyObject workbench_polars_object(minera::CorrelationKeyObjec
 // raises the pandas groupby's TypeError for mixed case ids.
 std::optional<minera::EventLog> xes_frame_cases_log(const minera::EventTable& table, bool polars,
                                                     const std::string& activity_key) {
+  // Round JN: a frame without the case column (every trace unnamed) raises
+  // pandas' KeyError or Polars' ColumnNotFoundError.
+  if (polars) {
+    const auto lazy = minera::LazyEventTable::from_table(table);
+    minera::detail::check_xes_frame_replay_columns(minera::EventDataView(lazy), "case:concept:name", activity_key);
+  } else {
+    minera::detail::check_xes_frame_replay_columns(minera::EventDataView(table), "case:concept:name", activity_key);
+  }
   try {
     if (polars)
       return minera::detail::xes_frame_replay_log(minera::EventDataView(minera::LazyEventTable::from_table(table)),
@@ -12683,8 +12756,15 @@ std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEve
   } else if (!frame) {
     auto by_event = correlation_event_objects(log, true, key);
     if (!by_event || !from_log(std::move(*by_event))) return std::nullopt;
-    // The stream regroups the events by their case id.
+    // The stream regroups the events by their case id: an unnamed trace's
+    // events have none (round JN).
     if (adapter == "stream") {
+      for (const auto& trace : log.traces)
+        if (!trace.events.empty() && trace.case_id_state != minera::FirstClassAttributeState::kPresent) {
+          out.traces.clear();
+          out.error = "KeyError: 'case:concept:name'";
+          return out;
+        }
       std::vector<WorkbenchKeyedTrace> grouped;
       std::map<std::string, std::size_t> at;
       for (auto& trace : out.traces) {
@@ -12855,6 +12935,84 @@ minera::EventLog workbench_keyed_alignment_log(const WorkbenchKeyedInput& input,
   return keyed;
 }
 
+// pm4py's token replay of the workbench's input keyed by an attribute or
+// column that holds other objects than text (round JN, observed black-box):
+// the replay maps each transition's label (a PNML label is text, a silent
+// transition's None) and fires the transition whose label equals the event's
+// object as a dict key. Text fires its label; None fires a silent transition
+// (the last by name unless one is enabled); every other object fires
+// nothing, equal objects one activity (1 == 1.0 == True), each NaN its own
+// unless the column shares one. Before any trace is replayed the variants
+// sort by (count, tuple), descending: its TypeError. The objects and the
+// cases (order, grouping, unnamed traces) are the adapter's own
+// (workbench_keyed_input). nullopt where every object is text.
+std::optional<minera::EventLog> workbench_token_replay_keyed_log(const minera::ActiveEventSource& source,
+                                                                 const minera::EventLog& log,
+                                                                 const std::string& adapter,
+                                                                 const std::string& key,
+                                                                 const minera::PetriNet& net) {
+  auto input = workbench_keyed_input(source, log, adapter, key);
+  if (!input) return std::nullopt;
+  if (!input->error.empty()) throw std::invalid_argument(input->error);
+  namespace py = minera::python;
+  using Gap = minera::detail::KeyedReplayCell::Gap;
+  std::set<std::string> taken;
+  for (const auto& transition : net.transitions())
+    if (transition.activity) taken.insert(net.activities().at(*transition.activity));
+  for (const auto& trace : input->traces)
+    for (const auto& object : trace.objects)
+      if (workbench_key_is_text(object)) taken.insert(object.value.text);
+  std::map<std::string, std::string> fresh;
+  std::vector<std::vector<minera::detail::KeyedReplayCell>> cells;
+  minera::EventLog keyed;
+  for (const auto& trace : input->traces) {
+    minera::Trace out;
+    out.case_id = trace.case_id;
+    auto& tuple = cells.emplace_back();
+    for (const auto& object : trace.objects) {
+      minera::detail::KeyedReplayCell cell;
+      cell.type = workbench_key_type(object);
+      minera::Event event;
+      event.case_id = trace.case_id;
+      event.activity_state = minera::FirstClassAttributeState::kPresent;
+      std::string shown;
+      if (object.nat) {
+        cell.gap = Gap::kNaT;
+        cell.identity = "NaT";
+        shown = "NaT";
+      } else if (object.value.kind == py::Scalar::Kind::kNone) {
+        cell.gap = Gap::kNull;
+        cell.identity = py::identity(py::none());
+        event.activity_state = minera::FirstClassAttributeState::kNull;
+      } else if (object.value.kind == py::Scalar::Kind::kFloat && std::isnan(object.value.real)) {
+        cell.gap = Gap::kNaN;
+        cell.identity = "nan#" + std::to_string(object.object);
+        shown = "nan";
+      } else {
+        cell.value = object.value;
+        cell.identity = py::identity(object.value);
+        if (workbench_key_is_text(object)) event.activity = object.value.text;
+        else shown = py::str(object.value);
+      }
+      if (cell.gap != Gap::kNull && !workbench_key_is_text(object)) {
+        auto [found, added] = fresh.try_emplace(cell.identity);
+        if (added) {
+          std::string label = shown + '\x1f';
+          while (taken.contains(label)) label += '\x1f';
+          taken.insert(label);
+          found->second = std::move(label);
+        }
+        event.activity = found->second;
+      }
+      tuple.push_back(std::move(cell));
+      out.events.push_back(std::move(event));
+    }
+    keyed.traces.push_back(std::move(out));
+  }
+  minera::detail::check_keyed_replay_variant_sort(cells);
+  return keyed;
+}
+
 void handle_petri_alignment_workbench(const httplib::Request& request,
                                       httplib::Response& response) {
   try {
@@ -12933,9 +13091,14 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
     const std::string reported_key = options.activity_attribute;
     // A supplied key whose objects are not all text reads the adapter's own
     // objects (round HK; workbench_keyed_input).
+    // Round JN: an XES upload's log adapter is read_xes' legacy log, whose
+    // traces that share a name stay apart.
+    std::optional<minera::EventLog> legacy_log;
+    if (is_xes && adapter == "log") legacy_log = workbench_xes_legacy_log(file.content, source_params);
+    const auto& adapter_log = legacy_log ? *legacy_log : source_log;
     std::optional<WorkbenchKeyedInput> keyed_input;
     if (present("alignment_activity_attribute"))
-      keyed_input = workbench_keyed_input(owned_source, source_log, adapter, options.activity_attribute);
+      keyed_input = workbench_keyed_input(owned_source, adapter_log, adapter, options.activity_attribute);
     minera::EventLog evaluated;
     // Round IA: an XES upload's frames read their cases as get_traces does
     // (xes_frame_cases_log); its TypeError for mixed case ids comes after
@@ -12954,9 +13117,9 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
     if (frame_cases) {
       evaluated = std::move(*frame_cases);
     } else if (adapter == "log") {
-      if (projection.max_rows_to_materialize && source_log.event_count() > *projection.max_rows_to_materialize)
+      if (projection.max_rows_to_materialize && adapter_log.event_count() > *projection.max_rows_to_materialize)
         throw std::length_error("alignment: event materialization cap exceeded");
-      evaluated = source_log;
+      evaluated = adapter_log;
     }
     else if (adapter == "stream") {
       const auto adapter_table = adapter_source_table(owned_source, source_table);

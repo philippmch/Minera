@@ -304,6 +304,10 @@ struct TokenReplayOptions {
   bool enable_pltr_fitness = false;
   std::optional<bool> disable_variants;
   bool return_names = false;
+  // The caller already ran the reference's variant sort on the objects the
+  // labels stand for (round JN): replay_token_result orders variants without
+  // raising for a null label beside a text one.
+  bool variant_order_checked = false;
   // Forward pre-event and final routing use this cache when supplied. Absence
   // (or an explicit null native value) computes structural paths from the net.
   std::optional<TokenReplayHiddenPathCache> places_shortest_path_by_hidden;
