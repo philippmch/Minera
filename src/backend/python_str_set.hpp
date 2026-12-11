@@ -133,8 +133,11 @@ inline std::vector<std::string> python_str_set_order(const std::vector<std::stri
 // black-box): the union copies set(base), first resizing its table to fit
 // (used + len(set(extra))) * 2 when that many would pass the fill limit,
 // then adds the extra strings. nullopt for text that is not valid UTF-8.
+// `adds` are then added one at a time (set.add, round JF: pm4py's cost
+// column joins the DFG table's column selection that way).
 inline std::optional<std::vector<std::string>> python_str_set_union_order(const std::vector<std::string>& base,
-                                                                         const std::vector<std::string>& extra) {
+                                                                         const std::vector<std::string>& extra,
+                                                                         const std::vector<std::string>& adds = {}) {
   struct Entry { std::string text; std::uint64_t hash; };
   const auto insert = [](const Entry& entry, std::vector<std::optional<Entry>>& table) {
     const auto mask = table.size() - 1;
@@ -180,6 +183,12 @@ inline std::optional<std::vector<std::string>> python_str_set_union_order(const 
       if (!slot || !insert(*slot, table)) continue;
       if (++used * 5 >= (table.size() - 1) * 3) resize(table, used * 4);
     }
+  }
+  for (const auto& text : adds) {
+    const auto hash = python_str_hash_seed0(text);
+    if (!hash) return std::nullopt;
+    if (!insert({text, *hash}, table)) continue;
+    if (++used * 5 >= (table.size() - 1) * 3) resize(table, used * 4);
   }
   std::vector<std::string> ordered;
   for (const auto& slot : table)

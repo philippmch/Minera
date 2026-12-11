@@ -747,10 +747,18 @@ void type_skeleton_labels(SkeletonFrame& frame) {
   const auto& cells = frame.typed->cells;
   frame.labels.assign(cells.size(), std::string());
   std::map<std::string, std::string> first;
+  // Round JF (observed black-box): pandas keys the model by the objects, so
+  // classes printed alike (str '1' beside int 1) stay apart: a later class's
+  // text takes trailing U+001F (pairs print it as pm4py does; activ_freq
+  // keeps it, as a JSON object holds no two equal keys). Polars' copy of an
+  // object column holds str() of each value: one class there.
+  std::set<std::string> taken;
   const auto label = [&](std::size_t row) {
     if (cells[row].missing) return;
     const auto [it, added] = first.try_emplace(detail::xes_frame_activity_identity(cells[row]),
                                                detail::xes_frame_activity_label(cells[row]));
+    if (added && !frame.polars)
+      while (!taken.insert(it->second).second) it->second += '\x1f';
     frame.labels[row] = it->second;
   };
   std::vector<bool> seen(cells.size(), false);

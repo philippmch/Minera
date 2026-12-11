@@ -46,7 +46,8 @@ inline std::string polars_select_plan_missing_column(const std::string& missing,
                                                      const std::vector<std::string>& sort_by,
                                                      std::string_view failed_at,
                                                      const std::vector<std::string>& stack,
-                                                     bool aliased = true, const std::string* head = nullptr) {
+                                                     bool aliased = true, const std::string* head = nullptr,
+                                                     const std::string* fill = nullptr) {
   const auto cols = [](const std::vector<std::string>& names) {
     std::string out = "[";
     for (std::size_t i = 0; i < names.size(); ++i) out += (i ? ", col(" : "col(") + polars_frame_quoted(names[i]) + ")";
@@ -67,6 +68,12 @@ inline std::string polars_select_plan_missing_column(const std::string& missing,
   const auto pad = [&](std::size_t at) { return std::string(2 * at, ' '); };
   if (!sort_by.empty()) {
     message += "SORT BY " + cols(sort_by) + "\n";
+    ++level;
+  }
+  // Round JF: the cost measure's fill_null node sits between the sort and
+  // the selection.
+  if (fill) {
+    message += pad(level) + " WITH_COLUMNS:\n" + pad(level) + " [" + *fill + "] \n";
     ++level;
   }
   message += pad(level) + "SELECT " + cols(selected) + "\n";

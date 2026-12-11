@@ -301,6 +301,13 @@ void write_selected_value(std::ostream& out, const DfgPerformanceValue& value) {
       value);
 }
 
+// Round JF: activities printed alike that pandas keeps apart carry
+// trailing U+001F (xes_frame_row_labels): shown as printed.
+void write_label(std::ostream& out, const std::string& label) {
+  const auto end = label.find_last_not_of('\x1f');
+  write_string(out, end == std::string::npos ? std::string_view(label) : std::string_view(label).substr(0, end + 1));
+}
+
 void write_performance_entries(
     std::ostream& out, const DfgPerformance& values, std::string_view value_name,
     const std::map<std::string, DfgPerformanceStatistics>* null_source = nullptr) {
@@ -310,10 +317,10 @@ void write_performance_entries(
                          const DfgPerformanceStatistics& statistics) {
     if (index++) out << ',';
     out << "{\"source\":";
-    if (source) write_string(out, *source);
+    if (source) write_label(out, *source);
     else out << "null";
     out << ",\"target\":";
-    write_string(out, target);
+    write_label(out, target);
     out << ",\"summary\":";
     write_summary(out, statistics.summary);
     out << ",\"raw_values\":";
@@ -338,9 +345,9 @@ void write_frequency_entries(std::ostream& out, const DfgFrequency& values) {
   for (const auto& [pair, count] : values) {
     if (index++) out << ',';
     out << "{\"source\":";
-    write_string(out, pair.first);
+    write_label(out, pair.first);
     out << ",\"target\":";
-    write_string(out, pair.second);
+    write_label(out, pair.second);
     out << ",\"count\":" << count << '}';
   }
   out << ']';

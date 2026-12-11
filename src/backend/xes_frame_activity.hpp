@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace minera::detail {
@@ -192,6 +193,21 @@ inline std::optional<std::vector<std::optional<std::string>>> xes_frame_row_labe
   if (!column || !column->typed) return std::nullopt;
   std::vector<std::optional<std::string>> labels(column->cells.size());
   std::unordered_map<std::string, std::string> first;
+  // Round JF (observed black-box): pandas' groupby keys by the objects, so
+  // classes printed alike (str '1' beside int 1) stay apart: a later class
+  // (in row order) takes trailing U+001F, which the table's JSON drops.
+  std::unordered_set<std::string> taken;
+  const auto name_class = [&](const XesFrameActivityCell& cell) -> const std::string& {
+    const auto [it, fresh] = first.try_emplace(xes_frame_activity_identity(cell), std::string());
+    if (fresh) {
+      it->second = xes_frame_activity_label(cell);
+      while (!taken.insert(it->second).second) it->second += '\x1f';
+    }
+    return it->second;
+  };
+  if (!polars)
+    for (const auto& cell : column->cells)
+      if (!cell.missing) name_class(cell);
   for (std::size_t r = 0; r < column->cells.size(); ++r) {
     const auto cell = shifted ? xes_frame_activity_shifted(*column, column->cells[r]) : column->cells[r];
     if (cell.missing) continue;
@@ -199,9 +215,7 @@ inline std::optional<std::vector<std::optional<std::string>>> xes_frame_row_labe
       labels[r] = xes_frame_activity_label(cell);
       continue;
     }
-    const auto [it, fresh] = first.try_emplace(xes_frame_activity_identity(cell), std::string());
-    if (fresh) it->second = xes_frame_activity_label(cell);
-    labels[r] = it->second;
+    labels[r] = name_class(cell);
   }
   return labels;
 }

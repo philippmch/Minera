@@ -591,8 +591,12 @@ std::string integers_json(const Range& values) {
 }
 
 // A missing activity (kLogSkeletonNullActivity, round FZ) shows as null.
+// Labels printed alike named apart with trailing U+001F (round JF) show as
+// printed.
 std::string skeleton_label_json(const std::string& label) {
-  return label == kLogSkeletonNullActivity ? "null" : quote(label);
+  if (label == kLogSkeletonNullActivity) return "null";
+  const auto end = label.find_last_not_of('\x1f');
+  return quote(end == std::string::npos ? label : label.substr(0, end + 1));
 }
 
 std::string relation_json(const LogSkeletonPair& relation) {

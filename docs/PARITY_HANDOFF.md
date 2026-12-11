@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JE (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JF (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14142,6 +14142,89 @@ matched to pm4py when generated; 81 fail on JD's binary). The 16
 manifests replay 2,673 responses unchanged. Full build 0 errors; full
 ctest 746/746 (-j3), then the new test via ctest.
 Harness and probes: `review-harness/round-je/`.
+
+Round JF re-reviewed JE. JE's CI run 48706607208 passed on every job
+(Linux, Windows, macOS, the parity verifier, the frontend and the script
+tests).
+JF1 /api/dfg-dataframe (pandas) on frames missing a key column: the
+column selection lists the missing columns in the order of
+set([case, activity, target]) | set([start, timestamp]), the cost
+measure's cost column added last (set.add with its resize), each once
+(python_str_set_union_order gained the adds); a missing timestamp column
+fails alone (plain KeyError) only where pandas does not add a
+start_timestamp column.
+JF2 the same on the Polars copy: the cost measure selects its cost column
+(frame order), fills it (fill_null with the dtype's zero; a bool column
+is cast to Int32 first) and shifts it with the target and start columns,
+so a missing cost column fails the fill (ColumnNotFoundError with the
+WITH_COLUMNS fill node in the plan) and every other failure carries the
+fill node; a cost column naming the case, target, start or timestamp key
+duplicates the shifted "<name>_2"; a missing timestamp column beside a
+held start column (or a target equal to it) sorts and shifts the held
+columns only and fails at the flow times (the UNIQUE/FILTER/shift plan,
+with_columns, with_columns, group_by); the datetime cost check runs after
+the key checks.
+JF3 Inductive on a frame (pandas and Polars): pm4py's DFG never counts a
+missing activity (NaT, NaN, None) as a start or end activity, also in
+the activity-concurrent fall-through's sub-DFGs (y5_028's NaT beside
+dates now matches, error included).
+JF4 the log skeleton (pandas) with str '1' beside int 1: the classes stay
+apart (a '\x1f' suffix on the second class printed alike, dropped when
+written, so activ_freq holds both keys, as pm4py's dict does).
+JF5 the DFG table (pandas) on such a column: each level names its classes
+apart (numbers ahead of strings, as safe_sort orders a mixed level), so
+('1', 1) edges no longer merge; a level of ints beside floats alone is a
+float64 index, so its int-named classes print as floats ('1.0').
+JF6 the DFG table on the Polars copy with an unknown aggregation (stdev,
+sem, size, raw_values): the plan's earlier steps (start alias, sort,
+shift, cost fill, a date cost's fill_null) fail before the aggregation is
+named; a column the group_by resolves (activity, target, flow times)
+fails after it, except for the measure both, whose frequency group_by
+resolves the plan first. With keep_once_per_case a missing source column
+fails at the unique also when the timestamp column is missing.
+Sweeps (round IX's `dfgagg.py` with its frequency entries compared in
+key order like the reference's, `jf/ct/dfgagg.py`; round JD's `xesk.py`
+families; JF binary): the DFG table on JC's 16 jcC CSVs (all measures,
+cost FN/BI/EN, missing case/target/timestamp/start keys) 31,890, on JE's
+jeX y5_006..021 (k/t2 costs, missing keys) 40,888, keyed by k on jeX,
+jeN, JE's t71 probes, jdX (884 logs) 5,304, the Polars aggregations
+(stdev, sem, raw_values, std, mean, size) with missing keys on the same
+CSVs and XES logs 56,550, the families (Inductive and log skeleton by k,
+data frame shape) 869: 135,501 judgments equal to pm4py, 0 differences
+outside the declared classes.
+Declared (as before): DFG cost with `cost_attribute` equal to the
+activity key on typed XES columns (y5_007/009/012/013/014/016/017/019);
+cost results that are objects or non-finite (the route's JSON is
+numeric: Timestamp object costs, FN columns' inf); Inductive's operand
+order with a NaN (i_k_err_msg 15, unchanged).
+Open: the families on the stream shape (pm4py's EventStream path fails
+with other messages; not modeled); JC's non-UTC offsets in object
+columns; the filters' frame paths on XES object date columns.
+Suite: the new JF test (`minera_server_review_jf_tests`, 201 cases, each
+matched to pm4py when generated; 171 fail on JE's binary). The 16
+manifests replay 2,673 responses unchanged. Full build 0 errors; full
+ctest 745/747 (-j3: the IQ and JE tests' date cost with stdev/sem/size
+named the aggregation first, which led to JF6), then on the final binary
+every server test (95/95), the DFG table tests (43/43) and the new test
+via ctest.
+Harness and probes: `review-harness/round-jf/`.
+
+Next round (JG) should start by re-reviewing round JF:
+
+- JF's CI run;
+- the open items above (families on the stream shape, non-UTC offsets in
+  object columns, the filters' frame paths on XES object date columns:
+  attribute values and timestamp filters);
+- other routes on the JE/JF classes: streams (selected_stream) of
+  NaN-only and date object columns, the DFG table with '1' beside 1 on
+  the variants and partial-order routes;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, the features' input order for a NaN variation,
+  np.cov's OpenBLAS order.
+
+Previous list for round JF (kept for its older items):
 
 Next round (JF) should start by re-reviewing round JE:
 

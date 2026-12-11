@@ -171,6 +171,14 @@ void apply_noise_filter(LocalDfg& dfg, double f) {
   apply_noise_filter(dfg, 0.0);
 }
 
+// Round JF (observed black-box): pm4py's DFG of a log projected from a
+// frame does not count a missing value (NaT, NaN, None: the frame path's
+// gap activities) as a start or end activity; its edges stay. Indexed by
+// ActId, set while a frame's log is mined (and handed to the workers).
+thread_local const std::vector<char>* t_null_activities = nullptr;
+// Set while discover_process_tree_xes_frame mines a frame with gap activities.
+thread_local bool t_frame_gap_activities = false;
+
 LocalDfg build_local_dfg(const Sublog& log) {
   LocalDfg dfg;
   std::set<ActId> activities;
@@ -193,8 +201,11 @@ LocalDfg build_local_dfg(const Sublog& log) {
     if (wt.activities.empty()) {
       continue;
     }
-    dfg.start_count[dfg.to_local.at(wt.activities.front())] += wt.count;
-    dfg.end_count[dfg.to_local.at(wt.activities.back())] += wt.count;
+    const auto counted = [](ActId act) {
+      return !t_null_activities || act >= t_null_activities->size() || !(*t_null_activities)[act];
+    };
+    if (counted(wt.activities.front())) dfg.start_count[dfg.to_local.at(wt.activities.front())] += wt.count;
+    if (counted(wt.activities.back())) dfg.end_count[dfg.to_local.at(wt.activities.back())] += wt.count;
     for (std::size_t i = 1; i < wt.activities.size(); ++i) {
       const std::size_t a = dfg.to_local.at(wt.activities[i - 1]);
       const std::size_t b = dfg.to_local.at(wt.activities[i]);
@@ -1272,7 +1283,8 @@ std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
     } join_all{workers};
     workers.reserve(worker_count);
     for (std::size_t worker = 0; worker < worker_count; ++worker) {
-      workers.emplace_back([&, worker] {
+      workers.emplace_back([&, worker, nulls = t_null_activities] {
+        t_null_activities = nulls;
         try {
           for (;;) {
             const std::size_t index =
@@ -2814,6 +2826,17 @@ ProcessTree discover_from_event_log(const EventLog& event_log,
   std::vector<std::string> names(alphabet.begin(), alphabet.end());
   std::unordered_map<std::string, ActId> ids;
   for (ActId id = 0; id < names.size(); ++id) ids.emplace(names[id], id);
+  // Round JF: the frame path's gap activities (see t_null_activities).
+  std::vector<char> nulls(names.size(), 0);
+  bool any_null = false;
+  for (ActId id = 0; id < names.size(); ++id)
+    if (names[id].starts_with("\x1fNaT") || names[id].starts_with("\x1fnan") || names[id].starts_with("\x1fNone"))
+      any_null = nulls[id] = 1;
+  struct Restore {
+    const std::vector<char>* saved;
+    ~Restore() { t_null_activities = saved; }
+  } restore{t_null_activities};
+  if (any_null && t_frame_gap_activities) t_null_activities = &nulls;
 
   Sublog sublog;
   std::unordered_map<std::string, std::size_t> variant_index;
@@ -3218,8 +3241,10 @@ ProcessTree discover_process_tree_xes_frame(const EventDataView& data,
       }
     }
   }
-  auto tree = discover_from_event_log(
-      event_data_to_log(data, options, true, gap_activities.empty() ? nullptr : &gap_activities), options);
+  auto log = event_data_to_log(data, options, true, gap_activities.empty() ? nullptr : &gap_activities);
+  inductive_detail::t_frame_gap_activities = !gap_activities.empty();
+  struct Reset { ~Reset() { inductive_detail::t_frame_gap_activities = false; } } reset;
+  auto tree = discover_from_event_log(log, options);
   check_xes_frame_tree_str(data, options, tree, gap_types);
   if (display && data.kind() == EventDataKind::kLazyEventTable) {
     const auto whole = data.lazy_table()->materialize();

@@ -2070,6 +2070,39 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
   throw declared();
 }
 
+// Round JF (observed black-box): the Polars adapter fills a cost column's
+// nulls before its sort (col(cost).fill_null([0]) for ints, [0.0] for
+// floats, ["0"] for text, a strict Int32 cast first for booleans). "" when
+// no fill node applies (pandas, another measure, a missing cost column);
+// nullopt when the column's dtype is not one of those (dates fail their own
+// way).
+std::optional<std::string> polars_cost_fill(const EventTable& table, const DfgTableOptions& options,
+                                            DfgTableBackend backend, const TypedCost* model) {
+  if (options.measure != DfgTableMeasure::kCost || !options.cost_attribute || options.cost_attribute->empty() ||
+      backend != DfgTableBackend::kPolars ||
+      std::find(table.columns.begin(), table.columns.end(), *options.cost_attribute) == table.columns.end())
+    return std::string();
+  std::string dtype;
+  if (model) {
+    dtype = model->dtype;
+  } else if (g_csv_frame) {
+    const auto type = frame_column_type(*g_csv_frame, *options.cost_attribute);
+    if (!type) return std::nullopt;
+    switch (*type) {
+      case DataFrameColumnType::kInt64: dtype = "i64"; break;
+      case DataFrameColumnType::kFloat64: dtype = "f64"; break;
+      case DataFrameColumnType::kBool: dtype = "bool"; break;
+      case DataFrameColumnType::kString: dtype = "str"; break;
+      default: return std::nullopt;
+    }
+  }
+  if (dtype == "i64" || dtype == "u64") return std::string(".fill_null([0])");
+  if (dtype == "f64") return std::string(".fill_null([0.0])");
+  if (dtype == "str") return std::string(".fill_null([\"0\"])");
+  if (dtype == "bool") return std::string(".strict_cast(Int32).fill_null([0])");
+  return std::nullopt;
+}
+
 DfgTableResult discover_table_dfg(const EventTable& table,
                                   const DfgTableOptions& options,
                                   DfgTableBackend backend) {
@@ -2094,7 +2127,9 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   const bool polars = backend == DfgTableBackend::kPolars;
   // Round IQ: a typed cost column of a frame (typed_cost).
   const auto cost_model = typed_cost(table, options, backend);
-  if (cost_model) check_polars_datetime_cost(table, options, *cost_model);
+  // Round JF (observed black-box): the lazy frame resolves its plan (the key
+  // columns, the cost column's fill_null) before naming the aggregation.
+  const auto check_aggregation = [&] {
   if (polars && (computes_duration || options.measure == DfgTableMeasure::kCost) &&
       !options.custom_aggregation) {
     // The lazy adapter names its aggregations differently from the eager one.
@@ -2108,6 +2143,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     if (!options.aggregation_key.empty() && !polars_keys.contains(options.aggregation_key))
       throw std::invalid_argument("ValueError: Unsupported aggregation key: " + options.aggregation_key);
   }
+  };
   // Round IO (observed black-box): pm4py's get_dfg_graph on an XES upload's
   // frame (reduce_columns) selects the case, activity, target activity,
   // timestamp and start columns. pandas: a missing timestamp column raises
@@ -2121,8 +2157,14 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // names one copy twice (a ComputeError). Each error carries the plan
   // resolved so far.
   // Round IP: a CSV upload's pandas frame (g_csv_frame) the same.
-  if ((detail::g_xes_frame_labels || g_csv_frame) && options.reduce_columns && !g_dfg_keys_checked &&
-      options.measure != DfgTableMeasure::kCost) {
+  // Round JF: the cost measure too (its cost column joins the selection).
+  const auto cost_fill = polars_cost_fill(table, options, backend, cost_model ? &*cost_model : nullptr);
+  // Round JF (observed black-box): a column the group_by resolves (activity,
+  // target, flow times) fails after the aggregation is named (but before it
+  // for the measure both, whose frequency resolves the plan first); the
+  // columns the lazy frame's earlier steps resolve fail before it.
+  try {
+  if ((detail::g_xes_frame_labels || g_csv_frame) && options.reduce_columns && !g_dfg_keys_checked) {
     const auto& source = options.activity_attribute;
     const auto& target = options.target_activity_attribute.empty() ? source : options.target_activity_attribute;
     const auto& cases = options.case_id_attribute;
@@ -2136,23 +2178,27 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       return std::find(table.columns.begin(), table.columns.end(), name) != table.columns.end();
     };
     if (!polars) {
-      if (!held(timestamp)) throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(timestamp));
-      const std::string start = explicit_start ? *options.start_timestamp_attribute
-                                : held("start_timestamp") ? std::string("start_timestamp")
-                                                          : timestamp;
-      // The selection is list(set([case, activity, timestamp, start]) |
-      // {target}) (no union for a target among the four); without a start column pandas adds start_timestamp as a
-      // copy of the timestamps.
+      // Without a start column (and no start key given) pandas adds
+      // start_timestamp as a copy of the timestamps first: a missing
+      // timestamp column fails there (round JF: only then).
+      if (!held(timestamp) && !explicit_start && !held("start_timestamp"))
+        throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(timestamp));
+      const std::string start = explicit_start ? *options.start_timestamp_attribute : std::string("start_timestamp");
+      // Round JF (observed black-box, 2,100 random key sets): the selection
+      // is list(set([case, activity, target]) | set([start, timestamp])),
+      // and the cost measure then adds its cost column (set.add).
       const auto present = [&](const std::string& name) {
         return held(name) || (!explicit_start && name == "start_timestamp");
       };
+      const bool cost = options.measure == DfgTableMeasure::kCost;
       std::vector<std::string> missing;
       const auto order = detail::python_str_set_union_order(
-          {cases, source, timestamp, start},
-          target == cases || target == source || target == timestamp || target == start ? std::vector<std::string>{}
-                                                                                        : std::vector<std::string>{target});
-      for (const auto& name : order ? *order : std::vector<std::string>{cases, source, timestamp, start, target})
-        if (!present(name)) missing.push_back(name);
+          {cases, source, target}, {start, timestamp},
+          cost ? std::vector<std::string>{*options.cost_attribute} : std::vector<std::string>{});
+      std::vector<std::string> plain{cases, source, target, start, timestamp};
+      if (cost) plain.push_back(*options.cost_attribute);
+      for (const auto& name : order ? *order : plain)
+        if (!present(name) && std::find(missing.begin(), missing.end(), name) == missing.end()) missing.push_back(name);
       if (!missing.empty()) {
         std::string list = "[";
         for (std::size_t i = 0; i < missing.size(); ++i) list += (i ? ", " : "") + detail::frame_python_str_repr(missing[i]);
@@ -2163,13 +2209,22 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       const bool aliased = !held(start);
       {
         std::vector<std::string> selected;
+        // Round JF: the cost measure selects its cost column too, fills its
+        // nulls before the sort and shifts it beside the others; its flow
+        // times make the plan the performance measure's.
+        const bool cost = options.measure == DfgTableMeasure::kCost;
+        const std::string cost_name = cost ? *options.cost_attribute : std::string();
+        const bool flows = computes_duration || cost;
+        const std::string fill_node =
+            cost && cost_fill ? "col(" + detail::polars_frame_quoted(cost_name) + ")" + *cost_fill : std::string();
         for (const auto& column : table.columns)
-          if (column == source || column == target || column == timestamp || column == cases || column == start)
+          if (column == source || column == target || column == timestamp || column == cases || column == start ||
+              (cost && column == cost_name))
             selected.push_back(column);
         if (aliased) selected.push_back(start);
         std::vector<std::string> tail{"with_columns", "filter", "filter"};
         if (options.keep_once_per_case) tail.push_back("unique");
-        if (computes_duration) {
+        if (flows) {
           tail.push_back("with_columns");
           if (!aliased && start != timestamp) tail.push_back("with_columns");
         }
@@ -2189,7 +2244,59 @@ DfgTableResult discover_table_dfg(const EventTable& table,
                                       "\n\nThis error occurred with the following context stack:\n\t[1] "
                                       "'with_columns'\n");
         }
-        if (held(timestamp)) {
+        // A cost column of another dtype (dates) fails its fill_null its own
+        // way, past the timestamp alias.
+        if (cost && !cost_fill) goto checked;
+        // The fill_null of a missing cost column fails before the sort.
+        if (cost && !held(cost_name))
+          throw std::invalid_argument(detail::polars_select_plan_missing_column(
+              cost_name, table.columns, selected, timestamp, start, {}, "with_columns", {"with_columns"}, aliased));
+        // Round JF (observed black-box): a missing timestamp column beside a
+        // held start column resolves until the flow times (the frequency
+        // measure resolves whole): the sort and the shifts take the held
+        // columns only.
+        const bool stamped = held(timestamp);
+        if (!stamped) std::erase(sort_by, timestamp);
+        std::vector<std::string> shifted{cases, target, start};
+        if (stamped) shifted.push_back(timestamp);
+        if (cost) shifted.push_back(cost_name);
+        const auto col = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
+        // The plan from the shifted copies' filters down to the frame, with
+        // keep_once_per_case's UNIQUE node over them when `unique`.
+        const auto shifted_plan = [&](std::string& message, std::size_t& level, bool unique) {
+          const auto pad = [&](std::size_t at) { return std::string(2 * at, ' '); };
+          const auto with_columns = [&](const std::string& exprs) {
+            message += pad(level) + " WITH_COLUMNS:\n" + pad(level) + " [" + exprs + "] \n";
+            ++level;
+          };
+          if (unique)
+            message += pad(level++) + "UNIQUE[maintain_order: false, keep_strategy: First] BY Some([" +
+                       detail::polars_frame_quoted(cases) + ", " + detail::polars_frame_quoted(source) + ", " +
+                       detail::polars_frame_quoted(target + "_2") + "])\n";
+          for (const auto& name : {target + "_2", cases + "_2"}) {
+            message += pad(level) + "FILTER " + col(name) + ".is_not_null()\n" + pad(level) + "FROM\n";
+            ++level;
+          }
+          std::string exprs;
+          for (std::size_t i = 0; i < shifted.size(); ++i)
+            exprs += (i ? ", " : "") + col(shifted[i]) + ".shift([dyn int: -" + std::to_string(options.window) +
+                     "]).over([" + col(cases) + "]).alias(" + detail::polars_frame_quoted(shifted[i] + "_2") + ")";
+          with_columns(exprs);
+          message += pad(level++) + "SORT BY " + detail::polars_plan_cols(sort_by) + "\n";
+          if (cost) with_columns(fill_node);
+          message += pad(level++) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
+          if (aliased) with_columns(col(timestamp) + ".alias(" + detail::polars_frame_quoted(start) + ")");
+          message += pad(level) + detail::polars_df_node(table.columns);
+        };
+        const auto unfound = [&](const std::string& name, std::vector<std::string> valid) {
+          std::string message = "unable to find column " + detail::polars_frame_quoted(name) + "; valid columns: [";
+          for (std::size_t i = 0; i < valid.size(); ++i) message += (i ? ", " : "") + detail::polars_frame_quoted(valid[i]);
+          message += "]";
+          if (const auto hint = detail::polars_column_hint(name, valid))
+            message += "\n\nDid you mean " + detail::polars_frame_quoted(*hint) + "?";
+          return message + "\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\n";
+        };
+        if (stamped || !aliased) {
           if (!held(cases)) {
             missing = cases;
             sort_by.clear();
@@ -2199,52 +2306,33 @@ DfgTableResult discover_table_dfg(const EventTable& table,
           } else if (!held(source) && source != start) {
             if (target == source) {
               missing = source;
-            } else if (target != cases && target != start && target != timestamp && start != timestamp) {
+            } else if (target != cases && target != start && target != timestamp && start != timestamp &&
+                       (stamped || !flows || options.keep_once_per_case)) {
               // A source missing beside a held target fails later, at the
               // group_by over the shifted and filtered plan.
-              const std::vector<std::string> shifted{cases, target, start, timestamp};
               std::vector<std::string> valid = selected;
               for (const auto& name : shifted) valid.push_back(name + "_2");
               // keep_once_per_case's unique (a group_by) resolves first,
               // over the filters: the flow columns come after it, as
               // context frames (round IP, observed black-box).
               const bool once = options.keep_once_per_case;
-              if (computes_duration && !once) valid.push_back("@@flow_time");
-              std::string message = "unable to find column " + detail::polars_frame_quoted(source) + "; valid columns: [";
-              for (std::size_t i = 0; i < valid.size(); ++i) message += (i ? ", " : "") + detail::polars_frame_quoted(valid[i]);
-              message += "]";
-              if (const auto hint = detail::polars_column_hint(source, valid))
-                message += "\n\nDid you mean " + detail::polars_frame_quoted(*hint) + "?";
-              message += "\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\n";
+              if (flows && !once) valid.push_back("@@flow_time");
+              std::string message = unfound(source, valid);
               std::size_t level = 0;
               const auto pad = [&](std::size_t at) { return std::string(2 * at, ' '); };
               const auto with_columns = [&](const std::string& exprs) {
                 message += pad(level) + " WITH_COLUMNS:\n" + pad(level) + " [" + exprs + "] \n";
                 ++level;
               };
-              const auto col = [](const std::string& name) { return "col(" + detail::polars_frame_quoted(name) + ")"; };
-              if (computes_duration && !once) {
+              if (flows && !once) {
                 with_columns("((" + col(start + "_2") + " - " + col(timestamp) + ")).dt.total_seconds().alias(\"@@flow_time\")");
                 if (!aliased) with_columns(col(start + "_2") + ".max_horizontal([" + col(timestamp) + "])");
               }
-              for (const auto& name : {target + "_2", cases + "_2"}) {
-                message += pad(level) + "FILTER " + col(name) + ".is_not_null()\n" + pad(level) + "FROM\n";
-                ++level;
-              }
-              std::string exprs;
-              for (std::size_t i = 0; i < shifted.size(); ++i)
-                exprs += (i ? ", " : "") + col(shifted[i]) + ".shift([dyn int: -" + std::to_string(options.window) +
-                         "]).over([" + col(cases) + "]).alias(" +
-                         detail::polars_frame_quoted(shifted[i] + "_2") + ")";
-              with_columns(exprs);
-              message += pad(level++) + "SORT BY " + detail::polars_plan_cols(sort_by) + "\n";
-              message += pad(level++) + "SELECT " + detail::polars_plan_cols(selected) + "\n";
-              if (aliased) with_columns(col(timestamp) + ".alias(" + detail::polars_frame_quoted(start) + ")");
+              shifted_plan(message, level, false);
               std::vector<std::string> frames;
-              if (once && computes_duration) frames.assign(aliased ? 1 : 2, "with_columns");
+              if (once && flows) frames.assign(aliased ? 1 : 2, "with_columns");
               frames.push_back("group_by");
-              message += pad(level) + detail::polars_df_node(table.columns) +
-                         "\n\nThis error occurred with the following context stack:\n";
+              message += "\n\nThis error occurred with the following context stack:\n";
               for (std::size_t i = 0; i < frames.size(); ++i)
                 message += "\t[" + std::to_string(i + 1) + "] '" + frames[i] + "'\n";
               throw std::invalid_argument(message);
@@ -2253,20 +2341,49 @@ DfgTableResult discover_table_dfg(const EventTable& table,
         }
         if (missing)
           throw std::invalid_argument(detail::polars_select_plan_missing_column(
-              *missing, table.columns, selected, timestamp, start, sort_by, "group_by", stack, aliased));
+              *missing, table.columns, selected, timestamp, start, sort_by, "group_by", stack, aliased, nullptr,
+              cost ? &fill_node : nullptr));
         std::optional<std::string> duplicate;
         if (target == cases || target == start || target == timestamp) duplicate = target + "_2";
         else if (start == timestamp) duplicate = timestamp + "_2";
+        // Round JF (observed black-box): the cost column's shifted copy comes
+        // last.
+        else if (cost && (cost_name == cases || cost_name == target || cost_name == start || cost_name == timestamp))
+          duplicate = cost_name + "_2";
         // The duplicate fails before a missing source beside a held target.
-        if (duplicate && held(timestamp) && held(cases) && (held(target) || target == start) &&
+        if (duplicate && (stamped || !aliased) && held(cases) && (held(target) || target == start) &&
             (held(source) || source == start || target != source)) {
           const auto head = detail::polars_duplicate_column_head(*duplicate);
           throw std::invalid_argument(detail::polars_select_plan_missing_column(
-              *duplicate, table.columns, selected, timestamp, start, sort_by, "group_by", stack, aliased, &head));
+              *duplicate, table.columns, selected, timestamp, start, sort_by, "group_by", stack, aliased, &head,
+              cost ? &fill_node : nullptr));
+        }
+        // The flow times then name the missing timestamp column, over the
+        // shifted plan (keep_once_per_case's UNIQUE node resolved first).
+        if (!stamped && !aliased && flows && held(cases) && (held(target) || target == start)) {
+          std::vector<std::string> valid = selected;
+          for (const auto& name : shifted) valid.push_back(name + "_2");
+          std::string message = unfound(timestamp, valid);
+          std::size_t level = 0;
+          shifted_plan(message, level, options.keep_once_per_case);
+          throw std::invalid_argument(message + "\n\nThis error occurred with the following context stack:\n\t[1] "
+                                      "'with_columns'\n\t[2] 'with_columns'\n\t[3] 'group_by'\n");
         }
       }
+    checked:;
     }
   }
+  } catch (const std::invalid_argument& error) {
+    // measure both: the frequency's group_by resolves the plan first.
+    if (polars && options.measure != DfgTableMeasure::kBoth &&
+        std::string_view(error.what()).find("'group_by'") != std::string_view::npos)
+      check_aggregation();
+    throw;
+  }
+  // Round JF (observed black-box): a missing timestamp column fails the start
+  // alias before a date cost column's fill_null.
+  if (cost_model) check_polars_datetime_cost(table, options, *cost_model);
+  check_aggregation();
   // Round IO: without a start column (and no start key given) pandas adds
   // start_timestamp as a copy of the timestamp column; Polars aliases its
   // start key (start_timestamp or the one given) to the timestamp column when
@@ -2460,10 +2577,24 @@ DfgTableResult discover_table_dfg(const EventTable& table,
                               std::find(table.columns.begin(), table.columns.end(), start_key) != table.columns.end();
     const auto timestamp_column =
         clamp_target ? detail::xes_frame_activity_column(table, options.timestamp_attribute, polars) : std::nullopt;
+    // Round JF: classes printed alike ('1' beside 1) stay apart, one name per
+    // class in each level ('\x1f' suffix, dropped when written).
+    // Named once both levels are read: pandas sorts a level of numbers beside
+    // strings numbers first, so a non-string class takes the plain name.
+    struct Pending {
+      std::optional<std::string>* value;
+      std::string identity;
+    };
+    std::vector<Pending> pending;
+    struct Class {
+      std::string label;
+      python::Scalar object;  // the first of the class's equal objects
+    };
+    std::unordered_map<std::string, Class> classes;
+    std::vector<std::string> class_order;
     const auto relabel = [&](const std::string& name, bool target) {
       const auto column = detail::xes_frame_activity_column(table, name, polars);
       if (!column || !column->typed) return;
-      std::unordered_map<std::string, std::string> first;
       // Round JD: groupby factorizes each level's distinct objects (in the
       // successive rows' order, a row whose other cell is missing included)
       // and sorts them with safe_sort: in an object column a date beside a
@@ -2492,8 +2623,10 @@ DfgTableResult discover_table_dfg(const EventTable& table,
               cell = completion;
           }
         }
-        const auto [it, fresh] = first.try_emplace(detail::xes_frame_activity_identity(cell), detail::xes_frame_activity_label(cell));
-        value = it->second;
+        auto identity = (target ? "T" : "S") + detail::xes_frame_activity_identity(cell);
+        if (classes.try_emplace(identity, Class{detail::xes_frame_activity_label(cell), cell.value}).second)
+          class_order.push_back(identity);
+        pending.push_back({&value, std::move(identity)});
         if (object_level && seen.insert(python::identity(cell.value)).second) uniques.push_back(cell.value);
       }
       if (!object_level || group_sort_error) return;
@@ -2508,6 +2641,26 @@ DfgTableResult discover_table_dfg(const EventTable& table,
     };
     relabel(source_name, false);
     relabel(target_name, true);
+    // A level of ints beside floats alone is a float64 index: its int-named
+    // classes print as the float's str (as round JE's temporal profile).
+    for (const char level : {'S', 'T'}) {
+      std::vector<python::Scalar> objects;
+      for (const auto& identity : class_order)
+        if (identity.front() == level) objects.push_back(classes.at(identity).object);
+      if (!python::float_level(objects)) continue;
+      for (const auto& identity : class_order)
+        if (auto& entry = classes.at(identity); identity.front() == level && entry.object.kind == python::Scalar::Kind::kInt)
+          entry.label = python::str(python::real(std::strtod(python::str(entry.object).c_str(), nullptr)));
+    }
+    std::stable_partition(class_order.begin(), class_order.end(), [&](const std::string& identity) {
+      return classes.at(identity).object.kind != python::Scalar::Kind::kText;
+    });
+    std::set<std::string> taken;  // per level, as each level is named by its own objects
+    for (const auto& identity : class_order) {
+      auto& label = classes.at(identity).label;
+      while (!taken.insert(identity.front() + label).second) label += '\x1f';
+    }
+    for (const auto& entry : pending) *entry.value = classes.at(entry.identity).label;
   }
 
   // Round IP (observed black-box): on a CSV upload's frame the same clamp
