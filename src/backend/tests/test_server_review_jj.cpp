@@ -551,7 +551,10 @@ int main(int argc, char** argv) {
       {"dc f1039.xes K6 ", "f1039.xes", f75, "dc", "K6", "", "089d850dab40d5da"},
       {"dc f2048.xes K4 ", "f2048.xes", f76, "dc", "K4", "", "2b789e2d3fa99d05"},
       {"dc f1031.xes K1 ", "f1031.xes", f77, "dc", "K1", "", "MINEERR 'K1'"},
-      {"dc f1065.xes K6 ", "f1065.xes", f78, "dc", "K6", "", "MINEERR 'K6'"},
+      // Round JK: a text key some events lack beside present text reads read_xes'
+      // frame (its absent cells one shared NaN); pm4py sorts the NaN rule beside
+      // str (operand order follows the NaN object's hash, PYTHONHASHSEED=0 here).
+      {"dc f1065.xes K6 ", "f1065.xes", f78, "dc", "K6", "", "MINEERR '<' not supported between instances of 'float' and 'str'"},
       {"dc f107.xes K6 ", "f107.xes", f79, "dc", "K6", "", "MINEERR not enough values to unpack (expected 2, got 1)"},
       {"dc f109.xes K6 ", "f109.xes", f80, "dc", "K6", "", "66bd93f392d535a6"},
       {"dc f118.xes K6 ", "f118.xes", f81, "dc", "K6", "", "MINEERR too many values to unpack (expected 2)"},

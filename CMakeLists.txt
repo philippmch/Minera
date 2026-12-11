@@ -3343,6 +3343,17 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_jj_tests minera_server)
     add_test(NAME minera_server_review_jj_tests
              COMMAND minera_server_review_jj_tests $<TARGET_FILE:minera_server>)
+    # Round JK: constraints-route Declare on keyed log shapes, Declare text
+    # keys with absent cells, minimum self-distance errors and zero naming,
+    # features on datetime64 columns with NaT.
+    add_executable(minera_server_review_jk_tests
+      src/backend/tests/test_server_review_jk.cpp)
+    target_include_directories(minera_server_review_jk_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_jk_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_jk_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_jk_tests minera_server)
+    add_test(NAME minera_server_review_jk_tests
+             COMMAND minera_server_review_jk_tests $<TARGET_FILE:minera_server>)
     # Round CW: rework, boundary activities and cycle time on upload frames.
     add_executable(minera_server_upload_frame_routes_tests
       src/backend/tests/test_server_upload_frame_routes.cpp)

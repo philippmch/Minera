@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JJ (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JK (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14419,6 +14419,81 @@ manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 751/751 (-j3, 32 min), then the new test
 via ctest.
 Harness and probes: `review-harness/round-jj/`.
+
+Round JK re-reviewed JJ. JJ's CI run 48795759475 passed on Linux, macOS,
+the frontend, the Python scripts, the parity verifier and Windows (it was
+still in ctest at the round's start and passed later).
+Main targets: the remaining routes on the log shape of XES uploads with
+repeated trace names (jjA/jjG/jjN banks of round JJ), streams on non-UTC
+offsets, the features route on date columns.
+JK1 /api/discover-constraints' Declare on an upload's log shape keyed by a
+typed attribute (XES) or column (CSV) discovered on the keyed log as
+uploaded; pm4py runs the same Declare as /api/mine (typed rules frame,
+merged legacy log for typed XES keys, the CSV frame's columns, their
+errors). `keyed_legacy_declare` now serves both routes (model,
+conformance, playout error); the constraint order of the sliced frame is
+dropped on that path.
+JK2 /api/analyze-behavior's pandas minimum self-distance on a datetime64
+key: pandas retries the failed add only on the rows whose case id and key
+are both present, so one such row raises "unsupported operand type(s)
+for +: 'DatetimeArray' and 'str'", more raise it on the first 'Timestamp',
+none raise nothing; Minera raised on any row.
+JK3 the Polars variant names -0.0 beside 0.0 after the first zero of the
+first case in case-column order (byte order, nulls first) holding two
+zeros; Minera took the first such case in log order.
+JK4 Declare keyed by a text attribute some events lack beside present text
+(XES log shape, no dict values): pm4py reads read_xes' frame, each case
+its slice of rows, the absent cells one shared NaN activity (one class,
+unequal to itself in the typed rules); Minera raised the KeyError.
+JK5 /api/log-to-features: a datetime64 column with NaT gaps counted as a
+numeric attribute when its first set element was NaT (hash -2^63); pm4py
+checks the type of the set's first element, a Timestamp or NaT, neither
+int/float nor str, so the column is never numeric (banks/off o038).
+Sweeps (JJ binary first, then JK's; `jk/ct/cdk.py`, `jk/ct/bhk.py`,
+`jk/ct/tsv.py`, `hg/ct/routes.py` with MERGE=1, `jg/ct/xesk.py` on the new
+non-UTC offset bank `jk/banks/off`, 60 XES): /api/evaluate and
+/api/evaluate-metrics with Alpha and Heuristics++ models, behavior TP/TPC,
+TS diagnostics keyed K1..K5 on jjA/jjG/jjN 4,036 equal but 39 declared
+Alpha operand orders; MSD 1,470 (2 fixed as JK2/JK3, final EMIT lane
+1,200 equal); correlation 2,100 equal but the declared LP ties and
+suboptimal LPs (330); constraints route Declare 1,037 XES + 303 CSV
+judgments equal but 53 declared operand orders; TS views 4,410 equal
+(the 878 earlier "diff" were a harness multiset compare); non-UTC offsets
+on the dataframe, lazyframe, stream and log shapes 3,840, equal but
+declared operand orders and stream-shape families pm4py's EventStream
+fails on (BK), and Inductive's NaT/Timestamp operand with recursion (JE
+item, open); features on offsets 180 (one fixed as JK5).
+Regression JJ vs JK (`jj/ct/xesfamm.py`, `jj/ct/dcxm.py`, `jc/ct/ftsweep.py`,
+routes on hfA): identical but for Inductive K2 error tags that move with
+pm4py's own nondeterminism.
+Declared: Declare's TypeError operand order (NaN object hash) and typed
+rule survivor; Alpha's transition set order in TypeErrors; stream-shape
+Inductive, log skeleton and Declare where pm4py fails.
+Suite: the new JK test (`minera_server_review_jk_tests`, 168 cases, each
+matched to pm4py when generated; 151 fail on JJ's binary). The 16
+manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 751/752 (-j3, 34 min): the JJ test's
+Declare case f1065 K6 expected the merged log's KeyError, where pm4py
+reads the frame (JK4) and raises the sort TypeError (operand order by
+seed; 'float' and 'str' at seed 0, rechecked under seeds 0..3), expectation
+updated; then the JJ and new JK tests via ctest 2/2.
+Harness and probes: `review-harness/round-jk/`.
+
+Next round (JL) should start by re-reviewing round JK:
+
+- JK's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); /api/evaluate with heuristics models on CSV uploads keyed by
+  typed columns; the constraints route's other families on CSV log
+  shapes; Inductive's NaT/Timestamp operand order and recursion on date
+  keys (JE);
+- streams (selected_stream) of NaN-only object columns;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JK (kept for its older items):
 
 Next round (JK) should start by re-reviewing round JJ:
 

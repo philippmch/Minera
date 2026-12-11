@@ -374,7 +374,15 @@ std::optional<bool> cells_set_numeric(std::vector<python::Scalar> cells, bool* o
 
 std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& key, bool* object_first = nullptr,
                                       bool* date_first = nullptr) {
-  if (!frame_column_type(frame, key)) return std::nullopt;
+  const auto type = frame_column_type(frame, key);
+  if (!type) return std::nullopt;
+  // Round JK (observed black-box): a datetime64 column's gap is NaT, no
+  // float NaN, so its set holds Timestamps and NaT alone: whichever comes
+  // first, the column is neither numeric nor text.
+  if (*type == DataFrameColumnType::kDate) {
+    if (date_first) *date_first = true;
+    return std::nullopt;
+  }
   std::vector<python::Scalar> cells;
   for (const auto& trace : frame.traces)
     for (const auto& event : trace.events) {
@@ -472,7 +480,9 @@ std::vector<std::string> inferred_event_attributes(const EventLog& log,
 // first slot).
 std::optional<bool> frame_trace_set_numeric(const EventLog& frame, const std::string& key) {
   const auto column = "case:" + key;
-  if (!frame_column_type(frame, column)) return std::nullopt;
+  const auto type = frame_column_type(frame, column);
+  // A datetime64 column holds no number (round JK, as frame_set_numeric).
+  if (!type || *type == DataFrameColumnType::kDate) return std::nullopt;
   std::vector<python::Scalar> cells;
   for (const auto& trace : frame.traces) {
     if (trace.events.empty()) continue;

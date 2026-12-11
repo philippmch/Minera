@@ -875,6 +875,70 @@ std::vector<minera::DeclareConformance> csv_typed_conformance_in_log_order(
   return out;
 }
 
+// The Declare families of an upload's log shape keyed by a typed attribute
+// or column (rounds HB, HE and GR, as /api/mine runs them): pm4py's typed
+// rules frame on the importer's objects (XES) or format_dataframe's cells
+// (CSV), or a CSV column with gaps keyed as its frame. Errors as pm4py
+// raises them; nullopt where the session's own (text) model applies.
+// Round JK: /api/discover-constraints runs the same on a log-shape session.
+struct KeyedLegacyDeclare {
+  minera::DeclareModel model;
+  std::vector<minera::DeclareConformance> conformance;
+  std::string playout_error;
+  bool typed = false;
+};
+std::optional<KeyedLegacyDeclare> keyed_legacy_declare(const minera::EventLog& log,
+                                                       const minera::ActiveEventSource& source,
+                                                       const minera::MineParams& params) {
+  const bool xes_input = source.file().format == "xes";
+  std::optional<minera::TypedDeclareResult> declare_typed;
+  if (!xes_input) check_csv_log_absent_key(log, params.declare_options.activity_key, 1, true);
+  // Round IV: a default key over an activity column read_csv keeps as
+  // written ('' activities) too. Where its conformance raises (a key
+  // collapsed to its first activity unpacked), the legacy mine stays
+  // standing (the HS rule) on the older text model (declared).
+  const bool declare_literal_activity =
+      !xes_input && log.dataframe_columns && !log.dataframe_columns->literal_activity_key.empty() &&
+      (params.declare_options.activity_key.empty() || params.declare_options.activity_key == "concept:name");
+  if (!xes_input && !params.declare_options.considered_activities &&
+      (csv_keyed_family(log, params.declare_options.activity_key) || declare_literal_activity) &&
+      params.declare_conformance_options.activity_key == params.declare_options.activity_key)
+    if (const auto frame = formatted_csv_frame_table(source))
+      declare_typed = minera::discover_declare_typed_frame(*frame, params.declare_options);
+  if (declare_typed && declare_literal_activity && !declare_typed->conformance.error.empty())
+    declare_typed.reset();
+  // Round HE: an XES upload's log shape (the hybrid legacy log) keyed by
+  // an attribute of other values than text keys the rules frame by the
+  // objects its importer stores (discover_declare_typed_log).
+  if (xes_input && params.declare_conformance_options.activity_key == params.declare_options.activity_key)
+    declare_typed = minera::discover_declare_typed_log(log, params.declare_options);
+  if (declare_typed && !declare_typed->conformance.error.empty())
+    throw std::invalid_argument(declare_typed->conformance.error);
+  auto declare_keyed = declare_typed ? std::nullopt : csv_keyed_family(log, params.declare_options.activity_key);
+  if (declare_keyed && declare_keyed->any_missing) {
+    if (declare_keyed->any_text)
+      throw std::invalid_argument("TypeError: '<' not supported between instances of 'str' and 'float'");
+    declare_keyed = minera::frame_keyed_activities(log, params.declare_options.activity_key);
+  }
+  if (!declare_typed && !declare_keyed) return std::nullopt;
+  KeyedLegacyDeclare out;
+  if (declare_typed) {
+    out.typed = true;
+    out.model = declare_typed->model;
+    out.conformance = csv_typed_conformance_in_log_order(log, declare_typed->conformance);
+    out.playout_error = declare_typed->playout_error;
+    return out;
+  }
+  auto declare_options = params.declare_options;
+  auto declare_conformance_options = params.declare_conformance_options;
+  declare_options.activity_key = declare_conformance_options.activity_key = "concept:name";
+  out.model = minera::discover_declare_as_uploaded(declare_keyed->log, declare_options);
+  check_csv_keyed_declare_keys(*declare_keyed, out.model);
+  out.conformance = minera::check_declare_conformance_as_uploaded(declare_keyed->log, out.model, declare_conformance_options);
+  rename_csv_keyed_declare_targets(*declare_keyed, out.model, out.conformance);
+  return out;
+}
+
 // pm4py's temporal profile on a CSV upload's log shape (convert_to_event_log's
 // events; round GT, observed black-box) reads, for each trace in order and
 // each pair i < j, event i's timestamp key and then event j's start key,
@@ -5834,57 +5898,23 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // format_dataframe's frame holds them as the frame does): the typed
     // model and its conformance (discover_declare_typed_frame), whose errors
     // fail the mine.
-    std::optional<minera::TypedDeclareResult> declare_typed;
-    if (!xes_input) check_csv_log_absent_key(log, params.declare_options.activity_key, 1, true);
-    // Round IV: a default key over an activity column read_csv keeps as
-    // written ('' activities) too. Where its conformance raises (a key
-    // collapsed to its first activity unpacked), the legacy mine stays
-    // standing (the HS rule) on the older text model (declared).
-    const bool declare_literal_activity =
-        !xes_input && log.dataframe_columns && !log.dataframe_columns->literal_activity_key.empty() &&
-        (params.declare_options.activity_key.empty() || params.declare_options.activity_key == "concept:name");
-    if (!xes_input && !params.declare_options.considered_activities &&
-        (csv_keyed_family(log, params.declare_options.activity_key) || declare_literal_activity) &&
-        params.declare_conformance_options.activity_key == params.declare_options.activity_key)
-      if (const auto frame = formatted_csv_frame_table(*active_source))
-        declare_typed = minera::discover_declare_typed_frame(*frame, params.declare_options);
-    if (declare_typed && declare_literal_activity && !declare_typed->conformance.error.empty())
-      declare_typed.reset();
-    // Round HE: an XES upload's log shape (the hybrid legacy log) keyed by
-    // an attribute of other values than text keys the rules frame by the
-    // objects its importer stores (discover_declare_typed_log).
-    if (xes_input && params.declare_conformance_options.activity_key == params.declare_options.activity_key)
-      declare_typed = minera::discover_declare_typed_log(log, params.declare_options);
-    if (declare_typed && !declare_typed->conformance.error.empty())
-      throw std::invalid_argument(declare_typed->conformance.error);
-    auto declare_keyed = declare_typed ? std::nullopt : csv_keyed_family(log, params.declare_options.activity_key);
-    if (declare_keyed && declare_keyed->any_missing) {
-      if (declare_keyed->any_text)
-        throw std::invalid_argument("TypeError: '<' not supported between instances of 'str' and 'float'");
-      declare_keyed = minera::frame_keyed_activities(log, params.declare_options.activity_key);
-    }
-    auto declare_options = params.declare_options;
-    auto declare_conformance_options = params.declare_conformance_options;
-    if (declare_keyed) declare_options.activity_key = declare_conformance_options.activity_key = "concept:name";
+    const auto declare_legacy = keyed_legacy_declare(log, *active_source, params);
     // numpy's TypeError would fail every family of the mine (the GU1-2
     // whole-mine rule), so the mine keeps the constraint order there
     // (declared); /api/discover-constraints raises it.
     const auto declare_order = [&]() -> std::optional<std::vector<std::size_t>> {
-      if (!xes_input || declare_typed || declare_keyed) return std::nullopt;
+      if (!xes_input || declare_legacy) return std::nullopt;
       try {
         return declare_np_unique_order(*active_source, log);
       } catch (const std::invalid_argument&) {
         return std::nullopt;
       }
     }();
-    const auto& declare_log = declare_keyed ? declare_keyed->log : log;
-    auto declare = declare_typed ? declare_typed->model
-                                 : minera::discover_declare_as_uploaded(declare_log, declare_options);
-    if (declare_keyed) check_csv_keyed_declare_keys(*declare_keyed, declare);
-    auto declare_conformance = declare_typed
-        ? csv_typed_conformance_in_log_order(log, declare_typed->conformance)
-        : minera::check_declare_conformance_as_uploaded(declare_log, declare, declare_conformance_options);
-    if (declare_keyed) rename_csv_keyed_declare_targets(*declare_keyed, declare, declare_conformance);
+    auto declare = declare_legacy ? declare_legacy->model
+                                  : minera::discover_declare_as_uploaded(log, params.declare_options);
+    auto declare_conformance = declare_legacy
+        ? declare_legacy->conformance
+        : minera::check_declare_conformance_as_uploaded(log, declare, params.declare_conformance_options);
     for (const auto& [family, rules] : declare.rules) {
       (void)family;
       for (const auto& rule : rules) {
@@ -6239,7 +6269,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     session->tree = tree;
     session->powl = powl;
     session->declare = declare;
-    session->declare_playout_error = declare_typed ? declare_typed->playout_error : std::string();
+    session->declare_playout_error = declare_legacy && declare_legacy->typed ? declare_legacy->playout_error : std::string();
     session->dataset = dataset;
     session->token_replay = minera::tools::default_replay_input_options(
         session_log(*session), params.token_replay, params.token_replay_activity_attribute_supplied);
@@ -8820,9 +8850,25 @@ void check_pandas_msd_activity_cells(const MinedSession& session, const std::str
     const auto& table = minera::detail::xes_frame_present_columns(*view.table(), storage, false);
     const auto column = minera::detail::xes_frame_activity_column(table, key, false);
     if (!column) return;
-    rows = column->cells.size();
-    for (const auto& cell : column->cells)
-      if (!cell.missing && cell.type != "str") raise(cell.type);
+    // Round JK (observed black-box): pandas retries the failed add on the
+    // rows whose case id and key are both present (_masked_arith_op), so a
+    // datetime64 column raises as the DatetimeArray where one such row is
+    // left, as its first Timestamp where more are, and not at all where none
+    // is (every concatenation NaN).
+    const auto case_at = std::find(table.columns.begin(), table.columns.end(), std::string("case:concept:name"));
+    const auto case_missing = [&](std::size_t row) {
+      if (case_at == table.columns.end()) return false;
+      const auto at = static_cast<std::size_t>(case_at - table.columns.begin());
+      return row >= table.rows.size() || at >= table.rows[row].size() || !table.rows[row][at] || table.rows[row][at]->is_null;
+    };
+    std::string first;
+    for (std::size_t row = 0; row < column->cells.size(); ++row) {
+      const auto& cell = column->cells[row];
+      if (cell.missing || cell.type == "str" || case_missing(row)) continue;
+      if (first.empty()) first = cell.type;
+      ++rows;
+    }
+    if (!first.empty()) raise(first);
     return;
   }
   if (session.active_source->file().format != "csv" || !session.log_ready) return;
@@ -8900,7 +8946,7 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
     }
   }
   // Polars groups -0.0 with 0.0, the key named by the first zero of the
-  // first case (frame order) holding two zeros (round HM, observed
+  // first case (sorted by the case column) holding two zeros (round HM, observed
   // black-box over the banks' -0.0/0.0 frames).
   std::optional<std::string> zero_label;
   if (std::find(zero_row.begin(), zero_row.end(), true) != zero_row.end()) {
@@ -8917,6 +8963,14 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
       ++found->second.first;
       if (!zero_label) zero_label = **labels[r];
     }
+    // Round JK (observed black-box): the cases in the order of pm4py's sort
+    // by the case column (a null first, then the text by its bytes), not of
+    // their first rows: traces that share a name are one case.
+    std::stable_sort(case_order.begin(), case_order.end(), [](const std::string& a, const std::string& b) {
+      const bool na = a == "\x1f", nb = b == "\x1f";
+      if (na != nb) return na;
+      return a < b;
+    });
     for (const auto& case_id : case_order)
       if (zeros.at(case_id).first >= 2) { zero_label = zeros.at(case_id).second; break; }
   }
@@ -9754,15 +9808,27 @@ void handle_constraint_discovery(const httplib::Request& request,
       if (session->active_source && declare_view.kind() == minera::EventDataKind::kEventLog &&
           (params.declare_options.activity_key.empty() || params.declare_options.activity_key == "concept:name"))
         declare_np_order = declare_np_unique_order(*session->active_source, *declare_view.log());
-      declare = declare_view.kind() == minera::EventDataKind::kEventLog
+      // Round JK: an upload's log shape keyed by a typed attribute or column
+      // runs /api/mine's Declare families (keyed_legacy_declare: pm4py's
+      // typed rules frame and its conformance, their errors raised).
+      std::optional<KeyedLegacyDeclare> legacy_declare;
+      if (session->active_source && declare_view.kind() == minera::EventDataKind::kEventLog) {
+        auto legacy_params = params;
+        legacy_params.declare_conformance_options.activity_key = conformance_activity;
+        legacy_declare = keyed_legacy_declare(*declare_view.log(), *session->active_source, legacy_params);
+        if (legacy_declare) declare_np_order.reset();
+      }
+      declare = legacy_declare ? legacy_declare->model
+          : declare_view.kind() == minera::EventDataKind::kEventLog
           ? minera::discover_declare_as_uploaded(*declare_view.log(), params.declare_options)
           : minera::discover_declare(declare_view, params.declare_options);
       auto options = params.declare_conformance_options; options.activity_key = conformance_activity;
       // The conformance list reads an upload's cases as slices too; pm4py's
       // diagnostics table reads the merged cases (check_declare_conformance_as_uploaded).
       const auto conformance_view = session_selected_view(*session);
-      const bool sliced = conformance_view.kind() == minera::EventDataKind::kEventLog && conformance_view.log()->dataframe_columns;
-      declare_conformance = sliced
+      const bool sliced = !legacy_declare && conformance_view.kind() == minera::EventDataKind::kEventLog && conformance_view.log()->dataframe_columns;
+      declare_conformance = legacy_declare ? legacy_declare->conformance
+          : sliced
           ? minera::check_declare_conformance_as_uploaded(*conformance_view.log(), *declare, options)
           : minera::check_declare_conformance(conformance_view, *declare, options);
       const auto merged_conformance = sliced ? minera::check_declare_conformance(conformance_view, *declare, options) : std::vector<minera::DeclareConformance>{};

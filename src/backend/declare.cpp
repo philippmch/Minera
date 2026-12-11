@@ -2629,7 +2629,7 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
   if (options.considered_activities) return std::nullopt;
   const std::string key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
   std::vector<std::vector<LegacyDeclareCell>> cells(log.traces.size());
-  bool absent = false, dict = false, typed = false, text = true;
+  bool absent = false, dict = false, typed = false, text = true, present_text = true, present = false;
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
     cells[t].reserve(log.traces[t].events.size());
     for (const auto& event : log.traces[t].events) {
@@ -2638,6 +2638,10 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
       absent = absent || cell.state == State::kAbsent;
       dict = dict || cell.state == State::kDict;
       text = text && cell.state == State::kValue && cell.value.kind == python::Scalar::Kind::kText;
+      if (cell.state != State::kAbsent) {
+        present = true;
+        present_text = present_text && cell.state == State::kValue && cell.value.kind == python::Scalar::Kind::kText;
+      }
       // An empty str is falsy too: a binary rule ending in it is stored under
       // its first activity alone (round HF, as a typed column's 0 or False).
       typed = typed || (cell.state == State::kValue && (cell.value.kind != python::Scalar::Kind::kText ||
@@ -2646,6 +2650,45 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
     }
   }
   // project_on_event_attribute reads every event first, then the activity set hashes them.
+  // Round JK (observed black-box): a key of text alone, absent from some
+  // events, reads read_xes' frame as the text keys do, each case its slice
+  // of the rows, whose object column holds one shared NaN for the absent
+  // cells (one activity, unequal to itself in the rules frame): the typed
+  // model, whose rule-column sort raises where a NaN rule survives (the
+  // operands in the NaN's hash order, declared).
+  if (absent && present && present_text && !dict && log.dataframe_columns) {
+    const auto sliced = frame_slice_cases(log);
+    TypedDeclareTraces traces;
+    traces.dtype = detail::XesFrameDtype::kObject;
+    std::unordered_map<std::string, std::size_t> class_of;
+    for (const auto& source : sliced.traces) {
+      std::vector<std::size_t> trace;
+      trace.reserve(source.events.size());
+      for (const auto& event : source.events) {
+        auto cell = legacy_declare_cell(event, key);
+        const bool gap = cell.state == State::kAbsent;
+        const std::string id = gap ? std::string("nan#shared") : python::identity(cell.value);
+        const auto [at, added] = class_of.emplace(id, traces.classes.size());
+        if (added) {
+          TypedDeclareClass c;
+          if (gap) {
+            c.rep = python::real(std::numeric_limits<double>::quiet_NaN());
+            c.type = "float";
+            c.na = true;
+            c.unequal = true;
+          } else {
+            c.rep = std::move(cell.value);
+            c.type = std::move(cell.type);
+          }
+          traces.classes.push_back(std::move(c));
+        }
+        trace.push_back(at->second);
+      }
+      traces.traces.push_back(std::move(trace));
+      traces.case_ids.push_back(source.case_id);
+    }
+    return typed_declare_result(traces, options);
+  }
   if (absent) throw std::invalid_argument("KeyError: " + detail::frame_python_str_repr(key));
   if (dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
   if (!typed) return std::nullopt;
