@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JG (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JH (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14256,6 +14256,74 @@ manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 748/748 (-j3, 25 min), then the new test
 via ctest.
 Harness and probes: `review-harness/round-jg/`.
+
+Round JH re-reviewed JG. JG's CI run 48739172946: the parity verifier,
+the frontend and the script tests passed; Linux, Windows and macOS were
+still running at handoff.
+JH1 /api/discover-dfg on XES uploads keyed by an object column (log,
+stream and data frame shapes): convert_to_event_log of read_xes' frame
+and the frame's groupby key the activities by their objects, so str '1'
+beside int 1 (or a str beside a date printed alike) stay two activities
+(the later one takes a trailing U+001F, dropped in the JSON); an object
+column's explicit NaN values are floats of their own, each its own
+activity of the native, triples and case-attribute counters, while its
+gaps are numpy's one NaN (y4_031).
+JH2 the CLEAN variant groups its connection rows by (activity, next
+activity) and then its first and last rows by activity; each level's
+distinct objects go through safe_sort, so an object column's number beside
+a date raises "'<' not supported between instances of 'int' and
+'datetime.datetime'" (y5_007, y5_014; 34 files per lane).
+JH3 a key no column of an XES frame holds (y5_092) raises KeyError where
+the EventLog variants read an event (legacy_reads_absent) on the log and
+data frame shapes, instead of Minera's own message.
+JH4 /api/dfg-dataframe partial order and concurrency on XES frames with a
+key column the frame lacks: pandas' partial order copies the timestamps
+into a missing start column (a missing timestamp column: KeyError), then
+selects list(set([case, activity, start, timestamp])) ("[...] not in
+index", set order); the concurrency copies them only without a start key,
+sorts by [case, start, timestamp] (or the case) and selects [case,
+activity, start, timestamp] (list order). Without the reduction and on
+Polars (its selection keeps the columns the frame has) the activity is
+never read: the pairs carry no activity ("" with state missing).
+JH5 pandas' concurrency without the reduction drops rows holding an
+explicit float NaN (a NaN-only k column: dropna), so such frames now raise
+the empty join's timedelta comparison as pm4py does.
+JH6 the log shape's temporal profile reads the keys in JG4's time order
+(the stream's rule) instead of every pair.
+Sweeps (round IT's `dvs2.py`, `jh/ct/poagg.py` reading absent activity
+columns as None, `jh/ct/tplog.py`; JH binary): DFG variants on stream,
+data frame and log shapes over jeX, jdX, jcX and itX 5,680; partial order
+and concurrency with missing keys, start keys and every option set 23,092
+(XES) plus 5,736 on JC's CSVs; temporal profile errors on the log shape
+424: 29,196 final judgments equal to pm4py, 0 differences outside the
+declared classes (first-object printing per pair tuple: 1 beside True,
+0 beside 0.0, -0.0).
+Open: the log shape on XES uploads whose trace names repeat apart from
+each other (JG's t2/t3 probes): Minera merges the traces by name, and its
+temporal profile matches neither pm4py on the legacy log nor on
+convert_to_event_log of the frame (60/60 t3 files differ by value, 3 by
+error); check which entry point the log shape mirrors there.
+Suite: the new JH test (`minera_server_review_jh_tests`, 163 cases, each
+matched to pm4py when generated; 149 fail on JG's binary). The 16
+manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 749/749 (-j3, 31 min), then the new test
+via ctest.
+Harness and probes: `review-harness/round-jh/`.
+
+Next round (JI) should start by re-reviewing round JH:
+
+- JH's CI run (and JG's Linux, Windows and macOS jobs);
+- the open item above (log shape with repeated trace names);
+- the filters' frame paths on XES object date columns (attribute values,
+  timestamp filters; /api/mine's keep/remove_attribute_values on the data
+  frame shape), streams (selected_stream) of NaN-only and date object
+  columns, JC's non-UTC offsets in object columns;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JH (kept for its older items):
 
 Next round (JH) should start by re-reviewing round JG:
 

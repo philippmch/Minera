@@ -23,6 +23,7 @@
 #include "python_scalar.hpp"
 #include "performance_arithmetic.hpp"
 #include "frame_key_column.hpp"
+#include "frame_cells.hpp"
 #include "polars_missing_column.hpp"
 
 namespace minera {
@@ -720,13 +721,86 @@ EventLog xes_frame_case_log(const EventLog& log, const XesFrameCases& cases,
 // either side of it are separate runs, each with its own start, end and
 // boundary rule. An int64 column's next-row labels pass through a float
 // column ("7.0").
+using FrameCells = std::vector<std::vector<std::optional<python::Scalar>>>;
+
+// The key's cells of an XES upload's object column as pandas holds them
+// (nullopt for a missing cell), per trace and event of `log`; nullopt for
+// any other column.
+std::optional<FrameCells> object_frame_cells(const EventLog& log, const FrameKeyedActivities& keyed,
+                                             const std::string& key) {
+  if (!log.dataframe_columns || log.dataframe_columns->csv_text || keyed.column != DataFrameColumnType::kObject)
+    return std::nullopt;
+  const auto frame = dataframe_frame_event_log(log);
+  if (frame.traces.size() != log.traces.size()) return std::nullopt;
+  FrameCells cells(frame.traces.size());
+  for (std::size_t t = 0; t < frame.traces.size(); ++t) {
+    const auto& trace = frame.traces[t];
+    if (trace.events.size() != log.traces[t].events.size()) return std::nullopt;
+    for (const auto& event : trace.events) {
+      auto cell = frame_scalar(frame, trace, event, key, FrameKeyScope::kEventLog);
+      if (cell && python::is_missing(*cell)) cell.reset();
+      cells[t].push_back(std::move(cell));
+    }
+  }
+  return cells;
+}
+
+// pandas' safe_sort of a groupby level's distinct objects (in row order): a
+// number beside a date of an object column raises numpy's TypeError, its
+// Timestamps named datetime.datetime.
+void sort_object_level(const std::vector<python::Scalar>& values) {
+  std::vector<python::Scalar> uniques;
+  std::set<std::string> seen;
+  for (const auto& value : values)
+    if (seen.insert(python::identity(value)).second) uniques.push_back(value);
+  try {
+    (void)python::safe_sort_order(uniques);
+  } catch (const python::TypeError& error) {
+    std::string message = error.what();
+    for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+      message.replace(at, 11, "'datetime.datetime'");
+    throw std::invalid_argument("TypeError: " + message);
+  }
+}
+
 DfgCleanAnalysis frame_keyed_clean_dfg(const FrameKeyedActivities& keyed,
-                                       const DfgStatisticalOptions& options) {
+                                       const DfgStatisticalOptions& options,
+                                       const FrameCells* cells = nullptr) {
   const bool float_targets = keyed.column == DataFrameColumnType::kInt64;
   const auto target_label = [&](const std::string& label) {
     if (!float_targets) return label;
     return python::float_repr(std::strtod(label.c_str(), nullptr));
   };
+  // Round JH (observed black-box): the variant groups its connection rows
+  // (a row with a previous and a next row of its case) by (activity, next
+  // activity), then its first rows and its last rows by activity; each
+  // groupby sorts a level's distinct objects (safe_sort), so an object
+  // column's number beside a date raises there, in that order. A missing
+  // cell is no neighbour (the shifted NaN becomes the start or end marker).
+  if (cells) {
+    std::vector<python::Scalar> sources, targets, starts, ends;
+    for (std::size_t t = 0; t < keyed.log.traces.size() && t < cells->size(); ++t) {
+      const auto events = sorted_strict_events(keyed.log.traces[t], options);
+      const auto& row = (*cells)[t];
+      for (std::size_t i = 0; i < events.size(); ++i) {
+        const auto& cell = row[events[i].position];
+        const bool first = i == 0 || !row[events[i - 1].position];
+        const bool last = i + 1 == events.size() || !row[events[i + 1].position];
+        if (!first && !last) {
+          if (cell) sources.push_back(*cell);
+          targets.push_back(*row[events[i + 1].position]);
+        }
+        if (cell && first) starts.push_back(*cell);
+        if (cell && last) ends.push_back(*cell);
+      }
+    }
+    if (!sources.empty() || !targets.empty()) {
+      sort_object_level(sources);
+      sort_object_level(targets);
+    }
+    sort_object_level(starts);
+    sort_object_level(ends);
+  }
   DfgCleanAnalysis result;
   for (std::size_t t = 0; t < keyed.log.traces.size(); ++t) {
     const auto events = sorted_strict_events(keyed.log.traces[t], options);
@@ -866,16 +940,26 @@ DfgStatisticalAnalysis frame_keyed_dfg_statistics(const FrameKeyedActivities& ke
         }
       result.performance_dfg = discover_performance_dfg(keyed.log, projected);
       return result;
-    case DfgStatisticalVariant::kClean:
+    case DfgStatisticalVariant::kClean: {
+      auto cells = frame_log ? object_frame_cells(*frame_log, keyed, options.activity_attribute) : std::nullopt;
       if (const auto cases = xes_frame_cases(keyed.log)) {
         auto grouped = keyed;
         grouped.log = xes_frame_case_log(keyed.log, *cases, &grouped.missing);
-        result.clean = frame_keyed_clean_dfg(grouped, projected);
+        if (cells) {
+          FrameCells regrouped;
+          for (const auto& rows : cases->cases) {
+            auto& out = regrouped.emplace_back();
+            for (const auto& [t, e] : rows) out.push_back((*cells)[t][e]);
+          }
+          cells = std::move(regrouped);
+        }
+        result.clean = frame_keyed_clean_dfg(grouped, projected, cells ? &*cells : nullptr);
       } else {
-        result.clean = frame_keyed_clean_dfg(keyed, projected);
+        result.clean = frame_keyed_clean_dfg(keyed, projected, cells ? &*cells : nullptr);
       }
       result.frequency_dfg = result.clean.graph;
       return result;
+    }
     case DfgStatisticalVariant::kCleanTime:
       // The CLEAN_TIME variant selects the key and timestamp columns, so the
       // timestamp column as the key is a duplicate label; it fails on a key
@@ -1109,8 +1193,62 @@ bool legacy_reads_absent(const FrameKeyedActivities& keyed, const EventLog& log,
   return false;
 }
 
+// Round JH (observed black-box): convert_to_event_log of an XES upload's
+// frame and the frame's groupby key the activities by the objects, so
+// classes printed alike (str '1' beside int 1) stay apart: a later class (in
+// log order) takes trailing U+001F, which the route's JSON drops.
+// `own` marks the events whose object is a class of its own.
+void separate_printed_classes(FrameKeyedActivities& keyed, const std::vector<std::vector<bool>>& own) {
+  std::unordered_map<std::string, std::string> label_of;
+  std::set<std::string> taken;
+  std::size_t fresh_objects = 0;
+  for (std::size_t t = 0; t < keyed.log.traces.size(); ++t)
+    for (std::size_t e = 0; e < keyed.log.traces[t].events.size(); ++e) {
+      auto& activity = keyed.log.traces[t].events[e].activity;
+      const bool alone = t < own.size() && e < own[t].size() && own[t][e];
+      const char kind = alone ? 'O' : keyed.missing[t][e] ? 'M' : keyed.types[t][e].empty() ? 'T' : 'N';
+      const auto [it, fresh] = label_of.try_emplace(
+          kind + std::string(1, '\0') + (alone ? std::to_string(fresh_objects++) : activity), activity);
+      if (fresh)
+        while (!taken.insert(it->second).second) it->second += '\x1f';
+      activity = it->second;
+    }
+}
+
+// Round JH (observed black-box): an XES upload's log and frame shapes read
+// convert_to_event_log of read_xes' frame; a key no column holds is absent
+// from every event, so the EventLog variants raise KeyError where they read
+// an event (legacy_reads_absent), and give empty models otherwise.
+std::optional<FrameKeyedActivities> absent_xes_frame_key(const EventLog& log, const DfgStatisticalOptions& options) {
+  const auto& key = options.activity_attribute;
+  if (!log.dataframe_columns || log.dataframe_columns->csv_text || key.empty() || key == "concept:name" ||
+      key == "activity")
+    return std::nullopt;
+  if (options.variant != DfgStatisticalVariant::kNative && options.variant != DfgStatisticalVariant::kFrequencyTriples &&
+      options.variant != DfgStatisticalVariant::kCaseAttributes)
+    return std::nullopt;
+  FrameKeyedActivities keyed;
+  for (const auto& trace : log.traces) {
+    for (const auto& event : trace.events) {
+      if (dfg_event_field_value(event, key)) return std::nullopt;
+      for (const auto& attribute : event.attributes)
+        if (attribute.key == key) return std::nullopt;
+    }
+    keyed.absent.emplace_back(trace.events.size(), true);
+  }
+  keyed.any_absent = true;
+  return keyed;
+}
+
 DfgStatisticalAnalysis discover_dfg_statistics_unselected(
     const EventLog& log, const DfgStatisticalOptions& options) {
+  if (const auto absent = absent_xes_frame_key(log, options)) {
+    if (legacy_reads_absent(*absent, log, options))
+      throw std::invalid_argument("KeyError: '" + options.activity_attribute + "'");
+    DfgStatisticalAnalysis empty;
+    empty.variant = options.variant;
+    return empty;
+  }
   // Round IS: a stream session's glued EventLog reads the key's legacy
   // objects (dfg_legacy_objects.hpp; an event without the key or with a
   // dict there keeps the older path).
@@ -1125,13 +1263,35 @@ DfgStatisticalAnalysis discover_dfg_statistics_unselected(
   // pm4py's EventLog variants keyed by a typed column of an upload's frame
   // read its cells as Python objects (round BT).
   if (auto keyed = dfg_frame_keyed(log, options)) {
+    const bool event_log_counter = options.variant == DfgStatisticalVariant::kNative ||
+                                   options.variant == DfgStatisticalVariant::kFrequencyTriples ||
+                                   options.variant == DfgStatisticalVariant::kCaseAttributes;
+    if (log.dataframe_columns && !log.dataframe_columns->csv_text &&
+        options.frame_backend != DfgStatisticalOptions::FrameBackend::kPolars &&
+        options.variant != DfgStatisticalVariant::kPerformance &&
+        options.variant != DfgStatisticalVariant::kCleanPolars) {
+      // An object column's explicit NaN values are floats of their own
+      // (each its own activity of the EventLog counters); its gaps are
+      // numpy's one NaN object.
+      std::vector<std::vector<bool>> own(keyed->log.traces.size());
+      if (event_log_counter && keyed->column == DataFrameColumnType::kObject)
+        for (std::size_t t = 0; t < own.size() && t < log.traces.size(); ++t) {
+          own[t].assign(keyed->log.traces[t].events.size(), false);
+          for (std::size_t e = 0; e < own[t].size() && e < log.traces[t].events.size(); ++e) {
+            if (!keyed->missing[t][e]) continue;
+            for (const auto& attribute : log.traces[t].events[e].attributes)
+              if (attribute.key == options.activity_attribute && !attribute.is_null) {
+                const auto cell = python::from_attribute(attribute);
+                own[t][e] = cell.kind == python::Scalar::Kind::kFloat && std::isnan(cell.real);
+              }
+          }
+        }
+      separate_printed_classes(*keyed, own);
+    }
     // convert_to_event_log gives each gap of an upload's float64 column
     // its own NaN object, so pm4py's EventLog counters (native, triples,
     // case attributes) key one node per gap; the frame variants group the
     // column's values (round GT).
-    const bool event_log_counter = options.variant == DfgStatisticalVariant::kNative ||
-                                   options.variant == DfgStatisticalVariant::kFrequencyTriples ||
-                                   options.variant == DfgStatisticalVariant::kCaseAttributes;
     // Round IT (observed black-box): an XES upload's log and frame shapes
     // read convert_to_event_log of read_xes' frame alike.
     if (event_log_counter && log.dataframe_columns) distinct_float_gap_labels(*keyed);

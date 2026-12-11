@@ -5502,7 +5502,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }
     if (xes_input)
       if (auto legacy = legacy_keyed_family(log, params.temporal_profile.activity_attribute, true)) {
-        check_legacy_temporal_keys(*legacy, params.temporal_profile.activity_attribute);
+        // Round JH (observed black-box): the log shape reads the keys as the
+        // stream's glued log does (round JG: time order decides a target).
+        check_xes_stream_temporal_keys(*legacy, params.temporal_profile.activity_attribute, params.temporal_profile);
         temporal_printed = std::move(legacy->printed);
         temporal_keyed = std::move(legacy->log);
       }
@@ -9044,7 +9046,7 @@ void handle_behavior_analysis(const httplib::Request& request,
               legacy_temporal = std::move(keyed->log);
             }
           } else if (auto legacy = legacy_keyed_family(*shape, key, true)) {
-            check_legacy_temporal_keys(*legacy, key);
+            check_xes_stream_temporal_keys(*legacy, key, params.temporal_profile);
             legacy_printed = std::move(legacy->printed);
             legacy_temporal = std::move(legacy->log);
           }

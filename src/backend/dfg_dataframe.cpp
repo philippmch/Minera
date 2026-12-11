@@ -597,6 +597,12 @@ std::optional<PandasTypedStart> pandas_typed_start(const EventTable& table, cons
   return result;
 }
 
+// Round JH: set while the partial order or concurrency reads an XES
+// upload's frame without the activity key's column (pandas without column
+// reduction, Polars, whose selection keeps the columns the frame has): the
+// rows carry no activity.
+thread_local bool g_absent_activity_column = false;
+
 std::vector<TableRow> read_rows(const EventTable& table,
                                 const DfgTableOptions& options,
                                 DfgTableBackend backend,
@@ -608,8 +614,10 @@ std::vector<TableRow> read_rows(const EventTable& table,
   table.validate();
   const auto case_selector = required_selector(
       table, options.case_id_attribute, SelectorRole::kCase, "case");
-  const auto activity_selector = required_selector(
-      table, options.activity_attribute, SelectorRole::kActivity, "activity");
+  const auto activity_selector =
+      g_absent_activity_column
+          ? optional_selector(table, options.activity_attribute, SelectorRole::kActivity)
+          : required_selector(table, options.activity_attribute, SelectorRole::kActivity, "activity");
   const auto target_selector = options.target_activity_attribute.empty()
                                    ? activity_selector
                                    : required_selector(
@@ -1015,9 +1023,14 @@ std::string output_index_text(const TableRow& row) {
              : row.index_text.value_or("");
 }
 
+// pandas' dropna(): a missing cell, also an explicit NaN value of an XES
+// upload's float key (round JH, observed black-box: a NaN-only column).
 bool row_has_no_nulls(const TableRow& row) {
-  return std::all_of(row.cells.begin(), row.cells.end(),
-                     [](const auto& cell) { return cell && !cell->is_null; });
+  return std::all_of(row.cells.begin(), row.cells.end(), [](const auto& cell) {
+    if (!cell || cell->is_null) return false;
+    const auto* number = std::get_if<double>(&cell->typed_value);
+    return !(number && std::isnan(*number));
+  });
 }
 
 std::vector<BusinessHourSlot> normalized_slots(const DfgTableOptions& options) {
@@ -3419,6 +3432,101 @@ std::optional<DfgTableOptions> added_start_activity(const EventTable& table, con
   return substituted;
 }
 
+// Round JH (observed black-box): pandas' partial order and concurrency on
+// an XES upload's frame select their columns by name. The partial order
+// first copies the timestamps into a start column the frame lacks (a
+// missing timestamp column: KeyError), then reduces to list(set([case,
+// activity, start, timestamp])); the concurrency copies them only without a
+// start key, sorts by [case, start, timestamp] (or the case alone) and then
+// reduces to [case, activity, start, timestamp]. A missing column of the
+// reduction is listed in that order ("[...] not in index"), one of the sort
+// is the KeyError of the first. Without the reduction, and in Polars (whose
+// selection keeps only the columns the frame has), the activity column is
+// never read: returns whether it is absent then.
+bool xes_frame_absent_activity(const EventTable& table, const DfgTableOptions& options, DfgTableBackend backend,
+                               bool concurrent) {
+  if (!detail::g_xes_frame_event_labels || g_csv_frame || detail::g_csv_frame_event_labels) return false;
+  const auto held = [&](const std::string& name) {
+    return std::find(table.columns.begin(), table.columns.end(), name) != table.columns.end();
+  };
+  const auto& activity = options.activity_attribute;
+  const bool absent = !activity.empty() && !held(activity) &&
+                      !selector_present_in_rows(table, optional_selector(table, activity, SelectorRole::kActivity),
+                                                FirstClassAttributeRole::kActivity);
+  if (backend != DfgTableBackend::kPandas) return absent;
+  const auto& cases = options.case_id_attribute;
+  const auto& timestamp = options.timestamp_attribute;
+  const bool explicit_start = options.start_timestamp_attribute && !options.start_timestamp_attribute->empty();
+  const std::string start = explicit_start ? *options.start_timestamp_attribute : std::string("start_timestamp");
+  // Only where a selected column is missing (the other paths model the
+  // frames that hold them).
+  if (!absent && held(cases) && held(timestamp) && (!explicit_start || held(start))) return false;
+  const auto key_error = [](const std::string& name) {
+    return std::invalid_argument("KeyError: " + detail::frame_python_str_repr(name));
+  };
+  const auto not_in_index = [&](const std::vector<std::string>& selection, const std::set<std::string>& present) {
+    std::vector<std::string> missing;
+    for (const auto& name : selection)
+      if (!present.contains(name) && std::find(missing.begin(), missing.end(), name) == missing.end())
+        missing.push_back(name);
+    if (missing.empty()) return;
+    std::string list = "[";
+    for (std::size_t i = 0; i < missing.size(); ++i) list += (i ? ", " : "") + detail::frame_python_str_repr(missing[i]);
+    throw std::invalid_argument("KeyError: \"" + list + "] not in index\"");
+  };
+  std::set<std::string> present;
+  for (const auto& name : {cases, start, timestamp})
+    if (held(name)) present.insert(name);
+  if (!absent) present.insert(activity);
+  if (!concurrent) {
+    if (!present.contains(start)) {
+      if (!present.contains(timestamp)) throw key_error(timestamp);
+      present.insert(start);
+    }
+    if (options.reduce_columns) {
+      std::vector<std::string> needed{cases, activity, start, timestamp};
+      if (held(options.event_index_attribute)) needed.push_back(options.event_index_attribute);
+      not_in_index(detail::python_str_set_order(needed), present);
+    }
+    return absent;
+  }
+  if (!explicit_start) {
+    if (!present.contains(timestamp)) throw key_error(timestamp);
+    present.insert(start);
+  }
+  if (options.sort_caseid_required) {
+    const std::vector<std::string> keys = options.sort_timestamp_along_case_id
+                                              ? std::vector<std::string>{cases, start, timestamp}
+                                              : std::vector<std::string>{cases};
+    for (const auto& name : keys)
+      if (!present.contains(name)) throw key_error(name);
+  }
+  if (options.reduce_columns) not_in_index({cases, activity, start, timestamp}, present);
+  return absent;
+}
+
+// The rows of an absent activity column name no activity.
+void clear_absent_activities(std::vector<TableRow>& rows) {
+  for (auto& row : rows) {
+    row.activity_value.reset();
+    row.event.activity.clear();
+    row.event.activity_state = FirstClassAttributeState::kMissing;
+    row.event.activity_source_key.clear();
+    row.event.activity_attribute.reset();
+  }
+}
+
+class AbsentActivityColumn {
+ public:
+  explicit AbsentActivityColumn(bool on) : previous_(g_absent_activity_column) { g_absent_activity_column = on; }
+  ~AbsentActivityColumn() { g_absent_activity_column = previous_; }
+  AbsentActivityColumn(const AbsentActivityColumn&) = delete;
+  AbsentActivityColumn& operator=(const AbsentActivityColumn&) = delete;
+
+ private:
+  bool previous_;
+};
+
 DfgPartialOrderResult discover_partial_table(const EventTable& table,
                                              const DfgTableOptions& options,
                                              DfgTableBackend backend) {
@@ -3431,6 +3539,8 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
     throw std::out_of_range(
         "DFG table discovery: eager first-following reduction requires @@index");
   }
+  const bool absent_activity = xes_frame_absent_activity(table, options, backend, false);
+  const AbsentActivityColumn absent_scope(absent_activity);
   if (const auto substituted = added_start_activity(table, options, false, backend))
     return discover_partial_table(table, *substituted, backend);
   if (const auto typed = xes_typed_start(table, options)) {
@@ -3470,7 +3580,11 @@ DfgPartialOrderResult discover_partial_table(const EventTable& table,
     return empty;
   }
   auto rows = read_rows(table, options, backend, true, true, true, false);
-  const auto missing_activities = label_frame_events(rows, table, options, backend);
+  auto missing_activities = label_frame_events(rows, table, options, backend);
+  if (absent_activity) {
+    clear_absent_activities(rows);
+    missing_activities.clear();
+  }
   // A start column blank in every row (a CSV's) is a float column there,
   // which the eager adapter compares with the completions (round BM,
   // observed black-box).
@@ -3597,6 +3711,8 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
   // The concurrency adapters use their conventional generated index; unlike
   // partial-order discovery this operation has no custom index parameter.
   effective_options.event_index_attribute = "@@index";
+  const bool absent_activity = xes_frame_absent_activity(table, options, backend, true);
+  const AbsentActivityColumn absent_scope(absent_activity);
   if (const auto substituted = added_start_activity(table, options, true, backend))
     return discover_concurrent_table(table, *substituted, backend);
   if (const auto typed = xes_typed_start(table, options)) {
@@ -3638,6 +3754,7 @@ DfgConcurrentResult discover_concurrent_table(const EventTable& table,
   auto rows = read_rows(table, effective_options, backend, true, true, true,
                         false, pandas, pandas);
   label_frame_events(rows, table, effective_options, backend);
+  if (absent_activity) clear_absent_activities(rows);
   if (pandas) {
     // The eager adapter always regenerates its conventional index before the
     // self-join, even when an input column with that name already exists.
