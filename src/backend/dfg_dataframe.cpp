@@ -2399,6 +2399,28 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // pairs' order (the sorted frame's), each column apart.
   // Polars groups the floats bitwise (0.0 and -0.0 apart): each keeps its
   // own str().
+  // Round JD (observed black-box): read_xes types a column of explicit float
+  // NaN values alone as float64 NaN (Polars' copy null): no pair holds one.
+  if (detail::g_xes_frame_labels && !g_csv_frame) {
+    const auto clear_missing = [&](const std::string& key, bool target) {
+      const auto column = detail::xes_frame_activity_column(table, key, polars);
+      if (!column || column->typed) return;
+      for (const auto& [source_position, target_position] : pairs) {
+        auto& row = rows[target ? target_position : source_position];
+        auto& value = target ? row.target_activity_value : row.activity_value;
+        if (value && row.original_position < column->cells.size() && column->cells[row.original_position].missing)
+          value.reset();
+      }
+    };
+    const auto source_key = required_selector(table, options.activity_attribute, SelectorRole::kActivity, "activity").name;
+    clear_missing(source_key, false);
+    clear_missing(options.target_activity_attribute.empty()
+                      ? source_key
+                      : required_selector(table, options.target_activity_attribute, SelectorRole::kActivity,
+                                          "target activity").name,
+                  true);
+  }
+  std::optional<std::string> group_sort_error;
   if (detail::g_xes_frame_labels && !g_csv_frame && !polars) {
     const auto source_name = required_selector(table, options.activity_attribute, SelectorRole::kActivity, "activity").name;
     const auto target_name = options.target_activity_attribute.empty()
@@ -2419,6 +2441,14 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       const auto column = detail::xes_frame_activity_column(table, name, polars);
       if (!column || !column->typed) return;
       std::unordered_map<std::string, std::string> first;
+      // Round JD: groupby factorizes each level's distinct objects (in the
+      // successive rows' order, a row whose other cell is missing included)
+      // and sorts them with safe_sort: in an object column a date beside a
+      // number raises the TypeError of numpy's first comparison, when the
+      // grouping runs (observed black-box).
+      std::vector<python::Scalar> uniques;
+      std::set<std::string> seen;
+      const bool object_level = column->dtype == detail::XesFrameDtype::kObject;
       for (const auto& [source_position, target_position] : pairs) {
         auto& row = rows[target ? target_position : source_position];
         auto& value = target ? row.target_activity_value : row.activity_value;
@@ -2441,6 +2471,16 @@ DfgTableResult discover_table_dfg(const EventTable& table,
         }
         const auto [it, fresh] = first.try_emplace(detail::xes_frame_activity_identity(cell), detail::xes_frame_activity_label(cell));
         value = it->second;
+        if (object_level && seen.insert(python::identity(cell.value)).second) uniques.push_back(cell.value);
+      }
+      if (!object_level || group_sort_error) return;
+      try {
+        (void)python::safe_sort_order(uniques);
+      } catch (const python::TypeError& error) {
+        std::string message = error.what();
+        for (std::size_t at; (at = message.find("'Timestamp'")) != std::string::npos;)
+          message.replace(at, 11, "'datetime.datetime'");
+        group_sort_error = "TypeError: " + message;
       }
     };
     relabel(source_name, false);
@@ -2550,6 +2590,10 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       !declared_datetime_unit(table, start_column_name(options)) &&
       std::none_of(rows.begin(), rows.end(), [](const TableRow& row) { return row.start.has_value(); }))
     throw std::invalid_argument("'>=' not supported between instances of 'float' and 'Timestamp'");
+  // The frequency's pivot_table groups before the performance aggregation
+  // looks its key up; that aggregation groups after the lookup.
+  if (group_sort_error && (options.measure == DfgTableMeasure::kFrequency || options.measure == DfgTableMeasure::kBoth))
+    throw std::invalid_argument(*group_sort_error);
   if (!polars && (computes_duration || options.measure == DfgTableMeasure::kCost) &&
       !options.custom_aggregation &&
       options.performance_aggregation == DfgPerformanceAggregation::kStandardDeviation && options.aggregation_key.empty())
@@ -2562,6 +2606,7 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   if (!polars && (computes_duration || options.measure == DfgTableMeasure::kCost) && !options.custom_aggregation &&
       !options.aggregation_key.empty() && !pandas_keys.contains(options.aggregation_key))
     throw std::invalid_argument("AttributeError: 'SeriesGroupBy' object has no attribute '" + options.aggregation_key + "'");
+  if (group_sort_error) throw std::invalid_argument(*group_sort_error);
   // Polars subtracts a start and a completion column of different units in
   // microseconds (flow_time).
   const bool polars_microseconds =

@@ -1272,8 +1272,11 @@ TemporalProfile temporal_profile_xes_frame_labels(const EventDataView& data, con
 
 // Round GZ (observed black-box): pandas groups the event pairs by their
 // activities, factorizing each column with safe_sort: numbers and dates of
-// a typed column that do not order raise numpy's TypeError there. The pairs
-// hold the activities of the cases with two events or more.
+// a typed column that do not order raise numpy's TypeError there.
+// Round JD (observed black-box): each level apart, the source first, its
+// distinct objects in the order of the partial-order frame's pairs: the
+// frame sorted by case, start and timestamp, each row joined with the later
+// rows of its case whose start is not before its timestamp.
 static void check_xes_frame_tp_groupby(const EventDataView& data, const TemporalProfileOptions& options) {
   if (data.kind() != EventDataKind::kEventTable) return;
   std::optional<EventTable> storage;
@@ -1284,25 +1287,61 @@ static void check_xes_frame_tp_groupby(const EventDataView& data, const Temporal
     return static_cast<std::size_t>(found - table.columns.begin());
   };
   const auto case_at = column_at(options.case_id_attribute);
-  if (!case_at || !column_at(source_timestamp_key(options))) return;
+  const auto completion_at = column_at(source_timestamp_key(options));
+  if (!case_at || !completion_at) return;
+  const auto start_at = column_at(target_timestamp_key(options)).value_or(*completion_at);
   const auto column = detail::xes_frame_activity_column(table, options.activity_attribute, false);
   if (!column || !column->typed) return;
-  std::map<std::string, std::size_t> events;
-  for (const auto& row : table.rows)
-    if (*case_at < row.size() && row[*case_at] && !row[*case_at]->is_null) ++events[row[*case_at]->value];
-  std::vector<python::Scalar> uniques;
-  std::set<std::string> seen;
+  using Instant = std::pair<std::int64_t, std::uint32_t>;
+  const auto instant = [&](const auto& row, std::size_t at) -> std::optional<Instant> {
+    if (at >= row.size() || !row[at] || row[at]->is_null) return std::nullopt;
+    const auto parsed = parse_timestamp_exact(row[at]->value);
+    if (!parsed) return std::nullopt;
+    return Instant{parsed->seconds, parsed->nanoseconds};
+  };
+  struct Row {
+    std::size_t r;
+    std::optional<Instant> start, completion;
+  };
+  std::map<std::string, std::vector<Row>> cases;
   for (std::size_t r = 0; r < table.rows.size() && r < column->cells.size(); ++r) {
     const auto& row = table.rows[r];
-    if (*case_at >= row.size() || !row[*case_at] || row[*case_at]->is_null || events[row[*case_at]->value] < 2) continue;
-    const auto& cell = column->cells[r];
-    if (cell.missing) continue;
-    if (seen.insert(detail::xes_frame_activity_identity(cell)).second) uniques.push_back(cell.value);
+    if (*case_at >= row.size() || !row[*case_at] || row[*case_at]->is_null) continue;
+    cases[row[*case_at]->value].push_back({r, instant(row, start_at), instant(row, *completion_at)});
   }
-  try {
-    (void)python::safe_sort_order(uniques);
-  } catch (const python::TypeError& error) {
-    throw std::invalid_argument("TypeError: " + detail::xes_frame_activity_type_error(*column, error.what()));
+  // NaT sorts last.
+  const auto before = [](const std::optional<Instant>& a, const std::optional<Instant>& b) {
+    if (!a || !b) return a.has_value() && !b.has_value();
+    return *a < *b;
+  };
+  std::vector<python::Scalar> sources, targets;
+  std::set<std::string> seen_sources, seen_targets;
+  const auto add = [&](std::vector<python::Scalar>& uniques, std::set<std::string>& seen, std::size_t r) {
+    const auto& cell = column->cells[r];
+    if (!cell.missing && seen.insert(detail::xes_frame_activity_identity(cell)).second) uniques.push_back(cell.value);
+  };
+  for (auto& [key, rows] : cases) {
+    (void)key;
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row& a, const Row& b) {
+      if (before(a.start, b.start)) return true;
+      if (before(b.start, a.start)) return false;
+      return before(a.completion, b.completion);
+    });
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      if (!rows[i].completion) continue;
+      for (std::size_t j = i + 1; j < rows.size(); ++j) {
+        if (!rows[j].start || *rows[j].start < *rows[i].completion) continue;
+        add(sources, seen_sources, rows[i].r);
+        add(targets, seen_targets, rows[j].r);
+      }
+    }
+  }
+  for (const auto* uniques : {&sources, &targets}) {
+    try {
+      (void)python::safe_sort_order(*uniques);
+    } catch (const python::TypeError& error) {
+      throw std::invalid_argument("TypeError: " + detail::xes_frame_activity_type_error(*column, error.what()));
+    }
   }
 }
 

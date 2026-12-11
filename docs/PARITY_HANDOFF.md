@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JC (2026-11-05 to 2026-12-10, cloud container)
+## Review-fix loop, rounds T–JD (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14016,6 +14016,86 @@ replay 2,673 responses unchanged. Full build 0 errors; full ctest 743/744
 JC1's change reached it, then the LLM, features and review tests pass),
 then the new test via ctest. No frontend or script change.
 Harness and probes: `review-harness/round-jc/`.
+
+Round JD re-reviewed JC. JC's CI run 48668136927: Linux, Windows, the
+parity verifier, the frontend and the script tests passed; the macOS job
+was still running at JD's commit.
+JD1 /api/dfg-dataframe (pandas) keyed by an XES object column with dates:
+pandas' groupby factorizes each level (source, then target) over the
+successive rows and sorts its distinct objects with safe_sort, so a date
+beside a number raises numpy's TypeError (Minera answered); the frequency
+measure's pivot_table groups first, the performance and cost measures
+after the aggregation key's attribute lookup (stdev, n_unique keep their
+AttributeError). A column of explicit float NaN values alone pairs nothing.
+JD2 read_xes types a column of texts beside an explicit `<float value="NaN">`
+as str, where the NaN is missing: the XES frame table now holds those cells
+as null, so every frame route (DFG table, Alpha, Inductive, log skeleton,
+temporal profile, Polars copy) drops them (Minera named an activity 'NaN').
+JD3 Inductive's get_alphabet sorts the activity set in CPython's set order
+(PYTHONHASHSEED=0) on pandas frames (Minera sorted in row order: the
+TypeError's operands were reversed in 36 of 80 files) and on the Polars
+copy (None, whose hash is its fixed address, beside the texts or typed
+values).
+JD4 the temporal profile's groupby raises for the source level first, then
+the target level, each over the partial-order frame's pairs (case, start,
+timestamp order; each row with the later rows of its case whose start is
+not before its timestamp); Minera checked one set of all rows.
+JD5 Heuristics++: calculate_dependency's sorted((act1, act2)) compares act1
+as the activity counts name it with act2 as the eventually-follows frame's
+target level names it (0 counted first, False first followed).
+JD6 rework per activity names an activity by its first repeated row (pm4py
+keeps the rows with cumcount > 0 and groups them again).
+JD7 chaotic activities: sorted(set(act_count)) in CPython's set order on
+XES frames without NaN; a NaT activity stays in the entropy gain's log
+(NaT != NaT), so its gain is 0.
+JD8 Declare on the Polars copy of an object column holding '': the copy's
+texts are str, '' is falsy, so binary rules ending in it are keyed by their
+first activity alone (the typed model on the projection; 56 of 150 jcX
+files differed).
+Sweeps (`jd/ct/xesk.py` /api/mine families on XES frames, round IX's
+`dfgagg.py`, `jd/ct/upx2.py` rework/boundary/variants, `jd/ct/svx2.py`
+service time and chaotic activities; JD binary): JC's jcX (150) and the new
+jdX (120 XES, genx3.py: texts beside explicit NaN, bools beside ints and
+texts, dates beside NaN): 16,890 judgments equal to pm4py; JC's LLM and
+features lanes (jcX) unchanged.
+Declared: Declare's auto-selection TypeError operands, Inductive's (pandas)
+and the chaotic activities' where the column holds a NaN (its hash is its
+address); service time and boundary labels where str '1' and int 1 print
+alike (as round IH).
+Open: a column of explicit float NaN values alone (float64) on the
+Alpha/Inductive/log skeleton/temporal profile/heuristics families (Minera
+labels 'NaN'); str '1' beside int 1 (or True) in the temporal profile and
+log skeleton frame paths, which key by the raw text (the classes merge);
+/api/dfg-dataframe cost on a date column (pandas aggregates Timestamps:
+mean/median/min/max return Timestamps, Minera refuses non-finite costs).
+Suite: the new JD test (`minera_server_review_jd_tests`, 157 cases, each
+matched to pm4py when generated; 124 fail on JC's binary). The 16 manifests
+replay 2,673 responses unchanged. Full build 0 errors (1,063 steps); full
+ctest 742/745 (-j3): the HT/IH diagnostics and footprints checks on streams
+and frames failed because the marked cells kept a typed NaN (the frame JSON
+refuses one) and the stream conversion dropped them; the marked cells now
+hold no typed value and `selected_stream` gives them back as float NaN
+(to_dict("records")), then the 110 server tests pass. IH's chaotic case
+t100038 (case:T5) now expects pm4py's 'datetime.datetime' and 'float'
+operands (checked under seeds 0-7; IH's recorded 'int' and 'str' was stale).
+Harness and probes: `review-harness/round-jd/`.
+
+Next round (JE) should start by re-reviewing round JD:
+
+- JD's CI run (and JC's macOS job);
+- the open items above (all-NaN columns on the families, '1' beside 1 in
+  the temporal profile and log skeleton, DFG cost on a date column);
+- filters and case statistics on XES object columns with dates (not swept
+  in JD), and the log shape of the families on such columns;
+- JC's open items (dates beside an explicit NaN: no difference found in
+  JD's jdX 'dn' files; non-UTC offsets in object columns), the features'
+  input order for a NaN variation;
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, the DFG variants with int case ids on XES, timestamp keys naming
+  non-date CSV columns, np.cov's OpenBLAS order.
+
+Previous list for round JD (kept for its older items):
 
 Next round (JD) should start by re-reviewing round JC:
 

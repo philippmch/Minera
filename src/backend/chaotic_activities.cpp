@@ -3,6 +3,7 @@
 #include "xes_frame_route_stats.hpp"
 #include "frame_cells.hpp"
 #include "python_list_sort.hpp"
+#include "python_object_set.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
 
@@ -426,6 +427,27 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   std::vector<std::size_t> order(activities.size());
   for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
   const auto nan = [](const python::Scalar& s) { return s.kind == python::Scalar::Kind::kFloat && std::isnan(s.real); };
+  // Round JD (observed black-box): sorted(set(act_count)) sorts the
+  // activities in CPython's set order (PYTHONHASHSEED=0; NaT hashes to the
+  // int64 minimum); a NaN hashes by its address, so with one the
+  // first-appearance order stays (declared).
+  if (xes && std::none_of(activities.begin(), activities.end(), [&](const Activity& a) { return nan(a.value); })) {
+    std::vector<std::uint64_t> hashes;
+    std::vector<std::string> identities;
+    bool modeled = true;
+    for (std::size_t i = 0; i < activities.size() && modeled; ++i) {
+      const auto& value = activities[i].value;
+      if (dates && value.kind == python::Scalar::Kind::kNone) {
+        hashes.push_back(static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::min()));
+      } else if (const auto hash = detail::python_object_hash(value)) {
+        hashes.push_back(*hash);
+      } else {
+        modeled = false;
+      }
+      identities.push_back(std::to_string(i));
+    }
+    if (modeled) order = detail::python_hash_set_order(hashes, identities);
+  }
   try {
     detail::python_list_sort(order, [&](std::size_t a, std::size_t b) {
       const auto& x = activities[a].value;
@@ -447,7 +469,9 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   for (auto& trace : raw_traces)
     for (auto& id : trace) id = rank[id];
   std::vector<bool> kept(order.size(), false);
-  for (std::size_t i = 0; i < order.size(); ++i) kept[i] = nan(activities[order[i]].value);
+  // NaT != NaT holds too (round JD, observed black-box): its gain is 0.
+  for (std::size_t i = 0; i < order.size(); ++i)
+    kept[i] = nan(activities[order[i]].value) || (dates && activities[order[i]].value.kind == python::Scalar::Kind::kNone);
   rank_activities(raw_traces, names, options, result, kept);
   return result;
 }

@@ -972,7 +972,7 @@ int main(int argc, char** argv) {
       {"ch t100017.xes log chaotic_activity_key=case:T5", "t100017.xes", f95, "ch", "", "chaotic_activity_key=case:T5", "ERR '<' not supported between instances of 'int' and 'datetime.datetime'"},
       {"ch t100036.xes log chaotic_activity_key=K1", "t100036.xes", f112, "ch", "", "chaotic_activity_key=K1", "ERR '<' not supported between instances of 'str' and 'float'"},
       {"ch t100036.xes log chaotic_activity_key=case:T5", "t100036.xes", f112, "ch", "", "chaotic_activity_key=case:T5", "ERR '<' not supported between instances of 'str' and 'float'"},
-      {"ch t100038.xes log chaotic_activity_key=case:T5", "t100038.xes", f118, "ch", "", "chaotic_activity_key=case:T5", "ERR '<' not supported between instances of 'int' and 'str'"},
+      {"ch t100038.xes log chaotic_activity_key=case:T5", "t100038.xes", f118, "ch", "", "chaotic_activity_key=case:T5", "ERR '<' not supported between instances of 'datetime.datetime' and 'float'"},
       {"ch t100054.xes log chaotic_activity_key=K1", "t100054.xes", f101, "ch", "", "chaotic_activity_key=K1", "2107e2c5e4c37474"},
       {"ch t100063.xes log ", "t100063.xes", f120, "ch", "", "", "ERR '<' not supported between instances of 'int' and 'str'"},
       {"ch t100069.xes log chaotic_activity_key=K1", "t100069.xes", f129, "ch", "", "chaotic_activity_key=K1", "39e2a33126eb6ae6"},

@@ -144,9 +144,20 @@ inline std::map<std::string, std::uint64_t> xes_frame_rework_activities(const fr
   const auto activities = xes_frame_route_column(frame, activity_key);
   std::vector<std::vector<python::Scalar>> keys;
   for (std::size_t row = 0; row < cases.cells.size(); ++row) keys.push_back({activities.cells[row], cases.cells[row]});
+  // Round JD (observed black-box): pm4py keeps the rows after the first of
+  // each (activity, case) group (cumcount > 0) and groups those again, so an
+  // activity is named by its first such row (False after a 0 first seen).
+  std::vector<bool> repeated(keys.size(), false);
+  for (const auto& group : xes_frame_route_groupby(keys)) {
+    auto rows = group.rows;
+    std::sort(rows.begin(), rows.end());
+    for (std::size_t at = 1; at < rows.size(); ++at) repeated[rows[at]] = true;
+  }
+  std::vector<std::vector<python::Scalar>> kept;
+  for (std::size_t row = 0; row < keys.size(); ++row)
+    if (repeated[row]) kept.push_back(keys[row]);
   std::map<std::string, std::uint64_t> result;
-  for (const auto& group : xes_frame_route_groupby(keys))
-    if (group.rows.size() > 1) ++result[python::str(group.labels[0])];
+  for (const auto& group : xes_frame_route_groupby(kept)) ++result[python::str(group.labels[0])];
   return result;
 }
 

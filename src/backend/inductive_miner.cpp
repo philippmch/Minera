@@ -2402,7 +2402,9 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
       // sorted as the set of its objects (None beside UTC datetimes, whose
       // hashes no seed moves): the first pair that does not order, its
       // operands as the set lists them.
-      if (gap && named_type && *named_type == "datetime.datetime") {
+      // Round JD (observed black-box): any column so, its texts hashed under
+      // PYTHONHASHSEED=0.
+      if (gap && named_type) {
         std::vector<python::Scalar> values;
         std::vector<std::string> identities, types;
         for (const auto& cell : typed->cells) {
@@ -2432,6 +2434,23 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
                                     *named_type + "'");
       return;
     }
+    // Round JD (observed black-box): get_alphabet's sorted(set(...)) lists
+    // the objects in CPython's set order (PYTHONHASHSEED=0; a NaN hashes by
+    // its address, Minera's stand-in slot: declared).
+    {
+      std::vector<python::Scalar> values;
+      std::vector<std::string> identities;
+      for (std::size_t r = 0; r < typed->cells.size(); ++r) {
+        const auto& cell = typed->cells[r];
+        if (cell.nat) continue;
+        values.push_back(cell.value);
+        identities.push_back(cell.missing ? "nan#" + std::to_string(r) : python::identity(cell.value));
+      }
+      if (const auto order = detail::python_object_set_order(values, identities)) {
+        distinct.clear();
+        for (const auto index : *order) distinct.push_back(values[index]);
+      }
+    }
     try {
       python::sort(distinct, [](const python::Scalar& a, const python::Scalar& b) { return python::less(a, b); });
     } catch (const python::TypeError& error) {
@@ -2441,6 +2460,33 @@ void check_xes_frame_projection(const EventDataView& data, const InductiveMinerO
   }
   bool named_activity = false, missing_activity = false;
   for (const auto& row : table.rows) (missing(row, activity_at) ? missing_activity : named_activity) = true;
+  // Round JD (observed black-box): Polars' None beside the texts sorts in
+  // CPython's set order (None's hash is its fixed address, the texts'
+  // PYTHONHASHSEED=0), so the operands follow it; pandas' NaN hashes by its
+  // address (declared).
+  if (named_activity && missing_activity && polars) {
+    std::vector<python::Scalar> values;
+    std::vector<std::string> identities;
+    for (const auto& row : table.rows) {
+      if (missing(row, activity_at)) {
+        values.push_back(python::none());
+        identities.emplace_back("N");
+      } else {
+        values.push_back(python::text(row[activity_at]->value));
+        identities.push_back("s" + row[activity_at]->value);
+      }
+    }
+    if (const auto order = detail::python_object_set_order(values, identities)) {
+      auto items = *order;
+      python::sort(items, [&](std::size_t a, std::size_t b) {
+        const bool none_a = values[a].kind == python::Scalar::Kind::kNone, none_b = values[b].kind == python::Scalar::Kind::kNone;
+        if (none_a != none_b)
+          throw std::invalid_argument(std::string("TypeError: '<' not supported between instances of '") +
+                                      (none_a ? "NoneType" : "str") + "' and '" + (none_b ? "NoneType" : "str") + "'");
+        return none_a ? false : values[a].text < values[b].text;
+      });
+    }
+  }
   if (named_activity && missing_activity)
     throw std::invalid_argument(polars ? "TypeError: '<' not supported between instances of 'NoneType' and 'str'"
                                        : "TypeError: '<' not supported between instances of 'float' and 'str'");

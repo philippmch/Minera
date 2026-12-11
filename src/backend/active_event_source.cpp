@@ -174,6 +174,15 @@ EventStream selected_stream(const EventTable& table,
                             const LogConversionOptions& options) {
   auto stream = event_table_to_event_stream(table, options);
   CancellationCheck poll(options.cancelled, "event data conversion was cancelled", 4096);
+  // to_dict("records") of a str column gives its missing cells back as float
+  // NaN (round JD: mark_xes_text_column_nans' null "NaN" float cells).
+  for (auto& record : stream.events) {
+    for (auto& field : record.fields) {
+      if (!field.is_null || field.kind != AttributeKind::kFloat || field.value != "NaN") continue;
+      field.is_null = false;
+      field.typed_value = std::numeric_limits<double>::quiet_NaN();
+    }
+  }
   const std::array<std::pair<FirstClassAttributeRole, const std::string*>, 5> roles{{
       {FirstClassAttributeRole::kCaseId, &selectors.case_id_key},
       {FirstClassAttributeRole::kActivity, &selectors.activity_key},
@@ -1158,6 +1167,42 @@ ActiveEventSource ActiveEventSource::from_log(EventLog log, ActiveSourceFile fil
   return ActiveEventSource(std::move(state));
 }
 
+namespace {
+// Round JD (observed black-box): read_xes types a column of texts beside
+// explicit float NaN values (and gaps) as str, where each NaN is a missing
+// value: the frame's table holds those cells as null.
+void mark_xes_text_column_nans(EventTable& table) {
+  for (std::size_t column = 0; column < table.columns.size(); ++column) {
+    bool text = false, other = false;
+    std::vector<std::size_t> nans;
+    for (std::size_t r = 0; r < table.rows.size() && !other; ++r) {
+      const auto& row = table.rows[r];
+      if (column >= row.size() || !row[column] || row[column]->is_null) continue;
+      const auto& cell = *row[column];
+      if (cell.container != AttributeContainerKind::kScalar || cell.scalar_wrapper || cell.scalar_children_list ||
+          !cell.children.empty()) {
+        other = true;
+      } else if (cell.kind == AttributeKind::kString || cell.kind == AttributeKind::kId) {
+        text = true;
+      } else if (const auto* number = std::get_if<double>(&cell.typed_value);
+                 cell.kind == AttributeKind::kFloat && number && std::isnan(*number)) {
+        nans.push_back(r);
+      } else {
+        other = true;
+      }
+    }
+    if (!text || other) continue;
+    // A null cell carries no typed value (the frame's JSON form refuses one).
+    for (const auto r : nans) {
+      auto& cell = *table.rows[r][column];
+      cell.is_null = true;
+      cell.value = "NaN";
+      cell.typed_value = {};
+    }
+  }
+}
+}  // namespace
+
 ActiveEventSource ActiveEventSource::from_xes_frame(EventLog frame, ActiveSourceFile file,
                                                    ActiveSourceSelectors selectors,
                                                    EventDataKind selected,
@@ -1204,6 +1249,7 @@ ActiveEventSource ActiveEventSource::from_xes_frame(EventLog frame, ActiveSource
   }
   try {
     if (rows_table) {
+      mark_xes_text_column_nans(*rows_table);
       original->table = std::move(*rows_table);
     } else {
       if (!rows_error.empty()) throw std::invalid_argument(rows_error);

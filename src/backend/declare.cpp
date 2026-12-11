@@ -2729,6 +2729,29 @@ DeclareModel discover_declare_frame_slices(const EventDataView& data,
         }
         relabeled = true;
       }
+      // Round JD (observed black-box): an empty str among the copy's texts
+      // is falsy there too, so the typed model reads the projection's texts
+      // (every cell a str, as Polars holds them).
+      if (std::any_of(column->cells.begin(), column->cells.end(), [](const auto& cell) {
+            return !cell.missing && cell.value.kind == python::Scalar::Kind::kText && cell.value.text.empty();
+          })) {
+        for (std::size_t r = 0; r < materialized.rows.size() && r < column->cells.size(); ++r) {
+          auto& row = materialized.rows[r];
+          if (column->cells[r].missing || at >= row.size() || !row[at] || row[at]->is_null) continue;
+          row[at]->value = detail::xes_frame_activity_label(column->cells[r]);
+          row[at]->kind = AttributeKind::kString;
+          row[at]->typed_value = {};
+        }
+        auto session = discover_declare(frame_slice_view(data, options.case_id_key, options.activity_key, log, table, true),
+                                        options);
+        const auto projection =
+            polars_projection_table(std::move(materialized), options.case_id_key, options.activity_key, true);
+        if (auto typed = discover_declare_typed_frame(projection, options)) {
+          *shown = std::move(typed->model);
+          if (shown_conformance) *shown_conformance = std::move(typed->conformance);
+        }
+        return session;
+      }
       if (relabeled) {
         auto session = discover_declare(frame_slice_view(data, options.case_id_key, options.activity_key, log, table, true),
                                         options);

@@ -4288,7 +4288,8 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
 std::map<std::string, std::vector<std::string>> plus_label_comparisons(
     const EventLog& log, const HeuristicMinerOptions& projected, const HeuristicMinerOptions& options,
     bool pre_interval, InstanceKeyMode instance_mode,
-    const std::function<void(const std::string&, const std::string&)>& less) {
+    const std::function<void(const std::string&, const std::string&)>& less,
+    const std::function<void(const std::string&, const std::string&)>& target_less = {}) {
   std::map<std::string, std::vector<std::string>> targets;
   std::vector<std::string> order;
   std::set<std::string> known;
@@ -4324,7 +4325,7 @@ std::map<std::string, std::vector<std::string>> plus_label_comparisons(
     for (const auto& to : found->second)
       if (min_activity.accepts(occurrences[from]) && min_activity.accepts(occurrences[to]) &&
           min_frequency.accepts(follows[{from, to}]))
-        less(to, from);
+        (target_less ? target_less : less)(to, from);
   }
   return targets;
 }
@@ -4950,7 +4951,33 @@ HeuristicsNet discover_heuristics_net_xes_frame(
           throw HeuristicPandasError("builtins.TypeError", "'<' not supported between instances of '" +
                                                                type_of(left) + "' and '" + type_of(right) + "'");
       };
-      targets = plus_label_comparisons(log, projected, options, start_at.has_value(), frame_instance_mode, less);
+      // calculate_dependency's sorted((act1, act2)) compares act1 as the
+      // activity counts name it (the first object in row order) with act2 as
+      // the eventually-follows frame's target level names it: the first
+      // object of the class among the rows that follow another of their case,
+      // cases sorted (round JD, observed black-box: 0 counted first, False
+      // first followed).
+      std::map<std::string, const FrameActivityCell*> target_value_of;
+      if (typed) {
+        std::vector<std::size_t> ordered(log.traces.size());
+        std::iota(ordered.begin(), ordered.end(), std::size_t{0});
+        std::stable_sort(ordered.begin(), ordered.end(), [&](std::size_t x, std::size_t y) {
+          return log.traces[x].case_id < log.traces[y].case_id;
+        });
+        for (const auto t : ordered)
+          for (std::size_t at = 1; at < trace_rows[t].size(); ++at) {
+            const auto r = trace_rows[t][at];
+            target_value_of.try_emplace(typed->names[r], &typed->cells[r]);
+          }
+      }
+      const auto target_less = [&](const std::string& left, const std::string& right) {
+        const auto found = target_value_of.find(left);
+        (void)frame_activity_less(found != target_value_of.end() ? *found->second : *typed->value_of.at(left),
+                                  *typed->value_of.at(right));
+      };
+      targets = plus_label_comparisons(log, projected, options, start_at.has_value(), frame_instance_mode, less,
+                                       typed ? std::function<void(const std::string&, const std::string&)>(target_less)
+                                             : std::function<void(const std::string&, const std::string&)>{});
     }
     // The frame's instance cells: pandas' Python objects, Polars' column text.
     std::function<bool(const std::string&, const std::string&)> python_less;
