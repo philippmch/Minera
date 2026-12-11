@@ -1069,6 +1069,150 @@ std::optional<minera::FrameKeyedActivities> legacy_replay_keyed(const minera::Ev
   return keyed;
 }
 
+// pm4py's evaluations of an XES upload's frame itself (round JM, observed
+// black-box; /api/evaluate's dataframe and lazyframe input adapters) meet
+// the net mined under `model_key` on the log shape (the merged legacy log)
+// with the frame's own objects under `replay_key`: the cases as the token
+// replay groups them (xes_frame_replay_log: pandas' sorted groupby without
+// the unnamed traces, the Polars copy's first-row order with the unnamed
+// traces as one case), each cell as its column holds it (frame_key_column:
+// an int of a float64 column the float it rounds to, a date of a datetime64
+// column a Timestamp, of an object column a datetime.datetime). pandas' gaps
+// are a fresh NaN in a float64 column, NaT in a datetime64 one, one shared
+// NaN in a str or object column (None for a valueless key there); the Polars
+// copy's gaps are None, its str and object columns hold str() of each value,
+// its dates datetime.datetime. A cell takes the label of the model's object
+// it equals as a dict key (legacy_keyed_activities_in's names), else one of
+// its own. Raises the variant sort's TypeError (`sort_variants`). nullopt
+// when either key holds only text or the frame lacks the column.
+std::optional<minera::FrameKeyedActivities> xes_flat_keyed_replay_in(const minera::EventDataView& view,
+                                                                     const minera::EventLog& shape,
+                                                                     const std::string& replay_key,
+                                                                     const std::string& model_key,
+                                                                     bool sort_variants) {
+  using Gap = minera::detail::KeyedReplayCell::Gap;
+  using Kind = minera::python::Scalar::Kind;
+  namespace py = minera::python;
+  const bool polars = view.kind() == minera::EventDataKind::kLazyEventTable;
+  if (!polars && view.kind() != minera::EventDataKind::kEventTable) return std::nullopt;
+  const auto legacy_key = [](const std::string& key) {
+    return key.empty() || key == "activity" ? std::string("concept:name") : key;
+  };
+  const auto model_name = legacy_key(model_key), replay_name = legacy_key(replay_key);
+  // Only a key holding other objects than text changes the replay.
+  if (!minera::legacy_keyed_activities_in(shape, replay_name, model_name)) return std::nullopt;
+  // The replay groups the frame's case column first (pandas' KeyError,
+  // Polars' ColumnNotFoundError when every trace is unnamed).
+  minera::detail::check_xes_frame_replay_columns(view, "case:concept:name", replay_name);
+  // The model's objects -> their labels, as the log path names them.
+  const auto model = minera::legacy_keyed_activities_in(shape, model_name, model_name);
+  std::map<std::string, std::string> label_of;
+  std::set<std::string> labels;
+  for (std::size_t t = 0; t < shape.traces.size(); ++t)
+    for (std::size_t e = 0; e < shape.traces[t].events.size(); ++e) {
+      const auto cell = minera::legacy_declare_cell(shape.traces[t].events[e], model_name);
+      if (cell.state != minera::LegacyDeclareCell::State::kValue) continue;
+      std::string label;
+      if (model) label = model->log.traces[t].events[e].activity;
+      else if (cell.value.kind == Kind::kText) label = cell.value.text;
+      else continue;
+      labels.insert(label);
+      // A NaN of the log is its own object: no frame cell is it.
+      if (cell.value.kind == Kind::kFloat && std::isnan(cell.value.real)) continue;
+      label_of.emplace(py::identity(cell.value), label);
+    }
+  std::optional<minera::EventTable> materialized;
+  const minera::EventTable* table = polars ? &materialized.emplace(view.lazy_table()->materialize()) : view.table();
+  if (!table) return std::nullopt;
+  const auto column_at = std::find(table->columns.begin(), table->columns.end(), replay_name);
+  if (column_at == table->columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(column_at - table->columns.begin());
+  std::optional<minera::detail::XesFrameReplayLog> grouped;
+  try {
+    grouped = minera::detail::xes_frame_replay_log(view, "case:concept:name", replay_name, false);
+  } catch (const std::invalid_argument& error) {
+    if (std::string_view(error.what()).find("missing column") != std::string_view::npos) return std::nullopt;
+    throw;
+  }
+  std::vector<py::Scalar> cells;
+  cells.reserve(table->rows.size());
+  for (const auto& row : table->rows)
+    cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, replay_name));
+  const auto dtype = minera::detail::frame_key_column(cells).dtype;
+  using Dtype = minera::detail::FrameKeyDtype;
+  minera::FrameKeyedActivities out;
+  out.log = grouped->log;
+  out.types.resize(out.log.traces.size());
+  out.missing.resize(out.log.traces.size());
+  out.column = std::nullopt;
+  std::map<std::string, std::string> fresh;
+  std::vector<std::vector<minera::detail::KeyedReplayCell>> sorted_cells(out.log.traces.size());
+  for (std::size_t t = 0; t < out.log.traces.size(); ++t)
+    for (auto& event : out.log.traces[t].events) {
+      const auto row = event.input_order;
+      if (row >= cells.size()) return std::nullopt;
+      const auto& raw = cells[row];
+      minera::detail::KeyedReplayCell cell;
+      std::string shown;
+      if (py::is_missing(raw)) {
+        if (polars || (dtype == Dtype::kObject && minera::detail::frame_key_is_valueless(raw))) {
+          cell.gap = Gap::kNull;
+          cell.type = "NoneType";
+          cell.identity = py::identity(py::none());
+          shown = "None";
+        } else if (dtype == Dtype::kDatetime) {
+          cell.gap = Gap::kNaT;
+          cell.type = "NaTType";
+          cell.identity = "NaT";
+          shown = "NaT";
+        } else {
+          // A float64 column boxes a new NaN per cell; a str or object
+          // column holds one shared NaN.
+          cell.gap = Gap::kNaN;
+          cell.type = "float";
+          cell.identity = dtype == Dtype::kFloat64 ? "flat#nan#" + std::to_string(row) : std::string("nan");
+          shown = "nan";
+        }
+      } else {
+        auto value = minera::detail::frame_key_object(raw, dtype);
+        if (polars && minera::detail::frame_key_polars_string(dtype) && value.kind != Kind::kText)
+          value = py::text(py::str(value));
+        if (value.kind == Kind::kDate) cell.type = polars || dtype != Dtype::kDatetime ? "datetime.datetime" : "Timestamp";
+        else if (value.kind != Kind::kText) cell.type = py::type_name(value);
+        cell.identity = py::identity(value);
+        shown = py::str(value);
+        cell.value = std::move(value);
+      }
+      std::string label;
+      if (const auto found = label_of.find(cell.identity); found != label_of.end() && cell.gap != Gap::kNaN) {
+        label = found->second;
+      } else if (const auto made = fresh.find(cell.identity); made != fresh.end()) {
+        label = made->second;
+      } else {
+        label = shown;
+        while (labels.contains(label)) label += '\x1f';
+        labels.insert(label);
+        fresh.emplace(cell.identity, label);
+      }
+      event.activity = label;
+      event.activity_state = minera::FirstClassAttributeState::kPresent;
+      event.activity_source_key.clear();
+      event.activity_attribute.reset();
+      out.types[t].push_back(cell.type);
+      out.missing[t].push_back(cell.gap != Gap::kNone);
+      out.any_missing = out.any_missing || cell.gap != Gap::kNone;
+      if (cell.type.empty()) out.any_text = true;
+      else if (!out.non_text) {
+        out.non_text = true;
+        out.first_non_text_type = cell.type;
+      }
+      sorted_cells[t].push_back(std::move(cell));
+    }
+  out.distinct = labels.size();
+  if (sort_variants) minera::detail::check_keyed_replay_variant_sort(sorted_cells);
+  return out;
+}
+
 void check_legacy_replay_keyed(const minera::FrameKeyedActivities& keyed_activities, const minera::EventLog& log,
                                const std::string& replay_key) {
   const auto* keyed = &keyed_activities;
@@ -1153,6 +1297,27 @@ std::string legacy_precision_error(const minera::FrameKeyedActivities& keyed) {
       if (!keyed.types[t][e].empty() && !(keyed.legacy && keyed.absent[t][e]))
         return "TypeError: sequence item " + std::to_string(e) + ": expected str instance, " + keyed.types[t][e] +
                " found";
+  return {};
+}
+
+// The same reads as /api/evaluate's ETConformance precisions make them
+// (round JM, observed black-box; precision_utils.get_log_prefixes): every
+// event's key first (KeyError for an event of the legacy log without it),
+// then each trace's prefixes in turn, joining trace[0:i] (a TypeError at
+// its object that is no str) and adding trace[i] to a set (a dict is
+// unhashable). Empty when every read passes.
+std::string legacy_prefix_error(const minera::FrameKeyedActivities& keyed, const std::string& key) {
+  if (keyed.legacy)
+    for (const auto& absent : keyed.absent)
+      for (const bool gap : absent)
+        if (gap) return "KeyError: " + minera::detail::frame_python_str_repr(key == "activity" ? "concept:name" : key);
+  for (const auto& types : keyed.types)
+    for (std::size_t i = 1; i < types.size(); ++i) {
+      if (!types[i - 1].empty())
+        return "TypeError: sequence item " + std::to_string(i - 1) + ": expected str instance, " + types[i - 1] +
+               " found";
+      if (types[i] == "dict") return "TypeError: unhashable type: 'dict'";
+    }
   return {};
 }
 
@@ -14985,6 +15150,15 @@ void handle_evaluate(const httplib::Request& request,
     std::optional<minera::EventLog> evaluation_csv_log;
     std::function<void()> token_key_checks;
     std::string evaluation_alignment_key, align_precision_key_error;
+    // The ETConformance precisions read the prefixes only (no variant sort,
+    // round JL): a keyed log's absent keys raise there, after Align-
+    // ETConformance's soundness check (round JM).
+    const bool prefix_reads = params.family == minera::EvaluationFamily::kPrecision &&
+                              params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN;
+    const auto precision_reads_error = [&] {
+      return prefix_reads ? legacy_prefix_error(*evaluation_legacy, evaluation_alignment_key)
+                          : legacy_precision_error(*evaluation_legacy);
+    };
     // The POWL net keyed by the log's objects (round HM): pm4py's
     // ETConformance precision joins them as on the Alpha net (round HG).
     if (!model_only && adapter == "log" && miner == "powl" && !session->powl_precision_error.empty() &&
@@ -15000,7 +15174,7 @@ void handle_evaluate(const httplib::Request& request,
         evaluation_alignment_key = replay_key;
         const auto model_key = std::string(model_activity);
         if (session->active_source->file().format == "xes") {
-          evaluation_legacy = legacy_replay_keyed(*shape, replay_key, model_key, !deferred_key_checks);
+          evaluation_legacy = legacy_replay_keyed(*shape, replay_key, model_key, !deferred_key_checks && !prefix_reads);
           if (evaluation_legacy && miner == "alpha" && !session->alpha_short_loops)
             rename_alpha_replay(alpha_model_names(*shape, model_key), evaluation_legacy->log);  // round JJ
           if (evaluation_legacy)
@@ -15039,11 +15213,11 @@ void handle_evaluate(const httplib::Request& request,
                params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN &&
                params.precision_variant != minera::PrecisionVariant::ALIGN_ETCONFORMANCE) ||
               params.family == minera::EvaluationFamily::kComposite)
-            if (const auto error = legacy_precision_error(*evaluation_legacy); !error.empty())
+            if (const auto error = precision_reads_error(); !error.empty())
               throw std::invalid_argument(error);
           if (params.family == minera::EvaluationFamily::kPrecision &&
               params.precision_variant == minera::PrecisionVariant::ALIGN_ETCONFORMANCE)
-            align_precision_key_error = legacy_precision_error(*evaluation_legacy);
+            align_precision_key_error = precision_reads_error();
         }
       }
     // The flat adapters of a CSV upload's log shape keyed by a typed column
@@ -15051,22 +15225,72 @@ void handle_evaluate(const httplib::Request& request,
     // pandas DataFrame, its event stream or a Polars LazyFrame, against the
     // net mined on the log shape (csv_log_keyed_replay_in's CsvFlatShape).
     bool flat_keyed = false;
+    // pm4py's alignment-based fitness and Align-ETConformance check the
+    // net's easy soundness before they read their input (round JM, observed
+    // black-box): an unsound net reports that before the input's errors.
+    const auto unsound_first = [&] {
+      const bool aligned = (params.family == minera::EvaluationFamily::kReplayFitness &&
+                            params.replay_fitness_variant != minera::ReplayFitnessVariant::TOKEN_BASED) ||
+                           (params.family == minera::EvaluationFamily::kPrecision &&
+                            params.precision_variant == minera::PrecisionVariant::ALIGN_ETCONFORMANCE);
+      if (!aligned) return false;
+      const bool precision = params.family == minera::EvaluationFamily::kPrecision;
+      const auto& initial = precision ? params.precision_options.initial_marking : params.replay_fitness_options.initial_marking;
+      const auto& final = precision ? params.precision_options.final_marking : params.replay_fitness_options.final_marking;
+      return !minera::final_marking_reachable(selected, initial, final);
+    };
     if (!model_only && adapter != "log" && (miner == "alpha" || miner == "heuristic") &&
         !present("evaluation_case_id_attribute"))
-      if (const auto* shape = session_log_shape(*session); shape && session->active_source->file().format == "csv") {
+      if (const auto* shape = session_log_shape(*session);
+          shape && (session->active_source->file().format == "csv" || session->active_source->file().format == "xes")) {
         const auto model_key = std::string(model_activity);
         const auto replay_key = present("evaluation_activity_attribute")
             ? audited_param_value(request, "evaluation_activity_attribute") : model_key;
         const auto flat = adapter == "dataframe" ? minera::detail::CsvFlatShape::kPandas
             : adapter == "stream" ? minera::detail::CsvFlatShape::kStream : minera::detail::CsvFlatShape::kPolars;
-        evaluation_legacy = minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, sorted_variants, flat);
-        if (evaluation_legacy) {
-          flat_keyed = true;
-          evaluation_alignment_key = replay_key;
-          if (deferred_key_checks)
+        if (session->active_source->file().format == "csv") {
+          evaluation_legacy = minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, sorted_variants, flat);
+          if (evaluation_legacy && deferred_key_checks)
             token_key_checks = [shape, replay_key, model_key, flat] {
               (void)minera::detail::csv_log_keyed_replay_in(*shape, replay_key, model_key, true, flat);
             };
+        } else if (flat == minera::detail::CsvFlatShape::kStream) {
+          // An XES upload's event stream (round JM, observed black-box):
+          // convert_to_event_stream of the legacy log, regrouped by case id,
+          // holds the legacy objects the log path replays.
+          // Its events of an unnamed trace have no case id to regroup by.
+          if (minera::legacy_keyed_activities_in(*shape, replay_key, model_key))
+            for (const auto& trace : shape->traces)
+              if (!trace.has_case_id() && !trace.events.empty() && !unsound_first())
+                throw std::invalid_argument("KeyError: 'case:concept:name'");
+          evaluation_legacy = legacy_replay_keyed(*shape, replay_key, model_key, !deferred_key_checks && !prefix_reads);
+          if (evaluation_legacy && deferred_key_checks)
+            token_key_checks = [shape, replay_key, keyed = &*evaluation_legacy] {
+              check_legacy_replay_keyed(*keyed, *shape, replay_key);
+            };
+        } else {
+          // Its pandas frame and Polars copy hold the frame's own objects
+          // (xes_flat_keyed_replay_in).
+          const auto view = cached_source_view(*session, flat == minera::detail::CsvFlatShape::kPandas
+                                                             ? minera::EventDataKind::kEventTable
+                                                             : minera::EventDataKind::kLazyEventTable);
+          try {
+            evaluation_legacy = xes_flat_keyed_replay_in(view, *shape, replay_key, model_key, sorted_variants);
+          } catch (const std::invalid_argument&) {
+            if (!unsound_first()) throw;
+            evaluation_legacy.reset();
+          }
+          if (evaluation_legacy && deferred_key_checks)
+            token_key_checks = [view, shape, replay_key, model_key] {
+              (void)xes_flat_keyed_replay_in(view, *shape, replay_key, model_key, true);
+            };
+        }
+        if (evaluation_legacy && session->active_source->file().format == "xes" && miner == "alpha" &&
+            !session->alpha_short_loops)
+          rename_alpha_replay(alpha_model_names(*shape, model_key), evaluation_legacy->log);  // round JJ
+        if (evaluation_legacy) {
+          flat_keyed = true;
+          evaluation_alignment_key = replay_key;
           evaluation_log = &evaluation_legacy->log;
           for (auto* key : {&params.replay_fitness_options.activity_attribute, &params.precision_options.activity_attribute,
                             &params.generalization_options.activity_attribute, &params.composite_options.activity_attribute})
@@ -15075,11 +15299,11 @@ void handle_evaluate(const httplib::Request& request,
                params.precision_variant != minera::PrecisionVariant::AUTOMATON_AFTER_ALIGN &&
                params.precision_variant != minera::PrecisionVariant::ALIGN_ETCONFORMANCE) ||
               params.family == minera::EvaluationFamily::kComposite)
-            if (const auto error = legacy_precision_error(*evaluation_legacy); !error.empty())
+            if (const auto error = precision_reads_error(); !error.empty())
               throw std::invalid_argument(error);
           if (params.family == minera::EvaluationFamily::kPrecision &&
               params.precision_variant == minera::PrecisionVariant::ALIGN_ETCONFORMANCE)
-            align_precision_key_error = legacy_precision_error(*evaluation_legacy);
+            align_precision_key_error = precision_reads_error();
         }
       }
     if (!model_only && adapter != "log" && !flat_keyed) {
@@ -15106,6 +15330,58 @@ void handle_evaluate(const httplib::Request& request,
         params.composite_options.case_id_attribute = case_id;
       }
     }
+    // An XES upload with unnamed traces (round JM, observed black-box): the
+    // event stream of its legacy log has no case id to regroup those events
+    // by (KeyError), the pandas frame's groupby leaves them out and the
+    // Polars copy groups them as one case (xes_frame_replay_log); the
+    // frame's cases replay in that order. Kept as before where a label is
+    // missing (pandas' NaN, Polars' None).
+    std::optional<minera::detail::XesFrameReplayLog> unnamed_frame;
+    if (!model_only && adapter != "log" && !flat_keyed && (miner == "alpha" || miner == "heuristic") &&
+        !present("evaluation_case_id_attribute") && session->active_source &&
+        session->active_source->file().format == "xes" &&
+        session->active_source->selected_kind() == minera::EventDataKind::kEventLog)
+      if (const auto* shape = session_log_shape(*session);
+          shape && std::any_of(shape->traces.begin(), shape->traces.end(), [](const auto& trace) {
+            return !trace.has_case_id() && !trace.events.empty();
+          })) {
+        if (adapter == "stream" && !unsound_first()) throw std::invalid_argument("KeyError: 'case:concept:name'");
+        const auto view = cached_source_view(*session, adapter == "dataframe" ? minera::EventDataKind::kEventTable
+                                                                              : minera::EventDataKind::kLazyEventTable);
+        auto key = params.replay_fitness_options.activity_attribute;
+        if (key.empty() || key == "activity") key = "concept:name";
+        std::optional<minera::detail::XesFrameReplayLog> regrouped;
+        if (adapter != "stream") try {
+          minera::detail::check_xes_frame_replay_columns(view, "case:concept:name", key);
+          regrouped = minera::detail::xes_frame_replay_log(view, "case:concept:name", key, false);
+        } catch (const std::invalid_argument&) {
+          if (!unsound_first()) throw;
+        }
+        auto grouped = regrouped ? std::move(*regrouped) : minera::detail::XesFrameReplayLog{};
+        // Only text labels: a key holding other objects keeps its own path.
+        bool complete = regrouped && (key == "concept:name" || !minera::legacy_keyed_activities_in(*shape, key, key));
+        for (auto& trace : grouped.log.traces)
+          for (auto& event : trace.events) {
+            if (event.activity_state != minera::FirstClassAttributeState::kPresent) complete = false;
+            event.activity_source_key.clear();
+            event.activity_attribute.reset();
+          }
+        if (complete) {
+          unnamed_frame = std::move(grouped);
+          evaluation_log = &unnamed_frame->log;
+          for (auto* options_key : {&params.replay_fitness_options.activity_attribute,
+                                    &params.precision_options.activity_attribute,
+                                    &params.generalization_options.activity_attribute,
+                                    &params.composite_options.activity_attribute})
+            *options_key = "concept:name";
+          for (auto* case_key : {&params.replay_fitness_options.case_id_attribute,
+                                 &params.precision_options.case_id_attribute,
+                                 &params.generalization_options.case_id_attribute,
+                                 &params.composite_options.case_id_attribute})
+            *case_key = "case:concept:name";
+          flat_keyed = true;
+        }
+      }
     // The session's POWL and heuristics nets replay under pm4py's names, and
     // the POWL net's silent paths follow its converter's arc order (round GF).
     std::optional<std::vector<std::vector<std::size_t>>> replay_outgoing;

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JL (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JM (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14539,6 +14539,89 @@ manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 753/753 (-j3, 35 min), then the JK and
 new JL tests via ctest 2/2.
 Harness and probes: `review-harness/round-jl/`.
+
+Round JM re-reviewed JL. JL's CI run 48848930227 passed on every job
+(Linux, macOS, Windows, the parity verifier, the frontend and the script
+tests).
+Main target: /api/evaluate's flat input adapters (dataframe, stream,
+lazyframe) on XES uploads, keyed by typed attributes and by concept:name
+(Alpha, Heuristics++, classic heuristics; every evaluation family and the
+alignment-based variants), on banks with gaps, repeated trace names and
+unnamed traces.
+JM1 the flat adapters of an XES upload's log shape keyed by a typed
+attribute ignored the key: pm4py evaluates read_xes' frame (pandas), its
+Polars copy, or the event stream of the legacy log against the net mined on
+the merged legacy log. `xes_flat_keyed_replay_in` builds the frame's cases
+as the token replay groups them (`xes_frame_replay_log`: pandas' sorted
+groupby without the unnamed traces, Polars' first-row order with them as
+one case) and each cell as its column holds it (`frame_key_column`: an int
+of a float64 column the float it rounds to, a fresh NaN per float64 gap,
+NaT in a datetime64 column, a shared NaN in a str or object column, None
+for a valueless key there; the Polars copy's gaps None, its str and object
+columns str() of each value, dates datetime.datetime); a cell takes the
+label of the model object it equals, a NaN of the log never (each its own
+object; the label set holds the log's NaN labels too). The stream adapter
+replays the legacy objects (`legacy_replay_keyed`, as the log path).
+JM2 unnamed traces on the flat adapters, whatever the key: the event
+stream of the legacy log has no case id to regroup them (KeyError:
+'case:concept:name'), pandas' groupby leaves them out, the Polars copy makes
+them one case; with every trace unnamed the frames lack the case column
+(pandas' KeyError, Polars' ColumnNotFoundError at the group_by). The
+alignment-based fitness and Align-ETConformance check the net's easy
+soundness first: an unsound net reports that before these errors
+(`unsound_first` in `handle_evaluate`).
+JM3 the ETConformance precisions of a keyed XES log (log and stream
+adapters) read every event's key before the prefixes' joins
+(`legacy_prefix_error`: KeyError for an absent key, then the join's
+TypeError, a dict as the next activity unhashable), without the variant
+sort; Align-ETConformance after its soundness check (Minera raised the
+KeyError before it).
+Sweeps (`jm/ct/evh.py` = round JL's evh.py with MERGE=1; banks hfA (100),
+new `jm/banks/jmG` (80, gaps), `jmU` (60, gaps, repeated and unnamed
+traces), `jmD` (60, repeated names), `jmH` (120, gaps in K1..K4 only, 40
+with unnamed traces)): the three flat adapters keyed K1..K6 11,862 per lane
+equal (before: 1,449 to 1,548 diffs and 3,355 one-sided errors per lane);
+concept:name on unnamed traces 3,240 per lane; evaluation key K1 (gaps) on
+nets keyed K5/K6, log, dataframe and stream 3,084 each. Final EMIT lanes:
+39,045 judgments.
+Declared: pm4py's ETConformance precisions on a pandas frame take the start
+activities from the frame's EventLog conversion, which keeps the unnamed
+traces as one NaN case (131 judgments on `jmU`/`jmH`; Minera's precision
+has no hook for an extra start activity); the Polars None cell firing the
+silent transition `trans_map[None]` (124 judgments with the evaluation key
+K1 on heuristics nets, as JL).
+Found, next round: /api/replay-token-workbench on XES uploads with repeated
+trace names merges them on the log adapter (pm4py's legacy log keeps them
+apart) and orders the lazyframe cases otherwise, for every key; keyed by a
+typed attribute, its lazyframe adapter reads object and str columns as
+typed objects where the Polars copy holds str() (text that matches the
+PNML labels), and its pandas and Polars adapters raise "unordered activity
+variant keys" where pm4py replays or raises the variant sort's TypeError
+(`jm/ct/tw.py`, out/tw1..tw3).
+Suite: the new JM test (`minera_server_review_jm_tests`, 484 cases, each
+matched to pm4py when generated; 468 fail on JL's binary). The 16 manifests
+replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 754/754 (-j3, 25 min), then the JL and
+new JM tests via ctest 2/2.
+Harness and probes: `review-harness/round-jm/`.
+
+Next round (JN) should start by re-reviewing round JM:
+
+- JM's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); /api/replay-token-workbench (and the alignment workbench) on
+  XES uploads with repeated trace names and unnamed traces, every key; its
+  keyed lazyframe adapter (the Polars copy's str() of object and str
+  columns), the pandas and Polars variant sorts with gaps; the pandas
+  precision's start activities of unnamed traces; the Polars None cell
+  firing a silent transition (an evaluation hook for null labels);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JM (kept for its older items):
 
 Next round (JM) should start by re-reviewing round JL:
 
