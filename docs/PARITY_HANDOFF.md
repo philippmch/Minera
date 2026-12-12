@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JQ (2026-11-05 to 2026-12-12, cloud container)
+## Review-fix loop, rounds T–JR (2026-11-05 to 2026-12-12, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14827,6 +14827,73 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 758/758 (-j3, 18 min), then the JP and the
 two new JQ tests via ctest 3/3.
 Harness and probes: `review-harness/round-jq/`.
+
+Round JR re-reviewed JQ. JP's CI run 48917925527 passed every job
+(Windows included); JQ's run 48925853726 passed all but the Windows job,
+still running at the round's end.
+Main target: the request-owned workbenches that read an uploaded log as
+an `ActiveEventSource` (`prepare_active_event_source`) with an XES upload
+in the EventLog shape, against pm4py on read_xes' legacy log
+(`return_legacy_log_object=True`), the reference the earlier sweeps of
+these workbenches already used, on JM's banks with repeated and unnamed
+trace names (jmD, jmU, jmH; 240 files).
+JR1 the log skeleton, Declare, footprints, playout and Monte Carlo
+workbenches read the merged frame cases (traces that share a name joined
+into the first), so per-trace conformance results, diagnostics frames and
+trace footprints lost traces, and the fitted stochastic activation weights
+and the case arrival average counted merged cases. They now read the
+legacy log (`prepare_active_event_source(..., xes_legacy_log=true)`:
+`ActiveEventSource::from_log` of the unmerged import, the frame's column
+types attached), as the token replay and duration workbenches do since
+JN/JQ. Before: footprints 1,722 differences, Declare 655 (five case keys),
+log skeleton diagnostics 228, playout weights and Monte Carlo fit 130
+each; after: every lane equal (`jr/ct/fpwb2.py`, `dcdiag.py`, `lsdiag.py`
+from round HT, `fitw.py`, `mcfit.py`).
+JR2 the LTL filter workbench's imported XES source follows pm4py's
+DataFrame `ltl_checker` on read_xes' frame (its established reference:
+the merged frame cases are right there), but it ignored the checker's
+column selection and its case-less rows. Now (`filter_imported_xes_ltl`):
+the selected columns (case id, attribute, then the resource column for
+the four eyes and different persons filters, or `time:timestamp` with
+timestamps) raise pandas' `KeyError: "[...] not in index"` (a label
+missing twice listed once; `None of [Index([...], dtype='str')] are in the
+[columns]` when none exists; no case column when no trace has a case id);
+a resource key equal to the attribute key raises pandas' `ValueError:
+cannot reindex on an axis with duplicate labels`; the rows of a trace
+without a case id never join a case (pandas' `dropna` after the joins), so
+the positive filters and the four eyes principle drop them and the other
+negative filters keep them. Sweeps (`jr/ct/ltlf.py`, variants 0..3, both
+polarities, attribute and resource keys concept:name, K1, K6, K9, R9):
+20,160 judgments equal (before, on the first of the three key sets, 4,927
+of 10,080 differed).
+Declared: the decision workbench reads the merged source log too, but its
+decision tables are Minera's own (no pm4py counterpart to compare); the
+embedding workbench's sources are native JSON or tables. Not reproduced:
+a NaN unknown activity of a float64 column in the duration workbench
+(pm4py's diagnoses came out empty on every probe, `jr/banks/jrM`).
+Suite: the new JR test (`minera_server_review_jr_tests`, 322 cases, 271
+fail on JQ's binary),
+each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 760/760 (-j3, 19 min), then the JQ and the
+new JR tests via ctest 3/3.
+Harness and probes: `review-harness/round-jr/`.
+
+Next round (JS) should start by re-reviewing round JR:
+
+- JR's CI run (and JQ's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the LTL filter workbench's CSV imports (blank case cells,
+  missing columns) against the same DataFrame checker; the decision
+  workbench's source log shape (merged or legacy, a product decision);
+  the composite evaluation's precision on unnamed traces;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JR (kept for its older items):
 
 Next round (JR) should start by re-reviewing round JQ:
 

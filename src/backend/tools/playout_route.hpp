@@ -199,7 +199,7 @@ void handle_playout_workbench(const httplib::Request& request,
         stage = "preparation_error";
         auto params = minera::parse_mine_params(field, supplied);
         const auto& log_file = request.get_file_value("log");
-        source = prepare_active_event_source(request, log_file.content, log_file.filename, params);
+        source = prepare_active_event_source(request, log_file.content, log_file.filename, params, nullptr, false, true);
         source_before = source_snapshot();
         (void)source->checked_log();
       }

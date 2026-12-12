@@ -220,7 +220,7 @@ void bind_imported_csv_source_selectors(const minera::CsvEventData& data,
 minera::ActiveEventSource prepare_active_event_source(
     const httplib::Request& request, const std::string& bytes,
     const std::string& dataset, minera::MineParams& params,
-    std::string* paired_csv_error = nullptr, bool allow_legacy_csv_log = false) {
+    std::string* paired_csv_error = nullptr, bool allow_legacy_csv_log = false, bool xes_legacy_log = false) {
   auto format = active_source_field(request, "mining_input_format");
   if (format.empty()) format = "auto";
   if (format != "auto" && format != "table")
@@ -280,8 +280,15 @@ minera::ActiveEventSource prepare_active_event_source(
     if (xes) {
       auto xes_options = params.xes;
       xes_options.cancelled = cancelled;
-      return minera::ActiveEventSource::from_xes_frame(minera::import_xes_event_log(input, xes_options),
-          std::move(file), selectors, kind, cancelled);
+      auto imported = minera::import_xes_event_log(input, xes_options);
+      // A workbench's EventLog of an XES upload is read_xes' legacy log
+      // (round JR, observed black-box): the file's traces as they stand,
+      // traces that share a name apart; the frame's columns type its objects.
+      if (xes_legacy_log && kind == minera::EventDataKind::kEventLog) {
+        imported.dataframe_columns = std::make_shared<minera::DataFrameColumns>(minera::xes_dataframe_columns(imported));
+        return minera::ActiveEventSource::from_log(std::move(imported), std::move(file), selectors, kind);
+      }
+      return minera::ActiveEventSource::from_xes_frame(std::move(imported), std::move(file), selectors, kind, cancelled);
     }
     try {
       auto csv_options = params.csv;

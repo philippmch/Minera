@@ -178,7 +178,7 @@ void handle_original_log_skeleton_workbench(const httplib::Request& request,
       else if (operation == "conformance_trace") trace = minera::parse_declare_workbench_trace_json(input_file->content);
       else if (operation == "conformance_variants") variants = minera::parse_log_skeleton_workbench_variants_json(input_file->content);
       else {
-        source = prepare_active_event_source(request, input_file->content, input_file->filename, imports);
+        source = prepare_active_event_source(request, input_file->content, input_file->filename, imports, nullptr, false, true);
         source_before = source_snapshot();
         (void)source->selected_view();
         // pm4py reads a CSV upload's table shapes as format_dataframe's frame,

@@ -717,12 +717,55 @@ std::string exact_filter_discovery_response(const ExactFilterDiscoveryContext& c
 
 namespace {
 EventDataKind imported_kind(std::string_view name){if(name.empty()||name=="log")return EventDataKind::kEventLog;if(name=="stream")return EventDataKind::kEventStream;if(name=="dataframe")return EventDataKind::kEventTable;if(name=="lazyframe")return EventDataKind::kLazyEventTable;invalid("mining_input_shape must be log,stream,dataframe,lazyframe");}
-EventLog imported_ltl_log(std::string_view bytes,const std::string& filename,const FieldLookup& field,const FieldPresence& supplied,std::string& detected){auto p=parse_mine_params(field,supplied);ActiveSourceSelectors selectors;const auto literal=supplied("mining_selectors_json")?parse_workflow_selector_strings_json(field("mining_selectors_json")):std::map<std::string,std::string>{};const auto format=field("mining_input_format");if(!format.empty()&&format!="auto"&&format!="table")invalid("mining_input_format must be auto or table");const auto kind=imported_kind(field("mining_input_shape"));
+EventLog imported_ltl_log(std::string_view bytes,const std::string& filename,const FieldLookup& field,const FieldPresence& supplied,std::string& detected,std::optional<std::vector<std::string>>* frame_columns=nullptr,std::string* case_key=nullptr){auto p=parse_mine_params(field,supplied);ActiveSourceSelectors selectors;const auto literal=supplied("mining_selectors_json")?parse_workflow_selector_strings_json(field("mining_selectors_json")):std::map<std::string,std::string>{};const auto format=field("mining_input_format");if(!format.empty()&&format!="auto"&&format!="table")invalid("mining_input_format must be auto or table");const auto kind=imported_kind(field("mining_input_shape"));
  const auto override_selectors=[&]{for(const auto& [key,value]:literal){if(key=="case_id_key")selectors.case_id_key=value;else if(key=="activity_key")selectors.activity_key=value;else if(key=="timestamp_key")selectors.timestamp_key=value;else if(key=="resource_key")selectors.resource_key=value;else if(key=="lifecycle_key")selectors.lifecycle_key=value;else invalid("unknown mining source selector "+key);}};
  if(format=="table"){detected="table";override_selectors();auto source=ActiveEventSource::from_table(parse_embedding_workbench_table_json(bytes),{filename,"table",std::string(bytes)},selectors,kind);return source.checked_log();}
  std::string lower=filename;for(auto& c:lower)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));const auto start=bytes.find_first_not_of(" \r\n\t");const bool xes=lower.ends_with(".xes")||lower.ends_with(".xes.gz")||(start!=std::string_view::npos&&bytes[start]=='<');std::istringstream input{std::string(bytes)};
- if(xes){detected="xes";selectors={"case:"+p.xes.case_attribute,p.xes.activity_attribute,p.xes.timestamp_attribute,p.xes.resource_attribute,p.xes.lifecycle_attribute};override_selectors();p.xes.case_attribute=selectors.case_id_key.starts_with("case:")?selectors.case_id_key.substr(5):selectors.case_id_key;p.xes.activity_attribute=selectors.activity_key;p.xes.timestamp_attribute=selectors.timestamp_key;p.xes.resource_attribute=selectors.resource_key;p.xes.lifecycle_attribute=selectors.lifecycle_key;auto source=ActiveEventSource::from_xes_frame(import_xes_event_log(input,p.xes),{filename,"xes",std::string(bytes)},selectors,kind);return source.checked_log();}
+ if(xes){detected="xes";selectors={"case:"+p.xes.case_attribute,p.xes.activity_attribute,p.xes.timestamp_attribute,p.xes.resource_attribute,p.xes.lifecycle_attribute};override_selectors();p.xes.case_attribute=selectors.case_id_key.starts_with("case:")?selectors.case_id_key.substr(5):selectors.case_id_key;p.xes.activity_attribute=selectors.activity_key;p.xes.timestamp_attribute=selectors.timestamp_key;p.xes.resource_attribute=selectors.resource_key;p.xes.lifecycle_attribute=selectors.lifecycle_key;auto source=ActiveEventSource::from_xes_frame(import_xes_event_log(input,p.xes),{filename,"xes",std::string(bytes)},selectors,kind);if(frame_columns)*frame_columns=source.checked_table().columns;if(case_key)*case_key=selectors.case_id_key;return source.checked_log();}
  detected="csv";selectors={p.csv.case_id_column,p.csv.activity_column,p.csv.timestamp_column,p.csv.resource_column,p.csv.lifecycle_column};override_selectors();p.csv.case_id_column=selectors.case_id_key;p.csv.activity_column=selectors.activity_key;p.csv.timestamp_column=selectors.timestamp_key;p.csv.resource_column=selectors.resource_key;p.csv.lifecycle_column=selectors.lifecycle_key;auto source=ActiveEventSource::from_csv(import_csv_event_data(input,p.csv),{filename,"csv",std::string(bytes)},selectors,kind);return source.checked_log();
+}
+}
+namespace {
+// pandas' KeyError text for a column selection (round JR, observed black-box):
+// the missing labels in selection order, or every label when none exists.
+std::string py_text_repr(const std::string& text){const bool single=text.find('\'')!=std::string::npos&&text.find('"')==std::string::npos;const char quote=single?'"':'\'';std::string out(1,quote);for(const char c:text){if(c=='\\'||c==quote)out+='\\';out+=c;}out+=quote;return out;}
+void check_ltl_frame_columns(const std::vector<std::string>& columns,const std::vector<std::string>& selection){
+  std::vector<std::string> missing;for(const auto& name:selection)if(std::find(columns.begin(),columns.end(),name)==columns.end()&&std::find(missing.begin(),missing.end(),name)==missing.end())missing.push_back(name);
+  std::size_t absent=0;for(const auto& name:selection)absent+=std::find(columns.begin(),columns.end(),name)==columns.end();
+  if(missing.empty())return;
+  const auto& shown=absent==selection.size()?selection:missing;std::string listed="[";for(std::size_t i=0;i<shown.size();++i){if(i)listed+=", ";listed+=py_text_repr(shown[i]);}listed+="]";
+  const std::string message=absent==selection.size()?"None of [Index("+listed+", dtype='str')] are in the [columns]":listed+" not in index";
+  throw std::invalid_argument("KeyError: "+py_text_repr(message));
+}
+// pm4py's DataFrame ltl_checker on an imported XES upload (round JR, observed
+// black-box): its columns are selected first (case id, attribute, then the
+// timestamp or resource column), and the rows of a trace without a case id
+// never join a case: the positive filters and the four eyes principle drop
+// them, the other negative filters keep them.
+EventLog filter_imported_xes_ltl(const EventLog& source,const LtlFilterOptions& options,const std::vector<std::string>& columns,const std::string& case_key){
+  const auto attribute=options.attribute_key.empty()?std::string("concept:name"):options.attribute_key;
+  const auto resource=options.resource_key.empty()?std::string("org:resource"):options.resource_key;
+  std::vector<std::string> selection{case_key,attribute};
+  if(options.variant==LtlFilterVariant::kFourEyes||options.variant==LtlFilterVariant::kAttributeValueDifferentPersons)selection.push_back(resource);
+  else if(options.variant==LtlFilterVariant::kEventuallyFollows&&(options.enable_timestamp||!options.timestamp_diff_boundaries.empty()))selection.push_back("time:timestamp");
+  // read_xes gives no case column when no trace has a case id.
+  bool named=false;for(const auto& trace:source.traces)named=named||trace.case_id_state!=FirstClassAttributeState::kMissing;
+  auto present=columns;if(!named)present.erase(std::remove(present.begin(),present.end(),case_key),present.end());
+  check_ltl_frame_columns(present,selection);
+  // The same column selected twice: the resource filters compare a
+  // two-column frame, which pandas cannot align.
+  if(selection.size()==3&&selection[2]==attribute&&(options.variant==LtlFilterVariant::kFourEyes||options.variant==LtlFilterVariant::kAttributeValueDifferentPersons))
+    throw std::invalid_argument("ValueError: cannot reindex on an axis with duplicate labels");
+  bool unnamed=false;for(const auto& trace:source.traces)unnamed=unnamed||trace.case_id_state==FirstClassAttributeState::kMissing;
+  if(!unnamed)return filter_ltl_event_log(source,options,LtlInputShape::kImportedTable);
+  EventLog single=source;single.traces.clear();EventLog result=single;
+  const bool keep_unnamed=!options.positive&&options.variant!=LtlFilterVariant::kFourEyes;
+  for(const auto& trace:source.traces){
+    if(trace.case_id_state==FirstClassAttributeState::kMissing){if(keep_unnamed)result.traces.push_back(trace);continue;}
+    single.traces.assign(1,trace);
+    if(!filter_ltl_event_log(single,options,LtlInputShape::kImportedTable).traces.empty())result.traces.push_back(trace);
+  }
+  return result;
 }
 }
 DiscoveryWorkbenchResponse execute_exact_ltl_filter(const std::vector<DiscoveryWorkbenchPart>& parts,const std::vector<DiscoveryWorkbenchPart>& query,std::string_view input_order,std::string_view transport_error){
@@ -735,11 +778,11 @@ DiscoveryWorkbenchResponse execute_exact_ltl_filter(const std::vector<DiscoveryW
   for(const auto& p:all){const bool ltl=p.name=="ltl_options_json"||p.name=="ltl_options_file"||p.name=="ltl_attribute_values_json"||p.name=="ltl_attribute_values_file"||std::find(std::begin(ltl_legacy),std::end(ltl_legacy),p.name)!=std::end(ltl_legacy);if(p.name!="operation"&&p.name!="source_file"&&p.name!="source_format"&&!ltl&&!imports.contains(p.name))invalid("unknown original LTL control: "+p.name);if(!fields.emplace(p.name,&p).second)invalid("duplicate original LTL control: "+p.name);if(p.name.ends_with("_file")&&!p.file)invalid(p.name+" requires an actual File");}
   if(!supplied("source_file"))invalid("original LTL requires source_file");if(supplied("operation")&&field_value("operation")!="filter_ltl")invalid("operation must be filter_ltl");if(format!="native_log"&&format!="import")invalid("source_format must be native_log or import");for(const auto& key:imports)if(format=="native_log"&&supplied(key))invalid("source import control is inapplicable: "+key);
   const auto parsed=parse_mine_params(field_value,supplied);options=parsed.ltl.value_or(LtlFilterOptions{});options_before=serialize_exact_ltl_options_json(*options);options_after=options_before;
-  phase="source_parse_error";source=format=="native_log"?parse_exact_ltl_log_json(original_source):imported_ltl_log(original_source,filename,field_value,supplied,detected);before=serialize_embedding_workbench_raw_log_json(*source);after=before;
+  phase="source_parse_error";std::optional<std::vector<std::string>> frame_columns;std::string frame_case_key;source=format=="native_log"?parse_exact_ltl_log_json(original_source):imported_ltl_log(original_source,filename,field_value,supplied,detected,&frame_columns,&frame_case_key);before=serialize_embedding_workbench_raw_log_json(*source);after=before;
   phase="native_error";entered=true;
   // A native log JSON arrives as an EventLog object and follows pm4py's EventLog
   // ltl_checker; an imported CSV/XES file follows its DataFrame checker.
-  result=filter_ltl_event_log(*source,*options,format=="native_log"?LtlInputShape::kEventLogObject:LtlInputShape::kImportedTable);returned=true;
+  result=frame_columns?filter_imported_xes_ltl(*source,*options,*frame_columns,frame_case_key):filter_ltl_event_log(*source,*options,format=="native_log"?LtlInputShape::kEventLogObject:LtlInputShape::kImportedTable);returned=true;
  }catch(const std::exception& e){error=e.what();type=dynamic_cast<const std::invalid_argument*>(&e)?"invalid_argument":dynamic_cast<const std::out_of_range*>(&e)?"out_of_range":dynamic_cast<const std::overflow_error*>(&e)?"overflow_error":"native_error";}
  if(source)after=serialize_embedding_workbench_raw_log_json(*source);if(options)options_after=serialize_exact_ltl_options_json(*options);
  const auto artifact=[&](const std::string& name,const auto& produce){try{artifacts[name]=produce();}catch(const std::exception& e){artifact_errors[name]=e.what();}};
