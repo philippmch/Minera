@@ -141,6 +141,11 @@ struct PrecisionOptions {
   // Token replay's per-place silent-path tie order (see TokenReplayOptions).
   // PNML document entry points default it to the imported arc order.
   std::optional<std::vector<std::vector<std::size_t>>> place_outgoing_transition_order;
+  // Labels that join the log's start activities in both ETConformance
+  // variants (pm4py's pandas precision reads its start activities from the
+  // frame's EventLog conversion, where an XES upload's unnamed rows form one
+  // more case; round JQ).
+  std::vector<std::string> extra_start_activities;
   // Alignment-based variants poll it as AlignmentOptions::cancelled does (and
   // ALIGN_ETCONFORMANCE before each prefix, throwing OperationCancelled).
   // Unset never cancels; token-based precision ignores it.

@@ -1,6 +1,58 @@
 #pragma once
 // Independent duration computations consume caller cohorts or saved event-level
 // diagnostics. This route never invokes token replay or publishes a session.
+
+std::optional<minera::EventLog> xes_frame_cases_log(const minera::EventTable& table, bool polars,
+                                                    const std::string& activity_key);
+
+// Round JQ (observed black-box on pm4py 2.7.22): the cases of an XES upload's
+// frame in the order the token replay workbench replays them
+// (xes_frame_cases_log: pandas' sorted groupby without the unnamed rows, the
+// Polars copy's first-row order with them as one case), each event the source
+// log's event of that frame row, so that a saved workbench result's trace and
+// event indices name the cases it replayed. nullopt when the rows and events
+// do not pair up (the generic normalisation then reads the frame).
+std::optional<minera::EventLog> duration_xes_frame_log(const minera::ActiveEventSource& source, bool polars) {
+  const minera::EventTable* table = nullptr;
+  try {
+    table = &source.checked_table();
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  const auto& source_log = source.checked_log();
+  std::vector<std::pair<const minera::Trace*, const minera::Event*>> by_row(table->rows.size());
+  for (const auto& trace : source_log.traces)
+    for (const auto& event : trace.events) {
+      if (event.input_order >= by_row.size() || by_row[event.input_order].second) return std::nullopt;
+      by_row[event.input_order] = {&trace, &event};
+    }
+  for (const auto& [trace, event] : by_row)
+    if (!event) return std::nullopt;
+  std::optional<minera::EventLog> cases;
+  try {
+    cases = xes_frame_cases_log(*table, polars, "case:concept:name");
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  if (!cases) return std::nullopt;
+  minera::EventLog result = source_log;
+  result.traces.clear();
+  for (const auto& trace : cases->traces) {
+    if (trace.events.empty()) continue;
+    for (const auto& event : trace.events)
+      if (event.input_order >= by_row.size()) return std::nullopt;
+    minera::Trace out = *by_row[trace.events.front().input_order].first;
+    out.events.clear();
+    if (trace.case_id_state != minera::FirstClassAttributeState::kPresent) {
+      out.case_id.clear();
+      out.case_id_state = trace.case_id_state;
+    }
+    for (const auto& event : trace.events) out.events.push_back(*by_row[event.input_order].second);
+    result.traces.push_back(std::move(out));
+  }
+  return result;
+}
+
 void handle_replay_duration_workbench(const httplib::Request& request, httplib::Response& response) {
  try {
   if(!request.is_multipart_form_data()||!request.has_file("log"))throw std::invalid_argument("duration analysis requires multipart log and analysis");
@@ -26,9 +78,10 @@ void handle_replay_duration_workbench(const httplib::Request& request, httplib::
   minera::EventLog source_log;
   std::optional<minera::EventTable> source_table;
   std::string detected_format="raw_log";
+  auto source_params=params;
   if(source_format=="raw_log")source_log=minera::parse_embedding_workbench_raw_log_json(file.content);
   else {
-   auto source_params=params;source=prepare_active_event_source(request,file.content,file.filename,source_params);
+   source=prepare_active_event_source(request,file.content,file.filename,source_params);
    source_log=source->checked_log();detected_format=source->file().format;
    if(detected_format!="xes")source_table=source->checked_table();
   }
@@ -58,9 +111,20 @@ void handle_replay_duration_workbench(const httplib::Request& request, httplib::
   // Preserve the ordinary imported CSV timestamp source for omitted controls.
   if(!analysis.timestamp_attribute&&source_format=="auto"&&detected_format=="csv"&&options.timestamp_attribute=="time:timestamp")options.timestamp_attribute=params.csv.timestamp_column;
   minera::EventLog log;
-  if(adapter=="log")log=source_log;
+  // Round JQ: an XES upload's log adapter is read_xes' legacy log (traces
+  // that share a name stay apart), as the token replay workbench reads it;
+  // its frames' cases come in that workbench's order.
+  std::optional<minera::EventLog> frame_cases;
+  if(source&&detected_format=="xes"&&(adapter=="dataframe"||adapter=="lazyframe"))frame_cases=duration_xes_frame_log(*source,adapter=="lazyframe");
+  // A CSV upload's log adapter is convert_to_event_log of its frame, whose
+  // events hold every column (a missing cell NaN), as the root-cause
+  // diagnostics read it (dataframe_frame_event_log).
+  if(adapter=="log")log=source&&detected_format=="xes"?workbench_xes_legacy_log(file.content,source_params):source?minera::dataframe_frame_event_log(source_log):source_log;
+  else if(frame_cases)log=std::move(*frame_cases);
   else if(adapter=="stream"){
-   const auto adapter_table=source?adapter_source_table(*source,source_table):source_table;const auto stream=adapter_table?minera::event_table_to_event_stream(*adapter_table):minera::event_log_to_event_stream(source_log);
+   // Round JQ: a CSV upload's stream holds the frame's cells (a missing cell
+   // NaN, not blank text), as the frame's EventLog conversion does.
+   const auto adapter_table=source?adapter_source_table(*source,source_table):source_table;const auto stream=source&&detected_format=="csv"?minera::event_log_to_event_stream(minera::dataframe_frame_event_log(source_log)):adapter_table?minera::event_table_to_event_stream(*adapter_table):minera::event_log_to_event_stream(source_log);
    log=minera::normalize_token_replay_event_log(minera::EventDataView(stream),options);
   }else if(adapter=="dataframe"){
    const auto adapter_table=source?adapter_source_table(*source,source_table):source_table;const auto table=adapter_table?*adapter_table:minera::event_log_to_table(source_log);
@@ -73,7 +137,26 @@ void handle_replay_duration_workbench(const httplib::Request& request, httplib::
   std::string result="{\"duration_diagnostics\":null,\"case_duration_seconds\":null,\"median_duration_seconds\":null}";
   std::string computation="{\"complete\":true,\"error\":null,\"error_type\":null,\"error_args\":[]}";
   const auto failure=[&](const std::exception& e,std::string type,std::string arg){computation="{\"complete\":false,\"error\":"+q(e.what())+",\"error_type\":"+q(type)+",\"error_args\":["+q(arg)+"]}";};
-  try{result=minera::serialize_replay_duration_workbench_result_json(log,document?&document->net:nullptr,analysis,options);}
+  try{
+   // Round JQ: on a frame pm4py's replay keys its problem traces by the
+   // variants' activity-only traces, which never equal a trace of the
+   // frame's EventLog conversion (Trace equality reads the case attributes),
+   // so diagnose_from_trans_fitness and diagnose_from_notexisting_activities
+   // report no cohort and read no event. The saved indices are still checked.
+   if(analysis.mode=="saved_diagnostics"&&(adapter=="dataframe"||adapter=="lazyframe")&&document&&analysis.has_saved_diagnostics){
+    for(const auto& trace:analysis.saved_diagnostics){
+     if(trace.trace_index>=log.traces.size())throw std::out_of_range("token replay duration: diagnostic trace index out of range");
+     const auto events=log.traces[trace.trace_index].events.size();
+     for(const auto& event:trace.event_diagnostics){
+      if(event.event_index>=events)throw std::out_of_range("token replay duration: diagnostic event index out of range");
+      for(const auto transition:event.transitions_with_problems)if(transition>=document->net.transitions().size())throw std::out_of_range("token replay duration: diagnostic transition index out of range");
+     }
+     for(const auto event:trace.unknown_event_indices)if(event>=events)throw std::out_of_range("token replay duration: unknown event index out of range");
+    }
+    minera::TokenReplayDurationDiagnostics empty;empty.timestamp_attribute=analysis.timestamp_attribute?*analysis.timestamp_attribute:options.timestamp_attribute;
+    result="{\"duration_diagnostics\":"+minera::serialize_replay_duration_diagnostics_json(empty)+",\"case_duration_seconds\":null,\"median_duration_seconds\":null}";
+   }else result=minera::serialize_replay_duration_workbench_result_json(log,document?&document->net:nullptr,analysis,options);
+  }
   catch(const minera::TokenReplayDurationError& e){failure(e,e.reference_type(),e.reference_args()[0]);}
   catch(const minera::TokenReplayKeyError& e){failure(e,e.reference_type(),e.reference_args()[0]);}
   catch(const std::out_of_range& e){failure(e,"std::out_of_range",e.what());}

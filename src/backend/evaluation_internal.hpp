@@ -35,8 +35,12 @@ struct AutomatonPrecisionScore {
 // names, arc order, the replay variant and the activity selector come from
 // `replay_options`. Throws std::runtime_error when a silent search budget is
 // exhausted.
+// `extra_start_activities` join the observed start activities (round JQ:
+// pm4py's pandas precision reads them from the frame's EventLog conversion,
+// where unnamed rows form one more case).
 double token_etconformance_precision(const EventLog& log, const PetriNet& net,
-                                     TokenReplayOptions replay_options);
+                                     TokenReplayOptions replay_options,
+                                     const std::vector<std::string>& extra_start_activities = {});
 
 // One step of a scored sequence: `text` is the event's string label (null or
 // typed activities have none); `identity` distinguishes label-less steps.
@@ -53,7 +57,8 @@ struct TokenPrecisionSequence {
 // exactly the steps they replayed.
 double token_etconformance_precision(const std::vector<TokenPrecisionSequence>& sequences,
                                      const PetriNet& net,
-                                     TokenReplayOptions replay_options);
+                                     TokenReplayOptions replay_options,
+                                     const std::vector<std::string>& extra_start_activities = {});
 
 // The distinct proper prefixes of token precision as a trie. Node 0 is the
 // empty prefix; node n > 0 extends parent[n] by one replayed event whose

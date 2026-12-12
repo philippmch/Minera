@@ -16032,6 +16032,29 @@ void handle_evaluate(const httplib::Request& request,
             event.activity_attribute.reset();
           }
         if (complete) {
+          // Round JQ (observed black-box): pm4py's pandas precisions read
+          // their start activities from the frame's EventLog conversion, where
+          // the unnamed rows form one more case: the first unnamed row's label
+          // joins them (the prefixes and the case count leave it out).
+          if (adapter == "dataframe")
+            if (const auto* table = view.table()) {
+              std::optional<std::size_t> case_at, activity_at;
+              for (std::size_t column = 0; column < table->columns.size(); ++column) {
+                if (table->columns[column] == "case:concept:name" && !case_at) case_at = column;
+                if (table->columns[column] == key && !activity_at) activity_at = column;
+              }
+              const auto cell = [&](const minera::EventTable::Row& row, std::size_t column) -> const minera::EventAttribute* {
+                return column < row.size() && row[column] ? &*row[column] : nullptr;
+              };
+              if (case_at && activity_at)
+                for (const auto& row : table->rows) {
+                  if (!minera::python::is_missing(minera::detail::frame_key_cell(cell(row, *case_at)))) continue;
+                  const auto* label = cell(row, *activity_at);
+                  if (label && !minera::python::is_missing(minera::detail::frame_key_cell(label)))
+                    params.precision_options.extra_start_activities.push_back(label->value);
+                  break;
+                }
+            }
           unnamed_frame = std::move(grouped);
           evaluation_log = &unnamed_frame->log;
           for (auto* options_key : {&params.replay_fitness_options.activity_attribute,

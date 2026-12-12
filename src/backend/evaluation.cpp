@@ -1559,7 +1559,7 @@ PrecisionResult evaluate_precision_impl(const EventLog& log, const PetriNet& net
     replay_options.consider_activities_not_in_model_in_fitness = false;
     replay_options.activity_attribute = activity_attribute;
     copy_token_markings(options, replay_options);
-    out.precision = detail::token_etconformance_precision(log, net, replay_options);
+    out.precision = detail::token_etconformance_precision(log, net, replay_options, options.extra_start_activities);
     out.token_result.precision = out.precision;
     out.token_result.activity_attribute = activity_attribute;
     out.token_result_is_precision_only = true;
@@ -1607,7 +1607,9 @@ PrecisionResult evaluate_precision_impl(const EventLog& log, const PetriNet& net
   if (variant == PrecisionVariant::ALIGN_ETCONFORMANCE) {
     const auto prefix_net = unit_output_net(net);
     const auto name_order = transitions_in_name_order(prefix_net, options.transition_names);
-    const auto prefixes = collect_prefixes(log, activity_attribute);
+    auto prefixes = collect_prefixes(log, activity_attribute);
+    if (const auto root = prefixes.find({}); root != prefixes.end())
+      root->second.observed.insert(options.extra_start_activities.begin(), options.extra_start_activities.end());
     double enabled_total = 0.0;
     double escaping_total = 0.0;
     for (const auto& [prefix, info] : prefixes) {
@@ -1680,7 +1682,8 @@ PrecisionResult evaluate_precision_impl(const EventLog& log, const PetriNet& net
 namespace detail {
 
 double token_etconformance_precision(const EventLog& log, const PetriNet& net,
-                                     TokenReplayOptions replay_options) {
+                                     TokenReplayOptions replay_options,
+                                     const std::vector<std::string>& extra_start_activities) {
   const std::string activity_attribute = replay_options.activity_attribute.empty()
       ? "concept:name" : replay_options.activity_attribute;
   std::vector<TokenPrecisionSequence> sequences;
@@ -1690,12 +1693,13 @@ double token_etconformance_precision(const EventLog& log, const PetriNet& net,
     for (const auto& event : trace.events)
       sequence.steps.push_back({selected_evaluation_activity(event, activity_attribute), {}});
   }
-  return token_etconformance_precision(sequences, net, std::move(replay_options));
+  return token_etconformance_precision(sequences, net, std::move(replay_options), extra_start_activities);
 }
 
 double token_etconformance_precision(const std::vector<TokenPrecisionSequence>& sequences,
                                      const PetriNet& net,
-                                     TokenReplayOptions replay_options) {
+                                     TokenReplayOptions replay_options,
+                                     const std::vector<std::string>& extra_start_activities) {
   // The reference evaluator replays every distinct proper prefix as its own
   // trace, stopping at the first missing token and never routing to the final
   // marking, then scores the labels eventually enabled at the reached marking.
@@ -1706,7 +1710,8 @@ double token_etconformance_precision(const std::vector<TokenPrecisionSequence>& 
   const std::string activity_attribute = replay_options.activity_attribute.empty()
       ? "concept:name" : replay_options.activity_attribute;
   replay_options.activity_attribute = activity_attribute;
-  const auto prefixes = collect_token_prefixes(sequences, net, activity_attribute);
+  auto prefixes = collect_token_prefixes(sequences, net, activity_attribute);
+  prefixes.initial.observed.insert(extra_start_activities.begin(), extra_start_activities.end());
   TokenInteger enabled_total = 0, escaping_total = 0;
   const auto score = [&](const TokenPrefixScore& prefix, const std::set<std::string>& labels) {
     enabled_total += TokenInteger(prefix.frequency) * labels.size();

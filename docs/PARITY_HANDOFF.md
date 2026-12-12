@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JP (2026-11-05 to 2026-12-12, cloud container)
+## Review-fix loop, rounds T–JQ (2026-11-05 to 2026-12-12, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14773,6 +14773,78 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 757/757 (-j3, 19 min), then the JO and new JP tests
 via ctest 2/2.
 Harness and probes: `review-harness/round-jp/`.
+
+Round JQ re-reviewed JP. JP's CI run 48917925527 passed the parity
+verifier, the frontend and the script tests at the round's start (the
+native jobs still running).
+Main target: the replay duration workbench
+(`/api/analyze-replay-duration-workbench`) fed a saved token replay
+workbench result (`saved_diagnostics`, workbench shape), every adapter and
+key, against pm4py's `token_replay.apply` with place/transition fitness
+followed by `duration_diagnostics.diagnose_from_trans_fitness` and
+`diagnose_from_notexisting_activities` on the same input (`jq/ct/dw.py`;
+it also checks that both workbenches list the same cases).
+JQ1 the duration workbench read an XES upload's log adapter as the merged
+source log, so a saved result's trace indices named other cases (or fell
+out of range) wherever traces share a name or are unnamed. It now reads
+read_xes' legacy log as the token replay workbench does
+(`workbench_xes_legacy_log`).
+JQ2 a CSV upload's log and stream adapters are pm4py's conversion of the
+frame, whose events hold every column (a missing cell NaN): a keyed
+unknown activity on a blank cell raised KeyError and the stream named it
+"" (now `dataframe_frame_event_log`; the label prints "NaN").
+JQ3 on a DataFrame or LazyFrame pm4py's replay keys its underfed and
+unknown-activity traces by the variants' activity-only traces, which
+never equal a trace of the frame's EventLog conversion (Trace equality
+reads the case attributes): both diagnoses are empty. Minera computed
+cohorts. Saved diagnostics on a frame adapter now report no rows (their
+indices still checked).
+JQ4 an XES frame's cases came in the generic normalisation's order (the
+Polars copy sorted, unnamed traces refused): the duration workbench now
+lists them as the token replay workbench replays them
+(`duration_xes_frame_log`: pandas' sorted groupby without the unnamed
+rows, the Polars copy's first-row order with them as one case).
+JQ5 pm4py's pandas ETConformance and Align-ETConformance precisions read
+the prefixes and the case count from the frame, but the start activities
+from the frame's EventLog conversion, where an XES upload's unnamed rows
+form one more case: its first row's label is a start activity too
+(`PrecisionOptions::extra_start_activities`, set by `/api/evaluate`'s
+unnamed-trace path on the dataframe adapter).
+Checked without findings: `/api/mine`'s duration diagnostics on XES and
+CSV uploads (`jq/ct/mdur.py`, 237 per-model comparisons equal);
+`/api/root-cause-workbench` takes explicit native JSON inputs (no upload
+adapters).
+Sweeps: duration workbench on jmD, jmU, jmG, jmH and hcS, keys
+concept:name and K1..K6, Alpha and an inductive net missing the rarest
+activity, four adapters: every lane equal (left: pm4py's own PLTR
+KeyError for a Polars None on a silent transition, a harness artifact);
+`/api/evaluate` precision lanes on jmU (dataframe, lazyframe; keys
+concept:name, K1, K2, K6) equal (before: 70 differences).
+Suite: the new JQ tests (`minera_server_review_jq_tests`, 223 cases, 193
+fail on JP's binary; `minera_server_review_jq_ev_tests`, 53 cases, 40 fail
+before JQ5), each matched to pm4py when generated.
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 758/758 (-j3, 18 min), then the JP and the
+two new JQ tests via ctest 3/3.
+Harness and probes: `review-harness/round-jq/`.
+
+Next round (JR) should start by re-reviewing round JQ:
+
+- JQ's CI run (and JP's native jobs);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the duration workbench's index modes (cohorts, case and median
+  duration) on frame adapters, which have no pm4py counterpart; a NaN
+  unknown activity of a float64 column (pm4py keys each NaN object apart);
+  the composite evaluation's precision on unnamed traces; other routes
+  that read an XES upload's log adapter through the merged source log
+  where pm4py reads the legacy log;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JQ (kept for its older items):
 
 Next round (JQ) should start by re-reviewing round JP:
 
