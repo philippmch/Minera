@@ -725,7 +725,7 @@ class Replayer {
     // A null-selected silent event has no PLTR transition-map key. This
     // rejection occurs during the event, before per-trace float conversion.
     if (options.enable_pltr_fitness && *step == net_.activities().size())
-      throw std::invalid_argument("null transition PLTR key");
+      throw TokenReplayNullTransitionKeyError(chosen);
     if (full_result_ && options.enable_pltr_fitness &&
         net_.transitions()[chosen].activity &&
         net_.activities()[*net_.transitions()[chosen].activity].empty())
@@ -6139,6 +6139,9 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
 
   std::vector<std::uint64_t> executions(net.transitions().size(), 0);
   std::vector<std::uint64_t> variant_executions;
+  // Per variant: fitting as the variant itself replays, and whether it met an
+  // activity missing from the model (round JP, below).
+  std::vector<std::pair<bool, bool>> variant_fit_unknown;
   CancellationCheck cancelled(options.cancelled, "token replay was cancelled", 16);
   for (const auto& variant : variants) {
     cancelled();
@@ -6167,9 +6170,28 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
     if (fitting) {
       result.fitting_traces += variant.count;
     }
+    variant_fit_unknown.emplace_back(fitting, counts.has_unknown_activity);
     result.variants.push_back(
         VariantConformance{variant.names, variant.count, counts.fitness(),
                            variant.null_activity_indices});
+  }
+  // Round JP (observed black-box): pm4py keeps one map of the activities
+  // missing from the model for the whole replay, so with
+  // consider_activities_not_in_model_in_fitness every variant replayed after
+  // one that met such an activity is unfit too. The variants replay by
+  // descending frequency, ties by descending activity tuple.
+  if (options.variant == TokenReplayVariant::kForward && options.consider_activities_not_in_model_in_fitness) {
+    std::vector<std::size_t> order(variants.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+      if (variants[a].count != variants[b].count) return variants[a].count > variants[b].count;
+      return variants[b].names < variants[a].names;
+    });
+    bool seen = false;
+    for (const auto index : order) {
+      seen = seen || variant_fit_unknown[index].second;
+      if (seen && variant_fit_unknown[index].first) result.fitting_traces -= variants[index].count;
+    }
   }
 
   if (result.consumed > 0 || result.produced > 0) {
@@ -6413,6 +6435,9 @@ std::vector<TokenReplayTraceDiagnostics> replay_token_traces(
     const EventLog& event_log, const PetriNet& net, TokenReplayOptions options) {
   const bool carry = options.variant == TokenReplayVariant::kForward &&
       options.consider_activities_not_in_model_in_fitness;
+  // pm4py replays the cases one by one (in the sorted variants' order) when
+  // variants are disabled, as it does by default with PLTR (round JP).
+  const bool grouped = !options.disable_variants.value_or(options.enable_pltr_fitness);
   const auto activity_attribute = options.activity_attribute;
   auto rows = replay_token_trace_rows(event_log, net, std::move(options), true);
   if (!carry) return rows;
@@ -6432,7 +6457,10 @@ std::vector<TokenReplayTraceDiagnostics> replay_token_traces(
     return *b.first < *a.first;
   });
   std::vector<std::vector<std::size_t>> groups;
-  for (auto& variant : variants) groups.push_back(std::move(variant.second));
+  for (auto& variant : variants) {
+    if (grouped) groups.push_back(std::move(variant.second));
+    else for (const auto source : variant.second) groups.push_back({source});
+  }
   carry_unknown_activity_unfitness(rows, groups);
   return rows;
 }
@@ -6608,8 +6636,11 @@ TokenReplayResult replay_token_result(
   }
   if (options.consider_activities_not_in_model_in_fitness) {
     std::vector<std::vector<std::size_t>> groups;
-    if (grouped) for (const auto variant : order) groups.push_back(variants[variant].sources);
-    else for (std::size_t source = 0; source < log.traces.size(); ++source) groups.push_back({source});
+    // Ungrouped, the cases replay one by one in the sorted variants' order
+    // (round JP).
+    for (const auto variant : order)
+      if (grouped) groups.push_back(variants[variant].sources);
+      else for (const auto source : variants[variant].sources) groups.push_back({source});
     carry_unknown_activity_unfitness(result.traces, groups);
   }
   if (!options.enable_pltr_fitness) return result;

@@ -423,6 +423,25 @@ void deviations_unknowns_and_stopping() {
   assert(row.trace_fitness == 1.0 && row.missing == 0 && row.consumed == 3);
   assert(row.unknown_activities.size() == 1);
   consistent(log, net, options);
+  // Round JP: pm4py keeps one map of unknown activities for the whole
+  // replay, so a case replayed after one with an unknown activity is unfit.
+  // The variants (and, with disable_variants, their cases one by one)
+  // replay by descending frequency, ties by descending activity tuple.
+  TokenReplayOptions carry;
+  carry.consider_activities_not_in_model_in_fitness = true;
+  const auto sorted_first = log_of({{"0", "a", "b"}, {"a", "b"}});
+  auto carried = replay_token_traces(sorted_first, net, carry);
+  assert(!carried[0].trace_is_fit && carried[1].trace_is_fit);
+  assert(check_conformance(sorted_first, net, carry).fitting_traces == 1);
+  const auto unknown_first = log_of({{"a", "b"}, {"x", "a", "b"}});
+  carried = replay_token_traces(unknown_first, net, carry);
+  assert(!carried[0].trace_is_fit && !carried[1].trace_is_fit);
+  assert(check_conformance(unknown_first, net, carry).fitting_traces == 0);
+  carry.disable_variants = true;
+  carried = replay_token_traces(sorted_first, net, carry);
+  assert(!carried[0].trace_is_fit && carried[1].trace_is_fit);
+  carried = replay_token_traces(unknown_first, net, carry);
+  assert(!carried[0].trace_is_fit && !carried[1].trace_is_fit);
 }
 
 void backward_contract_and_duplicate_labels() {

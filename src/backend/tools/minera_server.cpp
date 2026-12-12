@@ -12322,6 +12322,8 @@ std::optional<minera::EventLog> workbench_token_replay_keyed_log(const minera::A
                                                                  const std::string& adapter,
                                                                  const std::string& key,
                                                                  const minera::PetriNet& net);
+std::optional<minera::EventLog> workbench_keyed_lazy_pltr_log(const minera::ActiveEventSource& source,
+                                                              const minera::EventLog& log, const std::string& key);
 
 // The traces pm4py's PLTR maps name (round JO, observed black-box): the
 // replay converts a log or stream to an EventLog and, with place/transition
@@ -12665,6 +12667,9 @@ void handle_token_replay_workbench(const httplib::Request& request,
       }
       if (complete) keyed_pltr = keyed_pltr_log(original, *keyed_log, options.activity_attribute, false);
     }
+    if (keyed_log && options.enable_pltr_fitness && adapter == "lazyframe")
+      if (const auto original = workbench_keyed_lazy_pltr_log(owned_source, adapter_log, options.activity_attribute))
+        keyed_pltr = keyed_pltr_log(*original, *keyed_log, options.activity_attribute, false);
     if (backwards) {
       replay_log = std::move(backwards->log);
       if (backwards->keyed) options.activity_attribute = "concept:name";
@@ -12732,12 +12737,37 @@ void handle_token_replay_workbench(const httplib::Request& request,
     // (pm4py's DataFrame and LazyFrame paths): PLTR names variant traces.
     if (forward && (adapter == "dataframe" || adapter == "lazyframe")) options.disable_variants = false;
     if (forward) {
-      auto result = minera::replay_token_result(replay_log, document.net, options);
+      // Round JP: with PLTR a None event firing a silent transition (or an
+      // event firing a blank-labelled one) misses pm4py's map of labelled
+      // transitions: KeyError(<transition>), whose repr is (name, label).
+      const auto transition_key_error = [&](std::size_t t) {
+        const auto& transition = document.net.transitions().at(t);
+        const std::string name = t < document.transition_ids.size() ? document.transition_ids[t] : std::string();
+        return std::invalid_argument(
+            "KeyError: (" + name + ", " +
+            (transition.activity ? "'" + document.net.activities().at(*transition.activity) + "'" : std::string("None")) + ")");
+      };
+      minera::TokenReplayResult result;
+      try {
+        result = minera::replay_token_result(replay_log, document.net, options);
+      } catch (const minera::TokenReplayNullTransitionKeyError& error) {
+        throw transition_key_error(error.transition_index());
+      } catch (const minera::TokenReplayTransitionKeyError& error) {
+        throw transition_key_error(error.transition_index());
+      }
       if (keyed_pltr) keyed_pltr_restore(result, *keyed_pltr);
       full_result = minera::token_replay_result_json(result);
       rows = result.traces;
     } else {
-      rows = minera::replay_token_traces(replay_log, document.net, options);
+      // Round JP: a trace whose consumed or produced tokens are zero fails
+      // pm4py's fitness as Python's float division does.
+      try {
+        rows = minera::replay_token_traces(replay_log, document.net, options);
+      } catch (const std::logic_error& error) {  // the core's domain_error
+        if (std::string_view(error.what()).starts_with("backwards token-replay fitness is undefined"))
+          throw std::invalid_argument("ZeroDivisionError: float division by zero");
+        throw;
+      }
       // The results map back by index over len(input), after every variant
       // replayed: a LazyFrame has no len(), a stream or DataFrame holding
       // more events than cases misses the index past the last case.
@@ -13306,6 +13336,72 @@ std::optional<minera::EventLog> workbench_token_replay_keyed_log(const minera::A
   }
   minera::detail::check_keyed_replay_variant_sort(cells);
   return keyed;
+}
+
+// A keyed LazyFrame's PLTR traces (round JP, observed black-box): pm4py
+// groups the Polars copy's variants (get_traces: first-row order) and names
+// each by variant_to_trace, a trace of one-attribute events holding the
+// key's Polars objects (None for a gap, a float NaN null, str() of an object
+// column's cells). Each case of the keyed log becomes such a trace, so the
+// variant's first case gives its objects.
+std::optional<minera::EventLog> workbench_keyed_lazy_pltr_log(const minera::ActiveEventSource& source,
+                                                              const minera::EventLog& log, const std::string& key) {
+  const auto input = workbench_keyed_input(source, log, "lazyframe", key);
+  if (!input || !input->error.empty()) return std::nullopt;
+  namespace py = minera::python;
+  using Kind = py::Scalar::Kind;
+  minera::EventLog out;
+  for (const auto& trace : input->traces) {
+    minera::Trace converted;
+    converted.case_id = trace.case_id;
+    for (const auto& object : trace.objects) {
+      if (object.state != minera::CorrelationKeyObject::State::kValue || object.nat) return std::nullopt;
+      const auto& value = object.value;
+      minera::EventAttribute cell;
+      cell.key = key;
+      switch (value.kind) {
+        case Kind::kNone: cell.is_null = true; break;
+        case Kind::kBool:
+          cell.kind = minera::AttributeKind::kBoolean;
+          cell.value = value.boolean ? "True" : "False";
+          cell.typed_value = value.boolean;
+          break;
+        case Kind::kInt: {
+          cell.kind = minera::AttributeKind::kInt;
+          cell.value = (value.negative ? "-" : "") + value.digits;
+          std::int64_t parsed = 0;
+          const auto [end, error] = std::from_chars(cell.value.data(), cell.value.data() + cell.value.size(), parsed);
+          if (error == std::errc() && end == cell.value.data() + cell.value.size()) cell.typed_value = parsed;
+          else if (!value.negative) {
+            std::uint64_t wide = 0;
+            const auto [wend, werror] = std::from_chars(value.digits.data(), value.digits.data() + value.digits.size(), wide);
+            if (werror != std::errc() || wend != value.digits.data() + value.digits.size()) return std::nullopt;
+            cell.typed_value = wide;
+          } else return std::nullopt;
+          break;
+        }
+        case Kind::kFloat:
+          if (std::isnan(value.real)) { cell.is_null = true; break; }
+          cell.kind = minera::AttributeKind::kFloat;
+          cell.value = py::str(value);
+          cell.typed_value = value.real;
+          break;
+        case Kind::kText: cell.value = value.text; break;
+        case Kind::kDate:
+          cell.kind = minera::AttributeKind::kDate;
+          cell.value = value.text;
+          cell.typed_value = minera::NativeDate{value.text};
+          break;
+        default: return std::nullopt;
+      }
+      minera::Event event;
+      event.case_id = trace.case_id;
+      event.attributes.push_back(std::move(cell));
+      converted.events.push_back(std::move(event));
+    }
+    out.traces.push_back(std::move(converted));
+  }
+  return out;
 }
 
 // pm4py's backwards token replay of the workbench's input (round JO,

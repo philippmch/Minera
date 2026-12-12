@@ -65,6 +65,17 @@ class TokenReplayPlaceKeyError final : public std::out_of_range {
   PetriMarkingPlace key_;
   HeuristicStructuredValue name_;
 };
+// A None event firing a silent transition with place/transition fitness:
+// pm4py's transition map holds the labelled transitions only, so the
+// lookup raises KeyError(<transition>).
+class TokenReplayNullTransitionKeyError final : public std::invalid_argument {
+ public:
+  explicit TokenReplayNullTransitionKeyError(std::size_t transition)
+      : std::invalid_argument("null transition PLTR key"), transition_(transition) {}
+  [[nodiscard]] std::size_t transition_index() const noexcept { return transition_; }
+ private:
+  std::size_t transition_;
+};
 class TokenReplayTransitionKeyError final : public std::out_of_range {
  public:
   explicit TokenReplayTransitionKeyError(std::size_t transition)

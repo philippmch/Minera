@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JO (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JP (2026-11-05 to 2026-12-12, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14718,6 +14718,80 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 756/756 (-j3, 19 min), then the JN and new JO tests
 via ctest 2/2.
 Harness and probes: `review-harness/round-jo/`.
+
+Round JP re-reviewed JO. JN's CI run 48892261011 passed on every job
+(Windows included); JO's run 48904378215 passed on Linux, macOS, the parity
+verifier, the frontend and the script tests (Windows still running at the
+round's start).
+Main targets: the token replay workbench's PLTR on a keyed LazyFrame and
+the other workbench options on keyed inputs (`cleaning_token_flood`,
+`stop_immediately_unfit`, `consider_activities_not_in_model_in_fitness`,
+`consider_remaining_in_fitness`, `disable_variants`), every key and adapter,
+against pm4py's `tokenreplay.algorithm.apply` on the same input
+(`jo/ct/tw3.py` with XOPTS).
+JP1 PLTR on a keyed LazyFrame named the keyed replay's labels. pm4py groups
+the Polars copy's variants (get_traces, first-row order) and names each by
+`variant_to_trace`: a trace of one-attribute events holding the key's
+Polars objects (None for a gap or a float NaN, str() of an object column's
+cells). The variant traces now carry those objects
+(`workbench_keyed_lazy_pltr_log`, restored as JO3 does).
+JP2 with PLTR a None event firing a silent transition printed "null
+transition PLTR key": pm4py's transition map holds the labelled
+transitions only, so the lookup raises KeyError(<transition>), printed
+"(name, None)". The core raises
+`TokenReplayNullTransitionKeyError` with the transition; the workbench
+prints pm4py's KeyError.
+JP3 `consider_activities_not_in_model_in_fitness` reads one map of unknown
+activities for the whole replay, so every case replayed after one that met
+an unknown activity is unfit. With `disable_variants` (pm4py's default with
+PLTR) the cases replay one by one in the sorted variants' order (count,
+then tuple, descending), not in log order (`replay_token_traces`,
+`replay_token_result`). `/api/mine`'s token replay counted its fitting
+traces per variant: it now applies the same carry over the sorted
+variants (`check_conformance_replay`).
+JP4 the backwards variant's ZeroDivisionError now prints Python's text
+("ZeroDivisionError: float division by zero"), the JO test's 52 cases
+updated.
+Sweeps: keyed LazyFrame PLTR on jmD (K1..K6, alpha/strind) from 50-60
+diffs per key to none but the declared silent order; hcS and jmU equal or
+the same error; cleaning_token_flood, stop_immediately_unfit and
+consider_activities (+ disable_variants, + PLTR) on jmD and hcS every
+adapter equal but the declared silent order; `/api/mine` fitting traces
+with consider_activities on jmD 120/120 equal (`jp/p/mineca.py`, before
+119/120). `/api/evaluate`'s LazyFrame adapter on the JL v-bank equal
+(K1-keyed mining TypeErrors differ only in operand order, hash-seed
+dependent).
+Declared: a None or silent routing that fires one of several enabled
+silent transitions in pm4py's id-ordered set order (the activated
+transitions' order differs, also between pm4py runs); the replay duration
+workbench (`/api/analyze-replay-duration-workbench`) reads an XES upload's
+log adapter through the merged source log and the flat adapters through
+the generic normalisation (next round).
+Suite: the new JP test (`minera_server_review_jp_tests`, 453 cases,
+each matched to pm4py when generated; 393 fail on JO's binary).
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 757/757 (-j3, 19 min), then the JO and new JP tests
+via ctest 2/2.
+Harness and probes: `review-harness/round-jp/`.
+
+Next round (JQ) should start by re-reviewing round JP:
+
+- JP's CI run (and JO's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the replay duration workbench's adapters (XES log adapter via
+  the legacy log, flat adapters as the token workbench reads them, keyed
+  inputs); the root-cause workbench's adapters likewise; other routes
+  that read an XES upload's log adapter through the merged source log
+  where pm4py reads the legacy log; the pandas precision's start
+  activities of unnamed traces (an extra start activity hook in the
+  ETConformance precision);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JP (kept for its older items):
 
 Next round (JP) should start by re-reviewing round JO:
 
