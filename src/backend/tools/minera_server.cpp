@@ -81,6 +81,7 @@
 #include "frame_case_groups.hpp"
 #include "../dfg_legacy_objects.hpp"
 #include "../xes_frame_checks.hpp"
+#include "../root_cause_trace_key.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
 #include "minera/dataframe_validation.hpp"
@@ -12322,6 +12323,233 @@ std::optional<minera::EventLog> workbench_token_replay_keyed_log(const minera::A
                                                                  const std::string& key,
                                                                  const minera::PetriNet& net);
 
+// The traces pm4py's PLTR maps name (round JO, observed black-box): the
+// replay converts a log or stream to an EventLog and, with place/transition
+// fitness, replays each source trace on its own. A CSV upload's log is
+// convert_to_event_log of the formatted frame: each event its row's typed
+// cells with @@index and @@case_index, the case: columns moved to the trace
+// without their prefix (concept:name the case id). An event stream is
+// regrouped by case id in the order the ids first appear (the first trace
+// of a name keeps its attributes, an empty trace is gone, an event without
+// an id raises KeyError: 'case:concept:name').
+minera::EventLog workbench_pltr_trace_log(const minera::EventLog& log, bool csv, bool stream) {
+  minera::EventLog typed = csv ? minera::dataframe_frame_event_log(log) : log;
+  if (csv)
+    for (auto& trace : typed.traces) {
+      std::vector<minera::EventAttribute> attributes;
+      for (auto attribute : trace.attributes) {
+        if (!attribute.key.starts_with("case:")) continue;
+        std::string key;
+        for (std::size_t at = 0; at < attribute.key.size();)
+          if (attribute.key.compare(at, 5, "case:") == 0) at += 5;
+          else key += attribute.key[at++];
+        attribute.key = std::move(key);
+        const auto same = std::find_if(attributes.begin(), attributes.end(),
+                                       [&](const auto& a) { return a.key == attribute.key; });
+        if (same != attributes.end()) *same = std::move(attribute);
+        else attributes.push_back(std::move(attribute));
+      }
+      if (std::none_of(attributes.begin(), attributes.end(), [](const auto& a) { return a.key == "concept:name"; }))
+        attributes.push_back(minera::EventAttribute{"concept:name", trace.case_id, minera::AttributeKind::kString});
+      trace.attributes = std::move(attributes);
+      trace.case_id_source_key = "concept:name";  // the case id is its concept:name
+      trace.case_id_attribute.reset();
+      for (auto& event : trace.events)
+        std::erase_if(event.attributes, [](const auto& a) { return a.key.starts_with("case:"); });
+    }
+  if (!stream) return typed;
+  minera::EventLog grouped = typed;
+  grouped.traces.clear();
+  std::map<std::string, std::size_t> at;
+  for (auto& trace : typed.traces) {
+    if (trace.events.empty()) continue;
+    if (trace.case_id_state != minera::FirstClassAttributeState::kPresent)
+      throw std::invalid_argument("KeyError: 'case:concept:name'");
+    const auto [found, fresh] = at.emplace(trace.case_id, grouped.traces.size());
+    if (fresh) grouped.traces.push_back(std::move(trace));
+    else {
+      auto& events = grouped.traces[found->second].events;
+      events.insert(events.end(), trace.events.begin(), trace.events.end());
+    }
+  }
+  return grouped;
+}
+
+// PLTR of a keyed log or stream (round JO, observed black-box): pm4py's
+// maps name the converted log's own traces (each event's typed attributes),
+// and an activity missing from the model by its object, while the replay
+// fires each object as the keyed log's label does. The replay reads the
+// label from a hidden attribute on the original events; the result then
+// drops it (a grouped variant's trace holds the key's objects of the
+// variant's first trace, an unknown activity the object that first met it).
+constexpr const char* kKeyedReplayLabel = "\x1fminera:keyed-label";
+
+struct KeyedPltrLog {
+  minera::EventLog log;  // the original events, each with its label
+  std::string key;
+};
+
+std::optional<KeyedPltrLog> keyed_pltr_log(const minera::EventLog& original, const minera::EventLog& keyed,
+                                           const std::string& key, bool stream) {
+  std::vector<const minera::Trace*> labelled;
+  for (const auto& trace : keyed.traces)
+    if (!stream || !trace.events.empty()) labelled.push_back(&trace);
+  if (labelled.size() != original.traces.size()) return std::nullopt;
+  KeyedPltrLog out{original, key};
+  for (std::size_t t = 0; t < labelled.size(); ++t) {
+    auto& trace = out.log.traces[t];
+    if (labelled[t]->events.size() != trace.events.size()) return std::nullopt;
+    for (std::size_t e = 0; e < trace.events.size(); ++e) {
+      const auto& label = labelled[t]->events[e];
+      auto& event = trace.events[e];
+      if (std::none_of(event.attributes.begin(), event.attributes.end(), [&](const auto& a) { return a.key == key; }))
+        return std::nullopt;
+      minera::EventAttribute hidden{kKeyedReplayLabel, label.activity, minera::AttributeKind::kString};
+      hidden.is_null = label.activity_state == minera::FirstClassAttributeState::kNull;
+      if (hidden.is_null) hidden.value.clear();
+      event.attributes.push_back(std::move(hidden));
+    }
+  }
+  return out;
+}
+
+void keyed_pltr_restore(minera::TokenReplayResult& result, const KeyedPltrLog& input) {
+  if (!result.pltr_fitness) return;
+  auto& fitness = *result.pltr_fitness;
+  const auto label_of = [](const minera::Event& event) -> std::optional<std::string> {
+    for (const auto& a : event.attributes)
+      if (a.key == kKeyedReplayLabel) return a.is_null ? std::string("\x1fnull") : a.value;
+    return std::nullopt;
+  };
+  const auto key_cell = [&](const minera::Event& event) {
+    const auto found = std::find_if(event.attributes.begin(), event.attributes.end(),
+                                    [&](const auto& a) { return a.key == input.key; });
+    return *found;
+  };
+  // A grouped variant's first source trace, by its labels.
+  std::map<std::vector<std::string>, std::size_t> first;
+  for (std::size_t t = 0; t < input.log.traces.size(); ++t) {
+    std::vector<std::string> labels;
+    for (const auto& event : input.log.traces[t].events) labels.push_back(label_of(event).value_or(""));
+    first.try_emplace(std::move(labels), t);
+  }
+  // Each reference's source trace (labels and objects) before the labels go.
+  std::vector<const minera::Trace*> sources(fitness.trace_references.size(), nullptr);
+  for (std::size_t r = 0; r < fitness.trace_references.size(); ++r) {
+    const auto& reference = fitness.trace_references[r];
+    if (reference.source_trace_index) {
+      if (*reference.source_trace_index < input.log.traces.size())
+        sources[r] = &input.log.traces[*reference.source_trace_index];
+      continue;
+    }
+    std::vector<std::string> labels;
+    for (const auto& event : reference.value.events) labels.push_back(label_of(event).value_or(""));
+    if (const auto found = first.find(labels); found != first.end()) sources[r] = &input.log.traces[found->second];
+  }
+  const auto restore_event = [&](minera::Event& event, const minera::Trace* source) {
+    const auto label = label_of(event);
+    std::erase_if(event.attributes, [](const auto& a) { return a.key == kKeyedReplayLabel; });
+    if (!label || !source) return;
+    // A grouped variant's event (or context) holds the label alone: the
+    // last source event with that label names its object.
+    if (std::any_of(event.attributes.begin(), event.attributes.end(), [&](const auto& a) { return a.key == input.key; }))
+      return;
+    for (auto it = source->events.rbegin(); it != source->events.rend(); ++it)
+      if (label_of(*it) == label) {
+        event.attributes.push_back(key_cell(*it));
+        return;
+      }
+  };
+  for (std::size_t r = 0; r < fitness.trace_references.size(); ++r) {
+    auto& reference = fitness.trace_references[r];
+    if (!reference.source_trace_index && sources[r]) {
+      // The variant's trace: each event the first source trace's object.
+      for (std::size_t e = 0; e < reference.value.events.size() && e < sources[r]->events.size(); ++e) {
+        auto& event = reference.value.events[e];
+        event.attributes = {key_cell(sources[r]->events[e])};
+      }
+    } else {
+      for (auto& event : reference.value.events) restore_event(event, sources[r]);
+    }
+  }
+  const auto restore_contexts = [&](std::vector<minera::TokenReplayTraceContexts>& entries) {
+    for (auto& entry : entries)
+      for (auto& context : entry.contexts)
+        restore_event(context, entry.trace_reference < sources.size() ? sources[entry.trace_reference] : nullptr);
+  };
+  for (auto& transition : fitness.transitions) {
+    restore_contexts(transition.underfed_traces);
+    restore_contexts(transition.fit_traces);
+  }
+  for (auto& unknown : fitness.unknown_activities) {
+    const auto label = unknown.activity.is_null ? std::string("\x1fnull") : unknown.activity.value;
+    const minera::Trace* source = unknown.traces.empty() || unknown.traces.front().trace_reference >= sources.size()
+        ? nullptr : sources[unknown.traces.front().trace_reference];
+    if (source)
+      for (const auto& event : source->events)
+        if (label_of(event) == label) {
+          auto cell = key_cell(event);
+          cell.key = input.key;
+          unknown.activity = std::move(cell);
+          break;
+        }
+    restore_contexts(unknown.traces);
+  }
+  // pm4py's maps key equal traces once (an Event compares str() of its
+  // values): restored traces that the labels kept apart meet again. A
+  // place's sets keep the first; a transition's lists gather in the first
+  // entry; an unknown activity's later context replaces the earlier.
+  std::vector<std::size_t> alias(fitness.trace_references.size());
+  for (std::size_t r = 0; r < alias.size(); ++r) {
+    alias[r] = r;
+    for (std::size_t q = 0; q < r; ++q)
+      if (alias[q] == q && minera::root_cause_traces_equal(fitness.trace_references[q].value,
+                                                           fitness.trace_references[r].value)) {
+        alias[r] = q;
+        break;
+      }
+  }
+  const auto members = [&](std::vector<std::size_t>& set) {
+    std::vector<std::size_t> out;
+    for (const auto r : set)
+      if (std::find(out.begin(), out.end(), alias[r]) == out.end()) out.push_back(alias[r]);
+    set = std::move(out);
+  };
+  for (auto& place : fitness.places) {
+    members(place.underfed_traces);
+    members(place.overfed_traces);
+  }
+  const auto gather = [&](std::vector<minera::TokenReplayTraceContexts>& entries, bool replace) {
+    std::vector<minera::TokenReplayTraceContexts> out;
+    for (auto& entry : entries) {
+      const auto to = alias[entry.trace_reference];
+      auto found = std::find_if(out.begin(), out.end(), [&](const auto& e) { return e.trace_reference == to; });
+      if (found == out.end()) {
+        entry.trace_reference = to;
+        out.push_back(std::move(entry));
+      } else if (replace) found->contexts = std::move(entry.contexts);
+      else found->contexts.insert(found->contexts.end(), entry.contexts.begin(), entry.contexts.end());
+    }
+    entries = std::move(out);
+  };
+  for (auto& transition : fitness.transitions) {
+    gather(transition.underfed_traces, false);
+    gather(transition.fit_traces, false);
+  }
+  for (auto& unknown : fitness.unknown_activities) gather(unknown.traces, true);
+}
+
+struct WorkbenchBackwardsInput {
+  minera::EventLog log;  // the converted log's cases
+  bool keyed = false;    // each event's activity is the label its object fires
+  std::size_t input_length = 0;  // len() of the input the results map back over
+};
+std::optional<WorkbenchBackwardsInput> workbench_backwards_input(const minera::ActiveEventSource& source,
+                                                                 const minera::EventLog& log,
+                                                                 const std::string& adapter,
+                                                                 const std::string& key,
+                                                                 const minera::PetriNet& net);
+
 void handle_token_replay_workbench(const httplib::Request& request,
                                    httplib::Response& response) {
   try {
@@ -12404,7 +12632,47 @@ void handle_token_replay_workbench(const httplib::Request& request,
     if (forward && present("token_replay_activity_attribute"))
       keyed_log = workbench_token_replay_keyed_log(owned_source, adapter_log, adapter, options.activity_attribute,
                                                    document.net);
-    if (keyed_log) {
+    // Round JO: the backwards variant replays the input as pm4py's
+    // conversion to an EventLog groups it (workbench_backwards_input).
+    std::optional<WorkbenchBackwardsInput> backwards;
+    if (!forward)
+      backwards = workbench_backwards_input(
+          owned_source, adapter_log, adapter,
+          options.activity_attribute.empty() || options.activity_attribute == "activity"
+              ? std::string("concept:name") : options.activity_attribute,
+          document.net);
+    std::optional<KeyedPltrLog> keyed_pltr;
+    if (keyed_log && options.enable_pltr_fitness && (adapter == "log" || adapter == "stream"))
+      keyed_pltr = keyed_pltr_log(
+          workbench_pltr_trace_log(adapter == "stream" && is_xes ? workbench_xes_legacy_log(file.content, source_params)
+                                                                 : adapter_log,
+                                   !is_xes, adapter == "stream"),
+          *keyed_log, options.activity_attribute, adapter == "stream");
+    // A keyed DataFrame's PLTR names variant traces of the frame's typed
+    // objects: its cases (keyed_log's order) are the frame view's.
+    if (keyed_log && options.enable_pltr_fitness && adapter == "dataframe") {
+      const auto frame_view = minera::dataframe_frame_event_log(source_log);
+      std::map<std::string, const minera::Trace*> by_case;
+      for (const auto& trace : frame_view.traces)
+        if (trace.case_id_state == minera::FirstClassAttributeState::kPresent) by_case.try_emplace(trace.case_id, &trace);
+      minera::EventLog original = frame_view;
+      original.traces.clear();
+      bool complete = true;
+      for (const auto& trace : keyed_log->traces) {
+        const auto found = by_case.find(trace.case_id);
+        if (found == by_case.end()) { complete = false; break; }
+        original.traces.push_back(*found->second);
+      }
+      if (complete) keyed_pltr = keyed_pltr_log(original, *keyed_log, options.activity_attribute, false);
+    }
+    if (backwards) {
+      replay_log = std::move(backwards->log);
+      if (backwards->keyed) options.activity_attribute = "concept:name";
+    } else if (keyed_pltr) {
+      replay_log = keyed_pltr->log;
+      options.activity_attribute = kKeyedReplayLabel;
+      options.variant_order_checked = true;
+    } else if (keyed_log) {
       replay_log = std::move(*keyed_log);
       options.activity_attribute = "concept:name";
       options.variant_order_checked = true;
@@ -12437,6 +12705,11 @@ void handle_token_replay_workbench(const httplib::Request& request,
       replay_log = std::move(cases.log);
       options.activity_attribute = key;
       options.variant_order_checked = true;
+    } else if (forward && options.enable_pltr_fitness && (adapter == "log" || adapter == "stream")) {
+      // Round JO: PLTR maps the converted log's own traces.
+      replay_log = workbench_pltr_trace_log(adapter == "stream" && is_xes ? workbench_xes_legacy_log(file.content, source_params)
+                                                                          : adapter_log,
+                                            !is_xes, adapter == "stream");
     } else if (adapter == "log") replay_log = adapter_log;
     else {
       const auto adapter_table = adapter_source_table(owned_source, source_table);
@@ -12455,11 +12728,24 @@ void handle_token_replay_workbench(const httplib::Request& request,
     }
     std::vector<minera::TokenReplayTraceDiagnostics> rows;
     std::string full_result = "null";
+    // A frame's replay groups its variants whatever disable_variants says
+    // (pm4py's DataFrame and LazyFrame paths): PLTR names variant traces.
+    if (forward && (adapter == "dataframe" || adapter == "lazyframe")) options.disable_variants = false;
     if (forward) {
-      const auto result = minera::replay_token_result(replay_log, document.net, options);
+      auto result = minera::replay_token_result(replay_log, document.net, options);
+      if (keyed_pltr) keyed_pltr_restore(result, *keyed_pltr);
       full_result = minera::token_replay_result_json(result);
       rows = result.traces;
-    } else rows = minera::replay_token_traces(replay_log, document.net, options);
+    } else {
+      rows = minera::replay_token_traces(replay_log, document.net, options);
+      // The results map back by index over len(input), after every variant
+      // replayed: a LazyFrame has no len(), a stream or DataFrame holding
+      // more events than cases misses the index past the last case.
+      if (backwards && adapter == "lazyframe")
+        throw std::invalid_argument("TypeError: object of type 'LazyFrame' has no len()");
+      if (backwards && backwards->input_length > replay_log.trace_count())
+        throw std::invalid_argument("KeyError: " + std::to_string(replay_log.trace_count()));
+    }
     const auto quote = minera::embedding_runtime::detail::escape_json;
     std::string body = "{\"family\":\"TOKEN_REPLAY_WORKFLOW\",\"variant\":" +
         quote(forward ? "forward" : "backwards") + ",\"input_context\":{\"adapter\":" + quote(adapter) +
@@ -12697,18 +12983,26 @@ std::optional<FrameStochasticFit> frame_stochastic_fit(const MinedSession& sessi
 
 // nullopt where every object the adapter reads is text (the text path
 // stands) or Minera cannot tell the objects.
+// `event_stream`: the cases as the input's event stream regroups them
+// (pm4py's conversion to an EventLog, round JO): a frame's rows and a
+// stream's events by case id in the order the ids first appear, without
+// empty cases, and a frame without the key column raising the event dict's
+// KeyError (only the XES log and stream and CSV inputs; nullopt for an XES
+// frame).
 std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEventSource& source,
                                                          const minera::EventLog& log, const std::string& adapter,
-                                                         const std::string& key) {
+                                                         const std::string& key, bool event_stream = false) {
   if (key.empty() || key == "concept:name" || key == "activity") return std::nullopt;
   const auto& format = source.file().format;
   if (format != "xes" && format != "csv") return std::nullopt;
   const bool frame = adapter == "dataframe" || adapter == "lazyframe";
   const bool polars = adapter == "lazyframe";
+  if (event_stream && frame && format == "xes") return std::nullopt;
   WorkbenchKeyedInput out;
   const auto missing_column = [&](const std::vector<std::string>& columns) {
-    out.error = polars ? minera::detail::polars_df_missing_column_error(key, columns, {"select", "group_by"})
-                       : "KeyError: " + minera::detail::frame_python_str_repr("Column not found: " + key);
+    out.error = event_stream ? "KeyError: " + minera::detail::frame_python_str_repr(key)
+        : polars ? minera::detail::polars_df_missing_column_error(key, columns, {"select", "group_by"})
+                 : "KeyError: " + minera::detail::frame_python_str_repr("Column not found: " + key);
     return out;
   };
   const auto from_log = [&](std::vector<std::vector<minera::CorrelationKeyObject>> by_event) {
@@ -12768,6 +13062,7 @@ std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEve
       std::vector<WorkbenchKeyedTrace> grouped;
       std::map<std::string, std::size_t> at;
       for (auto& trace : out.traces) {
+        if (event_stream && trace.objects.empty()) continue;
         const auto [found, fresh] = at.emplace(trace.case_id, grouped.size());
         if (fresh) grouped.push_back({trace.case_id, {}});
         auto& objects = grouped[found->second].objects;
@@ -12822,7 +13117,7 @@ std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEve
     }
   }
   // The DataFrame's groupby lists the cases by id (a CSV upload's frame).
-  if (adapter == "dataframe" && format == "csv")
+  if (adapter == "dataframe" && format == "csv" && !event_stream)
     std::stable_sort(out.traces.begin(), out.traces.end(),
                      [](const WorkbenchKeyedTrace& a, const WorkbenchKeyedTrace& b) { return a.case_id < b.case_id; });
   bool all_text = true;
@@ -13011,6 +13306,117 @@ std::optional<minera::EventLog> workbench_token_replay_keyed_log(const minera::A
   }
   minera::detail::check_keyed_replay_variant_sort(cells);
   return keyed;
+}
+
+// pm4py's backwards token replay of the workbench's input (round JO,
+// observed black-box against variants/backwards.apply): it groups the
+// variants through get_variants_from_log_trace_idx, which converts the input
+// to an EventLog: the log as it stands; an event stream, and a DataFrame's
+// or LazyFrame's rows, regrouped by case id in the order the ids first
+// appear (a stream event without one raises KeyError: 'case:concept:name',
+// a frame's missing id is one case, a frame without the column the same
+// KeyError). A variant is the tuple of the key's objects (an event without
+// the key: KeyError; a dict: unhashable); each is replayed once and an
+// object fires the visible transitions labelled by it, so text fires its
+// label and every other object (None, numbers, dates, NaN) nothing. The
+// results map back by index over len(input), which the caller checks after
+// the replay. nullopt where Minera cannot tell the objects (the old path
+// stands).
+std::optional<WorkbenchBackwardsInput> workbench_backwards_input(const minera::ActiveEventSource& source,
+                                                                 const minera::EventLog& log,
+                                                                 const std::string& adapter,
+                                                                 const std::string& key,
+                                                                 const minera::PetriNet& net) {
+  const auto& format = source.file().format;
+  if (format != "xes" && format != "csv") return std::nullopt;
+  const bool frame = adapter == "dataframe" || adapter == "lazyframe";
+  const bool polars = adapter == "lazyframe";
+  const auto key_error = [](const std::string& name) {
+    return std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(name));
+  };
+  std::set<std::string> labels;
+  for (const auto& transition : net.transitions())
+    if (transition.activity) labels.insert(net.activities().at(*transition.activity));
+  std::string nothing = "\x1f";  // a label no transition carries
+  while (labels.contains(nothing)) nothing += '\x1f';
+  WorkbenchBackwardsInput out;
+  out.log = log;
+  out.log.traces.clear();
+  const auto keyed_event = [&](const std::string& case_id, const std::string* text) {
+    minera::Event event;
+    event.case_id = case_id;
+    event.activity = text ? *text : nothing;
+    event.activity_state = minera::FirstClassAttributeState::kPresent;
+    return event;
+  };
+  if (format == "xes" && frame) {
+    const auto& table = source.checked_table();
+    std::optional<minera::EventTable> storage;
+    const auto& present = minera::detail::xes_frame_present_columns(table, storage, polars);
+    const auto has = [&](const std::string& name) {
+      return std::find(present.columns.begin(), present.columns.end(), name) != present.columns.end();
+    };
+    if (!has("case:concept:name")) throw key_error("case:concept:name");
+    if (!has(key)) throw key_error(key);
+    const auto cases = minera::detail::xes_frame_activity_column(table, "case:concept:name", polars);
+    const auto cells = minera::detail::xes_frame_activity_column(table, key, polars);
+    if (!cases || !cells || cases->cells.size() != table.rows.size() ||
+        cells->cells.size() != table.rows.size())
+      return std::nullopt;
+    std::map<std::string, std::size_t> at;
+    for (std::size_t r = 0; r < table.rows.size(); ++r) {
+      const auto& glue = cases->cells[r];
+      const auto identity = glue.missing ? std::string("\x1fmissing") : minera::detail::xes_frame_activity_identity(glue);
+      const auto [found, fresh] = at.emplace(identity, out.log.traces.size());
+      if (fresh) {
+        auto& trace = out.log.traces.emplace_back();
+        trace.case_id = glue.missing ? std::string() : minera::detail::xes_frame_activity_label(glue);
+      }
+      auto& trace = out.log.traces[found->second];
+      const auto& cell = cells->cells[r];
+      const bool text = !cell.missing && !cell.nat && cell.value.kind == minera::python::Scalar::Kind::kText;
+      trace.events.push_back(keyed_event(trace.case_id, text ? &cell.value.text : nullptr));
+    }
+    out.keyed = true;
+    out.input_length = table.rows.size();
+    return out;
+  }
+  const bool stream = adapter == "stream";
+  auto input = workbench_keyed_input(source, log, adapter, key, true);
+  if (input) {
+    if (!input->error.empty()) throw std::invalid_argument(input->error);
+    for (const auto& trace : input->traces) {
+      if (trace.objects.empty() && (stream || frame)) continue;
+      minera::Trace converted;
+      converted.case_id = trace.case_id;
+      for (const auto& object : trace.objects)
+        converted.events.push_back(keyed_event(trace.case_id, workbench_key_is_text(object) ? &object.value.text : nullptr));
+      out.log.traces.push_back(std::move(converted));
+    }
+    out.keyed = true;
+  } else {
+    // The key reads text alone: the events as they stand, regrouped.
+    std::map<std::string, std::size_t> at;
+    for (const auto& trace : log.traces) {
+      if (!stream && !frame) {
+        out.log.traces.push_back(trace);
+        continue;
+      }
+      if (trace.events.empty()) continue;
+      if (trace.case_id_state != minera::FirstClassAttributeState::kPresent) throw key_error("case:concept:name");
+      const auto [found, fresh] = at.emplace(trace.case_id, out.log.traces.size());
+      if (fresh) {
+        out.log.traces.push_back(trace);
+        continue;
+      }
+      auto& events = out.log.traces[found->second].events;
+      events.insert(events.end(), trace.events.begin(), trace.events.end());
+    }
+  }
+  if (stream || frame) {
+    for (const auto& trace : log.traces) out.input_length += trace.events.size();
+  } else out.input_length = log.traces.size();
+  return out;
 }
 
 void handle_petri_alignment_workbench(const httplib::Request& request,

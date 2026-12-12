@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JN (2026-11-05 to 2026-12-11, cloud container)
+## Review-fix loop, rounds T–JO (2026-11-05 to 2026-12-11, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14659,6 +14659,85 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 755/755 (-j3, 19 min), then the JM and new JN tests
 via ctest 2/2.
 Harness and probes: `review-harness/round-jn/`.
+
+Round JO re-reviewed JN. JN's CI run 48892261011 passed on Linux, macOS,
+the parity verifier, the frontend and the script tests (Windows still
+running at the round's start).
+Main target: /api/replay-token-workbench's backwards variant and its
+forward place/transition fitness (PLTR) and return-names options on XES
+and CSV uploads, every key and adapter, against pm4py's
+`tokenreplay.algorithm.apply` (BACKWARDS; TOKEN_REPLAY with
+`enable_pltr_fitness` / `return_names`) on the same input, its full result
+compared through a canonical form of both encodings (`jo/ct/canon.py`).
+JO1 the backwards variant replayed every adapter as the forward path reads
+it and compared each event's text with the labels. pm4py's backwards
+replay groups its variants through `get_variants_from_log_trace_idx`,
+which converts the input to an EventLog: the log as it stands; an event
+stream, and a DataFrame's or LazyFrame's rows (both count as frames),
+regrouped by case id in first-appearance order (a frame's missing case id
+is one case; a frame without the column, or a stream event without an id,
+raises KeyError: 'case:concept:name'). Each variant is replayed once and
+an object fires the visible transitions labelled by it: text fires its
+label, None, numbers, dates and NaN fire nothing (an event without the key
+raises KeyError, a frame's NaN cell is a value). The results then map back
+by index over len(input): a stream or DataFrame holding more events than
+cases raises KeyError(<case count>), a LazyFrame TypeError: object of type
+'LazyFrame' has no len(), after any ZeroDivisionError of the replay
+(`workbench_backwards_input`; `workbench_keyed_input` gained the
+event-stream grouping).
+JO2 forward PLTR printed the workbench's own replay traces. pm4py's maps
+name the converted log's traces: a CSV upload's log is convert_to_event_log
+of the formatted frame (each event its row's typed cells with @@index and
+@@case_index, the case: columns moved to the trace without their prefix,
+concept:name the case id); an event stream is regrouped by case id (the
+first trace of a name keeps its attributes, empty traces gone, an unnamed
+trace KeyError); a DataFrame or LazyFrame always groups its variants
+(disable_variants is ignored), so its maps name variant traces
+(`workbench_pltr_trace_log`).
+JO3 PLTR keyed by an attribute holding other objects than text printed the
+keyed replay's labels: the traces now keep their typed objects (the log,
+the stream and the DataFrame's variant traces from the frame view), an
+activity missing from the model is named by its object, and traces equal
+as pm4py compares them (an Event compares str() of each value) meet once
+in the sets and maps (`keyed_pltr_log` / `keyed_pltr_restore`: the replay
+reads each event's label from a hidden attribute that the result drops).
+Sweeps (`jo/ct/tw2.py` backwards, `jo/ct/tw3.py` MODE=pltr|names): backwards
+on jmD, jmU and hcS 7 keys x alpha/strind x 4 adapters, no difference left
+but the declared message (before: 289 printed err_one); PLTR concept:name
+on jmD/hcS/jmU every adapter equal; keyed K1..K6 log and stream on jmD
+(720 equal), hcS and jmU equal or the same error, DataFrame likewise but
+the declared silent choice; return-names equal (left: the declared silent
+choice).
+Declared: the replay's ZeroDivisionError keeps Minera's text ("backwards
+token-replay fitness is undefined when consumed or produced tokens are
+zero"); PLTR on a keyed LazyFrame (the Polars copy's variant traces) is
+not modelled yet (next round).
+Suite: the new JO test (`minera_server_review_jo_tests`, 233 cases, each
+matched to pm4py when generated; 202 fail on JN's binary).
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 756/756 (-j3, 19 min), then the JN and new JO tests
+via ctest 2/2.
+Harness and probes: `review-harness/round-jo/`.
+
+Next round (JP) should start by re-reviewing round JO:
+
+- JO's CI run (and JN's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); PLTR on a keyed LazyFrame (the Polars copy's variant traces:
+  None for gaps, str() of object columns); other workbench options on
+  keyed inputs (cleaning_token_flood, consider_activities_not_in_model,
+  stop_immediately_unfit, the duration and root-cause diagnostics); the
+  backwards variant's ZeroDivisionError text; other routes that read an
+  XES upload's log adapter through the merged source log where pm4py reads
+  the legacy log; /api/evaluate's Polars None cell firing a silent
+  transition; the pandas precision's start activities of unnamed traces;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JO (kept for its older items):
 
 Next round (JO) should start by re-reviewing round JN:
 
