@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JR (2026-11-05 to 2026-12-12, cloud container)
+## Review-fix loop, rounds T–JS (2026-11-05 to 2026-12-12, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14878,6 +14878,77 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 760/760 (-j3, 19 min), then the JQ and the
 new JR tests via ctest 3/3.
 Harness and probes: `review-harness/round-jr/`.
+
+Round JS re-reviewed JR. JQ's CI run 48925853726 passed every job
+(Windows included); JR's run 48933125420 passed all but the Windows job,
+still running at the round's end.
+JS1 the LTL filter workbench's imported CSV source follows pm4py's
+DataFrame `ltl_checker` on `format_dataframe(read_csv(...))`, whose frame
+holds the file's columns plus the case id, activity and timestamp copied
+under their XES names (a column already so named is replaced) and the two
+index columns. Minera read the CSV columns only, so `concept:name` as the
+attribute key matched nothing on a file whose activity column is named
+otherwise, and no selected column was checked. Now
+(`filter_imported_frame_ltl`, shared with JR2's XES imports): the frame's
+column list is checked as for XES (pandas' KeyError texts, e.g. the
+default `org:resource` beside a `resource` column), the XES names read the
+copied cells, and, on CSV and XES alike, any column selected twice (the
+attribute equal to the case id, to the resource or, with timestamps, to
+`time:timestamp`) raises pandas' duplicate-label ValueError (JR2 had only
+the resource case). Blank case or activity cells were already dropped as
+format_dataframe drops them. Sweeps (`js/ct/ltlc.py` on new banks jsL/jsD:
+120 CSVs with blank case, activity and resource cells, numeric case ids,
+an optional resource column, standard or default column names; variants
+0..3, both polarities, timestamp bounds; JR's `ltlf.py` on XES with the
+case key as attribute): 11,200 judgments equal (before: 1,290 of 2,800,
+1,700 of 3,500, 476 of 1,680 and 960 of 2,940 per lane differed).
+JS2 /api/evaluate's composite (pm4py's `algo.evaluation.algorithm`)
+converts its input to an EventLog first. On an XES upload with unnamed
+traces, the pandas adapter's conversion glues the rows by case id in
+frame order, so the unnamed rows replay as one more case in fitness,
+precision and generalization; Minera used the token families' frame cases
+(sorted groupby, unnamed rows left out). On either frame without a case
+column the conversion raises `KeyError: 'case:concept:name'` (Minera gave
+the Polars plan error on the lazyframe adapter). Sweeps (`js/ct/evc.py`,
+Alpha and Heuristics++ nets, jmU/jmD): composite on dataframe 42 of 180
+differed, lazyframe 4 of 180; after, every adapter (log, dataframe,
+lazyframe, stream; CSV bank jl/v and keyed K1..K6) equal, 3,816
+judgments with the other families unchanged.
+Declared: the LTL filter compares typed cells (an int64 activity or
+attribute column of a CSV) with the options' text values as pandas does
+not (part of the open text-against-typed-cells contract, `js/banks/jsN`).
+Open (no fixed reference): the process-tree alignment workbench reads an
+XES upload as merged cases in file order with unnamed traces kept as
+cases; pm4py's search_graph_pt reads read_xes' frame through `get_traces`
+(sorted case ids, unnamed rows dropped, KeyError without a case column)
+and its legacy log unmerged, and the DP and approximated variants read
+cases their own ways (`js/ct/pta.py`: 46 of 80 differ against the legacy
+log, 7 plus 46 order-only against the frame). The graph and anti-alignment
+workbenches import the same way.
+Suite: the new JS test (`minera_server_review_js_tests`, 351 cases, 269
+fail on JR's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 761/761 (-j3, 19 min), then the JQ, JR and
+new JS tests via ctest 4/4.
+Harness and probes: `review-harness/round-js/`.
+
+Next round (JT) should start by re-reviewing round JS:
+
+- JS's CI run (and JR's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the process-tree, graph and anti-alignment workbenches' case
+  reading on XES uploads (a reference to choose per variant); the decision
+  workbench's source log shape (merged or legacy, a product decision);
+  other routes that import an upload through `import_xes_dataframe_log`
+  (EMD reference log, timestamp interleavings, compare-petri) against the
+  pm4py entry each mirrors;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JS (kept for its older items):
 
 Next round (JS) should start by re-reviewing round JR:
 

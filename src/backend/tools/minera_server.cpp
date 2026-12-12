@@ -15904,6 +15904,14 @@ void handle_evaluate(const httplib::Request& request,
       const auto& final = precision ? params.precision_options.final_marking : params.replay_fitness_options.final_marking;
       return !minera::final_marking_reachable(selected, initial, final);
     };
+    // Round JS (observed black-box): the composite converts a pandas or
+    // Polars frame to an EventLog before anything else, whose event stream
+    // has no case id to glue the events by when the frame has no case column.
+    const auto composite_case_error = [&](const std::invalid_argument& error) {
+      if (params.family == minera::EvaluationFamily::kComposite && adapter != "stream" &&
+          std::string_view(error.what()).find("case:concept:name") != std::string_view::npos)
+        throw std::invalid_argument("KeyError: 'case:concept:name'");
+    };
     if (!model_only && adapter != "log" && (miner == "alpha" || miner == "heuristic") &&
         !present("evaluation_case_id_attribute"))
       if (const auto* shape = session_log_shape(*session);
@@ -15941,7 +15949,8 @@ void handle_evaluate(const httplib::Request& request,
                                                              : minera::EventDataKind::kLazyEventTable);
           try {
             evaluation_legacy = xes_flat_keyed_replay_in(view, *shape, replay_key, model_key, sorted_variants);
-          } catch (const std::invalid_argument&) {
+          } catch (const std::invalid_argument& error) {
+            composite_case_error(error);
             if (!unsound_first()) throw;
             evaluation_legacy.reset();
           }
@@ -16019,7 +16028,8 @@ void handle_evaluate(const httplib::Request& request,
         if (adapter != "stream") try {
           minera::detail::check_xes_frame_replay_columns(view, "case:concept:name", key);
           regrouped = minera::detail::xes_frame_replay_log(view, "case:concept:name", key, false);
-        } catch (const std::invalid_argument&) {
+        } catch (const std::invalid_argument& error) {
+          composite_case_error(error);
           if (!unsound_first()) throw;
         }
         auto grouped = regrouped ? std::move(*regrouped) : minera::detail::XesFrameReplayLog{};
@@ -16032,11 +16042,48 @@ void handle_evaluate(const httplib::Request& request,
             event.activity_attribute.reset();
           }
         if (complete) {
+          // Round JS (observed black-box): the composite converts the pandas
+          // frame to an EventLog itself (rows glued by case id in frame
+          // order), so the unnamed rows replay as one more case and every
+          // case comes in the order its first row has.
+          if (adapter == "dataframe" && params.family == minera::EvaluationFamily::kComposite)
+            if (const auto* table = view.table()) {
+              std::optional<std::size_t> case_at, activity_at;
+              for (std::size_t column = 0; column < table->columns.size(); ++column) {
+                if (table->columns[column] == "case:concept:name" && !case_at) case_at = column;
+                if (table->columns[column] == key && !activity_at) activity_at = column;
+              }
+              const auto cell = [&](const minera::EventTable::Row& row, std::size_t column) -> const minera::EventAttribute* {
+                return column < row.size() && row[column] ? &*row[column] : nullptr;
+              };
+              if (case_at && activity_at) {
+                minera::Trace unnamed;
+                bool labelled = true;
+                unnamed.case_id_state = minera::FirstClassAttributeState::kNull;
+                unnamed.case_id_source_key = "case:concept:name";
+                for (std::size_t row = 0; row < table->rows.size(); ++row) {
+                  if (!minera::python::is_missing(minera::detail::frame_key_cell(cell(table->rows[row], *case_at)))) continue;
+                  const auto* label = cell(table->rows[row], *activity_at);
+                  if (!label || minera::python::is_missing(minera::detail::frame_key_cell(label))) { labelled = false; break; }
+                  minera::Event event;
+                  event.input_order = row;
+                  event.activity = label->value;
+                  event.activity_state = minera::FirstClassAttributeState::kPresent;
+                  unnamed.events.push_back(std::move(event));
+                }
+                if (labelled && !unnamed.events.empty()) {
+                  grouped.log.traces.push_back(std::move(unnamed));
+                  std::stable_sort(grouped.log.traces.begin(), grouped.log.traces.end(), [](const auto& a, const auto& b) {
+                    return a.events.front().input_order < b.events.front().input_order;
+                  });
+                }
+              }
+            }
           // Round JQ (observed black-box): pm4py's pandas precisions read
           // their start activities from the frame's EventLog conversion, where
           // the unnamed rows form one more case: the first unnamed row's label
           // joins them (the prefixes and the case count leave it out).
-          if (adapter == "dataframe")
+          if (adapter == "dataframe" && params.family != minera::EvaluationFamily::kComposite)
             if (const auto* table = view.table()) {
               std::optional<std::size_t> case_at, activity_at;
               for (std::size_t column = 0; column < table->columns.size(); ++column) {
