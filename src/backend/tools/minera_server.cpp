@@ -637,6 +637,12 @@ void check_legacy_temporal_keys(const minera::FrameKeyedActivities& keyed, const
 // a gap's label marked so it equals no other (pm4py compares labels with ==).
 // Shared by /api/mine and /api/discover-graph (round HG).
 std::optional<minera::EventLog> transition_keyed_log(const minera::EventLog& log, const std::string& key, bool xes) {
+  // Round JY: an XES upload's key `activity` names an attribute of that name;
+  // pm4py's windows read every event's (KeyError where one lacks it).
+  if (xes && key == "activity" && minera::xes_upload_lacks_literal_activity(log))
+    for (const auto& trace : log.traces)
+      for (const auto& event : trace.events)
+        if (!minera::xes_event_holds_literal_activity(event)) throw std::invalid_argument("KeyError: 'activity'");
   auto keyed = xes ? legacy_keyed_family(log, key) : csv_keyed_family(log, key);
   if (!keyed) return std::nullopt;
   for (std::size_t t = 0; t < keyed->log.traces.size(); ++t)
@@ -3897,7 +3903,10 @@ minera::FootprintsAnalysis analyze_footprints_models(
                                                    keyed_kind == minera::EventDataKind::kLazyEventTable))) &&
       (active_source->file().format == "xes" || active_source->file().format == "csv") &&
       !options.activity_attribute.empty() && options.activity_attribute != "concept:name" &&
-      options.activity_attribute != "activity") {
+      // Round JY: an XES upload's key `activity` reads the attribute of that
+      // name where some event lacks it (legacy_keyed_activities).
+      (options.activity_attribute != "activity" ||
+       (active_source->file().format == "xes" && minera::xes_upload_lacks_literal_activity(active_source->checked_log())))) {
     const bool xes = active_source->file().format == "xes";
     const auto& shape = active_source->checked_log();
     auto keyed = xes ? legacy_keyed_family(shape, options.activity_attribute, true)
@@ -6012,6 +6021,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         footprint_frame = formatted_csv_frame_table(*active_source);
       }
     }
+    // Round JY: the key `activity` names an attribute of that name on an XES
+    // upload; an event without it raises pm4py's KeyError as any other key's.
+    if (xes_input && params.footprints.activity_attribute == "activity" &&
+        minera::xes_upload_lacks_literal_activity(log))
+      if (const auto keyed = legacy_keyed_family(log, "activity", true))
+        check_legacy_footprints_keys(*keyed, "activity");
     const auto footprints =
         analyze_footprints(log, graph, alpha_log, tree, powl,
                            inductive_net, net,

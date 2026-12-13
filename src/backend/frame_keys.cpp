@@ -630,7 +630,12 @@ std::optional<FrameKeyedActivities> legacy_keyed_activities_impl(const EventLog&
                                                                  const std::string* model_key) {
   using State = LegacyDeclareCell::State;
   if (!log.dataframe_columns || log.dataframe_columns->csv_text) return std::nullopt;
-  if (key.empty() || (!model_key && (key == "concept:name" || key == "activity"))) return std::nullopt;
+  // Round JY: on an XES upload the key `activity` names an attribute of that
+  // name (pm4py has no alias there); where some event lacks it, its families
+  // read the attribute as any other key (KeyError for that event).
+  if (key.empty() ||
+      (!model_key && (key == "concept:name" || (key == "activity" && !xes_upload_lacks_literal_activity(log)))))
+    return std::nullopt;
   FrameKeyedActivities out;
   out.legacy = true;
   out.log = log;

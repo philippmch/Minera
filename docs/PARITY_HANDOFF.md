@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JX (2026-11-05 to 2026-12-13, cloud container)
+## Review-fix loop, rounds T–JY (2026-11-05 to 2026-12-13, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15193,6 +15193,78 @@ The 16 manifests replay all 2,673 responses unchanged.
 Full build 0 errors; full ctest 766/766 (-j3, 19 min), then the new JX test via
 ctest; the final binary replays all 2,673 responses unchanged.
 Harness and probes: `review-harness/round-jx/`.
+
+Round JY re-reviewed JX. JX's CI run 49167090534 passed Linux, macOS,
+parity, scripts and frontend (Windows still running at JY's end).
+JY1 the key `activity` on an XES upload's log shape: /api/mine's temporal
+profile, transition system, log skeleton, footprints and minimum
+self-distances aliased it to concept:name where pm4py reads an attribute
+of that name and raises `KeyError: 'activity'` for an event without it.
+`legacy_keyed_activities` now reads the attribute literally where some
+event lacks it (frame_keys), so those families raise the KeyError at the
+event they read first, exactly as for any other key (the temporal profile
+only for a pair it reads, on the log and the EventStream; Declare already
+raised); the transition system checks every event (`transition_keyed_log`)
+and the log shape's footprints run `check_legacy_footprints_keys`. Sweep
+`jy/ct/xact3.py` (log shape = the merged legacy log, round JJ): jxX 60 of
+60 and jxA 29 of 60 one-sided per family before; 0 after.
+JY2 /api/mine's minimum self-distances use the EventLog variant on every
+shape, and pm4py's variant converts its input first. Minera ran it on the
+session's prepared log. Now `xes_shape_minimum_self_distances`: read_xes'
+frame by case id in frame order with the unnamed rows one more case
+(`xes_frame_converted_log`; concept:name gave other distances on 2 of 60
+jxX files) and its typed cells (`frame_keyed_activities`: a float64
+column's 1.0, a gap NaN that never repeats, an object column's None from a
+valueless value that does, a text '5' never equal to 5, its class printed
+with trailing \x1f); the EventStream glued by case:concept:name (KeyError
+for an unnamed trace's event, which Minera did not raise) with the legacy
+objects (`keyed_minimum_self_distances`); a CSV upload's frame and stream
+as its log shape's EventLog (Minera failed with "'K'" for a custom column);
+a key no event holds raises KeyError. Sweeps (`jy/ct/xact3.py` MSD with
+content, `jy/ct/csvmsd.py`): jxX keyed by `n` 41 of 60 differing on the
+frame and 40 on the stream, by concept:name 2 and 33; JJ's jjA/jjG/jjN keyed by K1..K6 (36
+lanes) 1 and 23 differing on jjN K1/K3 (None) after the first fix; CSV
+banks JV's jvA/jvC, JW's jwA and JS's jsL keyed by K 39..156 errors per
+lane; all 0 after.
+Declared: /api/mine's footprints bundle on frame and stream sessions needs
+the other families' models (its errors are theirs, not footprints.apply's);
+Declare on the log shape keyed by booleans fails in pm4py's conformance
+('bool' object is not subscriptable), as Minera's mine does (the probe ran
+discovery alone); the key `activity` where every event holds the attribute
+still reads concept:name (the whole-path item of JX); the Declare and
+EventStream log skeleton fail in pm4py (declared since BK). Seen and left
+for a later round: on XES frames keyed by a mixed object column (jxX
+"mixed" files), the heuristics, inductive and Declare sort errors name the
+operand types in another order on 12 of 60 files, and the log skeleton
+names a class of equal objects (1, 1.0) per relation on 4 of 60
+(`jj/ct/xeskm.py` KEYS=n). MSD on lazyframe sessions was not swept.
+Suite: the new JY test (`minera_server_review_jy_tests`, 233 cases, 204
+fail on JX's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay all 2,673 responses unchanged.
+Full build 0 errors; full ctest 767/767 (-j3, 19 min), then the new JY test via
+ctest; the final binary replays all 2,673 responses unchanged.
+Harness and probes: `review-harness/round-jy/`.
+
+Next round (JZ) should start by re-reviewing round JY:
+
+- JY's CI run (and JX's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- XES frames keyed by mixed object columns: the sort errors' operand order
+  in the heuristics, inductive and Declare families, and the log
+  skeleton's per-relation class names (JY, `jj/ct/xeskm.py` KEYS=n on
+  jxX); the minimum self-distances on lazyframe sessions;
+- the key `activity` where every XES event holds the attribute (a
+  whole-path approach), and on other routes keyed by it (the session
+  routes, /api/discover-graph, /api/analyze-behavior);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JY (kept for its older items):
 
 Next round (JY) should start by re-reviewing round JX:
 

@@ -508,6 +508,110 @@ void check_xes_stream_temporal_keys(const minera::FrameKeyedActivities& keyed, c
   }
 }
 
+minera::EventLog xes_frame_converted_log(minera::EventLog log, const std::string& case_column);
+
+// Round JY (observed black-box): /api/mine's minimum self-distances by the
+// EventLog variant on an XES upload's frame or stream session. pm4py's
+// variant converts its input to an EventLog first: read_xes' frame by case
+// id in frame order (the unnamed rows one more case, xes_frame_converted_log)
+// with its cells as the frame types them (a float64 column's 1.0, a gap NaN
+// that never repeats); the stream glued by its case:concept:name objects (an
+// unnamed event's KeyError) with the legacy objects of the log shape
+// (keyed_minimum_self_distances). A key no event holds raises KeyError; so
+// does `activity` where some event holds no attribute of that name (a frame
+// with such a column is left to the alias). A CSV upload's frame and stream
+// read the log shape's EventLog. nullopt outside that model.
+std::optional<minera::MinimumSelfDistances> xes_shape_minimum_self_distances(
+    const MinedSession& session, const minera::MinimumSelfDistanceOptions& options) {
+  if (options.variant != minera::MinimumSelfDistanceVariant::kLog || !session.active_source) return std::nullopt;
+  const auto kind = session.active_source->selected_kind();
+  if (kind != minera::EventDataKind::kEventStream && kind != minera::EventDataKind::kEventTable) return std::nullopt;
+  // A CSV upload's frame and its EventStream convert to the EventLog of the
+  // log shape (format_dataframe's cells, cases by id): its distances.
+  if (session.active_source->file().format == "csv") {
+    const auto& shape = session.active_source->checked_log();
+    if (auto distances = keyed_minimum_self_distances(shape, false, options)) return distances;
+    return minera::MinimumSelfDistanceLogDiscovery::apply(shape, options);
+  }
+  const auto& log = require_prepared_log(session);
+  if (!log.dataframe_columns || log.dataframe_columns->csv_text) return std::nullopt;
+  const auto& key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
+  const auto key_error = [&] { return std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(key)); };
+  const auto held = [&](const minera::EventLog& shape) {
+    if (key == "concept:name") return true;
+    for (const auto& trace : shape.traces)
+      for (const auto& event : trace.events)
+        if (key == "activity" ? minera::xes_event_holds_literal_activity(event)
+                              : minera::legacy_declare_cell(event, key).state != minera::LegacyDeclareCell::State::kAbsent)
+          return true;
+    return false;
+  };
+  minera::EventLog shape;
+  if (kind == minera::EventDataKind::kEventStream) {
+    const auto glued = minera::detail::xes_stream_log(log);
+    if (!glued) return std::nullopt;
+    shape = log;
+    shape.traces.clear();
+    shape.traces.reserve(glued->cases.size());
+    for (const auto& rows : glued->cases) {
+      auto& trace = shape.traces.emplace_back(glued->rows[rows.front()].trace);
+      trace.events.clear();
+      for (const auto row : rows) trace.events.push_back(glued->rows[row].event);
+    }
+    if (!held(shape)) throw key_error();
+    if (auto distances = keyed_minimum_self_distances(shape, true, options)) return distances;
+  } else {
+    shape = xes_frame_converted_log(log, "case:concept:name");
+    if (!held(shape)) throw key_error();
+    if (key == "activity") {
+      if (minera::xes_upload_lacks_literal_activity(shape)) return std::nullopt;
+    } else if (auto keyed = minera::frame_keyed_activities(shape, key); keyed && key != "concept:name") {
+      // A text cell never equals a number printed alike ('5' beside 5): the
+      // number's class takes trailing \x1f; each gap (NaN) is its own label,
+      // equal to nothing, so it never repeats (a valueless value's None in an
+      // object column repeats).
+      std::set<std::string> text;
+      std::map<std::string, std::string> renamed;
+      std::size_t gaps = 0;
+      for (std::size_t t = 0; t < keyed->log.traces.size(); ++t)
+        for (std::size_t e = 0; e < keyed->log.traces[t].events.size(); ++e)
+          if (keyed->types[t][e].empty() && !keyed->missing[t][e]) text.insert(keyed->log.traces[t].events[e].activity);
+      // An object column keeps a valueless value's None: one object, equal
+      // to itself (a float64 or str column holds NaN there).
+      std::string none = "None";
+      while (text.contains(none)) none += '\x1f';
+      const bool object_column = keyed->column && *keyed->column == minera::DataFrameColumnType::kObject;
+      const auto holds_none = [&](std::size_t t, std::size_t e) {
+        if (!object_column) return false;
+        const auto cell = minera::legacy_declare_cell(shape.traces[t].events[e], key);
+        return cell.state == minera::LegacyDeclareCell::State::kValue &&
+               cell.value.kind == minera::python::Scalar::Kind::kNone;
+      };
+      for (std::size_t t = 0; t < keyed->log.traces.size(); ++t)
+        for (std::size_t e = 0; e < keyed->log.traces[t].events.size(); ++e) {
+          auto& activity = keyed->log.traces[t].events[e].activity;
+          if (keyed->missing[t][e] && holds_none(t, e)) {
+            activity = none;
+          } else if (keyed->missing[t][e]) {
+            activity = "\x1e" + std::to_string(gaps++);
+          } else if (!keyed->types[t][e].empty() && text.contains(activity)) {
+            auto& name = renamed[activity];
+            if (name.empty()) {
+              name = activity + '\x1f';
+              while (text.contains(name)) name += '\x1f';
+            }
+            activity = name;
+          }
+        }
+      auto keyed_options = options;
+      keyed_options.activity_key = "concept:name";
+      return minera::MinimumSelfDistanceLogDiscovery::apply(keyed->log, keyed_options);
+    }
+  }
+  if (key == "activity") return std::nullopt;
+  return minera::MinimumSelfDistanceLogDiscovery::apply(shape, options);
+}
+
 // An event of the glued stream without the key: pm4py's KeyError (round JG).
 // `paired`: only in a trace of two or more events (Alpha and the heuristics
 // miners leave a trace of one out, observed black-box).
@@ -925,7 +1029,11 @@ void handle_active_source_mining(const httplib::Request& request,
   std::optional<minera::MinimumSelfDistances> distances;
   run("minimum_self_distance", params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kLog ? "log" : params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kPandas ? "dataframe" : "lazyframe", [&](bool& native_returned) {
     // Explicit variant dispatch is the public contract for this family.
-    if (params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kLog)
+    if (auto shaped = xes_shape_minimum_self_distances(*session, params.minimum_self_distance)) {
+      distances = std::move(shaped);
+      native_returned = true;
+      return xes_stream_printed_json(minera::serialize_active_source_distances_json(*distances));
+    } else if (params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kLog)
       distances = minera::MinimumSelfDistanceLogDiscovery::apply(require_prepared_log(*session), params.minimum_self_distance);
     // The DataFrame variants read a CSV upload as the frame (round BN).
     else if (params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kPandas)
