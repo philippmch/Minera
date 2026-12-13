@@ -540,6 +540,21 @@ bool csv_typed_activity_header(const EventLog& log) {
   return false;
 }
 
+bool xes_event_holds_literal_activity(const Event& event) {
+  if (event.activity_source_key == "activity" && event.has_activity()) return true;
+  for (const auto& attribute : event.attributes)
+    if (attribute.key == "activity") return true;
+  return false;
+}
+
+bool xes_upload_lacks_literal_activity(const EventLog& log) {
+  if (!log.dataframe_columns || log.dataframe_columns->csv_text) return false;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events)
+      if (!xes_event_holds_literal_activity(event)) return true;
+  return false;
+}
+
 std::optional<FrameKeyedActivities> frame_keyed_activities(const EventLog& log, std::string_view key_view,
                                                            FrameKeyScope scope) {
   if (!log.dataframe_columns) return std::nullopt;

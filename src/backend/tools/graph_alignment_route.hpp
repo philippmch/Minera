@@ -24,6 +24,48 @@ minera::EventLog graph_alignment_selected_log(const minera::EventTable& table,
   return minera::event_stream_to_event_log(stream, options);
 }
 
+// Round JX (observed black-box): pm4py's alignments (process tree, DFG,
+// decomposed) read the activity key's objects on an upload: a CSV column
+// read_csv typed as no text (its NaN cells too) or an XES attribute of
+// another type than str never equals a model label (always text), so such
+// an event never meets a model activity; it prints as str() of its object.
+// An XES event without the key raises KeyError. typed_alignment_log marks
+// those events' activities with \x1e (no PTML/PNML label holds it: XML
+// forbids it) and keys the log by concept:name; nullopt when every event
+// holds the key as text (the older path), with key_error set for a missing
+// key. typed_alignment_unmark strips the mark from a result's labels.
+constexpr char kTypedAlignmentMark = '\x1e';
+
+void typed_alignment_unmark(std::string& text) {
+  if (!text.empty() && text.front() == kTypedAlignmentMark) text.erase(0, 1);
+}
+
+std::optional<minera::EventLog> typed_alignment_log(const minera::EventLog& source, const std::string& detected_input,
+                                                    const std::string& key, std::string& key_error) {
+  if (detected_input != "csv" && detected_input != "xes") return std::nullopt;
+  // The key `activity` names an attribute of that name on an XES upload
+  // (xes_upload_lacks_literal_activity).
+  if (detected_input == "xes" && key == "activity" && minera::xes_upload_lacks_literal_activity(source)) {
+    key_error = "KeyError: 'activity'";
+    return std::nullopt;
+  }
+  const auto keyed = detected_input == "csv" ? minera::frame_keyed_activities(source, key)
+                                             : legacy_keyed_family(source, key, true);
+  if (!keyed) return std::nullopt;
+  if (keyed->any_absent) {key_error = "KeyError: '" + key + "'"; return std::nullopt;}
+  if (!keyed->non_text && !keyed->any_missing) return std::nullopt;
+  auto log = keyed->log;
+  for (std::size_t t = 0; t < log.traces.size(); ++t)
+    for (std::size_t e = 0; e < log.traces[t].events.size(); ++e) {
+      // printed: the object's own str() (keyed->log names unequal objects
+      // printed alike with trailing \x1f; a str still meets its label).
+      const bool typed = !keyed->types[t][e].empty() || keyed->missing[t][e];
+      const auto& printed = keyed->printed[t][e];
+      log.traces[t].events[e].activity = typed ? std::string(1, kTypedAlignmentMark) + printed : printed;
+    }
+  return log;
+}
+
 template <typename Integer>
 std::string graph_alignment_integer_array(const std::vector<Integer>& values) {
   std::ostringstream output;
@@ -204,6 +246,15 @@ void handle_graph_alignment_workbench(const httplib::Request& request,
         source_log = graph_alignment_selected_log(*source_table, case_selector);
         input_cases = source_log.trace_count();
       }
+      // Round JX: typed keys (typed_alignment_log).
+      std::string typed_key_error;
+      auto typed_source = words || input_format == "table" ? std::nullopt
+          : typed_alignment_log(source_log, detected_input, is_dfg ? dfg_options.activity_attribute : decomposed_options.activity_attribute, typed_key_error);
+      auto align_dfg_options = dfg_options;
+      if (typed_source) align_dfg_options.activity_attribute = "concept:name";
+      const auto unmark_dfg = [&](minera::DfgAlignmentResult& result) {
+        if (typed_source) for (auto& move : result.alignment) typed_alignment_unmark(move.log);
+      };
       minera::EventLog checked_log = source_log;
       if (shape == "trace") {
         if (trace_index >= source_log.traces.size()) throw std::out_of_range("trace_index is outside the original input log");
@@ -215,22 +266,43 @@ void handle_graph_alignment_workbench(const httplib::Request& request,
         try {input_log = graph_alignment_log_json(source_log);}
         catch (const std::exception& error) {input_log_error = error.what();}
       }
+      if (!typed_key_error.empty()) throw std::invalid_argument(typed_key_error);
+      minera::EventLog aligned_log;
+      if (typed_source) {
+        aligned_log = *typed_source;
+        if (shape == "trace") aligned_log.traces = {typed_source->traces[trace_index]};
+      }
+      const auto& align_log = typed_source ? aligned_log : checked_log;
       if (is_dfg) {
         if (shape == "log") {
-          const auto result = minera::align_log_on_dfg(checked_log, graph->dfg, *graph->start_activities, *graph->end_activities, dfg_options);
-          result_json = minera::serialize_dfg_alignment_log_json(result); executed = true;
+          const auto result = minera::align_log_on_dfg(align_log, graph->dfg, *graph->start_activities, *graph->end_activities, align_dfg_options);
+          auto shown = result;
+          for (auto& alignment : shown.alignments) unmark_dfg(alignment);
+          result_json = minera::serialize_dfg_alignment_log_json(shown); executed = true;
           const auto projection_failed = [&](const std::string& message) {if (!projection_error.empty()) projection_error += "; "; projection_error += message;};
           if (projection_request == "metrics" || projection_request == "both") {
-            try {const auto projected = minera::project_alignments_on_dfg(checked_log, graph->dfg, *graph->start_activities, *graph->end_activities, result, dfg_options); projection_json = minera::serialize_dfg_alignment_projection_json(projected);}
+            try {
+              auto projected = minera::project_alignments_on_dfg(align_log, graph->dfg, *graph->start_activities, *graph->end_activities, result, align_dfg_options);
+              if (typed_source) {
+                decltype(projected.activities) activities;
+                for (const auto& [marked, counts] : projected.activities) {auto name = marked; typed_alignment_unmark(name); activities[name] = counts;}
+                projected.activities = std::move(activities);
+              }
+              projection_json = minera::serialize_dfg_alignment_projection_json(projected);
+            }
             catch (const std::exception& error) {projection_failed(std::string("metrics: ") + error.what());}
           }
           if (projection_request == "log" || projection_request == "both") {
-            try {const auto projected = minera::project_log_on_dfg(checked_log, graph->dfg, *graph->start_activities, *graph->end_activities, result, dfg_options); projected_log_json = graph_alignment_log_json(projected); projected_xes = minera::to_xes(projected, "Independent DFG alignment projection");}
+            try {
+              auto projected = minera::project_log_on_dfg(align_log, graph->dfg, *graph->start_activities, *graph->end_activities, result, align_dfg_options);
+              if (typed_source) for (auto& trace : projected.traces) for (auto& event : trace.events) typed_alignment_unmark(event.activity);
+              projected_log_json = graph_alignment_log_json(projected); projected_xes = minera::to_xes(projected, "Independent DFG alignment projection");}
             catch (const std::exception& error) {projection_failed(std::string("log: ") + error.what());}
           }
         } else {
-          const auto result = words ? minera::align_trace_on_dfg(*words, graph->dfg, *graph->start_activities, *graph->end_activities, dfg_options)
-              : minera::align_trace_on_dfg(checked_log.traces.front(), graph->dfg, *graph->start_activities, *graph->end_activities, dfg_options);
+          auto result = words ? minera::align_trace_on_dfg(*words, graph->dfg, *graph->start_activities, *graph->end_activities, dfg_options)
+              : minera::align_trace_on_dfg(align_log.traces.front(), graph->dfg, *graph->start_activities, *graph->end_activities, align_dfg_options);
+          unmark_dfg(result);
           result_json = minera::serialize_dfg_alignment_trace_json(result); executed = true;
         }
       } else {
@@ -249,7 +321,17 @@ void handle_graph_alignment_workbench(const httplib::Request& request,
             ",\"options_final_marking\":" + graph_alignment_integer_array(decomposed_options.final_marking) +
             ",\"effective_initial_marking\":" + graph_alignment_integer_array(initial) + ",\"effective_final_marking\":" + graph_alignment_integer_array(final) + '}';
         if (words) result_json = minera::serialize_decomposed_alignment_trace_json(minera::align_trace_decomposed(*words, document->net, decomposed_options));
-        else result_json = minera::serialize_decomposed_alignment_result_json(minera::align_decomposed(checked_log, document->net, decomposed_options));
+        else {
+          auto align_decomposed_options = decomposed_options;
+          if (typed_source) align_decomposed_options.activity_attribute = "concept:name";
+          auto result = minera::align_decomposed(align_log, document->net, align_decomposed_options);
+          if (typed_source)
+            for (auto& trace : result.traces) {
+              for (auto& label : trace.activities) typed_alignment_unmark(label);
+              for (auto& move : trace.alignment) if (move.log) typed_alignment_unmark(*move.log);
+            }
+          result_json = minera::serialize_decomposed_alignment_result_json(result);
+        }
         executed = true;
         try {
           auto effective = *document;

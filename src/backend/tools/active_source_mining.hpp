@@ -404,8 +404,9 @@ std::optional<minera::EventLog> xes_stream_keyed_log(const MinedSession& session
   // event raises KeyError whatever the key.
   const auto glued = minera::detail::xes_stream_log(log);
   if (!glued) return std::nullopt;
-  if (key.empty() || key == "concept:name" || key == "activity") return std::nullopt;
-  if (!legacy_keyed_family(log, key, true)) return std::nullopt;
+  if (key.empty() || key == "concept:name") return std::nullopt;
+  if (key == "activity" ? !minera::xes_upload_lacks_literal_activity(log) : !legacy_keyed_family(log, key, true))
+    return std::nullopt;
   minera::EventLog out = log;
   out.traces.clear();
   out.traces.reserve(glued->cases.size());
@@ -511,6 +512,15 @@ void check_xes_stream_temporal_keys(const minera::FrameKeyedActivities& keyed, c
 // `paired`: only in a trace of two or more events (Alpha and the heuristics
 // miners leave a trace of one out, observed black-box).
 void check_xes_stream_key_held(const minera::EventLog& glued, const std::string& key, bool paired = false) {
+  // Round JX: the key `activity` names an attribute of that name on an XES
+  // upload (xes_upload_lacks_literal_activity).
+  if (key == "activity") {
+    for (const auto& trace : glued.traces)
+      if (!paired || trace.events.size() > 1)
+        for (const auto& event : trace.events)
+          if (!minera::xes_event_holds_literal_activity(event)) throw std::invalid_argument("KeyError: 'activity'");
+    return;
+  }
   const auto keyed = legacy_keyed_family(glued, key, true);
   if (!keyed || !keyed->any_absent) return;
   for (const auto& trace : keyed->absent)
@@ -601,6 +611,11 @@ void handle_active_source_mining(const httplib::Request& request,
   std::optional<minera::AlphaPlusDiscoveryResult> alpha_plus;
   run("alpha", selected, [&](bool& native_returned) {
     // Alpha+ converts an XES upload's frame to an event log as pm4py's does (round GA).
+    // Round JX: on an XES upload's EventStream the key `activity` names an
+    // attribute of that name (check_xes_stream_key_held).
+    if (params.alpha.short_loops && params.alpha.activity_attribute == "activity")
+      if (const auto glued = xes_stream_keyed_log(*session, params.alpha.activity_attribute))
+        check_xes_stream_key_held(*glued, params.alpha.activity_attribute);
     if (params.alpha.short_loops) {
       alpha_plus = xes_frame ? minera::discover_alpha_plus_result_xes_frame(data(), params.alpha)
                              : minera::discover_alpha_plus_result(data(), params.alpha);

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JW (2026-11-05 to 2026-12-13, cloud container)
+## Review-fix loop, rounds T–JX (2026-11-05 to 2026-12-13, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15139,6 +15139,80 @@ the CSV frame path's presentation there, then the IW, JU, JV and new JW
 tests and all 185 server, route and workbench tests passed on the final
 binary, which replays all 2,673 responses unchanged.
 Harness and probes: `review-harness/round-jw/`.
+
+Round JX re-reviewed JW. JW's CI run 49159256029 passed Linux, macOS,
+parity, scripts and frontend (Windows still running at JX's end).
+JX1 the process-tree alignment workbench (search graph and dynamic
+programming variants) and the graph alignment workbench (DFG and
+decomposed alignments) keyed by typed values: pm4py's alignments read the
+activity key's objects, so a CSV column read_csv typed as no text (int64,
+float64 with blanks, a text column's NaN cells) or an XES attribute of
+another type than str never equals a model label (PTML, PNML and DFG
+labels are text). Such events are log moves (the decomposed alignment
+leaves them outside every component: an empty alignment of cost 0 where
+no event is text), printed as str() of their object ("2.0", "True"); an
+XES event without the key raises `KeyError`. Minera matched the cells'
+text against the labels (cost 0 on most files). Now `typed_alignment_log`
+(graph_alignment_route.hpp) marks those events with \x1e (no XML label
+holds it) over `frame_keyed_activities` (CSV) or `legacy_keyed_family`
+(XES), aligns by concept:name and strips the mark from results and DFG
+projections; text cells keep their own str (a str '2' beside int 2 still
+meets the label '2'). Sweeps (`jx/ct/pta3.py`, `gal3.py`; banks JW's jwA,
+JV's jvC (int/float activity cells under headers `act` and `activity`),
+new jxX (60 XES files with an int, float, string, boolean or mixed
+attribute `n`, half with events lacking it), JS's jsL keyed by the text
+column K with blanks): before, search graph 40 of 40 differed per CSV
+lane (MOVES), DP 40 of 40, jxX 45 of 60, DFG 39 of 40 and 45 of 60,
+decomposed 40 of 40 and 39 of 60, jsL/K 62 of 120 errors; after, all
+equal but probe artifacts (pm4py's write_dfg on an edgeless DFG) and the
+declared DP case below. Regression: the default keys on jvA, jsL, jmD,
+jmU unchanged against pm4py.
+JX2 the key `activity` on XES uploads: pm4py reads an attribute of that
+name (KeyError where an event lacks it), Minera aliases it to concept:name
+in many core spots. /api/mine already raised it for every family on the
+frame shapes and for Alpha and Heuristics on the log shape; now also the
+inductive miner on the log shape (`legacy_inductive_outcome`), Alpha
+(classic and Alpha+) and both Heuristics variants on the EventStream
+shape (`xes_stream_keyed_log`, `check_xes_stream_key_held`) and the
+alignment workbenches (`xes_upload_lacks_literal_activity`, frame_keys).
+Sweep `jx/ct/xact.py` on JM's jmG: before, inductive log 20 of 20 and the
+four stream lanes 20 of 20 differed; after, 15 lanes of 20 equal (the
+inductive miner on an EventStream fails in pm4py, declared since JT).
+Declared: an XES upload whose events hold an attribute literally named
+`activity` (`jx/banks/jxA`): Minera's families still read concept:name for
+the key `activity` where some or all events hold it (making only the keyed
+paths literal mixed typed objects with concept:name and raised TypeErrors
+pm4py does not; reverted). pm4py's DYNAMIC_PROGRAMMING alignment can
+report a lower cost than any valid alignment (jxX/x024: cost 3 with three
+syncs on a trace holding two matching events; the same with text labels),
+Minera returns a valid one. The Petri anti/multi-alignment workbench (no
+pm4py counterpart) keeps matching the cells' text.
+Suite: the new JX test (`minera_server_review_jx_tests`, 144 cases, 142
+fail on JW's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay all 2,673 responses unchanged.
+Full build 0 errors; full ctest 766/766 (-j3, 19 min), then the new JX test via
+ctest; the final binary replays all 2,673 responses unchanged.
+Harness and probes: `review-harness/round-jx/`.
+
+Next round (JY) should start by re-reviewing round JX:
+
+- JX's CI run (and JW's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- the key `activity` on XES uploads beyond /api/mine's three families and
+  the alignment workbenches (temporal profile, transition system, Declare,
+  log skeleton, footprints, the session routes keyed by it), and XES files
+  whose events hold an attribute named `activity` (declared in JX);
+- the Petri anti/multi-alignment workbench on typed keys (no counterpart;
+  a consistency choice);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JX (kept for its older items):
 
 Next round (JX) should start by re-reviewing round JW:
 

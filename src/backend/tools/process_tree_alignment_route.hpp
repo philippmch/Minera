@@ -44,6 +44,13 @@ std::string process_tree_alignment_complex_export_error(const minera::ProcessTre
   return {};
 }
 
+void process_tree_alignment_unmark(minera::ProcessTreeAlignmentResult& result) {
+  for (auto& trace : result.traces) {
+    for (auto& label : trace.trace) typed_alignment_unmark(label);
+    for (auto& move : trace.moves) {typed_alignment_unmark(move.log_activity); typed_alignment_unmark(move.activity);}
+  }
+}
+
 // Standalone checked logs and uploaded original models never access g_session.
 void handle_process_tree_alignment_workbench(const httplib::Request& request,
                                              httplib::Response& response) {
@@ -106,6 +113,7 @@ void handle_process_tree_alignment_workbench(const httplib::Request& request,
     std::optional<minera::EventTable> table;
     std::optional<std::vector<std::string>> words;
     std::optional<std::size_t> input_cases, checked_cases, checked_events;
+    std::string typed_key_error;
     std::size_t input_events = 0;
     std::string detected_input = input_format, origin;
     if (input_format == "trace_words") {
@@ -128,6 +136,8 @@ void handle_process_tree_alignment_workbench(const httplib::Request& request,
       }
       input_cases = source_log.trace_count(); input_events = source_log.event_count();
     }
+    std::optional<minera::EventLog> typed_source;
+    if (!words && input_format != "table") typed_source = typed_alignment_log(source_log, detected_input, options.activity_attribute, typed_key_error);
     auto detected_model = model_format;
     if (detected_model == "auto") {
       const auto first = model.content.find_first_not_of(" \t\r\n");
@@ -163,7 +173,20 @@ void handle_process_tree_alignment_workbench(const httplib::Request& request,
       checked_cases = checked->trace_count(); checked_events = checked->event_count();
       try {checked_log = graph_alignment_log_json(*checked);}
       catch (const std::exception& error) {checked_log_error = error.what();}
-      const auto result = minera::align_process_tree(*checked, tree, options);
+      if (!typed_key_error.empty()) throw std::invalid_argument(typed_key_error);
+      // Round JX (observed black-box): typed keys (typed_alignment_log).
+      auto align_options = options;
+      std::optional<minera::EventLog> typed_checked;
+      if (typed_source) {
+        std::vector<std::size_t> traces;
+        if (shape == "trace") traces.push_back(trace_index);
+        else for (std::size_t t = 0; t < typed_source->traces.size(); ++t) traces.push_back(t);
+        typed_checked.emplace(); typed_checked->attributes = checked->attributes; typed_checked->metadata = checked->metadata;
+        for (const auto t : traces) typed_checked->traces.push_back(typed_source->traces[t]);
+        align_options.activity_attribute = "concept:name";
+      }
+      auto result = minera::align_process_tree(typed_checked ? *typed_checked : *checked, tree, align_options);
+      if (typed_checked) process_tree_alignment_unmark(result);
       executed = true;
       result_json = minera::serialize_process_tree_alignment_result_json(result);
     } catch (const std::exception& error) {native_error = error.what();}

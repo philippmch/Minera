@@ -2932,6 +2932,9 @@ std::optional<LegacyInductiveOutcome> legacy_inductive_outcome(const EventLog& e
                                                                const InductiveMinerOptions& options,
                                                                const std::function<ProcessTree(const EventLog&)>& mine) {
   if (!event_log.dataframe_columns || event_log.dataframe_columns->csv_text) return std::nullopt;
+  // Round JX: the key `activity` names an attribute of that name here.
+  if (options.activity_key == "activity" && xes_upload_lacks_literal_activity(event_log))
+    throw std::invalid_argument("KeyError: 'activity'");
   const auto keyed = legacy_keyed_activities(event_log, options.activity_key);
   if (!keyed) return std::nullopt;
   // Every event's key is read first (KeyError, a key no event holds too),

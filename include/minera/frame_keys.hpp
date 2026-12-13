@@ -169,6 +169,13 @@ void rename_keyed_activities(EventLog& log, const std::map<std::string, std::str
 // names that column, as in pm4py, not Minera's alias of the activity.
 [[nodiscard]] bool csv_typed_activity_header(const EventLog& log);
 
+// Round JX (observed black-box): on an XES upload (a log with frame columns
+// that is no CSV text) the key `activity` names, in pm4py, an attribute of
+// that name (read_xes' objects), not Minera's alias of concept:name: true
+// when some event holds no such attribute (pm4py's KeyError: 'activity').
+[[nodiscard]] bool xes_event_holds_literal_activity(const Event& event);
+[[nodiscard]] bool xes_upload_lacks_literal_activity(const EventLog& log);
+
 [[nodiscard]] std::optional<FrameKeyedActivities> frame_keyed_activities(
     const EventLog& log, std::string_view key, FrameKeyScope scope = FrameKeyScope::kEventLog);
 
