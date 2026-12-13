@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JS (2026-11-05 to 2026-12-12, cloud container)
+## Review-fix loop, rounds T–JT (2026-11-05 to 2026-12-12, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14931,6 +14931,77 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 761/761 (-j3, 19 min), then the JQ, JR and
 new JS tests via ctest 4/4.
 Harness and probes: `review-harness/round-js/`.
+
+Round JT re-reviewed JS. JR's CI run 48933125420 and JS's run
+48939858603 passed every job (Windows included).
+JT1 the process-tree alignment workbench (all four variants) and the
+graph alignment workbench (DFG and decomposed alignments) read an XES
+upload's log shape as pm4py's alignments read `read_xes`' legacy log: the
+file's traces as they stand, traces that share a name apart, unnamed
+traces kept, in file order (the rule of JN/JQ/JR's upload workbenches).
+Minera glued traces that share a name into one case. The Petri
+anti/multi-alignment workbench (no pm4py counterpart) reads uploads the
+same way for consistency. Sweeps (`jt/ct/pta2.py`, `gal.py` on jmD/jmU
+and CSV bank jl/v): search_graph_pt 68 of 144 differed, DP likewise, DFG
+61 of 144, decomposed 41 of 51; after, all equal (DFG: 22 probe
+artifacts where pm4py's write_dfg fails on an edgeless DFG; decomposed: 19
+reference timeouts).
+JT2 /api/evaluate-emd, /api/align-edit-distance and /api/compare-petri
+(their XES `reference_log`) and /api/discover-alpha-plus (an XES upload)
+follow pm4py's EventLog conversion of `read_xes`' frame
+(`get_stochastic_language`, the edit distance, the element-usage
+comparison and Alpha+ convert it themselves): rows glued by case id in
+frame order, so the rows of unnamed traces form one more case where the
+first of them stands; a frame with only unnamed rows has no
+`case:concept:name` column (KeyError). Minera kept each unnamed trace as a
+case and computed on all-unnamed files (`xes_frame_converted_log`).
+Sweeps (session jmG/f0 or jmG, references jmU/jmD/jmH): EMD 12 of 242
+differed plus 4 errors; edit distance 9 plus 2 errors (ties judged by
+Levenshtein optimality, the reference's candidate order follows the hash
+seed); compare-petri 5 to 7 of 80 per miner plus 3; Alpha+ 4 plus 2;
+after, all equal.
+JT3 the inductive and the Alpha/Heuristics input workbenches
+(/api/discover-inductive-input, /api/discover-workflow-input) read the
+legacy log for their log shape too (inductive 57 of 120 differed, Alpha
+48, Alpha+ 51). On their dataframe shape (`read_xes`' frame): a frame
+without the case column raises pandas' KeyError (inductive and classic
+Alpha `"['case:concept:name'] not in index"`, Heuristics
+`'case:concept:name'`); unnamed rows beside text case ids make the pandas
+inductive's case-id sort raise `TypeError: '<' not supported between
+instances of 'str' and 'float'`; Alpha+ converts the frame to an EventLog
+(the unnamed rows one more case; Minera raised a null-field error).
+After, 240 of 240 per lane equal (`jt/ct/indin.py`, `wfin.py`).
+Declared: pm4py's DYNAMIC_PROGRAMMING process-tree alignment can return
+an alignment whose log moves are not the trace (jmD/f229: same cost,
+Minera returns a valid alignment); MILP and APPROXIMATED_ORIGINAL need
+pulp, which the pinned reference stack lacks (no reference); pm4py's
+inductive miner on an EventStream fails (`'EventStream' object has no
+attribute 'loc'`), Minera's stream shape discovers (left as is); the EMD
+of an empty reference language and the edit-distance anti-alignment with
+no positive-distance target keep Minera's own messages.
+Suite: the new JT test (`minera_server_review_jt_tests`, 256 cases, 192
+fail on JS's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay 2,673 responses unchanged.
+Full build 0 errors; full ctest 762/762 (-j3, 19 min), then the JS and
+new JT tests via ctest 2/2.
+Harness and probes: `review-harness/round-jt/`.
+
+Next round (JU) should start by re-reviewing round JT:
+
+- JT's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (merged or legacy, a
+  product decision); the inductive workbench's stream shape (pm4py fails);
+  the Heuristics input workbench's nets on frames with unnamed rows (only
+  the all-unnamed error was checked); timestamp interleavings and the
+  saved DFG projection on XES uploads with repeated or unnamed traces;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JT (kept for its older items):
 
 Next round (JT) should start by re-reviewing round JS:
 

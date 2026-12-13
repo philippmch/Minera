@@ -146,7 +146,14 @@ void handle_workflow_input_discovery(const httplib::Request& request,
     } else {
       const bool is_xes = looks_like_xes(file.filename, file.content);
       std::istringstream input(file.content);
-      if (is_xes) {source_log = minera::import_xes_dataframe_log(input, params.xes); format = "xes"; origin = "uploaded_grouped_log";}
+      if (is_xes) {
+        // Round JT (observed black-box): the log shape is read_xes' legacy
+        // log (traces that share a name apart), as the other upload
+        // workbenches read it.
+        source_log = adapter == "log" ? workbench_xes_legacy_log(file.content, params)
+                                      : minera::import_xes_dataframe_log(input, params.xes);
+        format = "xes"; origin = "uploaded_grouped_log";
+      }
       else {
         auto imported = minera::import_csv_event_data(input, params.csv);
         source_log = std::move(imported.log); table = std::move(imported.table);
@@ -208,8 +215,33 @@ void handle_workflow_input_discovery(const httplib::Request& request,
           grouped = workflow_input_selected_log(*table,
               family == "alpha" ? params.alpha.case_id_attribute : params.heuristic.case_id_attribute);
         }
+        // Round JT (observed black-box): pm4py's Alpha+ converts read_xes'
+        // frame to an EventLog, where the rows of unnamed traces form one
+        // more case.
+        // A frame without the case column (only unnamed traces hold events):
+        // pandas' column selection fails (round JT, observed black-box).
+        if (adapter == "dataframe" && format == "xes" &&
+            (family == "alpha" ? params.alpha.case_id_attribute : params.heuristic.case_id_attribute) == "case:concept:name" &&
+            std::none_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {
+              return trace.has_case_id() && !trace.events.empty();
+            }) &&
+            std::any_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {return !trace.events.empty();})) {
+          if (family == "heuristic") throw std::invalid_argument("KeyError: 'case:concept:name'");
+          if (!params.alpha.short_loops) throw std::invalid_argument("KeyError: \"['case:concept:name'] not in index\"");
+        }
+        std::optional<minera::EventLog> converted;
+        if (adapter == "dataframe" && format == "xes" && family == "alpha" && params.alpha.short_loops &&
+            params.alpha.case_id_attribute == "case:concept:name" &&
+            std::any_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {
+              return !trace.has_case_id() && !trace.events.empty();
+            }) &&
+            std::any_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {
+              return trace.has_case_id() && !trace.events.empty();
+            }))
+          converted = xes_frame_converted_log(source_log);
         const auto data = adapter == "log" ? minera::EventDataView(grouped ? *grouped : source_log)
             : adapter == "stream" ? minera::EventDataView(*stream)
+            : converted ? minera::EventDataView(*converted)
             : adapter == "dataframe" ? minera::EventDataView(*table) : minera::EventDataView(*lazy);
         if (family == "alpha") {
           if (params.alpha.short_loops) {plus = minera::discover_alpha_plus_result(data, params.alpha); net = plus->net;}

@@ -10449,6 +10449,11 @@ void handle_workflow_discovery(const httplib::Request& request,
   }
 }
 
+// read_xes' legacy log of an XES upload (defined below with the replay workbenches).
+minera::EventLog workbench_xes_legacy_log(const std::string& bytes, const minera::MineParams& params);
+// pm4py's EventLog conversion of read_xes' frame (defined below with compare-petri).
+minera::EventLog xes_frame_converted_log(minera::EventLog log, const std::string& case_column = "case:concept:name");
+
 #include "workflow_input_route.hpp"
 #include "graph_alignment_route.hpp"
 #include "saved_dfg_projection_route.hpp"
@@ -15427,6 +15432,28 @@ void handle_tree_generation(const httplib::Request& request,
 // Compares Petri-net element usage between the cached session log and an
 // uploaded reference log. The multipart field `reference_log` is required;
 // `miner` is optional and defaults to inductive.
+// pm4py's EventLog conversion of read_xes' frame (round JT, observed
+// black-box; the composite's JS2 rule): rows glued by case id in frame order,
+// so the unnamed traces' rows form one more case where the first of them
+// stands. import_xes_dataframe_log already glues the named cases; a frame
+// with only unnamed rows has no case:concept:name column (KeyError).
+minera::EventLog xes_frame_converted_log(minera::EventLog log, const std::string& case_column) {
+  bool named = false;
+  std::optional<std::size_t> unnamed_at;
+  std::vector<minera::Trace> traces;
+  traces.reserve(log.traces.size());
+  for (auto& trace : log.traces) {
+    if (trace.events.empty()) continue;
+    if (trace.has_case_id()) {named = true; traces.push_back(std::move(trace)); continue;}
+    if (!unnamed_at) {unnamed_at = traces.size(); traces.push_back(std::move(trace)); continue;}
+    auto& glued = traces[*unnamed_at].events;
+    for (auto& event : trace.events) glued.push_back(std::move(event));
+  }
+  if (unnamed_at && !named) throw std::invalid_argument("KeyError: '" + case_column + "'");
+  log.traces = std::move(traces);
+  return log;
+}
+
 void handle_compare_petri(const httplib::Request& request,
                           httplib::Response& response) {
   std::shared_ptr<const MinedSession> session;
@@ -15558,7 +15585,10 @@ void handle_compare_petri(const httplib::Request& request,
       }
       if (!selector.empty() && selector != "concept:name")
         reference_options.activity_attribute = selector;
-      reference = minera::import_xes_dataframe_log(input, reference_options);
+      // pm4py's element usage converts read_xes' frame to an EventLog
+      // (round JT, xes_frame_converted_log).
+      reference = xes_frame_converted_log(minera::import_xes_dataframe_log(input, reference_options),
+                                          miner == "inductive" ? session->inductive_options.case_id_key : "case:concept:name");
       reference_read = true;
     } else {
       // A reference CSV with the session upload's own columns reads them as
@@ -16400,9 +16430,11 @@ void handle_evaluate_emd(const httplib::Request& request,
 
     const auto& file = request.get_file_value("reference_log");
     std::istringstream input(file.content);
+    // Round JT (observed black-box): get_stochastic_language converts read_xes'
+    // frame to an EventLog (xes_frame_converted_log).
     const auto reference =
         minera::looks_like_xes(file.filename, file.content)
-            ? minera::import_xes_dataframe_log(input)
+            ? xes_frame_converted_log(minera::import_xes_dataframe_log(input))
             : minera::import_csv_event_log(input);
     const auto result = minera::evaluate_emd(
         // The reference compares trace-variant probabilities (get_language).
@@ -16549,7 +16581,8 @@ void handle_alpha_plus_result(const httplib::Request& request, httplib::Response
       const auto body = request.has_file("log") ? request.get_file_value("log").content : request.body;
       const auto filename = request.has_file("log") ? request.get_file_value("log").filename : std::string{};
       std::stringstream input(body);
-      log = minera::looks_like_xes(filename, body) ? minera::import_xes_dataframe_log(input)
+      // pm4py's Alpha+ converts read_xes' frame to an EventLog (round JT).
+      log = minera::looks_like_xes(filename, body) ? xes_frame_converted_log(minera::import_xes_dataframe_log(input))
                                                  : minera::import_csv_event_log(input);
     } else {
       std::shared_ptr<const MinedSession> session;
@@ -16633,7 +16666,9 @@ void handle_align_edit_distance(const httplib::Request& request, httplib::Respon
     if (!request.is_multipart_form_data() || !request.has_file("reference_log")) throw std::invalid_argument("missing form field: reference_log");
     const auto& file = request.get_file_value("reference_log");
     std::stringstream input(file.content);
-    const auto reference = minera::looks_like_xes(file.filename, file.content) ? minera::import_xes_dataframe_log(input) : minera::import_csv_event_log(input);
+    // pm4py's edit distance converts the reference (read_xes' frame) to an
+    // EventLog (round JT).
+    const auto reference = minera::looks_like_xes(file.filename, file.content) ? xes_frame_converted_log(minera::import_xes_dataframe_log(input)) : minera::import_csv_event_log(input);
     const auto lookup = [&](std::string_view n) { const auto key=std::string(n); if (request.has_param(key)) return request.get_param_value(key); if (request.has_file(key)) return request.get_file_value(key).content; return std::string{}; };
     const auto present = [&](std::string_view n) { const auto key=std::string(n); return request.has_param(key) || request.has_file(key); };
     auto options = minera::parse_edit_distance_params(lookup, present);

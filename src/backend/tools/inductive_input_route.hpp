@@ -70,7 +70,26 @@ void handle_inductive_input_discovery(const httplib::Request& request,
     } else {
       std::istringstream input(file.content);
       if (looks_like_xes(file.filename, file.content)) {
-        source_log = minera::import_xes_dataframe_log(input, params.xes); format = "xes"; origin = "uploaded_grouped_log";
+        // Round JT (observed black-box): the log shape is read_xes' legacy
+        // log (the file's traces as they stand, traces that share a name
+        // apart), as the other upload workbenches read it.
+        source_log = shape == "log" ? workbench_xes_legacy_log(file.content, params)
+                                    : minera::import_xes_dataframe_log(input, params.xes);
+        format = "xes"; origin = "uploaded_grouped_log";
+        // pm4py's pandas inductive on read_xes' frame sorts the case ids:
+        // NaN beside text ids raises TypeError, a frame without the case
+        // column KeyError (round JT, observed black-box).
+        if (shape == "dataframe" && !supplied("inductive_case_id_key")) {
+          bool named = false, unnamed = false, text = true;
+          for (const auto& trace : source_log.traces) {
+            if (trace.events.empty()) continue;
+            if (!trace.has_case_id()) {unnamed = true; continue;}
+            named = true;
+            if (trace.case_id_attribute && trace.case_id_attribute->kind != minera::AttributeKind::kString) text = false;
+          }
+          if (unnamed && !named) throw std::invalid_argument("KeyError: \"['case:concept:name'] not in index\"");
+          if (unnamed && text) throw std::invalid_argument("TypeError: '<' not supported between instances of 'str' and 'float'");
+        }
       } else {
         auto imported = minera::import_csv_event_data(input, params.csv);
         source_log = std::move(imported.log); table = std::move(imported.table);

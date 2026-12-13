@@ -140,7 +140,9 @@ void handle_graph_alignment_workbench(const httplib::Request& request,
     } else {
       std::istringstream input(file.content);
       if (looks_like_xes(file.filename, file.content)) {
-        source_log = minera::import_xes_dataframe_log(input, imports.xes);
+        // Round JT (observed black-box): the DFG and decomposed alignments
+        // read read_xes' legacy log, traces that share a name apart.
+        source_log = workbench_xes_legacy_log(file.content, imports);
         detected_input = "xes"; origin = "uploaded_grouped_log";
       } else {
         auto imported = minera::import_csv_event_data(input, imports.csv);

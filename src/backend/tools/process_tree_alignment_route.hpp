@@ -116,7 +116,10 @@ void handle_process_tree_alignment_workbench(const httplib::Request& request,
     } else {
       std::istringstream input(file.content);
       if (looks_like_xes(file.filename, file.content)) {
-        source_log = minera::import_xes_dataframe_log(input, imports.xes); detected_input = "xes"; origin = "uploaded_grouped_log";
+        // Round JT (observed black-box): pm4py's process-tree alignments read
+        // read_xes' legacy log here as the other upload workbenches do: the
+        // file's traces as they stand, traces that share a name apart.
+        source_log = workbench_xes_legacy_log(file.content, imports); detected_input = "xes"; origin = "uploaded_grouped_log";
       } else {
         auto imported = minera::import_csv_event_data(input, imports.csv);
         source_log = std::move(imported.log); table = std::move(imported.table); detected_input = "csv"; origin = "uploaded_csv_grouped_log";
