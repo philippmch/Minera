@@ -531,11 +531,21 @@ void require_sortable_classes(const std::set<FrameValueClass>& classes) {
                               first + "' and '" + second + "'");
 }
 
+bool csv_typed_activity_header(const EventLog& log) {
+  if (!log.dataframe_columns || !log.dataframe_columns->csv_text ||
+      log.dataframe_columns->activity_type == DataFrameColumnType::kString)
+    return false;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) return event.activity_source_key == "activity";
+  return false;
+}
+
 std::optional<FrameKeyedActivities> frame_keyed_activities(const EventLog& log, std::string_view key_view,
                                                            FrameKeyScope scope) {
   if (!log.dataframe_columns) return std::nullopt;
   const std::string key(key_view);
-  if (key.empty() || key == "concept:name" || key == "activity") return std::nullopt;
+  if (key.empty() || key == "concept:name" || (key == "activity" && !csv_typed_activity_header(log)))
+    return std::nullopt;
   const auto frame = dataframe_frame_event_log(log);
   if (!frame_keys(frame, scope).contains(key)) return std::nullopt;
   if (frame.traces.size() != log.traces.size()) return std::nullopt;

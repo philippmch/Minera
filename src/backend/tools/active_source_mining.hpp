@@ -686,15 +686,17 @@ void handle_active_source_mining(const httplib::Request& request,
     // upload's frame reads format_dataframe's typed cells as on an XES
     // upload's frame (csv_typed_frame_view).
     // A start column of other values than dates likewise.
-    const std::string plus_start = params.heuristic.start_timestamp_attribute.value_or("start_timestamp");
     // Round HX: either variant keyed by time:timestamp or a column the frame
     // lacks reads it too (csv_typed_frame_view_any_key).
-    const auto plus_typed = xes_frame ? std::nullopt
-                            : params.heuristic.variant == minera::HeuristicMinerVariant::kPlusPlus
-                                ? csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute, &plus_start, true)
-                            : csv_typed_frame_view(*session, params.heuristic.activity_attribute)
-                                ? std::nullopt  // the classic miner's CSV frame path (round GI)
-                                : csv_typed_frame_view_any_key(*session, params.heuristic.activity_attribute, nullptr, true);
+    auto plus_typed = xes_frame ? std::nullopt : csv_heuristics_typed_view(*session, params.heuristic);
+    // Round JW: a CSV upload's stream converts to the log shape's log, whose
+    // Heuristics++ keyed by a typed or gapped column mines the frame's net
+    // (round HD).
+    std::optional<minera::EventTable> stream_frame;
+    if (!plus_typed && csv_stream_session(*session)) {
+      stream_frame = csv_log_plus_frame(*session, params.heuristic);
+      if (stream_frame) plus_typed = minera::EventDataView(*stream_frame);
+    }
     auto plus_options = params.heuristic;
     if (plus_typed) {
       plus_options.case_id_attribute =
@@ -702,7 +704,12 @@ void handle_active_source_mining(const httplib::Request& request,
       plus_options.timestamp_attribute =
           frame_key("heuristic_timestamp_attribute", plus_options.timestamp_attribute, "time:timestamp");
     }
-    heuristics = minera::observe_exact_heuristic_call(data(),params.heuristic,[&]{return xes_frame ? minera::discover_heuristics_net_xes_frame(data(), params.heuristic) : plus_typed ? minera::discover_heuristics_net_xes_frame(*plus_typed, plus_options) : csv_columns ? minera::discover_heuristics_net_csv_frame(data(), params.heuristic, *csv_columns) : minera::discover_heuristics_net(data(), params.heuristic);});
+    // Round JW: a CSV upload's stream converts to the log shape's log.
+    const auto heuristic_data = [&] {
+      return csv_stream_session(*session) ? minera::EventDataView(session->active_source->checked_log()) : data();
+    };
+    heuristics = minera::observe_exact_heuristic_call(data(),params.heuristic,[&]{return xes_frame ? minera::discover_heuristics_net_xes_frame(data(), params.heuristic) : plus_typed ? minera::discover_heuristics_net_xes_frame(*plus_typed, plus_options) : csv_columns ? minera::discover_heuristics_net_csv_frame(data(), params.heuristic, *csv_columns) : minera::discover_heuristics_net(heuristic_data(), params.heuristic);});
+    if (plus_typed && !stream_frame) keep_csv_frame_presentation(*session, params.heuristic, *heuristics);
     native_returned = true;
     try{auto bytes=minera::workflow_input_heuristics_json(*heuristics);minera::record_exact_optional_artifact("legacy_heuristics_json",bytes);return bytes;}
     catch(const std::exception& e){minera::record_exact_optional_artifact("legacy_heuristics_json",e.what(),true);throw;}

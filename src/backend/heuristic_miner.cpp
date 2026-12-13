@@ -4188,7 +4188,9 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
                                                         const DataFrameColumns& columns) {
   const bool polars = data.kind() == EventDataKind::kLazyEventTable;
   const auto& key = options.activity_attribute;
-  if (options.variant != HeuristicMinerVariant::kClassic || standard_activity_attribute(key) ||
+  // Round JW: a CSV column under the header `activity` is no alias of the
+  // event's activity there (format_dataframe keeps it beside its copy).
+  if (options.variant != HeuristicMinerVariant::kClassic || (standard_activity_attribute(key) && key != "activity") ||
       (data.kind() != EventDataKind::kEventTable && !polars) || classic_cell_clock(options, true))
     return std::nullopt;
   const auto column_named = [&](const std::string& name) {
@@ -4211,6 +4213,7 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
                                !log.traces.front().events.empty() &&
                                log.traces.front().events.front().activity_source_key == key;
   if (found == columns.columns.end() && !activity_header) return std::nullopt;
+  if (key == "activity" && !activity_header) return std::nullopt;
   if (activity_header) {
     activity_column.key = key;
     activity_column.type = columns.activity_type;

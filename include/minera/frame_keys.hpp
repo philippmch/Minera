@@ -163,6 +163,12 @@ void rename_keyed_activities(EventLog& log, const std::map<std::string, std::str
 // false) the labels are the cells' text, which the log's own lookup reads
 // too, except for a first-class column such as the case column. kDataFrame
 // also keys by the frame's case columns (pm4py's discover_* on a DataFrame).
+// Round JW (observed black-box): a CSV log whose activity column has the
+// header `activity` and read_csv typed it as no text (format_dataframe
+// keeps it beside its text copy concept:name). The key `activity` then
+// names that column, as in pm4py, not Minera's alias of the activity.
+[[nodiscard]] bool csv_typed_activity_header(const EventLog& log);
+
 [[nodiscard]] std::optional<FrameKeyedActivities> frame_keyed_activities(
     const EventLog& log, std::string_view key, FrameKeyScope scope = FrameKeyScope::kEventLog);
 

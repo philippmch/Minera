@@ -368,8 +368,8 @@ std::string trim_text(std::string_view value) {
 // column's gaps one label each (distinct_float_gap_labels). nullopt when
 // the log is no CSV log or the key names no column of its frame.
 std::optional<minera::FrameKeyedActivities> csv_keyed_family(const minera::EventLog& log, const std::string& key) {
-  if (key.empty() || key == "concept:name" || key == "activity" || !log.dataframe_columns ||
-      !log.dataframe_columns->csv_text)
+  if (key.empty() || key == "concept:name" || (key == "activity" && !minera::csv_typed_activity_header(log)) ||
+      !log.dataframe_columns || !log.dataframe_columns->csv_text)
     return std::nullopt;
   auto keyed = minera::frame_keyed_activities(log, key);
   if (!keyed) return std::nullopt;
@@ -2389,6 +2389,76 @@ std::optional<minera::EventDataView> csv_typed_frame_view_any_key(const MinedSes
     if (const auto* lazy = session_typed_frame_lazy(session)) return minera::EventDataView(*lazy);
   }
   return std::nullopt;
+}
+
+// The typed frame a CSV frame session's Heuristics family reads, nullopt
+// for its own CSV frame path (rounds HC, HX). Round JW (observed
+// black-box): Heuristics++ keyed by the activity column under its own
+// header reads read_csv's numbers there too, so its Petri conversion
+// fails on a node of no str with an incoming edge as pm4py's does.
+std::optional<minera::EventDataView> csv_heuristics_typed_view(const MinedSession& session,
+                                                               const minera::HeuristicMinerOptions& options) {
+  const std::string plus_start = options.start_timestamp_attribute.value_or("start_timestamp");
+  if (options.variant == minera::HeuristicMinerVariant::kPlusPlus)
+    return csv_typed_frame_view_any_key(session, options.activity_attribute, &plus_start, true, true);
+  // the classic miner's CSV frame path (round GI)
+  if (csv_typed_frame_view(session, options.activity_attribute)) return std::nullopt;
+  return csv_typed_frame_view_any_key(session, options.activity_attribute, nullptr, true);
+}
+
+// Heuristics++'s net read off that typed frame only because the key names
+// the activity column under its own header or the case column (round JW)
+// keeps the presentation of the CSV frame path it replaced: the request's
+// timestamp key and activity ids local to a custom key.
+void keep_csv_frame_presentation(const MinedSession& session, const minera::HeuristicMinerOptions& options,
+                                 minera::HeuristicsNet& net) {
+  if (options.variant != minera::HeuristicMinerVariant::kPlusPlus) return;
+  const std::string plus_start = options.start_timestamp_attribute.value_or("start_timestamp");
+  if (csv_typed_frame_view_any_key(session, options.activity_attribute, &plus_start, true)) return;
+  net.timestamp_attribute = options.timestamp_attribute;
+  const auto& key = options.activity_attribute;
+  net.activity_ids_are_local = !(key.empty() || key == "concept:name" || key == "activity");
+}
+
+// An upload mined as an EventStream: pm4py's miners convert it to the
+// event log the log shape reads (format_dataframe's rows grouped by their
+// case:concept:name text, events in frame order), so a CSV upload's
+// stream reads that log for the families keyed by its typed cells (round
+// JW, observed black-box).
+bool csv_stream_session(const MinedSession& session) {
+  return session.active_source && session.active_source->file().format == "csv" &&
+         session.active_source->selected_kind() == minera::EventDataKind::kEventStream;
+}
+
+// pm4py's frame of a CSV upload in a request-owned workbench (round JW): the
+// upload as the session routes read it for `kind`, keyed by the request's
+// CSV columns.
+std::unique_ptr<MinedSession> workbench_csv_session(const std::string& name, const std::string& bytes,
+                                                    const minera::CsvImportOptions& csv, minera::EventDataKind kind) {
+  std::istringstream input(bytes);
+  auto data = minera::import_csv_event_data(input, csv);
+  const minera::ActiveSourceSelectors selectors{csv.case_id_column, csv.activity_column, csv.timestamp_column,
+                                                csv.resource_column, csv.lifecycle_column};
+  auto session = std::make_unique<MinedSession>();
+  session->active_source = std::make_shared<const minera::ActiveEventSource>(
+      minera::ActiveEventSource::from_csv(std::move(data), minera::ActiveSourceFile{name, "csv", bytes}, selectors, kind));
+  return session;
+}
+
+// A CSV upload's log shape (or its stream, which converts to that log)
+// keyed by a typed or gapped column: pm4py's Heuristics++ mines the frame
+// variant's net on format_dataframe's typed frame and raises that frame's
+// errors (round HD; the stream round JW, observed black-box); nullopt
+// otherwise.
+std::optional<minera::EventTable> csv_log_plus_frame(const MinedSession& session,
+                                                     const minera::HeuristicMinerOptions& options) {
+  if (options.variant != minera::HeuristicMinerVariant::kPlusPlus || !session.active_source ||
+      session.active_source->file().format != "csv")
+    return std::nullopt;
+  const auto keyed = csv_keyed_family(session.active_source->checked_log(), options.activity_attribute);
+  if (!keyed || !(keyed->non_text || keyed->any_missing)) return std::nullopt;
+  minera::tools::check_plus_plus_csv_frame(*session.active_source, options, true);
+  return typed_csv_frame_table(*session.active_source, false);
 }
 
 // pm4py's temporal profile on a CSV upload's frame (round GR, observed

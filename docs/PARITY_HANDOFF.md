@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JV (2026-11-05 to 2026-12-13, cloud container)
+## Review-fix loop, rounds T–JW (2026-11-05 to 2026-12-13, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15086,6 +15086,77 @@ Full build 0 errors; full ctest 764/764 (-j3, 20 min), then the JU and
 new JV tests via ctest 2/2; the final binary replays all 2,673 responses
 unchanged.
 Harness and probes: `review-harness/round-jv/`.
+
+Round JW re-reviewed JV. JV's CI run 49148886788 passed Linux, macOS,
+parity, scripts and frontend (Windows still running at JW's start).
+JW1 CSV uploads whose activity column, under its own header (any header
+but concept:name), holds numbers: pm4py's format_dataframe keeps that
+column as read_csv typed it (int64, or float64 beside a blank cell) beside
+its text copy concept:name, so a family keyed by the column reads numbers.
+Classic Alpha on the frame labels "4.0" (an int column's start activities
+"1" beside "2.0"), classic Heuristics raises `TypeError: 'float' object is
+not subscriptable` in its noise cleaning on every shape, Heuristics++
+mines but its Petri conversion raises `can only concatenate str (not
+"float") to str` on a node with an incoming edge, and the inductive miner
+raises that TypeError on the log and frame shapes. The Alpha/Heuristics and
+inductive input workbenches read the cells as text; they now read the
+upload as the session routes do (`workbench_csv_session`: the typed frame of
+rounds HC and IX for Alpha, Heuristics++ and inductive on the frame shapes,
+the classic miner's CSV frame path, the log shape's typed Heuristics++ of
+round HD on the log and stream shapes; a stream converts to that log).
+Found on /api/mine too and fixed there: Heuristics++ keyed by that column
+on the frame shapes read text (`csv_heuristics_typed_view` now takes the
+typed frame); a CSV upload's EventStream gave both Heuristics variants the
+text stream (`csv_stream_session`: they read the log shape's log, and
+Heuristics++ its typed frame, `csv_log_plus_frame`); and a column under the
+header `activity` was Minera's alias of the event's activity, so a key
+`activity` read text where pm4py reads the typed column: now it names the
+column when read_csv typed it as no text (`csv_typed_activity_header`, in
+`frame_keyed_activities` and `csv_keyed_family` for the log shape's
+families, and in the classic miner's frame path), which also fixes Declare
+(14 of 40 differed), classic Heuristics, Heuristics++ and the inductive
+miner on the log shape. Sweeps (`jw/ct/csvin.py` from JV, `jw/ct/sesmine.py`
+new for /api/mine, IW's `csvfam.py` and IX's `csvk2.py`; banks JV's `jvC`
+(the 40 files with custom headers, `activity`) and `jw/banks/jwA` (the same
+files with the header `act`)): before, the workbenches differed on 12 of
+23 lanes (`activity`) and 10 of 15 (`act`; Alpha+ not run), /api/mine on 9
+of 15 (`activity`) and 4 of 15 (`act`); after, every lane matches but the inductive miner on an EventStream, which pm4py
+refuses (`'EventStream' object has no attribute 'loc'`, declared since JT).
+Regression: 114 workbench lanes and 96 /api/mine lanes on JV's jvA, jvB and
+JS's jsL, jsD (text activities) unchanged against pm4py.
+Checked, no change: no other route hands a CSV upload's imported table
+(file order) to an order-dependent algorithm (the graph, process-tree,
+Petri anti/multi and saved-DFG workbenches show it or read the sorted log;
+the bose, discovery and edit-distance workbenches convert the log).
+Suite: the new JW test (`minera_server_review_jw_tests`, 161 cases, 110
+fail on JV's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay all 2,673 responses unchanged.
+Full build 0 errors; full ctest 765 (-j3, 19 min): 764 passed and the IW
+test caught a presentation change (Heuristics++ read off the typed frame
+for the activity header or the case column reported the frame's copy
+time:timestamp and global activity ids); `keep_csv_frame_presentation` keeps
+the CSV frame path's presentation there, then the IW, JU, JV and new JW
+tests and all 185 server, route and workbench tests passed on the final
+binary, which replays all 2,673 responses unchanged.
+Harness and probes: `review-harness/round-jw/`.
+
+Next round (JX) should start by re-reviewing round JW:
+
+- JW's CI run (and JV's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (merged or legacy, a
+  product decision); the inductive workbench's stream shape (pm4py fails);
+- other request-owned workbenches keyed by a typed CSV column (the
+  process-tree, graph and Petri alignment workbenches' activity keys on a
+  CSV log of numbers), and the key `activity` on XES uploads (Minera's
+  alias; pm4py reads an attribute of that name or raises KeyError);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JW (kept for its older items):
 
 Next round (JW) should start by re-reviewing round JV:
 

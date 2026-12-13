@@ -251,6 +251,16 @@ void handle_workflow_input_discovery(const httplib::Request& request,
         if (csv_frame && adapter == "lazyframe" && family == "alpha")
           declare_csv_numeric_case_dtype(*csv_frame, source_log, params.alpha.case_id_attribute);
         const minera::EventTable* frame_table = csv_frame ? &*csv_frame : table ? &*table : nullptr;
+        // Round JW (observed black-box): pm4py's frame keeps read_csv's
+        // numbers in the activity column under its own header (and in the
+        // other columns), which these families read as the session routes
+        // do; a stream converts to the log shape's log.
+        std::unique_ptr<MinedSession> csv_session;
+        if (format == "csv")
+          csv_session = workbench_csv_session(file.filename, file.content, params.csv,
+                                              adapter == "dataframe" ? minera::EventDataKind::kEventTable
+                                              : adapter == "lazyframe" ? minera::EventDataKind::kLazyEventTable
+                                                                       : minera::EventDataKind::kEventLog);
         if (adapter == "stream") stream = minera::event_table_to_event_stream(*frame_table);
         if (adapter == "lazyframe") lazy = minera::LazyEventTable::from_table(*frame_table);
         if (adapter == "log" && format == "table") {
@@ -301,10 +311,39 @@ void handle_workflow_input_discovery(const httplib::Request& request,
             : adapter == "stream" ? minera::EventDataView(*stream)
             : converted ? minera::EventDataView(*converted)
             : adapter == "dataframe" ? minera::EventDataView(*frame_table) : minera::EventDataView(*lazy);
+        const std::string alpha_start =
+            params.alpha.start_timestamp_attribute.empty() ? "start_timestamp" : params.alpha.start_timestamp_attribute;
+        const auto alpha_typed = csv_session && family == "alpha" && !params.alpha.short_loops
+            ? csv_typed_frame_view_any_key(*csv_session, params.alpha.activity_attribute, &alpha_start, true, true)
+            : std::nullopt;
+        auto heuristic_typed = csv_session && family == "heuristic"
+            ? csv_heuristics_typed_view(*csv_session, params.heuristic) : std::nullopt;
+        const bool frame_typed = heuristic_typed.has_value();
+        // The log and stream shapes' Heuristics++ keyed by typed cells (rounds HD, JW).
+        std::optional<minera::EventTable> log_plus_frame;
+        if (csv_session && family == "heuristic" && !heuristic_typed && (adapter == "log" || adapter == "stream")) {
+          log_plus_frame = csv_log_plus_frame(*csv_session, params.heuristic);
+          if (log_plus_frame) heuristic_typed = minera::EventDataView(*log_plus_frame);
+        }
+        const auto* csv_columns = csv_session ? csv_frame_columns(*csv_session) : nullptr;
         if (family == "alpha") {
           if (params.alpha.short_loops) {plus = minera::discover_alpha_plus_result(data, params.alpha); net = plus->net;}
+          else if (alpha_typed) {
+            std::vector<std::string> display;
+            net = minera::discover_petri_net_xes_frame(*alpha_typed, params.alpha, &display);
+            if (!display.empty()) net->set_activities(display);
+          }
           else if (adapter == "lazyframe" && format == "xes") net = minera::discover_petri_net_xes_frame(data, params.alpha);
           else net = minera::discover_petri_net(data, params.alpha);
+        } else if (csv_session) {
+          if (csv_columns) minera::tools::check_plus_plus_csv_frame(*csv_session->active_source, params.heuristic);
+          const auto view = session_selected_view(*csv_session);
+          heuristics = minera::observe_exact_heuristic_call(view, params.heuristic, [&] {
+            return heuristic_typed ? minera::discover_heuristics_net_xes_frame(*heuristic_typed, params.heuristic)
+                 : csv_columns ? minera::discover_heuristics_net_csv_frame(view, params.heuristic, *csv_columns)
+                               : minera::discover_heuristics_net(view, params.heuristic);
+          });
+          if (frame_typed && heuristics) keep_csv_frame_presentation(*csv_session, params.heuristic, *heuristics);
         } else heuristics = minera::observe_exact_heuristic_call(data,params.heuristic,[&]{return minera::discover_heuristics_net(data, params.heuristic);});
       }
       computed = true;

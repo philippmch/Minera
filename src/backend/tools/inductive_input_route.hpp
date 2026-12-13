@@ -163,8 +163,24 @@ void handle_inductive_input_discovery(const httplib::Request& request,
         // frame without the case column a plan error (round JU, observed
         // black-box).
         const bool xes_polars = shape == "lazyframe" && format == "xes";
-        tree = xes_polars ? minera::discover_process_tree_xes_frame(data, params.inductive)
-                          : minera::discover_process_tree(data, params.inductive);
+        // Round JW (observed black-box): a CSV upload's frame keyed by a
+        // typed column (the activity column under its own header too) reads
+        // read_csv's objects as the session routes do.
+        std::unique_ptr<MinedSession> csv_session;
+        if (format == "csv" && (shape == "dataframe" || shape == "lazyframe"))
+          csv_session = workbench_csv_session(file.filename, file.content, params.csv,
+                                              shape == "dataframe" ? minera::EventDataKind::kEventTable
+                                                                   : minera::EventDataKind::kLazyEventTable);
+        const auto typed = csv_session
+            ? csv_typed_frame_view_any_key(*csv_session, params.inductive.activity_key, nullptr, true, true)
+            : std::nullopt;
+        std::vector<std::string> tree_display;
+        if (typed) {
+          tree = minera::discover_process_tree_xes_frame(*typed, params.inductive, &tree_display);
+          if (!tree_display.empty()) tree = minera::ProcessTree(tree_display, tree->root());
+        } else
+          tree = xes_polars ? minera::discover_process_tree_xes_frame(data, params.inductive)
+                            : minera::discover_process_tree(data, params.inductive);
         // Reuse the exact native adapter for supplemental preparation; errors
         // here cannot discard a completed discovery or its complete tree.
         try {
