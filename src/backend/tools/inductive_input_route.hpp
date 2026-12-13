@@ -134,15 +134,23 @@ void handle_inductive_input_discovery(const httplib::Request& request,
         std::optional<minera::EventStream> stream;
         std::optional<minera::LazyEventTable> lazy;
         std::optional<minera::EventLog> grouped;
-        if (shape == "stream") stream = minera::event_table_to_event_stream(*table);
-        if (shape == "lazyframe") lazy = minera::LazyEventTable::from_table(*table);
+        // A CSV upload's frame in format_dataframe's row order (round JV),
+        // which the unstable Polars sort starts from.
+        std::optional<minera::EventTable> csv_frame;
+        if (format == "csv" && (shape == "dataframe" || shape == "lazyframe" || shape == "stream"))
+          csv_frame = csv_upload_frame_table(*table, source_log);
+        if (csv_frame && shape == "lazyframe")
+          declare_csv_numeric_case_dtype(*csv_frame, source_log, params.inductive.case_id_key);
+        const minera::EventTable* frame_table = csv_frame ? &*csv_frame : table ? &*table : nullptr;
+        if (shape == "stream") stream = minera::event_table_to_event_stream(*frame_table);
+        if (shape == "lazyframe") lazy = minera::LazyEventTable::from_table(*frame_table);
         if (shape == "log" && requested_format == "table") {
           grouped = graph_alignment_selected_log(*table, params.inductive.case_id_key);
           original_cases = grouped->trace_count();
         }
         const auto data = shape == "log" ? minera::EventDataView(grouped ? *grouped : source_log)
             : shape == "stream" ? minera::EventDataView(*stream)
-            : shape == "dataframe" ? minera::EventDataView(*table) : minera::EventDataView(*lazy);
+            : shape == "dataframe" ? minera::EventDataView(*frame_table) : minera::EventDataView(*lazy);
         if (shape == "log") {
           try {input_log = graph_alignment_log_json(grouped ? *grouped : source_log);}
           catch (const std::exception& error) {input_log_error = error.what();}

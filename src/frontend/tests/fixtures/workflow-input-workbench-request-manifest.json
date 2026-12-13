@@ -120,7 +120,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-stream.response.json",
         "status": 200,
-        "sha256": "14901c0748f0846b17460b5f81b794f46ed3f1785ee55a8e8799f0964c158639",
+        "sha256": "ffaa306a62b64ae57f306595b2b0fc44c048c279e0becac86a9c25500c7c4d48",
         "bytes": 171279
       },
       "family": "alpha",
@@ -132,17 +132,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-stream.pnml",
-          "sha256": "62975970582be23f0ba889e07d432842dfba7b377eb7f2238c0057e579b9c9a1",
+          "sha256": "7fe1af82ad29f289f8032155befffeaabfeb45c523c223198a60ad0f6807c7f2",
           "bytes": 1039
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-stream.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-stream.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }
@@ -186,14 +186,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "173506",
+        "Content-Length": "171282",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-dataframe.response.json",
         "status": 200,
-        "sha256": "b3d51b7755c687ff9813a1670149ceb10ff9886d8ee800f7d19e2c27c9605e29",
-        "bytes": 173506
+        "sha256": "6f942c16f5d146aae479623332cb080d968f44b80f1ecc99f4436d302f26d653",
+        "bytes": 171282
       },
       "family": "alpha",
       "variant": "classic",
@@ -204,13 +204,18 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-dataframe.pnml",
-          "sha256": "df2ac6b9b5e05f044cb23c2a3921948d92cc692701cf2d77d2cb98ee9eaa0ea3",
+          "sha256": "7fe1af82ad29f289f8032155befffeaabfeb45c523c223198a60ad0f6807c7f2",
           "bytes": 1039
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-dataframe.bpmn",
-          "sha256": "ced6a47a9a48e8a11712582047c12ddf2509443d458821321d6ae2bf6c05a79f",
-          "bytes": 4833
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
+          "bytes": 2429
+        },
+        "ptml": {
+          "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-dataframe.ptml",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
+          "bytes": 387
         }
       }
     },
@@ -253,14 +258,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "173506",
+        "Content-Length": "171282",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-lazyframe.response.json",
         "status": 200,
-        "sha256": "0eb8ffe6c21fd11d6653fe77a68ddbb06855cdd2c04b3967d712ab1b9834fa40",
-        "bytes": 173506
+        "sha256": "41dc74f450c95c8f661d18bb69afdd272fb33fddb9d8ca6b92262a4dce2c37a5",
+        "bytes": 171282
       },
       "family": "alpha",
       "variant": "classic",
@@ -271,13 +276,18 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-lazyframe.pnml",
-          "sha256": "df2ac6b9b5e05f044cb23c2a3921948d92cc692701cf2d77d2cb98ee9eaa0ea3",
+          "sha256": "7fe1af82ad29f289f8032155befffeaabfeb45c523c223198a60ad0f6807c7f2",
           "bytes": 1039
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-lazyframe.bpmn",
-          "sha256": "ced6a47a9a48e8a11712582047c12ddf2509443d458821321d6ae2bf6c05a79f",
-          "bytes": 4833
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
+          "bytes": 2429
+        },
+        "ptml": {
+          "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-classic-lazyframe.ptml",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
+          "bytes": 387
         }
       }
     },
@@ -398,7 +408,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-stream.response.json",
         "status": 200,
-        "sha256": "7f77b1c10a8412c3fe49fa918b41d4e9d794b723e42710d36e664c9f2d5b72c5",
+        "sha256": "aa74ac1250180b348566ab2638ecbe6afa5766f36f79105144e8239e2c1116a1",
         "bytes": 171810
       },
       "family": "alpha",
@@ -410,17 +420,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-stream.pnml",
-          "sha256": "bf1461e745830a365e958091e9dda03a20d404bc71006bfbe81b0d36c578bc94",
+          "sha256": "fbb6d8295d6fc042b604919952a6e0edd5c397b7af0e559a2e71085ac6c593fc",
           "bytes": 1037
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-stream.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-stream.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }
@@ -470,7 +480,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-dataframe.response.json",
         "status": 200,
-        "sha256": "d3d7797eb2d59f491428d79270dfebd8d68eaa7b77fd73cbf00585ea2a294fe2",
+        "sha256": "a8450b435fa47b8f5a71d07812df8e8c677dc551538354e4d5fe34bdf810733b",
         "bytes": 171813
       },
       "family": "alpha",
@@ -482,17 +492,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-dataframe.pnml",
-          "sha256": "bf1461e745830a365e958091e9dda03a20d404bc71006bfbe81b0d36c578bc94",
+          "sha256": "fbb6d8295d6fc042b604919952a6e0edd5c397b7af0e559a2e71085ac6c593fc",
           "bytes": 1037
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-dataframe.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-dataframe.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }
@@ -542,7 +552,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-lazyframe.response.json",
         "status": 200,
-        "sha256": "1d71010103d273bd48b0b726f7f6ef0d52c6605a3bea252aecc73a35f194d0b2",
+        "sha256": "cbe6a1e67b42321daf28eacfce202e5ac51a243d291067125f4b1734311e1cb2",
         "bytes": 171813
       },
       "family": "alpha",
@@ -554,17 +564,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-lazyframe.pnml",
-          "sha256": "bf1461e745830a365e958091e9dda03a20d404bc71006bfbe81b0d36c578bc94",
+          "sha256": "fbb6d8295d6fc042b604919952a6e0edd5c397b7af0e559a2e71085ac6c593fc",
           "bytes": 1037
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-lazyframe.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-alpha-plus-lazyframe.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }
@@ -686,7 +696,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-stream.response.json",
         "status": 200,
-        "sha256": "1d0b9fcba7d3bc0d47a47f5224348f5c89aac83a35875030cc30c93176b6e49a",
+        "sha256": "6d28f231da908bc45a49952c8ba2c6da01cca4fa56abb75a9475ea181b6c2928",
         "bytes": 175301
       },
       "family": "heuristic",
@@ -698,17 +708,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-stream.pnml",
-          "sha256": "62975970582be23f0ba889e07d432842dfba7b377eb7f2238c0057e579b9c9a1",
+          "sha256": "7fe1af82ad29f289f8032155befffeaabfeb45c523c223198a60ad0f6807c7f2",
           "bytes": 1039
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-stream.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-stream.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }
@@ -758,7 +768,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-dataframe.response.json",
         "status": 200,
-        "sha256": "1f297b052a0217f312bacb0e7aa5042f324bfb26bffdaf2a5cac5da37b0a1795",
+        "sha256": "5f0ff5c87a901f195b59ccf65781811e655b1961ffa16c45cde6142dc57227dd",
         "bytes": 175304
       },
       "family": "heuristic",
@@ -770,17 +780,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-dataframe.pnml",
-          "sha256": "62975970582be23f0ba889e07d432842dfba7b377eb7f2238c0057e579b9c9a1",
+          "sha256": "7fe1af82ad29f289f8032155befffeaabfeb45c523c223198a60ad0f6807c7f2",
           "bytes": 1039
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-dataframe.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-dataframe.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }
@@ -830,7 +840,7 @@
       "response": {
         "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-lazyframe.response.json",
         "status": 200,
-        "sha256": "923d02f67d2543cd6ce9b28dc059503cb6873ff16ea5a956ff5c9aff4fa2fa2b",
+        "sha256": "373984f9328c31a45516faf3b307bcc3edb133a87e42c2c9ed4b2421bd6caea6",
         "bytes": 175304
       },
       "family": "heuristic",
@@ -842,17 +852,17 @@
       "exports": {
         "pnml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-lazyframe.pnml",
-          "sha256": "62975970582be23f0ba889e07d432842dfba7b377eb7f2238c0057e579b9c9a1",
+          "sha256": "7fe1af82ad29f289f8032155befffeaabfeb45c523c223198a60ad0f6807c7f2",
           "bytes": 1039
         },
         "bpmn": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-lazyframe.bpmn",
-          "sha256": "2e4f256ff347062fabc35abb1e7a3013b132a321c79f15d6b184cf59fb001a76",
+          "sha256": "846688418c4dc7a37a6450aeb1aa925fa9e78c93709da4a6981031c3164712e7",
           "bytes": 2429
         },
         "ptml": {
           "path": "src/frontend/tests/fixtures/workflow-input-workbench/captures/csv-heuristic-classic-lazyframe.ptml",
-          "sha256": "7166c7890f594014e59156027bb102bab8864b1b1b83167cd00a7b77f6ab40f5",
+          "sha256": "7aa6ce06d728cb11ccd11c3eb01d9c460ca2a473f616c5efe4e228c0fd26e713",
           "bytes": 387
         }
       }

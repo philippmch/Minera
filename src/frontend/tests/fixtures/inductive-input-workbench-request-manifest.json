@@ -134,7 +134,7 @@
         "filename": "csv-log-stream.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-log-stream.response.json",
         "bytes": 214524,
-        "sha256": "0b4703d40ebf978d25d567cbffde21ee48d37efe3cecfa921cea4afee06f5c46",
+        "sha256": "90c6c499fcd96554a9d7cde1bd97494cb7a981e9ca12104f7fb5871aa06ba62e",
         "status": 200
       },
       "family": "inductive",
@@ -171,7 +171,7 @@
           "filename": "csv-log-stream.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-log-stream.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -220,7 +220,7 @@
         "filename": "csv-log-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-log-dataframe.response.json",
         "bytes": 214527,
-        "sha256": "d6dd513f66014240a80384849110fcb56201077fab652d81b6a2aaf102f9f623",
+        "sha256": "81ada6b1c52b670b3c9b32247b6c1e9a033b14d168d40de371bb680e9edc9147",
         "status": 200
       },
       "family": "inductive",
@@ -257,7 +257,7 @@
           "filename": "csv-log-dataframe.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-log-dataframe.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -306,7 +306,7 @@
         "filename": "csv-log-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-log-lazyframe.response.json",
         "bytes": 214527,
-        "sha256": "7443480f890e435852f611d7f129ab6c80f56d03e4718a8cab0946a228e6e176",
+        "sha256": "1ef9d2b8d32b50ffc2d97c4a3629b010c4aa737fa539e5bd0d71e700a11901fc",
         "status": 200
       },
       "family": "inductive",
@@ -343,7 +343,7 @@
           "filename": "csv-log-lazyframe.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-log-lazyframe.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -1779,7 +1779,7 @@
         "filename": "csv-imf-stream.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-imf-stream.response.json",
         "bytes": 214528,
-        "sha256": "4dd1af8d26537cd6dbcb234723796cf0efbb95ee1ef6ae6a1e12f67f1b09f5fc",
+        "sha256": "2a848060cd56d30ad401f030a5584d8ce44b18e0d0fc999cfd355c95f4aa6646",
         "status": 200
       },
       "family": "inductive",
@@ -1816,7 +1816,7 @@
           "filename": "csv-imf-stream.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-imf-stream.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -1865,7 +1865,7 @@
         "filename": "csv-imf-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-imf-dataframe.response.json",
         "bytes": 214531,
-        "sha256": "46b4d285c1e9270f6b616a77ea98854397e0db2a09e4583f54c306d7442bd452",
+        "sha256": "ca036ca2320363c81548988138e0b49fb753aef11b4d7b1e16651e6d10ba2cca",
         "status": 200
       },
       "family": "inductive",
@@ -1902,7 +1902,7 @@
           "filename": "csv-imf-dataframe.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-imf-dataframe.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -1951,7 +1951,7 @@
         "filename": "csv-imf-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-imf-lazyframe.response.json",
         "bytes": 214531,
-        "sha256": "19cdfeecefc826647434371e7d489ed6387361d81ec3e402bfa34f3554eda4af",
+        "sha256": "5faa4e036b77c26c8ca37dda0b900586b6372de41c7614402a210588d673a46f",
         "status": 200
       },
       "family": "inductive",
@@ -1988,7 +1988,7 @@
           "filename": "csv-imf-lazyframe.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-imf-lazyframe.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -3424,7 +3424,7 @@
         "filename": "csv-dfg-stream.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-dfg-stream.response.json",
         "bytes": 214528,
-        "sha256": "104021807e43b999e74ad52ca0be63fd32074b451ff4fb1c6dce42e564340682",
+        "sha256": "71af34144ff07b76e8bff102b894784161bb65b72cd047330a5b59a3e02a2087",
         "status": 200
       },
       "family": "inductive",
@@ -3461,7 +3461,7 @@
           "filename": "csv-dfg-stream.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-dfg-stream.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -3510,7 +3510,7 @@
         "filename": "csv-dfg-dataframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-dfg-dataframe.response.json",
         "bytes": 214531,
-        "sha256": "cadcfda2a3608cb548265d8ab637bb79d5dab73fef6be3cfd08f7bf755dbca27",
+        "sha256": "4f1af95ac6aa4b4dc07afa546e9510bfe9da4063f4529927c888028c89b92d41",
         "status": 200
       },
       "family": "inductive",
@@ -3547,7 +3547,7 @@
           "filename": "csv-dfg-dataframe.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-dfg-dataframe.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }
@@ -3596,7 +3596,7 @@
         "filename": "csv-dfg-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-dfg-lazyframe.response.json",
         "bytes": 214531,
-        "sha256": "259a9f75c906c4131fc57f71a3c448df988cc402d025e835a91cf3ebb83b32c7",
+        "sha256": "4806409c77f65300ee6906508d1866b03c6d2bd4d7ec753ab43f7652b54c8ec4",
         "status": 200
       },
       "family": "inductive",
@@ -3633,7 +3633,7 @@
           "filename": "csv-dfg-lazyframe.source_xes.xes",
           "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/csv-dfg-lazyframe.source_xes.xes",
           "bytes": 10620,
-          "sha256": "8586fbed186765457b2254bccd515910545ece7b3b3f4d08dd43ab3acca4b434",
+          "sha256": "dc60c1d0598c2226f42e21a0d72c6752806cd20719319279fee70d0df599293d",
           "format": "xes"
         }
       }

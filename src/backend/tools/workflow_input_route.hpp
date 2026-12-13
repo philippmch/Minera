@@ -43,6 +43,41 @@ minera::EventLog workflow_input_selected_log(const minera::EventTable& table,
   return minera::event_stream_to_event_log(stream, options);
 }
 
+// A CSV upload's frame is format_dataframe's (round JV, observed black-box):
+// its cases sorted by their string id, each case's rows by timestamp, then by
+// row (the imported log's order). The imported table keeps the kept rows in
+// file order (event.input_order), so it is reordered for the frame shapes.
+minera::EventTable csv_upload_frame_table(const minera::EventTable& table,
+                                          const minera::EventLog& log) {
+  minera::EventTable frame = table;
+  frame.rows.clear();
+  frame.rows.reserve(table.rows.size());
+  std::vector<bool> taken(table.rows.size());
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) {
+      if (event.input_order >= table.rows.size() || taken[event.input_order]) return table;
+      taken[event.input_order] = true;
+      frame.rows.push_back(table.rows[event.input_order]);
+    }
+  return frame.rows.size() == table.rows.size() ? frame : table;
+}
+
+// The Polars copy of that frame holds a case column under its own header as
+// read_csv typed it: an int64 or float64 column sorts by number there (round
+// JV, observed black-box); case:concept:name is format_dataframe's text.
+void declare_csv_numeric_case_dtype(minera::EventTable& frame, const minera::EventLog& log,
+                                    const std::string& case_key) {
+  if (case_key == "case:concept:name" || !log.dataframe_columns || frame.dtypes.size() != frame.columns.size()) return;
+  for (const auto& column : log.dataframe_columns->columns) {
+    if (column.key != case_key || column.role != minera::FirstClassAttributeRole::kCaseId) continue;
+    if (column.type != minera::DataFrameColumnType::kInt64 && column.type != minera::DataFrameColumnType::kFloat64) return;
+    for (std::size_t at = 0; at < frame.columns.size(); ++at)
+      if (frame.columns[at] == case_key)
+        frame.dtypes[at] = column.type == minera::DataFrameColumnType::kInt64 ? "int64" : "float64";
+    return;
+  }
+}
+
 minera::DirectlyFollowsGraph workflow_input_graph(
     std::vector<std::string> names, const minera::DfgFrequency& edges,
     const std::map<std::string, std::uint64_t>& starts = {},
@@ -209,8 +244,15 @@ void handle_workflow_input_discovery(const httplib::Request& request,
         std::optional<minera::EventStream> stream;
         std::optional<minera::LazyEventTable> lazy;
         std::optional<minera::EventLog> grouped;
-        if (adapter == "stream") stream = minera::event_table_to_event_stream(*table);
-        if (adapter == "lazyframe") lazy = minera::LazyEventTable::from_table(*table);
+        // Alpha and classic Heuristics read the frame's row order (round JV).
+        std::optional<minera::EventTable> csv_frame;
+        if (format == "csv" && (adapter == "dataframe" || adapter == "lazyframe" || adapter == "stream"))
+          csv_frame = csv_upload_frame_table(*table, source_log);
+        if (csv_frame && adapter == "lazyframe" && family == "alpha")
+          declare_csv_numeric_case_dtype(*csv_frame, source_log, params.alpha.case_id_attribute);
+        const minera::EventTable* frame_table = csv_frame ? &*csv_frame : table ? &*table : nullptr;
+        if (adapter == "stream") stream = minera::event_table_to_event_stream(*frame_table);
+        if (adapter == "lazyframe") lazy = minera::LazyEventTable::from_table(*frame_table);
         if (adapter == "log" && format == "table") {
           grouped = workflow_input_selected_log(*table,
               family == "alpha" ? params.alpha.case_id_attribute : params.heuristic.case_id_attribute);
@@ -258,7 +300,7 @@ void handle_workflow_input_discovery(const httplib::Request& request,
         const auto data = adapter == "log" ? minera::EventDataView(grouped ? *grouped : source_log)
             : adapter == "stream" ? minera::EventDataView(*stream)
             : converted ? minera::EventDataView(*converted)
-            : adapter == "dataframe" ? minera::EventDataView(*table) : minera::EventDataView(*lazy);
+            : adapter == "dataframe" ? minera::EventDataView(*frame_table) : minera::EventDataView(*lazy);
         if (family == "alpha") {
           if (params.alpha.short_loops) {plus = minera::discover_alpha_plus_result(data, params.alpha); net = plus->net;}
           else if (adapter == "lazyframe" && format == "xes") net = minera::discover_petri_net_xes_frame(data, params.alpha);

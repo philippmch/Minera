@@ -7,11 +7,11 @@
     <endEvent id="EndEvent_1" name="end">
       <incoming>Flow_12</incoming>
     </endEvent>
-    <task id="Activity_7" name="B">
+    <task id="Activity_7" name="A">
       <incoming>Flow_5</incoming>
       <outgoing>Flow_9</outgoing>
     </task>
-    <task id="Activity_10" name="A">
+    <task id="Activity_10" name="B">
       <incoming>Flow_9</incoming>
       <outgoing>Flow_12</outgoing>
     </task>

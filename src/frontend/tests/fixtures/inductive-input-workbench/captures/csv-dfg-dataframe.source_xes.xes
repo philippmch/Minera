@@ -24,94 +24,6 @@
     </event>
   </trace>
   <trace>
-    <string key="case_id" value="case-2"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:02:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:02:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-3"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:03:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:03:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-4"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:04:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:04:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-5"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:05:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:05:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-6"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:06:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:06:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-7"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:07:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:07:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-8"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:08:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:08:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
-    <string key="case_id" value="case-9"/>
-    <event>
-      <string key="activity" value="A"/>
-      <date key="timestamp" value="2024-01-01T00:09:01+00:00"/>
-    </event>
-    <event>
-      <string key="activity" value="B"/>
-      <date key="timestamp" value="2024-01-01T00:09:02+00:00"/>
-    </event>
-  </trace>
-  <trace>
     <string key="case_id" value="case-10"/>
     <event>
       <string key="activity" value="A"/>
@@ -219,6 +131,17 @@
     <event>
       <string key="activity" value="B"/>
       <date key="timestamp" value="2024-01-01T00:19:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-2"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:02:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:02:02+00:00"/>
     </event>
   </trace>
   <trace>
@@ -332,6 +255,17 @@
     </event>
   </trace>
   <trace>
+    <string key="case_id" value="case-3"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:03:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:03:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
     <string key="case_id" value="case-30"/>
     <event>
       <string key="activity" value="A"/>
@@ -351,6 +285,72 @@
     <event>
       <string key="activity" value="B"/>
       <date key="timestamp" value="2024-01-01T00:31:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-4"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:04:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:04:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-5"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:05:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:05:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-6"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:06:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:06:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-7"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:07:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:07:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-8"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:08:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:08:02+00:00"/>
+    </event>
+  </trace>
+  <trace>
+    <string key="case_id" value="case-9"/>
+    <event>
+      <string key="activity" value="A"/>
+      <date key="timestamp" value="2024-01-01T00:09:01+00:00"/>
+    </event>
+    <event>
+      <string key="activity" value="B"/>
+      <date key="timestamp" value="2024-01-01T00:09:02+00:00"/>
     </event>
   </trace>
 </log>

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JU (2026-11-05 to 2026-12-13, cloud container)
+## Review-fix loop, rounds T–JV (2026-11-05 to 2026-12-13, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15039,6 +15039,80 @@ against pm4py on the fixture's input).
 Full build 0 errors; full ctest 763/763 (-j3, 20 min), then the JT and
 new JU tests via ctest 2/2.
 Harness and probes: `review-harness/round-ju/`.
+
+Round JV re-reviewed JU. JU's CI run 49140011460 passed Linux, macOS,
+parity, scripts and frontend (Windows still running at JV's start).
+JV1 /api/discover-workflow-input (Alpha, Alpha+, classic Heuristics) and
+/api/discover-inductive-input on a CSV upload's dataframe, lazyframe and
+stream shapes: pm4py reads the upload as `format_dataframe(read_csv(...))`,
+whose rows are sorted by the string case id, then the timestamp, then the
+row. Minera handed the miners the imported table, which keeps the kept rows
+in file order, so a file with unsorted or tied timestamps inside a case gave
+other directly-follows pairs and start activities (Heuristics++ and the
+inductive miner sort by timestamp themselves). The frame shapes now read the
+table in the imported log's order (`csv_upload_frame_table`). On the
+lazyframe shape a case column under its own header (case_column other than
+`case:concept:name`) keeps read_csv's int64 or float64 dtype in the Polars
+copy, and Polars' unstable sort compares it by number, which decides where
+tied rows land: the route declares that dtype on its copy and the classic
+Alpha and inductive Polars sorts compare such case ids by number (Alpha's
+case keys carry their kind before a colon). Sweeps (`jv/ct/csvin.py`, banks
+`jv/banks/jvA` (160 CSVs) and `jvB` (120, up to 40 cases and 9 events per
+case: numeric ids past 9, blank case and activity cells, int, text or mixed
+ids, shuffled rows, tied timestamps) and round JS's jsL/jsD; XES column
+names or custom case_id/activity/timestamp columns): before, Alpha 16 to 60
+of 60-80 files per lane differed, classic Heuristics 59-75 of 60-80,
+inductive lazyframe 15-23 (log shapes and Heuristics++ equal); after, 126
+lanes (7,040 judgments) equal. pm4py's inductive miner fails on an
+EventStream (declared since JT).
+Checked, no change: streaming Declare (/api/streaming-declare) on XES uploads
+with unnamed traces: pm4py's monitor fed the legacy log's event stream (as
+the XES event-stream importer gives it) keys those events
+"undefined_case", and so does Minera; with `streaming_event_order=input`
+every case, total and the deviations-per-time sequence matched on jmU and jmD
+(110 files). The default `imported` order is Minera's documented native
+convention (cases grouped), so its deviations-per-time order differs where
+traces share a name or lack one (`jv/ct/sdx.py`). pm4py's own
+`convert_to_event_stream` refuses read_xes' frame when a case id is missing.
+Suite: the new JV test (`minera_server_review_jv_tests`, 122 cases, 97 fail
+on JU's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay 2,655 of 2,673 responses unchanged; 18 CSV
+captures were refreshed: the workflow input workbench's 9 csv-alpha/heuristic frame
+captures (now pm4py's nets, checked with csvin.py on the fixture's input)
+and the inductive input workbench's 9 csv-log/imf/dfg frame captures (the
+same trees; the prepared log and its XES now list cases in
+format_dataframe's order).
+Full build 0 errors; full ctest 764/764 (-j3, 20 min), then the JU and
+new JV tests via ctest 2/2; the final binary replays all 2,673 responses
+unchanged.
+Harness and probes: `review-harness/round-jv/`.
+
+Next round (JW) should start by re-reviewing round JV:
+
+- JV's CI run (and JU's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (merged or legacy, a
+  product decision); the inductive workbench's stream shape (pm4py fails);
+- other routes that hand a CSV upload's imported table (file order) to a
+  frame algorithm whose result depends on row order (JV fixed the two
+  input workbenches; the graph, process-tree and Petri anti/multi
+  workbenches read the sorted log);
+- found at the end of JV (`jv/banks/jvC`, int activity cells with blanks
+  under a custom activity header): pm4py's frame keeps read_csv's int64 or
+  float64 activity column, so the input workbenches' labels and errors
+  follow typed cells (classic Alpha on the dataframe shape labels "4.0",
+  14 of 40 differ; classic Heuristics on every shape and Heuristics++ on 24
+  of 40 raise `TypeError: 'float' object is not subscriptable` or `can only
+  concatenate str (not "float") to str`, the inductive miner the latter on
+  its log, dataframe and lazyframe shapes); Minera reads the cells as text
+  (the session routes read such columns typed since GM/HC);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JV (kept for its older items):
 
 Next round (JV) should start by re-reviewing round JU:
 

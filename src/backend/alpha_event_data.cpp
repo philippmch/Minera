@@ -16,6 +16,8 @@
 #include "xes_frame_typed.hpp"
 #include "xes_frame_activity.hpp"
 #include "polars_sort.hpp"
+
+#include <cstdlib>
 #include "xes_frame_checks.hpp"
 #include "xes_frame_case_keys.hpp"
 
@@ -446,8 +448,26 @@ PetriNet discover_classic_table(const EventTable& table,
     if (left_missing || right_missing) return compare_missing(left_missing, right_missing);
     return left < right ? -1 : (right < left ? 1 : 0);
   };
+  // A numeric case column (read_csv's int64 or float64, which the input
+  // workbenches declare on a CSV upload's Polars copy) sorts by number, so
+  // "10" follows "9" (round JV, observed black-box). The case keys carry
+  // their kind before a colon.
+  const auto case_dtype = selected_dtype(table, options.case_id_attribute);
+  const bool numeric_case = case_dtype == "int64" || case_dtype == "float64";
+  const auto case_number = [](const std::string& key) {
+    const auto colon = key.find(':');
+    return std::strtod(key.c_str() + (colon == std::string::npos ? 0 : colon + 1), nullptr);
+  };
+  const auto compare_case = [&](const std::optional<std::string>& left,
+                                const std::optional<std::string>& right) {
+    if (numeric_case && left && right) {
+      const double lhs = case_number(*left), rhs = case_number(*right);
+      if (lhs != rhs) return lhs < rhs ? -1 : 1;
+    }
+    return compare_text(left, right);
+  };
   const auto compare_rows = [&](const Row& left, const Row& right) {
-    if (const int by = compare_text(left.case_id, right.case_id)) return by;
+    if (const int by = compare_case(left.case_id, right.case_id)) return by;
     if (!reads_time) return 0;
     if (explicit_frame_start) {
       if (ranked_start) {

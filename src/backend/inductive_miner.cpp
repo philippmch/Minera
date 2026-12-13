@@ -2,6 +2,7 @@
 #include "minera/cancellation.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <array>
 #include <atomic>
@@ -2569,10 +2570,25 @@ EventLog event_data_to_log(const EventDataView& data,
                       time_field && !time_field->is_null ? parse_timestamp_exact(time_field->value)
                                                          : std::nullopt});
     }
+    // A numeric case column (read_csv's int64 or float64, which the input
+    // workbenches declare on a CSV upload's Polars copy) sorts by number
+    // (round JV, observed black-box).
+    bool numeric_case = false;
+    if (const auto* lazy = data.lazy_table()) {
+      const auto& columns = lazy->columns();
+      const auto& dtypes = lazy->dtypes();
+      for (std::size_t at = 0; at < columns.size() && at < dtypes.size(); ++at)
+        if (columns[at] == options.case_id_key) numeric_case = dtypes[at] == "int64" || dtypes[at] == "float64";
+    }
+    std::vector<double> numbers;
+    if (numeric_case)
+      for (const auto& key : keys) numbers.push_back(key.case_id ? std::strtod(key.case_id->c_str(), nullptr) : 0.0);
     std::vector<std::size_t> order(records.size());
     std::iota(order.begin(), order.end(), std::size_t{0});
     polars_sort::sort_unstable(order, [&](std::size_t a, std::size_t b) {
-      if (keys[a].case_id != keys[b].case_id) return keys[a].case_id < keys[b].case_id;
+      if (numeric_case && keys[a].case_id && keys[b].case_id) {
+        if (numbers[a] != numbers[b]) return numbers[a] < numbers[b];
+      } else if (keys[a].case_id != keys[b].case_id) return keys[a].case_id < keys[b].case_id;
       const auto& lhs = keys[a].time;
       const auto& rhs = keys[b].time;
       if (!lhs || !rhs) return !lhs && rhs;
