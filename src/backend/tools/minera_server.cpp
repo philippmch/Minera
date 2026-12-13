@@ -15258,8 +15258,21 @@ void handle_timestamp_interleavings(const httplib::Request& request,
           xes ? minera::interleavings_xes_frame_columns(log)
               : minera::interleavings_csv_frame_columns(content)};
     };
+    auto relation_table = minera::read_csv_reference_table(relation_input);
+    // An XES frame with rows of unnamed traces only has no case column:
+    // pm4py's directly-follows frames of the left, then the right side fail
+    // before the relations merge (round JU, observed black-box).
+    for (const auto* log : {left_xes ? &left : nullptr, right_xes ? &right : nullptr}) {
+      if (!log) continue;
+      bool named = false, unnamed = false;
+      for (const auto& trace : log->traces) {
+        if (trace.events.empty()) continue;
+        (trace.has_case_id() ? named : unnamed) = true;
+      }
+      if (unnamed && !named) throw std::invalid_argument("KeyError: 'case:concept:name'");
+    }
     const auto relations = minera::upload_interleavings_relations(
-        minera::read_csv_reference_table(relation_input), left_column, right_column,
+        std::move(relation_table), left_column, right_column,
         side(left, left_xes, left_file.content), side(right, right_xes, right_file.content));
     const auto lookup = [&](std::string_view key) {
       return request.has_param(std::string(key))

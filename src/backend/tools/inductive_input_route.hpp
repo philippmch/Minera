@@ -150,11 +150,18 @@ void handle_inductive_input_discovery(const httplib::Request& request,
           try {input_log = graph_alignment_log_json(source_log);}
           catch (const std::exception& error) {input_log_error = error.what();}
         }
-        tree = minera::discover_process_tree(data, params.inductive);
+        // The Polars copy of an XES upload's frame is read as pm4py's
+        // project_univariate reads it: rows without a case id one case, a
+        // frame without the case column a plan error (round JU, observed
+        // black-box).
+        const bool xes_polars = shape == "lazyframe" && format == "xes";
+        tree = xes_polars ? minera::discover_process_tree_xes_frame(data, params.inductive)
+                          : minera::discover_process_tree(data, params.inductive);
         // Reuse the exact native adapter for supplemental preparation; errors
         // here cannot discard a completed discovery or its complete tree.
         try {
-          prepared = minera::prepare_inductive_event_log(data, params.inductive);
+          prepared = xes_polars ? minera::prepare_inductive_event_log_xes_frame(data, params.inductive)
+                                : minera::prepare_inductive_event_log(data, params.inductive);
           prepared_events = prepared->event_count(); prepared_cases = prepared->trace_count();
           try {prepared_log = graph_alignment_log_json(*prepared);}
           catch (const std::exception& error) {prepared_error = error.what();}

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JT (2026-11-05 to 2026-12-12, cloud container)
+## Review-fix loop, rounds T–JU (2026-11-05 to 2026-12-13, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -14985,6 +14985,77 @@ The 16 manifests replay 2,673 responses unchanged.
 Full build 0 errors; full ctest 762/762 (-j3, 19 min), then the JS and
 new JT tests via ctest 2/2.
 Harness and probes: `review-harness/round-jt/`.
+
+Round JU re-reviewed JT. JT's CI run 49131812620 passed Linux, macOS,
+parity, scripts and frontend (Windows still running at handoff).
+JU1 /api/discover-workflow-input, Heuristics (classic and PLUSPLUS), on
+an XES upload: pm4py's `apply_heu` converts any input to an EventLog. On
+the dataframe and lazyframe shapes the rows of unnamed traces form one
+more case where the first of them stands (Minera dropped them from the
+DFG and start/end activities); a frame with only such rows raises
+`KeyError: 'case:concept:name'` (now on the Polars copy too). On the
+stream shape (the legacy log's event stream, as Alpha's stream shape
+already read it) an event of an unnamed trace fails the conversion with
+the same KeyError (Minera discovered). On the lazyframe shape Alpha+
+converts likewise (Minera raised a null-field error) and classic Alpha
+reads the Polars frame (`discover_petri_net_xes_frame`: the null case ids
+one group for the start and end activities, never a directly-follows
+pair); the inductive input workbench's lazyframe shape reads the Polars
+copy as `project_univariate` does (`discover_process_tree_xes_frame`:
+null case ids one case; Minera raised a missing-case-id error). Sweeps
+(`ju/ct/wfheu.py`, `wfin.py`, `indin.py` on jmU/jmD/jmG/jmH, 320 files
+per lane): Heuristics dataframe 12 of 320 differed (classic) and 9
+(PLUSPLUS), lazyframe the same plus 2 errors, stream 23 errors per
+variant on jmU; Alpha lazyframe 32 (classic) and 42 (plus); inductive
+lazyframe 44; after, every lane equal (log, dataframe, lazyframe and
+stream shapes of both families rechecked).
+JU2 the graph alignment workbench's saved DFG projection
+(`operation=project_saved_dfg`) read an XES upload through the merged
+frame import, so a result saved by the workbench (which reads the legacy
+log since JT1) failed with "DFG projection requires one alignment per
+trace" whenever traces share a name. It now reads the legacy log
+(`workbench_xes_legacy_log`), as pm4py's `project_log_on_dfg` and
+`project_alignments_on_dfg` read it. Sweep (`ju/ct/sdp.py`): 160 of 271
+judged files differed; after, 271 of 271 equal (metrics and projected
+traces; 49 probe artifacts where `write_dfg` fails on an edgeless DFG).
+JU3 /api/timestamp-interleavings on an XES side with unnamed traces: their
+rows have a NaN case id, so pm4py's `insert_artificial_start_end` gives
+them no boundaries (groupby drops NaN), they never pair (NaN != NaN), and
+they sort after the cases' rows, which shifts the end boundaries'
+indices. Minera grouped them as a case with its own boundaries. A side
+with only such rows has no case column: `KeyError: 'case:concept:name'`,
+raised for the left then the right side before the relations merge's
+dtype check. Sweep (`ju/il/il3.py`, CZ's generator writing repeated and
+unnamed XES traces, seeds 1000-1149 and 5000-5399): 52 of 550 differed
+before (indices and errors); after, 0 of 550, and every both-error pair
+of the KeyError kind with pm4py's text. CZ's own sweep (`il2.py`, seeds
+90000-90299) unchanged.
+Suite: the new JU test (`minera_server_review_ju_tests`, 263 cases, 173
+fail on JT's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay 2,673 responses unchanged after one refresh: the
+inductive workbench's `flat-missing-time-lazyframe` capture now holds
+pm4py's own Polars plan error for the missing time column (checked
+against pm4py on the fixture's input).
+Full build 0 errors; full ctest 763/763 (-j3, 20 min), then the JT and
+new JU tests via ctest 2/2.
+Harness and probes: `review-harness/round-ju/`.
+
+Next round (JV) should start by re-reviewing round JU:
+
+- JU's CI run (and JT's Windows job);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (merged or legacy, a
+  product decision); the inductive workbench's stream shape (pm4py fails);
+  the input workbenches' lazyframe shape on CSV uploads with blank or
+  typed case cells; streaming Declare on XES uploads with unnamed traces
+  (pm4py keys a missing case as "undefined_case");
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: the DFG table's cost measure with `cost_attribute`
+  equal to the activity key, cycle time with an explicit start key on lazy
+  frames, timestamp keys naming non-date CSV columns, the features' input
+  order for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JU (kept for its older items):
 
 Next round (JU) should start by re-reviewing round JT:
 

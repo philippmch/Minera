@@ -220,7 +220,8 @@ void handle_workflow_input_discovery(const httplib::Request& request,
         // more case.
         // A frame without the case column (only unnamed traces hold events):
         // pandas' column selection fails (round JT, observed black-box).
-        if (adapter == "dataframe" && format == "xes" &&
+        // The same on the Polars copy for Heuristics (round JU).
+        if ((adapter == "dataframe" || (adapter == "lazyframe" && family == "heuristic")) && format == "xes" &&
             (family == "alpha" ? params.alpha.case_id_attribute : params.heuristic.case_id_attribute) == "case:concept:name" &&
             std::none_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {
               return trace.has_case_id() && !trace.events.empty();
@@ -229,9 +230,24 @@ void handle_workflow_input_discovery(const httplib::Request& request,
           if (family == "heuristic") throw std::invalid_argument("KeyError: 'case:concept:name'");
           if (!params.alpha.short_loops) throw std::invalid_argument("KeyError: \"['case:concept:name'] not in index\"");
         }
+        // Round JU (observed black-box): pm4py's Heuristics miner (either
+        // variant) converts a frame to an EventLog too, and an event stream
+        // of the legacy log, whose events of unnamed traces lack the case
+        // id, fails that conversion.
+        if (adapter == "stream" && format == "xes" && family == "heuristic" &&
+            params.heuristic.case_id_attribute == "case:concept:name" &&
+            std::any_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {
+              return !trace.has_case_id() && !trace.events.empty();
+            }))
+          throw std::invalid_argument("KeyError: 'case:concept:name'");
+        // On the Polars copy (round JU, observed black-box) both miners
+        // convert it to an EventLog likewise (null case ids one case), but
+        // classic Alpha, which reads its DFG and start/end activities off
+        // the frame (discover_petri_net_xes_frame).
         std::optional<minera::EventLog> converted;
-        if (adapter == "dataframe" && format == "xes" && family == "alpha" && params.alpha.short_loops &&
-            params.alpha.case_id_attribute == "case:concept:name" &&
+        if ((adapter == "dataframe" || (adapter == "lazyframe" && (family == "heuristic" || params.alpha.short_loops))) && format == "xes" &&
+            (family == "heuristic" ? params.heuristic.case_id_attribute == "case:concept:name"
+                                   : params.alpha.short_loops && params.alpha.case_id_attribute == "case:concept:name") &&
             std::any_of(source_log.traces.begin(), source_log.traces.end(), [](const auto& trace) {
               return !trace.has_case_id() && !trace.events.empty();
             }) &&
@@ -245,6 +261,7 @@ void handle_workflow_input_discovery(const httplib::Request& request,
             : adapter == "dataframe" ? minera::EventDataView(*table) : minera::EventDataView(*lazy);
         if (family == "alpha") {
           if (params.alpha.short_loops) {plus = minera::discover_alpha_plus_result(data, params.alpha); net = plus->net;}
+          else if (adapter == "lazyframe" && format == "xes") net = minera::discover_petri_net_xes_frame(data, params.alpha);
           else net = minera::discover_petri_net(data, params.alpha);
         } else heuristics = minera::observe_exact_heuristic_call(data,params.heuristic,[&]{return minera::discover_heuristics_net(data, params.heuristic);});
       }

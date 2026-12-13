@@ -79,7 +79,21 @@ std::map<std::string, Timeline> build_timelines(const EventLog& log,
                                                  bool naive_as_utc) {
   std::map<std::string, std::vector<ParsedEvent>> grouped;
   std::size_t sequence = 0;
+  // An XES trace without a case id is a frame row with a NaN case id (round
+  // JU, observed black-box): it gets no boundaries and never pairs, but its
+  // rows sort after every case's rows, before the end boundaries. A frame
+  // with only such rows has no case column.
+  std::size_t unnamed_rows = 0;
+  bool named_rows = false;
   for (const auto& trace : log.traces) {
+    if (trace.events.empty()) continue;
+    if (!trace.has_case_id()) unnamed_rows += trace.events.size();
+    else named_rows = true;
+  }
+  if (unnamed_rows && !named_rows)
+    throw std::invalid_argument("KeyError: 'case:concept:name'");
+  for (const auto& trace : log.traces) {
+    if (!trace.has_case_id()) continue;
     auto& events = grouped[trace.case_id];
     for (const auto& event : trace.events) {
       const auto* raw_timestamp = timestamp_text(event, key);
@@ -110,6 +124,7 @@ std::map<std::string, Timeline> build_timelines(const EventLog& log,
   std::map<std::string, Timeline> timelines;
   std::size_t total = 0;
   for (const auto& [_, events] : grouped) total += events.size();
+  total += unnamed_rows;
   const std::size_t cases = grouped.size();
   std::size_t rank = 0, position = cases;
   for (auto& [case_id, events] : grouped) {

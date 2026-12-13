@@ -5284,14 +5284,14 @@
       "response_headers": {
         "Access-Control-Allow-Origin": "*",
         "Content-Type": "application/json",
-        "Content-Length": "4599",
+        "Content-Length": "4876",
         "Keep-Alive": "timeout=5, max=100"
       },
       "response": {
         "filename": "flat-missing-time-lazyframe.response.json",
         "path": "src/frontend/tests/fixtures/inductive-input-workbench/captures/flat-missing-time-lazyframe.response.json",
-        "bytes": 4599,
-        "sha256": "cd6b6cd0126bacc5181253c4eb3347bd95f66b186972bdcb56118d4af1a53f1f",
+        "bytes": 4876,
+        "sha256": "d9efc0cbf2b774a5d5e982fb69b31de38284192904fcd9151343c39f009072e7",
         "status": 400
       },
       "family": "inductive",
@@ -5303,7 +5303,7 @@
       "computed": false,
       "error": {
         "type": "native_error",
-        "message": "inductive miner: timestamp field 'time:timestamp' is missing or null at row 0"
+        "message": "unable to find column \"time:timestamp\"; valid columns: [\"concept:name\", \"case:concept:name\"]\n\nResolved plan until failure:\n\n\t---> FAILED HERE RESOLVING 'group_by' <---\nDF [\"concept:name\", \"case:concept:name\"]; PROJECT */2 COLUMNS\n\nThis error occurred with the following context stack:\n\t[1] 'select'\n\t[2] 'select'\n\t[3] 'group_by'\n"
       },
       "exports": {}
     },
