@@ -73,6 +73,7 @@ import { ModelDiagnosticsInspection } from "./ModelDiagnosticsInspection";
 import { parseDiagnosticWeight, type DiagnosticEntry } from "../model-diagnostics";
 
 import { ReplayResultFitness } from "./ReplayResultFitness";
+import { ModelComparison } from "./ModelComparison";
 import { traceFacts, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
 
@@ -382,6 +383,7 @@ export function Conformance({
                 />
               </label>
           </div>
+          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={chooseMiner} />
         </div>
       )}
 
@@ -456,7 +458,7 @@ export function Conformance({
           </section>
         ))}
       <Advanced className="conformance-more" title="More conformance tools" hint="Weighted quality scores, decision mining, Petri net analysis, other alignments, playout, simulation and concept drift">
-      <ModelEvaluationPanel key={`evaluation-${analysisId}-${importedGeneration}`} data={data} importedAvailable={Boolean(currentImported || data.conformance?.imported)} onRequestEvaluation={onRequestEvaluation} onInspect={result=>saveDiagnostic("evaluation",result,result.miner)} />
+      <ModelEvaluationPanel key={`evaluation-${analysisId}-${importedGeneration}-${minerId ?? ""}`} preferredMiner={minerId ?? undefined} data={data} importedAvailable={Boolean(currentImported || data.conformance?.imported)} onRequestEvaluation={onRequestEvaluation} onInspect={result=>saveDiagnostic("evaluation",result,result.miner)} />
       <ReplayResultFitness key={`replay-result-fitness-${analysisId}`} />
       <DecisionWorkspace key={`decision-workspace-${analysisId}`} importedGeneration={importedGeneration} models={evaluationModelIds(data,Boolean(currentImported || data.conformance?.imported))} live={!!onRequestDecisions} embedded={data.decision_tables} dataset={data.dataset} caseCount={data.trace_count} eventCount={data.event_count} onOpenUnderlying={onCheckModel?(file,sourceId)=>void uploadModel(file,sourceId):undefined}/>
       <PetriAnalysis key={`petri-analysis-${analysisId}-${importedGeneration}`} data={data} importedAvailable={Boolean(currentImported || data.conformance?.imported)} onRequest={onRequestPetriAnalysis} onInspect={(result,model)=>saveDiagnostic("petri",result,model)} />
@@ -841,7 +843,8 @@ const EVALUATION_ALIGNMENT_VARIANTS: Array<{
   { value: "recompos_maximal", label: "Decomposed recomposition" },
 ];
 
-function ModelEvaluationPanel({ data, importedAvailable, onRequestEvaluation, onInspect }: {
+function ModelEvaluationPanel({ data, importedAvailable, onRequestEvaluation, onInspect, preferredMiner }: {
+  preferredMiner?: string;
   data: MineraExport;
   importedAvailable: boolean;
   onRequestEvaluation?: (miner: string, options?: EvaluationOptions) => Promise<ModelEvaluation>;
@@ -849,7 +852,8 @@ function ModelEvaluationPanel({ data, importedAvailable, onRequestEvaluation, on
 }) {
   const modelIds = evaluationModelIds(data, importedAvailable);
   const modelKey = modelIds.join("|");
-  const [miner, setMiner] = useState(modelIds[0] ?? "");
+  const initialMiner = preferredMiner && modelIds.includes(preferredMiner) ? preferredMiner : modelIds[0] ?? "";
+  const [miner, setMiner] = useState(initialMiner);
   const [options, setOptions] = useState<EvaluationOptions>({
     evaluation_family: "composite",
     fitness_variant: "auto",
@@ -887,7 +891,7 @@ function ModelEvaluationPanel({ data, importedAvailable, onRequestEvaluation, on
   useEffect(() => {
     requestSequence.current += 1;
     setLoading(false);
-    const next = modelIds.includes(miner) ? miner : (modelIds[0] ?? "");
+    const next = modelIds.includes(miner) ? miner : (preferredMiner && modelIds.includes(preferredMiner) ? preferredMiner : modelIds[0] ?? "");
     setMiner(next);
     const selected = options.evaluation_family ?? "composite";
     const embedded = next ? embeddedEvaluation(data, next, selected) : null;
@@ -1077,7 +1081,7 @@ function ModelEvaluationPanel({ data, importedAvailable, onRequestEvaluation, on
       ))}
     </div>}
     {modelIds.length === 0 && <p className="conf-inline-note">No evaluable Petri model is available in this analysis.</p>}
-    {family === "composite" && <p className="conf-inline-note">Weights accept signed numbers, NaN, inf and -inf. An all-zero total returns an uncomputed native result.</p>}
+    {family === "composite" && <p className="conf-inline-note">Each weight sets how much that score counts in the composite average; all four at 0.25 weigh them equally.</p>}
     <div className="align-settings-actions"><button type="button" className="button" disabled={!onRequestEvaluation || !miner || loading} onClick={() => void run()}>{loading ? "Evaluating…" : "Evaluate model"}</button></div>
     {error?.key === selectionKey && <div className="conf-notice"><span className="conf-notice-mark">⚠</span><p>{error.message}</p></div>}
     {result && resultSelectionKey === selectionKey && <><ModelEvaluationResultView result={result} /><button type="button" className="btn-ghost" onClick={()=>onInspect(result)}>Inspect and save evaluation</button></>}

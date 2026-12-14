@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KO (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KP (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,55 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KP, the tenth usability round: Conformance's model quality, Clustering,
+Search and embeddings, and Timing with real logs (receipt.xes,
+roadtraffic100traces.xes, 02_teleclaims.xes). KO's CI run 49407623430 and
+KN's Windows job (49400142381) were still running at the start.
+
+- Model quality: the evaluation form under "More conformance tools" opened
+  on the Alpha model whichever miner was chosen, behind 20 expert fields.
+  Step 1 of Conformance now offers "Not sure which model to check?": one
+  click scores every mined model (fitness, precision, generalization,
+  simplicity and the F-score as "Balance"; receipt 1.4 s, teleclaims about
+  1 s), marks the best balance (receipt: Heuristic Miner 78%) and checks a
+  model from its row (`ModelComparison.tsx`, `model-comparison.ts`). The
+  evaluation form follows the chosen miner and explains its weights in
+  words. Token replay already shows the four gauges after a check.
+- Clustering opened on a trace-attribute hierarchy grouped by case ID: one
+  group per case, 2,867 nodes, the first node named by 116 case IDs. It now
+  groups similar cases on open (case profiles, 3 groups, 2 to 8 to choose)
+  and describes each group: size, events per case, its most common path
+  and what is more common or rarer there than in the other cases ("T02 →
+  T06: 93% here, 0% of other cases"; `cluster-overview.ts`). "Open these
+  cases" opens the group as "receipt - group 1.xes". The hierarchy, the
+  settings, centroids and case lists fold below. roadtraffic100traces.xes
+  failed with "features contain NaN or infinity" (numeric attributes with
+  gaps; scikit-learn refuses them, so the reference fails the same way): the
+  view now retries on the activities and their order and says so.
+- Timing showed only a form until "Run native timing discovery", and case
+  durations were shown nowhere. It now opens on "How long cases take"
+  (median, nine in ten, average, longest in words such as "47 minutes";
+  cases per duration band; the slowest ten) and "Where cases wait longest"
+  (directly-follows steps by the total time spent between them, from the
+  export's performance edges; receipt: T05 → T06 holds 31%). The
+  performance spectrum draws on open for the most common variant's first
+  steps, which are chosen from lists instead of a comma pattern; batches
+  are one click. Variants and field names fold under "Timing settings".
+- Search: similarity reads "85%" (cosine on hover), Enter searches.
+
+Seen, not changed: batch detection merges intervals that are not
+neighbours (pm4py's `__merge_near_intervals` re-heaps and steps back), so
+receipt shows "batches" of 4 events over 4 months; Minera keeps that
+parity. Worth raising with Philipp if batches matter to him.
+
+Checks: vitest 10,828/10,828 incl. `tests/usability-kp.test.ts`; frontend only, no
+server or core change.
+
+Next round (KQ): keep walking. Ideas: Query and filter, Transform and
+Anonymize with real logs; the Event log view on a 100k-event log; the
+Process map's performance view against the new waiting table; OCEL views
+with a real OCEL 2.0 file.
 
 Round KO, the ninth usability round: the remaining reference tools with real
 logs (Log skeleton, Footprints, Model quality, Temporal profiles, Social

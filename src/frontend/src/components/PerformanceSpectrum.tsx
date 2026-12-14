@@ -82,7 +82,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
         )}
       </div>
 
-      {serverMode && spectrum.variant && (
+      {serverMode && spectrum.variant && !(nativeOnly && spectrum.variant === "log") && (
         <p className="panel-meta spectrum-server-note">
           {nativeOnly?`Native spectrum (${spectrum.variant}) from this completed discovery. Change the pattern in the discovery controls.`:`Server spectrum (${spectrum.variant}); choose activities below for an interactive client-side spectrum.`}
           {spectrum.variant.includes("disconnected") && " Partial lines are labeled by their contiguous subpattern."}

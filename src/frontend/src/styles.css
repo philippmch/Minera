@@ -2597,3 +2597,40 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .declare-broken-rules th, .declare-broken-rules td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line, rgba(0,0,0,.08)); vertical-align: top; }
 .declare-broken-rules td:last-child, .declare-broken-rules th:last-child { white-space: nowrap; text-align: right; }
 .declare-empty-families { margin-top: 10px; font-size: 12.5px; }
+
+/* Clustering opens on readable groups of similar cases (round KP). */
+.cluster-count { margin: 0 0 .6rem; }
+.cluster-count .filters-field { max-width: 9rem; }
+.cluster-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
+.cluster-cards > p { grid-column: 1 / -1; margin: 0; }
+.cluster-card { border: 1px solid var(--line); border-radius: .6rem; padding: .8rem; display: grid; gap: .55rem; align-content: start; min-width: 0; }
+.cluster-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
+.cluster-card-head h3 { margin: 0; font-size: 1rem; }
+.cluster-path { margin: 0; font-size: .8rem; overflow-wrap: anywhere; }
+.cluster-path span, .cluster-traits h4 { display: block; font: 11px var(--font-mono); text-transform: uppercase; color: var(--ink-70); margin: 0 0 .2rem; letter-spacing: .04em; }
+.cluster-traits ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; }
+.cluster-traits li { display: flex; flex-direction: column; font-size: .82rem; }
+.cluster-trait-label { font-weight: 600; overflow-wrap: anywhere; }
+.cluster-trait-share { opacity: .7; font-size: .76rem; }
+.model-comparison { margin-top: 1.4rem; border-top: 1px solid var(--line-soft); padding-top: 1rem; display: grid; gap: .6rem; }
+.model-comparison-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; }
+.model-comparison-head h3 { margin: 0; font-size: 1rem; }
+.model-comparison-table tr.best td { font-weight: 600; }
+.model-comparison-best { font: 11px var(--font-mono); text-transform: uppercase; color: var(--copper, var(--accent)); margin-left: .4rem; font-weight: 500; }
+/* Timing opens on case durations and the longest waits (round KP). */
+.timing-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
+.timing-figures > div { display: flex; flex-direction: column; gap: .2rem; }
+.timing-figures strong { font-size: 1.6rem; font-weight: 600; }
+.timing-figures .timing-caption { font: 11px var(--font-mono); text-transform: uppercase; color: var(--ink-70); letter-spacing: .04em; }
+.timing-buckets { display: grid; gap: .3rem; margin: 0 0 1.2rem; max-width: 46rem; }
+.timing-bucket { display: grid; grid-template-columns: 9.5rem 1fr 4.5rem; gap: .6rem; align-items: center; font-size: .82rem; }
+.timing-bucket-bar { height: .8rem; background: var(--line-soft); border-radius: .2rem; overflow: hidden; }
+.timing-bucket-bar i { display: block; height: 100%; background: var(--copper, var(--accent)); }
+.timing-bucket-count { text-align: right; font-variant-numeric: tabular-nums; }
+.timing-overview h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
+.timing-slowest { margin-top: .8rem; }
+.timing-slowest > summary { cursor: pointer; font-weight: 600; }
+.timing-controls { display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-end; margin-bottom: .6rem; }
+.timing-controls label, .timing-steps label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; }
+.timing-controls select { max-width: 17rem; }
+.timing-steps { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; }

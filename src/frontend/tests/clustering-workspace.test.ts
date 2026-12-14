@@ -65,6 +65,7 @@ describe("clustering workflow",()=>{
     vi.stubGlobal("fetch",vi.fn(async()=>({ok:false,json:async()=>({error:"analysis was replaced"})})));await expect(requestClusterExport(analysis(hierarchy),"r","json")).rejects.toThrow(/replaced/);
   });
   it("exposes all hierarchy methods and disables an unavailable saved-analysis source",()=>{
-    const data={dataset:"saved.json",trace_count:4,event_count:6} as MineraExport;const html=renderToStaticMarkup(createElement(ClusteringWorkspace,{data,available:false,mining:false,onOpenCluster:()=>{}}));expect(html).toContain("Saved analysis JSON does not provide an active clustering source");expect(html).toContain('<fieldset class="query-fields" disabled');for(const variant of ["DMM_LEVEN","AVG_LEVEN","DMM_VEC","AVG_VEC","DFG"])expect(html).toContain(`value="${variant}"`);expect(html).toContain("Case profiles");
+    const data={dataset:"saved.json",trace_count:4,event_count:6} as MineraExport;const html=renderToStaticMarkup(createElement(ClusteringWorkspace,{data,available:false,mining:false,onOpenCluster:()=>{}}));expect(html).toContain("Saved analysis JSON does not provide an active clustering source");expect(html).toContain('<fieldset class="query-fields" disabled');// Case profiles open by default (round KP); the hierarchy stays one choice away.
+    expect(html).toContain('<option value="profiles" selected="">Case profiles</option>');expect(html).toContain('<option value="hierarchical">Trace-attribute hierarchy</option>');expect(html).toContain("Clustering settings");
   });
 });

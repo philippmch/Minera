@@ -95,7 +95,7 @@ export function EmbeddingSearch({ data, available, mining }: { data: MineraExpor
           <label className="filters-field"><span>Vector dimensions</span><input type="number" min={settings.provider === "transformer" ? 0 : 1} max="4096" value={settings.dimensions} onChange={event => change("dimensions", event.target.value)} /></label>
           <label className="filters-field"><span>Item limit</span><input type="number" min="1" max="1000000" value={settings.maxItems} onChange={event => change("maxItems", event.target.value)} /></label>
         </div><p className="embedding-hint">The item limit applies to the whole log. Increase it if your case or event count exceeds it.</p></details>
-        <label className="filters-field embedding-target"><span>Find text</span><textarea rows={2} value={target} placeholder="For example: approve a refund" onChange={event => setTarget(event.target.value)} /></label>
+        <label className="filters-field embedding-target"><span>Find text</span><textarea rows={2} value={target} placeholder="For example: approve a refund" onChange={event => setTarget(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} /><small>Enter searches; Shift+Enter adds a line.</small></label>
         <div className="embedding-actions">
           <label className="filters-field"><span>Matches · 0 shows all</span><input type="number" min="0" max="10000" value={settings.topK} onChange={event => change("topK", event.target.value)} /></label>
           <button className="btn-open" type="submit">Find matches</button>
@@ -111,15 +111,21 @@ export function EmbeddingSearch({ data, available, mining }: { data: MineraExpor
         <button className="btn-ghost" type="button" onClick={download}>Download JSON</button>
       </div>
       {result.variant === "cases_transformers" && load.status === "error" && <TraceLoadNote load={load} />}
-      {result.family === "TO_EMBEDDINGS_SIMILARITY" && <p className="embedding-query">Query: <strong>{result.target}</strong><span>Cosine similarity · higher scores mean closer text</span></p>}
+      {result.family === "TO_EMBEDDINGS_SIMILARITY" && <p className="embedding-query">Query: <strong>{result.target}</strong><span>Higher means closer; 100% is identical</span></p>}
       {result.items.length === 0 ? <p className="model-empty">No items in this log.</p> : <div className="embedding-table-wrap"><table className="activity-table">
-        <thead><tr><th>{result.variant === "cases_transformers" ? "Case ID" : "Event ID"}</th><th>{isSearch ? "Cosine score" : "Vector preview · first 8 values"}</th>{result.variant === "cases_transformers" && <th>Activity sequence</th>}</tr></thead>
+        <thead><tr><th>{result.variant === "cases_transformers" ? "Case ID" : "Event ID"}</th><th>{isSearch ? "Similarity" : "Vector preview · first 8 values"}</th>{result.variant === "cases_transformers" && <th>Activity sequence</th>}</tr></thead>
         <tbody>{result.items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((item, index) => <tr key={`${index}-${item.id}`}>
-          <td>{item.id}</td><td className="embedding-values">{"score" in item ? item.score.toFixed(6) : item.embedding.slice(0, 8).map(value => value.toFixed(5)).join(", ")}</td>
+          <td>{item.id}</td><td className="embedding-values">{"score" in item ? <span title={`cosine ${item.score.toFixed(6)}`}>{similarityPercent(item.score)}</span> : item.embedding.slice(0, 8).map(value => value.toFixed(5)).join(", ")}</td>
           {result.variant === "cases_transformers" && <td>{embeddingCaseSequence(data, load, traces.get(item.id))}</td>}
         </tr>)}</tbody>
       </table></div>}
       {pageCount > 1 && <div className="embedding-pagination"><button className="btn-ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span className="panel-meta">Page {page + 1} of {pageCount}</span><button className="btn-ghost" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Next</button></div>}
     </div>}
   </section>;
+}
+
+/** A cosine score as a share: 0.851257 reads "85%". Negative scores read 0%. */
+export function similarityPercent(score: number): string {
+  if (!Number.isFinite(score)) return "—";
+  return `${Math.round(Math.max(0, Math.min(1, score)) * 100)}%`;
 }

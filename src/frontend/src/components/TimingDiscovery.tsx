@@ -9,6 +9,7 @@ import { diagnosticCsv } from "../model-diagnostics";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { PerformanceSpectrumView } from "./PerformanceSpectrum";
 import { Batches } from "./Batches";
+import { TimingOverview } from "./TimingOverview";
 // The first steps of the most frequent variant, so the spectrum runs on a
 // path the log actually takes without typing one first.
 function suggestedSpectrumPattern(data:MineraExport):string {
@@ -26,16 +27,30 @@ export function TimingDiscovery({data,available,mining}:{data:MineraExport;avail
   const change=<K extends keyof TimingForm>(key:K,value:TimingForm[K])=>setForm(old=>({...old,[key]:value}));
   const discover=async()=>{if(!source||pending||mining)return;const c=new AbortController();request.current=c;setPending(true);setError(null);try{const next=await runTimingDiscovery(family,form,source,c.signal);if(request.current===c&&!c.signal.aborted){sequence.current++;setRun(next);}}catch(cause){if(request.current===c&&!c.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===c){request.current=null;setPending(false);}}};
   const fields: Array<[keyof TimingForm,string,string]>=family==='spectrum'?[['pattern','Spectrum activity pattern','A,B,D (comma separated)'],['sample','Spectrum sample size','10000'],['activity','Spectrum activity field','activity'],['timestamp','Spectrum timestamp field','timestamp'],['caseId','Spectrum case-id field','case_id']]:[['merge','Batch merge distance (seconds)','900'],['minimum','Batch minimum size','2'],['activity','Batch activity field','concept:name'],['resource','Batch resource field','org:resource'],['timestamp','Batch completion-time field','time:timestamp'],['caseId','Batch case-id field','case:concept:name'],['start','Batch start-time field','blank uses completion time'],['eventId','Batch event-id field','table adapters only']];
+  // Draw the suggested spectrum once the source is ready: the view opens on a result.
+  const autoRun=useRef(false);
+  useEffect(()=>{if(source&&!autoRun.current&&!run&&!pending&&!mining&&family==='spectrum'&&form.pattern.trim()){autoRun.current=true;void discover();}},[source]);
+  const names=data.activities.map(a=>a.name).filter(name=>name&&!name.includes(','));
+  const steps=form.pattern?form.pattern.split(','):[];
+  const setSteps=(next:string[])=>change('pattern',next.filter(Boolean).join(','));
   return <main className="layout-log">
-    <section className="panel" aria-label="Configured timing discovery"><div className="panel-head"><h2>Timing discovery</h2><span className="panel-meta">{data.dataset}</span></div><p>Discover a performance spectrum or batches from the current source. Pattern, selectors and every complete result come from the selected native adapter.</p>
-      <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{source&&<p>Source {source.source_id} · {source.case_count} cases · {source.event_count} events</p>}{!available&&<p>Open a CSV or XES source to run native timing discovery.</p>}
-      <fieldset disabled={!source||mining||pending}><div className="align-settings-grid"><label>Timing discovery family<select value={family} onChange={event=>{const value=event.target.value as TimingFamily;setFamily(value);setForm({...defaultTimingForm(value),pattern:value==='spectrum'?suggestedSpectrumPattern(data):''});}}><option value="spectrum">Performance spectrum</option><option value="batches">Batch detection</option></select></label><label>Timing discovery variant<select value={form.variant} onChange={event=>change('variant',event.target.value)}>{TIMING_VARIANTS[family].map(value=><option key={value}>{value}</option>)}</select></label>
+    <TimingOverview data={data}/>
+    <section className="panel" aria-label="Configured timing discovery"><div className="panel-head"><h2>{family==='spectrum'?'Compare steps over time':'Work done in batches'}</h2><span className="panel-meta">{data.dataset}</span></div>
+      <p>{family==='spectrum'?'Every case that passes through the chosen steps is a line from one step to the next: steep lines are quick, slanted ones slow. Colour marks the fastest and slowest thirds.':'Finds work a resource does on several cases together: at the same time, back to back or overlapping.'}</p>
+      {!available&&<p>Open a CSV or XES log to analyse its timing.</p>}
+      <fieldset disabled={!source||mining||pending}><div className="timing-controls"><label>Show<select aria-label="Timing discovery family" value={family} onChange={event=>{const value=event.target.value as TimingFamily;setFamily(value);setForm({...defaultTimingForm(value),pattern:value==='spectrum'?suggestedSpectrumPattern(data):''});}}><option value="spectrum">Performance spectrum</option><option value="batches">Batches</option></select></label>
+        {family==='spectrum'&&<div className="timing-steps" role="group" aria-label="Steps to compare">{steps.map((step,i)=><label key={i}>{i===0?'From':'then'}<select value={step} onChange={event=>{const next=[...steps];next[i]=event.target.value;setSteps(next);}}>{!names.includes(step)&&<option value={step}>{step}</option>}{names.map(name=><option key={name} value={name}>{name}</option>)}{steps.length>2&&<option value="">(remove this step)</option>}</select></label>)}
+          {names.length>0&&steps.length<6&&<label>{steps.length?'Add a step':'From'}<select value="" onChange={event=>{if(event.target.value)setSteps([...steps,event.target.value]);}}><option value="">Choose…</option>{names.map(name=><option key={name} value={name}>{name}</option>)}</select></label>}</div>}
+        <button className="btn-open" onClick={()=>void discover()} disabled={family==='spectrum'&&steps.length<2}>{family==='spectrum'?'Draw spectrum':'Find batches'}</button></div>
+        <Advanced title="Timing settings" hint="Input shape, sample size, field names and the raw pattern">
+        <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{source&&<p>Source {source.source_id} · {source.case_count} cases · {source.event_count} events</p>}
+        <div className="align-settings-grid"><label>Timing discovery variant<select value={form.variant} onChange={event=>change('variant',event.target.value)}>{TIMING_VARIANTS[family].map(value=><option key={value}>{value}</option>)}</select></label>
         {fields.map(([key,label,placeholder])=><label key={key}>{label}<input value={String(form[key])} disabled={key==='start'&&!form.overrideStart} placeholder={placeholder} onChange={event=>change(key,event.target.value)}/></label>)}
         {family==='spectrum'?<label><input type="checkbox" checked={form.sort} onChange={event=>change('sort',event.target.checked)}/> Sort native spectrum events</label>:<label><input type="checkbox" checked={form.overrideStart} onChange={event=>change('overrideStart',event.target.checked)}/> Override batch start-time field</label>}
-      </div><p>Blank fields retain native defaults. An enabled blank start-time override uses completion times for starts. Event identities require a table adapter.</p><button className="btn-open" onClick={()=>void discover()}>Run native timing discovery</button></fieldset>
-      {pending&&<p role="status">Discovering timing… <button className="btn-ghost" onClick={cancel}>Cancel timing discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
+      </div><p>Blank fields retain native defaults. An enabled blank start-time override uses completion times for starts. Event identities require a table adapter.</p><button className="btn-ghost" onClick={()=>void discover()}>Run native timing discovery</button></Advanced></fieldset>
+      {pending&&<p role="status">{family==='spectrum'?'Drawing the spectrum…':'Looking for batches…'} <button className="btn-ghost" onClick={cancel}>Cancel timing discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
     </section>
-    {run?<TimingInspection key={sequence.current} run={run}/>:<p>Choose a native adapter and run discovery. Existing dotted-chart and saved spectrum views remain available separately.</p>}
+    {run&&<TimingInspection key={sequence.current} run={run}/>}
   </main>;
 }
 function TimingInspection({run}:{run:TimingRun}) {
