@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KB (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KC (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15421,6 +15421,79 @@ test with KA, JY and JX (4/4); the final binary replays all 2,673
 responses unchanged.
 Harness and probes: `review-harness/round-kb/` (one tarball,
 round-kb.tgz).
+
+Round KC re-reviewed KB. KB's CI run 49214253909 passed on every job,
+Windows and macOS included.
+KC1 the key `activity` on XES uploads on the remaining paths: pm4py reads
+an attribute named `activity` like any other key, so events without it
+raise KeyError (or read None) where Minera still read concept:name for
+them. A request-scoped flag (`include/minera/activity_alias.hpp`:
+`activity_alias_key`, `LiteralActivityKeyScope`) now marks sources whose
+key `activity` is literal: XES uploads, and CSV uploads holding a column
+named `activity` beside another activity column
+(`upload_reads_literal_activity`). /api/mine sets it for its native
+dispatch, the session routes for their session source, the token replay
+and Petri alignment workbenches for their uploaded log. The core
+selectors (temporal profile, minimum self-distances, transition system,
+log skeleton, Declare, footprints, correlation, heuristics, Alpha) and
+the server's keyed paths ask `activity_alias_key` instead of comparing
+with "activity", so Minera's alias stays its own default for every other
+source. This covers uploads where only some events hold the attribute on
+the session routes' EventLog variants (analyze-behavior's log and stream
+variants, stream footprints, Declare and log skeleton bundles), the
+correlation variants keyed by it, and the KB-declared KeyError text of
+the log shape's transition system (now the key's own name).
+KC2 token replay and evaluation keyed by `activity`: the replay input's
+legacy key and the model activity no longer map `activity` to
+concept:name on literal sources (`evaluation_input_log`,
+`check_legacy_replay_keyed`, the evaluate route's model activity).
+KC3 the workbenches keyed by `activity` (workflow/inductive input,
+backwards, process-tree and graph alignment, token replay, Petri
+alignment) read the attribute's own values on literal sources.
+KC4 CSV uploads with an extra column named `activity` beside the
+selected activity column: pm4py's frame holds that column, so the key
+reads its cells; Minera read the selected activity column's copy.
+`frame_keyed_activities`, `csv_keyed_family` and the CSV replay path now
+read the column.
+Sweeps (differential, `kc/ct/actdiff*.py`, `c_actdiff*.py`: Minera on the
+attribute named `activity` against the same files named `n`): XES /api/mine
+102 of 2,160 differing before, 0 after; XES session routes (jxA x000..x059)
+225 of 3,840 before, 0 after; token replay, evaluation, correlation trace
+based and the workbenches (`actdiff3.py`) 0 of 1,680 after; CSV twins kcA
+and kcX (60 files: columns case, act, time, activity or n, s) /api/mine
+about 350 of 2,160 before, 0 after, session routes about 580 of 3,840
+before, 0 after. Against pm4py (`hg` routes.py KEYS=activity MERGE=1 on
+jxA): token replay on the heuristics and inductive nets 6 and 6 differing
+before, the Alpha conformance 20, all 0 after; `jj/ct/xeskm.py` stream:
+Minera now errors where pm4py errors.
+Declared: the TypeError operand text ('int' against 'float') of a few
+pm4py runs varies between runs (also on KB's binary); workbench requests
+that upload their own model on a session (files present) keep the
+alias; CSV uploads without any column named `activity` keyed `activity`
+keep Minera's alias (no pm4py counterpart: KeyError).
+Suite: the new KC test (`minera_server_review_kc_tests`, 222 cases, 210
+fail on KB's binary).
+Full build 0 errors; full ctest 772/772 (-j3, 20 min) with the KC test.
+The 16 manifests replay all 2,673 responses unchanged on the final
+binary.
+Harness and probes: `review-harness/round-kc/` (one tarball,
+round-kc.tgz).
+
+Next round (KD) should start by re-reviewing round KC:
+
+- KC's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- the correlation variants keyed by `activity` against pm4py (KC checked
+  them differentially only); other routes taking an activity key (OCEL,
+  streaming, performance spectrum, the dataframe filters);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: cycle time with an explicit start key on lazy frames,
+  timestamp keys naming non-date CSV columns, the features' input order
+  for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round KC (kept for its older items):
 
 Next round (KC) should start by re-reviewing round KB:
 

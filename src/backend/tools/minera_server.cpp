@@ -1,4 +1,5 @@
 #include "minera/exact_filter_discovery_json.hpp"
+#include "minera/activity_alias.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/case_list_order.hpp"
 #include "minera/case_description_workbench_json.hpp"
@@ -368,7 +369,7 @@ std::string trim_text(std::string_view value) {
 // column's gaps one label each (distinct_float_gap_labels). nullopt when
 // the log is no CSV log or the key names no column of its frame.
 std::optional<minera::FrameKeyedActivities> csv_keyed_family(const minera::EventLog& log, const std::string& key) {
-  if (key.empty() || key == "concept:name" || (key == "activity" && !minera::csv_typed_activity_header(log)) ||
+  if (key.empty() || key == "concept:name" || (minera::activity_alias_key(key) && !minera::csv_typed_activity_header(log)) ||
       !log.dataframe_columns || !log.dataframe_columns->csv_text)
     return std::nullopt;
   auto keyed = minera::frame_keyed_activities(log, key);
@@ -388,7 +389,7 @@ std::optional<minera::FrameKeyedActivities> csv_keyed_family(const minera::Event
 // its first key (the temporal profile reads none on a single-event trace).
 void check_csv_log_absent_key(const minera::EventLog& log, const std::string& key, std::size_t min_events,
                               bool alias_only) {
-  if (key.empty() || key == "concept:name" || key == "activity" || !log.dataframe_columns ||
+  if (key.empty() || key == "concept:name" || minera::activity_alias_key(key) || !log.dataframe_columns ||
       !log.dataframe_columns->csv_text || log.dataframe_columns->order.empty())
     return;
   const bool alias = key == "case" || key == "case_id" || key == "case:id" || key == "case:concept:name";
@@ -431,6 +432,20 @@ std::optional<minera::FrameKeyedActivities> legacy_keyed_family(const minera::Ev
   return keyed;
 }
 
+// Round KC: whether the key `activity` on `source` names its own attribute or
+// column (minera::upload_reads_literal_activity), scoped per request with
+// minera::LiteralActivityKeyScope.
+bool literal_activity_source(const minera::ActiveEventSource& source) {
+  const auto& format = source.file().format;
+  if (format == "xes") return true;
+  if (format != "csv") return false;
+  try {
+    return minera::upload_reads_literal_activity(source.checked_log());
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 namespace {
 bool correlation_blank_text(const minera::python::Scalar& value) {
   return value.kind == minera::python::Scalar::Kind::kText &&
@@ -451,7 +466,7 @@ bool correlation_blank_text(const minera::python::Scalar& value) {
 std::optional<std::vector<std::vector<minera::CorrelationKeyObject>>> correlation_event_objects(
     const minera::EventLog& log, bool xes, const std::string& key) {
   // Round KB: an XES upload's key `activity` names an attribute of that name.
-  if (key.empty() || key == "concept:name" || (key == "activity" && !xes)) return std::nullopt;
+  if (key.empty() || key == "concept:name" || (minera::activity_alias_key(key) && !xes)) return std::nullopt;
   std::vector<std::vector<minera::CorrelationKeyObject>> out;
   std::size_t fresh = 0;
   using State = minera::CorrelationKeyObject::State;
@@ -639,11 +654,8 @@ void check_legacy_temporal_keys(const minera::FrameKeyedActivities& keyed, const
 // Shared by /api/mine and /api/discover-graph (round HG).
 std::optional<minera::EventLog> transition_keyed_log(const minera::EventLog& log, const std::string& key, bool xes) {
   // Round JY: an XES upload's key `activity` names an attribute of that name;
-  // pm4py's windows read every event's (KeyError where one lacks it).
-  if (xes && key == "activity" && minera::xes_upload_lacks_literal_activity(log))
-    for (const auto& trace : log.traces)
-      for (const auto& event : trace.events)
-        if (!minera::xes_event_holds_literal_activity(event)) throw std::invalid_argument("KeyError: 'activity'");
+  // pm4py's windows read every event's (KeyError where one lacks it). Round
+  // KC: read as any other key's (legacy_keyed_family, the same error text).
   auto keyed = xes ? legacy_keyed_family(log, key) : csv_keyed_family(log, key);
   if (!keyed) return std::nullopt;
   for (std::size_t t = 0; t < keyed->log.traces.size(); ++t)
@@ -1104,7 +1116,7 @@ std::optional<minera::FrameKeyedActivities> xes_flat_keyed_replay_in(const miner
   const bool polars = view.kind() == minera::EventDataKind::kLazyEventTable;
   if (!polars && view.kind() != minera::EventDataKind::kEventTable) return std::nullopt;
   const auto legacy_key = [](const std::string& key) {
-    return key.empty() || key == "activity" ? std::string("concept:name") : key;
+    return key.empty() ? std::string("concept:name") : key;  // round KC: `activity` is no alias
   };
   const auto model_name = legacy_key(model_key), replay_name = legacy_key(replay_key);
   // Only a key holding other objects than text changes the replay.
@@ -1230,7 +1242,7 @@ void check_legacy_replay_keyed(const minera::FrameKeyedActivities& keyed_activit
   std::vector<std::vector<minera::detail::KeyedReplayCell>> cells(log.traces.size());
   for (std::size_t t = 0; t < log.traces.size(); ++t)
     for (std::size_t e = 0; e < log.traces[t].events.size(); ++e) {
-      const auto legacy = minera::legacy_declare_cell(log.traces[t].events[e], replay_key == "activity" ? std::string("concept:name") : replay_key);
+      const auto legacy = minera::legacy_declare_cell(log.traces[t].events[e], replay_key);
       minera::detail::KeyedReplayCell cell;
       cell.type = legacy.type;
       if (keyed->missing[t][e]) {
@@ -1318,7 +1330,7 @@ std::string legacy_prefix_error(const minera::FrameKeyedActivities& keyed, const
   if (keyed.legacy)
     for (const auto& absent : keyed.absent)
       for (const bool gap : absent)
-        if (gap) return "KeyError: " + minera::detail::frame_python_str_repr(key == "activity" ? "concept:name" : key);
+        if (gap) return "KeyError: " + minera::detail::frame_python_str_repr(key);
   for (const auto& types : keyed.types)
     for (std::size_t i = 1; i < types.size(); ++i) {
       if (!types[i - 1].empty())
@@ -2431,7 +2443,7 @@ void keep_csv_frame_presentation(const MinedSession& session, const minera::Heur
   if (csv_typed_frame_view_any_key(session, options.activity_attribute, &plus_start, true)) return;
   net.timestamp_attribute = options.timestamp_attribute;
   const auto& key = options.activity_attribute;
-  net.activity_ids_are_local = !(key.empty() || key == "concept:name" || key == "activity");
+  net.activity_ids_are_local = !(key.empty() || key == "concept:name" || minera::activity_alias_key(key));
 }
 
 // An upload mined as an EventStream: pm4py's miners convert it to the
@@ -3756,7 +3768,7 @@ int csv_key_label_class(const MinedSession& session, std::string key) {
   const auto& source = *session.active_source;
   const auto* frame = source.checked_log().dataframe_columns.get();
   if (!frame || !frame->csv_text) return 0;
-  if (key.empty() || key == "activity") key = "concept:name";
+  if (key.empty() || minera::activity_alias_key(key)) key = "concept:name";
   if (key == "concept:name" || key == "case:concept:name") return 1;
   std::optional<minera::DataFrameColumn> column;
   if (key == source.selectors().activity_key) column = minera::DataFrameColumn{key, frame->activity_type};
@@ -3926,7 +3938,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
       !options.activity_attribute.empty() && options.activity_attribute != "concept:name" &&
       // Round JY/KB: an XES upload's key `activity` reads the attribute of
       // that name (legacy_keyed_activities).
-      (options.activity_attribute != "activity" || active_source->file().format == "xes")) {
+      (!minera::activity_alias_key(options.activity_attribute) || active_source->file().format == "xes")) {
     const bool xes = active_source->file().format == "xes";
     const auto& shape = active_source->checked_log();
     auto keyed = xes ? legacy_keyed_family(shape, options.activity_attribute, true)
@@ -4094,7 +4106,7 @@ minera::FootprintsAnalysis analyze_footprints_models(
   bool marked_labels = false;
   if (distinct_model_labels && (keyed_log || discovery_options.activity_attribute.empty() ||
                                 discovery_options.activity_attribute == "concept:name" ||
-                                (discovery_options.activity_attribute == "activity" &&
+                                (minera::activity_alias_key(discovery_options.activity_attribute) &&
                                  !(checked_log.dataframe_columns && !checked_log.dataframe_columns->csv_text)))) {
     if (!keyed_log) {
       keyed_log = labelled_log ? *labelled_log : checked_log;
@@ -5824,6 +5836,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       if (const auto unknown = field_audit.unconsulted(request))
         throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
     }
+    // Round KC: the key `activity` on an XES upload (or a CSV upload with a
+    // column of that name) names its own attribute (no alias).
+    const minera::LiteralActivityKeyScope literal_activity(literal_activity_source(*active_source));
     if (active_source->file().format == "table" ||
         active_source->selected_kind() != minera::EventDataKind::kEventLog || !literal_source_selectors.empty() || minera::exact_filter_discovery_recording()) {
       ticket->native_source_dispatch = true;
@@ -6281,7 +6296,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
           legacy && !legacy->any_dict && !single_absent(*legacy))
         throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(alpha_key));
     const auto& heuristic_key = params.heuristic.activity_attribute;
-    auto heuristic_keyed_log = !heuristic_key.empty() && heuristic_key != "concept:name" && heuristic_key != "activity"
+    auto heuristic_keyed_log = !heuristic_key.empty() && heuristic_key != "concept:name" && !minera::activity_alias_key(heuristic_key)
         ? minera::detail::csv_log_keyed_replay_log(log, heuristic_key, &heuristics, &heuristic_net)
         : std::nullopt;
     if (heuristic_keyed_log) heuristic_legacy = csv_keyed_family(log, heuristic_key);
@@ -9029,7 +9044,7 @@ std::shared_ptr<const minera::CorrelationKeyObjects> behavior_correlation_key_ob
   const auto& format = source.file().format;
   if (format != "xes" && format != "csv") return nullptr;
   // Round KB: an XES upload's key `activity` names an attribute of that name.
-  if (key == "activity" && format != "xes") return nullptr;
+  if (minera::activity_alias_key(key) && format != "xes") return nullptr;
   const auto& log = source.checked_log();
   auto out = std::make_shared<minera::CorrelationKeyObjects>();
   out->key = key;
@@ -12792,6 +12807,9 @@ void handle_token_replay_workbench(const httplib::Request& request,
     const auto owned_source = prepare_active_event_source(request, file.content, file.filename, source_params);
     const bool typed_source = owned_source.file().format == "table";
     const bool is_xes = owned_source.file().format == "xes";
+    // Round KC: the key `activity` on an XES upload (or a CSV upload with a
+    // column of that name) names its own attribute (no alias).
+    const minera::LiteralActivityKeyScope literal_activity(literal_activity_source(owned_source));
     const auto source_log = owned_source.checked_log();
     std::optional<minera::EventTable> source_table;
     if (!is_xes) source_table = owned_source.checked_table();
@@ -12852,7 +12870,7 @@ void handle_token_replay_workbench(const httplib::Request& request,
     if (!forward)
       backwards = workbench_backwards_input(
           owned_source, adapter_log, adapter,
-          options.activity_attribute.empty() || options.activity_attribute == "activity"
+          options.activity_attribute.empty() || minera::activity_alias_key(options.activity_attribute)
               ? std::string("concept:name") : options.activity_attribute,
           document.net);
     std::optional<KeyedPltrLog> keyed_pltr;
@@ -12894,7 +12912,7 @@ void handle_token_replay_workbench(const httplib::Request& request,
       options.activity_attribute = "concept:name";
       options.variant_order_checked = true;
     } else if (forward && is_xes && (adapter == "dataframe" || adapter == "lazyframe")) {
-      const auto key = options.activity_attribute.empty() || options.activity_attribute == "activity"
+      const auto key = options.activity_attribute.empty() || minera::activity_alias_key(options.activity_attribute)
           ? std::string("concept:name") : options.activity_attribute;
       const auto& frame_table = owned_source.checked_table();
       std::optional<minera::LazyEventTable> frame_lazy;
@@ -13234,7 +13252,7 @@ std::optional<FrameStochasticFit> frame_stochastic_fit(const MinedSession& sessi
 std::optional<WorkbenchKeyedInput> workbench_keyed_input(const minera::ActiveEventSource& source,
                                                          const minera::EventLog& log, const std::string& adapter,
                                                          const std::string& key, bool event_stream = false) {
-  if (key.empty() || key == "concept:name" || key == "activity") return std::nullopt;
+  if (key.empty() || key == "concept:name" || minera::activity_alias_key(key)) return std::nullopt;
   const auto& format = source.file().format;
   if (format != "xes" && format != "csv") return std::nullopt;
   const bool frame = adapter == "dataframe" || adapter == "lazyframe";
@@ -13760,6 +13778,9 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
     const auto owned_source = prepare_active_event_source(request, file.content, file.filename, source_params);
     const bool typed_source = owned_source.file().format == "table";
     const bool is_xes = owned_source.file().format == "xes";
+    // Round KC: the key `activity` on an XES upload (or a CSV upload with a
+    // column of that name) names its own attribute (no alias).
+    const minera::LiteralActivityKeyScope literal_activity(literal_activity_source(owned_source));
     const auto source_log = owned_source.checked_log();
     std::optional<minera::EventTable> source_table;
     if (!is_xes) source_table = owned_source.checked_table();
@@ -13911,7 +13932,7 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
     for (const auto& trace : alignment_log.traces) {
       std::vector<std::string> names;
       for (const auto& event : trace.events) {
-        const auto* field = options.activity_attribute == "activity" || options.activity_attribute == "concept:name"
+        const auto* field = minera::activity_alias_key(options.activity_attribute) || options.activity_attribute == "concept:name"
             ? &event.activity : event.attribute(options.activity_attribute);
         if (!field) throw std::invalid_argument("alignment input is missing activity attribute: " + options.activity_attribute);
         names.push_back(*field);
@@ -14671,7 +14692,7 @@ std::string transformation_json(const MinedSession& session,
       break;
     }
     const auto value = [](const minera::Event& event, const std::string& key) {
-      if (key == "activity" || key == "concept:name" ||
+      if (minera::activity_alias_key(key) || key == "concept:name" ||
           (!event.activity_source_key.empty() && key == event.activity_source_key)) return event.activity;
       const auto* attribute = event.attribute(key);
       return attribute ? *attribute : std::string{};
@@ -16235,7 +16256,7 @@ void handle_evaluate(const httplib::Request& request,
       if (!present("evaluation_activity_attribute") && session->active_source) {
         const auto& source = *session->active_source;
         const bool original_flat_mining = source.selected_kind() != minera::EventDataKind::kEventLog;
-        const auto activity = original_flat_mining || (model_activity != "concept:name" && model_activity != "activity")
+        const auto activity = original_flat_mining || (model_activity != "concept:name" && !minera::activity_alias_key(model_activity))
             ? std::string(model_activity) : source.selectors().activity_key;
         params.replay_fitness_options.activity_attribute = activity;
         params.precision_options.activity_attribute = activity;
@@ -16273,7 +16294,7 @@ void handle_evaluate(const httplib::Request& request,
         const auto view = cached_source_view(*session, adapter == "dataframe" ? minera::EventDataKind::kEventTable
                                                                               : minera::EventDataKind::kLazyEventTable);
         auto key = params.replay_fitness_options.activity_attribute;
-        if (key.empty() || key == "activity") key = "concept:name";
+        if (key.empty()) key = "concept:name";
         std::optional<minera::detail::XesFrameReplayLog> regrouped;
         if (adapter != "stream") try {
           minera::detail::check_xes_frame_replay_columns(view, "case:concept:name", key);
@@ -19693,6 +19714,17 @@ httplib::Server::Handler api_route_handler(std::string path,
     }
     // A request on the newly mined source confirms its mining response.
     confirm_mining_source(request);
+    // Round KC: a route on the session of an XES upload reads the key
+    // `activity` as an attribute of that name, as pm4py does (no alias;
+    // minera/activity_alias.hpp). /api/mine and the routes reading their own
+    // upload decide by that file.
+    bool xes_session = false;
+    if (path != "/api/mine" && request.files.empty()) {
+      std::shared_ptr<const MinedSession> session;
+      { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
+      xes_session = session && session->active_source && literal_activity_source(*session->active_source);
+    }
+    const minera::LiteralActivityKeyScope literal_activity(xes_session);
     // A request bound to an imported model runs only when that model is the
     // server's imported model both before and after the handler: ids are
     // never reused, so the handler's own session snapshot held it too.

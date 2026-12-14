@@ -1,4 +1,5 @@
 #include "minera/temporal_profile.hpp"
+#include "minera/activity_alias.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -105,7 +106,7 @@ const std::string* selected_event_value(const Event& event,
     for (const auto& attribute : event.attributes)
       if (attribute.key == "activity") return attribute.is_null ? nullptr : &attribute.value;
   if (role == "activity" &&
-      (key.empty() || key == "activity" || key == "concept:name" ||
+      (key.empty() || activity_alias_key(key) || key == "concept:name" ||
        matches_source(event.activity_source_key, key))) {
     if (const auto* value =
             first_class_value(event.activity, event.activity_state))

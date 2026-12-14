@@ -20,6 +20,7 @@
 // column is a transition named NaN, which raises TypeError beside any other
 // (check_heuristics_null_transition_names).
 
+#include "minera/activity_alias.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <map>
@@ -207,7 +208,7 @@ inline std::optional<FrameKeyedActivities> csv_log_keyed_replay_in(const EventLo
                                                                    bool sort_variants = true,
                                                                    CsvFlatShape shape = CsvFlatShape::kLog) {
   if (!log.dataframe_columns || !log.dataframe_columns->csv_text) return std::nullopt;
-  const auto standard = [](const std::string& k) { return k.empty() || k == "concept:name" || k == "activity"; };
+  const auto standard = [](const std::string& k) { return k.empty() || k == "concept:name" || activity_alias_key(k); };
   if (standard(replay_key) && standard(model_key)) return std::nullopt;
   const auto frame = dataframe_frame_event_log(log);
   if (frame.traces.size() != log.traces.size()) return std::nullopt;

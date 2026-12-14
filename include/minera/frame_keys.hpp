@@ -176,6 +176,13 @@ void rename_keyed_activities(EventLog& log, const std::map<std::string, std::str
 [[nodiscard]] bool xes_event_holds_literal_activity(const Event& event);
 [[nodiscard]] bool xes_upload_lacks_literal_activity(const EventLog& log);
 
+// Round KC (observed black-box): pm4py has no alias `activity`. Whether the
+// key `activity` names an upload's own attribute or column, read as any
+// other key: an XES upload, or a CSV upload whose frame holds a column
+// `activity` beside another activity column. Minera's alias of the activity
+// stays its own default elsewhere (minera/activity_alias.hpp).
+[[nodiscard]] bool upload_reads_literal_activity(const EventLog& log);
+
 [[nodiscard]] std::optional<FrameKeyedActivities> frame_keyed_activities(
     const EventLog& log, std::string_view key, FrameKeyScope scope = FrameKeyScope::kEventLog);
 

@@ -1,4 +1,5 @@
 #include "minera/frame_keys.hpp"
+#include "minera/activity_alias.hpp"
 
 #include "dataframe_cell.hpp"
 #include "frame_cells.hpp"
@@ -547,6 +548,16 @@ bool xes_event_holds_literal_activity(const Event& event) {
   return false;
 }
 
+bool upload_reads_literal_activity(const EventLog& log) {
+  if (!log.dataframe_columns) return false;
+  if (!log.dataframe_columns->csv_text) return true;
+  const auto& order = log.dataframe_columns->order;
+  if (std::find(order.begin(), order.end(), "activity") == order.end()) return false;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) return event.activity_source_key != "activity";
+  return false;
+}
+
 bool xes_upload_lacks_literal_activity(const EventLog& log) {
   if (!log.dataframe_columns || log.dataframe_columns->csv_text) return false;
   for (const auto& trace : log.traces)
@@ -562,7 +573,7 @@ std::optional<FrameKeyedActivities> frame_keyed_activities(const EventLog& log, 
   // Round KB: an XES upload's frame has no alias `activity` (a column of
   // that name is read as any other).
   if (key.empty() || key == "concept:name" ||
-      (key == "activity" && log.dataframe_columns->csv_text && !csv_typed_activity_header(log)))
+      (activity_alias_key(key) && log.dataframe_columns->csv_text && !csv_typed_activity_header(log)))
     return std::nullopt;
   const auto frame = dataframe_frame_event_log(log);
   if (!frame_keys(frame, scope).contains(key)) return std::nullopt;
@@ -657,7 +668,7 @@ std::optional<FrameKeyedActivities> legacy_keyed_activities_impl(const EventLog&
   if (model_key)
     for (const auto& trace : log.traces)
       for (const auto& event : trace.events) {
-        const auto cell = legacy_declare_cell(event, *model_key == "activity" ? std::string("concept:name") : *model_key);
+        const auto cell = legacy_declare_cell(event, *model_key);  // round KC: `activity` is no alias
         if (cell.state == State::kUnmodelled) return std::nullopt;
         if (cell.state != State::kValue) {
           typed = true;
@@ -737,7 +748,9 @@ std::optional<FrameKeyedActivities> legacy_keyed_activities(const EventLog& log,
 
 std::optional<FrameKeyedActivities> legacy_keyed_activities_in(const EventLog& log, const std::string& key,
                                                                const std::string& model_key) {
-  const auto standard = [](const std::string& k) { return k.empty() || k == "concept:name" || k == "activity"; };
+  // Round KC: an XES upload's key `activity` names an attribute of that name
+  // (no alias), the replay's as the model's.
+  const auto standard = [](const std::string& k) { return k.empty() || k == "concept:name"; };
   if (key == model_key || (standard(key) && standard(model_key))) return legacy_keyed_activities(log, key);
   return legacy_keyed_activities_impl(log, standard(key) ? std::string("concept:name") : key, &model_key);
 }

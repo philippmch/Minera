@@ -1,4 +1,5 @@
 #include "minera/footprints.hpp"
+#include "minera/activity_alias.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -79,7 +80,7 @@ bool canonical_case_selector(std::string_view key) {
 }
 
 bool canonical_activity_selector(std::string_view key) {
-  return key == "concept:name" || key == "activity";
+  return key == "concept:name" || activity_alias_key(key);
 }
 
 bool canonical_timestamp_selector(std::string_view key) {
@@ -410,7 +411,7 @@ EventTable prepare_footprints_event_table(
                                               options.case_id_attribute));
     return cells;
   };
-  const auto activity_source = options.activity_attribute == "activity"
+  const auto activity_source = activity_alias_key(options.activity_attribute)
                                    ? std::string_view{"concept:name"}
                                    : std::string_view{options.activity_attribute};
   const auto timestamp_source = options.timestamp_attribute == "timestamp"

@@ -1,4 +1,5 @@
 #include "minera/minimum_self_distance.hpp"
+#include "minera/activity_alias.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -66,7 +67,7 @@ const std::string* selected_event_value(const Event& event,
     for (const auto& attribute : event.attributes)
       if (attribute.key == "activity") return attribute.is_null ? nullptr : &attribute.value;
   if (role == "activity" &&
-      (key.empty() || key == "activity" || key == "concept:name" ||
+      (key.empty() || activity_alias_key(key) || key == "concept:name" ||
        matches_source(event.activity_source_key, key))) {
     if (const auto* value =
             first_class_value(event.activity, event.activity_state))
@@ -139,7 +140,7 @@ const std::string* selected_trace_case_value(const Trace& trace,
 }
 
 FirstClassAttributeRole canonical_activity_role(std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return FirstClassAttributeRole::kActivity;
   if (key == "resource" || key == "org:resource")
     return FirstClassAttributeRole::kResource;
@@ -309,9 +310,11 @@ const EventAttribute* find_stream_field(
       return &field;
     }
   }
+  // Round KC: `activity` taken literally names no alias.
   const auto is_alias = std::any_of(
       aliases.begin(), aliases.end(),
-      [&](std::string_view alias) { return alias == key; });
+      [&](std::string_view alias) { return alias == key; }) &&
+                        (key != "activity" || activity_alias_key(key));
   if (key.empty() || is_alias) {
     for (const auto& field : record.fields) {
       if (field.first_class_role == role) return &field;
@@ -361,9 +364,11 @@ const EventAttribute* find_table_field(
       return &*row[index];
     }
   }
+  // Round KC: `activity` taken literally names no alias.
   const auto is_alias = std::any_of(
       aliases.begin(), aliases.end(),
-      [&](std::string_view alias) { return alias == key; });
+      [&](std::string_view alias) { return alias == key; }) &&
+                        (key != "activity" || activity_alias_key(key));
   if (key.empty() || is_alias) {
     for (std::size_t index = 0; index < table.columns.size(); ++index) {
       if (!row[index]) continue;

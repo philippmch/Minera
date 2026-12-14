@@ -1,4 +1,5 @@
 #include "minera/correlation_miner.hpp"
+#include "minera/activity_alias.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,7 +76,7 @@ std::string require_selector(std::string_view selector,
 bool is_alias(SelectorRole role, std::string_view selector) {
   switch (role) {
     case SelectorRole::kActivity:
-      return selector == "concept:name" || selector == "activity";
+      return selector == "concept:name" || activity_alias_key(selector);
     case SelectorRole::kTimestamp:
       return selector == "time:timestamp" || selector == "timestamp";
     case SelectorRole::kResource:

@@ -5,6 +5,7 @@
 #include <string_view>
 #include <utility>
 
+#include "minera/activity_alias.hpp"
 #include "minera/conformance.hpp"
 #include "minera/request_params.hpp"
 
@@ -83,7 +84,7 @@ template <typename Options>
 // or treating another selector as an alias of the imported source column.
 [[nodiscard]] inline std::optional<EventLog> evaluation_input_log(
     const EventLog& log, std::string_view activity_attribute) {
-  if (activity_attribute == "concept:name" || activity_attribute == "activity")
+  if (activity_attribute == "concept:name" || activity_alias_key(activity_attribute))
     return std::nullopt;
   std::optional<EventLog> projected;
   for (std::size_t t = 0; t < log.traces.size(); ++t) {

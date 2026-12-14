@@ -1,4 +1,5 @@
 #include "minera/heuristic_miner.hpp"
+#include "minera/activity_alias.hpp"
 
 #include "business_hours.hpp"
 #include "exact_count_ratio.hpp"
@@ -189,7 +190,7 @@ std::string ascii_lower(std::string value) {
 }
 
 bool standard_activity_attribute(std::string_view key) {
-  return key.empty() || key == "concept:name" || key == "activity";
+  return key.empty() || key == "concept:name" || activity_alias_key(key);
 }
 
 // An XES upload's legacy objects have no alias `activity` (pm4py reads an
@@ -4223,7 +4224,7 @@ std::optional<HeuristicsNet> csv_frame_typed_heuristics(const EventDataView& dat
                                !log.traces.front().events.empty() &&
                                log.traces.front().events.front().activity_source_key == key;
   if (found == columns.columns.end() && !activity_header) return std::nullopt;
-  if (key == "activity" && !activity_header) return std::nullopt;
+  if (activity_alias_key(key) && !activity_header) return std::nullopt;
   if (activity_header) {
     activity_column.key = key;
     activity_column.type = columns.activity_type;

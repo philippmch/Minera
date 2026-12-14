@@ -1,4 +1,5 @@
 #include "minera/transition_system.hpp"
+#include "minera/activity_alias.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -195,7 +196,7 @@ const std::string* selected_event_value(const Event& event,
                                         std::string_view key,
                                         std::string_view role) {
   if (role == "activity" &&
-      (key.empty() || key == "activity" || key == "concept:name" ||
+      (key.empty() || activity_alias_key(key) || key == "concept:name" ||
        matches_source(event.activity_source_key, key))) {
     if (const auto* value =
             first_class_value(event.activity, event.activity_state))
@@ -235,7 +236,8 @@ TransitionActivity selected_activity(const Event& event, std::string_view key) {
                                 std::initializer_list<std::string_view> aliases) {
     return state == FirstClassAttributeState::kNull &&
            (matches_source(source, key) ||
-            std::find(aliases.begin(), aliases.end(), key) != aliases.end());
+            (std::find(aliases.begin(), aliases.end(), key) != aliases.end() &&
+             (key != "activity" || activity_alias_key(key))));
   };
   if (role_is_null(event.activity_state, event.activity_source_key,
                    {"activity", "concept:name"}) ||
@@ -269,9 +271,11 @@ const EventAttribute* find_stream_field(
         return &field;
     }
   }
+  // Round KC: `activity` taken literally names no alias.
   const auto is_alias = std::any_of(
       aliases.begin(), aliases.end(),
-      [&](std::string_view alias) { return alias == key; });
+      [&](std::string_view alias) { return alias == key; }) &&
+                        (key != "activity" || activity_alias_key(key));
   if (key.empty() || is_alias) {
     for (const auto& field : record.fields) {
       if (field.first_class_role == role) return &field;
@@ -305,9 +309,11 @@ const EventAttribute* find_table_field(
       if (row[index]->first_class_source_key == key) return &*row[index];
     }
   }
+  // Round KC: `activity` taken literally names no alias.
   const auto is_alias = std::any_of(
       aliases.begin(), aliases.end(),
-      [&](std::string_view alias) { return alias == key; });
+      [&](std::string_view alias) { return alias == key; }) &&
+                        (key != "activity" || activity_alias_key(key));
   if (key.empty() || is_alias) {
     for (std::size_t index = 0; index < table.columns.size(); ++index) {
       if (!row[index]) continue;

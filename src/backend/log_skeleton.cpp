@@ -1,4 +1,5 @@
 #include "minera/log_skeleton.hpp"
+#include "minera/activity_alias.hpp"
 
 #include "minera/log_conversion.hpp"
 #include "minera/cancellation.hpp"
@@ -110,7 +111,7 @@ const std::string* resolve_event_field(const Event& event,
   consider_first_class(
       event.activity_source_key, event.activity, event.activity_state,
       event.activity_attribute,
-      selector == "concept:name" || selector == "activity");
+      selector == "concept:name" || activity_alias_key(selector));
   consider_first_class(
       event.timestamp_source_key, event.timestamp, event.timestamp_state,
       event.timestamp_attribute,
@@ -180,7 +181,7 @@ int activity_selector_priority(const EventAttribute& field,
   if (!field.first_class_source_key.empty() &&
       field.first_class_source_key == selector)
     return 2;
-  const bool activity_alias = selector == "concept:name" || selector == "activity";
+  const bool activity_alias = selector == "concept:name" || activity_alias_key(selector);
   return activity_alias &&
                  (field.key == "concept:name" || field.key == "activity")
              ? 1

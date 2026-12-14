@@ -1,4 +1,5 @@
 #include "minera/alpha_miner.hpp"
+#include "minera/activity_alias.hpp"
 #include "alpha_python_nan.hpp"
 
 #include <algorithm>
@@ -239,7 +240,7 @@ const std::string& selected_activity(const Event& event,
   const auto selected = selector.empty() ? std::string_view("concept:name")
                                          : selector;
   const bool canonical_selector = selected == "concept:name" ||
-                                  selected == "activity";
+                                  activity_alias_key(selected);
   if (canonical_selector) {
     // The canonical projection remains authoritative even when an adapter did
     // not retain a source spelling.  A stale retained cell must not turn a
@@ -286,7 +287,7 @@ struct SelectedAlphaActivity {
 
 SelectedAlphaActivity nullable_selected_activity(const Event& event,
                                                  std::string_view selector) {
-  if (selector == "concept:name" || selector == "activity" ||
+  if (selector == "concept:name" || activity_alias_key(selector) ||
       (!event.activity_source_key.empty() &&
        event.activity_source_key == selector)) {
     const auto state = event.activity_state == FirstClassAttributeState::kMissing &&

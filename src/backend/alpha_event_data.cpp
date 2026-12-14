@@ -1,4 +1,5 @@
 #include "minera/alpha_miner.hpp"
+#include "minera/activity_alias.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -27,7 +28,7 @@ namespace {
 bool canonical_key(std::string_view key, FirstClassAttributeRole role) {
   switch (role) {
     case FirstClassAttributeRole::kActivity:
-      return key == "concept:name" || key == "activity";
+      return key == "concept:name" || activity_alias_key(key);
     case FirstClassAttributeRole::kCaseId:
       return key == "case:concept:name" || key == "case:id" ||
              key == "case_id" || key == "case";
