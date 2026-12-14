@@ -64,3 +64,17 @@ export function zoomViewBoxAt(
   next.y = anchor.y - (clientY - rect.top - offsetY) * scale;
   return next;
 }
+
+/**
+ * The first view of a graph: the whole fit when its labels stay readable, or
+ * else the top of the graph (where cases start) at the largest scale that
+ * keeps them legible, centred horizontally, so a long map opens readable and
+ * Fit still shows everything.
+ */
+export function readableViewBox(full: ViewBox, rect: ViewportRect, centerX = full.x + full.w / 2, maxScale = 1.35): ViewBox {
+  if (!usable(full, rect) || fit(full, rect).scale <= maxScale) return full;
+  const w = Math.min(full.w, rect.width * maxScale);
+  const h = Math.min(full.h, rect.height * maxScale);
+  const x = Math.min(Math.max(centerX - w / 2, full.x), full.x + full.w - w);
+  return { x, y: full.y, w, h };
+}

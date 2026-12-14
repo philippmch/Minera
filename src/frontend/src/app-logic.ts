@@ -420,6 +420,39 @@ export function delimiterForHeader(name: string, header: string, rows: readonly 
   return result(best ?? fallback);
 }
 
+type CsvRoleColumns = {caseColumn?: string; activityColumn?: string; timestampColumn?: string; resourceColumn?: string; lifecycleColumn?: string};
+
+// Header names the importer reads without being told (exact spelling), and the
+// names other tools export for each role (compared without case, spaces or
+// punctuation), most specific first.
+const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
+  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid"]},
+  {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation"]},
+  {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime"]},
+  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "performer", "originator", "employee", "agent", "actor"]},
+  {role: "lifecycleColumn", native: ["lifecycle", "lifecycle:transition"], common: ["lifecycle", "lifecycletransition", "transition"]},
+];
+
+/**
+ * Case, activity, timestamp, resource and lifecycle columns for a CSV header whose names the importer does not read on
+ * its own, such as pm4py's "case:concept:name" or "Case ID", "Activity" and "Complete Timestamp" from other tools.
+ * A role whose native name is in the header gets nothing (the importer finds it), and no column serves two roles.
+ */
+export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
+  const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const taken = new Set<string>();
+  const result: CsvRoleColumns = {};
+  for (const {native} of CSV_ROLE_NAMES) for (const name of native) if (names.includes(name)) taken.add(name);
+  for (const {role, native, common} of CSV_ROLE_NAMES) {
+    if (native.some(name => names.includes(name))) continue;
+    for (const wanted of common) {
+      const match = names.find(name => !taken.has(name) && normalize(name) === wanted);
+      if (match !== undefined) { result[role] = match; taken.add(match); break; }
+    }
+  }
+  return result;
+}
+
 /** A column-not-found message with the header names that were read, so a mismatch is visible. */
 export function columnNotFoundMessage(message: string, header: string | null, delimiter: string | undefined): string {
   if (header === null || !/^CSV column not found:/.test(message)) return message;

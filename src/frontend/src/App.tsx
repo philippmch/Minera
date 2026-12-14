@@ -154,6 +154,8 @@ import {
   csvDataRows,
   isDelimitedTextName,
   columnNotFoundMessage,
+  suggestCsvColumns,
+  csvHeaderNames,
   hasActiveFilters,
   hasActiveMinerOptions,
   displayedTab,
@@ -508,6 +510,9 @@ export default function App() {
       if (!accepts()) return;
       let options: MineOptions = {...xesOptions, delimiter: sample === null || csvHeader === null ? delimiterForFile(file.name) : delimiterForHeader(file.name, csvHeader, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute, ...miningOptions};
       usedDelimiter = options.delimiter;
+      // Columns named the way pm4py, Disco or ProM export them open without a trip to Source inspector.
+      if (csvHeader !== null && options.miningInputFormat !== "table" && !options.caseColumn && !options.activityColumn && !options.timestampColumn)
+        options = {...options, ...suggestCsvColumns(csvHeaderNames(csvHeader, usedDelimiter ?? ","))};
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
         const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
         if (!accepts()) return;
@@ -578,7 +583,8 @@ export default function App() {
   };
 
   const loadSample = () => {
-    loadSampleFile("sample-data.json", "application/json");
+    // The CSV mines like an upload, so filters, exports and every view work on it.
+    loadSampleFile("sample_event_log.csv", "text/csv");
   };
 
   const loadOcelSample = () => {
@@ -1088,7 +1094,6 @@ export default function App() {
       {shownTab === "transformation" && <main className="layout-log"><TransformationHub key={cacheGeneration.current} data={data} available={sourceAvailable} file={source?.file??null} sourceFormat={source?.format} mining={mining} onOpenTransformed={loadFile} onUseModel={(file,sourceId,activityKey,inferLegacyBoundaries)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries});setTab("conformance");}} /></main>}
       {shownTab === "dfg" && (
         <main className="layout">
-          <Advanced className="dfg-discovery-section" title="Configure DFG discovery" hint="Statistical and causal DFG variants on the current source"><DfgDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/></Advanced>
           <ProcessMap
             layout={layouts.processMap()}
             threshold={threshold}
@@ -1101,9 +1106,10 @@ export default function App() {
           <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} />
           <ActivityTable data={data} />
           <DfgVariants data={data} />
-          <DfgDataframe key={cacheGeneration.current} available={sourceAvailable} mining={mining} />
           <CorrelationMining data={data} />
           <EventuallyFollows data={data} />
+          <Advanced className="dfg-discovery-section" title="Configure DFG discovery" hint="Statistical and causal DFG variants on the current source"><DfgDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/></Advanced>
+          <Advanced className="dfg-dataframe-section" title="Dataframe DFG" hint="Table-backed graph, partial order and concurrency views with every option"><DfgDataframe key={cacheGeneration.current} available={sourceAvailable} mining={mining} /></Advanced>
         </main>
       )}
     </>,

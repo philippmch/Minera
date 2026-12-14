@@ -2,6 +2,17 @@ import { type MineraExport, numberFormat } from "../types";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { sessionResourceKey } from "../social-network-options";
+import { Advanced } from "./ui";
+
+// Role discovery, resource profiles, local diagnostics and the attribute
+// network: every option exposed, so it starts folded below the overview.
+function OrganizationalAnalysis({ data, available, mining }: { data: MineraExport; available: boolean; mining: boolean }) {
+  return (
+    <Advanced className="organizational-workspace" title="Roles, profiles and attribute networks" hint="Role discovery, resource profiles, group diagnostics and attribute networks with every setting">
+      <div className="organizational-workspace-body"><OrganizationalWorkspace data={data} available={available} mining={mining} /></div>
+    </Advanced>
+  );
+}
 
 // The organizational perspective: who performs the work, and how cases are
 // handed from one resource to the next (the handover-of-work social network).
@@ -9,13 +20,13 @@ export function Resources({ data, available = false, mining = false }: { data: M
   const network = data.resources;
   if (!network || network.resources.length === 0) {
     return (
-      <div className="layout-resources"><div className="organizational-workspace"><OrganizationalWorkspace data={data} available={available} mining={mining} /></div><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} /><section className="panel map-panel reveal">
+      <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
         <div className="model-empty">
           No resource information in this log. Add a <code>resource</code> column
           (CSV) or an <code>org:resource</code> attribute (XES) to see who
           performs each activity and how work is handed over.
         </div>
-      </section></div>
+      </section><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
     );
   }
 
@@ -36,8 +47,6 @@ export function Resources({ data, available = false, mining = false }: { data: M
 
   return (
     <div className="layout-resources">
-      <div className="organizational-workspace"><OrganizationalWorkspace data={data} available={available} mining={mining} /></div>
-      <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} />
       <section className="panel activities-panel reveal">
         <div className="panel-head">
           <h2>Resources</h2>
@@ -117,6 +126,8 @@ export function Resources({ data, available = false, mining = false }: { data: M
           </table>
         )}
       </section>
+      <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} />
+      <OrganizationalAnalysis data={data} available={available} mining={mining} />
     </div>
   );
 }

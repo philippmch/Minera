@@ -1,5 +1,6 @@
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
 import { useStepFocus } from "../step-focus";
+import { Advanced } from "./ui";
 import { downloadBlob } from "../download";
 import { SERVER_EXTENSIVE_MAX_LENGTH, extensiveTreeTooLong } from "../process-tree-playout-bounds";
 import {OriginalEditDistanceWorkspace} from "./OriginalEditDistanceWorkspace";
@@ -78,7 +79,19 @@ type Step = "miner" | "method" | "result";
 /** The conformance tab's extra, non-miner model: a user-uploaded PNML or BPMN model. */
 const IMPORTED = "imported";
 
-const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
+// One decimal, but a score short of a bound never prints as the bound: 0.9997
+// is "99.97%", not a perfect "100.0%" next to deviating traces.
+const percent = (value: number) => {
+  const shown = (value * 100).toFixed(1);
+  if ((shown === "100.0" && value < 1) || (shown === "0.0" && value > 0)) {
+    for (let digits = 2; digits <= 3; digits += 1) {
+      const finer = (value * 100).toFixed(digits);
+      if (Number(finer) !== 100 && Number(finer) !== 0) return `${finer.replace(/0+$/, "")}%`;
+    }
+    return value < 1 ? "<100%" : ">0%";
+  }
+  return `${shown}%`;
+};
 
 // Maps a [0, 1] quality score to a traffic-light class so fitness and
 // precision read at a glance.
@@ -428,6 +441,7 @@ export function Conformance({
             </div>
           </section>
         ))}
+      <Advanced className="conformance-more" title="More conformance tools" hint="Weighted quality scores, decision mining, Petri net analysis, other alignments, playout, simulation and concept drift">
       <ModelEvaluationPanel key={`evaluation-${analysisId}-${importedGeneration}`} data={data} importedAvailable={Boolean(currentImported || data.conformance?.imported)} onRequestEvaluation={onRequestEvaluation} onInspect={result=>saveDiagnostic("evaluation",result,result.miner)} />
       <ReplayResultFitness key={`replay-result-fitness-${analysisId}`} />
       <DecisionWorkspace key={`decision-workspace-${analysisId}`} importedGeneration={importedGeneration} models={evaluationModelIds(data,Boolean(currentImported || data.conformance?.imported))} live={!!onRequestDecisions} embedded={data.decision_tables} dataset={data.dataset} caseCount={data.trace_count} eventCount={data.event_count} onOpenUnderlying={onCheckModel?(file,sourceId)=>void uploadModel(file,sourceId):undefined}/>
@@ -443,6 +457,7 @@ export function Conformance({
       <PetriUsageComparisonPanel />
       <ConceptDriftPanel key={`concept-drift-${analysisId}`} onRequest={onRequestConceptDrift} />
       <OriginalBoseWorkspace />
+      </Advanced>
     </div>
   );
 }
@@ -2106,7 +2121,10 @@ function Alignments({
     };
   }, [minerId, model.sound, model.reachability_exhausted, embedded, appliedOptions]);
 
-  const settings = (
+  // Folded once a result is shown; open while there is none, so a failed or
+  // exhausted search shows the limits to change.
+  const settingsFor = (open: boolean) => (
+    <Advanced className="align-settings-section" title="Alignment settings" hint="Variant, move costs, state limit and timeouts" defaultOpen={open}>
     <AlignmentSettings
       defaults={defaults}
       draft={draftOptions}
@@ -2117,7 +2135,9 @@ function Alignments({
         setAppliedOptions(next);
       }}
     />
+    </Advanced>
   );
+  const settings = settingsFor(true);
 
   // Known up front from the mine: an unsound model can't be aligned at all.
   if (!model.sound && model.reachability_exhausted !== true) {
@@ -2160,7 +2180,7 @@ function Alignments({
       timeLimitReached={fetched.time_limit_reached}
       budgetSeconds={appliedOptions.max_align_time === undefined ? UI_ALIGNMENT_TIME_BUDGET_SECONDS : undefined} /></>;
   }
-  return <>{settings}<AlignmentResultView data={data} alignments={fetched} /></>;
+  return <><AlignmentResultView data={data} alignments={fetched} />{settingsFor(false)}</>;
 }
 
 const ALIGNMENT_VARIANTS: { value: AlignmentVariant; label: string }[] = [

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
-import { panViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 
 interface Highlight {
@@ -41,7 +41,14 @@ export function ProcessMap({
   const hasPerformance = (caseDuration?.count ?? 0) > 0;
   const showTime = mode === "performance" && hasPerformance;
 
-  useEffect(() => setView(layout.fit), [layout]);
+  // A long map opens on its start at a readable size; Fit shows all of it.
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    // Centre on the activities, not on the loop arcs that widen the fit to the right.
+    const boxes = [...layout.nodes, ...layout.terminals];
+    const centerX = boxes.length ? (Math.min(...boxes.map((box) => box.x - box.w / 2)) + Math.max(...boxes.map((box) => box.x + box.w / 2))) / 2 : undefined;
+    setView(svg ? readableViewBox(layout.fit, svg.getBoundingClientRect(), centerX) : layout.fit);
+  }, [layout]);
 
   // React registers wheel listeners as passive, so zooming needs a manual
   // non-passive listener to be able to preventDefault page scrolling.

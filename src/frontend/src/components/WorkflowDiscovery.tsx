@@ -11,6 +11,7 @@ import { DependencyGraph } from "./DependencyGraph";
 import { ProcessTree } from "./ProcessTree";
 import { computeTreeLayout } from "../tree-layout";
 import { PowlModel } from "./PowlModel";
+import { Advanced } from "./ui";
 import type { CsvOptions } from "../api";
 
 /** Whether the selected variant is discovered without a click: once per arming (the variant card, or a re-mined
@@ -92,6 +93,11 @@ function WorkflowInspection({run,onUseModel,onOpenPlayout}:{run:WorkflowRun;onUs
   {treeLayout&&<ProcessTree layout={treeLayout} title={`Native ${run.value.variant}`}/>}
   {run.value.result.powl&&<PowlModel model={run.value.result.powl} data={run.value.result} title={`Native ${run.value.variant}`}/>}
   <PetriNet layout={layout} heading="Discovered workflow" title={`${run.value.method} · ${run.value.variant}`} disconnectedDescription="transitions with no incident arcs"/>
+  <div className="query-actions workflow-primary-actions">
+   {onUseModel&&<button className="button" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check conformance with this model</button>}
+   {(['pnml','bpmn']as const).map(format=><button key={format} className="btn-ghost" disabled={!run.value[format]} onClick={()=>downloadQueryBlob(workflowModelFile(run,format),workflowModelFile(run,format).name)}>Download {format.toUpperCase()}</button>)}
+  </div>
+  <Advanced className="workflow-inspection-section" title="Discovery tables and files" hint="Every table, export and the raw response of this discovery run">
   <section className="panel workflow-inspection" aria-label="Complete workflow discovery inspection"><div className="panel-head"><h3>Complete discovery results</h3><span className="panel-meta">{run.value.method} · {run.value.variant} · source {run.value.source_id}</span></div>
    <p>The model, marking/heuristic tables and export files come from this exact native discovery. Existing cached analysis models remain unchanged. Alpha+ retains live and detached markings in its full discovery JSON.</p>
    {run.value.discovery_source&&<p>Original source: {run.value.source.case_count} cases · {run.value.source.event_count} events. Adapted discovery source: {run.value.discovery_source.case_count} cases · {run.value.discovery_source.event_count} events. Checking the current source uses its existing case/order projection; open the adapted source to use the discovery grouping and ordering.</p>}
@@ -111,5 +117,6 @@ function WorkflowInspection({run,onUseModel,onOpenPlayout}:{run:WorkflowRun;onUs
    <div className="query-actions"><button className="btn-ghost" disabled={!page} onClick={()=>setPage(value=>value-1)}>Previous discovery rows</button><span>Page {page+1} of {Math.max(1,Math.ceil(current.count/25))}</span><button className="btn-ghost" disabled={(page+1)*25>=current.count} onClick={()=>setPage(value=>value+1)}>Next discovery rows</button>{current.columns.length>8&&<><button className="btn-ghost" disabled={!columnPage} onClick={()=>setColumnPage(value=>value-1)}>Previous discovery columns</button><span>Columns {columnPage*8+1}–{Math.min((columnPage+1)*8,current.columns.length)} of {current.columns.length}</span><button className="btn-ghost" disabled={(columnPage+1)*8>=current.columns.length} onClick={()=>setColumnPage(value=>value+1)}>Next discovery columns</button></>}</div>
    <details><summary>Complete native discovery response</summary><pre>{run.raw}</pre></details>
   </section>
+  </Advanced>
  </>;
 }

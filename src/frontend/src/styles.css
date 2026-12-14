@@ -414,11 +414,11 @@ body {
   grid-template-areas:
     "map variants"
     "activities variants"
-    "dfgdiscovery dfgdiscovery"
     "dfgvariants dfgvariants"
-    "dfgdataframe dfgdataframe"
     "correlation correlation"
-    "efg efg";
+    "efg efg"
+    "dfgdiscovery dfgdiscovery"
+    "dfgdataframe dfgdataframe";
   gap: 0;
   align-items: start;
 }
@@ -435,7 +435,7 @@ body {
 }
 .activities-panel { grid-area: activities; border-top: 1px solid var(--line); }
 .dfg-variants-panel { grid-area: dfgvariants; border-top: 1px solid var(--line); }
-.dfg-dataframe-panel { grid-area: dfgdataframe; border-top: 1px solid var(--line); }
+.dfg-dataframe-section { grid-area: dfgdataframe; min-width: 0; }
 .correlation-panel { grid-area: correlation; border-top: 1px solid var(--line); }
 .efg-panel { grid-area: efg; border-top: 1px solid var(--line); }
 /* Grid items default to min-width: auto, so a wide table would widen its
@@ -445,7 +445,7 @@ body {
 @media (max-width: 980px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "map" "variants" "activities" "dfgdiscovery" "dfgvariants" "dfgdataframe" "correlation" "efg";
+    grid-template-areas: "map" "variants" "activities" "dfgvariants" "correlation" "efg" "dfgdiscovery" "dfgdataframe";
   }
   .variants-panel { border-left: none; border-top: 1px solid var(--line); position: static; max-height: none; }
   .kpis { grid-template-columns: repeat(2, 1fr); column-gap: 20px; }
@@ -678,8 +678,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
    grid-area meant for the DFG layout; clear it so they flow into the columns. */
 .layout-resources > .panel { grid-area: auto; }
 .layout-resources > .social-network-section { grid-column: 1 / -1; }
-.organizational-workspace { grid-column: 1 / -1; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
-.organizational-workspace > .panel { min-width: 0; padding-bottom: 24px; }
+.organizational-workspace { grid-column: 1 / -1; min-width: 0; }
+.organizational-workspace-body { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+.layout-resources > .resources-empty { grid-column: 1 / -1; }
+.organizational-workspace-body > .panel { min-width: 0; padding-bottom: 24px; }
 .organizational-workspace .query-options > .filters-field { flex: 1 1 230px; min-width: 0; }
 .organizational-workspace .query-options input,
 .organizational-workspace .query-options select,
@@ -1837,7 +1839,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   border-left: 3px solid transparent;
   padding-left: 18px;
 }
-.conf-gauge:first-child { padding-left: 0; border-left: none; }
+.conf-gauge:first-child { border-left: none; }
 .conf-gauge + .conf-gauge { border-left: 1px solid var(--line); }
 .conf-gauge.good { box-shadow: inset 3px 0 0 var(--good); }
 .conf-gauge.fair { box-shadow: inset 3px 0 0 var(--fair); }
@@ -2544,3 +2546,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .reference-log-filter-counts th, .reference-log-filter-counts td { padding:10px 12px; border-bottom:1px solid var(--line-soft); text-align:left; }
 .reference-log-filter-counts td { font-variant-numeric:tabular-nums; }
 .reference-log-filter-result .query-actions { margin-block:16px; }
+
+/* Expert panels folded under the main result of a view. */
+.conformance-more { margin-top: 12px; }
+.conformance-more > .advanced-body { display: flex; flex-direction: column; gap: 24px; }
+.workflow-primary-actions { margin: 12px 0 8px; }
+.workflow-inspection-section { margin-top: 12px; }
+.filters-more-body { display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }

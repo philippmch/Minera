@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KF (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KG (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,48 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KG, the first usability round. It walked the main frontend flows
+with Playwright on the bundled sample and on realistic logs (pm4py's
+receipt as CSV and XES, teleclaims 46k events, repair example, a
+Disco-style CSV) and fixed what a normal user meets:
+
+- The order-to-cash sample opened a static export, so filters, exports
+  and every live view were unavailable ("Exports are unavailable"). It now
+  mines `sample_event_log.csv` like an upload.
+- pm4py's own CSV export (`case:concept:name`, ...) and Disco/ProM style
+  headers ("Case ID", "Activity", "Complete Timestamp", "Resource")
+  failed at upload with "CSV column not found". The upload now picks the
+  case, activity, timestamp, resource and lifecycle columns from common
+  names (`suggestCsvColumns`) when the native ones are missing; resource
+  and lifecycle columns are sent and kept on re-mines.
+- Main results sat under walls of reference forms: Conformance (7,400 px
+  of expert panels below the score), Resources (role/profile/network
+  forms above the resource and handover tables), Process map (Dataframe
+  DFG form), Process models and Timing (raw result tables). Those panels
+  now sit in collapsed "Advanced" sections under the result; a discovered
+  model has a primary "Check conformance with this model" button.
+- Filters & miner settings was one 8,000 px form mixing log filters with
+  POWL, token replay, Declare and Heuristic options. Common filters stay
+  on top; "More log filters" and "Miner and analysis settings" fold away;
+  the panel closes after Apply (the dot marks active filters).
+- Fitness 0.9997 printed as "100.0%" beside deviating traces; scores
+  short of 100% or above 0% now show the decimals that tell them apart.
+- The process map opened fitted to the whole graph, so on real logs the
+  labels were 5 px. It now opens on the start at a readable scale
+  (Fit still shows everything); alignment settings fold under the result.
+- Timing discovery needed a typed pattern; it starts with the first steps
+  of the most frequent variant. The Behavior view's summary named the
+  wrong analyses.
+
+Frontend suite 10,742 tests (new `tests/usability-kg.test.ts`). No C++
+change. Next round (KH): keep walking flows on real logs: the remaining
+views (Search and embeddings, Transform, Anonymize, Ask a model), the
+standalone tools from the start page, OCEL uploads, error messages on bad
+files (wrong delimiter, no timestamps, huge files), dark mode, narrow
+windows, and speed of alignments and discovery on 100k+ event logs.
+
+Previous list for round KG (kept for its older items):
 
 Next round (KG) should start by re-reviewing round KF:
 

@@ -5,7 +5,7 @@ import { type MineOptions } from "./api";
 // source's options (filters, miner settings, exact controls) is replaced by
 // each Apply or Reset rather than carried over from the previous mine.
 const SOURCE_IMPORT_KEYS = [
-  "caseColumn", "activityColumn", "timestampColumn", "delimiter",
+  "caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn", "delimiter",
   "xesVariant", "xesCaseAttribute", "xesActivityAttribute", "xesTimestampAttribute",
   "xesResourceAttribute", "xesLifecycleAttribute", "xesRequireTimestamp",
   "xesTimestampSort", "xesReverseSort", "xesMaxTraces", "xesAttributesToRead",

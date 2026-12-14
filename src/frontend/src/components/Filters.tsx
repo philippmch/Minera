@@ -3,6 +3,7 @@ import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filt
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useRef, useState } from "react";
+import { Advanced } from "./ui";
 import {
   type AttributeFilterMode,
   type FilterOptions,
@@ -1403,7 +1404,7 @@ export function Filters({
         : undefined;
     const declareAutoSelectionActive =
       declareMinSupportRatio.trim() === "" && declareMinConfidenceRatio.trim() === "";
-    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(options);};
+    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(options);setOpen(false);};
     emit({
       ...exactOptions,
       topVariants: toInt(topVariants),
@@ -2251,120 +2252,6 @@ export function Filters({
 
           <div className="filters-row">
             <label className="filters-field">
-              <span>POWL discovery algorithm</span>
-              <select value={powlVariant} onChange={(e) => setPowlVariant(e.target.value as typeof powlVariant)}>
-                <option value="maximal">maximal (default)</option>
-                <option value="tree">tree</option>
-                <option value="brute_force">brute force</option>
-                <option value="dynamic_clustering">dynamic clustering</option>
-                <option value="dynamic_clustering_plain">dynamic clustering (plain)</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>POWL filtering</span>
-              <select value={powlFilteringType} onChange={(e) => setPowlFilteringType(e.target.value as typeof powlFilteringType)}>
-                <option value="decreasing_factor">decreasing factor (default)</option>
-                <option value="dynamic">dynamic</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>POWL filter threshold</span>
-              <input type="number" min={0} max={0.99} step={0.05} placeholder="0" value={powlFilteringThreshold} onChange={(e) => setPowlFilteringThreshold(e.target.value)} />
-            </label>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>POWL order-frequency ratio</span>
-              <input type="number" min={0.51} max={1} step={0.01} placeholder="1" value={powlOrderFrequencyRatio} onChange={(e) => setPowlOrderFrequencyRatio(e.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>POWL brute-force activity limit</span>
-              <input type="number" min={0} step={1} placeholder="0 = unlimited" value={powlBruteForceActivityLimit} onChange={(e) => setPowlBruteForceActivityLimit(e.target.value)} />
-            </label>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>POWL activity field</span>
-              <input
-                value={powlActivityKey}
-                placeholder="concept:name"
-                onChange={(e) => setPowlActivityKey(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>POWL timestamp field</span>
-              <input
-                value={powlTimestampKey}
-                placeholder="time:timestamp"
-                onChange={(e) => setPowlTimestampKey(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>POWL case-id field</span>
-              <input
-                value={powlCaseIdKey}
-                placeholder="case:concept:name"
-                onChange={(e) => setPowlCaseIdKey(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Token replay</span>
-              <select
-                value={tokenReplayVariant}
-                onChange={(e) =>
-                  setTokenReplayVariant(
-                    e.target.value as typeof tokenReplayVariant,
-                  )
-                }
-              >
-                <option value="forward">forward (default)</option>
-                <option value="backwards">backwards</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>On an unfit event</span>
-              <select
-                value={tokenReplayStopImmediatelyUnfit ? "stop" : "continue"}
-                onChange={(e) =>
-                  setTokenReplayStopImmediatelyUnfit(e.target.value === "stop")
-                }
-              >
-                <option value="continue">continue replay (default)</option>
-                <option value="stop">stop the trace immediately</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>Activity field</span>
-              <input
-                value={tokenReplayActivityAttribute}
-                placeholder="Automatic (imported activity field)"
-                onChange={(e) => setTokenReplayActivityAttribute(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <TokenReplayPolicyControls variant={tokenReplayVariant} policies={tokenReplayPolicies}
-            onChange={(key, value) => setTokenReplayPolicies((current) => ({ ...current, [key]: value }))} />
-          <TokenReplayRootCauseControls enabled={tokenReplayPolicies.tokenReplayIncludeRootCauseDiagnostics}
-            strings={rootCauseStrings} numerics={rootCauseNumerics} multiplier={rootCauseMultiplier}
-            onStrings={setRootCauseStrings} onNumerics={setRootCauseNumerics} onMultiplier={setRootCauseMultiplier} />
-          <label className="filters-field">
-            <span>Token replay timestamp attribute</span>
-            <input value={tokenReplayTimestampAttribute} placeholder="time:timestamp"
-              disabled={!tokenReplayPolicies.tokenReplayIncludeDurationDiagnostics}
-              onChange={(event) => setTokenReplayTimestampAttribute(event.target.value)} />
-          </label>
-          <label className="filters-field">
-            <span>Token replay event cap</span>
-            <input type="number" min={0} step={1} placeholder="unlimited"
-              value={tokenReplayMaxRows} onChange={(event) => setTokenReplayMaxRows(event.target.value)} />
-          </label>
-
-          <div className="filters-row">
-            <label className="filters-field">
               <span>Case duration min (seconds)</span>
               <input
                 type="number"
@@ -2574,339 +2461,268 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Log skeleton activity attribute</span>
-              <input
-                type="text"
-                placeholder="concept:name"
-                value={logSkeletonActivityAttribute}
-                onChange={(event) => setLogSkeletonActivityAttribute(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Log skeleton noise threshold</span>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step={0.05}
-                placeholder="0 (default)"
-                title="Ignore infrequent log-skeleton constraints; 0 keeps every observed constraint"
-                value={logSkeletonNoiseThreshold}
-                onChange={(event) => setLogSkeletonNoiseThreshold(event.target.value)}
-              />
-            </label>
-            <div className="filters-field filters-field-wide">
-              <span title="Constraint families to mine and check">Log skeleton constraints</span>
-              <div className="filter-chips" role="group" aria-label="Log skeleton constraints">
-                {logSkeletonFamilies.map(([name, label]) => {
-                  const selected = logSkeletonConstraints.has(name);
+          <div className="filters-activities">
+            <span className="filters-field-label">
+              Activities <small>(click to drop)</small>
+            </span>
+            <div className="filters-chips">
+              {activities.map((name) => {
+                const dropped = removed.has(name);
+                return (
+                  <button
+                    key={name}
+                    className={dropped ? "filters-chip dropped" : "filters-chip"}
+                    onClick={() => toggleActivity(name)}
+                    title={dropped ? `Add ${name} back` : `Drop ${name}`}
+                  >
+                    {name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {resources.length > 0 && (
+            <div className="filters-activities">
+              <span className="filters-field-label">
+                Resources <small>(click to drop)</small>
+              </span>
+              <div className="filters-chips">
+                {resources.map((name) => {
+                  const dropped = removedResources.has(name);
                   return (
                     <button
-                      type="button"
                       key={name}
-                      className={selected ? "filter-chip active" : "filter-chip"}
-                      aria-pressed={selected}
-                      title={selected ? `Disable ${label}` : `Enable ${label}`}
-                      onClick={() => toggleLogSkeletonConstraint(name)}
+                      className={dropped ? "filters-chip dropped" : "filters-chip"}
+                      onClick={() => toggleResource(name)}
+                      title={dropped ? `Add ${name} back` : `Drop ${name}`}
                     >
-                      {label}
+                      {name}
                     </button>
                   );
                 })}
               </div>
-              <small>At least one family stays selected; all six is the default.</small>
             </div>
-          </div>
+          )}
 
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Declare activity attribute</span>
-              <input
-                type="text"
-                placeholder="concept:name"
-                value={declareActivityAttribute}
-                onChange={(event) => setDeclareActivityAttribute(event.target.value)}
-              />
-            </label>
-            <DiscoveryVectorInput label="Declare considered activities" mode={declareActivitiesMode}
-              legacyValue={declareConsideredActivities} literalValue={declareActivitiesJson}
-              onMode={setDeclareActivitiesMode} onLegacy={setDeclareConsideredActivities}
-              onLiteral={setDeclareActivitiesJson} legacyHint="Comma separated; blank infers activities from the source."/>
-            <label className="filters-field">
-              <span>Declare min support ratio</span>
-              <input
-                type="number" step="any" placeholder="auto"
-                value={declareMinSupportRatio}
-                onChange={(event) => setDeclareMinSupportRatio(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Declare min confidence ratio</span>
-              <input
-                type="number" step="any" placeholder="auto"
-                value={declareMinConfidenceRatio}
-                onChange={(event) => setDeclareMinConfidenceRatio(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span
-                title="Used only when both minimum support and confidence are left blank"
-              >
-                Declare auto-selection multiplier
+          {lifecycles.length > 0 && (
+            <div className="filters-activities">
+              <span className="filters-field-label">
+                Lifecycle transitions{" "}
+                <small>(click to drop; keep only “complete” to make a
+                start/complete log atomic)</small>
               </span>
-              <input
-                type="number" step="any" placeholder="0.8"
-                value={declareAutoSelectionMultiplier}
-                disabled={declareMinSupportRatio.trim() !== "" || declareMinConfidenceRatio.trim() !== ""}
-                title="Active only when both explicit threshold fields are blank"
-                onChange={(event) => setDeclareAutoSelectionMultiplier(event.target.value)}
-              />
-              {(declareMinSupportRatio.trim() !== "" || declareMinConfidenceRatio.trim() !== "") && (
-                <small>Not used while an explicit support or confidence ratio is set; the blank one counts as 0.</small>
-              )}
-            </label>
-          </div>
-          <div className="filters-activities">
-            <span className="filters-field-label">
-              Declare templates <small>(at least one; all eighteen is the default)</small>
-            </span>
-            <div className="filter-chips" role="group" aria-label="Declare templates">
-              {declareFamilies.map(([name, label]) => {
-                const selected = declareAllowedTemplates.has(name);
-                return (
-                  <button
-                    type="button" key={name}
-                    className={selected ? "filter-chip active" : "filter-chip"}
-                    aria-pressed={selected}
-                    title={selected ? `Disable ${label}` : `Enable ${label}`}
-                    onClick={() => toggleDeclareTemplate(name)}
+              <div className="filters-chips">
+                {lifecycles.map((name) => {
+                  const dropped = removedLifecycles.has(name);
+                  return (
+                    <button
+                      key={name}
+                      className={dropped ? "filters-chip dropped" : "filters-chip"}
+                      onClick={() => toggleLifecycle(name)}
+                      title={dropped ? `Add ${name} back` : `Drop ${name}`}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {attributes.length > 0 && (
+            <>
+              <div className="filters-row">
+                <label className="filters-field">
+                  <span>Attribute</span>
+                  <select
+                    value={attributeKey}
+                    onChange={(e) => pickAttributeKey(e.target.value)}
                   >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                    <option value="">off</option>
+                    {attributes.map((attribute) => (
+                      <option key={attribute.key} value={attribute.key}>
+                        {attribute.key}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedAttribute && (
+                  <label className="filters-field">
+                    <span>Dropping a value removes</span>
+                    <select
+                      value={attributeMode}
+                      onChange={(e) =>
+                        setAttributeMode(e.target.value as AttributeFilterMode)
+                      }
+                    >
+                      <option value="events">the matching events</option>
+                      <option value="traces">whole cases with a match</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+              {selectedAttribute && (
+                <div className="filters-activities">
+                  <span className="filters-field-label">
+                    {selectedAttribute.key} values{" "}
+                    <small>
+                      (click to drop
+                      {selectedAttribute.values.length <
+                        selectedAttribute.distinct_values &&
+                        `; top ${selectedAttribute.values.length} of ${selectedAttribute.distinct_values} shown`}
+                      )
+                    </small>
+                  </span>
+                  <div className="filters-chips">
+                    {selectedAttribute.values.map(({ value, count }) => {
+                      const dropped = removedValues.has(value);
+                      return (
+                        <button
+                          key={value}
+                          className={
+                            dropped ? "filters-chip dropped" : "filters-chip"
+                          }
+                          onClick={() => toggleValue(value)}
+                          title={
+                            dropped
+                              ? `Add ${value} back`
+                              : `Drop ${value} (${count} events)`
+                          }
+                        >
+                          {value}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
 
-          <div className="filters-activities">
-            <span className="filters-field-label">
-              Footprints discovery variants <small>(at least one; four common variants are the default)</small>
-            </span>
-            <div className="filter-chips" role="group" aria-label="Footprints discovery variants">
-              {FOOTPRINTS_DISCOVERY_VARIANTS.map((name) => {
-                const selected = footprintsDiscoveryVariants.has(name);
-                const disabled = name === "petri_reach_graph" && footprintsModel === "dfg";
-                return (
-                  <button type="button" key={name}
-                    className={selected ? "filter-chip active" : "filter-chip"}
-                    aria-pressed={selected} disabled={disabled}
-                    title={disabled ? "Petri reachability requires a Petri-net-backed model" : undefined}
-                    onClick={() => toggleFootprintsDiscovery(name)}>
-                    {name.replaceAll("_", " ")}
-                  </button>
-                );
-              })}
+          {attributes.length > 0 && (
+            <div className="filters-row">
+              <label className="filters-field">
+                <span>Numeric attribute</span>
+                <select
+                  value={numericAttributeKey}
+                  onChange={(e) => setNumericAttributeKey(e.target.value)}
+                >
+                  <option value="">off</option>
+                  {attributes.map((attribute) => (
+                    <option key={attribute.key} value={attribute.key}>
+                      {attribute.key}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="filters-field">
+                <span>Numeric range applies to</span>
+                <select
+                  value={numericAttributeMode}
+                  onChange={(e) =>
+                    setNumericAttributeMode(e.target.value as AttributeFilterMode)
+                  }
+                >
+                  <option value="events">matching events</option>
+                  <option value="traces">whole cases with a match</option>
+                </select>
+              </label>
+              <label className="filters-field">
+                <span>Numeric polarity</span>
+                <select
+                  value={numericAttributePositive ? "keep" : "remove"}
+                  onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
+                >
+                  <option value="keep">keep in-range</option>
+                  <option value="remove">keep outside range</option>
+                </select>
+              </label>
             </div>
-            {footprintsModel === "dfg" && <small>Petri reachability is unavailable with the DFG model.</small>}
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Footprints model</span>
-              <select value={footprintsModel} onChange={(event) => selectFootprintsModel(event.target.value as MinerOptions["footprintsModel"])}>
-                <option value="process_tree">process tree (default)</option>
-                <option value="powl">POWL</option>
-                <option value="inductive">inductive</option>
-                <option value="alpha">Alpha</option>
-                <option value="heuristic">heuristic</option>
-                <option value="dfg" disabled={footprintsDiscoveryVariants.has("petri_reach_graph")}>DFG</option>
-              </select>
-              {footprintsDiscoveryVariants.has("petri_reach_graph") && <small>DFG is disabled while Petri reachability is selected.</small>}
-            </label>
-            <label className="filters-field">
-              <span>Footprints flags</span>
-              <label className="checkbox-field">
-                <input type="checkbox" checked={footprintsStrict} onChange={(event) => setFootprintsStrict(event.target.checked)} /> strict log-model checks
-              </label>
-              <label className="checkbox-field">
-                <input type="checkbox" checked={footprintsEnableActAlwaysExecuted} onChange={(event) => setFootprintsEnableActAlwaysExecuted(event.target.checked)} /> activity-always-executed checks
-              </label>
-            </label>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Footprints activity field</span>
-              <input
-                value={footprintsActivityAttribute}
-                placeholder="concept:name"
-                onChange={(event) => setFootprintsActivityAttribute(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Footprints case-id field</span>
-              <input
-                value={footprintsCaseIdAttribute}
-                placeholder="case:concept:name"
-                onChange={(event) => setFootprintsCaseIdAttribute(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Footprints completion field</span>
-              <input
-                value={footprintsTimestampAttribute}
-                placeholder="time:timestamp"
-                onChange={(event) => setFootprintsTimestampAttribute(event.target.value)}
-              />
-            </label>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Footprints start field <small>(optional)</small></span>
-              <input
-                value={footprintsStartTimestampAttribute}
-                placeholder="none"
-                onChange={(event) => setFootprintsStartTimestampAttribute(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Footprints index field <small>(compatibility)</small></span>
-              <input
-                value={footprintsIndexAttribute}
-                placeholder="@@index"
-                onChange={(event) => setFootprintsIndexAttribute(event.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Footprints table ordering</span>
-              <label className="checkbox-field">
+          )}
+          {numericAttributeKey && (
+            <div className="filters-row">
+              <label className="filters-field">
+                <span>Numeric minimum</span>
                 <input
-                  type="checkbox"
-                  checked={footprintsSortRequired}
-                  onChange={(event) => setFootprintsSortRequired(event.target.checked)}
-                /> sort rows by case and timestamp
+                  type="number"
+                  step="any"
+                  placeholder="unbounded"
+                  value={numericAttributeMin}
+                  onChange={(e) => setNumericAttributeMin(e.target.value)}
+                />
               </label>
-            </label>
-            <label className="filters-field">
-              <span>Footprints initial marking <small>(optional)</small></span>
-              <input
-                value={footprintsInitialMarking}
-                placeholder="p0,p1,…"
-                inputMode="numeric"
-                onChange={(event) => setFootprintsInitialMarking(event.target.value)}
-              />
-            </label>
-          </div>
-          <div className="filters-activities">
-            <span className="filters-field-label">
-              Footprints conformance variants <small>(at least one; log-model is the default)</small>
-            </span>
-            <div className="filter-chips" role="group" aria-label="Footprints conformance variants">
-              {FOOTPRINTS_CONFORMANCE_VARIANTS.map((name) => {
-                const selected = footprintsConformanceVariants.has(name);
-                return (
-                  <button type="button" key={name}
-                    className={selected ? "filter-chip active" : "filter-chip"}
-                    aria-pressed={selected} onClick={() => toggleFootprintsConformance(name)}>
-                    {name.replaceAll("_", " ")}
-                  </button>
-                );
-              })}
+              <label className="filters-field">
+                <span>Numeric maximum</span>
+                <input
+                  type="number"
+                  step="any"
+                  placeholder="unbounded"
+                  value={numericAttributeMax}
+                  onChange={(e) => setNumericAttributeMax(e.target.value)}
+                />
+              </label>
             </div>
-          </div>
+          )}
 
-          <div className="filters-activities">
-            <span className="filters-field-label">
-              Statistical DFG analyses <small>(optional; select any variants to include)</small>
-            </span>
-            <div className="filter-chips" role="group" aria-label="Statistical DFG variants">
-              {dfgStatisticalNames.map((name) => {
-                const selected = dfgStatisticalVariants.has(name);
-                return <button type="button" key={name}
-                  className={selected ? "filter-chip active" : "filter-chip"}
-                  aria-pressed={selected}
-                  onClick={() => toggleDfgVariant(setDfgStatisticalVariants, name)}>
-                  {name.replaceAll("_", " ")}
-                </button>;
-              })}
-            </div>
-          </div>
-          <div className="filters-activities">
-            <span className="filters-field-label">Causal DFG analyses <small>(optional)</small></span>
-            <div className="filter-chips" role="group" aria-label="Causal DFG variants">
-              {dfgCausalNames.map((name) => {
-                const selected = dfgCausalVariants.has(name);
-                return <button type="button" key={name}
-                  className={selected ? "filter-chip active" : "filter-chip"}
-                  aria-pressed={selected}
-                  onClick={() => toggleDfgVariant(setDfgCausalVariants, name)}>{name}</button>;
-              })}
-            </div>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Activity attribute</span>
-              <input type="text" value={dfgActivityAttribute}
-                disabled={!dfgActivityOptionsActive}
-                onChange={(event) => setDfgActivityAttribute(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Timestamp attribute</span>
-              <input type="text" value={dfgTimestampAttribute}
-                disabled={!dfgTimestampOptionsActive}
-                onChange={(event) => setDfgTimestampAttribute(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>DFG window</span>
-              <input type="number" min={0} step={1} value={dfgWindow}
-                disabled={!dfgFrequencyOptionsActive}
-                onChange={(event) => setDfgWindow(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Performance aggregation</span>
-              <select value={dfgPerformanceAggregation}
-                disabled={!dfgPerformanceOptionsActive}
-                onChange={(event) => setDfgPerformanceAggregation(event.target.value as NonNullable<MinerOptions["dfgPerformanceAggregation"]>)}>
-                {(["mean", "median", "min", "max", "stdev", "sum", "raw_values", "all"] as const).map((name) => <option key={name} value={name}>{name.replaceAll("_", " ")}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>Start timestamp attribute <small>(optional; completion timestamp default)</small></span>
-              <input type="text" placeholder="completion timestamp"
-                value={dfgStartTimestampAttribute}
-                disabled={!dfgPerformanceOptionsActive}
-                onChange={(event) => setDfgStartTimestampAttribute(event.target.value)} />
-            </label>
-            <DiscoveryVectorInput label="DFG case attributes" mode={dfgAttributesMode}
-              legacyValue={dfgCaseAttributes} literalValue={dfgAttributesJson}
-              onMode={setDfgAttributesMode} onLegacy={setDfgCaseAttributes}
-              onLiteral={setDfgAttributesJson} disabled={!dfgCaseAttributeOptionsActive}/>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field filters-field-wide">
-              <span>Business-hour slots <small>(weekly seconds, start-end pairs)</small></span>
-              <input type="text" placeholder="25200-61200,111600-147600"
-                value={dfgBusinessHourSlots}
-                disabled={!dfgPerformanceOptionsActive || !dfgBusinessHours}
-                onChange={(event) => setDfgBusinessHourSlots(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>DFG flags</span>
-              <label className="checkbox-field"><input type="checkbox"
-                checked={dfgKeepOncePerCase}
-                disabled={!dfgFrequencyOptionsActive}
-                onChange={(event) => setDfgKeepOncePerCase(event.target.checked)} /> keep each edge once per case</label>
-              <label className="checkbox-field"><input type="checkbox"
-                checked={dfgBusinessHours}
-                disabled={!dfgPerformanceOptionsActive}
-                onChange={(event) => setDfgBusinessHours(event.target.checked)} /> use business hours</label>
-              <label className="checkbox-field"><input type="checkbox"
-                checked={dfgReturnNodeAttributes}
-                disabled={!dfgCaseAttributeOptionsActive}
-                onChange={(event) => setDfgReturnNodeAttributes(event.target.checked)} /> return node attributes</label>
-            </label>
-          </div>
+          {caseAttributes.length > 0 && (
+            <>
+              <div className="filters-row">
+                <label className="filters-field">
+                  <span>Case attribute</span>
+                  <select
+                    value={caseAttributeKey}
+                    onChange={(e) => pickCaseAttributeKey(e.target.value)}
+                  >
+                    <option value="">off</option>
+                    {caseAttributes.map((attribute) => (
+                      <option key={attribute.key} value={attribute.key}>
+                        {attribute.key}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {selectedCaseAttribute && (
+                <div className="filters-activities">
+                  <span className="filters-field-label">
+                    {selectedCaseAttribute.key} values{" "}
+                    <small>
+                      (click to drop the cases
+                      {selectedCaseAttribute.values.length <
+                        selectedCaseAttribute.distinct_values &&
+                        `; top ${selectedCaseAttribute.values.length} of ${selectedCaseAttribute.distinct_values} shown`}
+                      )
+                    </small>
+                  </span>
+                  <div className="filters-chips">
+                    {selectedCaseAttribute.values.map(({ value, count }) => {
+                      const dropped = removedCaseValues.has(value);
+                      return (
+                        <button
+                          key={value}
+                          className={
+                            dropped ? "filters-chip dropped" : "filters-chip"
+                          }
+                          onClick={() => toggleCaseValue(value)}
+                          title={
+                            dropped
+                              ? `Add ${value} back`
+                              : `Drop ${value} (${count} cases)`
+                          }
+                        >
+                          {value}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
 
+          <Advanced className="filters-more" title="More log filters" hint="Trace patterns, rework, cuts, splits, repetitions, segments, paths and LTL">
+          <div className="filters-more-body">
           <div className="filters-subhead">Trace-pattern filter</div>
           <div className="filters-row">
             <label className="filters-field filters-field-wide">
@@ -2951,74 +2767,6 @@ export function Filters({
                 <option value="positive">positive (keep matches)</option>
                 <option value="negative">negative (drop matches)</option>
               </select>
-            </label>
-          </div>
-
-          <div className="filters-activities">
-            <span className="filters-field-label">
-              Correlation mining <small>(optional; select any variants to include)</small>
-            </span>
-            <div className="filter-chips" role="group" aria-label="Correlation-miner variants">
-              {correlationNames.map((name) => {
-                const selected = correlationVariants.has(name);
-                return <button type="button" key={name}
-                  className={selected ? "filter-chip active" : "filter-chip"}
-                  aria-pressed={selected}
-                  onClick={() => toggleDfgVariant(setCorrelationVariants, name)}>
-                  {name.replaceAll("_", " ")}
-                </button>;
-              })}
-            </div>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Correlation activity attribute</span>
-              <input type="text" placeholder="concept:name"
-                value={correlationActivityAttribute}
-                disabled={correlationVariants.size === 0}
-                onChange={(event) =>
-                  setCorrelationActivityAttribute(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Correlation completion timestamp attribute</span>
-              <input type="text" placeholder="time:timestamp"
-                value={correlationTimestampAttribute}
-                disabled={correlationVariants.size === 0}
-                onChange={(event) =>
-                  setCorrelationTimestampAttribute(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Correlation case-id attribute</span>
-              <input type="text" placeholder="case:concept:name"
-                value={correlationCaseIdAttribute}
-                disabled={correlationVariants.size === 0}
-                onChange={(event) =>
-                  setCorrelationCaseIdAttribute(event.target.value)} />
-            </label>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Correlation start timestamp attribute</span>
-              <input type="text" placeholder="complete timestamp"
-                value={correlationStartTimestampAttribute}
-                disabled={correlationVariants.size === 0}
-                onChange={(event) =>
-                  setCorrelationStartTimestampAttribute(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Split sample size</span>
-              <input type="number" min={1} step={1}
-                value={correlationSampleSize}
-                disabled={!correlationSplitOptionsActive}
-                onChange={(event) => setCorrelationSampleSize(event.target.value)} />
-            </label>
-            <label className="filters-field">
-              <span>Correlation flags</span>
-              <label className="checkbox-field"><input type="checkbox"
-                checked={correlationExactTimeMatching}
-                disabled={!correlationExactOptionsActive}
-                onChange={(event) =>
-                  setCorrelationExactTimeMatching(event.target.checked)} /> exact time matching</label>
             </label>
           </div>
 
@@ -3465,265 +3213,578 @@ export function Filters({
             </label>
           </div>
 
+          <div className="filters-subhead">LTL trace filter</div>
+          <label className="filters-field"><span>Exact LTL container</span><select value={ltlExactKind} onChange={e=>{const kind=e.target.value as "values"|"options";onExactEdit?.();setLtlExactKind(kind);}}><option value="values">Ordered values with scalar options</option><option value="options">All seven native options</option></select></label>
+          <ExactLiteralInput label={ltlExactKind==="options"?"Complete seven-field LTL options":"Ordered LTL values"} value={ltlExact} onChange={setLtlExact}/>
+          <fieldset disabled={ltlFullExact}>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Predicate variant</span>
+              <select value={ltlVariant} onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlVariant(e.target.value as LtlVariant | "");}}>
+                <option value="">off</option>
+                <option value="eventually_follows">eventually follows</option>
+                <option value="a_next_b_next_c">A next B next C</option>
+                <option value="four_eyes_principle">four-eyes principle</option>
+                <option value="attr_value_different_persons">different persons</option>
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>Attribute key <small>(blank = activity)</small></span>
+              <input type="text" value={ltlAttributeKey} disabled={!ltlVariant && !ltlExactActive}
+                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlAttributeKey(e.target.value);}} />
+            </label>
+            <label className="filters-field filters-field-wide">
+              <span>Ordered values <small>(comma-separated)</small></span>
+              <input type="text" placeholder="A, B" value={ltlAttributeValues} disabled={!ltlVariant || ltlExactActive}
+                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlAttributeValues(e.target.value);}} />
+            </label>
+            <label className="filters-field">
+              <span>Match polarity</span>
+              <select value={ltlPositive ? "positive" : "negative"} disabled={!ltlVariant && !ltlExactActive}
+                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlPositive(e.target.value === "positive");}}>
+                <option value="positive">positive (keep matches)</option>
+                <option value="negative">negative (drop matches)</option>
+              </select>
+            </label>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Resource key <small>(blank = resource)</small></span>
+              <input type="text" value={ltlResourceKey} disabled={!ltlExactActive && (!ltlVariant || ltlVariant === "eventually_follows" || ltlVariant === "a_next_b_next_c")}
+                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlResourceKey(e.target.value);}} />
+            </label>
+            <label className="filters-field filters-check">
+              <input type="checkbox" checked={ltlEnableTimestamp}
+                disabled={!ltlExactActive && (!ltlVariant || ltlVariant !== "eventually_follows")}
+                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlEnableTimestamp(e.target.checked);}} />
+              <span>Enable timestamp bounds</span>
+            </label>
+            <label className="filters-field filters-field-wide">
+              <span>Timestamp bounds <small>(min:max pairs)</small></span>
+              <input type="text" placeholder="0:10,0:30" value={ltlTimestampBounds}
+                disabled={!ltlEnableTimestamp && !ltlExactActive} onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlTimestampBounds(e.target.value);}} />
+            </label>
+          </div>
+
+          </fieldset>
+          </div>
+          </Advanced>
+          <Advanced className="filters-more" title="Miner and analysis settings" hint="POWL, token replay, Declare, footprints, DFG, correlation, Inductive, Alpha, Heuristic, temporal and batch settings">
+          <div className="filters-more-body">
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>POWL discovery algorithm</span>
+              <select value={powlVariant} onChange={(e) => setPowlVariant(e.target.value as typeof powlVariant)}>
+                <option value="maximal">maximal (default)</option>
+                <option value="tree">tree</option>
+                <option value="brute_force">brute force</option>
+                <option value="dynamic_clustering">dynamic clustering</option>
+                <option value="dynamic_clustering_plain">dynamic clustering (plain)</option>
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>POWL filtering</span>
+              <select value={powlFilteringType} onChange={(e) => setPowlFilteringType(e.target.value as typeof powlFilteringType)}>
+                <option value="decreasing_factor">decreasing factor (default)</option>
+                <option value="dynamic">dynamic</option>
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>POWL filter threshold</span>
+              <input type="number" min={0} max={0.99} step={0.05} placeholder="0" value={powlFilteringThreshold} onChange={(e) => setPowlFilteringThreshold(e.target.value)} />
+            </label>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>POWL order-frequency ratio</span>
+              <input type="number" min={0.51} max={1} step={0.01} placeholder="1" value={powlOrderFrequencyRatio} onChange={(e) => setPowlOrderFrequencyRatio(e.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>POWL brute-force activity limit</span>
+              <input type="number" min={0} step={1} placeholder="0 = unlimited" value={powlBruteForceActivityLimit} onChange={(e) => setPowlBruteForceActivityLimit(e.target.value)} />
+            </label>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>POWL activity field</span>
+              <input
+                value={powlActivityKey}
+                placeholder="concept:name"
+                onChange={(e) => setPowlActivityKey(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>POWL timestamp field</span>
+              <input
+                value={powlTimestampKey}
+                placeholder="time:timestamp"
+                onChange={(e) => setPowlTimestampKey(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>POWL case-id field</span>
+              <input
+                value={powlCaseIdKey}
+                placeholder="case:concept:name"
+                onChange={(e) => setPowlCaseIdKey(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Token replay</span>
+              <select
+                value={tokenReplayVariant}
+                onChange={(e) =>
+                  setTokenReplayVariant(
+                    e.target.value as typeof tokenReplayVariant,
+                  )
+                }
+              >
+                <option value="forward">forward (default)</option>
+                <option value="backwards">backwards</option>
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>On an unfit event</span>
+              <select
+                value={tokenReplayStopImmediatelyUnfit ? "stop" : "continue"}
+                onChange={(e) =>
+                  setTokenReplayStopImmediatelyUnfit(e.target.value === "stop")
+                }
+              >
+                <option value="continue">continue replay (default)</option>
+                <option value="stop">stop the trace immediately</option>
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>Activity field</span>
+              <input
+                value={tokenReplayActivityAttribute}
+                placeholder="Automatic (imported activity field)"
+                onChange={(e) => setTokenReplayActivityAttribute(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <TokenReplayPolicyControls variant={tokenReplayVariant} policies={tokenReplayPolicies}
+            onChange={(key, value) => setTokenReplayPolicies((current) => ({ ...current, [key]: value }))} />
+          <TokenReplayRootCauseControls enabled={tokenReplayPolicies.tokenReplayIncludeRootCauseDiagnostics}
+            strings={rootCauseStrings} numerics={rootCauseNumerics} multiplier={rootCauseMultiplier}
+            onStrings={setRootCauseStrings} onNumerics={setRootCauseNumerics} onMultiplier={setRootCauseMultiplier} />
+          <label className="filters-field">
+            <span>Token replay timestamp attribute</span>
+            <input value={tokenReplayTimestampAttribute} placeholder="time:timestamp"
+              disabled={!tokenReplayPolicies.tokenReplayIncludeDurationDiagnostics}
+              onChange={(event) => setTokenReplayTimestampAttribute(event.target.value)} />
+          </label>
+          <label className="filters-field">
+            <span>Token replay event cap</span>
+            <input type="number" min={0} step={1} placeholder="unlimited"
+              value={tokenReplayMaxRows} onChange={(event) => setTokenReplayMaxRows(event.target.value)} />
+          </label>
+
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Log skeleton activity attribute</span>
+              <input
+                type="text"
+                placeholder="concept:name"
+                value={logSkeletonActivityAttribute}
+                onChange={(event) => setLogSkeletonActivityAttribute(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Log skeleton noise threshold</span>
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                placeholder="0 (default)"
+                title="Ignore infrequent log-skeleton constraints; 0 keeps every observed constraint"
+                value={logSkeletonNoiseThreshold}
+                onChange={(event) => setLogSkeletonNoiseThreshold(event.target.value)}
+              />
+            </label>
+            <div className="filters-field filters-field-wide">
+              <span title="Constraint families to mine and check">Log skeleton constraints</span>
+              <div className="filter-chips" role="group" aria-label="Log skeleton constraints">
+                {logSkeletonFamilies.map(([name, label]) => {
+                  const selected = logSkeletonConstraints.has(name);
+                  return (
+                    <button
+                      type="button"
+                      key={name}
+                      className={selected ? "filter-chip active" : "filter-chip"}
+                      aria-pressed={selected}
+                      title={selected ? `Disable ${label}` : `Enable ${label}`}
+                      onClick={() => toggleLogSkeletonConstraint(name)}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <small>At least one family stays selected; all six is the default.</small>
+            </div>
+          </div>
+
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Declare activity attribute</span>
+              <input
+                type="text"
+                placeholder="concept:name"
+                value={declareActivityAttribute}
+                onChange={(event) => setDeclareActivityAttribute(event.target.value)}
+              />
+            </label>
+            <DiscoveryVectorInput label="Declare considered activities" mode={declareActivitiesMode}
+              legacyValue={declareConsideredActivities} literalValue={declareActivitiesJson}
+              onMode={setDeclareActivitiesMode} onLegacy={setDeclareConsideredActivities}
+              onLiteral={setDeclareActivitiesJson} legacyHint="Comma separated; blank infers activities from the source."/>
+            <label className="filters-field">
+              <span>Declare min support ratio</span>
+              <input
+                type="number" step="any" placeholder="auto"
+                value={declareMinSupportRatio}
+                onChange={(event) => setDeclareMinSupportRatio(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Declare min confidence ratio</span>
+              <input
+                type="number" step="any" placeholder="auto"
+                value={declareMinConfidenceRatio}
+                onChange={(event) => setDeclareMinConfidenceRatio(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span
+                title="Used only when both minimum support and confidence are left blank"
+              >
+                Declare auto-selection multiplier
+              </span>
+              <input
+                type="number" step="any" placeholder="0.8"
+                value={declareAutoSelectionMultiplier}
+                disabled={declareMinSupportRatio.trim() !== "" || declareMinConfidenceRatio.trim() !== ""}
+                title="Active only when both explicit threshold fields are blank"
+                onChange={(event) => setDeclareAutoSelectionMultiplier(event.target.value)}
+              />
+              {(declareMinSupportRatio.trim() !== "" || declareMinConfidenceRatio.trim() !== "") && (
+                <small>Not used while an explicit support or confidence ratio is set; the blank one counts as 0.</small>
+              )}
+            </label>
+          </div>
           <div className="filters-activities">
             <span className="filters-field-label">
-              Activities <small>(click to drop)</small>
+              Declare templates <small>(at least one; all eighteen is the default)</small>
             </span>
-            <div className="filters-chips">
-              {activities.map((name) => {
-                const dropped = removed.has(name);
+            <div className="filter-chips" role="group" aria-label="Declare templates">
+              {declareFamilies.map(([name, label]) => {
+                const selected = declareAllowedTemplates.has(name);
                 return (
                   <button
-                    key={name}
-                    className={dropped ? "filters-chip dropped" : "filters-chip"}
-                    onClick={() => toggleActivity(name)}
-                    title={dropped ? `Add ${name} back` : `Drop ${name}`}
+                    type="button" key={name}
+                    className={selected ? "filter-chip active" : "filter-chip"}
+                    aria-pressed={selected}
+                    title={selected ? `Disable ${label}` : `Enable ${label}`}
+                    onClick={() => toggleDeclareTemplate(name)}
                   >
-                    {name}
+                    {label}
                   </button>
                 );
               })}
             </div>
           </div>
 
-          {resources.length > 0 && (
-            <div className="filters-activities">
-              <span className="filters-field-label">
-                Resources <small>(click to drop)</small>
-              </span>
-              <div className="filters-chips">
-                {resources.map((name) => {
-                  const dropped = removedResources.has(name);
-                  return (
-                    <button
-                      key={name}
-                      className={dropped ? "filters-chip dropped" : "filters-chip"}
-                      onClick={() => toggleResource(name)}
-                      title={dropped ? `Add ${name} back` : `Drop ${name}`}
-                    >
-                      {name}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="filters-activities">
+            <span className="filters-field-label">
+              Footprints discovery variants <small>(at least one; four common variants are the default)</small>
+            </span>
+            <div className="filter-chips" role="group" aria-label="Footprints discovery variants">
+              {FOOTPRINTS_DISCOVERY_VARIANTS.map((name) => {
+                const selected = footprintsDiscoveryVariants.has(name);
+                const disabled = name === "petri_reach_graph" && footprintsModel === "dfg";
+                return (
+                  <button type="button" key={name}
+                    className={selected ? "filter-chip active" : "filter-chip"}
+                    aria-pressed={selected} disabled={disabled}
+                    title={disabled ? "Petri reachability requires a Petri-net-backed model" : undefined}
+                    onClick={() => toggleFootprintsDiscovery(name)}>
+                    {name.replaceAll("_", " ")}
+                  </button>
+                );
+              })}
             </div>
-          )}
-
-          {lifecycles.length > 0 && (
-            <div className="filters-activities">
-              <span className="filters-field-label">
-                Lifecycle transitions{" "}
-                <small>(click to drop; keep only “complete” to make a
-                start/complete log atomic)</small>
-              </span>
-              <div className="filters-chips">
-                {lifecycles.map((name) => {
-                  const dropped = removedLifecycles.has(name);
-                  return (
-                    <button
-                      key={name}
-                      className={dropped ? "filters-chip dropped" : "filters-chip"}
-                      onClick={() => toggleLifecycle(name)}
-                      title={dropped ? `Add ${name} back` : `Drop ${name}`}
-                    >
-                      {name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {attributes.length > 0 && (
-            <>
-              <div className="filters-row">
-                <label className="filters-field">
-                  <span>Attribute</span>
-                  <select
-                    value={attributeKey}
-                    onChange={(e) => pickAttributeKey(e.target.value)}
-                  >
-                    <option value="">off</option>
-                    {attributes.map((attribute) => (
-                      <option key={attribute.key} value={attribute.key}>
-                        {attribute.key}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {selectedAttribute && (
-                  <label className="filters-field">
-                    <span>Dropping a value removes</span>
-                    <select
-                      value={attributeMode}
-                      onChange={(e) =>
-                        setAttributeMode(e.target.value as AttributeFilterMode)
-                      }
-                    >
-                      <option value="events">the matching events</option>
-                      <option value="traces">whole cases with a match</option>
-                    </select>
-                  </label>
-                )}
-              </div>
-              {selectedAttribute && (
-                <div className="filters-activities">
-                  <span className="filters-field-label">
-                    {selectedAttribute.key} values{" "}
-                    <small>
-                      (click to drop
-                      {selectedAttribute.values.length <
-                        selectedAttribute.distinct_values &&
-                        `; top ${selectedAttribute.values.length} of ${selectedAttribute.distinct_values} shown`}
-                      )
-                    </small>
-                  </span>
-                  <div className="filters-chips">
-                    {selectedAttribute.values.map(({ value, count }) => {
-                      const dropped = removedValues.has(value);
-                      return (
-                        <button
-                          key={value}
-                          className={
-                            dropped ? "filters-chip dropped" : "filters-chip"
-                          }
-                          onClick={() => toggleValue(value)}
-                          title={
-                            dropped
-                              ? `Add ${value} back`
-                              : `Drop ${value} (${count} events)`
-                          }
-                        >
-                          {value}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {attributes.length > 0 && (
-            <div className="filters-row">
-              <label className="filters-field">
-                <span>Numeric attribute</span>
-                <select
-                  value={numericAttributeKey}
-                  onChange={(e) => setNumericAttributeKey(e.target.value)}
-                >
-                  <option value="">off</option>
-                  {attributes.map((attribute) => (
-                    <option key={attribute.key} value={attribute.key}>
-                      {attribute.key}
-                    </option>
-                  ))}
-                </select>
+            {footprintsModel === "dfg" && <small>Petri reachability is unavailable with the DFG model.</small>}
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Footprints model</span>
+              <select value={footprintsModel} onChange={(event) => selectFootprintsModel(event.target.value as MinerOptions["footprintsModel"])}>
+                <option value="process_tree">process tree (default)</option>
+                <option value="powl">POWL</option>
+                <option value="inductive">inductive</option>
+                <option value="alpha">Alpha</option>
+                <option value="heuristic">heuristic</option>
+                <option value="dfg" disabled={footprintsDiscoveryVariants.has("petri_reach_graph")}>DFG</option>
+              </select>
+              {footprintsDiscoveryVariants.has("petri_reach_graph") && <small>DFG is disabled while Petri reachability is selected.</small>}
+            </label>
+            <label className="filters-field">
+              <span>Footprints flags</span>
+              <label className="checkbox-field">
+                <input type="checkbox" checked={footprintsStrict} onChange={(event) => setFootprintsStrict(event.target.checked)} /> strict log-model checks
               </label>
-              <label className="filters-field">
-                <span>Numeric range applies to</span>
-                <select
-                  value={numericAttributeMode}
-                  onChange={(e) =>
-                    setNumericAttributeMode(e.target.value as AttributeFilterMode)
-                  }
-                >
-                  <option value="events">matching events</option>
-                  <option value="traces">whole cases with a match</option>
-                </select>
+              <label className="checkbox-field">
+                <input type="checkbox" checked={footprintsEnableActAlwaysExecuted} onChange={(event) => setFootprintsEnableActAlwaysExecuted(event.target.checked)} /> activity-always-executed checks
               </label>
-              <label className="filters-field">
-                <span>Numeric polarity</span>
-                <select
-                  value={numericAttributePositive ? "keep" : "remove"}
-                  onChange={(e) => setNumericAttributePositive(e.target.value === "keep")}
-                >
-                  <option value="keep">keep in-range</option>
-                  <option value="remove">keep outside range</option>
-                </select>
-              </label>
-            </div>
-          )}
-          {numericAttributeKey && (
-            <div className="filters-row">
-              <label className="filters-field">
-                <span>Numeric minimum</span>
+            </label>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Footprints activity field</span>
+              <input
+                value={footprintsActivityAttribute}
+                placeholder="concept:name"
+                onChange={(event) => setFootprintsActivityAttribute(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Footprints case-id field</span>
+              <input
+                value={footprintsCaseIdAttribute}
+                placeholder="case:concept:name"
+                onChange={(event) => setFootprintsCaseIdAttribute(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Footprints completion field</span>
+              <input
+                value={footprintsTimestampAttribute}
+                placeholder="time:timestamp"
+                onChange={(event) => setFootprintsTimestampAttribute(event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Footprints start field <small>(optional)</small></span>
+              <input
+                value={footprintsStartTimestampAttribute}
+                placeholder="none"
+                onChange={(event) => setFootprintsStartTimestampAttribute(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Footprints index field <small>(compatibility)</small></span>
+              <input
+                value={footprintsIndexAttribute}
+                placeholder="@@index"
+                onChange={(event) => setFootprintsIndexAttribute(event.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Footprints table ordering</span>
+              <label className="checkbox-field">
                 <input
-                  type="number"
-                  step="any"
-                  placeholder="unbounded"
-                  value={numericAttributeMin}
-                  onChange={(e) => setNumericAttributeMin(e.target.value)}
-                />
+                  type="checkbox"
+                  checked={footprintsSortRequired}
+                  onChange={(event) => setFootprintsSortRequired(event.target.checked)}
+                /> sort rows by case and timestamp
               </label>
-              <label className="filters-field">
-                <span>Numeric maximum</span>
-                <input
-                  type="number"
-                  step="any"
-                  placeholder="unbounded"
-                  value={numericAttributeMax}
-                  onChange={(e) => setNumericAttributeMax(e.target.value)}
-                />
-              </label>
+            </label>
+            <label className="filters-field">
+              <span>Footprints initial marking <small>(optional)</small></span>
+              <input
+                value={footprintsInitialMarking}
+                placeholder="p0,p1,…"
+                inputMode="numeric"
+                onChange={(event) => setFootprintsInitialMarking(event.target.value)}
+              />
+            </label>
+          </div>
+          <div className="filters-activities">
+            <span className="filters-field-label">
+              Footprints conformance variants <small>(at least one; log-model is the default)</small>
+            </span>
+            <div className="filter-chips" role="group" aria-label="Footprints conformance variants">
+              {FOOTPRINTS_CONFORMANCE_VARIANTS.map((name) => {
+                const selected = footprintsConformanceVariants.has(name);
+                return (
+                  <button type="button" key={name}
+                    className={selected ? "filter-chip active" : "filter-chip"}
+                    aria-pressed={selected} onClick={() => toggleFootprintsConformance(name)}>
+                    {name.replaceAll("_", " ")}
+                  </button>
+                );
+              })}
             </div>
-          )}
+          </div>
 
-          {caseAttributes.length > 0 && (
-            <>
-              <div className="filters-row">
-                <label className="filters-field">
-                  <span>Case attribute</span>
-                  <select
-                    value={caseAttributeKey}
-                    onChange={(e) => pickCaseAttributeKey(e.target.value)}
-                  >
-                    <option value="">off</option>
-                    {caseAttributes.map((attribute) => (
-                      <option key={attribute.key} value={attribute.key}>
-                        {attribute.key}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {selectedCaseAttribute && (
-                <div className="filters-activities">
-                  <span className="filters-field-label">
-                    {selectedCaseAttribute.key} values{" "}
-                    <small>
-                      (click to drop the cases
-                      {selectedCaseAttribute.values.length <
-                        selectedCaseAttribute.distinct_values &&
-                        `; top ${selectedCaseAttribute.values.length} of ${selectedCaseAttribute.distinct_values} shown`}
-                      )
-                    </small>
-                  </span>
-                  <div className="filters-chips">
-                    {selectedCaseAttribute.values.map(({ value, count }) => {
-                      const dropped = removedCaseValues.has(value);
-                      return (
-                        <button
-                          key={value}
-                          className={
-                            dropped ? "filters-chip dropped" : "filters-chip"
-                          }
-                          onClick={() => toggleCaseValue(value)}
-                          title={
-                            dropped
-                              ? `Add ${value} back`
-                              : `Drop ${value} (${count} cases)`
-                          }
-                        >
-                          {value}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+          <div className="filters-activities">
+            <span className="filters-field-label">
+              Statistical DFG analyses <small>(optional; select any variants to include)</small>
+            </span>
+            <div className="filter-chips" role="group" aria-label="Statistical DFG variants">
+              {dfgStatisticalNames.map((name) => {
+                const selected = dfgStatisticalVariants.has(name);
+                return <button type="button" key={name}
+                  className={selected ? "filter-chip active" : "filter-chip"}
+                  aria-pressed={selected}
+                  onClick={() => toggleDfgVariant(setDfgStatisticalVariants, name)}>
+                  {name.replaceAll("_", " ")}
+                </button>;
+              })}
+            </div>
+          </div>
+          <div className="filters-activities">
+            <span className="filters-field-label">Causal DFG analyses <small>(optional)</small></span>
+            <div className="filter-chips" role="group" aria-label="Causal DFG variants">
+              {dfgCausalNames.map((name) => {
+                const selected = dfgCausalVariants.has(name);
+                return <button type="button" key={name}
+                  className={selected ? "filter-chip active" : "filter-chip"}
+                  aria-pressed={selected}
+                  onClick={() => toggleDfgVariant(setDfgCausalVariants, name)}>{name}</button>;
+              })}
+            </div>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Activity attribute</span>
+              <input type="text" value={dfgActivityAttribute}
+                disabled={!dfgActivityOptionsActive}
+                onChange={(event) => setDfgActivityAttribute(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Timestamp attribute</span>
+              <input type="text" value={dfgTimestampAttribute}
+                disabled={!dfgTimestampOptionsActive}
+                onChange={(event) => setDfgTimestampAttribute(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>DFG window</span>
+              <input type="number" min={0} step={1} value={dfgWindow}
+                disabled={!dfgFrequencyOptionsActive}
+                onChange={(event) => setDfgWindow(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Performance aggregation</span>
+              <select value={dfgPerformanceAggregation}
+                disabled={!dfgPerformanceOptionsActive}
+                onChange={(event) => setDfgPerformanceAggregation(event.target.value as NonNullable<MinerOptions["dfgPerformanceAggregation"]>)}>
+                {(["mean", "median", "min", "max", "stdev", "sum", "raw_values", "all"] as const).map((name) => <option key={name} value={name}>{name.replaceAll("_", " ")}</option>)}
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>Start timestamp attribute <small>(optional; completion timestamp default)</small></span>
+              <input type="text" placeholder="completion timestamp"
+                value={dfgStartTimestampAttribute}
+                disabled={!dfgPerformanceOptionsActive}
+                onChange={(event) => setDfgStartTimestampAttribute(event.target.value)} />
+            </label>
+            <DiscoveryVectorInput label="DFG case attributes" mode={dfgAttributesMode}
+              legacyValue={dfgCaseAttributes} literalValue={dfgAttributesJson}
+              onMode={setDfgAttributesMode} onLegacy={setDfgCaseAttributes}
+              onLiteral={setDfgAttributesJson} disabled={!dfgCaseAttributeOptionsActive}/>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field filters-field-wide">
+              <span>Business-hour slots <small>(weekly seconds, start-end pairs)</small></span>
+              <input type="text" placeholder="25200-61200,111600-147600"
+                value={dfgBusinessHourSlots}
+                disabled={!dfgPerformanceOptionsActive || !dfgBusinessHours}
+                onChange={(event) => setDfgBusinessHourSlots(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>DFG flags</span>
+              <label className="checkbox-field"><input type="checkbox"
+                checked={dfgKeepOncePerCase}
+                disabled={!dfgFrequencyOptionsActive}
+                onChange={(event) => setDfgKeepOncePerCase(event.target.checked)} /> keep each edge once per case</label>
+              <label className="checkbox-field"><input type="checkbox"
+                checked={dfgBusinessHours}
+                disabled={!dfgPerformanceOptionsActive}
+                onChange={(event) => setDfgBusinessHours(event.target.checked)} /> use business hours</label>
+              <label className="checkbox-field"><input type="checkbox"
+                checked={dfgReturnNodeAttributes}
+                disabled={!dfgCaseAttributeOptionsActive}
+                onChange={(event) => setDfgReturnNodeAttributes(event.target.checked)} /> return node attributes</label>
+            </label>
+          </div>
+
+          <div className="filters-activities">
+            <span className="filters-field-label">
+              Correlation mining <small>(optional; select any variants to include)</small>
+            </span>
+            <div className="filter-chips" role="group" aria-label="Correlation-miner variants">
+              {correlationNames.map((name) => {
+                const selected = correlationVariants.has(name);
+                return <button type="button" key={name}
+                  className={selected ? "filter-chip active" : "filter-chip"}
+                  aria-pressed={selected}
+                  onClick={() => toggleDfgVariant(setCorrelationVariants, name)}>
+                  {name.replaceAll("_", " ")}
+                </button>;
+              })}
+            </div>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Correlation activity attribute</span>
+              <input type="text" placeholder="concept:name"
+                value={correlationActivityAttribute}
+                disabled={correlationVariants.size === 0}
+                onChange={(event) =>
+                  setCorrelationActivityAttribute(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Correlation completion timestamp attribute</span>
+              <input type="text" placeholder="time:timestamp"
+                value={correlationTimestampAttribute}
+                disabled={correlationVariants.size === 0}
+                onChange={(event) =>
+                  setCorrelationTimestampAttribute(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Correlation case-id attribute</span>
+              <input type="text" placeholder="case:concept:name"
+                value={correlationCaseIdAttribute}
+                disabled={correlationVariants.size === 0}
+                onChange={(event) =>
+                  setCorrelationCaseIdAttribute(event.target.value)} />
+            </label>
+          </div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Correlation start timestamp attribute</span>
+              <input type="text" placeholder="complete timestamp"
+                value={correlationStartTimestampAttribute}
+                disabled={correlationVariants.size === 0}
+                onChange={(event) =>
+                  setCorrelationStartTimestampAttribute(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Split sample size</span>
+              <input type="number" min={1} step={1}
+                value={correlationSampleSize}
+                disabled={!correlationSplitOptionsActive}
+                onChange={(event) => setCorrelationSampleSize(event.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Correlation flags</span>
+              <label className="checkbox-field"><input type="checkbox"
+                checked={correlationExactTimeMatching}
+                disabled={!correlationExactOptionsActive}
+                onChange={(event) =>
+                  setCorrelationExactTimeMatching(event.target.checked)} /> exact time matching</label>
+            </label>
+          </div>
 
           <div className="filters-activities">
             <span className="filters-field-label">
@@ -4079,60 +4140,6 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-subhead">LTL trace filter</div>
-          <label className="filters-field"><span>Exact LTL container</span><select value={ltlExactKind} onChange={e=>{const kind=e.target.value as "values"|"options";onExactEdit?.();setLtlExactKind(kind);}}><option value="values">Ordered values with scalar options</option><option value="options">All seven native options</option></select></label>
-          <ExactLiteralInput label={ltlExactKind==="options"?"Complete seven-field LTL options":"Ordered LTL values"} value={ltlExact} onChange={setLtlExact}/>
-          <fieldset disabled={ltlFullExact}>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Predicate variant</span>
-              <select value={ltlVariant} onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlVariant(e.target.value as LtlVariant | "");}}>
-                <option value="">off</option>
-                <option value="eventually_follows">eventually follows</option>
-                <option value="a_next_b_next_c">A next B next C</option>
-                <option value="four_eyes_principle">four-eyes principle</option>
-                <option value="attr_value_different_persons">different persons</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>Attribute key <small>(blank = activity)</small></span>
-              <input type="text" value={ltlAttributeKey} disabled={!ltlVariant && !ltlExactActive}
-                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlAttributeKey(e.target.value);}} />
-            </label>
-            <label className="filters-field filters-field-wide">
-              <span>Ordered values <small>(comma-separated)</small></span>
-              <input type="text" placeholder="A, B" value={ltlAttributeValues} disabled={!ltlVariant || ltlExactActive}
-                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlAttributeValues(e.target.value);}} />
-            </label>
-            <label className="filters-field">
-              <span>Match polarity</span>
-              <select value={ltlPositive ? "positive" : "negative"} disabled={!ltlVariant && !ltlExactActive}
-                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlPositive(e.target.value === "positive");}}>
-                <option value="positive">positive (keep matches)</option>
-                <option value="negative">negative (drop matches)</option>
-              </select>
-            </label>
-          </div>
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Resource key <small>(blank = resource)</small></span>
-              <input type="text" value={ltlResourceKey} disabled={!ltlExactActive && (!ltlVariant || ltlVariant === "eventually_follows" || ltlVariant === "a_next_b_next_c")}
-                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlResourceKey(e.target.value);}} />
-            </label>
-            <label className="filters-field filters-check">
-              <input type="checkbox" checked={ltlEnableTimestamp}
-                disabled={!ltlExactActive && (!ltlVariant || ltlVariant !== "eventually_follows")}
-                onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlEnableTimestamp(e.target.checked);}} />
-              <span>Enable timestamp bounds</span>
-            </label>
-            <label className="filters-field filters-field-wide">
-              <span>Timestamp bounds <small>(min:max pairs)</small></span>
-              <input type="text" placeholder="0:10,0:30" value={ltlTimestampBounds}
-                disabled={!ltlEnableTimestamp && !ltlExactActive} onChange={(e) => {if(ltlExactActive)onExactEdit?.();setLtlTimestampBounds(e.target.value);}} />
-            </label>
-          </div>
-
-          </fieldset>
           <div className="filters-subhead">Temporal &amp; behavioral discovery</div>
           <div className="filters-row">
             <label className="filters-field">
@@ -4469,6 +4476,8 @@ export function Filters({
             </label>
           </div>
 
+          </div>
+          </Advanced>
           {(temporalValidationError || ltlValidationError || segmentValidationError ||
             pathValidationError || caseDurationValidationError || caseSelectionValidationError ||
             numericAttributeValidationError || topActivitiesValidationError ||

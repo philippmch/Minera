@@ -271,6 +271,8 @@ export interface CsvOptions {
   caseColumn?: string;
   activityColumn?: string;
   timestampColumn?: string;
+  resourceColumn?: string;
+  lifecycleColumn?: string;
   delimiter?: string;
   xesVariant?: "iterparse" | "line_by_line" | "iterparse_mem_compressed" |
     "iterparse_20" | "chunk_regex" | "rustxes";
@@ -672,7 +674,7 @@ export type MineOptions = CsvOptions & FilterOptions & MinerOptions & MiningInpu
 export function mineFormEntries(options: MineOptions): Array<[string, string]> {
   if (options.miningInputFormat === "table") {
     options = {...options};
-    for (const key of ["caseColumn", "activityColumn", "timestampColumn", "delimiter", "xesVariant", "xesCaseAttribute", "xesActivityAttribute", "xesTimestampAttribute", "xesResourceAttribute", "xesLifecycleAttribute", "xesRequireTimestamp", "xesTimestampSort", "xesReverseSort", "xesMaxTraces", "xesAttributesToRead", "xesMaxDecompressedBytes"] as const) delete options[key];
+    for (const key of ["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn", "delimiter", "xesVariant", "xesCaseAttribute", "xesActivityAttribute", "xesTimestampAttribute", "xesResourceAttribute", "xesLifecycleAttribute", "xesRequireTimestamp", "xesTimestampSort", "xesReverseSort", "xesMaxTraces", "xesAttributesToRead", "xesMaxDecompressedBytes"] as const) delete options[key];
   }
   if (options.declareConsideredActivities !== undefined && options.declareConsideredActivitiesExact !== undefined)
     throw new Error("Choose either comma-separated or literal Declare considered activities.");
@@ -692,6 +694,8 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
   if (options.caseColumn) add("case_column", options.caseColumn);
   if (options.activityColumn) add("activity_column", options.activityColumn);
   if (options.timestampColumn) add("timestamp_column", options.timestampColumn);
+  if (options.resourceColumn) add("resource_column", options.resourceColumn);
+  if (options.lifecycleColumn) add("lifecycle_column", options.lifecycleColumn);
   if (options.delimiter) add("delimiter", options.delimiter);
   if (options.xesVariant) {
     const variants = ["iterparse", "line_by_line", "iterparse_mem_compressed",
