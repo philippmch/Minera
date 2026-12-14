@@ -8312,16 +8312,21 @@ void csv_import_matches_reference_dataframe_flow() {
   // ISO cells keep their spelling.
   assert((stamps("1,A,2024-01-02T10:00:00\n1,B,2024-01-02 11:00\n") ==
           V{"A=2024-01-02T10:00:00", "B=2024-01-02 11:00"}));
-  // Month-first when ambiguous, day-first when the first number exceeds 12,
-  // decided per cell rather than from the first value.
+  // A column whose cells show only the day-first order (a first number
+  // above 12) is read day-first as a whole (round KH, a deliberate
+  // divergence: pandas' mixed format reads each ambiguous cell month-first).
   assert((stamps("1,A,01/02/2024 10:00\n1,B,13/01/2024 11:00\n") ==
-          V{"A=2024-01-02 10:00:00", "B=2024-01-13 11:00:00"}));
-  assert((stamps("1,A,13/01/2024 10:00\n1,B,01/02/2024 11:00\n") ==
-          V{"B=2024-01-02 11:00:00", "A=2024-01-13 10:00:00"}));
-  assert((stamps("1,A,01.02.2024 10:00\n1,B,13.02.2024 11:00:05\n") ==
-          V{"A=2024-01-02 10:00:00", "B=2024-02-13 11:00:05"}));
-  assert((stamps("1,A,02-01-2024 10:00\n1,B,13-01-2024 11:00\n") ==
           V{"B=2024-01-13 11:00:00", "A=2024-02-01 10:00:00"}));
+  assert((stamps("1,A,13/01/2024 10:00\n1,B,01/02/2024 11:00\n") ==
+          V{"A=2024-01-13 10:00:00", "B=2024-02-01 11:00:00"}));
+  assert((stamps("1,A,01.02.2024 10:00\n1,B,13.02.2024 11:00:05\n") ==
+          V{"A=2024-02-01 10:00:00", "B=2024-02-13 11:00:05"}));
+  assert((stamps("1,A,02-01-2024 10:00\n1,B,13-01-2024 11:00\n") ==
+          V{"A=2024-01-02 10:00:00", "B=2024-01-13 11:00:00"}));
+  // With both orders present each cell is read on its own, as pandas does:
+  // month-first when ambiguous, day-first when the first number exceeds 12.
+  assert((stamps("1,A,01/02/2024 10:00\n1,B,13/01/2024 11:00\n1,C,01/14/2024 12:00\n") ==
+          V{"A=2024-01-02 10:00:00", "B=2024-01-13 11:00:00", "C=2024-01-14 12:00:00"}));
   assert((stamps("1,A,1/2/2024 10:00:00 PM\n1,B,1/3/2024 12:30 AM\n") ==
           V{"A=2024-01-02 22:00:00", "B=2024-01-03 00:30:00"}));
   assert((stamps("1,A,2024-01-02 10:00\n1,B,01/03/2024 11:00\n") ==

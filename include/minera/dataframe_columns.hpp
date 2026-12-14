@@ -49,6 +49,10 @@ struct DataFrameColumn {
   // spellings their text, values rather than NaN (round IU/IV, observed
   // black-box). Only for ordinary attribute columns.
   bool literal_text = false;
+  // A CSV date column of European numeric dates, read day-first as a whole
+  // (round KH; see csv_date_order.hpp). Unlike pandas, which reads each
+  // ambiguous cell month-first.
+  bool day_first = false;
 };
 
 // The event columns of a log's frame. For a CSV log (csv_text) the cells are

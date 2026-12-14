@@ -2456,19 +2456,6 @@ function AlignmentResultView({
 
   return (
     <div className="conformance reveal">
-      {(alignments.variant || alignments.alignment_variant || alignments.diagnostics) && (
-        <section className="panel conf-panel align-diagnostics">
-          <div className="panel-head">
-            <h2>Alignment run</h2>
-            <span className="panel-meta">{(alignments.variant ?? alignments.alignment_variant)?.replaceAll("_", " ") ?? "legacy export"}</span>
-          </div>
-          {alignments.diagnostics && (
-            <div className="align-diagnostics-grid">
-              {alignmentDiagnosticItems(alignments.diagnostics).map(([label, value]) => <span key={label}><strong>{label}</strong>{numberFormat.format(value)}</span>)}
-            </div>
-          )}
-        </section>
-      )}
       {alignments.activity_attribute &&
         alignments.activity_attribute !== "concept:name" && (
           <p className="conf-inline-note">
@@ -2626,6 +2613,20 @@ function AlignmentResultView({
           </ol>
         )}
       </section>
+      {/* The search counters matter for tuning only, so they follow the results. */}
+      {(alignments.variant || alignments.alignment_variant || alignments.diagnostics) && (
+        <section className="panel conf-panel align-diagnostics">
+          <div className="panel-head">
+            <h2>Alignment run</h2>
+            <span className="panel-meta">{(alignments.variant ?? alignments.alignment_variant)?.replaceAll("_", " ") ?? "legacy export"}</span>
+          </div>
+          {alignments.diagnostics && (
+            <div className="align-diagnostics-grid">
+              {alignmentDiagnosticItems(alignments.diagnostics).map(([label, value]) => <span key={label}><strong>{label}</strong>{numberFormat.format(value)}</span>)}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 #include "minera/dataframe_format.hpp"
+#include "minera/csv_date_order.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -473,6 +474,20 @@ bool all_date_eligible(const EventTable& table, std::size_t column,
   if (is_numeric_dtype(dtype)) return false;
   bool nanosecond_column = false;
   bool outside_nanoseconds = false;
+  // European numeric dates: day-first for the whole column when only
+  // day-first cells tell the order, as the CSV importer reads them.
+  bool day_only = false, month_only = false;
+  if (!format || *format == "mixed")
+    for (const auto& row : table.rows) {
+      if (column >= row.size() || cell_missing(row[column]) || numeric_kind(*row[column])) continue;
+      switch (numeric_date_order_evidence(attribute_text(*row[column]))) {
+        case DateOrderEvidence::kDayFirst: day_only = true; break;
+        case DateOrderEvidence::kMonthFirst: month_only = true; break;
+        case DateOrderEvidence::kNone: break;
+      }
+      if (month_only) break;
+    }
+  const ScopedDayFirstDates day_first_dates(day_only && !month_only);
   for (const auto& row : table.rows) {
     if (column >= row.size()) return false;
     if (cell_missing(row[column])) {

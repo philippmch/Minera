@@ -15,7 +15,7 @@ vi.mock("../src/ocel-io", async (original) => {
   };
 });
 
-import { convertedOrigin, gunzipFile, ocelXmlFormat, openableLogFile, openedFileRoute, sourceBytesLabel, sourceDisplayName } from "../src/opened-log-file";
+import { convertedOrigin, gunzipFile, isOcelCsvHeader, ocelXmlFormat, openableLogFile, openedFileRoute, sourceBytesLabel, sourceDisplayName, unsupportedLogFileMessage, utf8TableFile } from "../src/opened-log-file";
 import { LOG_FILE_ACCEPT } from "../src/components/ui";
 import { OcelIoWorkspace } from "../src/components/OcelIoWorkspace";
 
@@ -99,6 +99,41 @@ describe("opened log files with pm4py extensions", () => {
     expect(await openableLogFile(json)).toBe(json);
     expect(await openableLogFile(csv)).toBe(csv);
     expect(ocelIo.requested).toHaveLength(3);
+  });
+
+  it("opens pm4py's OCEL CSV export as an object-centric log", async () => {
+    expect(isOcelCsvHeader("\uFEFFocel:eid,ocel:timestamp,ocel:activity,ocel:type:order\ne1,2020-01-01,A,['o1']")).toBe(true);
+    expect(isOcelCsvHeader("case_id,activity,timestamp\nocel:eid,ocel:activity,ocel:timestamp")).toBe(false);
+    const ocel = await openableLogFile(new File(["ocel:eid,ocel:timestamp,ocel:activity,ocel:type:order\ne1,1980-01-01 00:00:00,Create,['o1']\n"], "example_log.csv"));
+    expect(ocel.name).toBe("example_log.csv.json");
+    expect(sourceDisplayName(ocel)).toBe("example_log.csv");
+    expect(ocelIo.requested).toEqual([{ format: "csv", name: "example_log.csv" }]);
+  });
+
+  it("explains spreadsheets, models and documents instead of mining them as CSV", async () => {
+    expect(unsupportedLogFileMessage("orders.xlsx")).toMatch(/Save the sheet as CSV/);
+    expect(unsupportedLogFileMessage("Orders.XLS")).toMatch(/spreadsheet/);
+    expect(unsupportedLogFileMessage("model.pnml")).toMatch(/process model, not an event log/);
+    expect(unsupportedLogFileMessage("diagram.bpmn")).toMatch(/process model/);
+    expect(unsupportedLogFileMessage("report.pdf")).toMatch(/not an event log/);
+    for (const name of ["log.csv", "log.xes", "log.xes.gz", "log.jsonocel", "export.json", "log.txt"])
+      expect(unsupportedLogFileMessage(name)).toBeNull();
+    await expect(openableLogFile(new File(["PK"], "orders.xlsx"))).rejects.toThrow(/Save the sheet as CSV/);
+    expect(ocelIo.requested).toHaveLength(0);
+  });
+
+  it("re-encodes a Windows-1252 CSV as UTF-8 and keeps UTF-8 files as they are", async () => {
+    const latin = new File([new Uint8Array([0x46, 0x61, 0x6c, 0x6c, 0x3b, 0x41, 0x6b, 0x74, 0x69, 0x76, 0x69, 0x74, 0xe4, 0x74, 0x0a, 0x31, 0x3b, 0x50, 0x72, 0xfc, 0x66, 0x75, 0x6e, 0x67, 0x20, 0x80, 0x0a])], "export.csv", { type: "text/csv" });
+    const converted = await utf8TableFile(latin);
+    expect(converted).not.toBe(latin);
+    expect(converted.name).toBe("export.csv");
+    expect(await converted.text()).toBe("Fall;Aktivität\n1;Prüfung €\n");
+    const utf8 = new File(["Fall;Aktivität\n1;Prüfung\n"], "export.csv");
+    expect(await utf8TableFile(utf8)).toBe(utf8);
+    // A character cut at the 1 MiB sample's end is not taken for Windows-1252.
+    const cut = new File(["a".repeat((1 << 20) - 1) + "ä\n"], "long.csv");
+    expect(await utf8TableFile(cut)).toBe(cut);
+    expect(await (await openableLogFile(latin)).text()).toContain("Prüfung");
   });
 
   it("shows a converted OCEL source under its uploaded name with the original byte size", async () => {

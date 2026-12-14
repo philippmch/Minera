@@ -1,6 +1,7 @@
 #include "minera/csv_event_log_importer.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/dataframe_columns.hpp"
+#include "minera/csv_date_order.hpp"
 #include "minera/pandas_read_csv.hpp"
 
 #include <algorithm>
@@ -236,6 +237,62 @@ bool is_reference_na_token(std::string_view value) {
 // recognized shapes are rewritten to ISO. Shapes outside the grammar below
 // (time-only cells, partial dates, named zones other than UTC/GMT, epoch
 // numbers) count as unconvertible.
+
+// Day-first numeric dates (deliberate divergence from pm4py, round KH).
+// pandas' to_datetime(format="mixed") reads every cell on its own, so in a
+// column of European dates ("26.01.2026 19:31", "05.01.2026 08:00") the cells
+// whose first two numbers are both at most 12 are read month-first while the
+// others are read day-first: the log silently gets wrong dates. When a
+// column's cells show the day-first order (a first number of 13..31 before a
+// month) and none shows the month-first order (a second number of 13..31),
+// the importer reads the whole column day-first. Set for one column's
+// conversion by ScopedDayFirstDates; every A/B/C reading below consults it.
+thread_local bool g_day_first_dates = false;
+
+// Whether a numeric A/B/C date with leading numbers `first` and `second`
+// (neither a year) is read day-first.
+bool day_first_numbers(unsigned first, unsigned second) {
+  return first > 12 || (g_day_first_dates && second <= 12);
+}
+
+}  // namespace
+
+DateOrderEvidence numeric_date_order_evidence(std::string_view text) {
+  std::size_t at = 0;
+  while (at < text.size() && (text[at] == ' ' || text[at] == '\t')) ++at;
+  const auto number = [&](unsigned& value, std::size_t max_digits) {
+    std::size_t count = 0;
+    value = 0;
+    while (at < text.size() && text[at] >= '0' && text[at] <= '9') {
+      if (++count > max_digits) return std::size_t{0};
+      value = value * 10 + static_cast<unsigned>(text[at] - '0');
+      ++at;
+    }
+    return count;
+  };
+  unsigned first = 0, second = 0, year = 0;
+  if (number(first, 2) == 0 || at >= text.size()) return DateOrderEvidence::kNone;
+  const char separator = text[at];
+  if (separator != '.' && separator != '/' && separator != '-') return DateOrderEvidence::kNone;
+  ++at;
+  if (number(second, 2) == 0 || at >= text.size() || text[at] != separator)
+    return DateOrderEvidence::kNone;
+  ++at;
+  const auto year_digits = number(year, 4);
+  if (year_digits != 2 && year_digits != 4) return DateOrderEvidence::kNone;
+  if (first == 0 || second == 0) return DateOrderEvidence::kNone;
+  if (first > 12 && first <= 31 && second <= 12) return DateOrderEvidence::kDayFirst;
+  if (second > 12 && second <= 31 && first <= 12) return DateOrderEvidence::kMonthFirst;
+  return DateOrderEvidence::kNone;
+}
+
+ScopedDayFirstDates::ScopedDayFirstDates(bool day_first) : previous_(g_day_first_dates) {
+  g_day_first_dates = day_first;
+}
+
+ScopedDayFirstDates::~ScopedDayFirstDates() { g_day_first_dates = previous_; }
+
+namespace {
 
 struct TimestampTokens {
   std::string_view text;
@@ -580,7 +637,7 @@ std::optional<NormalizedTimestamp> normalize_reference_timestamp_shapes(
         day = static_cast<int>(y);
       } else {
         year = *reference_year(y, year_digits, year_joined);
-        if (first > 12) {
+        if (day_first_numbers(first, second)) {
           day = static_cast<int>(first);
           month = static_cast<int>(second);
         } else {
@@ -880,7 +937,7 @@ std::optional<NormalizedTimestamp> normalize_reference_timestamp_shapes(
     };
     if (a > 31) {
       year = year_of(a); month = static_cast<int>(b); day = static_cast<int>(c);
-    } else if (a > 12) {
+    } else if (day_first_numbers(a, b)) {
       day = static_cast<int>(a); month = static_cast<int>(b); year = year_of(c);
     } else {
       month = static_cast<int>(a); day = static_cast<int>(b); year = year_of(c);
@@ -1008,7 +1065,7 @@ std::optional<std::string> reference_numeric_date(std::string_view text) {
   const unsigned a = components[0].value, b = components[1].value, c = components[2].value;
   unsigned y = 0, m = 0, d = 0;
   if (a > 31 || year_index == 0) { y = a; m = b; d = c; }
-  else if (a > 12) { d = a; m = b; y = c; }
+  else if (day_first_numbers(a, b)) { d = a; m = b; y = c; }
   else { m = a; d = b; y = c; }
   const int year = y < 100 && years == 0 ? expand_two_digit_year(y) : static_cast<int>(y);
   if (year < 1 || year > 9999 || m < 1 || m > 12 || d < 1 ||
@@ -1606,7 +1663,7 @@ std::optional<std::string> reference_numeric_cell_date(std::string_view text) {
     }
     if (matched && month >= 0 && day >= 0 && year >= 1000) {
       if (month >= 1 && month <= 31 && day >= 1 && day <= 31 && (month <= 12 || day <= 12)) {
-        if (month > 12 && swap) std::swap(month, day);
+        if (swap && (month > 12 || (g_day_first_dates && day <= 12))) std::swap(month, day);
         if (valid(year, month, day)) return spell(year, month, day, std::nullopt);
       }
       return std::nullopt;
@@ -1749,7 +1806,7 @@ std::optional<std::string> reference_numeric_cell_date(std::string_view text) {
     else { m = ymd[0]; d = ymd[1]; }
   } else if (ymd.size() == 3) {
     if (ymd[0] > 31 || year_index == std::size_t{0}) { y = ymd[0]; m = ymd[1]; d = ymd[2]; }
-    else if (ymd[0] > 12) { d = ymd[0]; m = ymd[1]; y = ymd[2]; }
+    else if (ymd[0] > 12 || (g_day_first_dates && ymd[1] <= 12)) { d = ymd[0]; m = ymd[1]; y = ymd[2]; }
     else { m = ymd[0]; d = ymd[1]; y = ymd[2]; }
   }
   if (y && *y < 100 && !century) y = expand_two_digit_year(static_cast<unsigned>(*y));
@@ -2691,6 +2748,20 @@ CsvEventData import_csv_event_data_impl(
       }
       return any && !(nanoseconds && outside);
     };
+    // Whether a column's present cells show only the day-first order.
+    const auto day_first_cells = [](const std::vector<std::string>& cells,
+                                    const std::vector<std::optional<std::string>>& present) {
+      bool day_only = false;
+      for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (!present[i]) continue;
+        switch (numeric_date_order_evidence(cells[i])) {
+          case DateOrderEvidence::kDayFirst: day_only = true; break;
+          case DateOrderEvidence::kMonthFirst: return false;
+          case DateOrderEvidence::kNone: break;
+        }
+      }
+      return day_only;
+    };
     const auto nanosecond_cells = [](const std::vector<std::string>& cells,
                                      const std::vector<std::optional<std::string>>& present) {
       for (std::size_t i = 0; i < cells.size(); ++i) {
@@ -2760,9 +2831,14 @@ CsvEventData import_csv_event_data_impl(
       column.missing_cell = std::any_of(typed.text.begin(), typed.text.end(),
                                         [](const std::optional<std::string>& cell) { return !cell; });
       column.integer_cells = float_integer_cells(column.type, cells, typed.text);
-      if (column.type == DataFrameColumnType::kString && date_cells(cells, typed.text)) {
-        column.type = DataFrameColumnType::kDate;
-        column.nanoseconds = nanosecond_cells(cells, typed.text);
+      if (column.type == DataFrameColumnType::kString) {
+        const bool day_first = day_first_cells(cells, typed.text);
+        const ScopedDayFirstDates day_first_dates(day_first);
+        if (date_cells(cells, typed.text)) {
+          column.type = DataFrameColumnType::kDate;
+          column.nanoseconds = nanosecond_cells(cells, typed.text);
+          column.day_first = day_first;
+        }
       }
       if (literal && column.type == DataFrameColumnType::kString && role == FirstClassAttributeRole::kNone) {
         // Round IU (observed black-box): read_csv keeps such a column's
@@ -2851,9 +2927,14 @@ CsvEventData import_csv_event_data_impl(
       column.missing_cell = std::any_of(typed.text.begin(), typed.text.end(),
                                         [](const std::optional<std::string>& cell) { return !cell; });
       column.integer_cells = float_integer_cells(column.type, cells, typed.text);
-      if (column.type == DataFrameColumnType::kString && date_cells(cells, typed.text)) {
-        column.type = DataFrameColumnType::kDate;
-        column.nanoseconds = nanosecond_cells(cells, typed.text);
+      if (column.type == DataFrameColumnType::kString) {
+        const bool day_first = day_first_cells(cells, typed.text);
+        const ScopedDayFirstDates day_first_dates(day_first);
+        if (date_cells(cells, typed.text)) {
+          column.type = DataFrameColumnType::kDate;
+          column.nanoseconds = nanosecond_cells(cells, typed.text);
+          column.day_first = day_first;
+        }
       }
       // Round IW (observed black-box): a case: column read_csv keeps as
       // written (ints past int64 beside a gap or a negative cell) holds its
@@ -2963,6 +3044,22 @@ CsvEventData import_csv_event_data_impl(
                          numeric_timestamps();
     return reference_timestamp(timestamp, padded, numeric);
   };
+  // European numeric dates: the whole column day-first when only day-first
+  // cells disambiguate it (see g_day_first_dates).
+  bool day_first_column = false;
+  if (timestamp_index) {
+    bool day_only = false, month_only = false;
+    for (const auto& row : pending) {
+      switch (numeric_date_order_evidence(row.event.timestamp)) {
+        case DateOrderEvidence::kDayFirst: day_only = true; break;
+        case DateOrderEvidence::kMonthFirst: month_only = true; break;
+        case DateOrderEvidence::kNone: break;
+      }
+      if (month_only) break;
+    }
+    day_first_column = day_only && !month_only;
+  }
+  const ScopedDayFirstDates day_first_dates(day_first_column);
   if (reference_batch && timestamp_index) {
     for (const auto& row : pending) {
       poll();
@@ -3188,7 +3285,10 @@ CsvEventData import_csv_event_data_impl(
     // The timestamp column (and its copy) is in nanoseconds when any data row
     // has a cell below the microsecond (round BO; nanosecond_column).
     for (auto& column : frame_columns->columns)
-      if (column.role == FirstClassAttributeRole::kTimestamp) column.nanoseconds = nanosecond_column;
+      if (column.role == FirstClassAttributeRole::kTimestamp) {
+        column.nanoseconds = nanosecond_column;
+        column.day_first = day_first_column;
+      }
     // format_dataframe's "@@index" and "@@case_index": each kept row's place
     // in the sorted frame and its case's place (observed black-box).
     std::size_t rows = 0;
@@ -3274,11 +3374,13 @@ EventAttribute csv_dataframe_cell(const DataFrameColumn& column, const std::stri
         if (signed_cell(cell.value, integer) == IntegerCell::kFits) cell.typed_value = integer;
       }
       break;
-    case DataFrameColumnType::kDate:
+    case DataFrameColumnType::kDate: {
       // A text column format_dataframe converted to dates.
+      const ScopedDayFirstDates day_first_dates(column.day_first);
       if (const auto parsed = reference_mixed_timestamp(text))
         if (auto date = csv_utc_date_cell(key, parsed->text)) return std::move(*date);
       break;
+    }
     case DataFrameColumnType::kString:
       break;
   }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KG (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KH (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,47 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KH, the second usability round. It fixed KG's top item and kept
+walking flows on realistic files:
+
+- European CSV dates ("26.01.2026 19:31") were read month-first wherever
+  both numbers were at most 12, as pandas' `to_datetime(format="mixed")`
+  does, so the sample written as dd.mm.yyyy opened with 68 variants. A
+  column whose cells show only the day-first order is now read day-first
+  as a whole (deliberate divergence, "Review KH1" in the parity doc;
+  `csv_date_order.hpp`, `DataFrameColumn::day_first`,
+  `minera_review_kh1_tests`). dd.mm.yyyy, dd/mm/yyyy and US mm/dd/yyyy
+  versions of the sample now open identical to the ISO one in every view,
+  the Dataframe DFG included.
+- pm4py's OCEL CSV export (`ocel:eid`, `ocel:activity`, `ocel:timestamp`)
+  failed with "CSV column not found: case_id"; it now opens as an
+  object-centric log, like OCEL XML and SQLite.
+- A CSV saved by Excel on Windows (Windows-1252) showed "Aktivit\ufffdt"
+  and failed; non-UTF-8 CSVs are re-encoded in the browser.
+- German, Dutch, Spanish and French headers ("Fall", "Aktivität",
+  "Zeitstempel", "Ressource", "Zaak ID", "Fecha", ...) are mapped like
+  the English ones (accent-insensitive).
+- Excel workbooks, process models (.pnml, .bpmn, .ptml) and documents
+  dropped on the start page said "CSV column not found: case_id" or "XES
+  document root is <pnml>"; they now say what to do instead.
+- The Event log view's XES writer options and the alignment search
+  counters sat above the results; both are folded or moved below.
+
+Checked, nothing to fix: Search and embeddings (token hashing ranks the
+cases holding the query first), Transform (feature matrix on teleclaims in
+5 s), Anonymize (SACOFA release), OCEL JSON/XML/SQLite uploads, dark mode,
+820 px and 390 px windows (no horizontal overflow), and a 155,100-event
+CSV (opens in about 4 s, views switch in under 1 s, alignments on the
+Inductive model 1.9 s).
+
+Next round (KI): keep walking. Ideas: durations in the Dataframe DFG and
+other advanced tables print raw seconds ("72,001.666667s"); OCEL CSV with
+European dates still follows pandas' first-cell format guess; the "Open
+in source inspector" button after a failed upload gets the original
+(not re-encoded) file; event log times of XES logs print ".000Z"; the
+standalone start-page tools on realistic files; error messages of the
+model tools; very large XES uploads (memory).
 
 Round KG, the first usability round. It walked the main frontend flows
 with Playwright on the bundled sample and on realistic logs (pm4py's

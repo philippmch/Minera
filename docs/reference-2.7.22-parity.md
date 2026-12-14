@@ -39649,3 +39649,24 @@ The object that names an activity where equal objects of two types meet
 | gxB, Polars lazy frame, Heuristics++ (400) | 42 differing | 0 |
 | gxE, both shapes, Heuristics++ (400) | 51 differing | 0 |
 | gxB, pandas, Heuristics++ with its other options (1,000) | equal | equal |
+
+## Review KH1: European numeric dates in CSV uploads, a deliberate divergence (2026-12-14)
+
+pm4py 2.7.22 converts a CSV timestamp column with pandas'
+`to_datetime(format="mixed")`, which reads every cell on its own: a cell
+whose first two numbers are both at most 12 is read month-first, a cell
+whose first number is 13 to 31 day-first. A column of European dates
+("26.01.2026 19:31", "05.02.2026 08:00") therefore mixes both readings and
+the log is silently wrong: the bundled sample written as dd.mm.yyyy opened
+with 68 variants instead of 7 and a range from 2026-01-02 to 2026-12-05.
+
+Minera now reads such a column day-first as a whole when some of its cells
+can only be day-first (`26.01.2026`, `13/2/26`) and none can only be
+month-first (`01/26/2026`). Columns with no telling cell, US columns, and
+columns that show both orders keep pandas' per-cell reading. The rule
+applies to the event log's timestamp column, to every other text column
+the batch import converts to dates (each decided on its own cells), to the
+frame cells pandas-style analyses read (`DataFrameColumn::day_first`) and
+to `format_dataframe`'s mixed conversion. `minera_review_kh1_tests`
+covers it; no reference bank mixes such cells, so the banks are unchanged.
+OCEL CSV timestamps still follow pandas' format guess from the first cell.

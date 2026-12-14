@@ -3,7 +3,8 @@
 // is mined as CSV or XES (gzip bytes are read as gzip XES). pm4py's own OCEL
 // extensions and gzip CSV need a step first, so they do not end up on the CSV
 // path: OCEL XML and SQLite are imported into standard OCEL JSON, and a gzip
-// CSV/TSV is decompressed in the browser.
+// CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
+// ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "as_is";
@@ -71,28 +72,65 @@ export async function gunzipFile(file: Blob, name: string, type = "text/csv", si
   }
 }
 
-/** The file to open in place of `file`: converted when its extension needs it, otherwise itself. */
+/** pm4py's OCEL CSV export names its event columns ocel:eid, ocel:activity and ocel:timestamp. */
+export function isOcelCsvHeader(head: string): boolean {
+  const line = head.replace(/^\uFEFF/, "").split(/\r?\n/, 1)[0] ?? "";
+  return ["ocel:eid", "ocel:activity", "ocel:timestamp"].every(name => line.includes(name));
+}
+
+/** Why a file cannot be opened as a log, for files people often try (spreadsheets, models, documents); null otherwise. */
+export function unsupportedLogFileMessage(name: string): string | null {
+  if (/\.(xlsx|xlsm|xlsb|xls|ods|numbers)$/i.test(name))
+    return "spreadsheet files cannot be opened directly. Save the sheet as CSV (UTF-8) and open that file.";
+  if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
+    return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
+  if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg|zip|7z|rar)$/i.test(name))
+    return "this is not an event log. Open a CSV, XES or OCEL file.";
+  return null;
+}
+
+/**
+ * A CSV whose bytes are not UTF-8 (Excel's "CSV" on Windows saves Windows-1252) re-encoded as UTF-8, so
+ * "Aktivität" stays readable instead of failing or turning into replacement characters; otherwise the file itself.
+ */
+export async function utf8TableFile(file: File): Promise<File> {
+  const head = new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer());
+  try {
+    // stream: a multi-byte character cut at the end of the slice is not an error.
+    new TextDecoder("utf-8", {fatal: true}).decode(head, {stream: true});
+    return file;
+  } catch {
+    const text = new TextDecoder("windows-1252").decode(await file.arrayBuffer());
+    return new File([text], file.name, {type: file.type || "text/csv"});
+  }
+}
+
+/** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
-  const route = openedFileRoute(file.name);
+  const unsupported = unsupportedLogFileMessage(file.name);
+  if (unsupported) throw new Error(unsupported);
+  let route: OpenedFileRoute | "ocel_csv" = openedFileRoute(file.name);
+  // An OCEL CSV would otherwise be mined as a case log and fail on its missing case column.
+  if (route === "as_is" && /\.csv$/i.test(file.name) && isOcelCsvHeader(await file.slice(0, 1 << 16).text())) route = "ocel_csv";
   if (route === "gzip_table") {
     const name = file.name.replace(/\.gz$/i, "");
-    return gunzipFile(file, name, /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv", signal);
+    return utf8TableFile(await gunzipFile(file, name, /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv", signal));
   }
-  if (route === "ocel_xml" || route === "ocel_sqlite") {
-    const format = route === "ocel_sqlite" ? "sqlite" : ocelXmlFormat(await file.slice(0, 1 << 16).text());
+  if (route === "ocel_xml" || route === "ocel_sqlite" || route === "ocel_csv") {
+    const format = route === "ocel_sqlite" ? "sqlite" : route === "ocel_csv" ? "csv" : ocelXmlFormat(await file.slice(0, 1 << 16).text());
     const run = await requestOcelIo({ ...defaultOcelIo("import"), format }, file, undefined, signal);
     // The OCEL views post their source as JSON; the name keeps the original, and the views show where it came from.
     const converted = new File([importedOcelFile(run)], `${file.name}.json`, { type: "application/json" });
     convertedOrigins.set(converted, { name: file.name, size: file.size });
     return converted;
   }
-  return file;
+  return /\.(csv|tsv|txt)$/i.test(file.name) ? utf8TableFile(file) : file;
 }
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }
 const convertedOrigins = new WeakMap<File, ConvertedOrigin>();
-/** Where `file` came from when it was converted on opening; undefined for a file opened as uploaded. */
+/** Where `file` came from when it was converted on opening (OCEL XML, SQLite or CSV); undefined for a file opened as uploaded. */
 export const convertedOrigin = (file: File): ConvertedOrigin | undefined => convertedOrigins.get(file);
 /** The name to show for an opened source: the uploaded file's own name, also for a converted one. */
 export const sourceDisplayName = (file: File): string => convertedOrigins.get(file)?.name ?? file.name;

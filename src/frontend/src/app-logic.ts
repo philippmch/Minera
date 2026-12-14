@@ -423,13 +423,14 @@ export function delimiterForHeader(name: string, header: string, rows: readonly 
 type CsvRoleColumns = {caseColumn?: string; activityColumn?: string; timestampColumn?: string; resourceColumn?: string; lifecycleColumn?: string};
 
 // Header names the importer reads without being told (exact spelling), and the
-// names other tools export for each role (compared without case, spaces or
-// punctuation), most specific first.
+// names other tools export for each role (compared without case, accents,
+// spaces or punctuation), English first, then German, Dutch, Spanish and
+// French spellings, most specific first.
 const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
-  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid"]},
-  {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation"]},
-  {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime"]},
-  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "performer", "originator", "employee", "agent", "actor"]},
+  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fall", "fallid", "fallnummer", "vorgang", "vorgangsid", "vorgangsnummer", "zaak", "zaakid", "caso", "idcaso", "cas", "idcas", "dossier"]},
+  {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation", "aktivitat", "tatigkeit", "ereignis", "activiteit", "actividad", "activite"]},
+  {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime", "zeitstempel", "zeitpunkt", "datumuhrzeit", "datum", "tijdstempel", "tijdstip", "fechahora", "fecha", "horodatage", "dateheure"]},
+  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "performer", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur"]},
   {role: "lifecycleColumn", native: ["lifecycle", "lifecycle:transition"], common: ["lifecycle", "lifecycletransition", "transition"]},
 ];
 
@@ -439,7 +440,7 @@ const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonl
  * A role whose native name is in the header gets nothing (the importer finds it), and no column serves two roles.
  */
 export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
-  const normalize = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normalize = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const taken = new Set<string>();
   const result: CsvRoleColumns = {};
   for (const {native} of CSV_ROLE_NAMES) for (const name of native) if (names.includes(name)) taken.add(name);

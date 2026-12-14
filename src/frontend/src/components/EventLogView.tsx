@@ -132,13 +132,22 @@ export function XesButton({ dataset, available = true }: { dataset: string; avai
 
   return (
     <span className="pnml-export">
-      <select aria-label="XES export variant" value={variant} onChange={(event) => setVariant(event.target.value as "line_by_line" | "etree")}>
-        <option value="line_by_line">Line by line</option>
-        <option value="etree">Element tree</option>
-      </select>
       <label><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
-      <label><input aria-label="Infer XES metadata" type="checkbox" checked={inferMetadata} onChange={(event) => setInferMetadata(event.target.checked)} /> infer metadata</label>
-      <label><input aria-label="Preserve null markers" type="checkbox" checked={preserveNulls} onChange={(event) => setPreserveNulls(event.target.checked)} /> preserve null markers</label>
+      {/* The writer's own settings rarely matter; they stay folded beside the download. */}
+      <details className="dfg-options">
+        <summary>XES options</summary>
+        <div className="dfg-options-grid">
+          <label>
+            Writer
+            <select aria-label="XES export variant" value={variant} onChange={(event) => setVariant(event.target.value as "line_by_line" | "etree")}>
+              <option value="line_by_line">Line by line</option>
+              <option value="etree">Element tree</option>
+            </select>
+          </label>
+          <label><input aria-label="Infer XES metadata" type="checkbox" checked={inferMetadata} onChange={(event) => setInferMetadata(event.target.checked)} /> infer metadata</label>
+          <label><input aria-label="Preserve null markers" type="checkbox" checked={preserveNulls} onChange={(event) => setPreserveNulls(event.target.checked)} /> preserve null markers</label>
+        </div>
+      </details>
       <button className="btn-ghost" onClick={download} disabled={busy || !available} title={available ? undefined : UNAVAILABLE_EXPORT} aria-describedby={available ? undefined : EXPORT_NOTE_ID}>
         {busy ? "Exporting…" : "Download log as XES"}
       </button>
