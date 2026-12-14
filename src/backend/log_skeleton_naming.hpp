@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "log_skeleton_typed.hpp"
 #include "minera/log_skeleton.hpp"
 
 namespace minera::detail {
@@ -152,6 +153,52 @@ inline void name_log_skeleton_pairs(LogSkeletonModel& model, std::vector<LogSkel
       deviation.relation.target = rename(deviation.relation.target, target->second);
     }
   }
+}
+
+// Round JZ (observed black-box): on a pandas frame pm4py's never_together
+// keys its pairs by the activity counts' objects (value_counts: each class's
+// first object in the frame's row order, the rows without a case id too),
+// and activ_freq each class by the first case's object (groupby order), the
+// counts' object for a class that case lacks. `row_first` and `first_case`
+// map a class label to str() of that object; a label printed as its object
+// stays, another takes the object's text (trailing U+001F apart from the
+// other classes' labels).
+inline void name_log_skeleton_classes(LogSkeletonModel& model, const std::map<std::string, std::string>& row_first,
+                                      const std::map<std::string, std::string>& first_case) {
+  if (row_first.empty()) return;
+  const auto trailing = [](const std::string& label) {
+    const auto end = label.find_last_not_of('\x1f');
+    return label.substr(end == std::string::npos ? 0 : end + 1);
+  };
+  std::map<std::string, std::string> taken;
+  for (const auto& [label, shown] : row_first) taken.try_emplace(label, label);
+  const auto name = [&](const std::string& label, const std::map<std::string, std::string>& objects) {
+    const auto found = objects.find(label);
+    if (found == objects.end()) return label;
+    const auto tail = trailing(label);
+    if (label.substr(0, label.size() - tail.size()) == found->second) return label;
+    auto out = found->second + tail;
+    while (true) {
+      const auto [at, added] = taken.try_emplace(out, label);
+      if (added || at->second == label) return out;
+      out += '\x1f';
+    }
+  };
+  for (auto& pair : model.never_together) {
+    pair.source = name(pair.source, row_first);
+    pair.target = name(pair.target, row_first);
+  }
+  std::map<std::string, std::vector<std::size_t>> frequencies;
+  for (auto& [label, counts] : model.activ_freq)
+    frequencies.emplace(name(label, first_case.contains(label) ? first_case : row_first), std::move(counts));
+  model.activ_freq = std::move(frequencies);
+}
+
+// name_log_skeleton_pairs then name_log_skeleton_classes on a frame's objects.
+inline void name_log_skeleton_frame(LogSkeletonModel& model, std::vector<LogSkeletonConformance>& conformance,
+                                    const LogSkeletonFrameObjects& objects) {
+  name_log_skeleton_pairs(model, conformance, objects.labels, objects.printed, {}, {});
+  name_log_skeleton_classes(model, objects.row_first, objects.first_case);
 }
 
 }  // namespace minera::detail

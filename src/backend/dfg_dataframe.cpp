@@ -1540,11 +1540,32 @@ std::optional<TypedCost> typed_cost(const EventTable& table, const DfgTableOptio
   const bool typed_frame = detail::g_xes_frame_labels && !g_csv_frame;
   if (!csv_pandas && !typed_frame) return std::nullopt;
   const auto& name = *options.cost_attribute;
+  TypedCost result;
+  result.polars = polars;
+  // Round JZ (observed black-box): format_dataframe's case:concept:name
+  // and concept:name copies are pandas StringDtype columns ("string"), the
+  // str of each case or activity cell, without gaps (it drops such rows).
+  if (csv_pandas && (name == "concept:name" || name == "case:concept:name") &&
+      std::find(table.columns.begin(), table.columns.end(), name) == table.columns.end()) {
+    const auto selector = optional_selector(table, name, SelectorRole::kGeneric);
+    const auto role = name == "concept:name" ? FirstClassAttributeRole::kActivity : FirstClassAttributeRole::kCaseId;
+    result.dtype = "string";
+    for (const auto& row : table.rows) {
+      TypedCost::Cell cell;
+      const auto* field = row_cell(row, table, selector, role);
+      if (!field || field->is_null) {
+        result.gaps = true;
+      } else {
+        cell.kind = 's';
+        cell.text = field->value;
+      }
+      result.cells.push_back(std::move(cell));
+    }
+    return result;
+  }
   const auto found = std::find(table.columns.begin(), table.columns.end(), name);
   if (found == table.columns.end()) return std::nullopt;
   const auto at = static_cast<std::size_t>(found - table.columns.begin());
-  TypedCost result;
-  result.polars = polars;
   const auto set_cell = [&](TypedCost::Cell& cell, const python::Scalar& scalar) {
     switch (scalar.kind) {
       case python::Scalar::Kind::kInt: {
@@ -1895,14 +1916,14 @@ std::optional<std::map<std::pair<std::string, std::string>, double>> typed_cost_
   // pandas. A text column without gaps keeps pandas' str dtype, a date
   // column without gaps its datetime64 dtype: both refuse the arithmetic
   // aggregations by their dtype, kept rows or not.
-  const bool str_dtype = cost.dtype == "str" && !cost.gaps;
+  const bool str_dtype = (cost.dtype == "str" || cost.dtype == "string") && !cost.gaps;
   const bool date_dtype = cost.dtype == "date" && !cost.gaps;
   if (str_dtype) {
     if (agg == "count" || agg == "size") return counts(false);
     if (agg == "nunique") return counts(true);
     if (agg == "mean" || agg == "median" || agg == "std" || agg == "var" || agg == "sem" || agg == "skew" ||
         agg == "prod" || agg == "all")
-      throw std::invalid_argument("TypeError: dtype 'str' does not support operation '" +
+      throw std::invalid_argument("TypeError: dtype '" + cost.dtype + "' does not support operation '" +
                                   (agg == "all" ? std::string("mean") : agg) + "'");
     throw declared();
   }

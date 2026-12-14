@@ -991,6 +991,15 @@ std::optional<LogSkeletonFrameObjects> log_skeleton_xes_frame_objects(const Even
       printed.push_back(xes_frame_activity_label(cell));
     }
   }
+  if (!frame.polars) {
+    for (std::size_t row = 0; row < frame.typed->cells.size() && row < frame.labels.size(); ++row)
+      if (!frame.typed->cells[row].missing)
+        objects.row_first.try_emplace(frame.labels[row], xes_frame_activity_label(frame.typed->cells[row]));
+    if (!frame.groups.empty())
+      for (const auto row : frame.groups.front())
+        if (!frame.typed->cells[row].missing)
+          objects.first_case.try_emplace(frame.labels[row], xes_frame_activity_label(frame.typed->cells[row]));
+  }
   return objects;
 }
 

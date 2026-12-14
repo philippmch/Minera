@@ -308,7 +308,7 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
       if (skeleton_objects) {
         auto named = *skeleton_shown;
         std::vector<minera::LogSkeletonConformance> none;
-        minera::detail::name_log_skeleton_pairs(named, none, skeleton_objects->labels, skeleton_objects->printed, {}, {});
+        minera::detail::name_log_skeleton_frame(named, none, *skeleton_objects);
         return minera::serialize_active_source_skeleton_json(named);
       }
     }
@@ -357,8 +357,7 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
       if (skeleton_objects && skeleton_shown) {
         auto named = *skeleton_shown;
         auto named_frame = frame;
-        minera::detail::name_log_skeleton_pairs(named, named_frame, skeleton_objects->labels, skeleton_objects->printed,
-                                                {}, {});
+        minera::detail::name_log_skeleton_frame(named, named_frame, *skeleton_objects);
         return minera::serialize_active_source_skeleton_json(named, &named_frame);
       }
       return minera::serialize_active_source_skeleton_json(shown, &frame);
@@ -525,6 +524,48 @@ std::optional<minera::MinimumSelfDistances> xes_shape_minimum_self_distances(
     const MinedSession& session, const minera::MinimumSelfDistanceOptions& options) {
   if (options.variant != minera::MinimumSelfDistanceVariant::kLog || !session.active_source) return std::nullopt;
   const auto kind = session.active_source->selected_kind();
+  // Round JZ (observed black-box): on a lazyframe session pm4py converts the
+  // LazyFrame by its rows (collect().to_dicts()): every event holds every
+  // column (a gap None, one object that repeats), glued by its
+  // case:concept:name cell in row order, its cells as the Polars copy holds
+  // them (an object column str() of each cell: 1, 1.0 and True apart).
+  // frame_keyed_footprints_log reads that EventLog (KeyError for a column
+  // the frame lacks or a case: column); a CSV upload reads format_dataframe's
+  // Polars copy (typed_csv_frame_table).
+  if (kind == minera::EventDataKind::kLazyEventTable) {
+    const auto& source = *session.active_source;
+    const std::string key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
+    std::optional<minera::EventLog> keyed;
+    std::vector<std::vector<std::string>> printed;
+    if (source.file().format == "csv") {
+      const auto copy = typed_csv_frame_table(source, true);
+      if (!copy) return std::nullopt;
+      keyed = table_keyed_frame_log(*copy, true, "case:concept:name", key, &printed);
+    } else if (source.file().format == "xes") {
+      keyed = frame_keyed_footprints_log(source, "case:concept:name", key, &printed);
+    }
+    if (!keyed) return std::nullopt;
+    auto keyed_options = options;
+    keyed_options.activity_key = "concept:name";
+    auto distances = minera::MinimumSelfDistanceLogDiscovery::apply(*keyed, keyed_options);
+    // The alphabet names a class by its first object in the EventLog's
+    // order (traces by first row, events in row order): -0.0 before 0.0.
+    std::map<std::string, std::string> first;
+    for (std::size_t t = 0; t < keyed->traces.size() && t < printed.size(); ++t)
+      for (std::size_t e = 0; e < keyed->traces[t].events.size() && e < printed[t].size(); ++e)
+        first.try_emplace(keyed->traces[t].events[e].activity, printed[t][e]);
+    for (auto& distance : distances) {
+      const auto found = first.find(distance.activity);
+      if (found == first.end()) continue;
+      const auto end = distance.activity.find_last_not_of('\x1f');
+      const auto base = end == std::string::npos ? std::string() : distance.activity.substr(0, end + 1);
+      if (base == found->second) continue;
+      auto name = found->second + distance.activity.substr(base.size());
+      while (name != distance.activity && first.contains(name)) name += '\x1f';
+      distance.activity = name;
+    }
+    return distances;
+  }
   if (kind != minera::EventDataKind::kEventStream && kind != minera::EventDataKind::kEventTable) return std::nullopt;
   // A CSV upload's frame and its EventStream convert to the EventLog of the
   // log shape (format_dataframe's cells, cases by id): its distances.

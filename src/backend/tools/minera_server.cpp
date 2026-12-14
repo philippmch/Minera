@@ -3298,6 +3298,10 @@ minera::FootprintsDiscoveryOptions footprints_discovery_options(
 // event's activity is its cell's Python object: one more label per value
 // Python tells apart (named apart with trailing \x1f), a dict unhashable.
 // nullopt: a kind frame_typed_activities does not model.
+std::optional<minera::EventLog> table_keyed_frame_log(const minera::EventTable& table, bool polars,
+                                                      const std::string& case_key,
+                                                      const std::string& activity_key,
+                                                      std::vector<std::vector<std::string>>* printed = nullptr);
 std::optional<minera::EventLog> frame_keyed_footprints_log(const minera::ActiveEventSource& source,
                                                            const std::string& case_key,
                                                            const std::string& activity_key,
@@ -3308,6 +3312,15 @@ std::optional<minera::EventLog> frame_keyed_footprints_log(const minera::ActiveE
       polars ? &materialized.emplace(source.checked_lazy().materialize()) : &source.checked_table();
   std::optional<minera::EventTable> storage;
   const auto& table = minera::detail::xes_frame_present_columns(*raw, storage, polars);
+  return table_keyed_frame_log(table, polars, case_key, activity_key, printed);
+}
+
+// frame_keyed_footprints_log on a given frame table (round JZ: a CSV
+// upload's Polars copy, typed_csv_frame_table, too).
+std::optional<minera::EventLog> table_keyed_frame_log(const minera::EventTable& table, bool polars,
+                                                      const std::string& case_key,
+                                                      const std::string& activity_key,
+                                                      std::vector<std::vector<std::string>>* printed) {
   const auto column_of = [&](const std::string& name) -> std::optional<std::size_t> {
     const auto found = std::find(table.columns.begin(), table.columns.end(), name);
     if (found == table.columns.end()) return std::nullopt;
@@ -10045,7 +10058,7 @@ void handle_constraint_discovery(const httplib::Request& request,
                                                                                   shown.options, options);
         auto named = *shown.model;
         if (shown.objects)
-          minera::detail::name_log_skeleton_pairs(named, checked, shown.objects->labels, shown.objects->printed, {}, {});
+          minera::detail::name_log_skeleton_frame(named, checked, *shown.objects);
         frame_skeleton_result = minera::serialize_active_source_skeleton_json(named, &checked);
       } else if (!other_key && outcomes.contains("log_skeleton_conformance")) {
         frame_skeleton_result = outcomes.at("log_skeleton_conformance").first;

@@ -32,6 +32,10 @@ namespace minera::detail {
 // name_log_skeleton_pairs. nullopt unless the column is typed.
 struct LogSkeletonFrameObjects {
   std::vector<std::vector<std::string>> labels, printed;
+  // Round JZ: str() of each class's first object in the frame's row order
+  // (value_counts' keys) and in the first case of the groupby (pandas only;
+  // empty on Polars), for name_log_skeleton_classes.
+  std::map<std::string, std::string> row_first, first_case;
 };
 [[nodiscard]] std::optional<LogSkeletonFrameObjects> log_skeleton_xes_frame_objects(const EventDataView& data,
                                                                                    const LogSkeletonOptions& options);

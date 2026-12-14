@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JY (2026-11-05 to 2026-12-13, cloud container)
+## Review-fix loop, rounds T–JZ (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15244,6 +15244,86 @@ The 16 manifests replay all 2,673 responses unchanged.
 Full build 0 errors; full ctest 767/767 (-j3, 19 min), then the new JY test via
 ctest; the final binary replays all 2,673 responses unchanged.
 Harness and probes: `review-harness/round-jy/`.
+
+Round JZ re-reviewed JY. JY's CI run 49177025570 passed on every job,
+Windows included.
+JZ1 /api/mine's minimum self-distances on lazyframe sessions: pm4py's
+EventLog variant converts the LazyFrame by its rows (collect().to_dicts()),
+so every event holds every column (a gap None, one object that repeats),
+cases are glued by case:concept:name in row order and the cells are the
+Polars copy's (an object column str() of each cell: 1, 1.0 and True apart,
+'False' for a bool beside a gap); a class is named by its first object in
+the EventLog's order (-0.0 before 0.0). Minera ran the variant on the
+session's prepared log: "'K'"/"'n'" for a column some events lack, other
+distances and spellings. `xes_shape_minimum_self_distances` now reads
+`frame_keyed_footprints_log` (XES) or `table_keyed_frame_log` over
+`typed_csv_frame_table(source, true)` (CSV) there. Sweeps (`jz/ct/xact4.py`
+SHAPE=lazyframe, `jz/ct/csvmsd2.py`, `jz/runlz.sh`): jxX keyed by n 36 of
+60 differing, by concept:name 2; jj banks K1..K6 (18 lanes) up to 119 of
+120; CSV banks jvA/jvB/jvC/jwA/jsL keyed by K 39..156 errors per lane; all
+0 after (jxA keyed by `activity` 60 of 60 equal).
+JZ2 pm4py's log skeleton on a pandas frame keys never_together by the
+activity counts' objects (value_counts: a class's first object in the
+frame's row order, rows without a case id too) and activ_freq by the first
+case's objects (the counts' object for a class that case lacks). Minera
+named both by the first object in groupby order (jxX "mixed" files: 5
+where pm4py prints 5.0). `log_skeleton_xes_frame_objects` records both
+(`row_first`, `first_case`) and `name_log_skeleton_frame` renames them
+after the HO pair naming (/api/mine and its conformance, the
+discover-constraints conformance key). `jj/ct/xeskm.py` KEYS=n OPTS=ls_n:
+4 of 60 before, 0 after; jj banks K1..K6 on the frame and the Polars copy,
+CSV banks keyed by K unchanged.
+JZ3 /api/dfg-dataframe's pandas cost keyed by a CSV upload's concept:name
+or case:concept:name: format_dataframe's copies are StringDtype columns,
+so pandas counts them for count, size and nunique and raises "dtype
+'string' does not support operation 'mean'" (median, std, var, sem, skew,
+prod; `all` names mean). Minera failed with "cost values must be finite
+numbers" or, on a literal numeric activity column (ivA), summed the
+texts. `typed_cost` now reads the selector's column as dtype "string"
+there. `iv/ct/dfgagg.py` (ivL/ivA, 19 aggregations): 340 differing
+errors, 54 results where pm4py raises and 26 other values before; 0 after
+except the text-valued aggregations (min, max, sum, first, last,
+raw_values), which keep the route's own error as for XES (JSON carries no
+texts). K1..K6 lanes unchanged.
+Declared: the heuristics, inductive and Declare sort errors' operand order
+on mixed object columns (jxX 12 of 60, CSV jvA Declare 88 of 160) follows
+pm4py's set iteration order, which changes with PYTHONHASHSEED (seed 2
+flips jvA/v000) and with a NaN's hash: the invariant contract (both raise
+the TypeError) holds. The key `activity` on XES uploads whose events hold
+the attribute (jxA: session routes, /api/discover-graph,
+/api/analyze-behavior, token replay) still aliases concept:name where
+every event holds it: the alias sits in about 30 core selectors, a
+whole-path change. The log skeleton on a pandas frame whose only missing
+key cells are a valueless None that pairs with nothing (jjN/f2005 K3):
+pm4py's KeyError comes only from equivalence or directly_follows pairs,
+Minera raises it for any missing cell (1 of 720 lanes). DFG cost keyed by
+time:timestamp: pm4py answers mean Timestamps the JSON does not carry.
+Suite: the new JZ test (`minera_server_review_jz_tests`, 200 cases, 171
+fail on JY's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay all 2,673 responses unchanged.
+Full build 0 errors; full ctest 769/769 (-j3, 19 min, the new JZ test included);
+the final binary replays all 2,673 responses unchanged.
+Harness and probes: `review-harness/round-jz/`.
+
+Next round (KA) should start by re-reviewing round JZ:
+
+- JZ's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- the minimum self-distances' other variants (pandas, Polars) on lazyframe
+  and stream sessions keyed by typed columns; the log skeleton workbench
+  and LS conformance names on mixed frames (JZ2 covered /api/mine);
+- the DFG table's other measures keyed by the standard copies
+  (performance with cost, `both`) on CSV and XES frames;
+- the key `activity` where every XES event holds the attribute (the
+  whole-path item);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: cycle time with an explicit start key on lazy frames,
+  timestamp keys naming non-date CSV columns, the features' input order
+  for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round JZ (kept for its older items):
 
 Next round (JZ) should start by re-reviewing round JY:
 
