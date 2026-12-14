@@ -1,7 +1,7 @@
 import { RawJsonDetails } from "./RawJsonDetails";
 import {useEffect, useRef, useState} from "react";
 import {MINING_SOURCE_SELECTORS, miningSourceFormFromDescriptor, type ActiveMiningSourceDescriptor} from "../active-mining-source";
-import {MONTE_CARLO_DURATION_DISTRIBUTIONS, MONTE_CARLO_OPERATIONS, MONTE_CARLO_OPTION_EXAMPLE, MONTE_CARLO_OPTION_FIELDS, MONTE_CARLO_PNML_CONTROLS, MonteCarloRequestGate, defaultMonteCarloForm, monteCarloAllTablesCsv, monteCarloEditOption, monteCarloNeedsLog, monteCarloOptions, monteCarloReport, monteCarloSummary, monteCarloTableFileName, monteCarloXesFile, runMonteCarloWorkbench, type MonteCarloForm, type MonteCarloOperation, type MonteCarloOptionKey, type MonteCarloRun} from "../monte-carlo-workbench";
+import {MONTE_CARLO_DURATION_DISTRIBUTIONS, MONTE_CARLO_OPERATIONS, MONTE_CARLO_OPTION_EXAMPLE, MONTE_CARLO_OPTION_FIELDS, MONTE_CARLO_PNML_CONTROLS, MonteCarloRequestGate, defaultMonteCarloForm, monteCarloAllTablesCsv, monteCarloEditOption, monteCarloNeedsLog, monteCarloOptions, monteCarloReport, monteCarloIncompleteNote, monteCarloSummary, monteCarloTableFileName, monteCarloXesFile, runMonteCarloWorkbench, type MonteCarloForm, type MonteCarloOperation, type MonteCarloOptionKey, type MonteCarloRun} from "../monte-carlo-workbench";
 import {diagnosticCsv} from "../model-diagnostics";
 import {nativeCell, nativeJson} from "../native-json";
 import {nativeResponseRequest} from "../native-response";
@@ -9,12 +9,94 @@ import {TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS} from ".
 import {WORKFLOW_INPUT_XES_VARIANTS, workflowInputNativeBytes} from "../workflow-input-workbench";
 import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
+import {Advanced} from "./ui";
+import {defaultModelExchange, requestModelExchange, type ModelFormat} from "../model-exchange";
+import {formatDuration} from "../types";
+import {learnedLogSetup} from "../log-setup";
 
 const labels: Record<MonteCarloOperation, string> = {simulate_net: "Simulate an original Petri net", simulate_log: "Simulate with fitting from an original log", fit_options: "Fit simulation options from an original log", fit_then_simulate: "Fit options, then simulate the original net"};
 interface OperationState {form: MonteCarloForm; model: File | null; log: File | null; returned: MonteCarloRun | null; failed: MonteCarloRun | null;}
 const initialState = (log: File | null) => Object.fromEntries(MONTE_CARLO_OPERATIONS.map(operation => [operation, {form: defaultMonteCarloForm(operation), model: null, log, returned: null, failed: null}])) as Record<MonteCarloOperation, OperationState>;
 function reuseSource(form: MonteCarloForm, source: ActiveMiningSourceDescriptor): MonteCarloForm {const mapped = miningSourceFormFromDescriptor(source); return {...form, inputFormat: mapped.format, selectors: mapped.selectors, suppliedSelectors: mapped.supplied, importFields: mapped.importFields};}
-export function MonteCarloWorkspace({file: original = null, source = null, onOpenLog}: {file?: File | null; source?: ActiveMiningSourceDescriptor | null; onOpenLog?: (file: File) => void}) {
+/** A BPMN or PTML model becomes the PNML the simulation reads; a PNML file is used as it is. */
+export async function simulationPnml(model: File, signal?: AbortSignal): Promise<File> {
+  const suffix = model.name.split(".").at(-1)?.toLowerCase() ?? "";
+  const head = await model.slice(0, 4096).text().catch(() => "");
+  const format: ModelFormat | null = suffix === "bpmn" || /<(\w+:)?definitions\b/.test(head) ? "bpmn" : suffix === "ptml" || /<ptml\b/.test(head) ? "ptml" : null;
+  if (!format) return model;
+  const run = await requestModelExchange(model, {...defaultModelExchange(), format, output: "inspect"}, signal);
+  if (!run.result.pnml) throw new Error(`Minera could not turn ${model.name} into a Petri net to simulate.`);
+  return new File([run.result.pnml], model.name.replace(/\.[^.]+$/, "") + ".pnml", {type: "application/xml"});
+}
+type Timing = "open-log" | "log-file" | "fixed";
+/** Midnight UTC today, so simulated cases carry plausible dates instead of January 1970. */
+const todayStart = () => Math.floor(Date.now() / 86_400_000) * 86_400;
+const minutes = (value: string, label: string): number => {const number = Number(value); if (!value.trim() || !Number.isFinite(number) || number < 0) throw new Error(`${label} must be a number of minutes, 0 or more.`); return number * 60;};
+/** The plain simulation: a model, where the timing comes from, how many cases. Everything else keeps its default. */
+function SimpleSimulation({initialModel, original, source, onOpenLog}: {initialModel: File | null; original: File | null; source: ActiveMiningSourceDescriptor | null; onOpenLog?: (file: File) => void}) {
+  const [model, setModel] = useState<File | null>(initialModel), [timing, setTiming] = useState<Timing>(original ? "open-log" : "fixed"), [logFile, setLogFile] = useState<File | null>(null);
+  const [cases, setCases] = useState("100"), [step, setStep] = useState("60"), [arrival, setArrival] = useState("30");
+  const [pending, setPending] = useState(false), [error, setError] = useState<string | null>(null), [run, setRun] = useState<MonteCarloRun | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {if (!original && timing === "open-log") setTiming("fixed");}, [original, timing]);
+  const reset = () => {controller.current?.abort(); controller.current = null; setPending(false); setRun(null); setError(null);};
+  const simulate = async () => {
+    if (!model) return; reset(); const abort = new AbortController(); controller.current = abort; setPending(true);
+    try {
+      const count = Number(cases); if (!Number.isInteger(count) || count < 1 || count > 100000) throw new Error("Cases to simulate must be a whole number from 1 to 100,000.");
+      const log = timing === "open-log" ? original : timing === "log-file" ? logFile : null;
+      if (timing !== "fixed" && !log) throw new Error("Choose the event log to learn the timing from.");
+      const options: Record<string, unknown> = {simulations: count, start: todayStart()};
+      if (timing === "fixed") {options.default_duration_seconds = minutes(step, "Each step takes"); options.case_arrival_seconds = minutes(arrival, "A new case starts every");}
+      let form = defaultMonteCarloForm(timing === "fixed" ? "simulate_net" : "simulate_log");
+      if (timing === "open-log" && source) form = reuseSource(form, source);
+      if (log) {const setup = await learnedLogSetup(log, form.importFields); form = {...form, importFields: setup.importFields}; Object.assign(options, setup.keys);}
+      form = {...form, optionsJson: JSON.stringify(options)};
+      const pnml = await simulationPnml(model, abort.signal);
+      const result = await runMonteCarloWorkbench(pnml, log, form, abort.signal, true);
+      if (controller.current !== abort) return;
+      if (result.value.error) setError(monteCarloSummary(result.value)); else setRun(result);
+    } catch (cause) {if (controller.current === abort && !abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));}
+    finally {if (controller.current === abort) {controller.current = null; setPending(false);}}
+  };
+  const simulatedLog = () => new File([monteCarloXesFile(run!)], (model?.name.replace(/\.[^.]+$/, "") || "model") + "-simulated.xes", {type: "application/xml"});
+  const diagnostics = run?.value.result?.diagnostics as Record<string, unknown> | undefined, xes = run?.value.exports.generated_xes ?? null;
+  const events = xes ? (xes.match(/<event[\s>]/g) ?? []).length : 0, simulated = Number(diagnostics?.simulated_cases ?? 0), completed = Number(diagnostics?.completed_cases ?? 0), median = Number(diagnostics?.median_case_execution_seconds ?? NaN);
+  return <section className="panel monte-carlo-simple" aria-label="Simulate a process model">
+    <div className="panel-head"><h2>Simulate a process model</h2><span className="panel-meta">Monte Carlo · new event log</span></div>
+    <p>Open a PNML net, a BPMN diagram or a PTML tree. Minera plays it out case by case, with timing learned from a real log or fixed durations, and writes a new event log you can open and analyse.</p>
+    <fieldset className="query-fields" disabled={pending}>
+      <div className="query-options">
+        <label className="filters-field"><span>Model</span><input type="file" accept=".pnml,.bpmn,.ptml,.xml" aria-label="Model to simulate" onChange={event => {reset(); setModel(event.target.files?.[0] ?? null);}}/><small>{model ? model.name : "Choose a PNML, BPMN or PTML file"}</small></label>
+        <label className="filters-field"><span>Timing and branch weights</span><select aria-label="Simulation timing" value={timing} onChange={event => {reset(); setTiming(event.target.value as Timing);}}>
+          {original && <option value="open-log">Learn from the open log ({original.name})</option>}
+          <option value="log-file">Learn from another log file</option>
+          <option value="fixed">Fixed durations</option>
+        </select></label>
+        {timing === "log-file" && <label className="filters-field"><span>Log to learn from</span><input type="file" accept=".csv,.tsv,.xes,.gz" aria-label="Log to learn timing from" onChange={event => {reset(); setLogFile(event.target.files?.[0] ?? null);}}/><small>{logFile?.name ?? "CSV or XES with the model's activity names"}</small></label>}
+        {timing === "fixed" && <>
+          <label className="filters-field"><span>Each step takes (minutes)</span><input inputMode="decimal" value={step} onChange={event => {reset(); setStep(event.target.value);}}/></label>
+          <label className="filters-field"><span>A new case starts every (minutes)</span><input inputMode="decimal" value={arrival} onChange={event => {reset(); setArrival(event.target.value);}}/></label>
+        </>}
+        <label className="filters-field"><span>Cases to simulate</span><input inputMode="numeric" value={cases} onChange={event => {reset(); setCases(event.target.value);}}/></label>
+      </div>
+      <button className="btn-open" disabled={!model} onClick={() => void simulate()}>Simulate</button>
+    </fieldset>
+    {pending && <p role="status">Simulating… <button className="btn-ghost" onClick={reset}>Cancel</button></p>}
+    {error && <div className="error-banner" role="alert">{error}</div>}
+    {run && <div className="monte-carlo-outcome" role="status">
+      <p><strong>{simulated.toLocaleString("en-US")} cases simulated · {events.toLocaleString("en-US")} events</strong>{Number.isFinite(median) ? <> · a case takes {formatDuration(median)} (median)</> : null}</p>
+      {completed < simulated && <p className="conf-inline-note">{monteCarloIncompleteNote(run.value)}</p>}
+      <div className="query-actions">
+        {onOpenLog && xes !== null && <button className="btn-open" onClick={() => onOpenLog(simulatedLog())}>Open the simulated log</button>}
+        {xes !== null && <button className="btn-ghost" onClick={() => {const file = simulatedLog(); downloadQueryBlob(file, file.name);}}>Download as XES</button>}
+      </div>
+      <Advanced title="Simulation details" hint="Fitted options, per-case durations and every native table"><MonteCarloInspection run={run} onOpenLog={onOpenLog}/></Advanced>
+    </div>}
+  </section>;
+}
+export function MonteCarloWorkspace({file: original = null, source = null, onOpenLog, initialModel = null}: {file?: File | null; source?: ActiveMiningSourceDescriptor | null; onOpenLog?: (file: File) => void; initialModel?: File | null}) {
   const [operation, setOperation] = useState<MonteCarloOperation>("simulate_net"), [states, setStates] = useState(() => initialState(original));
   const [pending, setPending] = useState(false), [error, setError] = useState<string | null>(null), [editorKey, setEditorKey] = useState<MonteCarloOptionKey>("simulations"), [editorValue, setEditorValue] = useState("100");
   const controller = useRef<AbortController | null>(null), gate = useRef(new MonteCarloRequestGate()), activeOperation = useRef(operation);
@@ -39,6 +121,8 @@ export function MonteCarloWorkspace({file: original = null, source = null, onOpe
   const selectNamed = (key: MonteCarloOptionKey) => {setEditorKey(key); try {const options = monteCarloOptions(form.optionsJson); setEditorValue(Object.hasOwn(options, key) ? typeof options[key] === "number" ? String(nativeCell(options, key)) : nativeJson(options[key]) : MONTE_CARLO_OPTION_FIELDS.find(([name]) => name === key)![2]);} catch {setEditorValue(MONTE_CARLO_OPTION_FIELDS.find(([name]) => name === key)![2]);}};
   const importField = (key: string, value: string) => editForm(current => ({...current, importFields: {...current.importFields, [key]: value}}));
   return <>
+    <SimpleSimulation initialModel={initialModel} original={original} source={source} onOpenLog={onOpenLog}/>
+    <Advanced title="All simulation settings" hint="Every Monte Carlo operation and option as JSON, PNML import settings and source selectors">
     <section className="panel" aria-label="Independent original-model Monte Carlo workbench">
       <div className="panel-head"><h2>Simulate a Petri net</h2><span className="panel-meta">Monte Carlo · fitting · generated event logs</span></div>
       <p>Upload an original PNML model and optionally fit its transition weights and durations from an original event source. Each run retains its own inputs, options, generated events and resource intervals.</p>
@@ -69,6 +153,7 @@ export function MonteCarloWorkspace({file: original = null, source = null, onOpe
     </section>
     {selected.failed && <MonteCarloInspection key={selected.failed.raw + ":failed"} run={selected.failed} failed onOpenLog={onOpenLog} />}
     {selected.returned && <MonteCarloInspection key={selected.returned.raw + ":returned"} run={selected.returned} onOpenLog={onOpenLog} />}
+    </Advanced>
   </>;
 }
 function MonteCarloInspection({run, failed = false, onOpenLog}: {run: MonteCarloRun; failed?: boolean; onOpenLog?: (file: File) => void}) {

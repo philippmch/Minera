@@ -1,5 +1,5 @@
 import {appendNativeMultipartField as appendMonteCarloField} from "./native-multipart";
-import { backendFetch } from "./backend-fetch";
+import { backendFetch, OMIT_PREPARED_LOG_HEADER } from "./backend-fetch";
 import {miningSourceFields, miningSourceHash, type MiningInputFormat, type MiningSourceSelector} from "./active-mining-source";
 import {diagnosticCsv, nativeObjectTables, type DiagnosticTable} from "./model-diagnostics";
 import {nativeCell, nativeJson, parseNativeJson} from "./native-json";
@@ -111,9 +111,10 @@ function submittedValueMatches(expected: unknown, actual: unknown, expectedHolde
   if (object(expected)) return object(actual) && Object.keys(expected).every(name => Object.hasOwn(actual, name) && submittedValueMatches(expected[name], actual[name], expected, actual, name, `${path}/${name}`));
   return expected === actual;
 }
-export async function runMonteCarloWorkbench(model: File, log: File | null, form: MonteCarloForm, signal?: AbortSignal): Promise<MonteCarloRun> {
+/** omitPreparedLog: the plain simulation leaves the fitting source's prepared tables and logs out of the response. */
+export async function runMonteCarloWorkbench(model: File, log: File | null, form: MonteCarloForm, signal?: AbortSignal, omitPreparedLog = false): Promise<MonteCarloRun> {
   if (monteCarloNeedsLog(form.operation) && !log) throw new Error("Choose an original source log for fitting or log-informed simulation."); const effectiveLog = monteCarloNeedsLog(form.operation) ? log : null, fields = monteCarloFields(form, effectiveLog?.name), model_sha256 = await miningSourceHash(model), log_sha256 = effectiveLog ? await miningSourceHash(effectiveLog) : null; signal?.throwIfAborted();
-  const body = new FormData(); body.append("model_file", model); if (effectiveLog) body.append("log", effectiveLog); fields.forEach(([key, raw]) => appendMonteCarloField(body, key, raw)); const path = "/api/monte-carlo-workbench", response = await backendFetch(path, {method: "POST", body, signal}), value = await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
+  const body = new FormData(); body.append("model_file", model); if (effectiveLog) body.append("log", effectiveLog); fields.forEach(([key, raw]) => appendMonteCarloField(body, key, raw)); const path = "/api/monte-carlo-workbench", response = await backendFetch(path, {method: "POST", body, signal, ...(omitPreparedLog ? {headers: {[OMIT_PREPARED_LOG_HEADER]: "1"}} : {})}), value = await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
   if (!isMonteCarloWorkbench(value)) {if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Monte Carlo request failed (${response.status}).`); throw new Error("The server did not return a complete native Monte Carlo envelope.");}
   if (value.operation !== form.operation || value.input_context.model_dataset !== model.name || BigInt(String(nativeCell(value.input_context, "original_model_bytes"))) !== BigInt(model.size) || !value.input_context.model_unchanged || !await sameFile(model, value.model.original_model)) throw new Error("The Monte Carlo response does not retain the submitted original model and operation.");
   if (effectiveLog && value.source) {const original = new Uint8Array(await effectiveLog.arrayBuffer()), captured = monteCarloOriginalSourceBytes(value.source); if (value.source.dataset !== effectiveLog.name || value.source.format !== form.inputFormat || BigInt(String(nativeCell(value.source, "original_input_bytes"))) !== BigInt(effectiveLog.size) || !value.input_context.source_unchanged || original.length !== captured.length || original.some((byte, index) => byte !== captured[index])) throw new Error("The Monte Carlo response does not retain the submitted original source bytes.");} signal?.throwIfAborted();
@@ -131,6 +132,15 @@ export function monteCarloSummary(value: MonteCarloWorkbench): string {if (value
 // those zero entries as marking keys) is never matched by a running case, so
 // every case runs until no transition is enabled and counts as deadlocked even
 // when it ended in the sink. Say so instead of leaving a bare "deadlocked".
+/** Why simulated cases did not reach the final marking, in plain words (the simple simulation's note). */
+export function monteCarloIncompleteNote(value: MonteCarloWorkbench): string {
+  const diagnostics = value.result?.diagnostics as Record<string, unknown> | undefined;
+  if (!diagnostics) return "";
+  const simulated = Number(diagnostics.simulated_cases), completed = Number(diagnostics.completed_cases), limited = Number(diagnostics.step_limited_cases);
+  if (!(completed < simulated)) return "";
+  if (monteCarloFinalMarkingNote(value)) return "No case counts as finished: the model's final marking also lists empty places (as pm4py keeps them), which a running case never matches exactly, so each case runs until no step is enabled. The simulated traces are complete otherwise.";
+  return `${completed === 0 ? "No case" : `${completed.toLocaleString("en-US")} of ${simulated.toLocaleString("en-US")} cases`} reached the model's end.${limited > 0 ? ` ${limited.toLocaleString("en-US")} stopped at the step limit (a loop that kept going).` : ""} The others stopped where no step was enabled; the simulated log shows where.`;
+}
 function monteCarloFinalMarkingNote(value: MonteCarloWorkbench): string {
   const diagnostics = value.result?.diagnostics as Record<string, unknown> | undefined, options = (value as unknown as {configured_options?: Record<string, unknown> | null}).configured_options;
   if (!diagnostics || !options || diagnostics.completed_cases !== 0 || !(Number(diagnostics.deadlocked_cases) > 0)) return "";

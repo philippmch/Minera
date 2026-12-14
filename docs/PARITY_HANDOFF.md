@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KM (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KN (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,68 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KN, the eighth usability round: the expert tools behind "Reference API"
+with real inputs (Petri net analysis, Monte Carlo, Declare), alignment fitness,
+and readable models in Process models. KM's CI run 49390394245 was still
+running at the start; KL's 49366516998 green except a cancelled macOS job.
+
+- Soundness: the Petri net analysis tool only took an exact net JSON. It is
+  now the everyday "Soundness check" (Models group): open a PNML, BPMN or
+  PTML file, Minera draws it (Model files' reader and pool picker) and checks
+  it at once, saying in words whether every case can reach the end, ends
+  cleanly and can use every step; where a case gets stuck (the witness path
+  by activity names), steps that can never occur, unbounded token growth, a
+  net that is not a workflow net, and nets that fail only Woflan's
+  S-coverability (interrupting events' reset arcs). Model files has the same
+  check behind "Check soundness". The reference workbench folds below
+  (`net-soundness.ts`, `SoundnessCheck.tsx`). Real files: running-example
+  BPMN/PNML sound; MIWG A.3.0 unsound (a non-interrupting boundary branch
+  and the main path both reach End Event 1); MIWG C.2.0 behaviourally fine,
+  not S-coverable.
+- Monte Carlo: took a PNML and 27 options as JSON, dates began in January
+  1970 and the result was a wall of native tables. A first panel now takes
+  PNML, BPMN or PTML (converted through Model files' reader), timing learned
+  from the open log or another CSV/XES (Disco column names found, and the
+  fitting's activity/timestamp keys set to the CSV's own column names; with
+  pm4py's defaults a "Case ID, Activity, Complete Timestamp" CSV failed with
+  KeyError 'concept:name'), or fixed step and arrival minutes, starts today,
+  and reports cases, events and the median case duration with "Open the
+  simulated log". "Simulate this model" on Model files and the Soundness
+  check opens it with that model. Expert settings fold below.
+- Declare: the Declare tool needed a hand-written rules JSON and Process
+  models' Declare model had no way out. The model now offers "Download rules
+  (JSON)" and "Check another log against these rules"; the everyday "Declare
+  rules check" tool takes the rules and the open log or another CSV/XES and
+  says how many cases keep every rule and which rules break most often, each
+  in words ("Every “A” is followed later by “B”"). Empty template families
+  are named in one line. Discovery settings fold below the model.
+- Response size: on receipt.xes (4 MB) the Declare workbench answered with
+  273 MB (prepared tables, logs, stream and source XES echoed twice over) in
+  12 s. X-Minera-Omit-Prepared-Log: 1 (round KJ's header) now also trims the
+  Declare and Monte Carlo workbenches (13 MB, 0.5 s); the plain panels send
+  it, the reference workbenches keep the full echo
+  (`minera_server_review_kn_tests`).
+- Alignment fitness: an imported model with silent steps showed 99.997%
+  next to "6 of 6 cases fit" (pm4py's aggregate charges each silent move 1
+  against 10,000 per deviation). When every trace fits the gauge shows 100%
+  and the hint gives the exact value and why; Model quality does the same.
+- Process models: the Petri net opens at a readable size on its source place
+  and the process tree on its root and first child (Fit shows everything),
+  as the process map does. The miner's discovery settings (variant, fields,
+  thresholds) fold below the model instead of standing above it.
+
+Checks: vitest incl. `tests/usability-kn.test.ts`; server target rebuilt,
+`minera_server_review_kn_tests`, fixture replay 2,673 unchanged. No core
+library change, so no full ctest (CI runs it).
+
+Next round (KO): keep walking with realistic files. Ideas: Model files'
+BPMN labels keep line breaks as nothing ("Collapsed&#10;Sub-Process" reads
+"CollapsedSub-Process"); the remaining reference tools (Log skeleton checks,
+Footprints comparison, Model quality, Temporal profiles, Social networks and
+roles, Decision mining, Root cause analysis) with real inputs; Declare
+discovery's default thresholds keep 107 rules on the 6-case running example
+and none of its cases keeps them all.
 
 Round KM, the seventh usability round: Model files, Saved structures and
 Acquire with real files, dark mode and narrow windows. KL's CI run

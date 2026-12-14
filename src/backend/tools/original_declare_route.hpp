@@ -82,12 +82,16 @@ void handle_original_declare_workbench(const httplib::Request& request,
       if (trace) return minera::serialize_declare_workbench_trace_json(*trace);
       return std::string("null");
     };
+    // X-Minera-Omit-Prepared-Log: 1 (the plain Declare check) leaves the
+    // source's prepared tables, logs and stream echoes out: on a 4 MB XES log
+    // they are about 280 MB of the response.
+    const bool light = request.get_header_value("X-Minera-Omit-Prepared-Log") == "1";
     const auto source_snapshot = [&]() {
       if (!source) return std::string("null");
       const auto& s = source->selectors();
       const auto* lazy = source->checked_lazy_if_available();
       std::string lazy_table = "null", lazy_count = "null";
-      if (lazy) {
+      if (lazy && !light) {
         lazy_table = minera::serialize_event_table_input_json(lazy->materialize());
         if (const auto count = lazy->row_count()) lazy_count = std::to_string(*count);
       }
@@ -95,16 +99,16 @@ void handle_original_declare_workbench(const httplib::Request& request,
         ",\"detected_format\":" + quote(source->file().format) + ',' + original_bytes(source->file().bytes) +
         ",\"source_selectors\":{\"case_id_key\":" + quote(s.case_id_key) + ",\"activity_key\":" + quote(s.activity_key) +
         ",\"timestamp_key\":" + quote(s.timestamp_key) + ",\"resource_key\":" + quote(s.resource_key) +
-        ",\"lifecycle_key\":" + quote(s.lifecycle_key) + "},\"input_before\":" + table_json(source->original_table_if_available()) +
-        ",\"input_after\":" + table_json(source->original_table_if_available()) +
-        ",\"checked_table\":" + table_json(source->checked_table_if_available()) +
-        ",\"original_log\":" + log_json(source->original_log_if_available()) +
-        ",\"prepared_log\":" + log_json(source->checked_log_if_available()) +
+        ",\"lifecycle_key\":" + quote(s.lifecycle_key) + "},\"input_before\":" + (light ? "null" : table_json(source->original_table_if_available())) +
+        ",\"input_after\":" + (light ? "null" : table_json(source->original_table_if_available())) +
+        ",\"checked_table\":" + (light ? "null" : table_json(source->checked_table_if_available())) +
+        ",\"original_log\":" + (light ? "null" : log_json(source->original_log_if_available())) +
+        ",\"prepared_log\":" + (light ? "null" : log_json(source->checked_log_if_available())) +
         ",\"log_preparation_error\":" + nullable(source->checked_log_preparation_error()) +
         ",\"flat_projection_error\":" + nullable(source->checked_flat_projection_error()) +
         ",\"selected_shape\":" + quote(active_source_shape(source->selected_kind())) +
         ",\"selected_kind_index\":" + std::to_string(static_cast<int>(source->selected_kind())) +
-        ",\"prepared_stream\":" + (source->checked_stream_if_available() ? minera::serialize_active_source_stream_json(*source->checked_stream_if_available()) : "null") +
+        ",\"prepared_stream\":" + (!light && source->checked_stream_if_available() ? minera::serialize_active_source_stream_json(*source->checked_stream_if_available()) : "null") +
         ",\"prepared_lazy_table\":" + lazy_table + ",\"lazy_row_count\":" + lazy_count +
         ",\"lazy_valid\":" + (lazy ? std::string(flag(lazy->valid())) : std::string("null")) + '}';
     };
@@ -407,7 +411,7 @@ void handle_original_declare_workbench(const httplib::Request& request,
       catch (const std::exception& error) {exports[key + "_error"] = error.what();}
     };
     export_value("model_json", [&] {return minera::serialize_declare_workbench_model_json(model);});
-    if (source && source->checked_log_if_available())
+    if (source && source->checked_log_if_available() && !light)
       export_value("source_xes", [&] {return minera::to_xes(source->checked_log(), "Original Declare source");});
     if (generated)
       export_value("generated_xes", [&] {return minera::to_xes(*generated, "Declare playout");});

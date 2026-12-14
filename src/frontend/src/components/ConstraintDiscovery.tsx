@@ -9,8 +9,9 @@ import { nativeJson } from "../native-json";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { DeclareModel } from "./DeclareModel";
 import { LogSkeletonModel } from "./LogSkeletonModel";
+import { Advanced } from "./ui";
 
-export function ConstraintDiscovery({family,data,available,mining,onOpenLog}:{family:ConstraintFamily;data:MineraExport;available:boolean;mining:boolean;onOpenLog?:(file:File)=>void}) {
+export function ConstraintDiscovery({family,data,available,mining,onOpenLog,onCheckDeclare}:{family:ConstraintFamily;data:MineraExport;available:boolean;mining:boolean;onOpenLog?:(file:File)=>void;onCheckDeclare?:(model:File)=>void}) {
   const [form,setForm]=useState(()=>defaultConstraintForm(family)), [source,setSource]=useState<LogQuerySchema|null>(null), [run,setRun]=useState<ConstraintRun|null>(null);
   const [pending,setPending]=useState(false), [error,setError]=useState<string|null>(null);
   const request=useRef<AbortController|null>(null), schemaRequest=useRef<AbortController|null>(null), sequence=useRef(0);
@@ -21,7 +22,11 @@ export function ConstraintDiscovery({family,data,available,mining,onOpenLog}:{fa
   const change=<K extends keyof ConstraintForm>(key:K,value:ConstraintForm[K])=>setForm(previous=>({...previous,[key]:value}));
   const discover=async()=>{if(!source||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await runConstraintDiscovery(family,form,source,controller.signal);if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
   const families=family === "declare" ? DECLARE_TEMPLATES : SKELETON_FAMILIES;
+  // The model first; discovery settings (thresholds, families, fields) fold below it.
   return <>
+    {pending&&<p role="status">Discovering constraints… <button className="btn-ghost" onClick={cancel}>Cancel constraint discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
+    {run?<ConstraintInspection key={sequence.current} run={run} onOpenLog={onOpenLog} onCheckDeclare={onCheckDeclare}/>:<SavedConstraints family={family} data={data} onCheckDeclare={onCheckDeclare}/>}
+    <Advanced title="Discovery settings" hint={`Thresholds, template families and attribute fields for ${name} discovery`} defaultOpen={!available}>
     <section className="panel" aria-label="Configured constraint discovery"><div className="panel-head"><h2>{name} discovery and conformance</h2><span className="panel-meta">{data.dataset}</span></div>
       <p>Discover constraints from the current source, then check every case against that exact model. Completed results retain their submitted controls.</p>
       {!available&&<p>Open a CSV or XES source to discover constraints. The model below belongs to the saved analysis.</p>}
@@ -42,21 +47,20 @@ export function ConstraintDiscovery({family,data,available,mining,onOpenLog}:{fa
       {form.selection === "selected"&&<><p>An empty selection is sent explicitly. Declare discovers no templates; Log Skeleton retains its discovered model and checks no selected families.</p><div className="align-settings-grid" role="group" aria-label="Selected constraint families">{families.map(template=><label key={template}><input type="checkbox" checked={form.templates.includes(template)} onChange={event=>change('templates',event.target.checked ? [...form.templates,template] : form.templates.filter(value=>value!==template))}/>{template}</label>)}</div></>}
       {family === "declare"&&<details><summary>Generate a log from this Declare model</summary><label><input type="checkbox" checked={form.generateLog} onChange={event=>change('generateLog',event.target.checked)}/> Generate Declare playout</label><p>Native prefix-safe sampling can end with pending obligations. The generated log includes a completed conformance check so those deviations remain visible.</p><div className="align-settings-grid">{([['traces','Declare playout cases','1000'],['minimum','Declare playout minimum length','3'],['maximum','Declare playout maximum length','15'],['seed','Declare playout seed','native random seed']] as const).map(([key,label,placeholder])=><label key={key}>{label}<input disabled={!form.generateLog} value={form[key]} placeholder={placeholder} onChange={event=>change(key,event.target.value)}/></label>)}</div></details>}
       <button className="btn-open" onClick={()=>void discover()}>Discover and check constraints</button></fieldset>
-      {pending&&<p role="status">Discovering constraints… <button className="btn-ghost" onClick={cancel}>Cancel constraint discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
     </section>
-    {run?<ConstraintInspection key={sequence.current} run={run} onOpenLog={onOpenLog}/>:<SavedConstraints family={family} data={data}/>}
+    </Advanced>
   </>;
 }
-function SavedConstraints({family,data}:{family:ConstraintFamily;data:MineraExport}) {
-  return family === "declare" ? data.declare&&<DeclareModel model={data.declare} data={data} title="Saved Declare model"/> : data.log_skeleton&&<LogSkeletonModel model={data.log_skeleton} conformance={data.log_skeleton_conformance} data={data} title="Saved Log Skeleton model"/>;
+function SavedConstraints({family,data,onCheckDeclare}:{family:ConstraintFamily;data:MineraExport;onCheckDeclare?:(model:File)=>void}) {
+  return family === "declare" ? data.declare&&<DeclareModel model={data.declare} data={data} title="Declare model" onCheckLog={onCheckDeclare}/> : data.log_skeleton&&<LogSkeletonModel model={data.log_skeleton} conformance={data.log_skeleton_conformance} data={data} title="Saved Log Skeleton model"/>;
 }
-function ConstraintInspection({run,onOpenLog}:{run:ConstraintRun;onOpenLog?:(file:File)=>void}) {
+function ConstraintInspection({run,onOpenLog,onCheckDeclare}:{run:ConstraintRun;onOpenLog?:(file:File)=>void;onCheckDeclare?:(model:File)=>void}) {
   const [selected,setSelected]=useState('/conformance');const table=run.tables.find(item=>item.id===selected)??run.tables[0], value=run.value;
   const conformance=value.method === "declare" ? value.result.declare_conformance! : value.result.log_skeleton_conformance!;
   const log=()=>new File([value.playout_xes!],'minera-discovered-declare-playout.xes',{type:'application/xml'});
   const download=(raw:string,name:string,type='application/json')=>downloadQueryBlob(new Blob([raw],{type}),name);
   return <>
-    {value.method === "declare" ? <DeclareModel model={value.result.declare!} data={value.result} title="Discovered Declare model"/> : <LogSkeletonModel model={value.result.log_skeleton!} conformance={value.result.log_skeleton_conformance} data={value.result} title="Discovered Log Skeleton model"/>}
+    {value.method === "declare" ? <DeclareModel model={value.result.declare!} data={value.result} title="Discovered Declare model" onCheckLog={onCheckDeclare}/> : <LogSkeletonModel model={value.result.log_skeleton!} conformance={value.result.log_skeleton_conformance} data={value.result} title="Discovered Log Skeleton model"/>}
     <section className="panel" aria-label="Complete constraint discovery inspection"><div className="panel-head"><h2>Complete constraint results</h2><span className="panel-meta">{value.method} · classic · source {value.source_id}</span></div>
       <p>{conformance.filter(trace=>trace.is_fit).length} of {conformance.length} source cases satisfy this model. Tables retain every rule, activity, case and deviation. Native counts, fitness values and errors remain unchanged.</p>
       <div className="query-actions">

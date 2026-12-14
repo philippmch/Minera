@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { declareModelJson, declareRuleSentence } from "../declare-rules";
+import { downloadQueryBlob } from "../log-query";
 import {
   DECLARE_TEMPLATES,
   type DeclareConformanceTrace,
@@ -12,6 +14,8 @@ interface DeclareModelProps {
   data: MineraExport;
   title?: string;
   actions?: ReactNode;
+  /** Opens the Declare check with these rules, to check another log against them. */
+  onCheckLog?: (model: File) => void;
 }
 
 const labels: Record<string, string> = {
@@ -29,15 +33,23 @@ function activityName(data: MineraExport, id: unknown): string {
   return data.activities[id]?.name ?? `unknown (${id})`;
 }
 
-export function DeclareModel({ model, conformance, data, title = "Declare", actions }: DeclareModelProps) {
-  const families = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
+export function DeclareModel({ model, conformance, data, title = "Declare", actions, onCheckLog }: DeclareModelProps) {
+  const listed = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
+  // Families with rules first-class; the empty ones are named in one line below.
+  const families = listed.filter((template) => (model[template]?.length ?? 0) > 0);
+  const empty = listed.filter((template) => (model[template]?.length ?? 0) === 0);
+  const rulesFile = () => new File([declareModelJson(model, data)], `${(data.dataset || "log").replace(/\.[^.]+$/, "")}-declare-rules.json`, { type: "application/json" });
   return (
     <section className="model-card declare-model reveal">
       <div className="model-card-header">
         <div><p className="eyebrow">Declarative discovery</p><h2>{title}</h2></div>
-        {actions && <div className="model-actions">{actions}</div>}
+        <div className="model-actions">
+          {actions}
+          {onCheckLog && <button className="btn-ghost" onClick={() => onCheckLog(rulesFile())}>Check another log against these rules</button>}
+          <button className="btn-ghost" onClick={() => { const file = rulesFile(); downloadQueryBlob(file, file.name); }}>Download rules (JSON)</button>
+        </div>
       </div>
-      <p className="model-caption">{families.reduce((total, family) => total + (model[family]?.length ?? 0), 0)} rules across {families.length} template families.</p>
+      <p className="model-caption">{families.reduce((total, family) => total + (model[family]?.length ?? 0), 0)} rules in {families.length} template {families.length === 1 ? "family" : "families"}. Hover a rule to read it in words.</p>
       <div className="declare-families">
         {families.map((family) => {
           const rules = model[family] ?? [];
@@ -48,7 +60,8 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
                 <ul className="declare-rules">
                   {rules.map((rule, index) => {
                     const binary = "source" in rule && "target" in rule;
-                    return <li key={`${family}-${index}`}>
+                    const sentence = binary ? declareRuleSentence(family, activityName(data, rule.source), activityName(data, rule.target)) : declareRuleSentence(family, activityName(data, rule.activity));
+                    return <li key={`${family}-${index}`} title={sentence}>
                       <span className="declare-rule-activities">
                         {binary ? `${activityName(data, rule.source)} → ${activityName(data, rule.target)}` : activityName(data, rule.activity)}
                       </span>
@@ -61,6 +74,7 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
           );
         })}
       </div>
+      {empty.length > 0 && <p className="muted declare-empty-families">No rules for {empty.map((family) => labels[family] ?? family).join(", ")}.</p>}
       {conformance && conformance.length > 0 && (
         <section className="declare-conformance">
           <h3>Per-trace conformance</h3>

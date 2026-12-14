@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
-import { panViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type TreeLayout } from "../tree-layout";
 
 const OPERATOR_NAME: Record<string, string> = {
@@ -24,7 +24,19 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(layout.fit);
 
-  useEffect(() => setView(layout.fit), [layout]);
+  // A large tree opens on its root at a readable size; Fit shows all of it.
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) { setView(layout.fit); return; }
+    // Start at the root and the first of its children, so the first steps
+    // of the process read left to right from there.
+    const rect = svg.getBoundingClientRect();
+    const rootY = Math.min(...layout.nodes.map((node) => node.y));
+    const childY = Math.min(...layout.nodes.filter((node) => node.y > rootY).map((node) => node.y));
+    const xs = layout.nodes.filter((node) => node.y === rootY || node.y === childY).map((node) => node.x - node.w / 2);
+    const width = Math.min(layout.fit.w, rect.width * 1.35);
+    setView(readableViewBox(layout.fit, rect, xs.length ? Math.min(...xs) - 40 + width / 2 : undefined));
+  }, [layout]);
 
   // React attaches wheel listeners as passive; a manual non-passive listener is
   // needed to preventDefault page scrolling while zooming.

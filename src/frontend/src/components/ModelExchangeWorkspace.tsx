@@ -13,11 +13,16 @@ import {
 import { ModelGraph } from "./ModelGraph";
 import { PetriNet } from "./PetriNet";
 import { computePetriLayout } from "../petri-layout";
+import { SoundnessCheck } from "./SoundnessCheck";
 
 const FORMAT_NAMES: Record<ModelFormat, string> = { pnml: "PNML", bpmn: "BPMN", ptml: "PTML", dfg: "DFG" };
 
-export function ModelExchangeWorkspace({ available = false, busy = false, onUseModel }: {
+export function ModelExchangeWorkspace({ available = false, busy = false, onUseModel, onSimulate, purpose = "inspect" }: {
   available?: boolean; busy?: boolean;
+  /** Opens the Monte Carlo simulation with this model (as PNML). */
+  onSimulate?: (pnml: File) => void;
+  /** "soundness": the Petri net analysis page, which checks every model it opens. */
+  purpose?: "inspect" | "soundness";
   onUseModel?: (file: File, sourceId: string, activityKey?: string, inferLegacyBoundaries?: boolean) => void;
 }) {
   const [form, setForm] = useState(defaultModelExchange);
@@ -113,8 +118,13 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
   const conversions = MODEL_FORMATS.filter(format => format !== "dfg" && format !== run?.result.format);
   return <>
     <section className="panel model-exchange-workspace">
-      <div className="panel-head"><h2>Inspect and convert model files</h2><span className="panel-meta">No event log needed</span></div>
-      <p>Open a BPMN diagram from Camunda, Signavio, bpmn.io or another modeler, or a PNML net, PTML tree or DFG file. Minera draws it, converts it to other formats and can check your open log against it.</p>
+      {purpose === "soundness" ? <>
+        <div className="panel-head"><h2>Check a model for soundness</h2><span className="panel-meta">No event log needed</span></div>
+        <p>Open a PNML net, a BPMN diagram or a PTML tree. Minera draws it and checks whether every case can reach the end, ends without leftover work, and whether every step can occur.</p>
+      </> : <>
+        <div className="panel-head"><h2>Inspect and convert model files</h2><span className="panel-meta">No event log needed</span></div>
+        <p>Open a BPMN diagram from Camunda, Signavio, bpmn.io or another modeler, or a PNML net, PTML tree or DFG file. Minera draws it, converts it to other formats, checks it for soundness, simulates it and can check your open log against it.</p>
+      </>}
       <fieldset className="query-fields" disabled={disabled}>
         <div className="query-options">
           <label className="filters-field"><span>Model file</span><input type="file" accept=".pnml,.bpmn,.ptml,.dfg,.xml,.txt" aria-label="Model document" onChange={event => void upload(event.target.files?.[0] ?? null)} /><small>{file?.name ?? "Choose a model file; no event log is required for inspection."}</small></label>
@@ -147,11 +157,13 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
       <p>{run.result.net ? exchangeNetSummary(run.result) : "Directly-follows graph"}</p>
       <div className="query-actions">
         {onUseModel && run.result.pnml && <button className="btn-open" disabled={!available || disabled} onClick={() => void useModel()}>Check the open log against this model</button>}
+        {onSimulate && run.result.pnml && <button className="btn-ghost" disabled={disabled} onClick={() => onSimulate(new File([run.result.pnml!], baseName + ".pnml", { type: "application/xml" }))}>Simulate this model</button>}
         {conversions.map(format => <button key={format} className="btn-ghost" disabled={disabled} onClick={() => void convert(format)}>Download as {FORMAT_NAMES[format]}</button>)}
       </div>
       {onUseModel && run.result.pnml && !available && <p>Open an event log to check it against this model; the model stays here.</p>}
     </section>}
     {run && layout && <PetriNet layout={layout} heading="Model as a Petri net" title={petri!.net.transitions.length + " transitions" + (petri!.resetArcs ? " · " + petri!.resetArcs + " reset arcs of interrupting events not drawn" : "")} disconnectedDescription="transitions with no incident arcs" />}
+    {run?.result.net && <SoundnessCheck net={run.result.net} auto={purpose === "soundness"} />}
     {graph && <ModelGraph graph={graph} title={run!.result.net ? "Petri net" : "Directly-follows graph"} selected={selectedNode} onSelect={setSelectedNode} minimumLabel="Minimum displayed occurrence weight" />}
     {run?.result.tree && <><p className="model-graph-note">Tree edges show child positions and containment; they are distinct from Petri arcs and event order.</p><ModelGraph graph={modelExchangeTreeGraph(run.result.tree)} title="Process tree" /></>}
     {run && <section className="panel model-exchange-inspection"><details><summary>Model tables, native data and other downloads</summary>

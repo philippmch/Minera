@@ -118,7 +118,7 @@ export const TOOLS: readonly ToolSpec[] = [
   { id: "tree-alignment", group: "conformance", title: "Process tree alignment", summary: "Align traces against a process tree with the search, DP or MILP variants.", keywords: "tree alignment milp" },
   { id: "anti-multi", group: "conformance", title: "Anti- and multi-alignment", summary: "Compare a set of traces with a PNML model through anti- and multi-alignments.", keywords: "anti-alignment multi-alignment" },
   { id: "edit-distance", group: "conformance", reference: true, title: "Edit-distance alignment", summary: "Align or project event sequences against each other by edit distance.", keywords: "levenshtein" },
-  { id: "declare", group: "conformance", reference: true, title: "Declare models", summary: "Check a log against a Declare model or play the model out.", keywords: "constraints ltl" },
+  { id: "declare", group: "conformance", title: "Declare rules check", summary: "Check a log against Declare rules discovered in Process models and see which rules break most often.", keywords: "declare constraints ltl declarative playout" },
   { id: "log-skeleton", group: "conformance", reference: true, title: "Log skeleton checks", summary: "Check a log against a log skeleton and diagnose the results.", keywords: "constraints" },
   { id: "footprints", group: "conformance", reference: true, title: "Footprints comparison", summary: "Compare log and model footprints and inspect the conformance metrics.", keywords: "footprint matrix" },
   { id: "quality", group: "conformance", reference: true, title: "Model quality", summary: "Score fitness, precision, generalization and simplicity of a model against a log.", keywords: "evaluation metrics" },
@@ -126,9 +126,9 @@ export const TOOLS: readonly ToolSpec[] = [
 
   { id: "model-exchange", group: "models", title: "Model files", summary: "Open PNML, BPMN, PTML and DFG files, view them and convert between formats.", keywords: "import export bpmn pnml" },
   { id: "model-conversion", group: "models", title: "Convert and reduce models", summary: "Convert a process model to another notation, or reduce it.", keywords: "conversion reduction" },
-  { id: "petri-analysis", group: "models", reference: true, title: "Petri net analysis", summary: "Check soundness, reachability and structural properties of a Petri net.", keywords: "soundness workflow net reachability" },
+  { id: "petri-analysis", group: "models", title: "Soundness check", summary: "Check whether a PNML, BPMN or PTML model is sound: every case can finish, cleanly, with every step possible.", keywords: "petri net analysis soundness workflow net reachability deadlock woflan" },
 
-  { id: "monte-carlo", group: "simulate", title: "Monte Carlo simulation", summary: "Simulate a PNML model with fitted or supplied timing distributions.", keywords: "simulation stochastic" },
+  { id: "monte-carlo", group: "simulate", title: "Monte Carlo simulation", summary: "Simulate a PNML, BPMN or PTML model with timing learned from a log or fixed durations, and open the simulated log.", keywords: "simulation stochastic bpmn" },
   { id: "playout", group: "simulate", title: "Model playout", summary: "Sample or enumerate the behavior of a Petri net, DFG or process tree.", keywords: "synthetic log generate" },
   { id: "oc-playout", group: "simulate", reference: true, title: "Object-centric playout", summary: "Play out an object-centric Petri net or causal net into an object-centric log.", keywords: "ocpn ocel" },
 

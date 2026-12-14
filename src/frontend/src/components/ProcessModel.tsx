@@ -29,6 +29,8 @@ interface ProcessModelProps {
   mining?: boolean;
   onUseModel?: (file: File, sourceId: string, activityKey?: string) => void;
   onOpenPlayout?: (file: File,activityKey?:string,options?:CsvOptions) => void;
+  /** Opens the Declare check with a discovered model's rules. */
+  onCheckDeclare?: (model: File) => void;
 }
 
 // A small wizard: pick a miner family, then a variant, then the mined model is
@@ -41,6 +43,7 @@ export function ProcessModel({
   mining = false,
   onUseModel,
   onOpenPlayout,
+  onCheckDeclare,
 }: ProcessModelProps) {
   const [step, setStep] = useState<Step>("miner");
   const flowRef = useStepFocus<HTMLDivElement>(step);
@@ -144,6 +147,7 @@ export function ProcessModel({
           mining={mining}
           onUseModel={onUseModel}
           onOpenPlayout={onOpenPlayout}
+          onCheckDeclare={onCheckDeclare}
           onVariantChange={(id) => { if (group.variants.some((v) => v.id === id)) setVariantId(id); }}
         />
       )}
@@ -162,6 +166,7 @@ interface ModelResultProps {
   mining: boolean;
   onUseModel?: (file: File, sourceId: string, activityKey?: string) => void;
   onOpenPlayout?: (file: File,activityKey?:string,options?:CsvOptions) => void;
+  onCheckDeclare?: (model: File) => void;
   /** The workflow panel's variant dropdown changed: the breadcrumb follows it (the panel keeps its form and run). */
   onVariantChange?: (variantId: string) => void;
 }
@@ -190,6 +195,7 @@ function ModelResult({
   mining,
   onUseModel,
   onOpenPlayout,
+  onCheckDeclare,
   onVariantChange,
 }: ModelResultProps) {
   const variantChanged = onVariantChange ? (workflowVariant: string) => onVariantChange(minerVariantOf(minerId, workflowVariant)) : undefined;
@@ -225,7 +231,7 @@ function ModelResult({
   if (minerId === "inductive" || minerId === "powl")
     return <>{saved}<WorkflowDiscovery family={minerId} variant={workflowVariantOf(minerId, variant.id) as WorkflowVariant} savedView={savedView} data={data} available={canExportPnml} mining={mining} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout} onVariantChange={variantChanged} /></>;
   if (minerId === "declare" || minerId === "log_skeleton")
-    return <ConstraintDiscovery family={minerId} data={data} available={canExportPnml} mining={mining} onOpenLog={onOpenPlayout} />;
+    return <ConstraintDiscovery family={minerId} data={data} available={canExportPnml} mining={mining} onOpenLog={onOpenPlayout} onCheckDeclare={onCheckDeclare} />;
   if (minerId === "footprints" || minerId === "transition_system")
     return <GraphDiscovery family={minerId} data={data} available={canExportPnml} mining={mining} />;
 

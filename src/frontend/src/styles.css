@@ -2568,3 +2568,26 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .csv-picker-preview th, .csv-picker-preview td { padding: 4px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
 .csv-picker-preview th em { color: var(--copper); font-style: normal; }
 .csv-column-picker .query-actions { display: flex; gap: 12px; align-items: center; }
+
+/* Soundness of a model file, in words (Model files, Petri net analysis). */
+.soundness-verdict {
+  margin: 4px 0 14px;
+  padding: 12px 16px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  max-width: 80ch;
+  border-left: 3px solid var(--fair);
+  background: var(--fair-soft);
+}
+.soundness-verdict.good { border-left-color: var(--good); background: var(--good-soft); }
+.soundness-verdict.bad { border-left-color: var(--poor); background: var(--poor-soft); }
+.soundness-verdict p { margin: 0; }
+.soundness-verdict ul { margin: 8px 0 0; padding-left: 20px; }
+.soundness-verdict li + li { margin-top: 4px; }
+
+/* Declare rules check: the rules that break most often. */
+.declare-check-outcome h3 { margin: 18px 0 8px; font-size: 14px; }
+.declare-broken-rules { border-collapse: collapse; width: 100%; max-width: 980px; font-size: 13px; }
+.declare-broken-rules th, .declare-broken-rules td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line, rgba(0,0,0,.08)); vertical-align: top; }
+.declare-broken-rules td:last-child, .declare-broken-rules th:last-child { white-space: nowrap; text-align: right; }
+.declare-empty-families { margin-top: 10px; font-size: 12.5px; }

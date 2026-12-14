@@ -36,7 +36,14 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
  useEffect(()=>{if(workflowAutoStarts({armed:autoStart.current,schema:schema!==null,run:run!==null,pending,mining,available})){autoStart.current=false;void start();}},[schema]);
  const change=<K extends keyof WorkflowForm>(key:K,value:WorkflowForm[K])=>setForm(old=>({...old,[key]:value}));
  const start=async()=>{if(!schema||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await runWorkflowDiscovery(family,form,schema,controller.signal);if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
+ // Results first; the discovery settings (variant, fields, thresholds) fold below them, open only when no
+ // log source can be mined.
  return <>
+  {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
+  {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
+  {run&&<WorkflowInspection key={sequence.current} run={run} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
+  {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}
+  <Advanced title="Discovery settings" hint="Variant, attribute fields, thresholds and playout for this miner" className="workflow-discovery-settings" defaultOpen={!available}>
   <section className="panel workflow-discovery" aria-label="Configured workflow discovery"><div className="panel-head"><h2>{{alpha:'Alpha',heuristic:'Heuristic',inductive:'Inductive',powl:'POWL'}[family]} discovery</h2><span className="panel-meta">{data.dataset}</span></div>
    <p>Select the native variant and mine the current source. The resulting graph and downloads come from that discovery run.</p>
    {!available&&<p>Open a CSV or XES source to discover another variant. The saved model below retains its recorded identity.</p>}
@@ -67,11 +74,8 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
    </div></details>}
    <details><summary>Playout from this discovered model</summary><p>Optional seeded XES uses this model's native markings. A zero or blank trace count skips playout. Partial paths and conversion failures retain their native behavior.</p><div className="align-settings-grid">{([['playoutTraces','Discovered-model playout traces'],['playoutSteps','Discovered-model firing cap'],['playoutSeed','Discovered-model playout seed']]as const).map(([key,label])=><label key={key}>{label}<input type="number" min={0} value={form[key]} onChange={event=>change(key,event.target.value)}/></label>)}</div></details>
    <button className="btn-open" onClick={()=>void start()}>Discover selected workflow</button></fieldset>
-   {pending&&<p role="status">Discovering… <button className="btn-ghost" onClick={()=>{request.current?.abort();request.current=null;setPending(false);}}>Cancel discovery request</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
   </section>
-  {run&&!pending&&run.value.variant!==form.variant&&<StaleRunNotice family={family} shown={run.value.variant} selected={form.variant} canDiscover={!!schema&&!mining} onDiscover={()=>void start()}/>}
-  {run&&<WorkflowInspection key={sequence.current} run={run} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
-  {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}
+  </Advanced>
  </>;
 }
 /** A run of another variant than the one now selected: says so, and offers to discover the selected one. */

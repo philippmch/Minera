@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
-import { panViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { panViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
 import { type PetriLayout } from "../petri-layout";
 import {
   decorationCoverage,
@@ -61,7 +61,14 @@ export function PetriNet({ layout, title, actions, decoration, annotations,
     return { x: current.x + (current.w-w)/2, y: current.y + (current.h-h)/2, w,h };
   });
 
-  useEffect(() => setView(layout.fit), [layout]);
+  // A large net opens on its source place at a readable size (as the process
+  // map does); Fit and a double click still show all of it.
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) { setView(layout.fit); return; }
+    const start = layout.places.find((place) => place.kind === "source") ?? layout.places[0];
+    setView(readableViewBoxAt(layout.fit, svg.getBoundingClientRect(), start ? start.y : layout.fit.y + layout.fit.h / 2));
+  }, [layout]);
 
   // React attaches wheel listeners as passive; a manual non-passive listener is
   // needed to preventDefault page scrolling while zooming.

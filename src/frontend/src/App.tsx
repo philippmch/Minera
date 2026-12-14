@@ -66,6 +66,7 @@ import { OcelIoWorkspace } from "./components/OcelIoWorkspace";
 import { RelatedLogsWorkspace } from "./components/RelatedLogsWorkspace";
 import { SourceAcquisitionWorkspace } from "./components/SourceAcquisitionWorkspace";
 import { StreamingWorkspace } from "./components/StreamingWorkspace";
+import { DeclareCheck } from "./components/DeclareCheck";
 import { ModelExchangeWorkspace } from "./components/ModelExchangeWorkspace";
 import { ProcessCubeWorkspace } from "./components/ProcessCubeWorkspace";
 import { TreeGenerationWorkspace } from "./components/TreeGenerationWorkspace";
@@ -712,6 +713,12 @@ export default function App() {
   const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
   const closeTool = () => setTool(null);
   const openTool = (id: ToolId) => { setTool(id); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
+  // "Simulate this model" on Model files and the soundness check: Monte Carlo opens with that model.
+  const [simulationModel, setSimulationModel] = useState<File | null>(null);
+  const simulateModel = (pnml: File) => { setSimulationModel(pnml); openTool("monte-carlo"); };
+  // "Check another log against these rules" on a Declare model: the Declare check opens with them.
+  const [declareModel, setDeclareModel] = useState<File | null>(null);
+  const checkDeclare = (model: File) => { setDeclareModel(model); openTool("declare"); };
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
   const goHome = () => {
     setTool(null);
@@ -891,7 +898,7 @@ export default function App() {
         case "labels": return <main className="layout-log"><OriginalLabelSplittingWorkspace/></main>;
         case "features": return <main className="layout-log"><OriginalFeaturesWorkspace/></main>;
         case "oc-playout": return <main className="layout-log original-oc-playout-workspace"><OriginalObjectCentricPlayoutWorkspace onOpenOcel={loadFile}/></main>;
-        case "petri-analysis": return <main className="layout-log original-petri-analysis-workspace"><OriginalPetriAnalysisWorkspace standalone/></main>;
+        case "petri-analysis": return <main className="layout-log original-petri-analysis-workspace"><ModelExchangeWorkspace purpose="soundness" onSimulate={simulateModel}/><Advanced title="Reference API: Petri net analysis" hint="Marking equations, workflow-net checks and soundness on an exact net JSON, call by call"><OriginalPetriAnalysisWorkspace standalone/></Advanced></main>;
         case "anonymization": return <main className="layout-log original-anonymization-workspace"><OriginalAnonymizationWorkspace standalone/></main>;
         case "clustering": return <main className="layout-log original-clustering-workspace"><OriginalClusteringWorkspace standalone/></main>;
         case "organizational": return <main className="layout-log original-organizational-workspace"><OriginalOrganizationalWorkspace standalone/></main>;
@@ -908,10 +915,10 @@ export default function App() {
         case "genetic-matrix": return <main className="layout-log original-genetic-matrix-workspace"><OriginalGeneticMatrixWorkspace/></main>;
         case "footprints": return <main className="layout-log original-footprints-workspace"><OriginalFootprintsWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "log-skeleton": return <main className="layout-log original-log-skeleton-workspace"><OriginalLogSkeletonWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
-        case "declare": return <main className="layout-log original-declare-workspace"><OriginalDeclareWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
+        case "declare": return <main className="layout-log original-declare-workspace"><DeclareCheck key={declareModel?.name??""} initialModel={declareModel} file={source?.file??null} source={source}/><Advanced title="Reference API: Declare models" hint="Check words, traces or sources and play models out, with every native option"><OriginalDeclareWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
         case "decisions": return <main className="layout-log original-decision-workspace"><OriginalDecisionWorkspace file={source?.file??null} source={source}/></main>;
         case "playout": return <main className="layout-log playout-workspace"><PlayoutWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
-        case "monte-carlo": return <main className="layout-log monte-carlo-workspace"><MonteCarloWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
+        case "monte-carlo": return <main className="layout-log monte-carlo-workspace"><MonteCarloWorkspace key={simulationModel?.name??""} initialModel={simulationModel} file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "model-conversion": return <main className="layout-log model-conversion-workspace"><ModelConversionWorkspace/></main>;
         case "anti-multi": return <main className="layout-log petri-anti-multi-workspace"><PetriAntiMultiWorkspace file={source?.file??null} source={source}/></main>;
         case "tree-alignment": return <main className="layout-log process-tree-alignment-workspace"><ProcessTreeAlignmentWorkspace file={source?.file??null} source={source}/></main>;
@@ -922,7 +929,7 @@ export default function App() {
         case "token-replay": return <main className="layout-log"><TokenReplayWorkspace file={source?.file??null} source={source}/></main>;
         case "ocel-io": return <main className="layout-log"><OcelIoWorkspace file={ocelFile} busy={mining} onOpen={loadFile}/></main>;
         case "acquisition": return <main className="layout-log"><SourceAcquisitionWorkspace busy={mining} onOpen={loadFile}/></main>;
-        case "model-exchange": return <main className="layout-log"><ModelExchangeWorkspace available={sourceAvailable} busy={mining} onUseModel={(file,sourceId,activityKey)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries:false});setTool(null);setTab("conformance");}}/></main>;
+        case "model-exchange": return <main className="layout-log"><ModelExchangeWorkspace available={sourceAvailable} busy={mining} onSimulate={simulateModel} onUseModel={(file,sourceId,activityKey)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey,inferLegacyBoundaries:false});setTool(null);setTab("conformance");}}/></main>;
         case "process-cube": return <main className="layout-log"><ProcessCubeWorkspace busy={mining} available={sourceAvailable} dataset={data?.dataset??source?.file.name}/></main>;
         case "tree-generation": return <main className="layout-log"><TreeGenerationWorkspace onOpenLog={loadFile} sourceAvailable={sourceAvailable} onUseModel={async file=>{const generation=cacheGeneration.current;const schema=await requestLogQuerySchema();if(generation!==cacheGeneration.current)throw new Error("The active log changed; check this model again.");setDiscoveryModelDraft({generation,file,sourceId:schema.source_id,inferLegacyBoundaries:false});setTool(null);setTab("conformance");}}/></main>;
         case "streaming": return <main className="layout-log"><StreamingWorkspace file={source?.file??null} sourceFormat={source?.format} busy={mining} data={data??undefined} onOpen={loadFile}/></main>;
@@ -1042,6 +1049,7 @@ export default function App() {
             playoutSourceId={sourceAvailable && source ? source.source_id : undefined}
             mining={mining}
             onUseModel={(file,sourceId,activityKey)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey});setTab("conformance");}}
+            onCheckDeclare={checkDeclare}
           />
         </main>
       )}

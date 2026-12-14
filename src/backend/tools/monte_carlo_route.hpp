@@ -59,6 +59,9 @@ void handle_monte_carlo_workbench(const httplib::Request& request,
       return "{\"type\":" + quote(type) + ",\"message\":" + quote(message) + '}';
     };
     std::optional<minera::ActiveEventSource> source;
+    // X-Minera-Omit-Prepared-Log: 1 (the plain simulation) leaves the fitting
+    // source's prepared tables and logs out of the response.
+    const bool light = request.get_header_value("X-Minera-Omit-Prepared-Log") == "1";
     const auto source_snapshot = [&]() {
       if (!source) return std::string("null");
       const auto& s = source->selectors();
@@ -101,9 +104,9 @@ void handle_monte_carlo_workbench(const httplib::Request& request,
         ",\"original_input\":" + quote(original) + ",\"original_input_bytes\":" + std::to_string(source->file().bytes.size()) +
         ",\"source_selectors\":{\"case_id_key\":" + quote(s.case_id_key) + ",\"activity_key\":" + quote(s.activity_key) +
         ",\"timestamp_key\":" + quote(s.timestamp_key) + ",\"resource_key\":" + quote(s.resource_key) +
-        ",\"lifecycle_key\":" + quote(s.lifecycle_key) + "},\"input_before\":" + table(source->original_table_if_available()) +
-        ",\"input_after\":" + table(source->original_table_if_available()) + ",\"checked_table\":" + table(source->checked_table_if_available()) +
-        ",\"original_log\":" + log(source->original_log_if_available()) + ",\"prepared_log\":" + log(source->checked_log_if_available()) +
+        ",\"lifecycle_key\":" + quote(s.lifecycle_key) + "},\"input_before\":" + (light ? "null" : table(source->original_table_if_available())) +
+        ",\"input_after\":" + (light ? "null" : table(source->original_table_if_available())) + ",\"checked_table\":" + (light ? "null" : table(source->checked_table_if_available())) +
+        ",\"original_log\":" + (light ? "null" : log(source->original_log_if_available())) + ",\"prepared_log\":" + (light ? "null" : log(source->checked_log_if_available())) +
         ",\"log_preparation_error\":" + nullable(source->checked_log_preparation_error()) +
         ",\"flat_projection_error\":" + nullable(source->checked_flat_projection_error()) + '}';
     };
@@ -165,7 +168,7 @@ void handle_monte_carlo_workbench(const httplib::Request& request,
       catch (const std::exception& error) {exports[key + "_error"] = error.what();}
     };
     export_value("source_pnml", [&] {return minera::to_pnml(document, "Original Monte Carlo model");});
-    if (source && source->checked_log_if_available())
+    if (source && source->checked_log_if_available() && !light)
       export_value("source_xes", [&] {return minera::to_xes(source->checked_log(), "Original Monte Carlo fitting source");});
     if (result) export_value("generated_xes", [&] {return minera::to_xes(result->log, "Monte Carlo generated log");});
     std::string exports_json = "{", supplied_json = "[";

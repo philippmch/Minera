@@ -43,7 +43,7 @@ describe("tool registry", () => {
 
   it("lists every tool on the landing page and in the sidebar", () => {
     const landing = renderToStaticMarkup(createElement(Landing, { onOpenFile: noop, onLoadSample: noop, onLoadOcelSample: noop, onLoadResourceSample: noop, onOpenTool: noop, error: null, mining: false }));
-    const sidebar = renderToStaticMarkup(createElement(Sidebar, { dataset: { kind: "Event log", name: "orders.csv", detail: "3 cases" }, views: VIEWS, activeView: "dfg", activeTool: "declare", onOpenTool: noop, onHome: noop, onOpenFile: noop, onOpenPalette: noop }));
+    const sidebar = renderToStaticMarkup(createElement(Sidebar, { dataset: { kind: "Event log", name: "orders.csv", detail: "3 cases" }, views: VIEWS, activeView: "dfg", activeTool: "log-skeleton", onOpenTool: noop, onHome: noop, onOpenFile: noop, onOpenPalette: noop }));
     for (const tool of TOOLS) {
       expect(landing).toContain(`<span class="tool-card-title">${tool.title}</span>`);
       expect(sidebar).toContain(`>${tool.title}</button>`);
@@ -55,7 +55,7 @@ describe("tool registry", () => {
     for (const tool of EVERYDAY_TOOLS) expect(landing.indexOf(`>${tool.title}</span>`)).toBeLessThan(referenceAt);
     for (const tool of REFERENCE_TOOLS) expect(landing.indexOf(`>${tool.title}</span>`)).toBeGreaterThan(referenceAt);
     expect(sidebar).toContain('<details class="sidebar-tool-group sidebar-reference" open="">');
-    expect(sidebar).toContain('aria-current="page" title="Check a log against a Declare model or play the model out.">Declare models');
+    expect(sidebar).toContain('aria-current="page" title="Check a log against a log skeleton and diagnose the results.">Log skeleton checks');
     expect(sidebar).not.toContain('aria-current="page">Process map');
   });
 });

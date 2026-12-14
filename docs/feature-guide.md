@@ -2263,6 +2263,11 @@ analysis, formats/errors and `source_xes_options` for the actual exported log.
 
 ### Discover and check Declare and Log Skeleton constraints
 
+The discovered Declare model offers **Download rules (JSON)** and **Check another
+log against these rules**. The **Declare rules check** tool takes such a rules
+file and the open log or another CSV/XES file, and reports how many cases keep
+every rule and which rules break most often, each rule written out in words.
+
 Choose Mine a Process Model, then Declare or Log Skeleton and Classic. Discover
 constraints from the active grouped source with native thresholds and activity
 selectors. Declare offers all eighteen templates, explicit activity filtering
@@ -2718,7 +2723,15 @@ The workspace now accepts full native typed tables as active inputs in log, stre
 
 ### Simulate an original PNML model with Monte Carlo
 
-Open the **Monte Carlo simulation** tool.
+Open the **Monte Carlo simulation** tool, or press **Simulate this model** in
+Model files or the Soundness check. The first panel takes a PNML net, a BPMN
+diagram or a PTML tree (BPMN and PTML are turned into a Petri net first), learns
+timing and branch weights from the open log or another CSV/XES file (Disco and
+ProM column names are recognised) or uses fixed step and arrival times, and
+simulates the chosen number of cases starting today. It reports the cases,
+events and median case duration and opens the simulated log in Minera. The
+expert settings below cover everything else.
+
 Upload a PNML model to simulate it directly, optionally supply an original
 CSV/TSV/XES/gzip XES or typed table for log-informed simulation, fit options only,
 or fit and then simulate. These requests own their inputs and preserve the cached
@@ -2866,7 +2879,9 @@ The eleven optional controls preserve native literal values and constructor defa
 
 ### Analyze an original Petri net with a direct trace
 
-Open **Original Petri analysis** before mining, or launch it beside the existing Petri analysis controls. Supply a complete literal Petri-net JSON file or text, then choose default markings, marking equation, extended marking equation, workflow check, workflow bool or soundness analysis. Extended marking equations take a direct NativeString trace array; other functions do not take a trace.
+Open the **Soundness check** tool to check a PNML, BPMN or PTML file: Minera draws the model and says in words whether every case can reach the end, ends without leftover work and can use every step, naming where a case gets stuck and which steps can never occur. Model files offers the same check with **Check soundness**.
+
+Open **Original Petri analysis** (folded under the Soundness check) before mining, or launch it beside the existing Petri analysis controls. Supply a complete literal Petri-net JSON file or text, then choose default markings, marking equation, extended marking equation, workflow check, workflow bool or soundness analysis. Extended marking equations take a direct NativeString trace array; other functions do not take a trace.
 
 Use the selected exact options editor to retain omitted versus supplied members, native defaults, negative markings, integer budgets and nonfinite/signed-zero costs. Soundness accepts its soundness/Woflan variant and independent invariant_search_limit budget. Inspect every stored result field and entered/returned/computed/exhausted status; download raw responses, source/result/trace/options artifacts, reports, complete CSV and selected records, or reopen exact inputs. Existing cached analysis and PNML workflows remain available.
 

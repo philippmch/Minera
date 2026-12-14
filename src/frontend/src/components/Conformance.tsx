@@ -121,6 +121,17 @@ export function precisionGauge(precision: number | null, incomplete: boolean | u
     ? { label: "Precision", value: null, hint: INCOMPLETE_PRECISION_HINTS[source] }
     : { label: "Precision", value: precision, hint };
 }
+/**
+ * The alignment fitness gauge. pm4py's log fitness is 1 - total cost / total
+ * worst cost, and its cost counts every silent step as 1 next to 10,000 for a
+ * deviation, so a log whose every trace fits still reads 99.997%. When every
+ * trace fits, show 100% and say why the exact value is lower.
+ */
+export function alignmentFitnessGauge(fitness: number | null, fittingTraces: number, traceCount: number, hint: string): Gauge {
+  if (fitness !== null && traceCount > 0 && fittingTraces === traceCount && fitness < 1 && fitness > 0.999)
+    return { label: "Fitness", value: 1, hint: `Every trace fits the model. The exact value is ${(fitness * 100).toFixed(4).replace(/0+$/, "")}% because the silent steps the alignments use cost a tiny amount each, as in pm4py.` };
+  return { label: "Fitness", value: fitness, hint };
+}
 export function GaugeTile({ metric }: { metric: Gauge }) {
   return <div className={`conf-gauge ${metric.value === null ? "unavailable" : grade(metric.value)}`}>
     <div className="conf-gauge-value">{metric.value === null ? "—" : percent(metric.value)}</div>
@@ -1104,7 +1115,9 @@ function ModelEvaluationResultView({ result }: { result: ModelEvaluation }) {
       : (result.composite.fitness_score ?? result.composite.fitness))
     : null;
   const metrics: Array<[string, number | null]> = result.replay_fitness ? [
-    ["Fitness", result.replay_fitness.fitness],
+    ["Fitness", result.replay_fitness.variant === "alignment_based"
+      ? alignmentFitnessGauge(result.replay_fitness.fitness, result.replay_fitness.fitting_traces, result.replay_fitness.trace_count, "").value
+      : result.replay_fitness.fitness],
     ["Average trace fitness", replayAverage],
     ["Fitting traces", replayPercentage === null ? null : replayPercentage / 100],
   ] : result.precision ? [["Precision", result.precision.precision]]
@@ -2436,11 +2449,8 @@ export function AlignmentResultView({
   const deviationRows = deviatingActivities(alignments.activity_deviations);
 
   const metrics: Gauge[] = [
-    {
-      label: "Fitness",
-      value: alignments.fitness,
-      hint: "Cost-based: how cheaply the log aligns to the model (1 = no deviation).",
-    },
+    alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count,
+      "Cost-based: how cheaply the log aligns to the model (1 = no deviation)."),
     // Alignment-based precision is absent in exports from older versions.
     ...(alignments.precision !== undefined || alignments.precision_incomplete
       ? [
