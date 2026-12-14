@@ -21,6 +21,7 @@
 #include "../gzip_codec.hpp"
 #include <algorithm>
 #include <fstream>
+#include <map>
 #include <iostream>
 #include <iterator>
 #include <sstream>
@@ -167,7 +168,15 @@ int replay_bank(const char* path) {
     if (line.empty()) continue;
     const auto tab = line.find('\t');
     const auto texts = split(line.substr(0, tab), '|');
-    const auto want = line.substr(tab + 1);
+    auto want = line.substr(tab + 1);
+    // Round KK (deliberate divergence, minera_review_kk1_tests): a column of
+    // numeric dates with one separator whose cells show only the day-first
+    // order reads day-first, where pandas refuses the first day past 12.
+    static const std::map<std::string, std::string> kDayFirstColumns{
+        {"09/07/2020 12:42|23/8/1955 1:18", "ok us 2020-07-09T12:42:00|1955-08-23T01:18:00"},
+        {"03/2/1986 09:08:59|01/8/2008 23:27:39|22/4/2013 21:43:25",
+         "ok us 1986-02-03T09:08:59|2008-08-01T23:27:39|2013-04-22T21:43:25"}};
+    if (const auto kk = kDayFirstColumns.find(line.substr(0, tab)); kk != kDayFirstColumns.end()) want = kk->second;
     const auto got = outcome(texts, values_of(want));
     ++count;
     if (got != want && ++mismatches <= 10)

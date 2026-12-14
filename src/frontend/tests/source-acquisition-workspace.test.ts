@@ -58,6 +58,6 @@ describe('native source acquisition workflows',()=>{
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(workflow)));await expect(getAcquiredSource('foreign')).rejects.toThrow(/different acquired source/);vi.stubGlobal('fetch',vi.fn(async()=>new Response('{"sources":[{}]}')));await expect(listAcquiredSources()).rejects.toThrow(/invalid/);
  });
  it('renders all nine connector choices with explicit source and driver boundaries',()=>{
-  const html=renderToStaticMarkup(createElement(SourceAcquisitionWorkspace,{}));for(const [,label] of SOURCE_CONNECTORS)expect(html).toContain(label);expect(html).toContain('Upload original source');expect(html).toContain('Explicit server file or directory');expect(html).toContain('Acquire native source log');
+  const html=renderToStaticMarkup(createElement(SourceAcquisitionWorkspace,{}));for(const [,label] of SOURCE_CONNECTORS)expect(html).toContain(label);expect(html).toContain('Upload original source');expect(html).toContain('Explicit server file or directory');expect(html).toContain('Acquire event log');
  });
 });

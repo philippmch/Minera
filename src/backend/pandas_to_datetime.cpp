@@ -1,4 +1,5 @@
 #include "pandas_to_datetime.hpp"
+#include "pandas_to_datetime_guess.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1842,7 +1843,8 @@ int local_year() {
 
 namespace {
 
-std::optional<Result> to_datetime_on(const std::vector<std::string_view>& cells, int current_year, Date today) {
+std::optional<Result> to_datetime_on(const std::vector<std::string_view>& cells, int current_year, Date today,
+                                     std::optional<std::string_view> guess_text = std::nullopt) {
   // pandas' NaT spellings are missing values, for the guess too.
   std::vector<std::string_view> texts;
   texts.reserve(cells.size());
@@ -1861,7 +1863,7 @@ std::optional<Result> to_datetime_on(const std::vector<std::string_view>& cells,
   current_year_value = current_year;
   today_value = today;
   try {
-    const auto format = guess_format(*first);
+    const auto format = guess_format(guess_text && !guess_text->empty() ? *guess_text : *first);
     return format ? with_format(texts, *format) : element_by_element(texts);
   } catch (const Outside&) {
     return std::nullopt;
@@ -1882,6 +1884,12 @@ std::optional<Result> to_datetime(const std::vector<std::string_view>& texts, Da
 
 std::optional<Result> to_datetime(const std::vector<std::string_view>& texts) {
   return to_datetime_on(texts, local_year(), local_today());
+}
+
+std::optional<Result> to_datetime_guessing_from(const std::vector<std::string_view>& texts,
+                                                std::string_view guess_text) {
+  if (!in_domain(guess_text)) return std::nullopt;
+  return to_datetime_on(texts, local_year(), local_today(), guess_text);
 }
 
 std::optional<Result> to_datetime_coerce(const std::vector<std::string_view>& texts, Date today) {

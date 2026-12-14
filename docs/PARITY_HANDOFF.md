@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KJ (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KK (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,64 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KK, the fifth usability round. KI's CI run 49310137630 was green on
+every job (macOS included); KJ's run 49333980692 was still running at the
+start.
+
+- Source inspector: a CSV whose columns were not recognized said "Choose
+  the columns in Source inspector", which then showed free-text selector
+  fields behind "Submit literal ... selector" checkboxes. A "Choose the
+  columns" card now leads the inspector for any CSV/TSV not yet opened:
+  one menu per role (case, activity, timestamp, optional resource) listing
+  the file's own header names, recognized names preselected, the first
+  rows as a preview with the picked roles marked, and "Open log with these
+  columns", which opens the log in the overview (`CsvColumnPicker.tsx`).
+  The literal selectors fold. The button after a failed upload now passes
+  the file as opened (re-encoded from Windows-1252, decompressed), not the
+  original bytes. More German headers are recognized on the start page
+  (Aktenzeichen, Auftrag, Ticket, Schritt, Erfasst am, Erstellt am,
+  Sachbearbeiter).
+- Acquire source data: a Chrome history database turned into a page of
+  native tables and twelve download buttons. It now opens on "Acquired
+  event log" (cases, events, activities, resources, time range, most
+  frequent activities, first events) with "Open acquired log in Minera";
+  the source actions, XES options and native tables fold under "All
+  acquisition details, exports and downloads", reconnecting by ID under
+  "Reconnect to an earlier acquisition". A wrong file says what failed and
+  what to choose ("Could not read receipt.csv as a Chrome history
+  database: ... Choose a copy of the database file itself ...").
+- Transform, tries and intervals: the prefix trie of an XES log failed
+  ("the specified activity column is not contained in the dataframe")
+  because the activity field defaulted to `activity`; it follows the open
+  log now (`concept:name` for XES).
+- Saved structures: a file downloaded from Transform needed the input
+  format picked by hand ("unknown field activity_key"); the format and
+  operation are read from the chosen file. A converted trie is drawn as a
+  workflow net (the JSON folds); format names no longer say "Legacy".
+- OCEL CSV European dates (deliberate divergence, parity doc "Review
+  KK1"): a column of numeric dates with one separator whose first cell is
+  ambiguous gets pandas' format guessed from the first day-first cell when
+  the column shows only the day-first order and that format reads every
+  cell; before, "05.01.2026 08:00" then "26.01.2026 19:31" refused the
+  file. Two of round EA's 5,000 bank columns are such columns and now read
+  day-first (`minera_review_ea1_tests` names them).
+- Memory of the 89 MB, 326k-event CSV (heaptrack): nothing leaks; the
+  3.3 GB held are the table (15 cells per row at 264 bytes per
+  `EventAttribute`, 1.33 GB), the log (`Event` is 1,496 bytes, 0.49 GB;
+  case attribute rows, strings) and the CSV text (90 MB). Shrinking needs
+  a smaller `EventAttribute`/`NativeDate` (an `optional<string>` time zone
+  alone is 40 bytes) or not keeping both table and log; left for a
+  dedicated round.
+
+Checks: OCEL/date test targets (32) pass, fixture replay 2,673 unchanged,
+vitest 10,771/10,771 (245 files) plus the KK tests
+(`tests/usability-kk.test.ts`). Full ctest left to CI.
+
+Next round (KL): keep walking with realistic files. Ideas: the OCEL
+directly-follows graph's edge labels overlap near a shared source; the
+remaining start-page tools (Relate logs, Process cubes, Event streams with
+real files); EventAttribute size if large CSVs matter.
 
 Round KJ, the fourth usability round: memory on large uploads, response
 size and the remaining standalone tools. KI's CI run 49310137630 was green

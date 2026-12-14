@@ -111,3 +111,17 @@ export function savedStructuralReusableInputs(run:SavedStructuralRun):SavedStruc
  add("constructor_json","Use canonical constructor","input_file","direct");if(run.request.operation==="query_intervals"){add("result_json","Query the same saved interval order again","input_file","query_result");add("options_json","Use complete returned query settings","options_json",run.request.input_format);}return result;
 }
 export const SAVED_STRUCTURAL_EXAMPLES:Record<SavedStructuralOperation,string>={trie_to_petri:'{"root":{"label":"","children":[{"label":"Review","children":[],"depth":1,"final":true}],"depth":0,"final":true},"input_traces":2,"distinct_variants":2,"node_count":2,"truncated":false}',query_intervals:'[{"start":10,"end":20,"case_id":"later first","source_activity":"Review","target_activity":"Archive","trace_index":7,"source_event_index":4,"target_event_index":5},{"start":0,"end":12,"case_id":"earlier second","source_activity":"Open","target_activity":"Review","trace_index":2,"source_event_index":0,"target_event_index":1}]'};
+
+/** The operation and input format a saved file was downloaded as, read from its JSON (null when it is not JSON or not recognized). */
+export function guessSavedStructuralInput(text:string):{operation:SavedStructuralOperation;input_format:SavedStructuralFormat}|null{
+ let v:unknown;try{v=JSON.parse(text);}catch{return null;}
+ if(!v||typeof v!=="object"||Array.isArray(v))return null;
+ const r=v as Record<string,unknown>,family=(x:unknown)=>x&&typeof x==="object"?(x as {family?:unknown}).family:undefined;
+ const fromTransformation=(t:Record<string,unknown>,format:SavedStructuralFormat)=>{const f=family(t.result);return f==="LOG_TO_TRIE"||f==="TRIE_CONVERSION"?{operation:"trie_to_petri" as const,input_format:format}:f==="LOG_TO_INTERVAL_TREE"?{operation:"query_intervals" as const,input_format:format}:null;};
+ if(r.family==="STRUCTURAL_REPORT"&&r.response&&typeof r.response==="object")return fromTransformation(r.response as Record<string,unknown>,"legacy_report");
+ if(r.family==="STRUCTURAL_TRANSFORMATION")return fromTransformation(r,"legacy_transformation");
+ if(r.family==="LOG_TO_TRIE")return {operation:"trie_to_petri",input_format:"legacy_trie"};
+ if(r.family==="LOG_TO_INTERVAL_TREE")return {operation:"query_intervals",input_format:"legacy_interval"};
+ if("point_matches" in r&&"range_matches" in r&&"intervals" in r)return {operation:"query_intervals",input_format:"query_result"};
+ return null;
+}

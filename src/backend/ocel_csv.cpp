@@ -7,6 +7,8 @@
 #include "ocel_frame_types.hpp"
 #include "ocel_reader_index.hpp"
 #include "pandas_to_datetime.hpp"
+#include "pandas_to_datetime_guess.hpp"
+#include "minera/csv_date_order.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -829,7 +831,72 @@ std::optional<Column> convert(const std::vector<std::string_view>& cells) {
   std::vector<std::string_view> texts;
   texts.reserve(cells.size());
   for (const auto cell : cells) texts.push_back(na_text(cell) ? std::string_view() : cell);
-  const auto result = pandas_to_datetime::to_datetime(texts);
+  // Round KK (deliberate divergence, as the CSV event log importer since
+  // round KH): pandas guesses the format from the first text, month-first
+  // when its leading numbers are both at most 12, so a column of European
+  // dates opening with "05.01.2026 08:00" misreads early January or fails on
+  // "26.01.2026". When cells show only the day-first order, the format is
+  // guessed from the first such cell.
+  std::optional<std::string_view> day_first_text;
+  // Only a column of numeric dates alone (every present cell "D.M.Y" with one
+  // separator, a time after a space or T allowed) whose first cell pandas
+  // would read month-first; any other column keeps pandas' guess.
+  const auto numeric_date = [](std::string_view text) {
+    std::size_t at = 0;
+    const auto digits = [&](std::size_t low, std::size_t high) {
+      const auto start = at;
+      while (at < text.size() && text[at] >= '0' && text[at] <= '9') ++at;
+      return at - start >= low && at - start <= high;
+    };
+    if (!digits(1, 2) || at >= text.size()) return false;
+    const char separator = text[at];
+    if (separator != '.' && separator != '/' && separator != '-') return false;
+    ++at;
+    if (!digits(1, 2) || at >= text.size() || text[at] != separator) return false;
+    ++at;
+    const auto year_start = at;
+    if (!digits(2, 4) || at - year_start == 3) return false;
+    return at == text.size() || text[at] == ' ' || text[at] == 'T';
+  };
+  const auto first_present = std::find_if(texts.begin(), texts.end(), [](std::string_view text) { return !text.empty(); });
+  // One separator for the whole column, as a column written by one program has.
+  const auto separator_of = [](std::string_view text) {
+    const auto at = text.find_first_of("./-");
+    return at == std::string_view::npos ? '\0' : text[at];
+  };
+  const bool candidate = first_present != texts.end() &&
+                         std::all_of(texts.begin(), texts.end(), [&](std::string_view text) {
+                           return text.empty() || separator_of(text) == separator_of(*first_present);
+                         }) &&
+                         numeric_date_order_evidence(*first_present) == DateOrderEvidence::kNone &&
+                         std::all_of(texts.begin(), texts.end(), [&](std::string_view text) {
+                           return text.empty() || numeric_date(text);
+                         });
+  if (candidate) {
+    bool month_first = false;
+    for (const auto text : texts) {
+      switch (numeric_date_order_evidence(text)) {
+        case DateOrderEvidence::kDayFirst:
+          if (!day_first_text) day_first_text = text;
+          break;
+        case DateOrderEvidence::kMonthFirst: month_first = true; break;
+        case DateOrderEvidence::kNone: break;
+      }
+      if (month_first) break;
+    }
+    if (month_first) day_first_text.reset();
+  }
+  // The day-first reading stands only when its format reads every cell;
+  // otherwise the column gets pandas' own guess (and its error).
+  std::optional<pandas_to_datetime::Result> day_first_result;
+  if (day_first_text) {
+    try {
+      day_first_result = pandas_to_datetime::to_datetime_guessing_from(texts, *day_first_text);
+    } catch (const std::invalid_argument&) {
+      day_first_result.reset();
+    }
+  }
+  const auto result = day_first_result ? std::move(day_first_result) : pandas_to_datetime::to_datetime(texts);
   if (!result) return std::nullopt;
   const auto offset = result->offset_minutes;
   Column column;

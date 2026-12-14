@@ -2560,3 +2560,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .tool-options > summary, .tool-raw-results > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .tool-options[open] > summary { margin-bottom: 8px; }
 .tool-raw-results { border-top: 1px solid var(--line-soft); padding-top: 8px; }
+
+/* ---- Source inspector: CSV column picker ---- */
+.csv-column-picker .filters-field small { color: var(--ink-45); font-size: 11.5px; }
+.csv-column-picker .table-scroll { overflow-x: auto; margin: 12px 0; }
+.csv-picker-preview { border-collapse: collapse; font-size: 12.5px; }
+.csv-picker-preview th, .csv-picker-preview td { padding: 4px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
+.csv-picker-preview th em { color: var(--copper); font-style: normal; }
+.csv-column-picker .query-actions { display: flex; gap: 12px; align-items: center; }

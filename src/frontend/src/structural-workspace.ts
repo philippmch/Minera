@@ -10,6 +10,8 @@ export const STRUCTURAL_METHODS=[['trie','Prefix trie'],['trie_petri','Trie to P
 export interface TrieForm {activity:string;limit:string;}
 export interface IntervalForm {activity:string;startTime:string;endTime:string;epsilon:string;filter:boolean;source:string;target:string;point:boolean;pointValue:string;range:boolean;lower:string;upper:string;}
 export const DEFAULT_TRIE:TrieForm={activity:"activity",limit:""};
+/** The activity column of the open log when it is not the default "activity" (XES logs name it concept:name); undefined otherwise. */
+export function structuralActivityKey(columns:readonly string[]):string|undefined {return !columns.includes("activity")&&columns.includes("concept:name")?"concept:name":undefined;}
 export const DEFAULT_INTERVAL:IntervalForm={activity:"activity",startTime:"time:timestamp",endTime:"time:timestamp",epsilon:"0.00001",filter:false,source:"",target:"",point:false,pointValue:"0",range:false,lower:"0",upper:"0"};
 function finite(text:string,label:string):number {const value=Number(text);if(!text.trim()||!Number.isFinite(value))throw new Error(`${label} must be a finite number.`);return value;}
 export function trieOptions(form:TrieForm):TrieOptions {if(!form.activity)throw new Error("Trie activity field must not be empty.");const options:TrieOptions={trie_activity_key:form.activity};if(form.limit!==""){const n=finite(form.limit,"Path limit");if(!Number.isSafeInteger(n)||n<1)throw new Error("Path limit must be a positive safe integer, or empty for no limit.");options.trie_max_path_length=n;}return options;}

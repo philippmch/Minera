@@ -39669,4 +39669,17 @@ the batch import converts to dates (each decided on its own cells), to the
 frame cells pandas-style analyses read (`DataFrameColumn::day_first`) and
 to `format_dataframe`'s mixed conversion. `minera_review_kh1_tests`
 covers it; no reference bank mixes such cells, so the banks are unchanged.
-OCEL CSV timestamps still follow pandas' format guess from the first cell.
+OCEL CSV timestamps followed pandas' format guess from the first cell
+until KK (below).
+
+## Review KK1: European numeric dates in OCEL CSV uploads, a deliberate divergence (2026-12-14)
+
+pm4py 2.7.22's `read_ocel_csv` converts the event time column with
+`pd.to_datetime`, which guesses one format from the first cell. An OCEL
+CSV of European dates whose first cell is ambiguous ("05.01.2026 08:00")
+gets `%m.%d.%Y %H:%M`: the early cells read as May 1st and so on, and the
+first cell past the 12th ("26.01.2026") refuses the whole file. Minera now
+guesses the format from the first cell that can only be day-first when the
+column has such cells and none that can only be month-first (the KH1
+rule); every other column keeps the guess from the first cell, so the
+banks are unchanged. `minera_review_kk1_tests` covers it.
