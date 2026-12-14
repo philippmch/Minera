@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/link_analysis.hpp"
 
 #include "minera/dataframe_columns.hpp"
@@ -164,7 +165,7 @@ std::string value_for(const Trace& trace, const Event& event,
   if (column == "case_id" || column == "case:concept:name" ||
       column == "case")
     return trace.case_id;
-  if (column == "activity" || column == "concept:name") return event.activity;
+  if (activity_alias_key(column) || column == "concept:name") return event.activity;
   if (column == "timestamp" || column == "time:timestamp")
     return event.timestamp;
   if (column == "resource" || column == "org:resource") return event.resource;
@@ -183,7 +184,7 @@ std::string value_for(const Trace& trace, const Event& event,
 
 bool is_builtin_column(std::string_view column) {
   return column == "case_id" || column == "case:concept:name" ||
-         column == "case" || column == "activity" ||
+         column == "case" || activity_alias_key(column) ||
          column == "concept:name" || column == "timestamp" ||
          column == "time:timestamp" || column == "resource" ||
          column == "org:resource" || column == "lifecycle" ||
@@ -283,7 +284,7 @@ struct FrameColumn {
 
 std::string frame_column_name(std::string_view column) {
   if (column == "case_id") return "case:concept:name";
-  if (column == "activity") return "concept:name";
+  if (activity_alias_key(column)) return "concept:name";
   if (column == "timestamp") return "time:timestamp";
   if (column == "resource") return "org:resource";
   if (column == "lifecycle") return "lifecycle:transition";

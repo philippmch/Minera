@@ -481,8 +481,9 @@ LabelSplittingResult split_activity_labels(const EventLog& log,
   // A separate target column starts as a copy of the activity column, so
   // events that are not relabeled keep their original label there. An
   // upload's target holds the frame's typed values.
+  // The literal attribute `activity` (round KE) is a key of its own.
   const auto canonical = [](const std::string& key) {
-    return key == "concept:name" ? std::string{"activity"} : key;
+    return key == "concept:name" || activity_alias_key(key) ? std::string{"concept:name"} : key;
   };
   if (frame || canonical(options.target_key) != canonical(options.activity_key))
     for (std::size_t t = 0; t < result.log.traces.size(); ++t)

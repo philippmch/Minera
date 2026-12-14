@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/stochastic_map.hpp"
 #include "minera/petri_reference_arcs.hpp"
 
@@ -549,7 +550,7 @@ StochasticMapFitResult fit_stochastic_map_with_report(
       return attribute->value;
     }
     if (event.activity_state == FirstClassAttributeState::kNull) return std::nullopt;
-    if (key == "concept:name" || key == "activity" ||
+    if (key == "concept:name" || activity_alias_key(key) ||
         key == event.activity_source_key) return event.activity;
     return std::nullopt;
   };

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/attribute_statistics.hpp"
 
 #include <algorithm>
@@ -28,7 +29,7 @@ namespace {
 // row carries them.
 const std::string* event_value(const Trace& trace, const Event& event,
                                std::string_view key) {
-  if (key == "activity") key = "concept:name";
+  if (activity_alias_key(key)) key = "concept:name";
   else if (key == "timestamp") key = "time:timestamp";
   else if (key == "resource") key = "org:resource";
   else if (key == "lifecycle") key = "lifecycle:transition";
@@ -294,7 +295,7 @@ AttributeStatisticsResult discover_attribute_statistics(
     const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
     std::string key = options.attribute_key;
     const auto alias = [](const std::string& name) -> std::string {
-      if (name == "activity") return "concept:name";
+      if (activity_alias_key(name)) return "concept:name";
       if (name == "timestamp") return "time:timestamp";
       if (name == "resource") return "org:resource";
       if (name == "lifecycle") return "lifecycle:transition";

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/embeddings.hpp"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ EmbeddingProviderCallback default_transformer_callback() {
 }
 
 std::string selected_value(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return event.activity;
   if (key == "timestamp" || key == "time:timestamp") return event.timestamp;
   if (key == "resource" || key == "org:resource") return event.resource;

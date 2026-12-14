@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/path_filter.hpp"
 
 #include <cmath>
@@ -34,7 +35,7 @@ void validate_options(const AdjacentPathFilterOptions& options) {
 
 const std::string* activity_value(const Event& event,
                                   std::string_view attribute) {
-  if (attribute.empty() || attribute == "activity" ||
+  if (attribute.empty() || activity_alias_key(attribute) ||
       attribute == "concept:name") {
     return &event.activity;
   }

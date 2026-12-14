@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/local_diagnostics.hpp"
 
 #include "frame_cells.hpp"
@@ -24,7 +25,7 @@ constexpr std::size_t kHardRows = 1000000;
 std::string value_for(const Event& e, const std::string& key, bool resource) {
   if (key.empty()) return resource ? e.resource : e.activity;
   if (resource && (key == "org:resource" || key == "resource")) return e.resource;
-  if (!resource && (key == "concept:name" || key == "activity")) return e.activity;
+  if (!resource && (key == "concept:name" || activity_alias_key(key))) return e.activity;
   const auto* v = e.attribute(key);
   return v ? *v : std::string{};
 }

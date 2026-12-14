@@ -416,8 +416,7 @@ std::optional<ServiceTimeResult> discover_service_time_xes_stream(const EventLog
   ServiceTimeResult result;
   result.aggregation = aggregation;
   for (std::size_t i = 0; i < durations.values.size(); ++i) {
-    // str() names that collide in JSON keep the first group (declared).
-    if (result.values.contains(durations.names[i])) continue;
+    // str() names printed alike stay apart (round KE, XesStreamDict).
     result.values.emplace(durations.names[i], aggregate(std::move(durations.values[i]), aggregation, false));
   }
   return result;

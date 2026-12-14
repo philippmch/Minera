@@ -7530,7 +7530,7 @@ std::string service_time_json(const ServiceTimeResult& result) {
     if (std::isinf(value))
       throw std::invalid_argument("service time values must be finite");
     if (index++) out << ',';
-    write_json_string(out, activity);
+    write_activity_label(out, activity);
     out << ':';
     if (std::isnan(value)) out << "null";
     else out << std::setprecision(17) << value;
@@ -7548,7 +7548,7 @@ std::string rework_json(const ReworkResult& result) {
     std::size_t index = 0;
     for (const auto& [activity, count] : result.activity_cases) {
       if (index++) out << ',';
-      write_json_string(out, activity);
+      write_activity_label(out, activity);
       out << ':' << count;
     }
     out << '}';
@@ -7557,7 +7557,7 @@ std::string rework_json(const ReworkResult& result) {
     std::size_t index = 0;
     for (const auto& [case_id, stats] : result.cases) {
       if (index++) out << ',';
-      write_json_string(out, case_id);
+      write_activity_label(out, case_id);
       out << ":{\"number_activities\":" << stats.number_activities
           << ",\"rework\":" << stats.rework << '}';
     }
@@ -7777,7 +7777,7 @@ std::string boundary_activities_json(const BoundaryActivitiesResult& result) {
     std::size_t index = 0;
     const auto write = [&](const std::string& activity, std::uint64_t count) {
       if (index++) out << ',';
-      write_json_string(out, activity);
+      write_activity_label(out, activity);
       out << ':' << count;
     };
     if (ordered) {

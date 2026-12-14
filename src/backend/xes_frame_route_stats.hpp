@@ -135,6 +135,25 @@ inline std::vector<python::Group> xes_frame_route_groupby(const std::vector<std:
   }
 }
 
+// Python-distinct objects named by str(), in the order met: objects that
+// print alike but differ (str '2' beside int 2) stay apart, the later one
+// taking a trailing U+001F per earlier copy (round KE; dropped when written,
+// printed_activity_label), so the JSON holds each key as pm4py's dict does.
+struct XesApartNames {
+  std::map<std::string, std::string> of;
+  std::map<std::string, std::size_t> printed;
+  const std::string& operator()(const python::Scalar& object) {
+    auto id = python::identity(object);
+    auto it = of.find(id);
+    if (it == of.end()) {
+      auto shown = python::str(object);
+      const auto copies = printed[shown]++;
+      it = of.emplace(std::move(id), std::move(shown) + std::string(copies, '\x1f')).first;
+    }
+    return it->second;
+  }
+};
+
 // get_rework_cases_per_activity after its checks: activity -> cases holding
 // it more than once.
 inline std::map<std::string, std::uint64_t> xes_frame_rework_activities(const frame_times::Frame& frame,
@@ -157,7 +176,8 @@ inline std::map<std::string, std::uint64_t> xes_frame_rework_activities(const fr
   for (std::size_t row = 0; row < keys.size(); ++row)
     if (repeated[row]) kept.push_back(keys[row]);
   std::map<std::string, std::uint64_t> result;
-  for (const auto& group : xes_frame_route_groupby(kept)) ++result[python::str(group.labels[0])];
+  XesApartNames name;
+  for (const auto& group : xes_frame_route_groupby(kept)) ++result[name(group.labels[0])];
   return result;
 }
 
@@ -177,6 +197,7 @@ inline std::map<std::string, XesFrameReworkCase> xes_frame_rework_cases(const fr
   std::vector<std::vector<python::Scalar>> keys;
   for (const auto& cell : cases.cells) keys.push_back({cell});
   std::map<std::string, XesFrameReworkCase> result;
+  XesApartNames name;
   for (const auto& group : xes_frame_route_groupby(keys)) {
     XesFrameReworkCase stats;
     std::set<std::string> distinct;
@@ -187,7 +208,7 @@ inline std::map<std::string, XesFrameReworkCase> xes_frame_rework_cases(const fr
       distinct.insert(python::identity(cell));
     }
     stats.rework = stats.number_activities - distinct.size();
-    result[python::str(group.labels.front())] = stats;
+    result[name(group.labels.front())] = stats;
   }
   return result;
 }
@@ -217,14 +238,14 @@ inline XesFrameBoundary xes_frame_boundary(const frame_times::Frame& frame, cons
     entry.last = row;
   }
   XesFrameBoundary result;
-  // value_counts: Python-equal values are one entry, named by the first met.
+  // value_counts: Python-equal values are one entry, named by the first met;
+  // values printed alike but unequal stay two entries (round KE).
   const auto count = [&](std::map<std::string, std::uint64_t>& counts, std::vector<std::string>& names,
-                         std::map<std::string, std::string>& labels, std::size_t row) {
-    const auto& cell = activities.cells[row];
-    const auto [it, added] = labels.try_emplace(python::identity(cell), python::str(cell));
-    if (counts[it->second]++ == 0) names.push_back(it->second);
+                         XesApartNames& labels, std::size_t row) {
+    const auto& label = labels(activities.cells[row]);
+    if (counts[label]++ == 0) names.push_back(label);
   };
-  std::map<std::string, std::string> start_labels, end_labels;
+  XesApartNames start_labels, end_labels;
   for (const auto& entry : order) {
     if (starts && entry.first) count(result.starts, result.start_order, start_labels, *entry.first);
     if (ends && entry.last) count(result.ends, result.end_order, end_labels, *entry.last);

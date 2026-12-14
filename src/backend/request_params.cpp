@@ -6011,6 +6011,9 @@ LabelSplittingParams parse_label_splitting_params(const FieldLookup& field,
   };
   assign_string("label_splitting_activity_key", params.activity_key);
   assign_string("label_splitting_target_key", params.target_key);
+  // Round KE: pm4py's target defaults to concept:name, also when the
+  // request names the literal attribute `activity` as its activity key.
+  if (!supplied("label_splitting_target_key")) params.target_key = "concept:name";
   // Round CR: an empty suffix is pm4py's too (labels "a0", "a1").
   if (supplied("label_splitting_activities_suffix")) params.activities_suffix = field("label_splitting_activities_suffix");
   if (supplied("label_splitting_prefix_length"))

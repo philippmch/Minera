@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/powl_discovery.hpp"
 
 #include <algorithm>
@@ -56,7 +57,7 @@ std::string selected_activity(const Event& event,
                               const PowlDiscoveryOptions& options);
 
 bool canonical_activity_key(std::string_view key) {
-  return key.empty() || key == "concept:name" || key == "activity";
+  return key.empty() || key == "concept:name" || activity_alias_key(key);
 }
 
 bool canonical_timestamp_key(std::string_view key) {
@@ -309,7 +310,7 @@ EventLog normalize_powl_event_log_impl(const EventLog& event_log,
 std::string selected_activity(const Event& event,
                               const PowlDiscoveryOptions& options) {
   if (options.activity_key == "concept:name" ||
-      options.activity_key == "activity") {
+      activity_alias_key(options.activity_key)) {
     return event.activity;
   }
   bool first_class_match = false;

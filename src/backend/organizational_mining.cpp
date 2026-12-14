@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/organizational_mining.hpp"
 
 #include "frame_cells.hpp"
@@ -31,7 +32,7 @@ std::string selected_value(const Event& event, const std::string& key,
                            bool resource) {
   if (resource && (key.empty() || key == "org:resource" || key == "resource"))
     return event.resource;
-  if (!resource && (key.empty() || key == "concept:name" || key == "activity"))
+  if (!resource && (key.empty() || key == "concept:name" || activity_alias_key(key)))
     return event.activity;
   if (const auto* value = event.attribute(key)) return *value;
   return {};

@@ -83,16 +83,22 @@ inline std::string xes_stream_key(const std::string& key, const char* alias, con
 }
 
 // A dict keyed by Python objects, in insertion order, each key named by the
-// str() of the first object inserted.
+// str() of the first object inserted. Keys that print alike but differ (str
+// '2' beside int 2, two NaN objects) stay apart (round KE): a later one takes
+// a trailing U+001F per earlier copy, dropped when written
+// (printed_activity_label), so the JSON holds each key as pm4py's dict does.
 template <typename Value>
 struct XesStreamDict {
   std::unordered_map<std::string, std::size_t> index;
   std::vector<std::string> names;
   std::vector<Value> values;
+  std::unordered_map<std::string, std::size_t> printed;
   Value& at(const std::string& key, const python::Scalar& object) {
     const auto [it, fresh] = index.try_emplace(key, values.size());
     if (fresh) {
-      names.push_back(python::str(object));
+      auto shown = python::str(object);
+      const auto copies = printed[shown]++;
+      names.push_back(std::move(shown) + std::string(copies, '\x1f'));
       values.emplace_back();
     }
     return values[it->second];

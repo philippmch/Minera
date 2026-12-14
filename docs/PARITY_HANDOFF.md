@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KD (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KE (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15539,6 +15539,79 @@ route and workbench tests pass on the final binary, which replays all
 2,673 responses unchanged.
 Harness and probes: `review-harness/round-kd/` (one tarball,
 round-kd.tgz).
+
+Round KE re-reviewed KD. KD's CI run 49247539554: the frontend, Python
+script and parity verifier jobs passed; Linux, Windows and macOS were
+still running at KE's commit.
+KE1 values printed alike but unequal (str '2' beside int 2 under one key,
+as read_xes types an XES attribute holding both): pm4py's dicts hold two
+keys, Minera's rework (activities and cases variants on the frame, the
+stream's activities), boundary activities (frame and stream) and the
+stream's service time merged them under one name. Each later object
+printed alike now takes a trailing U+001F (`XesApartNames` in
+xes_frame_route_stats.hpp, `XesStreamDict`), dropped when written, so
+the JSON holds both keys in pm4py's order where the route keeps it (the
+boundary activities; rework writes its map in name order as before).
+Against pm4py keyed by `activity` on jxA (IH's upx.py, IM's stx.py):
+rework and boundary activities 3 differing on the log shape and 3 on the
+stream, 0 after.
+KE2 label splitting keyed by `activity` with no target: pm4py's target
+column defaults to concept:name; Minera's own default target `activity`
+became the literal attribute once the request named the key (KD's scope).
+The parser now defaults an unset `label_splitting_target_key` to
+concept:name, and the target comparison and the response's
+`activity_attribute` ask `activity_alias_key`.
+KE3 the key `activity` on the routes KD left: link analysis (its event
+value, built-in column check and frame column name), the embeddings, POWL
+discovery (`canonical_activity_key`, `selected_activity`) and with it the
+stochastic map of the POWL net, plus the same alias checks in path
+filtering, local diagnostics, organizational mining, attribute statistics
+and KDE (equal on the probes, aligned with KC's rule). Sweeps
+(differential, `ke/ct/actdiff5.py` SET=3: link analysis, network analysis,
+embeddings, Monte Carlo, the stochastic maps of the Inductive, Alpha,
+heuristics and POWL nets mined under the key, local diagnostics,
+attribute statistics and KDE, /api/mine's POWL; log and data frame
+shapes): XES 222 of 1,680 differing on KE's first binary (KD's code for
+these routes), 0 after; CSV twins kcA/kcX 533 of 1,680 on KD's binary, 0
+after. KD's own probe sets (default and SET=2) unchanged (0 and the 56
+declared process-tree alignment error texts); unset keys (NOKEY=1, KD's
+binary against KE's on jxA and jxX): 0 of 7,440 (default set) and 0 of
+3,360 (SET=3) differing.
+Declared: rework's activities map is written in name order (pm4py's
+dict follows the groupby order: numbers before texts); the POWL miner on
+typed keys keeps HL's contract (pm4py's legacy POWL discovery on a bool
+or int key raises a str concatenation TypeError, Minera mines the typed
+labels, unchanged since HL); /api/evaluate, the DFG precision, token
+replay root cause and the Petri usage comparison compare `activity`
+against their own field names (Minera's vocabulary, not a key).
+Suite: the new KE test (`minera_server_review_ke_tests`, 303 twin cases
+and 6 golden pm4py outputs; 261 fail on KD's binary, its 48 "nokey" cases
+leave the key unset).
+Full build 0 errors; full ctest 774/774 (-j3, 20 min) with the KE test.
+The 16 manifests replay all 2,673 responses unchanged on the final
+binary.
+Harness and probes: `review-harness/round-ke/` (one tarball,
+round-ke.tgz).
+
+Next round (KF) should start by re-reviewing round KE:
+
+- KE's CI run (and KD's native jobs);
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- the prefix tree's labels of Python-equal numbers (int 2 beside float
+  2.0): pm4py names each node by the object of the variant that created
+  it (jxX x034 keyed n: 3.0 -> 2.0 -> 2), Minera by the first such object
+  in the column (2.0); pm4py walks `set(variants)` (CPython set order,
+  seed-dependent once texts are in the tuples), so only numeric keys can
+  match exactly; also the interval tree and the target transform on such
+  mixes (the next-activity target raises pm4py's sort TypeError there);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: cycle time with an explicit start key on lazy frames,
+  timestamp keys naming non-date CSV columns, the features' input order
+  for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round KE (kept for its older items):
 
 Next round (KE) should start by re-reviewing round KD:
 

@@ -14717,7 +14717,7 @@ std::string transformation_json(const MinedSession& session,
     minera::XesExportOptions export_options;  // nulls omitted, as pm4py writes None/NaN
     body += embedded_xes_fields("transformed_xes",
         [&] { return minera::serialize_xes(split->log, export_options); });
-    const bool projected = options->target_key == "activity" || options->target_key == "concept:name";
+    const bool projected = minera::activity_alias_key(options->target_key) || options->target_key == "concept:name";
     std::string activity_attribute = projected ? "concept:name" : options->target_key;
     if (projected) for (const auto& trace : split->log.traces) if (!trace.events.empty()) {
       if (!trace.events.front().activity_source_key.empty()) activity_attribute = trace.events.front().activity_source_key;

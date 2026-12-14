@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/attribute_kde.hpp"
 
 #include <algorithm>
@@ -26,7 +27,7 @@ namespace minera {
 namespace {
 
 const std::string* event_value(const Event& event, std::string_view key) {
-  if (key == "activity" || key == "concept:name") return &event.activity;
+  if (activity_alias_key(key) || key == "concept:name") return &event.activity;
   if (key == "timestamp" || key == "time:timestamp") return &event.timestamp;
   if (key == "resource" || key == "org:resource") return &event.resource;
   if (key == "lifecycle" || key == "lifecycle:transition")
@@ -410,7 +411,7 @@ AttributeKdeResult discover_attribute_kde(const EventLog& log,
   // The reference selects a DataFrame column: a key no event carries is a
   // KeyError there. First-class fields are always columns.
   const auto& key = options.attribute_key;
-  const bool first_class = key == "activity" || key == "concept:name" ||
+  const bool first_class = activity_alias_key(key) || key == "concept:name" ||
                            key == "timestamp" || key == "time:timestamp" ||
                            key == "resource" || key == "org:resource" ||
                            key == "lifecycle" || key == "lifecycle:transition";
