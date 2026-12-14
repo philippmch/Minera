@@ -450,7 +450,8 @@ bool correlation_blank_text(const minera::python::Scalar& value) {
 // stands.
 std::optional<std::vector<std::vector<minera::CorrelationKeyObject>>> correlation_event_objects(
     const minera::EventLog& log, bool xes, const std::string& key) {
-  if (key.empty() || key == "concept:name" || key == "activity") return std::nullopt;
+  // Round KB: an XES upload's key `activity` names an attribute of that name.
+  if (key.empty() || key == "concept:name" || (key == "activity" && !xes)) return std::nullopt;
   std::vector<std::vector<minera::CorrelationKeyObject>> out;
   std::size_t fresh = 0;
   using State = minera::CorrelationKeyObject::State;
@@ -1474,8 +1475,15 @@ std::optional<NoneSilentReplay> none_silent_replay(const minera::PetriNet& net, 
 void register_activity_selector_values(
     minera::DirectlyFollowsGraph& graph, const minera::EventLog& log,
     std::string_view activity_attribute) {
-  if (activity_attribute.empty() || activity_attribute == "concept:name" ||
-      activity_attribute == "activity") {
+  if (activity_attribute.empty() || activity_attribute == "concept:name") return;
+  // Round KB: an attribute named `activity` (pm4py reads it under that key;
+  // Minera's alias reads concept:name where no event holds one).
+  if (activity_attribute == "activity") {
+    for (const auto& trace : log.traces)
+      for (const auto& event : trace.events)
+        for (const auto& attribute : event.attributes)
+          if (attribute.key == "activity" && !attribute.is_null && !trim_text(attribute.value).empty())
+            graph.ensure_activity(attribute.value);
     return;
   }
   for (const auto& trace : log.traces) {
@@ -3916,10 +3924,9 @@ minera::FootprintsAnalysis analyze_footprints_models(
                                                    keyed_kind == minera::EventDataKind::kLazyEventTable))) &&
       (active_source->file().format == "xes" || active_source->file().format == "csv") &&
       !options.activity_attribute.empty() && options.activity_attribute != "concept:name" &&
-      // Round JY: an XES upload's key `activity` reads the attribute of that
-      // name where some event lacks it (legacy_keyed_activities).
-      (options.activity_attribute != "activity" ||
-       (active_source->file().format == "xes" && minera::xes_upload_lacks_literal_activity(active_source->checked_log())))) {
+      // Round JY/KB: an XES upload's key `activity` reads the attribute of
+      // that name (legacy_keyed_activities).
+      (options.activity_attribute != "activity" || active_source->file().format == "xes")) {
     const bool xes = active_source->file().format == "xes";
     const auto& shape = active_source->checked_log();
     auto keyed = xes ? legacy_keyed_family(shape, options.activity_attribute, true)
@@ -4087,7 +4094,8 @@ minera::FootprintsAnalysis analyze_footprints_models(
   bool marked_labels = false;
   if (distinct_model_labels && (keyed_log || discovery_options.activity_attribute.empty() ||
                                 discovery_options.activity_attribute == "concept:name" ||
-                                discovery_options.activity_attribute == "activity")) {
+                                (discovery_options.activity_attribute == "activity" &&
+                                 !(checked_log.dataframe_columns && !checked_log.dataframe_columns->csv_text)))) {
     if (!keyed_log) {
       keyed_log = labelled_log ? *labelled_log : checked_log;
       keyed_printed.clear();
@@ -6059,8 +6067,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }
     // Round JY: the key `activity` names an attribute of that name on an XES
     // upload; an event without it raises pm4py's KeyError as any other key's.
-    if (xes_input && params.footprints.activity_attribute == "activity" &&
-        minera::xes_upload_lacks_literal_activity(log))
+    if (xes_input && params.footprints.activity_attribute == "activity")
       if (const auto keyed = legacy_keyed_family(log, "activity", true))
         check_legacy_footprints_keys(*keyed, "activity");
     const auto footprints =
@@ -9017,10 +9024,12 @@ std::size_t lazy_row_count(const minera::LazyEventTable& lazy) {
 
 std::shared_ptr<const minera::CorrelationKeyObjects> behavior_correlation_key_objects(
     const MinedSession& session, std::string_view adapter, const std::string& key, const minera::EventDataView& view) {
-  if (!session.active_source || key.empty() || key == "concept:name" || key == "activity") return nullptr;
+  if (!session.active_source || key.empty() || key == "concept:name") return nullptr;
   const auto& source = *session.active_source;
   const auto& format = source.file().format;
   if (format != "xes" && format != "csv") return nullptr;
+  // Round KB: an XES upload's key `activity` names an attribute of that name.
+  if (key == "activity" && format != "xes") return nullptr;
   const auto& log = source.checked_log();
   auto out = std::make_shared<minera::CorrelationKeyObjects>();
   out->key = key;

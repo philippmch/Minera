@@ -60,6 +60,11 @@ bool matches_source(std::string_view source_key, std::string_view selector) {
 const std::string* selected_event_value(const Event& event,
                                         std::string_view key,
                                         std::string_view role) {
+  // Round KB: an attribute named `activity` is read under that key (pm4py
+  // has no alias; Minera's default reads concept:name where none is).
+  if (role == "activity" && key == "activity")
+    for (const auto& attribute : event.attributes)
+      if (attribute.key == "activity") return attribute.is_null ? nullptr : &attribute.value;
   if (role == "activity" &&
       (key.empty() || key == "activity" || key == "concept:name" ||
        matches_source(event.activity_source_key, key))) {

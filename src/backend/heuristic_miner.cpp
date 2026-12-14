@@ -192,6 +192,12 @@ bool standard_activity_attribute(std::string_view key) {
   return key.empty() || key == "concept:name" || key == "activity";
 }
 
+// An XES upload's legacy objects have no alias `activity` (pm4py reads an
+// attribute of that name, round KB).
+bool legacy_standard_activity_attribute(std::string_view key) {
+  return key.empty() || key == "concept:name";
+}
+
 const std::string& selected_activity(const Event& event,
                                      const HeuristicMinerOptions& options) {
   if (standard_activity_attribute(options.activity_attribute))
@@ -3758,8 +3764,9 @@ HeuristicsNet discover_heuristics_net(
     const HeuristicMinerOptions& options) {
   if (options.variant == HeuristicMinerVariant::kPlusPlus) {
     // Keyed by an attribute of an XES upload's log shape (round HF).
+    // Round KB: the key `activity` too (an attribute of that name).
     if (log.dataframe_columns && !log.dataframe_columns->csv_text &&
-        !standard_activity_attribute(options.activity_attribute))
+        !legacy_standard_activity_attribute(options.activity_attribute))
       if (auto net = legacy_keyed_plus_plus(log, options)) return std::move(*net);
     if (log.dataframe_columns && !log.dataframe_columns->csv_text && !log.traces.empty() &&
         !log.traces.front().events.empty() &&
@@ -3770,7 +3777,7 @@ HeuristicsNet discover_heuristics_net(
   // A custom activity key on an XES upload's log shape reads the legacy
   // event dicts (round GL).
   if (log.dataframe_columns && !log.dataframe_columns->csv_text &&
-      !standard_activity_attribute(options.activity_attribute))
+      !legacy_standard_activity_attribute(options.activity_attribute))
     if (auto net = legacy_keyed_heuristics(log, options)) return std::move(*net);
   // pm4py's classic heuristics miner keyed by a typed column of an upload's
   // frame reads each activity as the cell's Python object: it raises
@@ -3851,8 +3858,11 @@ HeuristicsNet discover_heuristics_net(
       return net;
     }
   auto net = discover_classic_dfg(build_classic_input(log, options), options);
+  // Round KB: an XES upload's key `activity` names its own attribute.
   net.activity_ids_are_local =
-      !standard_activity_attribute(options.activity_attribute);
+      log.dataframe_columns && !log.dataframe_columns->csv_text
+          ? !legacy_standard_activity_attribute(options.activity_attribute)
+          : !standard_activity_attribute(options.activity_attribute);
   return net;
 }
 

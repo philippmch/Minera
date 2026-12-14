@@ -88,6 +88,10 @@ bool canonical_timestamp_selector(std::string_view key) {
 
 std::optional<EventAttribute> selected_event_attribute(
     const Event& event, std::string_view key) {
+  // Round KB: an attribute named `activity` is read under that key (pm4py
+  // has no alias; Minera's own default reads concept:name where none is).
+  if (key == "activity")
+    if (const auto* attribute = find_attribute(event.attributes, key)) return plain_attribute(*attribute, key);
   if (canonical_activity_selector(key) ||
       (!event.activity_source_key.empty() && key == event.activity_source_key)) {
     if (!event.has_activity()) {

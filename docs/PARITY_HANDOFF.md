@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KA (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KB (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15364,6 +15364,83 @@ narrowing, the 118 server tests and the new KA test pass on the final
 binary, which replays all 2,673 responses unchanged.
 Harness and probes: `review-harness/round-ka/` (one tarball,
 round-ka.tgz).
+
+Round KB re-reviewed KA. KA's CI run 49203451194 passed on every job,
+Windows and macOS included.
+KB1 the key `activity` on XES uploads whose events hold an attribute of
+that name: pm4py has no alias there and reads the attribute as any other
+key, also where every event holds it (JY covered uploads where some event
+lacks it). Minera still read concept:name on the stream shape's Alpha,
+temporal profile, transition system and heuristics miners, in the log
+shape's footprints (then failed to present the keyed footprints), in
+/api/analyze-behavior's temporal profile and minimum self-distances (the
+log and stream variants, on every session shape) and its correlation
+objects, and in the Polars log skeleton's presentation conformance (a
+presentation error where some event lacks the attribute). The alias now
+stays Minera's own default only: `legacy_keyed_activities`,
+`frame_keyed_activities` (XES frames), `xes_stream_keyed_log`,
+`correlation_event_objects`, `behavior_correlation_key_objects`, the
+heuristics miners' legacy paths (`legacy_standard_activity_attribute`)
+and the footprints registration read the attribute; the core selectors of
+the temporal profile, the minimum self-distances and the footprints take
+an attribute named `activity` before the alias.
+Sweeps: a new differential probe (`kb/ct/actdiff.py`, `actdiff2.py`)
+compares Minera on JX's jxA (the attribute named `activity`) with the same
+files as jxX (named `n`), which pm4py reads alike: /api/mine's nine keyed
+families on four shapes 425 of 2,160 differing before, 102 after (all
+declared below); the session routes (analyze-behavior's temporal profile,
+minimum self-distances and correlation variants, /api/discover-graph,
+/api/dfg-dataframe; jxA x000..x029) 595 of 1,920 before, 225 after
+(uploads where only some events hold it, and correlation, declared). Against pm4py (`jj/ct/xeskm.py` KEYS=activity on
+jxA, stream/dataframe/lazyframe; `kb/ct/bh2.py`): the stream lanes' 36
+value differences and the lazyframe log skeleton's 10 presentation errors
+are gone; analyze-behavior's stream temporal profile 12 of 60 differing
+before, 0 after.
+Clean: /api/analyze-behavior's minimum self-distances with the pandas and
+Polars variants on every session shape and key (`kb/ct/bhmsd.py`: CSV
+banks jvA/jvB/jvC, jwA, jsL; XES jjA/jjG/jjN, jxX, jxA; 16,000
+judgments). The DFG table on Polars lazyframes of XES uploads keyed by
+K1..K6 with Float64 activity columns (`iv/ct/dfgagg.py` SHAPE=lazyframe,
+jj banks: about 36,000 judgments), except the declared infinite costs.
+Declared: on uploads where only some events hold `activity`, the session
+routes' EventLog variants (analyze-behavior's log and stream variants,
+the stream footprints, Declare and log skeleton bundles) still read
+concept:name for the events without it where pm4py raises KeyError; the
+correlation's trace_based variant keyed by `activity` reads the attribute
+(the probe's `n` side reads otherwise; no pm4py check yet); the KeyError
+text of the transition system on the log shape ("KeyError: 'activity'"
+beside "'n'", both pm4py's KeyError); the heuristics net's
+activity_ids_are_local flag on three text-valued stream uploads (a
+presentation flag); the analyze-behavior log variant against the
+unmerged log (KA's note).
+Suite: the new KB test (`minera_server_review_kb_tests`, 109 cases, 49
+fail on KA's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay all 2,673 responses unchanged.
+Full build 0 errors; full ctest 770/770 (-j3, 20 min), then the new KB
+test with KA, JY and JX (4/4); the final binary replays all 2,673
+responses unchanged.
+Harness and probes: `review-harness/round-kb/` (one tarball,
+round-kb.tgz).
+
+Next round (KC) should start by re-reviewing round KB:
+
+- KB's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- the key `activity` on uploads where only some events hold the attribute
+  on the session routes' EventLog variants (KeyError), the correlation
+  variants keyed by it (a pm4py check), and other routes taking an
+  activity key (token replay, evaluation, the alignment and replay
+  workbenches; `kb/ct/actdiff2.py` PROBES);
+- CSV uploads with an extra column named `activity` beside another
+  activity column (the same rule: the column's own cells);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: cycle time with an explicit start key on lazy frames,
+  timestamp keys naming non-date CSV columns, the features' input order
+  for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round KB (kept for its older items):
 
 Next round (KB) should start by re-reviewing round KA:
 

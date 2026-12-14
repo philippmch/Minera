@@ -343,9 +343,15 @@ void run_log_skeleton_families(const MinedSession& session, const minera::MinePa
       const auto frame = minera::check_log_skeleton_conformance_xes_frame(
           skeleton_typed ? *skeleton_typed : data(), shown, skeleton_typed ? skeleton_typed_options : params.log_skeleton);
       native_returned = true;
-      try {skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);}
-      catch (const minera::OperationCancelled&) {throw;}
-      catch (const std::exception&) {}
+      // Round KB: an XES upload's key `activity` names an attribute of that
+      // name; where some event lacks it the session log has no value there
+      // (as for any other key: no presentation conformance).
+      const bool literal_gap = xes_frame && params.log_skeleton.activity_key == "activity" &&
+                               minera::xes_upload_lacks_literal_activity(session.active_source->checked_log());
+      if (!literal_gap)
+        try {skeleton_conformance = minera::check_log_skeleton_conformance(data(), *skeleton, params.log_skeleton);}
+        catch (const minera::OperationCancelled&) {throw;}
+        catch (const std::exception&) {}
       // A frame whose NaN case ids pm4py's groupby drops or splits has
       // another count of cases than the session log (round HT): the
       // presentation checks the session log's traces.
@@ -404,8 +410,9 @@ std::optional<minera::EventLog> xes_stream_keyed_log(const MinedSession& session
   const auto glued = minera::detail::xes_stream_log(log);
   if (!glued) return std::nullopt;
   if (key.empty() || key == "concept:name") return std::nullopt;
-  if (key == "activity" ? !minera::xes_upload_lacks_literal_activity(log) : !legacy_keyed_family(log, key, true))
-    return std::nullopt;
+  // Round KB: the key `activity` reads the attribute of that name as any
+  // other key, also where every event holds it.
+  if (!legacy_keyed_family(log, key, true)) return std::nullopt;
   minera::EventLog out = log;
   out.traces.clear();
   out.traces.reserve(glued->cases.size());
@@ -604,9 +611,7 @@ std::optional<minera::MinimumSelfDistances> xes_shape_minimum_self_distances(
   } else {
     shape = xes_frame_converted_log(log, "case:concept:name");
     if (!held(shape)) throw key_error();
-    if (key == "activity") {
-      if (minera::xes_upload_lacks_literal_activity(shape)) return std::nullopt;
-    } else if (auto keyed = minera::frame_keyed_activities(shape, key); keyed && key != "concept:name") {
+    if (auto keyed = minera::frame_keyed_activities(shape, key); keyed && key != "concept:name") {
       // A text cell never equals a number printed alike ('5' beside 5): the
       // number's class takes trailing \x1f; each gap (NaN) is its own label,
       // equal to nothing, so it never repeats (a valueless value's None in an

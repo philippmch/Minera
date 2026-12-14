@@ -559,7 +559,10 @@ std::optional<FrameKeyedActivities> frame_keyed_activities(const EventLog& log, 
                                                            FrameKeyScope scope) {
   if (!log.dataframe_columns) return std::nullopt;
   const std::string key(key_view);
-  if (key.empty() || key == "concept:name" || (key == "activity" && !csv_typed_activity_header(log)))
+  // Round KB: an XES upload's frame has no alias `activity` (a column of
+  // that name is read as any other).
+  if (key.empty() || key == "concept:name" ||
+      (key == "activity" && log.dataframe_columns->csv_text && !csv_typed_activity_header(log)))
     return std::nullopt;
   const auto frame = dataframe_frame_event_log(log);
   if (!frame_keys(frame, scope).contains(key)) return std::nullopt;
@@ -632,10 +635,9 @@ std::optional<FrameKeyedActivities> legacy_keyed_activities_impl(const EventLog&
   if (!log.dataframe_columns || log.dataframe_columns->csv_text) return std::nullopt;
   // Round JY: on an XES upload the key `activity` names an attribute of that
   // name (pm4py has no alias there); where some event lacks it, its families
-  // read the attribute as any other key (KeyError for that event).
-  if (key.empty() ||
-      (!model_key && (key == "concept:name" || (key == "activity" && !xes_upload_lacks_literal_activity(log)))))
-    return std::nullopt;
+  // read the attribute as any other key (KeyError for that event). Round KB:
+  // where every event holds it too (the attribute's own objects).
+  if (key.empty() || (!model_key && key == "concept:name")) return std::nullopt;
   FrameKeyedActivities out;
   out.legacy = true;
   out.log = log;
