@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KK (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KL (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,65 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KL, the sixth usability round: the remaining start-page tools with
+real files, and the OCEL graph. KK's CI run 49343688011 and KJ's
+49333980692 were still running at the start (Python and parity green).
+
+- OCEL directly-follows graph: every edge left a node from one point and
+  edges that skipped ranks ran straight through the activities between, so
+  labels piled up ("event couples: 916" on top of each other) on
+  recruiting-red.jsonocel. The layout is now layered: edges spanning ranks
+  get placeholder slots in each rank they cross, ranks are ordered by
+  barycenter sweeps (fewest crossings kept), edges sharing a node side are
+  spread over it, a return arc to the previous rank leaves and enters on a
+  side face, and each label (the value only; the metric name is in the
+  menu, the hint and every tooltip) is placed at the first point along its
+  curve that collides with no activity or earlier label, drawn above all
+  edges. A large graph opens readable at its start (as the process map);
+  Fit shows all of it (`ocdfg-layout.ts`, `OcdfgModel.tsx`).
+- Relate logs: pm4py's own interleaving files failed ("CSV column not
+  found: case_id") and merges said "missing case id column case_id". The
+  interleavings route takes `csv_case_column` etc. (parity doc "Review
+  KL1"); the app fills them, the merge keys and the relation columns
+  (`_LEFT`/`_RIGHT` pair, else the first two) from the headers
+  (`related-overview.ts`). A merge of CSVs with empty cells was refused by
+  the frontend ("invalid merged tables": null trace attributes). The tool
+  now asks "What do you want to do?" in plain words, link analysis offers
+  the log's columns as menus and defaults to linking each event to the
+  next matching one (every match on receipt by resource passed the 1M
+  bound and failed with "exceeded max_links"); results open on numbers
+  and the most frequent activity pairs (links: an activity graph of the 30
+  top pairs; interleavings: directions and median gap; merges: cases,
+  events and "Open merged event log"); native tables fold.
+- Process cubes needed a hand-written cube JSON. They now build from the
+  open log (SQLite over the log: one row per case with events, distinct
+  activities, duration in days, start month/weekday/hour, resources and
+  every case attribute) and show a first cube at once (start month by the
+  case attribute with fewest groups, mean duration), or from a CSV case
+  table; axes and value are menus, ID-like text columns are left out and
+  named, values print with three significant digits; a semicolon CSV's
+  decimal commas (1,5) read as numbers (`process-cube-log.ts`).
+- Event streams: an open XES log could not be streamed (fresh replay takes
+  CSV). "Use the open log" builds an event CSV of any open log in time
+  order and fills the footprint model with the log's own footprints (a
+  self-loop and pairs seen both ways are parallel in both orders: receipt
+  replays with 0 deviations). That model passed the request-line limit
+  (414): the footprints/temporal routes read long controls from multipart
+  parts. Results lead with numbers (events, deviations, cases with
+  deviations, open cases) and the graph; tables fold.
+
+Checks: vitest 10,783/10,783 (246 files, incl. `tests/usability-kl.test.ts`),
+fixture replay 2,673 unchanged on the new server, new server test
+`minera_server_review_kl_tests` (interleavings CSV columns, footprints
+controls in the body). KK's CI 49343688011: macOS, frontend, Python, parity
+green, Linux/Windows running; KJ's 49333980692 all six green.
+
+Next round (KM): keep walking with realistic files. Ideas: remaining
+expert tools on the start page with real inputs (Saved structures,
+Acquire with Git/Outlook exports, Model files with BPMN from other tools),
+dark mode and narrow windows on the reworked pages, EventAttribute size
+if large CSVs matter.
 
 Round KK, the fifth usability round. KI's CI run 49310137630 was green on
 every job (macOS included); KJ's run 49333980692 was still running at the

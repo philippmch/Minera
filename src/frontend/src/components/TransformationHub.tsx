@@ -30,7 +30,7 @@ export function TransformationHub({data,available,mining,file=null,sourceFormat,
     :group==="structural"?<StructuralWorkspace data={data} available={available} mining={mining} onUseModel={onUseModel}/>
     :group==="related"?<RelatedLogsWorkspace file={file} sourceFormat={sourceFormat} available={available} mining={mining} dataset={data.dataset} onOpen={onOpenTransformed}/>
     :group==="streaming"?<StreamingWorkspace file={file} sourceFormat={sourceFormat} busy={mining} data={data} onOpen={onOpenTransformed}/>
-    :group==="cube"?<ProcessCubeWorkspace initialFile={cubeFile} busy={mining}/>
+    :group==="cube"?<ProcessCubeWorkspace initialFile={cubeFile} busy={mining} available={available} dataset={data.dataset}/>
     :group==="acquisition"?<SourceAcquisitionWorkspace busy={mining} onOpen={file=>onOpenTransformed(file,"concept:name")}/>
     :<ModelExchangeWorkspace available={available} busy={mining} onUseModel={onUseModel}/>}
   </>;

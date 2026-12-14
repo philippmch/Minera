@@ -16,6 +16,7 @@ import { LiveStreamingInspection } from "./LiveStreamingInspection";
 import { ReaderStreamWorkspace } from "./ReaderStreamWorkspace";
 import { type CsvOptions } from "../api";
 import { csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "../app-logic";
+import { logFootprintFields, openLogEventCsv, streamingKpis } from "../stream-open-log";
 import { LIVE_XES_VARIANTS, defaultLiveImport, createLiveSession, getLiveSession, appendLiveSession, actLiveSession, listLiveSessions, formFromLive, importsFromLive, releaseLiveSessionQuietly, type LiveRun, type LiveSnapshot, type LiveAction, type LiveImportForm } from "../live-stream-workspace";
 
 export function StreamingWorkspace({ file = null, sourceFormat, busy = false, data, onOpen }: { file?: File | null; sourceFormat?:"auto"|"table"; busy?: boolean; data?:MineraExport;onOpen?:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void }) {
@@ -58,6 +59,18 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
       if (!suggested.timestampColumn && !names.includes("timestamp") && names.includes("time:timestamp")) suggested.timestampColumn = "time:timestamp";
       setForm(previous => ({...previous, caseColumn: previous.caseColumn || suggested.caseColumn || "", activityColumn: previous.activityColumn || suggested.activityColumn || "", timestampColumn: previous.timestampColumn || suggested.timestampColumn || ""}));
     }).catch(() => undefined);
+  };
+  // Any open log (XES too) replays as a CSV of its events in time order.
+  const loadOpenLog = async () => {
+    cancel(); const controller = new AbortController(); request.current = controller; setPending(true); setError(null); setRun(null);
+    try {
+      const csv = await openLogEventCsv(controller.signal);
+      if (request.current === controller && !controller.signal.aborted) {
+        setLog(csv); setBatchFormat("csv");
+        setForm(previous => ({ ...previous, caseColumn: "", activityColumn: "", timestampColumn: "", ...(data && previous.activities === defaultStreaming().activities ? logFootprintFields(data) : {}) }));
+      }
+    } catch (cause) { if (request.current === controller && !controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); }
+    finally { if (request.current === controller) { request.current = null; setPending(false); } }
   };
   const remember=(id:string)=>{setConnectionId(id);writeStored("minera.liveStreamSession",id);};
   const liveOperation=async(operation:(signal:AbortSignal)=>Promise<LiveRun>)=>{
@@ -119,6 +132,7 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
           }
         </div>
         {mode==="fresh"&&sourceFormat!=="table"&&file && /\.csv$/i.test(file.name) && <button className="btn-ghost" onClick={() => upload("log", file)}>Use current original CSV for streaming</button>}
+        {mode==="fresh"&&data&&!(sourceFormat!=="table"&&file&&/\.csv$/i.test(file.name))&&form.method!=="declare"&&<button className="btn-ghost" onClick={() => void loadOpenLog()}>Use the open log ({data.dataset})</button>}
         {sourceFormat==="table"&&<p>The active native table remains available in source inspection. Streaming batch uploads here require original CSV or XES files.</p>}<p>{mode==="fresh"?"CSV input order preserves parsed event arrival order across cases. Importer order groups cases and sorts their events by timestamps when available. Each run starts empty; it does not append to the preceding result. Original uploads are independent of current workspace filters.":"Arrival order applies within each batch, and batches continue the same native monitor. Importer order groups/sorts each upload separately. Configuration is fixed when a session is created; start a separate session to change it."}</p>
         <div className="query-options">{scalar("caseColumn", "Case column")}{scalar("activityColumn", "Activity column")}</div>
         {form.method==="declare"&&<><DeclareStreamModelFields file={model} data={data} onFile={value=>upload("model",value)}/><div className="query-options">{scalar("timestampColumn","Declare timestamp column")}</div></>}
@@ -164,9 +178,14 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
     </section>
     {mode==="live"&&liveRun&&<LiveStreamingInspection run={liveRun} pending={pending||busy} onAction={liveAction} onDisconnect={()=>{cancel();if(heldLive.current){releaseLiveSessionQuietly(heldLive.current);removeStored("minera.liveStreamSession");setConnectionId("");}setLiveRun(null);setError(null);}} onError={setError}/>}
     {mode==="fresh"&&run && selected && <section className="panel streaming-inspection">
-      <div className="panel-head"><h2>Streaming data</h2><span className="panel-meta">{run.method} · {selection} · {selected.count} rows</span></div>
+      <div className="panel-head"><h2>Streaming result</h2><span className="panel-meta">{STREAMING_METHODS.find(([id]) => id === run.method)?.[1] ?? run.method}</span></div>
+      {streamingKpis(run.result as unknown as { family: string } & Record<string, unknown>).length > 0 && <div className="kpis">{streamingKpis(run.result as unknown as { family: string } & Record<string, unknown>).map(kpi => <div className="kpi" key={kpi.label}><div className="kpi-value">{kpi.value.toLocaleString("en-US")}</div><div className="kpi-label">{kpi.label}</div></div>)}</div>}
       <p>Parsed events: {run.result.input.parsed_events} · Processed events: {run.result.family === "STREAMING_DFG" ? run.result.events : run.result.total_events_processed} · Order: {run.result.input.event_order}</p>
       {Number(run.result.input.parsed_events) > 0 && Number(run.result.family === "STREAMING_DFG" ? run.result.events : run.result.total_events_processed) === 0 && <p className="error-banner" role="note">None of the {String(run.result.input.parsed_events)} parsed events was processed: the stream found no case or activity in them. Name the case and activity columns of this file above and run again.</p>}
+    </section>}
+    {mode==="fresh"&&graph && <ModelGraph graph={graph} title="Streaming directly-follows graph" selected={selectedNode} onSelect={setSelectedNode} />}
+    {mode==="fresh"&&run?.result.family==="STREAMING_DECLARE"&&<DeclareStreamChart key={run.sources.map(s=>s.sha256).join()} result={run.result}/>}
+    {mode==="fresh"&&run && selected && <section className="panel streaming-inspection"><details><summary>All streaming tables and downloads</summary>
       <div className="query-actions">
         <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([run.raw], { type: "application/json" }), "minera-streaming-data.json")}>Download native streaming data</button>
         <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([run.report_json], { type: "application/json" }), "minera-streaming-report.json")}>Download streaming report</button>
@@ -182,8 +201,6 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
       {selected.count > 25 && <div className="query-actions"><button className="btn-ghost" disabled={!page} onClick={() => setPage(value => value - 1)}>Previous streaming rows</button><span>Rows {page * 25 + 1}–{Math.min(selected.count, page * 25 + 25)} / {selected.count}</span><button className="btn-ghost" disabled={(page + 1) * 25 >= selected.count} onClick={() => setPage(value => value + 1)}>Next streaming rows</button></div>}
       <details><summary>Streaming request and source bindings</summary><pre>{JSON.stringify({ query: run.query, sources: run.sources }, null, 2)}</pre></details>
       <details><summary>Complete native streaming response</summary><pre>{nativeJson(run.result, 2)}</pre></details>
-    </section>}
-    {mode==="fresh"&&graph && <ModelGraph graph={graph} title="Streaming directly-follows graph" selected={selectedNode} onSelect={setSelectedNode} />}
-    {mode==="fresh"&&run?.result.family==="STREAMING_DECLARE"&&<DeclareStreamChart key={run.sources.map(s=>s.sha256).join()} result={run.result}/>}
+    </details></section>}
   </>;
 }

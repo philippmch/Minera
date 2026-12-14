@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
 import {
   aggregateOcdfgPerformance,
   computeOcdfgLayout,
@@ -133,7 +134,40 @@ export function OcdfgModel({
   const [hoverNode, setHoverNode] = useState<number | null>(null);
   const performanceComputed = inputPerformanceComputed(result);
 
-  useEffect(() => setView(layout.fit), [layout.fit]);
+  // A large graph opens where its flow starts, at a size where the labels
+  // can be read; Fit (or a double click) shows all of it.
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) {
+      setView(layout.fit);
+      return;
+    }
+    const rect = svg.getBoundingClientRect();
+    const full = layout.fit;
+    const nodes = layout.nodes;
+    const centerX = nodes.length
+      ? (Math.min(...nodes.map((node) => node.x - node.w / 2)) + Math.max(...nodes.map((node) => node.x + node.w / 2))) / 2
+      : undefined;
+    const centerY = nodes.length
+      ? (Math.min(...nodes.map((node) => node.y)) + Math.max(...nodes.map((node) => node.y))) / 2
+      : full.y + full.h / 2;
+    let next: ViewBox;
+    switch (layout.rankDirection) {
+      case "LR": next = readableViewBoxAt(full, rect, centerY); break;
+      case "RL": {
+        const start = readableViewBoxAt(full, rect, centerY);
+        next = { ...start, x: full.x + full.w - start.w };
+        break;
+      }
+      case "BT": {
+        const start = readableViewBox(full, rect, centerX);
+        next = { ...start, y: full.y + full.h - start.h };
+        break;
+      }
+      default: next = readableViewBox(full, rect, centerX);
+    }
+    setView(next);
+  }, [layout]);
 
   useEffect(() => {
     const svg = svgRef.current;
@@ -329,15 +363,29 @@ export function OcdfgModel({
                     strokeDasharray={edge.back ? "5 3" : undefined}
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
-                  {layout.showLabels && (
-                    <text className="edge-label" x={edge.label.x} y={edge.label.y + 3}>
-                      {layout.edgeMetricLabel}: {edge.metricText}
-                    </text>
-                  )}
                 </g>
               );
             })}
           </g>
+          {layout.showLabels && (
+            <g>
+              {layout.edges.map((edge) => {
+                const dimmed = highlight !== null && !highlight.edges.has(edge.key);
+                // Drawn above every edge so no line crosses a label; the
+                // metric name is in the edge menu and in each tooltip.
+                return (
+                  <g className={dimmed ? "edge dim" : "edge"} key={edge.key}>
+                    <title>
+                      {edge.sourceName} → {edge.targetName} · {layout.edgeMetricLabel}: {edge.metricText}
+                    </title>
+                    <text className="edge-label" x={edge.label.x} y={edge.label.y + 3.5} textAnchor="middle">
+                      {edge.metricText}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
           <g>
             {layout.nodes.map((node) => {
               const dimmed = highlight !== null && !highlight.nodes.has(node.id);
@@ -373,7 +421,7 @@ export function OcdfgModel({
             })}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan · labels show selected metrics</div>
+        <div className="map-hint">scroll to zoom · drag to pan · {layout.showLabels ? `edge labels show ${layout.edgeMetricLabel}` : "hover an edge for its value"}</div>
       </div>
     </section>
   );

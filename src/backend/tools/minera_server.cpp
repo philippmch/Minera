@@ -6866,6 +6866,27 @@ void reject_unread_multipart_parts(const httplib::Request& request, std::string_
   }
 }
 
+// A copy of `request` whose multipart text parts named in `controls` act as
+// query controls (and leave the parts): long control lists, such as a
+// footprint model taken from a whole log, outgrow the request line. A control
+// sent both ways is refused.
+httplib::Request with_multipart_controls(const httplib::Request& request,
+                                         const std::set<std::string>& controls) {
+  httplib::Request copy = request;
+  if (!request.is_multipart_form_data()) return copy;
+  for (auto part = copy.files.begin(); part != copy.files.end();) {
+    if (!controls.contains(part->first) || !part->second.filename.empty()) {
+      ++part;
+      continue;
+    }
+    if (request.has_param(part->first) || copy.files.count(part->first) > 1)
+      throw std::invalid_argument("control " + part->first + " was sent more than once");
+    copy.params.emplace(part->first, part->second.content);
+    part = copy.files.erase(part);
+  }
+  return copy;
+}
+
 std::string ocel_request_body(const httplib::Request& request,
                               std::string_view field,
                               std::initializer_list<std::string_view> other_uploads = {}) {
@@ -15533,7 +15554,8 @@ void handle_timestamp_interleavings(const httplib::Request& request,
     reject_unread_multipart_parts(request, "left", {"right", "relations"});
     static const std::set<std::string> allowed = {
         "interleavings_timestamp_key", "interleavings_max_results",
-        "interleavings_left_column", "interleavings_right_column"};
+        "interleavings_left_column", "interleavings_right_column",
+        "csv_case_column", "csv_activity_column", "csv_timestamp_column"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -15548,10 +15570,20 @@ void handle_timestamp_interleavings(const httplib::Request& request,
     std::istringstream relation_input(relation_file.content);
     const bool left_xes = looks_like_xes(left_file.filename, left_file.content);
     const bool right_xes = looks_like_xes(right_file.filename, right_file.content);
+    // A CSV log names its case, activity and timestamp columns (the app
+    // fills them from the header, e.g. pm4py's case:concept:name); without
+    // them the importer looks for case_id, activity and timestamp.
+    minera::CsvImportOptions csv_options;
+    if (request.has_param("csv_case_column"))
+      csv_options.case_id_column = request.get_param_value("csv_case_column");
+    if (request.has_param("csv_activity_column"))
+      csv_options.activity_column = request.get_param_value("csv_activity_column");
+    if (request.has_param("csv_timestamp_column"))
+      csv_options.timestamp_column = request.get_param_value("csv_timestamp_column");
     const auto left = left_xes ? minera::import_xes_dataframe_log(left_input)
-                               : minera::import_csv_event_log(left_input);
+                               : minera::import_csv_event_log(left_input, csv_options);
     const auto right = right_xes ? minera::import_xes_dataframe_log(right_input)
-                                 : minera::import_csv_event_log(right_input);
+                                 : minera::import_csv_event_log(right_input, csv_options);
     const auto value = [&](std::string_view key, std::string fallback) {
       return request.has_param(std::string(key))
                  ? request.get_param_value(std::string(key))
@@ -19090,7 +19122,7 @@ void handle_streaming_dfg(const httplib::Request& request,
   }
 }
 
-void handle_streaming_footprints(const httplib::Request& request,
+void handle_streaming_footprints(const httplib::Request& sent,
                                  httplib::Response& response) {
   try {
     static const std::set<std::string> allowed = {
@@ -19103,6 +19135,7 @@ void handle_streaming_footprints(const httplib::Request& request,
         "streaming_footprints_parallel",
         "streaming_footprints_terminate_all", "streaming_event_order",
         "streaming_include_diagnostics"};
+    const auto request = with_multipart_controls(sent, allowed);
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -19350,7 +19383,7 @@ void handle_temporal_conformance(const httplib::Request& request,
   }
 }
 
-void handle_streaming_temporal(const httplib::Request& request,
+void handle_streaming_temporal(const httplib::Request& sent,
                                httplib::Response& response) {
   try {
     static const std::set<std::string> allowed = {
@@ -19361,6 +19394,7 @@ void handle_streaming_temporal(const httplib::Request& request,
         "streaming_temporal_timestamp_column",
         "streaming_temporal_zeta", "streaming_event_order",
         "streaming_include_diagnostics"};
+    const auto request = with_multipart_controls(sent, allowed);
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))

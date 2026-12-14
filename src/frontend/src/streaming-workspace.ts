@@ -225,6 +225,10 @@ export async function requestStreamingWorkflow(
   const body = new FormData(); body.append("log", log, log.name);
   if (form.method === "tbr"||form.method==="declare") body.append("model", model!, model!.name);
   const params=new URLSearchParams(query);if(form.method==="declare")params.set("format",/\.xes(?:\.gz)?$/i.test(log.name)?"xes":"csv");
+  // Long footprint or profile lists (a model taken from a whole log) outgrow the request line: they travel as
+  // multipart text parts, which the footprints and temporal routes read as the same controls.
+  if ((form.method === "footprints" || form.method === "temporal") && ("/api/streaming-" + form.method + "?" + params).length > 6000)
+    for (const key of [...params.keys()]) if (/^streaming_(?:footprints_(?:activities|start_activities|end_activities|sequence|parallel)|temporal_profile)$/.test(key)) { body.append(key, params.get(key)!); params.delete(key); }
   const response = await backendFetch("/api/streaming-" + form.method + "?" + params, { method: "POST", body, signal });
   const raw = await response.text(); signal?.throwIfAborted();
   let result: unknown;

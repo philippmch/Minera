@@ -484,7 +484,99 @@ interface Box {
   h: number;
 }
 
-function edgeGeometry(source: Box, target: Box, back: boolean, direction: OcdfgRankDirection): { path: string; headPoints: string; label: Point } {
+type Side = "top" | "bottom" | "left" | "right";
+
+interface EdgePorts {
+  exit: Side;
+  entry: Side;
+}
+
+/** Where an edge leaves its source and enters its target. */
+function edgeSides(back: boolean, direction: OcdfgRankDirection, reversed = false): EdgePorts {
+  // Forward edges leave on the side facing the next rank.  A return arc to
+  // the previous rank leaves and enters on a side face, so it never runs on
+  // top of the forward edge between the same two activities; longer return
+  // arcs run against the rank direction through their own placeholders.
+  if (reversed && !back) {
+    switch (direction) {
+      case "BT": return { exit: "bottom", entry: "top" };
+      case "LR": return { exit: "left", entry: "right" };
+      case "RL": return { exit: "right", entry: "left" };
+      default: return { exit: "top", entry: "bottom" };
+    }
+  }
+  switch (direction) {
+    case "BT": return back ? { exit: "right", entry: "right" } : { exit: "top", entry: "bottom" };
+    case "LR": return back ? { exit: "bottom", entry: "bottom" } : { exit: "right", entry: "left" };
+    case "RL": return back ? { exit: "bottom", entry: "bottom" } : { exit: "left", entry: "right" };
+    default: return back ? { exit: "right", entry: "right" } : { exit: "bottom", entry: "top" };
+  }
+}
+
+function sidePoint(box: Box, side: Side, offset: number): Point {
+  switch (side) {
+    case "top": return { x: box.x + offset, y: box.y - box.h / 2 };
+    case "bottom": return { x: box.x + offset, y: box.y + box.h / 2 };
+    case "left": return { x: box.x - box.w / 2, y: box.y + offset };
+    default: return { x: box.x + box.w / 2, y: box.y + offset };
+  }
+}
+
+function sideNormal(side: Side): Point {
+  switch (side) {
+    case "top": return { x: 0, y: -1 };
+    case "bottom": return { x: 0, y: 1 };
+    case "left": return { x: -1, y: 0 };
+    default: return { x: 1, y: 0 };
+  }
+}
+
+/**
+ * Spread the edges that share one side of a node over that side, ordered by
+ * where the other end lies, so edges fanning out of one activity start apart
+ * instead of from a single point (and their labels no longer pile up).
+ */
+function portOffsets(
+  attachments: { key: string; side: Side; order: number }[],
+  box: Box,
+): Map<string, number> {
+  const offsets = new Map<string, number>();
+  const bySide = new Map<Side, { key: string; order: number }[]>();
+  for (const item of attachments) {
+    const list = bySide.get(item.side) ?? [];
+    list.push(item);
+    bySide.set(item.side, list);
+  }
+  for (const [side, list] of bySide) {
+    list.sort((a, b) => a.order - b.order || compareText(a.key, b.key));
+    const length = side === "top" || side === "bottom" ? box.w : box.h;
+    const usable = length * 0.7;
+    const step = list.length > 1 ? Math.min(22, usable / (list.length - 1)) : 0;
+    list.forEach((item, index) => offsets.set(item.key, (index - (list.length - 1) / 2) * step));
+  }
+  return offsets;
+}
+
+type Segment = [Point, Point, Point, Point];
+
+function segmentPath(segments: Segment[]): string {
+  if (segments.length === 0) return "";
+  const [first] = segments;
+  return `M ${first[0].x} ${first[0].y} ` + segments
+    .map(([, p1, p2, p3]) => `C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`)
+    .join(" ");
+}
+
+function edgeGeometry(
+  source: Box,
+  target: Box,
+  sides: EdgePorts,
+  sideArc: boolean,
+  direction: OcdfgRankDirection,
+  exitOffset = 0,
+  entryOffset = 0,
+  via: Point[] = [],
+): { path: string; headPoints: string; label: Point; segments: Segment[] } {
   if (source.x === target.x && source.y === target.y) {
     const radius = 34;
     const p0 = { x: source.x + source.w / 2, y: source.y - source.h * 0.2 };
@@ -492,36 +584,189 @@ function edgeGeometry(source: Box, target: Box, back: boolean, direction: OcdfgR
     const p2 = { x: source.x + source.w / 2 + radius, y: source.y + source.h * 0.9 };
     const p3 = { x: source.x + source.w / 2, y: source.y + source.h * 0.2 };
     const mid = cubicPoint(p0, p1, p2, p3, 0.5);
+    const segments: Segment[] = [[p0, p1, p2, p3]];
     return {
-      path: `M ${p0.x} ${p0.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`,
+      path: segmentPath(segments),
       headPoints: arrowPoints(p3, p2),
       label: { x: mid.x + 5, y: mid.y },
+      segments,
     };
   }
 
-  const horizontal = direction === "LR" || direction === "RL";
-  let p0: Point;
-  let p3: Point;
-  if (horizontal) {
-    const sign = target.x >= source.x ? 1 : -1;
-    p0 = { x: source.x + sign * source.w / 2, y: source.y };
-    p3 = { x: target.x - sign * target.w / 2, y: target.y };
-  } else {
-    const sign = target.y >= source.y ? 1 : -1;
-    p0 = { x: source.x, y: source.y + sign * source.h / 2 };
-    p3 = { x: target.x, y: target.y - sign * target.h / 2 };
+  const p0 = sidePoint(source, sides.exit, exitOffset);
+  const p3 = sidePoint(target, sides.entry, entryOffset);
+  const out = sideNormal(sides.exit);
+  const into = sideNormal(sides.entry);
+  if (sideArc) {
+    // Return arcs bow outwards, further for longer arcs, so nested cycles
+    // stay apart.
+    const span = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+    const bend = Math.min(150, 34 + span * 0.22);
+    const segments: Segment[] = [[
+      p0,
+      { x: p0.x + out.x * bend, y: p0.y + out.y * bend },
+      { x: p3.x + into.x * bend, y: p3.y + into.y * bend },
+      p3,
+    ]];
+    return {
+      path: segmentPath(segments),
+      headPoints: arrowPoints(p3, segments[0][2]),
+      label: finitePoint(cubicPoint(...segments[0], 0.5)),
+      segments,
+    };
   }
-  // Back edges get a modest orthogonal bow so cycles remain visible without
-  // growing with graph size.  All geometry stays local to the two boxes.
-  const bend = back ? 46 : Math.min(54, Math.max(22, Math.abs(horizontal ? p3.x - p0.x : p3.y - p0.y) * 0.35));
-  const p1 = horizontal ? { x: p0.x + (p3.x >= p0.x ? bend : -bend), y: p0.y } : { x: p0.x, y: p0.y + (p3.y >= p0.y ? bend : -bend) };
-  const p2 = horizontal ? { x: p3.x - (p3.x >= p0.x ? bend : -bend), y: p3.y } : { x: p3.x, y: p3.y - (p3.y >= p0.y ? bend : -bend) };
-  const mid = finitePoint(cubicPoint(p0, p1, p2, p3, 0.5));
+  // Through the placeholders: each piece leaves and arrives along the rank
+  // axis, so the curve stays smooth at every placeholder.
+  const horizontal = direction === "LR" || direction === "RL";
+  const points = [p0, ...via, p3];
+  const segments: Segment[] = [];
+  for (let index = 0; index + 1 < points.length; ++index) {
+    const a = points[index];
+    const b = points[index + 1];
+    const distance = Math.abs(horizontal ? b.x - a.x : b.y - a.y);
+    const bend = index === 0 || index + 2 === points.length
+      ? Math.min(54, Math.max(22, distance * 0.45))
+      : distance * 0.45;
+    const sign = horizontal ? Math.sign(b.x - a.x) || 1 : Math.sign(b.y - a.y) || 1;
+    const c1 = index === 0
+      ? { x: a.x + out.x * bend, y: a.y + out.y * bend }
+      : horizontal ? { x: a.x + sign * bend, y: a.y } : { x: a.x, y: a.y + sign * bend };
+    const c2 = index + 2 === points.length
+      ? { x: b.x + into.x * bend, y: b.y + into.y * bend }
+      : horizontal ? { x: b.x - sign * bend, y: b.y } : { x: b.x, y: b.y - sign * bend };
+    segments.push([a, c1, c2, b]);
+  }
+  const middle = segments[Math.floor((segments.length - 1) / 2)];
+  const last = segments[segments.length - 1];
   return {
-    path: `M ${p0.x} ${p0.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`,
-    headPoints: arrowPoints(p3, p2),
-    label: { x: mid.x + (horizontal ? 0 : 7), y: mid.y + (horizontal ? -6 : 0) },
+    path: segmentPath(segments),
+    headPoints: arrowPoints(p3, last[2]),
+    label: finitePoint(cubicPoint(...middle, segments.length % 2 === 1 ? 0.5 : 1)),
+    segments,
   };
+}
+
+/**
+ * Order every rank to reduce edge crossings: a few barycenter sweeps down
+ * and up, keeping the best order seen.  Rows hold slots (activities and the
+ * placeholders of long edges); links join slots in adjacent ranks.
+ */
+function orderRows(rows: Map<number, number[]>, ranks: number[], links: [number, number][], slotRank: number[]): void {
+  const up = new Map<number, number[]>();
+  const down = new Map<number, number[]>();
+  for (const [a, b] of links) {
+    const [low, high] = slotRank[a] < slotRank[b] ? [a, b] : [b, a];
+    (down.get(low) ?? (down.set(low, []), down.get(low)!)).push(high);
+    (up.get(high) ?? (up.set(high, []), up.get(high)!)).push(low);
+  }
+  const position = new Map<number, number>();
+  const index = () => {
+    for (const rank of ranks) rows.get(rank)!.forEach((slot, i) => position.set(slot, i));
+  };
+  const crossings = () => {
+    let total = 0;
+    for (let r = 0; r + 1 < ranks.length; ++r) {
+      const pairs: [number, number][] = [];
+      for (const slot of rows.get(ranks[r])!) for (const next of down.get(slot) ?? []) {
+        if (slotRank[next] === ranks[r + 1]) pairs.push([position.get(slot)!, position.get(next)!]);
+      }
+      for (let i = 0; i < pairs.length; ++i) for (let j = i + 1; j < pairs.length; ++j) {
+        const [a1, b1] = pairs[i];
+        const [a2, b2] = pairs[j];
+        if ((a1 - a2) * (b1 - b2) < 0) ++total;
+      }
+    }
+    return total;
+  };
+  const sweep = (order: number[], neighbours: Map<number, number[]>) => {
+    for (const rank of order) {
+      const row = rows.get(rank)!;
+      const weight = new Map<number, number>();
+      row.forEach((slot, i) => {
+        const near = neighbours.get(slot) ?? [];
+        weight.set(slot, near.length
+          ? near.reduce((sum, other) => sum + position.get(other)!, 0) / near.length
+          : i);
+      });
+      row.sort((a, b) => weight.get(a)! - weight.get(b)! || position.get(a)! - position.get(b)!);
+      row.forEach((slot, i) => position.set(slot, i));
+    }
+  };
+  index();
+  let best = crossings();
+  let bestRows = new Map([...rows].map(([rank, row]) => [rank, [...row]]));
+  for (let round = 0; round < 6 && best > 0; ++round) {
+    sweep(ranks.slice(1), up);
+    sweep(ranks.slice(0, -1).reverse(), down);
+    const count = crossings();
+    if (count < best) {
+      best = count;
+      bestRows = new Map([...rows].map(([rank, row]) => [rank, [...row]]));
+    }
+  }
+  for (const [rank, row] of bestRows) rows.set(rank, row);
+}
+
+interface LabelBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const LABEL_HEIGHT = 13;
+
+/** Rough rendered width of an edge label (10px monospace). */
+export function ocdfgLabelWidth(text: string): number {
+  return text.length * 6.1 + 6;
+}
+
+function overlapArea(a: LabelBox, b: LabelBox): number {
+  const w = Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2);
+  const h = Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+/**
+ * Place each label (centred on its curve) at the first point along the curve
+ * that overlaps neither an activity box nor an already placed label.  Edges
+ * come in importance order, so the heaviest flows get the middle of their
+ * curve.  When every point collides the least crowded one wins.
+ */
+function placeLabels(
+  curves: { segments: Segment[]; text: string; fallback: Point }[],
+  nodes: Box[],
+): Point[] {
+  const placed: LabelBox[] = [];
+  const steps = [0.5, 0.42, 0.58, 0.34, 0.66, 0.27, 0.73, 0.2, 0.8];
+  return curves.map(({ segments, text, fallback }) => {
+    const w = ocdfgLabelWidth(text);
+    let best: LabelBox | null = null;
+    let bestCost = Infinity;
+    for (const step of steps) {
+      // A position along the whole curve, across its pieces.
+      const along = step * segments.length;
+      const piece = Math.min(segments.length - 1, Math.floor(along));
+      const p = segments[piece];
+      if (!p) break;
+      const t = along - piece;
+      const point = finitePoint(cubicPoint(p[0], p[1], p[2], p[3], t));
+      const box = { x: point.x, y: point.y, w, h: LABEL_HEIGHT };
+      let cost = 0;
+      for (const node of nodes) cost += overlapArea(box, { x: node.x, y: node.y, w: node.w + 4, h: node.h + 4 }) * 2;
+      for (const other of placed) cost += overlapArea(box, other);
+      // Prefer the middle of the curve among equally free points.
+      cost += Math.abs(step - 0.5) * 0.01;
+      if (cost < bestCost) {
+        best = box;
+        bestCost = cost;
+        if (cost < 0.01) break;
+      }
+    }
+    const chosen = best ?? { x: fallback.x, y: fallback.y, w, h: LABEL_HEIGHT };
+    placed.push(chosen);
+    return { x: chosen.x, y: chosen.y };
+  });
 }
 
 function rankNodes(names: string[], edges: CandidateEdge[]): { ranks: number[]; backKeys: Set<string> } {
@@ -620,8 +865,7 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
   // edges.  This keeps cycles finite while retaining their visible return arc.
   const names = selectedActivities.map((entry) => entry.name).sort(compareText);
   const { ranks: rawRanks, backKeys } = rankNodes(names, selectedEdges);
-  const rows = new Map<number, number[]>();
-  for (let id = 0; id < names.length; ++id) (rows.get(rawRanks[id]) ?? (rows.set(rawRanks[id], []), rows.get(rawRanks[id])!)).push(id);
+  const idByName = new Map(names.map((name, id) => [name, id]));
 
   const nodeWidths = names.map((name) => {
     const value = countMetric(metricMap[name] ?? {}, activityMetric);
@@ -631,83 +875,146 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
     );
     return Math.max(96, Math.min(260, Math.ceil(textWidth + 30)));
   });
-  const rowGap = 44;
   const horizontal = rankDirection === "LR" || rankDirection === "RL";
   const rowHeight = 46;
   const rankGap = 72;
+  const nodeGap = horizontal ? 34 : 52;
+  const dummySize = 18;
+  const dummyGap = 10;
+
+  // Edges spanning several ranks run through placeholder slots in every rank
+  // they cross (a layered "Sugiyama" layout), so they bend around the
+  // activities in between instead of running through them.
+  const edgeEnds = selectedEdges.map((edge) => {
+    const source = idByName.get(edge.source)!;
+    const target = idByName.get(edge.target)!;
+    const back = backKeys.has(`${source}\u0000${target}`);
+    return { edge, source, target, back, key: `${edge.source}\u0000${edge.target}`, chain: [] as number[] };
+  });
+  type Slot = { node: number } | { edge: number };
+  const slots: Slot[] = names.map((_, id) => ({ node: id }));
+  const slotRank: number[] = [...rawRanks];
+  const links: [number, number][] = [];
+  edgeEnds.forEach((end, index) => {
+    if (end.source === end.target) return;
+    const low = end.back ? end.target : end.source;
+    const high = end.back ? end.source : end.target;
+    let previous = low;
+    for (let rank = rawRanks[low] + 1; rank < rawRanks[high]; ++rank) {
+      const slot = slots.length;
+      slots.push({ edge: index });
+      slotRank.push(rank);
+      links.push([previous, slot]);
+      // Chains run from the source to the target.
+      if (end.back) end.chain.unshift(slot);
+      else end.chain.push(slot);
+      previous = slot;
+    }
+    links.push([previous, high]);
+  });
+  const rows = new Map<number, number[]>();
+  for (let slot = 0; slot < slots.length; ++slot) {
+    const rank = slotRank[slot];
+    (rows.get(rank) ?? (rows.set(rank, []), rows.get(rank)!)).push(slot);
+  }
+  const orderedRanks = [...rows.keys()].sort((x, y) => x - y);
+  orderRows(rows, orderedRanks, links, slotRank);
+
+  const crossSize = (slot: number) => {
+    const entry = slots[slot];
+    if ("edge" in entry) return dummySize;
+    return horizontal ? rowHeight : nodeWidths[entry.node];
+  };
+  const gapBetween = (left: number, right: number) =>
+    "node" in slots[left] && "node" in slots[right] ? nodeGap : dummyGap;
+  const rowExtent = (row: number[]) => row.reduce((sum, slot, index) =>
+    sum + crossSize(slot) + (index > 0 ? gapBetween(row[index - 1], slot) : 0), 0);
+  const crossExtent = Math.max(horizontal ? rowHeight : 96, ...[...rows.values()].map(rowExtent));
+
   const rankOffsets = new Map<number, number>();
+  const rankSizes = new Map<number, number>();
   let rankCursor = 0;
-  const orderedRanks = [...rows.keys()].sort((a, b) => a - b);
   for (const rank of orderedRanks) {
     const row = rows.get(rank)!;
-    rankOffsets.set(rank, rankCursor);
     // In horizontal layouts the node width is along the rank axis.  Advance
     // by the widest node in the rank so long labels cannot overlap the next
     // rank.  Vertical layouts use the fixed node height instead.
     const rankSize = horizontal
-      ? Math.max(rowHeight, ...row.map((id) => nodeWidths[id]))
+      ? Math.max(rowHeight, ...row.map((slot) => {
+        const entry = slots[slot];
+        return "node" in entry ? nodeWidths[entry.node] : 0;
+      }))
       : rowHeight;
+    rankOffsets.set(rank, rankCursor);
+    rankSizes.set(rank, rankSize);
     rankCursor += rankSize + rankGap;
   }
-  const extentWidth = Math.max(
-    96,
-    ...[...rows.values()].map((row) =>
-      row.reduce((sum, id) => sum + nodeWidths[id], 0) +
-      rowGap * Math.max(0, row.length - 1)),
-  );
-  const rankExtent = Math.max(0, rankCursor - (rows.size > 0 ? rankGap : 0));
-  const extentHeight = horizontal
-    ? Math.max(rowHeight, ...[...rows.values()].map((row) =>
-      row.length * rowHeight + rowGap * Math.max(0, row.length - 1)))
-    : Math.max(rowHeight, rankExtent);
-  const horizontalExtent = horizontal ? Math.max(96, rankExtent) : extentWidth;
-  const coordinates = new Map<number, Point>();
-  const boxes = new Map<number, Box>();
+  const mainExtent = Math.max(horizontal ? 96 : rowHeight, rankCursor - (rows.size > 0 ? rankGap : 0));
+  const slotPoints = new Map<number, Point>();
   for (const rank of orderedRanks) {
     const row = rows.get(rank)!;
-    if (horizontal) {
-      const totalHeight = row.length * rowHeight + rowGap * Math.max(0, row.length - 1);
-      let y = (extentHeight - totalHeight) / 2;
-      for (const id of row) {
-        const rankSize = Math.max(rowHeight, ...row.map((candidate) => nodeWidths[candidate]));
-        const offset = rankOffsets.get(rank) ?? 0;
-        const x = offset + rankSize / 2;
-        const point = {
-          x: rankDirection === "RL" ? horizontalExtent - x : x,
-          y: y + rowHeight / 2,
-        };
-        coordinates.set(id, point);
-        boxes.set(id, { x: point.x, y: point.y, w: nodeWidths[id], h: rowHeight });
-        y += rowHeight + rowGap;
-      }
-    } else {
-      const rowWidth = row.reduce((sum, id) => sum + nodeWidths[id], 0) + rowGap * Math.max(0, row.length - 1);
-      let x = (extentWidth - rowWidth) / 2;
-      for (const id of row) {
-        const width = nodeWidths[id];
-        const y = (rankOffsets.get(rank) ?? 0) + rowHeight / 2;
-        const point = {
-          x: x + width / 2,
-          y: rankDirection === "BT" ? extentHeight - y : y,
-        };
-        coordinates.set(id, point);
-        boxes.set(id, { x: point.x, y: point.y, w: width, h: rowHeight });
-        x += width + rowGap;
-      }
-    }
+    let cross = (crossExtent - rowExtent(row)) / 2;
+    const mainCenter = (rankOffsets.get(rank) ?? 0) + (rankSizes.get(rank) ?? rowHeight) / 2;
+    row.forEach((slot, index) => {
+      if (index > 0) cross += gapBetween(row[index - 1], slot);
+      const size = crossSize(slot);
+      const center = cross + size / 2;
+      cross += size;
+      const main = rankDirection === "BT" || rankDirection === "RL" ? mainExtent - mainCenter : mainCenter;
+      slotPoints.set(slot, horizontal ? { x: main, y: center } : { x: center, y: main });
+    });
+  }
+  const coordinates = new Map<number, Point>();
+  const boxes = new Map<number, Box>();
+  for (let id = 0; id < names.length; ++id) {
+    const point = slotPoints.get(id)!;
+    coordinates.set(id, point);
+    boxes.set(id, { x: point.x, y: point.y, w: nodeWidths[id], h: rowHeight });
   }
 
-  const idByName = new Map(names.map((name, id) => [name, id]));
   const maxMetric = Math.max(1, ...selectedEdges.map((edge) => safeNonNegative(edge.value)));
-  const visibleEdges: OcdfgEdgeLayout[] = selectedEdges.map((edge) => {
-    const source = idByName.get(edge.source)!;
-    const target = idByName.get(edge.target)!;
-    const back = backKeys.has(`${source}\u0000${target}`);
-    const geometry = edgeGeometry(boxes.get(source)!, boxes.get(target)!, back, rankDirection);
+  // Ports: every edge end attached to a node side, ordered along that side
+  // by where the edge goes next (its first placeholder or the other node).
+  const attachments = new Map<number, { key: string; side: Side; order: number }[]>();
+  const attach = (node: number, key: string, side: Side, toward: Point) => {
+    const order = side === "top" || side === "bottom" ? toward.x : toward.y;
+    (attachments.get(node) ?? (attachments.set(node, []), attachments.get(node)!)).push({ key, side, order });
+  };
+  const sidesOf = (end: typeof edgeEnds[number]) => edgeSides(end.back && end.chain.length === 0, rankDirection, end.back);
+  for (const end of edgeEnds) {
+    if (end.source === end.target) continue;
+    const sides = sidesOf(end);
+    const first = end.chain.length ? slotPoints.get(end.chain[0])! : coordinates.get(end.target)!;
+    const last = end.chain.length ? slotPoints.get(end.chain[end.chain.length - 1])! : coordinates.get(end.source)!;
+    attach(end.source, `out\u0000${end.key}`, sides.exit, first);
+    attach(end.target, `in\u0000${end.key}`, sides.entry, last);
+  }
+  const offsets = new Map<string, number>();
+  for (const [node, list] of attachments) for (const [key, value] of portOffsets(list, boxes.get(node)!)) offsets.set(key, value);
+  const geometries = edgeEnds.map((end) => edgeGeometry(
+    boxes.get(end.source)!,
+    boxes.get(end.target)!,
+    sidesOf(end),
+    end.back && end.chain.length === 0,
+    rankDirection,
+    offsets.get(`out\u0000${end.key}`) ?? 0,
+    offsets.get(`in\u0000${end.key}`) ?? 0,
+    end.chain.map((slot) => slotPoints.get(slot)!),
+  ));
+  const labelPoints = placeLabels(
+    edgeEnds.map((end, index) => ({
+      segments: geometries[index].segments,
+      text: metricText(end.edge.value, edgeMetric),
+      fallback: geometries[index].label,
+    })),
+    [...boxes.values()],
+  );
+  const visibleEdges: OcdfgEdgeLayout[] = edgeEnds.map(({ edge, source, target, back, key }, index) => {
+    const geometry = geometries[index];
     const numericValue = finiteLayoutNumber(edge.value ?? 0);
     const width = finiteLayoutNumber(1.1 + 3.1 * Math.sqrt(safeNonNegative(edge.value) / maxMetric), 1.1);
     return {
-      key: `${edge.source}\u0000${edge.target}`,
+      key,
       source,
       target,
       sourceName: edge.source,
@@ -719,8 +1026,8 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
       path: geometry.path,
       headPoints: geometry.headPoints,
       label: {
-        x: finiteLayoutNumber(geometry.label.x),
-        y: finiteLayoutNumber(geometry.label.y),
+        x: finiteLayoutNumber(labelPoints[index].x),
+        y: finiteLayoutNumber(labelPoints[index].y),
       },
       width,
       opacity: finiteLayoutNumber(0.52 + 0.44 * Math.sqrt(safeNonNegative(edge.value) / maxMetric), 0.52),
@@ -761,6 +1068,19 @@ export function computeOcdfgLayout(input: OcdfgInput, options: OcdfgLayoutOption
     minY = Math.min(minY, node.y - node.h / 2);
     maxY = Math.max(maxY, node.y + node.h / 2);
   }
+  // Return arcs and their labels can bow past the outermost activities.
+  visibleEdges.forEach((edge, index) => {
+    for (const p of geometries[index].segments) for (const t of [0.25, 0.5, 0.75]) {
+      const point = finitePoint(cubicPoint(p[0], p[1], p[2], p[3], t));
+      minX = Math.min(minX, point.x);
+      maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y);
+      maxY = Math.max(maxY, point.y);
+    }
+    const half = ocdfgLabelWidth(edge.metricText) / 2;
+    minX = Math.min(minX, edge.label.x - half);
+    maxX = Math.max(maxX, edge.label.x + half);
+  });
   if (nodes.length === 0) {
     minX = -48;
     maxX = 48;

@@ -39683,3 +39683,23 @@ guesses the format from the first cell that can only be day-first when the
 column has such cells and none that can only be month-first (the KH1
 rule); every other column keeps the guess from the first cell, so the
 banks are unchanged. `minera_review_kk1_tests` covers it.
+
+## Review KL1: column controls for uploaded logs, long streaming controls in the body (2026-12-14)
+
+Two request extensions; responses to existing requests are unchanged
+(fixture replay: 2,673 unchanged).
+
+- `POST /api/timestamp-interleavings` accepts `csv_case_column`,
+  `csv_activity_column` and `csv_timestamp_column`, which name the case,
+  activity and timestamp columns of CSV sides (XES sides ignore them).
+  Without them the importer still looks for `case_id`, `activity` and
+  `timestamp`, so pm4py's own example files (`receipt_even.csv`,
+  `receipt_odd.csv`, `case_relations.csv`, headed `case:concept:name`)
+  failed with "CSV column not found: case_id"; the app now fills these from
+  the header, and fills `merge_case_id_key`/`merge_timestamp_key` and the
+  relation columns for merges.
+- `POST /api/streaming-footprints` and `POST /api/streaming-temporal` read
+  their controls also from multipart text parts of the same name (a
+  control sent both ways is refused). A footprint model taken from a whole
+  log outgrew the 8 KiB request line (414); the app moves long lists into
+  the body only when the URL would pass 6,000 bytes.

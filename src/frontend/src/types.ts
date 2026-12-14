@@ -1521,12 +1521,14 @@ export interface CaseRelationsEvent {
   resource: string;
   lifecycle: string;
   input_order: number;
-  attributes?: Record<string, string>;
+  /** A missing CSV cell (NaN) is null. */
+  attributes?: Record<string, string | null>;
 }
 export interface CaseRelationsTrace {
   case_id: string;
   events: CaseRelationsEvent[];
-  attributes?: Record<string, string>;
+  /** A missing CSV cell (NaN) is null, as in pm4py's merged frame. */
+  attributes?: Record<string, string | null>;
 }
 export interface CaseRelationsResult {
   family: "MERGE_CASE_RELATIONS";
@@ -1542,6 +1544,10 @@ function isStringRecord(value: unknown): value is Record<string, string> {
   return !!value && typeof value === "object" && !Array.isArray(value)
     && Object.values(value).every((item) => typeof item === "string");
 }
+function isStringOrNullRecord(value: unknown): value is Record<string, string | null> {
+  return !!value && typeof value === "object" && !Array.isArray(value)
+    && Object.values(value).every((item) => typeof item === "string" || item === null);
+}
 export function isCaseRelationsResult(value: unknown): value is CaseRelationsResult {
   if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<CaseRelationsResult>;
@@ -1551,8 +1557,8 @@ export function isCaseRelationsResult(value: unknown): value is CaseRelationsRes
   if (candidate.log.attributes !== undefined && !isStringRecord(candidate.log.attributes)) return false;
   return candidate.log.traces.every((trace) => {
     if (!trace || typeof trace !== "object" || typeof trace.case_id !== "string" || !Array.isArray(trace.events)) return false;
-    if (trace.attributes !== undefined && !isStringRecord(trace.attributes)) return false;
-    return trace.events.every((event) => event && typeof event === "object" && typeof event.activity === "string" && typeof event.timestamp === "string" && typeof event.resource === "string" && typeof event.lifecycle === "string" && Number.isInteger(event.input_order) && (event.attributes === undefined || isStringRecord(event.attributes)));
+    if (trace.attributes !== undefined && !isStringOrNullRecord(trace.attributes)) return false;
+    return trace.events.every((event) => event && typeof event === "object" && typeof event.activity === "string" && typeof event.timestamp === "string" && typeof event.resource === "string" && typeof event.lifecycle === "string" && Number.isInteger(event.input_order) && (event.attributes === undefined || isStringOrNullRecord(event.attributes)));
   });
 }
 
