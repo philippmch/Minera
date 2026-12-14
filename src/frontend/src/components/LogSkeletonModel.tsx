@@ -1,17 +1,20 @@
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   type LogSkeletonConformanceTrace,
   type LogSkeletonModel as LogSkeletonData,
   type MineraExport,
 } from "../types";
 
-const FAMILIES: Array<[keyof Omit<LogSkeletonData, "activ_freq">, string]> = [
-  ["equivalence", "Equivalence"],
-  ["always_after", "Always-after"],
-  ["always_before", "Always-before"],
-  ["never_together", "Never-together"],
-  ["directly_follows", "Directly-follows"],
+const FAMILIES: Array<[keyof Omit<LogSkeletonData, "activ_freq">, string, string]> = [
+  ["equivalence", "Equivalence", "Both steps occur equally often in every case"],
+  ["always_after", "Always-after", "Whenever the first step occurs, the second follows later"],
+  ["always_before", "Always-before", "Whenever the first step occurs, the second came earlier"],
+  ["never_together", "Never-together", "The two steps never occur in the same case"],
+  ["directly_follows", "Directly-follows", "The second step may come right after the first"],
 ];
+// Equivalence and never-together hold both ways round.
+const SYMMETRIC = new Set(["equivalence", "never_together"]);
+const SHOWN_CASES = 20;
 
 const activityName = (data: MineraExport, id: number) =>
   data.activities[id]?.name ?? `#${id}`;
@@ -32,9 +35,10 @@ export function LogSkeletonModel({
   model,
   conformance,
   data,
-  title = "Log Skeleton",
+  title = "Log skeleton",
   actions,
 }: LogSkeletonModelProps) {
+  const [allCases, setAllCases] = useState(false);
   const traces = conformance ?? [];
   const fitCount = traces.filter((trace) => trace.is_fit).length;
   const meanFitness =
@@ -57,22 +61,22 @@ export function LogSkeletonModel({
         {actions && <div className="panel-actions">{actions}</div>}
       </div>
       <p className="model-caption">
-        Relations are shown with activity names. Missing optional sections mean
-        this export predates log-skeleton discovery.
+        Rules that every case of the log keeps. Hover a family for what it means.
       </p>
       <div className="log-skeleton-families">
-        {FAMILIES.map(([key, label]) => {
+        {FAMILIES.map(([key, label, meaning]) => {
           const relations = Array.isArray(model[key]) ? model[key] : [];
           return (
-            <section className="log-skeleton-family" key={key}>
+            <section className="log-skeleton-family" key={key} title={meaning}>
               <h3>{label}</h3>
+              <p className="muted log-skeleton-meaning">{meaning}.</p>
               {relations.length === 0 ? (
                 <p className="model-empty-inline">No relations</p>
               ) : (
                 <ul>
                   {relations.map((relation, index) => (
                     <li key={`${relation.source}-${relation.target}-${index}`}>
-                      {relationLabel(data, relation.source, relation.target)}
+                      {SYMMETRIC.has(key) ? `${activityName(data, relation.source)} ↔ ${activityName(data, relation.target)}` : relationLabel(data, relation.source, relation.target)}
                     </li>
                   ))}
                 </ul>
@@ -80,8 +84,9 @@ export function LogSkeletonModel({
             </section>
           );
         })}
-        <section className="log-skeleton-family">
+        <section className="log-skeleton-family" title="How many times each step may occur in one case">
           <h3>Activity frequency</h3>
+          <p className="muted log-skeleton-meaning">How many times each step may occur in one case.</p>
           {frequencies.length === 0 ? (
             <p className="model-empty-inline">No frequency constraints</p>
           ) : (
@@ -114,7 +119,7 @@ export function LogSkeletonModel({
           <p className="model-empty-inline">All traces satisfy the selected constraints.</p>
         ) : (
           <div className="log-skeleton-deviations">
-            {deviations.map((trace, index) => (
+            {(allCases ? deviations : deviations.slice(0, SHOWN_CASES)).map((trace, index) => (
               <article
                 className="log-skeleton-trace"
                 key={`${trace.case_id}-${index}`}
@@ -141,6 +146,7 @@ export function LogSkeletonModel({
                 </ul>
               </article>
             ))}
+            {deviations.length > SHOWN_CASES && <button className="btn-ghost" onClick={() => setAllCases(!allCases)}>{allCases ? `Show the first ${SHOWN_CASES}` : `Show all ${deviations.length.toLocaleString("en-US")} cases that break a rule`}</button>}
           </div>
         )}
       </section>

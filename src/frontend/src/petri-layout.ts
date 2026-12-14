@@ -1,4 +1,5 @@
 import { type ViewBox } from "./layout";
+import { oneLine } from "./display-label";
 import { type PetriNetModel } from "./types";
 
 export interface PetriPlaceLayout {
@@ -83,7 +84,7 @@ interface ActivityLabels { activities: readonly { name: string }[]; }
 function activityLabel(activity: number | null, data: ActivityLabels): string {
   return activity === null
     ? "τ"
-    : (data.activities[activity]?.name ?? "?");
+    : oneLine(data.activities[activity]?.name ?? "?");
 }
 
 // A horizontal S-curve between two points, tangent to the layer axis at both

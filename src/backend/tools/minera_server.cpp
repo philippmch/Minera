@@ -9675,8 +9675,13 @@ void handle_behavior_analysis(const httplib::Request& request,
                : csv_keyed_frame ? minera::EventDataView(*csv_keyed_frame) : input();
       };
       if (conform) {
-        if (!request.has_param("temporal_profile_json")) throw std::invalid_argument("temporal_profile_json is required");
-        profile = minera::parse_temporal_profile_json(request.get_param_value("temporal_profile_json"));
+        // Round KO: a profile of a real log (receipt.xes: 40 KB) is longer
+        // than a URL or a form body may be (8 KB, 414/413), so the app sends
+        // it as the JSON request body; the query field stays for small ones.
+        const bool body_profile = !request.has_param("temporal_profile_json") && !request.body.empty() &&
+                                  request.get_header_value("Content-Type").rfind("application/json", 0) == 0;
+        if (!request.has_param("temporal_profile_json") && !body_profile) throw std::invalid_argument("temporal_profile_json is required");
+        profile = minera::parse_temporal_profile_json(body_profile ? request.body : request.get_param_value("temporal_profile_json"));
         if (verdict == CsvFrameTpVerdict::kEmpty) {
           // No pair reaches the flow time: every case without deviations.
           minera::TemporalProfile none;

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { declareModelJson, declareRuleSentence } from "../declare-rules";
 import { downloadQueryBlob } from "../log-query";
 import {
@@ -33,12 +33,41 @@ function activityName(data: MineraExport, id: unknown): string {
   return data.activities[id]?.name ?? `unknown (${id})`;
 }
 
+// Rules about what never happens are most of a real log's rules (receipt.xes:
+// 333 of 359), so they fold below the rules about what does happen.
+const NEGATIVE = new Set(["absence", "noncoexistence", "nonsuccession", "nonchainsuccession"]);
+const SHOWN_CASES = 20;
+
 export function DeclareModel({ model, conformance, data, title = "Declare", actions, onCheckLog }: DeclareModelProps) {
+  const [allCases, setAllCases] = useState(false);
   const listed = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
   // Families with rules first-class; the empty ones are named in one line below.
   const families = listed.filter((template) => (model[template]?.length ?? 0) > 0);
+  const positive = families.filter((family) => !NEGATIVE.has(family)), negative = families.filter((family) => NEGATIVE.has(family));
+  const negativeCount = negative.reduce((total, family) => total + (model[family]?.length ?? 0), 0);
   const empty = listed.filter((template) => (model[template]?.length ?? 0) === 0);
   const rulesFile = () => new File([declareModelJson(model, data)], `${(data.dataset || "log").replace(/\.[^.]+$/, "")}-declare-rules.json`, { type: "application/json" });
+  const familySection = (family: string) => {
+    const rules = model[family as keyof DeclareData] as DeclareData[keyof DeclareData] | undefined ?? [];
+    return (
+      <section className="declare-family" key={family}>
+        <h3>{labels[family] ?? family} <span className="declare-count">{rules.length}</span></h3>
+        <ul className="declare-rules">
+          {rules.map((rule, index) => {
+            const binary = "source" in rule && "target" in rule;
+            const sentence = binary ? declareRuleSentence(family, activityName(data, rule.source), activityName(data, rule.target)) : declareRuleSentence(family, activityName(data, rule.activity));
+            return <li key={`${family}-${index}`} title={sentence}>
+              <span className="declare-rule-activities">
+                {binary ? `${activityName(data, rule.source)} → ${activityName(data, rule.target)}` : activityName(data, rule.activity)}
+              </span>
+              <span className="declare-rule-stats">support {rule.support} · confidence {rule.confidence}</span>
+            </li>;
+          })}
+        </ul>
+      </section>
+    );
+  };
+  const unfit = (conformance ?? []).filter((trace) => !trace.is_fit);
   return (
     <section className="model-card declare-model reveal">
       <div className="model-card-header">
@@ -50,50 +79,33 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
         </div>
       </div>
       <p className="model-caption">{families.reduce((total, family) => total + (model[family]?.length ?? 0), 0)} rules in {families.length} template {families.length === 1 ? "family" : "families"}. Hover a rule to read it in words.</p>
+      {conformance && conformance.length > 0 && <p className="declare-fit-summary"><strong>{(conformance.length - unfit.length).toLocaleString("en-US")} of {conformance.length.toLocaleString("en-US")} cases keep every rule.</strong></p>}
       <div className="declare-families">
-        {families.map((family) => {
-          const rules = model[family] ?? [];
-          return (
-            <section className="declare-family" key={family}>
-              <h3>{labels[family] ?? family} <span className="declare-count">{rules.length}</span></h3>
-              {rules.length === 0 ? <p className="muted">No rules discovered.</p> : (
-                <ul className="declare-rules">
-                  {rules.map((rule, index) => {
-                    const binary = "source" in rule && "target" in rule;
-                    const sentence = binary ? declareRuleSentence(family, activityName(data, rule.source), activityName(data, rule.target)) : declareRuleSentence(family, activityName(data, rule.activity));
-                    return <li key={`${family}-${index}`} title={sentence}>
-                      <span className="declare-rule-activities">
-                        {binary ? `${activityName(data, rule.source)} → ${activityName(data, rule.target)}` : activityName(data, rule.activity)}
-                      </span>
-                      <span className="declare-rule-stats">support {rule.support} · confidence {rule.confidence}</span>
-                    </li>;
-                  })}
-                </ul>
-              )}
-            </section>
-          );
-        })}
+        {positive.map(familySection)}
       </div>
+      {negative.length > 0 && <details className="declare-negative">
+        <summary>{negativeCount.toLocaleString("en-US")} {negativeCount === 1 ? "rule" : "rules"} about what never happens <small className="muted">({negative.map((family) => labels[family] ?? family).join(", ")})</small></summary>
+        <div className="declare-families">{negative.map(familySection)}</div>
+      </details>}
       {empty.length > 0 && <p className="muted declare-empty-families">No rules for {empty.map((family) => labels[family] ?? family).join(", ")}.</p>}
-      {conformance && conformance.length > 0 && (
+      {unfit.length > 0 && (
         <section className="declare-conformance">
-          <h3>Per-trace conformance</h3>
+          <h3>Cases that break a rule</h3>
           <div className="declare-diagnostics">
-            {conformance.map((trace, index) => (
-              <article className={trace.is_fit ? "declare-trace fit" : "declare-trace unfit"} key={trace.trace_index ?? index}>
-                <header><strong>{trace.case_id || `trace ${trace.trace_index ?? index}`}</strong><span>{trace.is_fit ? "fit" : "unfit"} · fitness {trace.dev_fitness.toFixed(3)}</span></header>
-                {trace.deviations.length === 0 ? <p className="muted">No deviations.</p> : <ul>
+            {(allCases ? unfit : unfit.slice(0, SHOWN_CASES)).map((trace, index) => (
+              <article className="declare-trace unfit" key={trace.trace_index ?? index}>
+                <header><strong>{trace.case_id || `trace ${trace.trace_index ?? index}`}</strong><span>keeps {(trace.dev_fitness * 100).toFixed(1)}% of the rules</span></header>
+                <ul>
                   {trace.deviations.map((deviation, deviationIndex) => {
                     const binary = "source" in deviation && "target" in deviation;
-                    return <li key={`${trace.trace_index ?? index}-${deviationIndex}`}>
-                      {deviation.template}: {binary ? `${activityName(data, deviation.source)} → ${activityName(data, deviation.target)}` : activityName(data, deviation.activity)}
-                    </li>;
+                    const sentence = binary ? declareRuleSentence(deviation.template, activityName(data, deviation.source), activityName(data, deviation.target)) : declareRuleSentence(deviation.template, activityName(data, deviation.activity));
+                    return <li key={`${trace.trace_index ?? index}-${deviationIndex}`} title={deviation.template}>{sentence}</li>;
                   })}
-                </ul>}
-                <small>{trace.no_dev_total} deviations / {trace.no_constr_total} constraints</small>
+                </ul>
               </article>
             ))}
           </div>
+          {unfit.length > SHOWN_CASES && <button className="btn-ghost" onClick={() => setAllCases(!allCases)}>{allCases ? `Show the first ${SHOWN_CASES}` : `Show all ${unfit.length.toLocaleString("en-US")} cases`}</button>}
         </section>
       )}
     </section>

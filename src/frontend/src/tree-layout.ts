@@ -1,4 +1,5 @@
 import { type ViewBox } from "./layout";
+import { oneLine } from "./display-label";
 import {
   type MineraExport,
   type ProcessTreeNode,
@@ -85,7 +86,7 @@ export function computeTreeLayout(
       const isTau = node.operator === "tau";
       const label = isTau
         ? "τ"
-        : (data.activities[node.activity ?? -1]?.name ?? "?");
+        : oneLine(data.activities[node.activity ?? -1]?.name ?? "?");
       const w = isTau ? TAU_W : leafWidth(label);
       const h = isTau ? TAU_H : LEAF_H;
       const cx = cursorX + w / 2;

@@ -1,9 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
-import { modelGraphLayout, type ModelGraph as Graph } from "../model-graph";
+import { modelGraphLayout, strongTieMinimum, type ModelGraph as Graph } from "../model-graph";
+import { oneLine } from "../display-label";
+
+const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max - 1) + "…" : text;
 
 export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight" }: { graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string }) {
-  const [minimum, setMinimum] = useState(0);
+  // A network opens on its strongest ties; the minimum field shows the rest.
+  const strong = useMemo(() => style === "network" ? strongTieMinimum(graph) : 0, [graph, style]);
+  const [minimum, setMinimum] = useState(strong);
+  useEffect(() => setMinimum(strong), [strong]);
   const layout = useMemo(() => modelGraphLayout(graph, style, minimum, selected), [graph, style, minimum, selected]);
   const [view, setView] = useState(layout.fit);
   const svg = useRef<SVGSVGElement>(null);
@@ -34,20 +40,21 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
     <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length} / {layout.totalNodes} nodes · {layout.edges.length} / {layout.totalEdges} native entries</span>
       <label>{minimumLabel} <input type="number" min="0" step="any" value={minimum} onChange={event => { const value = Number(event.target.value); setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>
     </div>
-    {(layout.nodes.length < layout.totalNodes || layout.edges.length < layout.qualifiedEdges) && <p className="model-graph-note">The diagram shows a bounded selection. Tables and JSON retain every native entry; selecting a node brings its neighborhood into view.</p>}
+    {strong > 0 && minimum === strong && <p className="model-graph-note">Showing the {layout.edges.length} strongest of {layout.totalEdges} ties. <button className="btn-ghost" onClick={() => setMinimum(0)}>Show every tie</button></p>}
+    {(layout.edges.length < layout.qualifiedEdges || (minimum === 0 && layout.nodes.length < layout.totalNodes)) && <p className="model-graph-note">The diagram shows a bounded selection. Tables and JSON retain every native entry; selecting a node brings its neighborhood into view.</p>}
     {!layout.nodes.length ? <p className="model-empty">No nodes in this model.</p> : <div className="model-graph-wrap">
       <svg ref={svg} role="group" aria-label={`${title} diagram`} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         onPointerDown={event => { if (event.button !== 0 || (event.target as Element).closest(".model-graph-node")) return; pan.current = {x:event.clientX,y:event.clientY}; event.currentTarget.setPointerCapture(event.pointerId); }}
         onPointerMove={event => { const p = pan.current; if (!p) return; const rect = event.currentTarget.getBoundingClientRect(); if (!rect.width) return; setView(current => ({...current,x:current.x-(event.clientX-p.x)*current.w/rect.width,y:current.y-(event.clientY-p.y)*current.w/rect.width})); pan.current = {x:event.clientX,y:event.clientY}; }}
         onPointerUp={() => {pan.current=null;}} onPointerCancel={() => {pan.current=null;}} onDoubleClick={() => setView(layout.fit)}>
         <defs><marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 Z" fill="currentColor" /></marker></defs>
-        {layout.edges.map(edge => <g key={edge.id} className={edge.value < 0 ? "model-graph-edge negative" : "model-graph-edge"}><title>{edge.source} → {edge.target}: {edge.label}</title><path d={edge.path} fill="none" strokeWidth={edge.width} markerEnd={edge.directed ? `url(#${arrow})` : undefined} /><text x={edge.x} y={edge.y} textAnchor="middle">{edge.label.length > 32 ? edge.label.slice(0,31)+"…" : edge.label}</text></g>)}
+        {layout.edges.map(edge => <g key={edge.id} className={edge.value < 0 ? "model-graph-edge negative" : "model-graph-edge"}><title>{edge.source} → {edge.target}: {edge.label}</title><path d={edge.path} fill="none" strokeWidth={edge.width} markerEnd={edge.directed ? `url(#${arrow})` : undefined} /><text x={edge.x} y={edge.y} textAnchor="middle">{shorten(oneLine(edge.label), 32)}</text></g>)}
         {layout.nodes.map(node => <g key={node.id} role={onSelect ? "button" : undefined} tabIndex={onSelect ? 0 : undefined} aria-label={`${node.id}: ${node.label}`} className={`model-graph-node${selected === node.id ? " selected" : ""}${node.outsideRoot ? " outside-root" : ""}`} onClick={() => onSelect?.(node.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") {event.preventDefault();onSelect?.(node.id);} }}>
-          <title>{node.id}: {node.label}{node.detail ? ` — ${node.detail}` : ""}</title>
+          <title>{node.id}: {oneLine(node.label)}{node.detail ? ` — ${node.detail}` : ""}</title>
           <rect x={node.x-node.w/2} y={node.y-node.h/2} width={node.w} height={node.h} rx={style === "network" ? 32 : 8} />
           {node.start && <path className="model-graph-boundary" d={`M ${node.x-node.w/2-18} ${node.y} L ${node.x-node.w/2-4} ${node.y} M ${node.x-node.w/2-9} ${node.y-4} L ${node.x-node.w/2-4} ${node.y} L ${node.x-node.w/2-9} ${node.y+4}`} />}
           {node.end && <rect className="model-graph-end" x={node.x-node.w/2+5} y={node.y-node.h/2+5} width={node.w-10} height={node.h-10} rx={5} />}
-          <text x={node.x} y={node.y-7} textAnchor="middle">{node.label.length > 26 ? node.label.slice(0,25)+"…" : node.label}</text>
+          <text x={node.x} y={node.y-7} textAnchor="middle">{shorten(oneLine(node.label), 26)}</text>
           <text x={node.x} y={node.y+16} textAnchor="middle" className="model-graph-detail">{node.detail?.slice(0,32) ?? node.id}</text>
         </g>)}
       </svg>

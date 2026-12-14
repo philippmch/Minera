@@ -7,6 +7,8 @@ import { nativeJson } from "../native-json";
 import { diagnosticCsv } from "../model-diagnostics";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { CorrelationMining } from "./CorrelationMining";
+import { TemporalOverview } from "./TemporalOverview";
+import { Advanced } from "./ui";
 const names={temporal_profile:'Temporal profile discovery',temporal_conformance:'Temporal profile conformance',minimum_self_distance:'Minimum self-distance and witnesses',correlation:'Correlation relationships'};
 
 export function BehaviorAnalysis({data,available,mining}:{data:MineraExport;available:boolean;mining:boolean}) {
@@ -22,6 +24,8 @@ export function BehaviorAnalysis({data,available,mining}:{data:MineraExport;avai
   const switches:Array<[keyof BehaviorForm,string]>=temporal?[['business','Use temporal business hours'],['strict','Strict temporal attributes']]:family==='correlation'?[['exact','Exact correlation time matching']]:[];
   const useProfile=()=>{if(!run||!run.value.profile||pending)return;setFamily('temporal_conformance');setForm({...run.form,variant:run.value.adapter,profile:nativeJson(run.value.profile,2)});setError(null);};
   return <main className="layout-log">
+    <TemporalOverview available={available} mining={mining} dataset={data.dataset}/>
+    <Advanced title="More behavior analysis" hint="Minimum self-distance, activity correlations, and the temporal profile with every native option">
     <section className="panel" aria-label="Configured behavior analysis"><div className="panel-head"><h2>Behavior analysis</h2><span className="panel-meta">{data.dataset}</span></div><p>Discover temporal moments, minimum self-distance or correlation relationships, or check a complete temporal profile against the current source.</p>
       <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{source&&<p>Source {source.source_id} · {source.case_count} cases · {source.event_count} events</p>}{!available&&<p>Open a CSV or XES source to run native behavior analysis.</p>}
       <fieldset disabled={!source||mining||pending}><div className="align-settings-grid"><label>Behavior analysis family<select value={family} onChange={event=>{const value=event.target.value as BehaviorFamily;setFamily(value);setForm(defaultBehaviorForm(value));}}>{Object.entries(names).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label><label>Behavior analysis variant<select value={form.variant} onChange={event=>change('variant',event.target.value)}>{BEHAVIOR_VARIANTS[family].map(value=><option key={value}>{value}</option>)}</select></label>
@@ -35,6 +39,7 @@ export function BehaviorAnalysis({data,available,mining}:{data:MineraExport;avai
       {pending&&<p role="status">Analyzing behavior… <button className="btn-ghost" onClick={cancel}>Cancel behavior analysis</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
     </section>
     {run?<BehaviorInspection key={sequence.current} run={run} pending={pending} onUseProfile={useProfile}/>:<p>Choose a native operation and run analysis. Complete results include every native relationship and case bucket.</p>}
+    </Advanced>
   </main>;
 }
 function BehaviorInspection({run,pending,onUseProfile}:{run:BehaviorRun;pending:boolean;onUseProfile:()=>void}) {

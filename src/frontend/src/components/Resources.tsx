@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
@@ -16,8 +17,15 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 
 // The organizational perspective: who performs the work, and how cases are
 // handed from one resource to the next (the handover-of-work social network).
+const SHOWN = 15;
+
 export function Resources({ data, available = false, mining = false }: { data: MineraExport; available?: boolean; mining?: boolean }) {
   const network = data.resources;
+  // Long lists hid the social network below them (receipt.xes: 48 people,
+  // 286 handovers): the first rows show, the rest on demand. Work a person
+  // passes to themselves is not a handover to anyone, so it is left out
+  // unless asked for.
+  const [allResources, setAllResources] = useState(false), [allHandovers, setAllHandovers] = useState(false), [withSelf, setWithSelf] = useState(false);
   if (!network || network.resources.length === 0) {
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
@@ -43,7 +51,9 @@ export function Resources({ data, available = false, mining = false }: { data: M
       count: h.count,
     }))
     .sort((a, b) => b.count - a.count);
-  const maxHandover = handovers[0]?.count ?? 1;
+  const selfCount = handovers.filter((h) => h.self).reduce((sum, h) => sum + h.count, 0);
+  const shownHandovers = withSelf ? handovers : handovers.filter((h) => !h.self);
+  const maxHandover = shownHandovers[0]?.count ?? 1;
 
   return (
     <div className="layout-resources">
@@ -63,7 +73,7 @@ export function Resources({ data, available = false, mining = false }: { data: M
             </tr>
           </thead>
           <tbody>
-            {resources.map((resource) => (
+            {(allResources ? resources : resources.slice(0, SHOWN)).map((resource) => (
               <tr key={resource.name}>
                 <td>{resource.name}</td>
                 <td className="num">{numberFormat.format(resource.event_count)}</td>
@@ -80,16 +90,18 @@ export function Resources({ data, available = false, mining = false }: { data: M
             ))}
           </tbody>
         </table>
+        {resources.length > SHOWN && <button className="btn-ghost" onClick={() => setAllResources(!allResources)}>{allResources ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(resources.length)} resources`}</button>}
       </section>
 
       <section className="panel activities-panel reveal">
         <div className="panel-head">
           <h2>Handovers of work</h2>
           <span className="panel-meta">
-            {numberFormat.format(network.total_handovers)} total
+            {numberFormat.format(network.total_handovers - selfCount)} between people{selfCount > 0 ? ` · ${numberFormat.format(selfCount)} to themselves` : ""}
           </span>
         </div>
-        {handovers.length === 0 ? (
+        {selfCount > 0 && <label className="query-check"><input type="checkbox" checked={withSelf} onChange={(event) => setWithSelf(event.target.checked)} /> Include work a resource passes to itself</label>}
+        {shownHandovers.length === 0 ? (
           <div className="model-empty">
             No handovers — every case stays with a single resource.
           </div>
@@ -103,7 +115,7 @@ export function Resources({ data, available = false, mining = false }: { data: M
               </tr>
             </thead>
             <tbody>
-              {handovers.map((handover) => (
+              {(allHandovers ? shownHandovers : shownHandovers.slice(0, SHOWN)).map((handover) => (
                 <tr key={`${handover.from}>${handover.to}`}>
                   <td>
                     {handover.from} <span className="trail-sep">→</span>{" "}
@@ -125,6 +137,7 @@ export function Resources({ data, available = false, mining = false }: { data: M
             </tbody>
           </table>
         )}
+        {shownHandovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(shownHandovers.length)} handovers`}</button>}
       </section>
       <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} />
       <OrganizationalAnalysis data={data} available={available} mining={mining} />

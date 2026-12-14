@@ -58,7 +58,9 @@ export function behaviorTables(value:BehaviorAnalysis,parameters:URLSearchParams
 }
 export interface BehaviorRun {value:BehaviorAnalysis;raw:string;report:string;tables:DiagnosticTable[];form:BehaviorForm;}
 export async function runBehaviorAnalysis(family:BehaviorFamily,form:BehaviorForm,source:LogQuerySchema,signal?:AbortSignal):Promise<BehaviorRun> {
-  const q=behaviorQuery(family,form,source.source_id),path='/api/analyze-behavior?'+q;const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});
+  // A real log's profile is longer than a URL may be (8 KB): it goes as the JSON body.
+  const q=behaviorQuery(family,form,source.source_id),wire=new URLSearchParams(q),profile=wire.get('temporal_profile_json');wire.delete('temporal_profile_json');
+  const path='/api/analyze-behavior?'+wire;const response=await backendFetch(path,{method:'POST',signal,...(profile===null?{}:{headers:{'Content-Type':'application/json'},body:profile})});const value=await readNativeResponse(response,{path});
   if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native behavior analysis failed.');
   if(!validBehaviorAnalysis(value))throw new Error('Native behavior analysis returned an invalid result.');
   const adapter=family==='correlation'?form.adapter:family==='minimum_self_distance'?({log:'log',pandas:'dataframe',polars:'lazyframe'}as Record<string,string>)[form.variant]:form.variant;

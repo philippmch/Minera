@@ -31,6 +31,8 @@ interface ProcessModelProps {
   onOpenPlayout?: (file: File,activityKey?:string,options?:CsvOptions) => void;
   /** Opens the Declare check with a discovered model's rules. */
   onCheckDeclare?: (model: File) => void;
+  /** Opens straight on this miner's result (a tool page sent the user here). */
+  initialMiner?: { group: string; variant: string };
 }
 
 // A small wizard: pick a miner family, then a variant, then the mined model is
@@ -44,11 +46,13 @@ export function ProcessModel({
   onUseModel,
   onOpenPlayout,
   onCheckDeclare,
+  initialMiner,
 }: ProcessModelProps) {
-  const [step, setStep] = useState<Step>("miner");
+  const preset = initialMiner && MINER_GROUPS.some((g) => g.id === initialMiner.group && g.variants.some((v) => v.id === initialMiner.variant)) ? initialMiner : null;
+  const [step, setStep] = useState<Step>(preset ? "result" : "miner");
   const flowRef = useStepFocus<HTMLDivElement>(step);
-  const [groupId, setGroupId] = useState<string | null>(null);
-  const [variantId, setVariantId] = useState<string | null>(null);
+  const [groupId, setGroupId] = useState<string | null>(preset?.group ?? null);
+  const [variantId, setVariantId] = useState<string | null>(preset?.variant ?? null);
 
   const group = MINER_GROUPS.find((g) => g.id === groupId) ?? null;
   const variant = group?.variants.find((v) => v.id === variantId) ?? null;

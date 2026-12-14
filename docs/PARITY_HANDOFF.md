@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KN (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KO (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,68 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KO, the ninth usability round: the remaining reference tools with real
+logs (Log skeleton, Footprints, Model quality, Temporal profiles, Social
+networks, Decision mining, Root cause), the open-log views behind them,
+BPMN labels with line breaks and Declare's default thresholds. KN's CI run
+49400142381 and KM's macOS job (49390394245) were still running at the
+start.
+
+- The seven reference tools were forms for exact native inputs only (a
+  skeleton as JSON, footprints as data, "Original root-cause function").
+  Each now starts with a shortcut: the open log or another CSV/XES and,
+  where it helps, an optional PNML/BPMN/PTML model; Minera opens the view
+  that answers the question (Behavior, Resources, Conformance with the
+  model imported, Process models on the Log Skeleton miner). The reference
+  workbench folds below (`ToolShortcut.tsx`, `openShortcut` in App.tsx; a
+  new log applies the route once it has opened).
+- Behavior showed only the native form until "Run native behavior
+  analysis", then 25 native tables with seconds as raw floats. It now opens
+  on "Typical time between steps" (pairs by how common, longest or most
+  varying, a search, readable durations) and "Cases with unusual timing"
+  (1/2/3/6 standard deviations, default 3: receipt.xes 91 of 1,434 cases;
+  pairs off most often with the furthest case; CSV download). The native
+  form folds below. Checking a real log against its own profile failed:
+  the profile went into the URL (receipt.xes 40 KB; httplib allows 8 KB in
+  a URL and 8 KB in a form body, 414/413). /api/analyze-behavior's
+  temporal_conformance now also reads the profile from a JSON request body;
+  the field still works (`minera_server_review_ko_tests`). Profile requests
+  use include_traces=false (450 KB instead of 13.7 MB).
+- Resources: 48 resources and 286 handovers pushed the social network 10,000
+  px down. Lists show 15 rows with "Show all", work passed to oneself is
+  left out unless asked for, the handover network builds on its own and
+  network graphs open on their strongest ties (about 1.5 per node, 20 to 60,
+  `strongTieMinimum`) without the nodes none of them touch; "Show every
+  tie" restores the rest. The tie table lists the strongest first.
+- Declare (Process models): opens on "Rules every case keeps" (support 80%,
+  confidence 100%; running example 88 rules, 6 of 6 cases keep all; receipt
+  359, all cases), with pm4py's automatic thresholds one choice away (107
+  rules and 0 of 6 cases; receipt 960 and 713 of 1,434), which the view now
+  says. Rules about what never happens (absence, non-coexistence,
+  non-succession, non-chain succession: 333 of receipt's 359) fold away;
+  cases that break a rule are listed in words, 20 at a time; the full
+  native result folds below. Long activity names no longer squeeze into a
+  narrow column.
+- Log skeleton: titled "Log skeleton" (was "Saved Log Skeleton model ...
+  predates log-skeleton discovery"), each family says what it means,
+  equivalence and never-together read A ↔ B, breaking cases 20 at a time.
+- BPMN labels: drawn labels (Petri net, process tree, graphs) show a line
+  break as a space (`oneLine`; SVG drops newline characters). BPMN names
+  themselves lose their breaks in the reader because pm4py's importer
+  removes \r and \n (bpmn.cpp keeps that parity), so "Prepare&#10;Bank&#10;
+  Transfer" still reads "PrepareBankTransfer" and only matches a log that
+  spells it that way. Open question for Philipp: read them as spaces?
+
+Checks: vitest 10,817/10,817 incl. `tests/usability-ko.test.ts`; server
+target rebuilt, `minera_server_review_ko_tests`, fixture replay 2,673
+unchanged. No core library change, so no full ctest (CI runs it).
+
+Next round (KP): keep walking with realistic files. Ideas: Conformance's
+"More conformance tools" (Model quality evaluation and the decision
+workflow are still expert forms; quality could show four gauges after a
+check); Clustering and Search and embeddings with real logs; Timing view;
+the BPMN line-break question above.
 
 Round KN, the eighth usability round: the expert tools behind "Reference API"
 with real inputs (Petri net analysis, Monte Carlo, Declare), alignment fitness,

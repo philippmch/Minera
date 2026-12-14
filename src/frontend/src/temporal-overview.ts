@@ -1,0 +1,119 @@
+// The everyday temporal profile of the open log (Behavior view): the typical
+// time between every two steps of a case and the cases whose timing is
+// unusual. Round KO: the view used to show only the native form, and
+// checking a real log against its own profile failed because the profile
+// (40 KB on receipt.xes) went into the URL. The profile now travels as the
+// request body.
+
+import { backendFetch } from "./backend-fetch";
+import { readNativeResponse } from "./native-response";
+import type { TemporalConformanceDeviation } from "./types";
+
+/** [source, target, mean seconds, standard deviation seconds], as the server returns it. */
+export type ProfileTuple = [string, string, number, number];
+
+export interface TemporalPair {
+  source: string;
+  target: string;
+  /** How often the target follows the source in a case (eventually, not only directly). */
+  cases: number;
+  mean: number;
+  deviation: number;
+}
+
+export type PairOrder = "common" | "longest" | "variable";
+
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+
+async function behaviorRequest(params: Record<string, string>, body: string | null, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  const path = "/api/analyze-behavior?" + new URLSearchParams({ ...params, variant: "log", include_traces: "false" });
+  const response = await backendFetch(path, { method: "POST", signal, ...(body === null ? {} : { headers: { "Content-Type": "application/json" }, body }) });
+  const value = await readNativeResponse(response, { path });
+  if (!response.ok || !record(value) || "error" in value) {
+    const message = record(value) && typeof value.error === "string" ? value.error : `The temporal profile failed (${response.status}).`;
+    throw new Error(/timestamp/i.test(message) ? `${message} The temporal profile needs a timestamp on every event.` : message);
+  }
+  return value;
+}
+
+/** Discovers the temporal profile of the open log; pairs carry how many cases they occur in. */
+export async function discoverTemporalPairs(sourceId: string, signal?: AbortSignal): Promise<{ pairs: TemporalPair[]; profile: ProfileTuple[]; cases: number }> {
+  const value = await behaviorRequest({ family: "temporal_profile", source_id: sourceId }, null, signal);
+  const profile = value.profile, result = value.result;
+  if (!Array.isArray(profile) || !record(result)) throw new Error("The temporal profile came back incomplete.");
+  const activities = Array.isArray(result.activities) ? (result.activities as { name?: string }[]).map((a) => a?.name ?? "") : [];
+  const counts = new Map<string, number>();
+  for (const entry of Array.isArray(result.temporal_profile) ? result.temporal_profile as { source: number; target: number; count: number }[] : [])
+    counts.set(activities[entry.source] + "\u0000" + activities[entry.target], Number(entry.count));
+  const pairs = (profile as ProfileTuple[]).map(([source, target, mean, deviation]) => ({ source, target, mean, deviation, cases: counts.get(source + "\u0000" + target) ?? 0 }));
+  return { pairs, profile: profile as ProfileTuple[], cases: Number(result.trace_count ?? 0) };
+}
+
+/** Checks the open log against a profile; zeta is how many standard deviations count as unusual. */
+export async function checkTemporalProfile(sourceId: string, profile: ProfileTuple[], zeta: number, signal?: AbortSignal): Promise<TemporalConformanceDeviation[][]> {
+  const value = await behaviorRequest({ family: "temporal_conformance", source_id: sourceId, temporal_zeta: String(zeta) }, JSON.stringify(profile), signal);
+  const conformance = value.conformance;
+  if (!record(conformance) || !Array.isArray(conformance.traces)) throw new Error("The timing check came back incomplete.");
+  return conformance.traces as TemporalConformanceDeviation[][];
+}
+
+export function sortPairs(pairs: readonly TemporalPair[], order: PairOrder, query = ""): TemporalPair[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = words.length ? pairs.filter((pair) => { const text = (pair.source + " " + pair.target).toLowerCase(); return words.every((word) => text.includes(word)); }) : [...pairs];
+  const key = order === "common" ? (p: TemporalPair) => p.cases : order === "longest" ? (p: TemporalPair) => p.mean : (p: TemporalPair) => p.deviation;
+  return shown.sort((a, b) => key(b) - key(a) || b.cases - a.cases || a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
+}
+
+export interface UnusualPair {
+  source: string;
+  target: string;
+  /** Cases with this pair outside the typical range. */
+  cases: number;
+  longer: number;
+  shorter: number;
+  mean: number;
+  /** The flagged case furthest from the typical time. */
+  example: { caseId: string; elapsed: number; distance: number };
+}
+
+export interface UnusualTiming {
+  cases: number;
+  flagged: number;
+  pairs: UnusualPair[];
+}
+
+/** Which pairs are off most often, and how many cases have at least one unusual pair. */
+export function unusualTiming(traces: readonly (readonly TemporalConformanceDeviation[])[], pairs: readonly TemporalPair[]): UnusualTiming {
+  const means = new Map(pairs.map((pair) => [pair.source + "\u0000" + pair.target, pair.mean]));
+  const byPair = new Map<string, UnusualPair & { seen: Set<string> }>();
+  let flagged = 0;
+  traces.forEach((trace, index) => {
+    if (!trace.length) return;
+    flagged++;
+    for (const deviation of trace) {
+      const key = deviation.source + "\u0000" + deviation.target, mean = means.get(key) ?? 0;
+      const caseId = String(deviation.case_id ?? `case ${index + 1}`);
+      let entry = byPair.get(key);
+      if (!entry) { entry = { source: deviation.source, target: deviation.target, cases: 0, longer: 0, shorter: 0, mean, example: { caseId, elapsed: deviation.elapsed_seconds, distance: deviation.standard_deviation_distance }, seen: new Set() }; byPair.set(key, entry); }
+      if (entry.seen.has(caseId)) continue;
+      entry.seen.add(caseId); entry.cases++;
+      if (deviation.elapsed_seconds >= mean) entry.longer++; else entry.shorter++;
+      if (Math.abs(deviation.standard_deviation_distance) > Math.abs(entry.example.distance)) entry.example = { caseId, elapsed: deviation.elapsed_seconds, distance: deviation.standard_deviation_distance };
+    }
+  });
+  const list = [...byPair.values()].map(({ seen: _seen, ...pair }) => pair).sort((a, b) => b.cases - a.cases || a.source.localeCompare(b.source) || a.target.localeCompare(b.target));
+  return { cases: traces.length, flagged, pairs: list };
+}
+
+const csvCell = (value: string | number) => { const text = String(value); return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text; };
+
+/** Every flagged pair of every case, one row each. */
+export function unusualTimingCsv(traces: readonly (readonly TemporalConformanceDeviation[])[], pairs: readonly TemporalPair[]): string {
+  const typical = new Map(pairs.map((pair) => [pair.source + "\u0000" + pair.target, pair]));
+  const rows = [["case", "from", "to", "time_seconds", "typical_seconds", "standard_deviation_seconds", "standard_deviations_away"]];
+  traces.forEach((trace, index) => trace.forEach((d) => {
+    const pair = typical.get(d.source + "\u0000" + d.target);
+    rows.push([String(d.case_id ?? `case ${index + 1}`), d.source, d.target, String(d.elapsed_seconds), String(pair?.mean ?? ""), String(pair?.deviation ?? ""), String(d.standard_deviation_distance)]);
+  }));
+  return rows.map((row) => row.map(csvCell).join(",")).join("\n") + "\n";
+}

@@ -18,6 +18,17 @@ export interface ModelGraph { nodes: ModelGraphNode[]; edges: ModelGraphEdge[]; 
 export interface ModelGraphNodeLayout extends ModelGraphNode { x: number; y: number; w: number; h: number; }
 export interface ModelGraphEdgeLayout extends ModelGraphEdge { path: string; x: number; y: number; width: number; }
 
+/**
+ * The weight that keeps a network readable: the strongest ties, about one and
+ * a half per node (20 to 60), or 0 when the graph is small enough to show whole.
+ * A busy handover network (receipt.xes: 48 people, 286 ties) was a hairball.
+ */
+export function strongTieMinimum(graph: ModelGraph): number {
+  const weights = graph.edges.map(edge => Math.abs(edge.value)).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => b - a);
+  const keep = Math.max(20, Math.min(60, Math.round(graph.nodes.length * 1.5)));
+  return weights.length > keep ? weights[keep - 1] : 0;
+}
+
 /** Geometry only: native identities, parallel edges and signed weights survive. */
 export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", minimum = 0, focusId?: string, maxNodes = 120, maxEdges = 360) {
   const qualified = graph.edges.filter(edge => Number.isFinite(edge.value) && Math.abs(edge.value) >= minimum);
@@ -29,7 +40,10 @@ export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", m
       if (edge.target === focusId) priority.add(edge.source);
     }
   }
-  const candidates = [...graph.nodes.filter(node => node.id === focusId), ...graph.nodes.filter(node => node.id !== focusId && priority.has(node.id)), ...graph.nodes.filter(node => !priority.has(node.id) && node.id !== focusId)];
+  // A network with a minimum weight leaves out the nodes none of its shown ties touch.
+  const tied = new Set(qualified.flatMap(edge => [edge.source, edge.target]));
+  const listed = style === "network" && minimum > 0 ? graph.nodes.filter(node => node.id === focusId || tied.has(node.id)) : graph.nodes;
+  const candidates = [...listed.filter(node => node.id === focusId), ...listed.filter(node => node.id !== focusId && priority.has(node.id)), ...listed.filter(node => !priority.has(node.id) && node.id !== focusId)];
   const selected = candidates.slice(0, Math.max(1, maxNodes));
   const ids = new Set(selected.map(node => node.id));
   const available = qualified.filter(edge => ids.has(edge.source) && ids.has(edge.target));

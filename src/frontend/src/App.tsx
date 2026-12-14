@@ -91,6 +91,7 @@ import {OriginalBoseWorkspace} from "./components/OriginalBoseWorkspace";
 import {OriginalDiscoveryWorkspace} from "./components/OriginalDiscoveryWorkspace";
 import { OriginalPetriAnalysisWorkspace } from "./components/OriginalPetriAnalysisWorkspace";
 import { OriginalRootCauseWorkspace } from "./components/OriginalRootCauseWorkspace";
+import { ToolShortcut } from "./components/ToolShortcut";
 import { OriginalAnonymizationWorkspace } from "./components/OriginalAnonymizationWorkspace";
 import {OriginalQualityWorkspace} from "./components/OriginalQualityWorkspace";
 import {OriginalClusteringWorkspace} from "./components/OriginalClusteringWorkspace";
@@ -719,6 +720,33 @@ export default function App() {
   // "Check another log against these rules" on a Declare model: the Declare check opens with them.
   const [declareModel, setDeclareModel] = useState<File | null>(null);
   const checkDeclare = (model: File) => { setDeclareModel(model); openTool("declare"); };
+  // A reference tool's everyday shortcut: open the chosen log (unless it is
+  // the open one), hand the optional model to Conformance and show the view
+  // that answers the question. A new log applies once it has opened.
+  const [shortcut, setShortcut] = useState<{ generation: number; model: File | null; tab: Tab; miner?: { group: string; variant: string } } | null>(null);
+  const [modelPreset, setModelPreset] = useState<{ generation: number; miner: { group: string; variant: string } } | null>(null);
+  const applyShortcut = async (route: { model: File | null; tab: Tab; miner?: { group: string; variant: string } }) => {
+    const generation = cacheGeneration.current;
+    if (route.model) {
+      try {
+        const schema = await requestLogQuerySchema();
+        if (generation !== cacheGeneration.current) return;
+        setDiscoveryModelDraft({ generation, file: route.model, sourceId: schema.source_id, inferLegacyBoundaries: false });
+      } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
+    }
+    setModelPreset(route.miner ? { generation, miner: route.miner } : null);
+    selectView(route.tab);
+  };
+  const openShortcut = (tab: Tab, miner?: { group: string; variant: string }) => (log: File | null, model: File | null) => {
+    if (log) { setShortcut({ generation: cacheGeneration.current, model, tab, miner }); loadFile(log); }
+    else void applyShortcut({ model, tab, miner });
+  };
+  useEffect(() => {
+    if (!shortcut || mining || !data || cacheGeneration.current === shortcut.generation) return;
+    setShortcut(null);
+    if (sourceAvailable) void applyShortcut(shortcut);
+  }, [shortcut, mining, data, sourceAvailable]);
+  useEffect(() => { if (error) setShortcut(null); }, [error]);
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
   const goHome = () => {
     setTool(null);
@@ -901,22 +929,22 @@ export default function App() {
         case "petri-analysis": return <main className="layout-log original-petri-analysis-workspace"><ModelExchangeWorkspace purpose="soundness" onSimulate={simulateModel}/><Advanced title="Reference API: Petri net analysis" hint="Marking equations, workflow-net checks and soundness on an exact net JSON, call by call"><OriginalPetriAnalysisWorkspace standalone/></Advanced></main>;
         case "anonymization": return <main className="layout-log original-anonymization-workspace"><OriginalAnonymizationWorkspace standalone/></main>;
         case "clustering": return <main className="layout-log original-clustering-workspace"><OriginalClusteringWorkspace standalone/></main>;
-        case "organizational": return <main className="layout-log original-organizational-workspace"><OriginalOrganizationalWorkspace standalone/></main>;
-        case "temporal": return <main className="layout-log original-temporal-workspace"><OriginalTemporalWorkspace standalone/></main>;
+        case "organizational": return <main className="layout-log original-organizational-workspace"><ToolShortcut title="Who works with whom" file={source?.file??null} action="Open in Resources" onOpen={openShortcut("resources")}>Minera shows who performs the work, how cases are handed from one person to the next, and the handover network with its strongest ties first. Roles and resource profiles are folded below it.</ToolShortcut><Advanced title="Reference API: Social networks and roles" hint="Every organizational mining call on an independent log, with every native option"><OriginalOrganizationalWorkspace standalone/></Advanced></main>;
+        case "temporal": return <main className="layout-log original-temporal-workspace"><ToolShortcut title="Typical time between steps" file={source?.file??null} action="Open in Behavior" onOpen={openShortcut("behavior")}>Minera measures the average time between every two steps of a case and how much it varies, then lists the cases whose timing is unusually long or short.</ToolShortcut><Advanced title="Reference API: Temporal profiles" hint="Discover, check, parse and serialize profiles on independent inputs, call by call"><OriginalTemporalWorkspace standalone/></Advanced></main>;
         case "timing": return <main className="layout-log original-timing-workspace"><OriginalTimingWorkspace standalone/></main>;
         case "time-analysis": return <main className="layout-log original-time-analysis-workspace"><OriginalTimeAnalysisWorkspace standalone/></main>;
-        case "quality": return <main className="layout-log original-quality-workspace"><OriginalQualityWorkspace standalone/></main>;
-        case "root-cause": return <main className="layout-log original-root-cause-workspace"><OriginalRootCauseWorkspace standalone/></main>;
+        case "quality": return <main className="layout-log original-quality-workspace"><ToolShortcut title="How well a model fits a log" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Conformance replays or aligns the log on your model (or one Minera discovers) and scores fitness and precision; generalization and simplicity are under More conformance tools there.</ToolShortcut><Advanced title="Reference API: Model quality" hint="Each evaluator and overload on independent inputs, with every native option"><OriginalQualityWorkspace standalone/></Advanced></main>;
+        case "root-cause": return <main className="layout-log original-root-cause-workspace"><ToolShortcut title="Why cases do not fit" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Token replay in Conformance finds the cases that do not fit your model (or one Minera discovers) and which case attributes and durations go with them, under Replay root-cause diagnostics.</ToolShortcut><Advanced title="Reference API: Root cause analysis" hint="Cohort encoding, cohort logs and classifier fitting, call by call"><OriginalRootCauseWorkspace standalone/></Advanced></main>;
         case "ilp-genetic": return <main className="layout-log original-discovery-workspace"><OriginalDiscoveryWorkspace standalone/></main>;
         case "bose": return <main className="layout-log original-bose-workspace"><OriginalBoseWorkspace standalone/></main>;
         case "edit-distance": return <main className="layout-log original-edit-distance-workspace"><OriginalEditDistanceWorkspace standalone/></main>;
         case "emd": return <main className="layout-log original-emd-workspace"><OriginalEmdWorkspace/></main>;
         case "embedding-filter": return <main className="layout-log original-embedding-filter-workspace"><OriginalEmbeddingFilterWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "genetic-matrix": return <main className="layout-log original-genetic-matrix-workspace"><OriginalGeneticMatrixWorkspace/></main>;
-        case "footprints": return <main className="layout-log original-footprints-workspace"><OriginalFootprintsWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
-        case "log-skeleton": return <main className="layout-log original-log-skeleton-workspace"><OriginalLogSkeletonWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
+        case "footprints": return <main className="layout-log original-footprints-workspace"><ToolShortcut title="Compare which steps follow which" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Choose Footprints in Conformance: it compares which steps directly follow each other in the log and in your model (or one Minera discovers), and lists the pairs that differ. It works on unsound models too.</ToolShortcut><Advanced title="Reference API: Footprints" hint="Compare, measure, diagnose and project footprints given as data, call by call"><OriginalFootprintsWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
+        case "log-skeleton": return <main className="layout-log original-log-skeleton-workspace"><ToolShortcut title="Rules every case keeps" file={source?.file??null} action="Open the log skeleton" onOpen={openShortcut("model",{group:"log_skeleton",variant:"classic"})}>Process models discovers the log skeleton of the log: which steps always occur together, which always come before or after another, which never meet, and how often each occurs, then checks every case against it.</ToolShortcut><Advanced title="Reference API: Log skeleton checks" hint="Check words, traces, sources or variants against a skeleton given as JSON"><OriginalLogSkeletonWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
         case "declare": return <main className="layout-log original-declare-workspace"><DeclareCheck key={declareModel?.name??""} initialModel={declareModel} file={source?.file??null} source={source}/><Advanced title="Reference API: Declare models" hint="Check words, traces or sources and play models out, with every native option"><OriginalDeclareWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></Advanced></main>;
-        case "decisions": return <main className="layout-log original-decision-workspace"><OriginalDecisionWorkspace file={source?.file??null} source={source}/></main>;
+        case "decisions": return <main className="layout-log original-decision-workspace"><ToolShortcut title="What decides each choice" file={source?.file??null} model="optional" action="Open in Conformance" onOpen={openShortcut("conformance")}>Choose Decisions in Conformance: at every point where the model branches, Minera learns which case and event attributes lead to each branch ("amount ≤ 1000 → Approve") and how accurate the rule is.</ToolShortcut><Advanced title="Reference API: Decision mining" hint="Decision trees, encoded tables and data Petri nets from a PNML file, with every native option"><OriginalDecisionWorkspace file={source?.file??null} source={source}/></Advanced></main>;
         case "playout": return <main className="layout-log playout-workspace"><PlayoutWorkspace file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "monte-carlo": return <main className="layout-log monte-carlo-workspace"><MonteCarloWorkspace key={simulationModel?.name??""} initialModel={simulationModel} file={source?.file??null} source={source} onOpenLog={loadFile}/></main>;
         case "model-conversion": return <main className="layout-log model-conversion-workspace"><ModelConversionWorkspace/></main>;
@@ -1050,6 +1078,7 @@ export default function App() {
             mining={mining}
             onUseModel={(file,sourceId,activityKey)=>{setDiscoveryModelDraft({generation:cacheGeneration.current,file,sourceId,activityKey});setTab("conformance");}}
             onCheckDeclare={checkDeclare}
+            initialMiner={modelPreset?.generation===cacheGeneration.current?modelPreset.miner:undefined}
           />
         </main>
       )}
