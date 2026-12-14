@@ -28,7 +28,7 @@ export interface SavedStructuralResponse {
  artifacts:Record<SavedStructuralArtifact,SavedStructuralCarrier|null>;error:SavedStructuralError|null;
 }
 export interface SavedStructuralForm {operation:SavedStructuralOperation;input_format:SavedStructuralFormat;call_form:"direct"|"default_options"|"with_options";call_form_supplied:boolean;options_supplied:boolean;options_text:string;}
-export const defaultSavedStructuralForm=(operation:SavedStructuralOperation="trie_to_petri"):SavedStructuralForm=>({operation,input_format:"direct",call_form:operation==="trie_to_petri"?"direct":"with_options",call_form_supplied:true,options_supplied:operation==="query_intervals",options_text:'{"point":0,"range":null}'});
+export const defaultSavedStructuralForm=(operation:SavedStructuralOperation="trie_to_petri"):SavedStructuralForm=>({operation,input_format:"direct",call_form:operation==="trie_to_petri"?"direct":"with_options",call_form_supplied:true,options_supplied:operation==="query_intervals",options_text:'{"point":null,"range":null}'});
 const object=(v:unknown):v is RecordValue=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 // The PetriNet carrier: nine storage fields, plus place_names when the net names its places.
 const PETRI_NET_FIELDS=["place_count","source_storage","sink_storage","has_source","has_sink","activities","transitions","discovery_markings","transition_names"] as const;

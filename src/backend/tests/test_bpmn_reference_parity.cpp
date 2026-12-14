@@ -6,6 +6,7 @@
 #include <iostream>
 #include <map>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -185,8 +186,41 @@ void petri_export_matches_reference_structure() {
 
 }  // namespace
 
+// A collaboration holds one process per pool. With no process named, the pool
+// with the most activities is read (a modeler's empty reference pool and a
+// smaller first pool are skipped); a named process is read as asked, and an
+// unknown one is refused.
+void bpmn_collaboration_reads_one_pool() {
+  const std::string xml = R"(<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" id="d" targetNamespace="x">
+  <collaboration id="c"><participant id="pa" name="Customer" processRef="PA"/><participant id="pb" name="Shop" processRef="PB"/><participant id="pc" name="Bank" processRef="PC"/></collaboration>
+  <process id="PC"/>
+  <process id="PA"><startEvent id="s"/><task id="a" name="Order"/><endEvent id="e"/>
+    <sequenceFlow id="f0" sourceRef="s" targetRef="a"/><sequenceFlow id="f1" sourceRef="a" targetRef="e"/></process>
+  <process id="PB"><startEvent id="s2"/><task id="b" name="Pick"/><task id="c" name="Ship"/><endEvent id="e2"/>
+    <sequenceFlow id="g0" sourceRef="s2" targetRef="b"/><sequenceFlow id="g1" sourceRef="b" targetRef="c"/><sequenceFlow id="g2" sourceRef="c" targetRef="e2"/></process>
+</definitions>)";
+  const auto labels = [](const PetriNet& net) {
+    std::vector<std::string> out;
+    for (const auto& t : net.transitions())
+      if (!t.silent()) out.push_back(net.activities()[*t.activity]);
+    std::sort(out.begin(), out.end());
+    return out;
+  };
+  assert((labels(parse_bpmn(xml)) == std::vector<std::string>{"Pick", "Ship"}));
+  assert((labels(parse_bpmn(xml, "PA")) == std::vector<std::string>{"Order"}));
+  assert((labels(parse_bpmn(xml, "PB")) == std::vector<std::string>{"Pick", "Ship"}));
+  bool refused = false;
+  try {
+    (void)parse_bpmn(xml, "PZ");
+  } catch (const std::invalid_argument&) {
+    refused = true;
+  }
+  assert(refused);
+}
+
 int main() {
   bpmn_import_matches_reference_construction();
+  bpmn_collaboration_reads_one_pool();
   petri_export_matches_reference_structure();
   return 0;
 }

@@ -18790,7 +18790,7 @@ void handle_model_exchange(const httplib::Request& request,
         "artificial_start_activity", "artificial_end_activity",
         "pnml_infer_initial_marking", "pnml_infer_final_marking",
         "pnml_import_stochastic_map", "pnml_require_workflow_boundaries",
-        "pnml_public_marking_semantics"};
+        "pnml_public_marking_semantics", "bpmn_process"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -18838,7 +18838,9 @@ void handle_model_exchange(const httplib::Request& request,
       canonical = minera::to_ptml(*tree);
       pnml = minera::to_pnml(minera::process_tree_pnml_document(*tree, tree_variant));
     } else if (format == "bpmn") {
-      const auto net = minera::parse_bpmn(body);
+      const auto net = minera::parse_bpmn(
+          body, request.has_param("bpmn_process")
+                    ? request.get_param_value("bpmn_process") : std::string());
       pnml = minera::to_pnml(net);
       // The native reader exposes a net projection, not a BPMN DOM. Keep the
       // validated original separately from a requested semantic re-export.

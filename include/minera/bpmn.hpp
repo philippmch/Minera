@@ -65,9 +65,10 @@ void write_bpmn(std::ostream& out, const PetriNet& net,
                                   const TokenMarking& final_marking,
                                   std::string_view name = "process");
 
-// Parses a BPMN 2.0 model into a workflow net. The first non-empty <process>
-// is read (namespace prefixes are ignored; the reference merges every pool
-// instead).
+// Parses a BPMN 2.0 model into a workflow net. In a collaboration with
+// several pools, the <process> with the most activities (tasks, call
+// activities and the content of its subprocesses; the first on a tie) is read
+// (namespace prefixes are ignored; the reference merges every pool instead).
 //
 // When the process only uses start and end events, tasks of any task kind
 // (not call activities), exclusive and parallel gateways — the constructs the
@@ -99,6 +100,11 @@ void write_bpmn(std::ostream& out, const PetriNet& net,
 // missing start or end events, gateways without incoming or outgoing flows)
 // fail via std::runtime_error on this path.
 [[nodiscard]] PetriNet parse_bpmn(std::string_view xml);
+
+// The same, reading the <process> whose id is `process_id` (any process when
+// empty, as above). Throws std::invalid_argument when no process has that id.
+[[nodiscard]] PetriNet parse_bpmn(std::string_view xml,
+                                  std::string_view process_id);
 
 // Reads and parses a BPMN file.
 [[nodiscard]] PetriNet import_bpmn(const std::filesystem::path& path);

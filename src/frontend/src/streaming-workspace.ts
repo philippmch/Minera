@@ -1,3 +1,4 @@
+import type { MineraExport } from "./types";
 import { streamingDfgQuery, streamingFootprintsQuery, streamingTemporalQuery, streamingTbrQuery } from "./api";
 import { backendFetch } from "./backend-fetch";
 import {
@@ -240,4 +241,23 @@ export async function requestStreamingWorkflow(
     JSON.stringify({ method: form.method, query:params.toString(), parameters: Object.fromEntries(params), sources,
       session: "fresh monitor per request" }) + ',"response":' + raw + '}';
   return { method: form.method, query:params.toString(), raw, report_json, result, sources, tables: streamingTables(result) };
+}
+
+/**
+ * A streaming DFG in the shape the process map lays out (activities with
+ * their event, start and end counts; edges by activity index), so a replayed
+ * stream reads like the Process map; undefined for other results.
+ */
+export function streamingMapData(result: StreamingResult): Pick<MineraExport, "activities" | "edges"> | undefined {
+  if (result.family !== "STREAMING_DFG") return undefined;
+  const names = Object.keys(result.activities);
+  for (const edge of result.graph) for (const name of [edge.source, edge.target]) if (!names.includes(name)) names.push(name);
+  const index = new Map(names.map((name, i) => [name, i]));
+  const count = (map: Record<string, number>, name: string) => Object.hasOwn(map, name) ? Number(nativeCell(map, name)) : 0;
+  return {
+    activities: names.map(name => ({ name, count: count(result.activities, name),
+      start_count: count(result.start_activities, name), end_count: count(result.end_activities, name) })) as MineraExport["activities"],
+    edges: result.graph.map(edge => ({ source: index.get(edge.source)!, target: index.get(edge.target)!,
+      count: Number(nativeCell(edge, "count")) })) as MineraExport["edges"],
+  };
 }

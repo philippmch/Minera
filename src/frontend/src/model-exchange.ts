@@ -2,6 +2,7 @@ import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
 import { backendFetch } from "./backend-fetch";
 import { type OcelPreparedTable } from "./ocel-preparation";
 import { type ModelGraph } from "./model-graph";
+import type { PetriNetModel } from "./types";
 
 export const MODEL_FORMATS = ["pnml", "bpmn", "ptml", "dfg"] as const;
 export type ModelFormat = typeof MODEL_FORMATS[number];
@@ -19,6 +20,8 @@ export interface ModelExchangeForm {
   dfgVariant: "activity_defines_place" | "invisibles_no_duplicates";
   startActivity: string;
   endActivity: string;
+  /** BPMN collaborations: the id of the pool's process to read ("" lets the server choose). */
+  bpmnProcess?: string;
   flags: Record<typeof PNML_IMPORT_FLAGS[number][0], boolean>;
 }
 export function defaultModelExchange(): ModelExchangeForm {
@@ -33,6 +36,7 @@ export function modelExchangeQuery(form: ModelExchangeForm): string {
   if (form.format === "pnml")
     for (const [key] of PNML_IMPORT_FLAGS) query.set(key, String(form.flags[key]));
   if (form.format === "ptml") query.set("tree_variant", form.treeVariant);
+  if (form.format === "bpmn" && form.bpmnProcess) query.set("bpmn_process", form.bpmnProcess);
   if (form.format === "dfg") {
     query.set("dfg_variant", form.dfgVariant);
     if (form.dfgVariant === "invisibles_no_duplicates") {
@@ -229,4 +233,88 @@ export async function requestModelExchange(file: File, form: ModelExchangeForm, 
 export function exchangedPnml(run: ModelExchangeRun): File {
   if (!run.result.pnml) throw new Error("This run has no native PNML.");
   return new File([run.result.pnml], "exchanged-model.pnml", { type: "application/xml" });
+}
+
+/** One pool (process) of a BPMN file, named as the modeler shows it. */
+export interface BpmnPool { id: string; name: string; activities: number; }
+const BPMN_ACTIVITIES = new Set(["task", "userTask", "serviceTask", "scriptTask", "manualTask", "sendTask",
+  "receiveTask", "businessRuleTask", "callActivity"]);
+/**
+ * The processes of a BPMN file that model flow, with the pool (participant)
+ * name a modeler shows and the number of activities in each (subprocess
+ * content included). Empty for unreadable XML.
+ */
+export function bpmnPools(xml: string): BpmnPool[] {
+  const attr = (attrs: string, name: string) => {
+    const match = new RegExp("(?:^|\\s)" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')").exec(attrs);
+    if (!match) return null;
+    return (match[1] ?? match[2]).replace(/&#(x?)([0-9a-f]+);/gi, (_, hex, code) => String.fromCodePoint(parseInt(code, hex ? 16 : 10)))
+      .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  };
+  const clean = (text: string) => text.replace(/[\r\n]+/g, " ").trim();
+  const participants = new Map<string, string>();
+  const processes: { id: string; name: string | null; activities: number; nodes: number }[] = [];
+  let current: typeof processes[number] | null = null, depth = 0;
+  const body = xml.replace(/<!--[\s\S]*?-->/g, "").replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, "");
+  for (const match of body.matchAll(/<(\/?)(?:[\w.-]+:)?([\w.-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>/g)) {
+    const [, closing, local, attrs, selfClosing] = match;
+    if (closing) { if (current && --depth === 0) current = null; continue; }
+    if (local === "participant") {
+      const ref = attr(attrs, "processRef"), name = attr(attrs, "name");
+      if (ref && name && clean(name)) participants.set(ref, clean(name));
+    } else if (local === "process" && !current) {
+      const id = attr(attrs, "id");
+      if (!id) continue;
+      const process = { id, name: attr(attrs, "name"), activities: 0, nodes: 0 };
+      processes.push(process);
+      if (!selfClosing) { current = process; depth = 1; }
+      continue;
+    } else if (current) {
+      if (BPMN_ACTIVITIES.has(local)) current.activities++;
+      if (/(Event|Gateway|Task|task|callActivity|subProcess|transaction)$/.test(local)) current.nodes++;
+    }
+    if (current && !selfClosing) depth++;
+  }
+  return processes.filter(p => p.nodes > 0).map(p => ({ id: p.id, name: participants.get(p.id) || (p.name && clean(p.name)) || p.id, activities: p.activities }));
+}
+/** The pool the server reads by default: the most activities, the first on a tie. */
+export function defaultBpmnPool(pools: readonly BpmnPool[]): BpmnPool | undefined {
+  return pools.reduce<BpmnPool | undefined>((best, pool) => !best || pool.activities > best.activities ? pool : best, undefined);
+}
+/**
+ * The exchanged net in the shape the Petri net view draws, or null when it
+ * holds inhibitor arcs or arc weights the plain drawing cannot show. Reset
+ * arcs (a BPMN interrupting boundary event clears its activity) are counted,
+ * not drawn.
+ */
+export function exchangePetriModel(result: ModelExchangeResult): { net: PetriNetModel; activities: { name: string }[]; resetArcs: number } | null {
+  const net = result.net;
+  if (!net || net.place_count > 2000) return null;
+  const names: string[] = [], index = new Map<string, number>();
+  const transitions = [];
+  let resetArcs = 0;
+  for (const t of net.transitions) {
+    if (t.inhibitor_inputs.length) return null;
+    resetArcs += t.reset_inputs.length;
+    if ([...(t.input_weights ?? []), ...(t.output_weights ?? [])].some(w => w !== 1)) return null;
+    let activity: number | null = null;
+    if (t.activity !== null) {
+      activity = index.get(t.activity) ?? names.length;
+      if (activity === names.length) { index.set(t.activity, activity); names.push(t.activity); }
+    }
+    transitions.push({ activity, inputs: t.inputs, outputs: t.outputs });
+  }
+  const marked = (marking: number[]) => marking.reduce((sum, v) => sum + v, 0) === 1 ? marking.findIndex(v => v === 1) : -1;
+  const source = net.source >= 0 ? net.source : marked(net.initial_marking);
+  const sink = net.sink >= 0 ? net.sink : marked(net.final_marking);
+  return { net: { place_count: net.place_count, source, sink, transitions }, activities: names.map(name => ({ name })), resetArcs };
+}
+/** "8 activities · 3 silent steps · 10 places" for the shown net. */
+export function exchangeNetSummary(result: ModelExchangeResult): string {
+  const net = result.net;
+  if (!net) return "";
+  const visible = new Set(net.transitions.filter(t => t.activity !== null).map(t => t.activity)).size;
+  const silent = net.transitions.filter(t => t.activity === null).length;
+  const plural = (n: number, word: string) => n + " " + word + (n === 1 ? "" : "s");
+  return [plural(visible, "activity").replace("activitys", "activities"), plural(silent, "silent step"), plural(net.place_count, "place")].join(" · ");
 }

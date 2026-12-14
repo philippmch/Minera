@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -1361,7 +1362,9 @@ class ReferenceBpmnNetBuilder {
 
 }  // namespace
 
-PetriNet parse_bpmn(std::string_view xml) {
+PetriNet parse_bpmn(std::string_view xml) { return parse_bpmn(xml, {}); }
+
+PetriNet parse_bpmn(std::string_view xml, std::string_view process_id) {
   if (xml.substr(0, 3) == "\xEF\xBB\xBF") xml.remove_prefix(3);
   detail::validate_model_xml(xml, "BPMN");
   // lxml refuses input that is not well-formed (undeclared prefixes, bad
@@ -1371,6 +1374,7 @@ PetriNet parse_bpmn(std::string_view xml) {
 
   std::vector<BpmnScope> scopes;
   std::vector<std::size_t> processes;    // top-level <process> scopes, in order
+  std::vector<std::string> process_ids;  // their id attributes ("" if none)
   std::vector<std::size_t> scope_stack;  // open <process>/<subProcess> scopes
 
   // Skips the rest of an element whose subtree must not be interpreted —
@@ -1434,6 +1438,8 @@ PetriNet parse_bpmn(std::string_view xml) {
     if (name == "process") {
       scopes.emplace_back();
       processes.push_back(scopes.size() - 1);
+      const auto* id = detail::attribute(token.attributes, "id");
+      process_ids.emplace_back(id ? *id : std::string());
       if (!token.self_closing) scope_stack.push_back(scopes.size() - 1);
       continue;
     }
@@ -1501,15 +1507,41 @@ PetriNet parse_bpmn(std::string_view xml) {
     // Anything else (lanes, data objects, annotations, …) is ignored.
   }
 
-  // The first process that actually models flow; pools that only reference
-  // another participant stay empty and are skipped.
+  const auto build = [&](std::size_t scope) {
+    if (reference_convertible(scopes[scope]))
+      return ReferenceBpmnNetBuilder(scopes[scope]).build();
+    return BpmnNetBuilder(scopes).build(scope);
+  };
+  if (!process_id.empty()) {
+    for (std::size_t i = 0; i < processes.size(); ++i)
+      if (process_ids[i] == process_id) return build(processes[i]);
+    throw std::invalid_argument("BPMN process " + std::string(process_id) +
+                                " is not in this file");
+  }
+  // A collaboration holds one process per pool. Read the pool that models the
+  // most activities (tasks, call activities and subprocess content), the
+  // first such pool on a tie; pools that only reference another participant
+  // stay empty and are skipped. (The reference merges every pool instead.)
+  const std::function<std::size_t(std::size_t)> activities =
+      [&](std::size_t scope) {
+        std::size_t count = 0;
+        for (const auto& node : scopes[scope].nodes) {
+          if (node.kind == BpmnNodeKind::task) ++count;
+          else if (node.kind == BpmnNodeKind::subprocess)
+            count += node.child_scope != scope ? activities(node.child_scope) : 0;
+        }
+        return count;
+      };
+  std::size_t best = kNoIndex, best_count = 0;
   for (const auto scope : processes) {
-    if (!scopes[scope].nodes.empty()) {
-      if (reference_convertible(scopes[scope]))
-        return ReferenceBpmnNetBuilder(scopes[scope]).build();
-      return BpmnNetBuilder(scopes).build(scope);
+    if (scopes[scope].nodes.empty()) continue;
+    const auto count = activities(scope);
+    if (best == kNoIndex || count > best_count) {
+      best = scope;
+      best_count = count;
     }
   }
+  if (best != kNoIndex) return build(best);
   // No process, or only empty ones: the reference returns a net holding just
   // its source and sink places.
   return ReferenceBpmnNetBuilder(BpmnScope{}).build();

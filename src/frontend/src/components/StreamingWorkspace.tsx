@@ -1,14 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { readStored, removeStored, writeStored } from "../storage";
 import { downloadQueryBlob } from "../log-query";
 import { ocelPreparedCsv } from "../ocel-preparation";
 import { nativeJson } from "../native-json";
 import { cellText } from "../transformation-workspace";
 import {
-  STREAMING_METHODS, defaultStreaming, requestStreamingWorkflow, streamingGraph,
+  STREAMING_METHODS, defaultStreaming, requestStreamingWorkflow, streamingGraph, streamingMapData,
   type StreamingForm, type StreamingRun,
 } from "../streaming-workspace";
 import { ModelGraph } from "./ModelGraph";
+import { ProcessMap } from "./ProcessMap";
+import { computeLayout } from "../layout";
 import { type MineraExport } from "../types";
 import { DeclareStreamModelFields } from "./DeclareStreamModelFields";
 import { DeclareStreamChart } from "./DeclareStreamChart";
@@ -105,6 +107,9 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
   };
   const selected = run?.tables[selection];
   const graph = run && streamingGraph(run.result);
+  const mapData = useMemo(() => run ? streamingMapData(run.result) : undefined, [run]);
+  const mapLayout = useMemo(() => mapData ? computeLayout(mapData as MineraExport) : null, [mapData]);
+  const [threshold, setThreshold] = useState(1);
   const declareModel=run?.result.family==="STREAMING_DECLARE"?run.result.model:null;
   const scalar = (key: "caseColumn" | "activityColumn" | "timestampColumn" | "startColumn" | "zeta" | "maxInvisible", label: string) =>
     <label className="filters-field" key={key}><span>{label} (empty uses native default)</span>
@@ -183,7 +188,8 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
       <p>Parsed events: {run.result.input.parsed_events} · Processed events: {run.result.family === "STREAMING_DFG" ? run.result.events : run.result.total_events_processed} · Order: {run.result.input.event_order}</p>
       {Number(run.result.input.parsed_events) > 0 && Number(run.result.family === "STREAMING_DFG" ? run.result.events : run.result.total_events_processed) === 0 && <p className="error-banner" role="note">None of the {String(run.result.input.parsed_events)} parsed events was processed: the stream found no case or activity in them. Name the case and activity columns of this file above and run again.</p>}
     </section>}
-    {mode==="fresh"&&graph && <ModelGraph graph={graph} title="Streaming directly-follows graph" selected={selectedNode} onSelect={setSelectedNode} />}
+    {mode==="fresh"&&mapLayout&&mapData ? <div className="streaming-map"><ProcessMap layout={mapLayout} threshold={threshold} maxEdgeCount={mapData.edges.reduce((max: number, edge: { count: number }) => Math.max(max, edge.count), 1)} onThresholdChange={setThreshold} selection={null} /></div>
+      : mode==="fresh"&&graph && <ModelGraph graph={graph} title="Streaming directly-follows graph" selected={selectedNode} onSelect={setSelectedNode} />}
     {mode==="fresh"&&run?.result.family==="STREAMING_DECLARE"&&<DeclareStreamChart key={run.sources.map(s=>s.sha256).join()} result={run.result}/>}
     {mode==="fresh"&&run && selected && <section className="panel streaming-inspection"><details><summary>All streaming tables and downloads</summary>
       <div className="query-actions">

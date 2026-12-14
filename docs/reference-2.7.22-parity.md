@@ -17143,8 +17143,11 @@ Declarations:
   restore by sorting on case and timestamp). The reference returns rows or
   stream events in sample order. A DataFrame sample never keeps traces
   without events (they have no rows), as in the reference.
-- **Multi-pool BPMN.** Native reads the first non-empty `<process>`; the
-  reference merges the nodes and flows of every process into one graph.
+- **Multi-pool BPMN.** Native reads one `<process>`: the one with the most
+  activities (tasks, call activities and subprocess content; the first on
+  a tie; Review KM1), or the one `/api/model-exchange` names with
+  `bpmn_process`; the reference merges the nodes and flows of every
+  process into one graph.
 - **BPMN silent cycles.** When the raw construction has a cycle of silent
   connectors, the reference's reduction merges a transition into itself and
   leaves arcs pointing at removed nodes; native skips that merge, so the net
@@ -39703,3 +39706,18 @@ Two request extensions; responses to existing requests are unchanged
   control sent both ways is refused). A footprint model taken from a whole
   log outgrew the 8 KiB request line (414); the app moves long lists into
   the body only when the URL would pass 6,000 bytes.
+
+## Review KM1: the largest pool of a BPMN collaboration (2026-12-14)
+
+BPMN files from modelers (Camunda, Signavio and the BPMN MIWG reference
+files) are often collaborations: one `<process>` per pool. Native read the
+first non-empty process, so MIWG C.2.0 (four pools, eleven tasks) opened as
+the one task of "Credit Card Company", and A.4.0 and C.1.0 lost their main
+pool. `parse_bpmn` now reads the process with the most activities (tasks,
+call activities and the content of expanded subprocesses; the first on a
+tie), and `parse_bpmn(xml, process_id)` reads a named one (an unknown id is
+refused). `POST /api/model-exchange` accepts `bpmn_process`; the Model files
+tool lists the pools by participant name and lets the user pick one. Single
+pool files are unchanged (the reference BPMN cases and the fixture replay,
+2,673 responses, are unchanged). The reference merges every pool into one
+graph and fails on three of the eleven real files tried (call activities).

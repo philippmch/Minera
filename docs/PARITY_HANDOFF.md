@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KL (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KM (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,57 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KM, the seventh usability round: Model files, Saved structures and
+Acquire with real files, dark mode and narrow windows. KL's CI run
+49366516998: Linux, frontend, Python and parity green, macOS cancelled,
+Windows still running at the start.
+
+- Model files with BPMN from other tools (bpmn.io starter, Camunda's
+  invoice.v2, the BPMN MIWG reference files A.1-C.2, pm4py's running
+  example). Collaborations opened as their first pool only (MIWG C.2.0:
+  one task of eleven). The core reads the pool with the most activities
+  and the route takes `bpmn_process` (parity doc "Review KM1"); the tool
+  lists pools by participant name ("Amazon · 4 activities") and re-reads on
+  change. The page opens the model as soon as a file is chosen (no "Run
+  model exchange"), heads it with the pool or file name and a plain summary
+  ("5 activities · 2 silent steps · 6 places"), draws it with the Petri net
+  view of Process models instead of the generic graph with "normal · 1" on
+  every arc (reset arcs of interrupting boundary events are counted, not
+  drawn), offers "Check the open log against this model" and "Download as
+  PNML/BPMN/PTML", and folds the import settings, tables and native data.
+  BPMN errors say what failed and, for collaborations, to pick another pool.
+  Checked: running-example.xes against running-example.bpmn opens the
+  conformance view and aligns.
+- Saved structures: a trie and an interval list downloaded from Transform
+  reopen (format detected). Interval queries take "Open at" and
+  "Overlapping from/to" date fields (UTC) instead of epoch JSON (kept under
+  "Query settings as JSON"; the default no longer queries 1970), and the
+  result draws the interval timeline of Transform (now shared,
+  `IntervalInspection`), opening on the matches; the expert downloads fold.
+  Transform's interval view also prints the query as dates.
+- Acquire: GitHub repository issues work (checked through a local relay,
+  the container's proxy blocks the server's direct call). A 403/429 now
+  explains GitHub's 60 requests an hour without a token (one per issue),
+  404 suggests checking owner/name, a failed request points at the server's
+  network. Outlook's own CSV export has no dates, so it cannot become a log;
+  not pursued.
+- Event streams: the streaming DFG is drawn by the Process map component
+  (layered, readable at start, paths slider) instead of the generic graph.
+- Dark mode and 700/400 px windows on the OCEL map, process map, Process
+  cubes, Relate logs, Event streams, Model files and Saved structures: no
+  page overflow, no unreadable colours; wide tables scroll in place.
+
+Checks: see the round notes (vitest incl. `tests/usability-km.test.ts`,
+full build, ctest incl. the new pool test in
+`minera_bpmn_reference_parity_tests`, fixture replay).
+
+Next round (KN): keep walking with realistic files. Ideas: the remaining
+expert tools behind "Reference API" with real inputs (Petri net analysis,
+Monte Carlo on a BPMN from Model files, Declare from a real log), the
+alignment fitness printed as 99.997% when every trace fits (taus cost 1 in
+pm4py's aggregate; say why or round), Process models' Petri net opening at
+a readable zoom like the process map.
 
 Round KL, the sixth usability round: the remaining start-page tools with
 real files, and the OCEL graph. KK's CI run 49343688011 and KJ's
