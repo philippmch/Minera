@@ -3306,7 +3306,9 @@ std::vector<ResolvedMinimumSelfDistance> resolve_minimum_self_distances(
       throw std::invalid_argument(
           "minimum self-distance zero entries must have empty witnesses");
     }
-    if (entry.distance > 0 && entry.witnesses.empty() &&
+    // Round KA: the Polars variant's null-case distance (u32 null minus 1,
+    // 4294967295) spans no events, so it carries no witness.
+    if (entry.distance > 0 && entry.distance != 4294967295u && entry.witnesses.empty() &&
         !entry.witnesses_include_null) {
       throw std::invalid_argument(
           "positive minimum self-distance entries must have witnesses");

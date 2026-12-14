@@ -1621,10 +1621,11 @@ std::optional<TypedCost> typed_cost(const EventTable& table, const DfgTableOptio
     }
   } else {
     std::vector<python::Scalar> scalars;
-    for (const auto& row : table.rows) {
-      const EventAttribute* field = at < row.size() && row[at] && !row[at]->is_null ? &*row[at] : nullptr;
-      scalars.push_back(detail::frame_key_cell(field));
-    }
+    // Round KA (observed black-box): a valueless value is read_xes' None,
+    // which stops pandas' int range check ([0, None, -2**63, 2**64-1] is
+    // float64, its Polars copy Float64).
+    for (const auto& row : table.rows)
+      scalars.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, name));
     auto column = detail::frame_key_column(std::move(scalars));
     const bool empty = std::all_of(column.cells.begin(), column.cells.end(), detail::frame_key_missing);
     if (polars) {
@@ -1653,7 +1654,7 @@ std::optional<TypedCost> typed_cost(const EventTable& table, const DfgTableOptio
       TypedCost::Cell cell;
       if (python::is_missing(scalar)) result.gaps = true;
       else if (polars && result.dtype == "str") { cell.kind = 's'; cell.text = python::str(scalar); }
-      else set_cell(cell, scalar);
+      else set_cell(cell, detail::frame_key_object(scalar, column.dtype));
       result.cells.push_back(std::move(cell));
     }
   }
@@ -2571,8 +2572,8 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   // Round IO: equal objects of an XES upload's typed activity column (0.0
   // and -0.0) group in pandas as one key named by its first object in the
   // pairs' order (the sorted frame's), each column apart.
-  // Polars groups the floats bitwise (0.0 and -0.0 apart): each keeps its
-  // own str().
+  // Polars groups them as one key too, each (source, target) group named by
+  // its first pair (round KA, below).
   // Round JD (observed black-box): read_xes types a column of explicit float
   // NaN values alone as float64 NaN (Polars' copy null): no pair holds one.
   if (detail::g_xes_frame_labels && !g_csv_frame) {
@@ -2695,6 +2696,40 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       while (!taken.insert(identity.front() + label).second) label += '\x1f';
     }
     for (const auto& entry : pending) *entry.value = classes.at(entry.identity).label;
+  }
+
+  // Round KA (observed black-box): Polars' group_by holds a Float64 column's
+  // 0.0 and -0.0 as one key, and names each (source, target) group by its
+  // first pair's values in the sorted frame's order (round IO's "apart" held
+  // for no measure: (-0.0, 0.0) and (0.0, 0.0) are one edge named (-0.0, 0.0)).
+  if (detail::g_xes_frame_labels && !g_csv_frame && polars) {
+    const auto source_name = required_selector(table, options.activity_attribute, SelectorRole::kActivity, "activity").name;
+    const auto target_name = options.target_activity_attribute.empty()
+                                 ? source_name
+                                 : required_selector(table, options.target_activity_attribute, SelectorRole::kActivity,
+                                                     "target activity").name;
+    const auto float_column = [&](const std::string& name) {
+      const auto column = detail::xes_frame_activity_column(table, name, true);
+      return column && column->typed && column->dtype == detail::XesFrameDtype::kFloat;
+    };
+    const bool source_float = float_column(source_name), target_float = float_column(target_name);
+    if (source_float || target_float) {
+      const auto norm = [](const std::optional<std::string>& value, bool real) {
+        if (!value) return std::string("\0none", 5);
+        return real && *value == "-0.0" ? std::string("0.0") : *value;
+      };
+      std::map<std::pair<std::string, std::string>, std::pair<std::optional<std::string>, std::optional<std::string>>> first;
+      for (const auto& [source_position, target_position] : pairs) {
+        auto& source_value = rows[source_position].activity_value;
+        auto& target_value = rows[target_position].target_activity_value;
+        if (!target_value || !rows[source_position].case_value) continue;
+        const auto [found, inserted] = first.try_emplace({norm(source_value, source_float), norm(target_value, target_float)},
+                                                         source_value, target_value);
+        if (inserted) continue;
+        source_value = found->second.first;
+        target_value = found->second.second;
+      }
+    }
   }
 
   // Round IP (observed black-box): on a CSV upload's frame the same clamp
@@ -2826,6 +2861,8 @@ DfgTableResult discover_table_dfg(const EventTable& table,
   std::map<std::string, std::vector<double>> null_source_values;
   std::set<std::pair<std::string, std::string>> kept_null_source;
   CostGroups cost_groups;               // round IQ: the typed cost cells per edge
+  CostGroups null_cost_groups;          // round KA: those of a null source, by target
+  static const std::string kNullSourceKey("\0null-source", 12);
   std::vector<std::size_t> cost_order;  // and in the sorted frame's order
   for (const auto [source_position, target_position] : pairs) {
     const auto& source = rows[source_position];
@@ -2839,6 +2876,8 @@ DfgTableResult discover_table_dfg(const EventTable& table,
       auto& values = null_source_values[*target.target_activity_value];
       if (options.measure == DfgTableMeasure::kCost) {
         values.push_back(target.cost.value_or(0.0));
+        // Round KA: its typed cost cells aggregate as any edge's do.
+        null_cost_groups[{kNullSourceKey, *target.target_activity_value}].push_back(target.original_position);
         cost_order.push_back(target.original_position);
       }
       else if (source.completion && target.start)
@@ -2901,6 +2940,14 @@ DfgTableResult discover_table_dfg(const EventTable& table,
         if (auto* summary = std::get_if<DfgPerformanceSummary>(&found->second.value)) summary->sum = value;
         else found->second.value = value;
       }
+  if (cost_model && !null_cost_groups.empty())
+    if (const auto null_values = typed_cost_outcome(table, options, *cost_model, null_cost_groups, cost_order))
+      for (const auto& [pair, value] : *null_values)
+        if (const auto found = result.null_source_performance.find(pair.second);
+            found != result.null_source_performance.end()) {
+          if (auto* summary = std::get_if<DfgPerformanceSummary>(&found->second.value)) summary->sum = value;
+          else found->second.value = value;
+        }
   return result;
 }
 

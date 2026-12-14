@@ -508,10 +508,13 @@ std::vector<ActivitySequence> pandas_table_sequences(
     const bool gap = activity_column >= row.size() || !row[activity_column] || is_null_cell(&*row[activity_column]);
     const auto* activity =
         gap ? nullptr : &required_flat_field(find_activity_table_field(table, row, activity_key), "activity", activity_key);
-    const auto& case_field = required_flat_field(
-        find_table_field(table, row, case_id_key, FirstClassAttributeRole::kCaseId,
-                         {"case_id", "case:id", "case:concept:name"}),
-        "case-id", case_id_key);
+    // Round KA (observed black-box): a row whose case cell is a gap (an
+    // XES frame's unnamed trace) concatenates to NaN, which pm4py's groupby
+    // and isin drop: it belongs to no sequence.
+    const auto* case_cell = find_table_field(table, row, case_id_key, FirstClassAttributeRole::kCaseId,
+                                             {"case_id", "case:id", "case:concept:name"});
+    if (case_cell && case_cell->is_null) continue;
+    const auto& case_field = required_flat_field(case_cell, "case-id", case_id_key);
     const auto [found, inserted] = groups.emplace(case_field.value, sequences.size());
     if (inserted) {
       ActivitySequence sequence;

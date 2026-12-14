@@ -1077,9 +1077,11 @@ void handle_active_source_mining(const httplib::Request& request,
     } else if (params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kLog)
       distances = minera::MinimumSelfDistanceLogDiscovery::apply(require_prepared_log(*session), params.minimum_self_distance);
     // The DataFrame variants read a CSV upload as the frame (round BN).
-    else if (params.minimum_self_distance.variant == minera::MinimumSelfDistanceVariant::kPandas)
-      distances = minera::MinimumSelfDistancePandasDiscovery::apply(*cached_source_view(*session, minera::EventDataKind::kEventTable).table(), params.minimum_self_distance);
-    else distances = minera::MinimumSelfDistancePolarsDiscovery::apply(*cached_source_view(*session, minera::EventDataKind::kLazyEventTable).lazy_table(), params.minimum_self_distance);
+    // Round KA (observed black-box): keyed by a typed attribute or column
+    // they read the frame as /api/analyze-behavior does (pandas' concat
+    // TypeError on the first typed cell, Polars' str() labels and None
+    // activity), on every session shape.
+    else distances = frame_variant_minimum_self_distances(*session, params.minimum_self_distance, msd_key_is_text_copy(request));
     native_returned = true;
     return minera::serialize_active_source_distances_json(*distances);
   });

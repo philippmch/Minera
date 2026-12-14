@@ -5670,6 +5670,20 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
   return minera::LazyEventTable::from_table(*table);
 }
 
+// Defined below (round KA): the pandas/Polars minimum self-distances on an
+// upload's session, shared by /api/mine and /api/analyze-behavior.
+minera::MinimumSelfDistances frame_variant_minimum_self_distances(const MinedSession& session,
+                                                                  const minera::MinimumSelfDistanceOptions& options,
+                                                                  bool csv_text_copy);
+// Whether a request's minimum self-distance key is pm4py's default
+// concept:name (unsent, or sent as such) or case:concept:name: a CSV
+// upload's text copy.
+bool msd_key_is_text_copy(const httplib::Request& request) {
+  if (!active_source_supplied(request, "minimum_self_distance_activity_key")) return true;
+  const auto key = active_source_field(request, "minimum_self_distance_activity_key");
+  return key == "concept:name" || key == "case:concept:name";
+}
+
 #include "active_source_mining.hpp"
 #include "traces_route.hpp"
 
@@ -5907,6 +5921,15 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       minera::name_temporal_pairs_as_met(temporal_profile, *temporal_keyed, temporal_printed, temporal_options);
     // An upload's log shape keyed by another attribute (round HH).
     auto keyed_distances = keyed_minimum_self_distances(log, xes_input, params.minimum_self_distance);
+    // Round KA (observed black-box): the DataFrame variants read the upload's
+    // frame (or its Polars copy) as on the other shapes.
+    if (!keyed_distances && params.minimum_self_distance.variant != minera::MinimumSelfDistanceVariant::kLog) {
+      MinedSession frame_session;
+      frame_session.active_source = active_source;
+      frame_session.log_view = &log;
+      keyed_distances = frame_variant_minimum_self_distances(frame_session, params.minimum_self_distance,
+                                                             msd_key_is_text_copy(request));
+    }
     const auto minimum_self_distances = keyed_distances ? std::move(*keyed_distances) :
         discover_selected_minimum_self_distances(
             log, params.minimum_self_distance);
@@ -9167,7 +9190,21 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
   const auto at = static_cast<std::size_t>(found - table.columns.begin());
   bool changed = false;
   const auto set = [&](std::size_t row, std::optional<std::string> label) {
-    if (at >= table.rows[row].size() || !table.rows[row][at]) return;
+    // Round KA: a log session's frame leaves a CSV gap absent (a short
+    // row); Polars reads it as null.
+    if (at >= table.rows[row].size()) {
+      if (label) return;
+      table.rows[row].resize(table.columns.size());
+    }
+    if (!table.rows[row][at]) {
+      if (label) return;
+      minera::EventAttribute null_cell;
+      null_cell.key = key;
+      null_cell.is_null = true;
+      table.rows[row][at] = std::move(null_cell);
+      changed = true;
+      return;
+    }
     auto& cell = *table.rows[row][at];
     if (!label) {
       if (!cell.is_null) changed = true;
@@ -9199,7 +9236,7 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
     const auto type = minera::csv_frame_label_type(require_prepared_log(session), key);
     const bool literal = minera::literal_text_column(require_prepared_log(session).dataframe_columns.get(), key);
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
-      if (at >= table.rows[r].size() || !table.rows[r][at]) continue;
+      if (at >= table.rows[r].size() || !table.rows[r][at]) { labels[r] = std::optional<std::string>(); continue; }
       const auto& cell = *table.rows[r][at];
       if (cell.is_null || (!literal && minera::is_pandas_csv_na_text(cell.value))) labels[r] = std::optional<std::string>();
       else if (type) {
@@ -9313,6 +9350,79 @@ std::optional<minera::EventTable> csv_frame_keyed_table(const MinedSession& sess
   }
   if (!changed) return std::nullopt;
   return table;
+}
+
+// The DataFrame variants of the minimum self-distances on an upload's
+// session, whatever its shape (/api/analyze-behavior, and /api/mine since
+// round KA): pandas reads the frame (a CSV upload's typed cells and gaps as
+// pandas reads them; pm4py's string concatenation fails on the first typed
+// cell before any distance; a gap is an unkeyed event, round HM), Polars
+// its copy (str() of each Polars value, a null its own None activity).
+minera::MinimumSelfDistances frame_variant_minimum_self_distances(const MinedSession& session,
+                                                                  const minera::MinimumSelfDistanceOptions& options,
+                                                                  bool csv_text_copy) {
+  // The standard keys name a CSV upload's selected columns in its frame (a
+  // log session's route leaves them unmapped, round KA).
+  if (session.active_source && session.active_source->file().format == "csv") {
+    using Role = minera::FirstClassAttributeRole;
+    auto mapped = options;
+    mapped.activity_key = csv_frame_key(*session.active_source,
+                                        mapped.activity_key == "case:concept:name" ? Role::kCaseId
+                                        : mapped.activity_key == "time:timestamp"  ? Role::kTimestamp
+                                                                                   : Role::kActivity,
+                                        mapped.activity_key);
+    if (!mapped.case_id_key.empty())
+      mapped.case_id_key = csv_frame_key(*session.active_source, Role::kCaseId, mapped.case_id_key);
+    if (mapped.activity_key != options.activity_key || mapped.case_id_key != options.case_id_key)
+      return frame_variant_minimum_self_distances(session, mapped, csv_text_copy);
+  }
+  // A CSV upload's concept:name (the key pm4py defaults to) is
+  // format_dataframe's text copy of its activity column (round KA, observed
+  // black-box): astype("string") of each typed cell (2.0), no TypeError, no
+  // -0.0/0.0 grouping. The route maps the key to that column.
+  if (csv_text_copy && session.active_source && session.active_source->file().format == "csv") {
+    const auto copy = csv_frame_keyed_table(session, options.activity_key);
+    if (options.variant == minera::MinimumSelfDistanceVariant::kPandas)
+      return copy ? minera::MinimumSelfDistancePandasDiscovery::apply(*copy, options)
+                  : minera::MinimumSelfDistancePandasDiscovery::apply(cached_source_view(session, minera::EventDataKind::kEventTable), options);
+    return copy ? minera::MinimumSelfDistancePolarsDiscovery::apply(minera::LazyEventTable::from_table(*copy), options)
+                : minera::MinimumSelfDistancePolarsDiscovery::apply(cached_source_view(session, minera::EventDataKind::kLazyEventTable), options);
+  }
+  if (options.variant == minera::MinimumSelfDistanceVariant::kPandas) {
+    // A key the frame has no column for fails pandas' column selection
+    // (round KA, observed black-box: `KeyError: "['K1'] not in index"`).
+    if (const auto view = cached_source_view(session, minera::EventDataKind::kEventTable);
+        view.kind() == minera::EventDataKind::kEventTable && view.table() &&
+        std::find(view.table()->columns.begin(), view.table()->columns.end(), options.activity_key) ==
+            view.table()->columns.end() &&
+        options.activity_key.find('\'') == std::string::npos && options.activity_key != "concept:name" &&
+        options.activity_key != "case:concept:name" && options.activity_key != "time:timestamp")
+      throw std::invalid_argument("KeyError: \"['" + options.activity_key + "'] not in index\"");
+    check_pandas_msd_activity_cells(session, options.activity_key);
+    const auto csv_keyed = csv_frame_keyed_table(session, options.activity_key);
+    return csv_keyed ? minera::MinimumSelfDistancePandasDiscovery::apply(*csv_keyed, options)
+                     : minera::MinimumSelfDistancePandasDiscovery::apply(cached_source_view(session, minera::EventDataKind::kEventTable), options);
+  }
+  // Polars' variant checks its two columns first (round KA, observed
+  // black-box): the missing ones sorted in its message.
+  if (const auto view = cached_source_view(session, minera::EventDataKind::kLazyEventTable);
+      view.kind() == minera::EventDataKind::kLazyEventTable && view.lazy_table()) {
+    const auto& columns = view.lazy_table()->columns();
+    std::set<std::string> missing;
+    for (const auto* key : {&options.activity_key, &options.case_id_key})
+      if (!key->empty() && *key != "concept:name" && *key != "case:concept:name" && *key != "time:timestamp" &&
+          std::find(columns.begin(), columns.end(), *key) == columns.end())
+        missing.insert(*key);
+    if (!missing.empty()) {
+      std::string message = "The provided Polars LazyFrame does not contain the following required columns: ";
+      bool first = true;
+      for (const auto& key : missing) { message += (first ? "" : ", ") + key; first = false; }
+      throw std::invalid_argument(message);
+    }
+  }
+  if (auto typed = polars_msd_typed_table(session, options.activity_key))
+    return minera::MinimumSelfDistancePolarsDiscovery::apply(minera::LazyEventTable::from_table(*typed), options);
+  return minera::MinimumSelfDistancePolarsDiscovery::apply(cached_source_view(session, minera::EventDataKind::kLazyEventTable), options);
 }
 
 // The pandas dtype of a CSV upload's frame column whose merge with the
@@ -9553,20 +9663,10 @@ void handle_behavior_analysis(const httplib::Request& request,
                                                             params.minimum_self_distance))
                 return std::move(*keyed);
             return minera::MinimumSelfDistanceLogDiscovery::apply(cached_source_view(*session,minera::EventDataKind::kEventLog),params.minimum_self_distance);
-          case minera::MinimumSelfDistanceVariant::kPandas: {
-            // A CSV upload's frame: typed cells and gaps as pandas reads them.
-            // pm4py's string concatenation fails on the first typed cell
-            // before any distance; a gap is an unkeyed event (round HM).
-            check_pandas_msd_activity_cells(*session, params.minimum_self_distance.activity_key);
-            const auto csv_keyed = csv_frame_keyed_table(*session, params.minimum_self_distance.activity_key);
-            return csv_keyed ? minera::MinimumSelfDistancePandasDiscovery::apply(*csv_keyed, params.minimum_self_distance)
-                             : minera::MinimumSelfDistancePandasDiscovery::apply(cached_source_view(*session,minera::EventDataKind::kEventTable),params.minimum_self_distance);
-          }
+          case minera::MinimumSelfDistanceVariant::kPandas:
           case minera::MinimumSelfDistanceVariant::kPolars:
-            if (auto typed = polars_msd_typed_table(*session, params.minimum_self_distance.activity_key))
-              return minera::MinimumSelfDistancePolarsDiscovery::apply(minera::LazyEventTable::from_table(*typed),
-                                                                       params.minimum_self_distance);
-            return minera::MinimumSelfDistancePolarsDiscovery::apply(cached_source_view(*session,minera::EventDataKind::kLazyEventTable),params.minimum_self_distance);
+            return frame_variant_minimum_self_distances(*session, params.minimum_self_distance,
+                                                        msd_key_is_text_copy(request));
         }
         throw std::invalid_argument("minimum self-distance variant is invalid");
       }();
@@ -18422,6 +18522,24 @@ void handle_dfg_dataframe(const httplib::Request& request,
         standard("dfg_case_id_attribute", params.dfg_table_options.case_id_attribute, "case:concept:name");
         standard("dfg_activity_attribute", params.dfg_table_options.activity_attribute, "concept:name");
         standard("dfg_timestamp_attribute", params.dfg_table_options.timestamp_attribute, "time:timestamp");
+        // Round KA (observed black-box): pandas' frame view holds no
+        // case:concept:name copy, so the key would fall to an unselected
+        // column of the CSV named "case_id" or "case"; the copy is the
+        // selected case column's. Without such a column the key resolves by
+        // role, as the copy (round IX).
+        const auto has_column = [&](std::string_view name) {
+          return frame_table &&
+                 std::find(frame_table->columns.begin(), frame_table->columns.end(), name) != frame_table->columns.end();
+        };
+        if (frame_table && !has_column("case:concept:name")) {
+          const auto selected = csv_frame_key(*session->active_source, minera::FirstClassAttributeRole::kCaseId,
+                                              "case:concept:name");
+          const std::string alias = has_column("case_id") ? "case_id" : has_column("case") ? "case" : "";
+          if (selected != "case:concept:name" && !alias.empty() && alias != selected)
+            for (auto* key : {&params.dfg_table_options.case_id_attribute, &params.dfg_table_options.activity_attribute,
+                              &params.dfg_table_options.target_activity_attribute})
+              if (*key == "case:concept:name") *key = selected;
+        }
       }
     };
     if (params.dfg_operation == minera::DfgTableOperation::kGraph) {

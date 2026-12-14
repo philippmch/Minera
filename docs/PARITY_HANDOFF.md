@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–JZ (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KA (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15304,6 +15304,85 @@ The 16 manifests replay all 2,673 responses unchanged.
 Full build 0 errors; full ctest 769/769 (-j3, 19 min, the new JZ test included);
 the final binary replays all 2,673 responses unchanged.
 Harness and probes: `review-harness/round-jz/`.
+
+Round KA re-reviewed JZ. JZ's CI run 49186300937 passed on every job,
+Windows included.
+KA1 /api/mine's minimum self-distances with the pandas and Polars
+variants on every session shape (log, stream, dataframe, lazyframe):
+pm4py hands these variants the upload's frame, as /api/analyze-behavior
+does. pandas selects the key and case columns (a key the frame lacks
+raises `KeyError: "['K'] not in index"`), concatenates the case-id strings
+with the key column (the first typed cell raises "can only concatenate str
+(not \"int\") to str") and drops rows of an unnamed trace; Polars reads
+str() of each value (a gap is the None activity), names missing columns in
+its own message (sorted, comma-joined) and gives a null case's rows the
+distance 4294967295. A CSV upload's concept:name, case:concept:name and
+the default key are format_dataframe's text copies (an `activity_key`
+that names the CSV header reads the typed column). Minera ran both
+variants on the session's own table ("missing activity attribute 'K'",
+other spellings and distances). `frame_variant_minimum_self_distances`
+(minera_server.cpp) now serves /api/mine on every shape and
+/api/analyze-behavior; `msd_key_is_text_copy` reads the raw request key;
+`polars_msd_typed_table` treats absent cells and short rows as gaps; the
+pandas sequences skip a null case; the JSON export accepts the null-case
+distance without witnesses. Sweeps (`ka/ct/msdv.py`, variants x shapes x
+keys K1..K6, zz, concept:name, case:concept:name, time:timestamp,
+org:resource, lifecycle:transition, n, the CSV header, unsent): jj banks
+up to 120 of 120 lanes differing, jxX 55 of 60 (pandas), CSV banks
+jvA/jvB/jvC/jwA/jsL up to 31 of 40; all 0 after. /api/analyze-behavior
+(`hm/bh.py`) unchanged.
+KA2 /api/dfg-dataframe's Polars variant on XES frames: Polars' group_by
+holds a Float64 column's 0.0 and -0.0 as one key, each edge named by its
+first pair in the sorted frame (Minera split them); a null source's String
+costs aggregate as any edge's (count was 0); a cost column of ints that
+overflow int64 beside a valueless value is float64 (Minera typed it str).
+jj banks jjA/jjG/jjN K1..K6 Polars lanes: all equal after.
+KA3 /api/dfg-dataframe's pandas variant on a CSV upload with an unselected
+column named "case" (ivC): Minera grouped the cases by that column (the
+copy's alias falls to "case_id" or "case"); the frame's case:concept:name
+copy now resolves to the selected case column there (elsewhere the key
+still resolves by role, as the copy: IS, IX and JF hold that).
+`iv/ct/dfgagg.py` ivL/ivA/ivC (frequency, performance, cost, both; keys
+unset, concept:name, case:concept:name, K1..K6): 0 of 3,360 differing per
+bank after.
+Clean: the log skeleton workbench on mixed frames (`ht/hz` lswb3.py, jxX
+keyed by n, jjA/jjN): only the declared sort errors' operand order. The
+DFG table's performance and `both` measures keyed by the standard copies
+on CSV frames and lazyframes (ivL/ivA): 0 differing.
+Declared: the DFG table's cost with `cost_attribute` equal to the activity
+key (pandas' fillna, Polars' duplicate-name ComputeError) and cost
+aggregations whose result is a text or infinity (the JSON carries
+neither, as in JZ3). /api/analyze-behavior's log variant in `hm/bh.py`
+compares against the unmerged log; Minera follows the merged legacy log
+contract (JI..JU).
+Suite: the new KA test (`minera_server_review_ka_tests`, 869 cases, 780
+fail on JZ's binary), each case matched to pm4py when its sweep dumped it.
+The 16 manifests replay all 2,673 responses unchanged.
+Full build 0 errors; full ctest 766 of 769 at first (IS, IX and JF: KA3
+rewrote the copy where no other column captured it), then, after the
+narrowing, the 118 server tests and the new KA test pass on the final
+binary, which replays all 2,673 responses unchanged.
+Harness and probes: `review-harness/round-ka/` (one tarball,
+round-ka.tgz).
+
+Next round (KB) should start by re-reviewing round KA:
+
+- KA's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- the minimum self-distances on other routes that take a variant (the
+  session workbenches, the dataframe filters) keyed by typed columns; the
+  DFG table on Polars lazyframes of XES uploads with Float64 activity
+  columns (KA2 swept the frame shape);
+- the key `activity` where every XES event holds the attribute (the
+  whole-path item);
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: cycle time with an explicit start key on lazy frames,
+  timestamp keys naming non-date CSV columns, the features' input order
+  for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round KA (kept for its older items):
 
 Next round (KA) should start by re-reviewing round JZ:
 
