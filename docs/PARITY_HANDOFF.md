@@ -15682,7 +15682,24 @@ Disco-style CSV) and fixed what a normal user meets:
   wrong analyses.
 
 Frontend suite 10,742 tests (new `tests/usability-kg.test.ts`). No C++
-change. Next round (KH): keep walking flows on real logs: the remaining
+change. Checked after the push, nothing to fix: OCEL sample, the 15
+everyday start-page tools open without errors; a CSV without timestamps,
+US "01/26/2026 07:31 PM" dates, empty and header-only files, a junk .xes
+(clear errors or a working log).
+
+Top item for KH, a silent wrong result: a European CSV with
+"26.01.2026 19:31" dates (dd.mm.yyyy) opens with 68 variants instead of 7
+and a 2026-01-02..2026-12-05 range, because every ambiguous cell
+(first two numbers <= 12) is read month-first while 26.01 is read
+day-first. This is pm4py's own to_datetime(format="mixed") behaviour
+(csv_event_log_importer.cpp "Reference timestamp inference"), so pm4py
+gets it wrong too. Proposed fix: when some cells of the column can only
+be day-first and none can only be month-first, read the whole column
+day-first (and the mirror case month-first); needs the C++ build, ctest
+and the fixture replay, and any bank that mixes such cells on purpose
+updated. Epoch-number timestamps stay text (still open with Philipp).
+
+Next round (KH): keep walking flows on real logs: the remaining
 views (Search and embeddings, Transform, Anonymize, Ask a model), the
 standalone tools from the start page, OCEL uploads, error messages on bad
 files (wrong delimiter, no timestamps, huge files), dark mode, narrow
