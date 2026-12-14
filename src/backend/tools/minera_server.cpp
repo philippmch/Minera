@@ -221,6 +221,7 @@
 #include "minera/label_splitting.hpp"
 #include "minera/link_analysis.hpp"
 #include "minera/trie.hpp"
+#include "minera/trie_sources.hpp"
 #include "minera/trie_conversion.hpp"
 #include "minera/interval_tree.hpp"
 #include "minera/case_relations.hpp"
@@ -15143,6 +15144,27 @@ std::string structural_json(const MinedSession& session, std::string result,
   return body;
 }
 
+// Round KF: discover_prefix_tree on an XES upload's frame runs pm4py's
+// column checks first (case, activity and timestamp columns); its stream
+// glues the EventStream back into a log.
+minera::TrieModel session_trie(const MinedSession& session, const minera::TrieOptions& options) {
+  check_xes_route_frame(session, options.activity_key, {});
+  if (xes_stream_session(session))
+    if (auto stream = minera::discover_trie_xes_stream(require_prepared_log(session), options)) return std::move(*stream);
+  if (session.active_source && session.active_source->selected_kind() == minera::EventDataKind::kEventStream) {
+    return minera::discover_trie_stream(require_prepared_log(session), options);
+  }
+  // A CSV upload's Polars copy orders and types its variants as
+  // format_dataframe's frame does.
+  if (session.active_source && session.active_source->selected_kind() == minera::EventDataKind::kLazyEventTable &&
+      session.active_source->file().format == "xes") {
+    (void)minera::discover_trie(require_prepared_log(session), options);  // the frame's column checks
+    return minera::discover_trie(*cached_source_view(session, minera::EventDataKind::kLazyEventTable).lazy_table(), options,
+                                 true);
+  }
+  return minera::discover_trie(require_prepared_log(session), options);
+}
+
 void handle_trie(const httplib::Request& request,
                  httplib::Response& response) {
   try {
@@ -15173,7 +15195,7 @@ void handle_trie(const httplib::Request& request,
     };
     const bool include_source = transformation_source_requested(request, *session);
     const auto options = minera::parse_trie_params(lookup, present);
-    const auto trie = minera::discover_trie(require_prepared_log(*session), options);
+    const auto trie = session_trie(*session, options);
     auto body = minera::trie_json(trie);
     if (include_source) body = structural_json(*session, std::move(body), options.activity_key);
     response.set_content(body, "application/json");
@@ -15214,7 +15236,7 @@ void handle_trie_to_petri(const httplib::Request& request,
     };
     const bool include_source = transformation_source_requested(request, *session);
     const auto options = minera::parse_trie_params(lookup, present);
-    const auto trie = minera::discover_trie(require_prepared_log(*session), options);
+    const auto trie = session_trie(*session, options);
     const auto net = minera::convert_trie_to_petri_net(trie);
     auto body = minera::serialize_trie_petri_net_json(net);
     if (include_source) body = structural_json(*session, std::move(body), options.activity_key, &trie, &net);

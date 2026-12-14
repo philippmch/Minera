@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KE (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KF (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15592,6 +15592,79 @@ The 16 manifests replay all 2,673 responses unchanged on the final
 binary.
 Harness and probes: `review-harness/round-ke/` (one tarball,
 round-ke.tgz).
+
+Round KF re-reviewed KE. KE's CI run 49263552638 passed on all six jobs
+(Linux, Windows, macOS, frontend, Python scripts, parity verifier).
+KF1 the prefix tree (`/api/trie`, `/api/trie-to-petri`) against pm4py's
+discover_prefix_tree on every upload shape, children compared in order
+(review-harness round-kf: `ct/trie.py` on JX's jxX/jxA keyed n, activity
+and concept:name; CR's `sweeps/trie.py` with SHAPE and ORDER=1 on
+generated CSV and XES uploads). pm4py walks list(variants): a set built
+from the variants dict's keys for a DataFrame or LazyFrame (CPython
+3.11's set of tuples, a str hashed as under PYTHONHASHSEED=0, the tuple
+hash xxHash-based), the dict itself for an EventStream; a child matches by
+== on the objects and keeps the object of the variant that created it.
+Minera walked its traces in log order and matched printed labels, which
+differed in child order (a quarter of the CSV/XES sweeps), in labels of
+Python-equal numbers (int 2 beside 2.0 named by the column's first
+object; str '2' merged with int 2), and on XES uploads it skipped pm4py's
+column checks (case id, activity, timestamp), sorted the events by time
+where read_xes' frame keeps file order, and read the stream without its
+glue (KeyError 'case:concept:name', KeyError for a missing key, a NaN that
+never equals a child, a str column's shared NaN merging variants). The
+trie now builds pm4py's variants per shape: np.unique's case slices of
+read_xes' frame (`xes_frame_route_column`), format_dataframe's frame
+(the keyed log's typed labels), the Polars copy sorted by case and time
+(`polars_case_rows`, shared with the variant statistics), the glued
+EventStream (`xes_stream_log`), and walks them in pm4py's order. Sweeps:
+jxX/jxA 4 shapes x 2-3 keys 0 differing (before: 13-56 per shape with
+children unordered); CR's generator 8 x 120-200 seeds, all shapes, CSV
+and XES, children in order: 0 of 2,880 (before: 41-159 per lane).
+Declared: a NaN or None in a variant hashes outside the model (Minera
+keeps the dict order then); dates likewise.
+Found, not fixed (next round): XES uploads with unnamed traces (or a case
+id repeated apart) feed pm4py's to_event_log glue (one trace per case
+object: the unnamed rows of an object column share pandas' NaN) to the
+interval tree and the target transform, where Minera reads np.unique's
+slices (jxX x006: one interval missing; next_activity targets on 10
+files); next_activity's sorted(set(...)) on mixed str/number keys raises
+a TypeError naming the pair in another order than pm4py's set and
+timsort meet it, and NaNs sort as timsort leaves them; the interval
+tree's filter couple compares typed cells with text (the open contract).
+Suite: the new KF test (`minera_server_review_kf_tests`, 285 golden
+prefix tree bodies, each equal to pm4py's ordered tree; 245 fail on KE's
+binary).
+Harness and probes: `review-harness/round-kf/` (one tarball,
+round-kf.tgz).
+
+Direction from Philipp (2026-12-14), binding for KG on: "just improve it
+and make it good but don't get lost in really small details, it needs to
+be a good experience to use". Stop chasing tiny type edge cases (int
+beside float, values printed alike, literal key quirks, hash-seed orders,
+unnamed XES traces). Spend rounds on what makes Minera good to use with
+realistic uploads: correctness of the common workflows (upload a CSV or
+XES log, discover, check conformance, filter, analyse performance,
+export), clear errors, the frontend flows, and speed on larger logs. A
+pm4py difference is worth a fix when a normal user on a normal log would
+meet it.
+
+Next round (KG) should start by re-reviewing round KF:
+
+- KF's CI run;
+- then the direction above: walk the main frontend flows end to end on
+  realistic logs (the bundled sample logs, a mid-sized CSV and XES),
+  fixing wrong results, confusing errors, broken or slow screens.
+
+Parked edge cases (only if a realistic log meets them): the to_event_log
+glue of XES frames with unnamed traces in the interval tree and the target
+transform; next_activity's sort TypeError order and NaN placement; the
+attribute value filters' text contract on typed cells (still open with
+Philipp); Inductive's NaT/NaN rules in the IM cuts; cycle time with an
+explicit start key on lazy frames, timestamp keys naming non-date CSV
+columns, the features' input order for a NaN variation, np.cov's OpenBLAS
+order.
+
+Previous list for round KF (kept for its older items):
 
 Next round (KF) should start by re-reviewing round KE:
 

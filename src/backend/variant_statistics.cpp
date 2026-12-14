@@ -5,6 +5,7 @@
 #include "frame_cells.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
+#include "polars_case_rows.hpp"
 #include "polars_sort.hpp"
 #include "xes_frame_route_stats.hpp"
 #include "xes_stream_cases.hpp"
@@ -86,10 +87,14 @@ VariantStatisticsResult discover_variant_statistics(
   return ranked_variants(std::move(counts), options);
 }
 
-VariantStatisticsResult discover_variant_statistics(
-    const LazyEventTable& frame, const VariantStatisticsOptions& options) {
-  auto table = frame.materialize();
-  const auto& key = options.activity_key;
+namespace detail {
+
+// pm4py's Polars variants (pandas_numpy_variants_apply_polars): the frame
+// sorted by case and timestamp, grouped by case in that order.
+PolarsCaseRows polars_case_rows(const LazyEventTable& frame, const std::string& key, bool xes_polars_strings) {
+  PolarsCaseRows out;
+  auto& table = out.table;
+  table = frame.materialize();
   const std::string activity_column =
       key.empty() || activity_alias_key(key) || key == "concept:name" ? "concept:name" : key;
   const auto column_of = [&](const std::string& name) {
@@ -103,15 +108,16 @@ VariantStatisticsResult discover_variant_statistics(
   const auto activity_at = column_of(activity_column);
   // An XES upload's Polars copy reads an object column (mixed kinds) as
   // String, each cell spelled by Python's str() (round IH).
-  if (options.xes_polars_strings)
+  if (xes_polars_strings)
     for (const auto at : {case_at, activity_at}) {
       std::vector<python::Scalar> cells;
       for (const auto& row : table.rows)
-        cells.push_back(detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, table.columns[at]));
-      const auto column = detail::frame_key_column(std::move(cells));
-      if (column.dtype != detail::FrameKeyDtype::kObject) continue;
+        cells.push_back(frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, table.columns[at]));
+      const auto column = frame_key_column(std::move(cells));
+      if (column.dtype != FrameKeyDtype::kObject) continue;
+      if (at == activity_at) out.activity_text = true;
       for (std::size_t row = 0; row < table.rows.size(); ++row)
-        if (!detail::frame_key_missing(column.cells[row]) && at < table.rows[row].size() && table.rows[row][at])
+        if (!frame_key_missing(column.cells[row]) && at < table.rows[row].size() && table.rows[row][at])
           table.rows[row][at]->value = python::str(column.cells[row]);
     }
   const auto dtype = [&](std::size_t at) {
@@ -163,15 +169,27 @@ VariantStatisticsResult discover_variant_statistics(
     if (lhs.time->seconds != rhs.time->seconds) return lhs.time->seconds < rhs.time->seconds;
     return lhs.time->nanoseconds < rhs.time->nanoseconds;
   }, dtype(case_at), dtype(time_at));
-  std::map<std::vector<std::string>, std::uint64_t> counts;
   for (std::size_t at = 0; at < order.size();) {
     std::size_t end = at + 1;
     while (end < order.size() && same_case(order[at], order[end])) ++end;
-    std::vector<std::string> activities;
-    activities.reserve(end - at);
-    for (auto i = at; i < end; ++i) activities.push_back(table.rows[order[i]][activity_at]->value);
-    ++counts[std::move(activities)];
+    out.cases.emplace_back(order.begin() + static_cast<std::ptrdiff_t>(at), order.begin() + static_cast<std::ptrdiff_t>(end));
     at = end;
+  }
+  out.activity_at = activity_at;
+  return out;
+}
+
+}  // namespace detail
+
+VariantStatisticsResult discover_variant_statistics(
+    const LazyEventTable& frame, const VariantStatisticsOptions& options) {
+  const auto rows = detail::polars_case_rows(frame, options.activity_key, options.xes_polars_strings);
+  std::map<std::vector<std::string>, std::uint64_t> counts;
+  for (const auto& members : rows.cases) {
+    std::vector<std::string> activities;
+    activities.reserve(members.size());
+    for (const auto row : members) activities.push_back(rows.table.rows[row][rows.activity_at]->value);
+    ++counts[std::move(activities)];
   }
   return ranked_variants(std::move(counts), options);
 }

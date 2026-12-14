@@ -2971,9 +2971,14 @@ cardinality rules, option validation, and malformed response guards.
 
 The native trie transformation collapses duplicate activity variants into a
 rooted prefix tree whose children keep the order in which their labels are
-first seen, walking the traces in log order (as the reference trie does), with
-depth, terminal markers, custom activity attributes, and an optional positive
-path-length cap.
+first seen, walking the traces in log order (as the reference trie does on an
+EventLog), with depth, terminal markers, custom activity attributes, and an
+optional positive path-length cap. On an upload (round KF) the variants are
+read per shape as pm4py reads them and walked in list(variants)'s order: a set
+of tuples for the DataFrame and LazyFrame shapes (CPython 3.11's set order, a
+str hashed as under PYTHONHASHSEED=0), the dict's order for an EventStream; a
+node keeps the object of the variant that created it (int 2 beside float 2.0
+is one node, str '2' another).
 Truncation marks the retained endpoint terminal, matching the language of the
 bounded variants. Recursive JSON, strict request fields, standalone CLI JSON
 (`--trie`), cached-session `GET /api/trie`, and frontend recursive response
