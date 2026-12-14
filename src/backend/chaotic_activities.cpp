@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/chaotic_activities.hpp"
 #include "reference_activity_selector.hpp"
 #include "xes_frame_route_stats.hpp"
@@ -25,7 +26,7 @@ struct EntropyModel {
 
 std::optional<std::string> activity_value(const Event& event,
                                           std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return event.activity;
   const auto* attribute = event.attribute(key);
   // A CSV's own header of a selected column (its source key; round BP).
@@ -287,7 +288,7 @@ ChaoticActivitiesResult discover_chaotic_activities(
 
 ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
     const EventLog& log, const ChaoticActivitiesOptions& options) {
-  const std::string key = options.activity_key.empty() || options.activity_key == "activity"
+  const std::string key = options.activity_key.empty() || activity_alias_key(options.activity_key)
                               ? std::string("concept:name")
                               : options.activity_key;
   const bool xes = detail::xes_upload_frame(log);

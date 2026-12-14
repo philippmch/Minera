@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/log_to_features.hpp"
 
 #include <algorithm>
@@ -30,7 +31,7 @@ namespace {
 
 std::string value_for(const Event& e, const std::string& key) {
   if (key.empty()) return {};
-  if (key == "activity" || key == "concept:name") return e.activity;
+  if (activity_alias_key(key) || key == "concept:name") return e.activity;
   if (key == "time:timestamp" || key == "timestamp") return e.timestamp;
   if (key == "org:resource" || key == "resource") return e.resource;
   if (const auto* v = e.attribute(key)) return *v;

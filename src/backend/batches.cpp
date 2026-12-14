@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/batches.hpp"
 
 #include <algorithm>
@@ -125,7 +126,7 @@ bool is_alias(std::string_view value,
 std::optional<SelectorRole> selector_role(std::string_view value) {
   if (is_alias(value, {"case:concept:name", "case_id", "case"}))
     return SelectorRole::kCase;
-  if (is_alias(value, {"concept:name", "activity"}))
+  if (value == "concept:name" || activity_alias_key(value))
     return SelectorRole::kActivity;
   if (is_alias(value, {"time:timestamp", "timestamp"}))
     return SelectorRole::kTimestamp;
@@ -150,6 +151,7 @@ std::vector<std::string_view> aliases_for(SelectorRole role) {
     case SelectorRole::kCase:
       return {"case:concept:name", "case_id", "case"};
     case SelectorRole::kActivity:
+      if (literal_activity_key_flag()) return {"concept:name"};
       return {"concept:name", "activity"};
     case SelectorRole::kTimestamp:
       return {"time:timestamp", "timestamp"};
@@ -291,7 +293,7 @@ const std::string* event_value(const Event& event, std::string_view key,
     return &event.timestamp;
   }
   if (kind == "activity" &&
-      (key == "activity" || key == "concept:name" ||
+      (activity_alias_key(key) || key == "concept:name" ||
        key == event.activity_source_key)) {
     return &event.activity;
   }

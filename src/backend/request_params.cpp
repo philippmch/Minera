@@ -3935,6 +3935,7 @@ MineParams parse_mine_params(const FieldLookup& field,
       if (value.empty())
         throw std::invalid_argument(std::string(name) + ": expected a value");
       *target = value;
+      if (target == &params.spectrum.activity_attribute) params.spectrum.activity_attribute_supplied = true;
     }
   }
   if (const auto value = field("batches");

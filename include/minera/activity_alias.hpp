@@ -33,4 +33,20 @@ class LiteralActivityKeyScope {
   bool previous_;
 };
 
+// Round KD: a key the request left unset keeps Minera's own default
+// `activity` as the alias of the first-class activity (pm4py's default is
+// concept:name), also on a literal source.
+class ActivityAliasScope {
+ public:
+  explicit ActivityAliasScope(bool force_alias) noexcept : previous_(literal_activity_key_flag()) {
+    if (force_alias) literal_activity_key_flag() = false;
+  }
+  ~ActivityAliasScope() { literal_activity_key_flag() = previous_; }
+  ActivityAliasScope(const ActivityAliasScope&) = delete;
+  ActivityAliasScope& operator=(const ActivityAliasScope&) = delete;
+
+ private:
+  bool previous_;
+};
+
 }  // namespace minera

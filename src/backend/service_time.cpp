@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/service_time.hpp"
 
 #include <algorithm>
@@ -28,7 +29,7 @@ constexpr double kDaySeconds = 86400.0;
 constexpr double kWeekSeconds = 7.0 * kDaySeconds;
 
 bool builtin_activity_key(std::string_view key) {
-  return key.empty() || key == "activity" || key == "concept:name";
+  return key.empty() || activity_alias_key(key) || key == "concept:name";
 }
 
 bool builtin_timestamp_key(std::string_view key) {

@@ -4,6 +4,7 @@
 // observed black-box; see xes_stream_statistics.hpp): the rows in file
 // order, glued by their case:concept:name legacy object.
 
+#include "minera/activity_alias.hpp"
 #include "frame_cells.hpp"
 #include "python_scalar.hpp"
 #include "xes_frame_batches.hpp"
@@ -78,7 +79,7 @@ inline LegacyDeclareCell xes_stream_event_cell(const FrameRow& row, const std::s
 }
 
 inline std::string xes_stream_key(const std::string& key, const char* alias, const char* standard) {
-  return key.empty() || key == alias ? std::string(standard) : key;
+  return key.empty() || (key == alias && (std::string_view(alias) != "activity" || activity_alias_key(key))) ? std::string(standard) : key;
 }
 
 // A dict keyed by Python objects, in insertion order, each key named by the

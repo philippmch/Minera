@@ -30,6 +30,7 @@
 #include "heuristic_plus_csv_frame.hpp"
 #include "replay_input_options.hpp"
 
+#include <regex>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -430,6 +431,30 @@ std::optional<minera::FrameKeyedActivities> legacy_keyed_family(const minera::Ev
   auto keyed = minera::legacy_keyed_activities(log, key);
   if (!keyed || (!absent_ok && (keyed->any_absent || keyed->any_dict))) return std::nullopt;
   return keyed;
+}
+
+// Round KD: whether the request names the key `activity` itself (a field
+// whose value is `activity`, or a JSON control naming it under a key,
+// attribute or column field). A route whose key is left unset keeps
+// Minera's default alias `activity` (several routes' native default) for
+// concept:name, as pm4py's default; a session route also reads the keys its
+// mine request named (MinedSession::mine_named_activity_key).
+bool request_names_activity_key(const httplib::Request& request) {
+  static const std::regex json_key(R"re("[A-Za-z0-9_:]*(key|attribute|column)"\s*:\s*"activity")re");
+  const auto names = [&](const std::string& value) {
+    return value == "activity" ||
+           (value.find("\"activity\"") != std::string::npos && std::regex_search(value, json_key));
+  };
+  for (const auto& [name, value] : request.params) {
+    (void)name;
+    if (names(value)) return true;
+  }
+  // A multipart form's own fields (an uploaded file is never a key).
+  for (const auto& [name, item] : request.files) {
+    (void)name;
+    if (item.filename.empty() && names(item.content)) return true;
+  }
+  return false;
 }
 
 // Round KC: whether the key `activity` on `source` names its own attribute or
@@ -1490,7 +1515,7 @@ void register_activity_selector_values(
   if (activity_attribute.empty() || activity_attribute == "concept:name") return;
   // Round KB: an attribute named `activity` (pm4py reads it under that key;
   // Minera's alias reads concept:name where no event holds one).
-  if (activity_attribute == "activity") {
+  if (activity_attribute == "activity" && !minera::literal_activity_key_flag()) {
     for (const auto& trace : log.traces)
       for (const auto& event : trace.events)
         for (const auto& attribute : event.attributes)
@@ -1558,6 +1583,7 @@ minera::PerformanceSpectrum discover_selected_performance_spectrum(
     const minera::ActiveEventSource* active_source = nullptr,
     const minera::EventTable* frame_table = nullptr,
     const minera::LazyEventTable* frame_lazy = nullptr) {
+  const minera::ActivityAliasScope unset_key(!options.activity_attribute_supplied);
   const auto table = [&] {return frame_table ? *frame_table : active_source ? active_source->checked_table() : minera::event_log_to_table(log);};
   const auto lazy = [&] {return frame_lazy ? *frame_lazy : active_source ? active_source->checked_lazy() : minera::event_log_to_lazy_table(log);};
   switch (options.variant) {
@@ -1611,7 +1637,8 @@ std::optional<minera::BatchDiscovery> xes_upload_batches(const minera::ActiveEve
   // The Polars variant runs pm4py's column checks on the frame's Polars copy
   // first (round II).
   const auto key = [](const std::string& value, const char* alias, const char* standard) {
-    return value.empty() || value == alias ? std::string(standard) : value;
+    return value.empty() || (value == alias && (std::string_view(alias) != "activity" || minera::activity_alias_key(value)))
+               ? std::string(standard) : value;
   };
   std::optional<minera::EventTable> keep;
   (void)check_xes_frame_columns(source, key(options.activity_attribute, "activity", "concept:name"),
@@ -1712,6 +1739,9 @@ std::optional<ReferenceReplayNet> heuristics_reference_replay_net(
 
 struct MinedSession {
   std::uint64_t query_source_id=++g_query_source_sequence;
+  // Round KD: whether the mine request named the key `activity` (the
+  // session's stored keys then read it literally on a literal source).
+  bool mine_named_activity_key = false;
   std::uint64_t imported_model_id = 0;
   std::shared_ptr<const minera::ActiveEventSource> active_source;
   // Literal/typed/native-flat mining binds defaults to the retained source;
@@ -6560,6 +6590,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     auto session = std::make_shared<MinedSession>();
     session->active_source = active_source;
     session->paired_csv_import_error = paired_csv_import_error;
+    session->mine_named_activity_key = request_names_activity_key(request);
     // The response body is complete. The checked log stays in active_source
     // and the session points at it; a prepared log that differs from it
     // moves into the session.
@@ -9824,6 +9855,7 @@ void handle_timing_discovery(const httplib::Request& request,
         const bool stream = xes_stream_session(*session);
         const minera::detail::XesFrameCaseTyping typed_cases(xes_frame_dfg_order(session->active_source.get()) || stream);
         const minera::detail::XesStreamGlue glue(stream && kind == minera::EventDataKind::kEventLog);
+        const minera::ActivityAliasScope unset_key(!params.spectrum.activity_attribute_supplied);
         return minera::compute_performance_spectrum(cached_source_view(*session,kind),params.spectrum_activities,params.spectrum);
       }();
       for (const auto& activity : spectrum->activities) graph.ensure_activity(activity);
@@ -11853,7 +11885,7 @@ void check_xes_route_frame(const MinedSession& session, const std::string& activ
   const auto* source = session.active_source.get();
   if (!source || source->file().format != "xes") return;
   if (source->selected_kind() == minera::EventDataKind::kEventStream) return;
-  const auto activity = activity_key.empty() || activity_key == "activity" ? std::string("concept:name") : activity_key;
+  const auto activity = activity_key.empty() || minera::activity_alias_key(activity_key) ? std::string("concept:name") : activity_key;
   const auto cases = case_key.empty() || case_key == "case_id" ? std::string("case:concept:name") : case_key;
   std::optional<minera::EventTable> keep;
   (void)check_xes_frame_columns(source, activity, std::string("time:timestamp"), nullptr, &keep, cases);
@@ -12297,7 +12329,7 @@ void handle_variant_statistics(const httplib::Request& request,
     // then selects case:concept:name twice when keyed by it.
     if (lazy && session->active_source->file().format != "xes" && session->log_ready) {
       const auto& key = options.activity_key;
-      if (!key.empty() && key != "activity" && key != "concept:name") {
+      if (!key.empty() && !minera::activity_alias_key(key) && key != "concept:name") {
         if (const auto keyed = minera::frame_keyed_activities(require_prepared_log(*session), key,
                                                               minera::FrameKeyScope::kDataFrame))
           if (const auto error = minera::frame_activity_column_error(*keyed); !error.empty())
@@ -19717,12 +19749,14 @@ httplib::Server::Handler api_route_handler(std::string path,
     // Round KC: a route on the session of an XES upload reads the key
     // `activity` as an attribute of that name, as pm4py does (no alias;
     // minera/activity_alias.hpp). /api/mine and the routes reading their own
-    // upload decide by that file.
+    // upload decide by that file. Round KD: only for a request naming the key
+    // `activity` (request_names_activity_key); an unset key keeps the alias.
     bool xes_session = false;
     if (path != "/api/mine" && request.files.empty()) {
       std::shared_ptr<const MinedSession> session;
       { std::lock_guard<std::mutex> lock(g_session_mutex); session = g_session; }
-      xes_session = session && session->active_source && literal_activity_source(*session->active_source);
+      xes_session = session && session->active_source && literal_activity_source(*session->active_source) &&
+                    (session->mine_named_activity_key || request_names_activity_key(request));
     }
     const minera::LiteralActivityKeyScope literal_activity(xes_session);
     // A request bound to an imported model runs only when that model is the

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/variant_statistics.hpp"
 #include "reference_activity_selector.hpp"
 
@@ -20,7 +21,7 @@ namespace minera {
 namespace {
 
 const std::string* activity_value(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return &event.activity;
   if (key == "timestamp" || key == "time:timestamp") return &event.timestamp;
   if (key == "resource" || key == "org:resource") return &event.resource;
@@ -90,7 +91,7 @@ VariantStatisticsResult discover_variant_statistics(
   auto table = frame.materialize();
   const auto& key = options.activity_key;
   const std::string activity_column =
-      key.empty() || key == "activity" || key == "concept:name" ? "concept:name" : key;
+      key.empty() || activity_alias_key(key) || key == "concept:name" ? "concept:name" : key;
   const auto column_of = [&](const std::string& name) {
     const auto found = std::find(table.columns.begin(), table.columns.end(), name);
     if (found == table.columns.end())

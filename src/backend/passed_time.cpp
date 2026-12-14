@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/passed_time.hpp"
 
 #include <cctype>
@@ -27,7 +28,7 @@ namespace minera {
 namespace {
 
 bool builtin_activity_key(std::string_view key) {
-  return key.empty() || key == "activity" || key == "concept:name";
+  return key.empty() || activity_alias_key(key) || key == "concept:name";
 }
 
 bool builtin_timestamp_key(std::string_view key) {

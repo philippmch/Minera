@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "frame_times.hpp"
 
 #include "exact_divide.hpp"
@@ -19,7 +20,7 @@ std::string timestamp_column(std::string_view key) {
 }
 
 std::string activity_column(std::string_view key) {
-  if (key.empty() || key == "activity") return "concept:name";
+  if (key.empty() || activity_alias_key(key)) return "concept:name";
   return std::string(key);
 }
 

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/petri_trace_alignment.hpp"
 #include "minera/petri_analysis.hpp"
 #include "minera/petri_reference_arcs.hpp"
@@ -776,7 +777,7 @@ std::vector<PetriTraceAlignment> align_log(const EventLog& log, const PetriNet& 
   // None.
   if (!reference_easy_sound(net, options.trace))
     throw std::invalid_argument("trying to apply alignments on a Petri net that is not easy sound");
-  const bool standard = options.activity_key == "concept:name" || options.activity_key == "activity";
+  const bool standard = options.activity_key == "concept:name" || activity_alias_key(options.activity_key);
   // Each trace's variant (its activity sequence) in log order, up to the
   // first event without the activity key; distinct variants in first-seen
   // order.

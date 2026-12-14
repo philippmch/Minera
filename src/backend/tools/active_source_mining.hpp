@@ -687,6 +687,7 @@ void handle_active_source_mining(const httplib::Request& request,
   auto session = std::make_shared<MinedSession>();
   session->active_source = std::move(source);
   session->dataset = dataset;
+  session->mine_named_activity_key = request_names_activity_key(request);
   session->paired_csv_import_error = paired_csv_import_error;
   session->log_ready = session->alpha_log_ready = session->inductive_log_ready = false;
   session->tree_ready = session->graph_ready = session->declare_ready = false;

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/log_util.hpp"
 
 #include "minera/random.hpp"
@@ -32,7 +33,7 @@ EventLog with_log_attributes(const EventLog& source) {
 }
 
 std::string event_value(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return event.activity;
   if (key == "timestamp" || key == "time:timestamp") return event.timestamp;
   if (key == "org:resource" || key == "resource") return event.resource;
@@ -88,7 +89,7 @@ std::optional<FrameView> frame_view(const EventLog& log) {
 }
 
 std::string role_key(const std::string& key, std::string_view alias, const char* standard) {
-  return key.empty() || key == alias ? std::string(standard) : key;
+  return key.empty() || (key == alias && (std::string_view(alias) != "activity" || activity_alias_key(key))) ? std::string(standard) : key;
 }
 
 std::optional<python::Scalar> frame_cell(const FrameView& view, std::size_t trace, std::size_t event,

@@ -54,6 +54,7 @@
 // nullopt where the model does not apply (another source, a key holding a
 // dict, the log variant given an event id): the older path runs.
 
+#include "minera/activity_alias.hpp"
 #include "batches_typed.hpp"
 #include "frame_cells.hpp"
 #include "frame_key_column.hpp"
@@ -78,7 +79,7 @@
 namespace minera::detail {
 
 inline std::string xes_batch_key(const std::string& key, const char* alias, const char* standard) {
-  return key.empty() || key == alias ? std::string(standard) : key;
+  return key.empty() || (key == alias && (std::string_view(alias) != "activity" || activity_alias_key(key))) ? std::string(standard) : key;
 }
 
 inline std::string xes_batch_key_error(const std::string& key) {

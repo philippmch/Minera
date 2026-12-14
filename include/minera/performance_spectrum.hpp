@@ -42,6 +42,9 @@ struct PerformanceSpectrumOptions {
   std::string activity_attribute = "activity";
   std::string timestamp_attribute = "timestamp";
   std::string case_id_attribute = "case_id";
+  // Whether the request named the activity key (round KD: an unset key keeps
+  // Minera's alias `activity` on every source).
+  bool activity_attribute_supplied = false;
 };
 
 // One observed occurrence of the spectrum's activity pattern in one case: the

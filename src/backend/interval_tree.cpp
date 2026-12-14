@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/interval_tree.hpp"
 
 #include <algorithm>
@@ -19,7 +20,7 @@ namespace minera {
 namespace {
 
 std::string event_value(const Event& event, const std::string& key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return event.activity;
   const auto* value = event.attribute(key);
   return value == nullptr ? std::string{} : *value;
@@ -60,7 +61,7 @@ struct FrameEvents {
     return frame_scalar(frame, trace, trace.events[e], key, FrameKeyScope::kDataFrame);
   }
   std::string label(std::size_t t, std::size_t e, const std::string& requested) const {
-    const std::string key = requested.empty() || requested == "activity" ? std::string("concept:name") : requested;
+    const std::string key = requested.empty() || activity_alias_key(requested) ? std::string("concept:name") : requested;
     const auto value = cell(t, e, key);
     if (!value || python::is_missing(*value)) {
       const auto column = frame_column_type(frame, key);

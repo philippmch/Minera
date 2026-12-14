@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/boundary_activities.hpp"
 #include "reference_activity_selector.hpp"
 #include "xes_frame_route_stats.hpp"
@@ -14,7 +15,7 @@ namespace minera {
 namespace {
 
 const std::string* activity_value(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return &event.activity;
   if (key == "timestamp" || key == "time:timestamp") return &event.timestamp;
   if (key == "resource" || key == "org:resource") return &event.resource;
@@ -100,7 +101,7 @@ BoundaryActivitiesResult discover_boundary_activities_as_uploaded(
   // Round CW: the frame's case columns too (case:concept:name keys each
   // case by its id); a column the frame lacks fails pm4py's column check
   // (observed black-box on XES uploads, whose frame has only its own keys).
-  if (log.dataframe_columns && !options.activity_key.empty() && options.activity_key != "activity" &&
+  if (log.dataframe_columns && !options.activity_key.empty() && !activity_alias_key(options.activity_key) &&
       options.activity_key != "concept:name") {
     const auto columns = frame_keys(log, FrameKeyScope::kDataFrame);
     if (!columns.contains(options.activity_key))

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/log_to_target.hpp"
 
 #include <algorithm>
@@ -101,7 +102,7 @@ class EventReader {
   Value activity(std::size_t t, std::size_t e, const std::string& requested) {
     if (!frame_) {
       const auto& event = log_.traces[t].events[e];
-      if (requested.empty() || requested == "activity" || requested == "concept:name")
+      if (requested.empty() || activity_alias_key(requested) || requested == "concept:name")
         return {python::text(event.activity)};
       const auto* value = reference_selected_field(event, requested);
       if (!value) key_error(requested);

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/edit_distance_alignment.hpp"
 #include "minera/cancellation.hpp"
 
@@ -76,7 +77,7 @@ const EventAttribute* selected_attribute(const Event& event,
   }
 
   if (event.activity_attribute && !event.activity_attribute->is_null &&
-      (selector == "concept:name" || selector == "activity" ||
+      (selector == "concept:name" || activity_alias_key(selector) ||
        (!event.activity_source_key.empty() &&
         selector == event.activity_source_key) ||
        selector == event.activity_attribute->key))
@@ -432,7 +433,7 @@ void set_projected_activity(Event& target, const Event* source,
       replace_selected_attribute(target.attributes, *target.activity_attribute);
       return;
     }
-    if ((selector == "concept:name" || selector == "activity") &&
+    if ((selector == "concept:name" || activity_alias_key(selector)) &&
         !source->activity_source_key.empty()) {
       target.activity_source_key = source->activity_source_key;
       if (source->activity_attribute)
@@ -485,7 +486,7 @@ void bind_selected_timestamp(Event& target,
 
 void set_synthetic_activity(Event& event, std::string_view selector,
                             std::string_view value) {
-  if (selector == "concept:name" || selector == "activity") {
+  if (selector == "concept:name" || activity_alias_key(selector)) {
     event.activity = value;
     event.activity_state = FirstClassAttributeState::kPresent;
     event.activity_source_key = std::string(selector);
@@ -1659,7 +1660,7 @@ void set_typed_projected_activity(Event& target, const Event* source,
   }
   if (activity.first_class_role == FirstClassAttributeRole::kNone) {
     const auto role_from_key = [](std::string_view candidate) {
-      if (candidate == "concept:name" || candidate == "activity")
+      if (candidate == "concept:name" || activity_alias_key(candidate))
         return FirstClassAttributeRole::kActivity;
       if (candidate == "time:timestamp" || candidate == "timestamp")
         return FirstClassAttributeRole::kTimestamp;

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "decision_replay.hpp"
 #include "reference_activity_selector.hpp"
 
@@ -20,7 +21,7 @@ std::string variant_key(const std::vector<std::string>& activities) {
 }
 
 bool standard_activity_attribute(std::string_view key) {
-  return key.empty() || key == "concept:name" || key == "activity";
+  return key.empty() || key == "concept:name" || activity_alias_key(key);
 }
 
 const std::string& activity_value(const Event& event,

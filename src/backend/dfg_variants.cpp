@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/dfg_variants.hpp"
 
 #include <algorithm>
@@ -178,12 +179,12 @@ const std::string* dfg_event_field_value(const Event& event,
   // generic attribute list.  This matters when a flat adapter stores a
   // custom activity/timestamp key in the corresponding projection metadata.
   if (selector.empty() || selector == "concept:name" ||
-      selector == "activity" ||
+      activity_alias_key(selector) ||
       matches_source(event.activity_source_key, selector)) {
     if (const auto* value = first_class(event.activity, event.activity_state))
       return value;
     if (selector.empty() || selector == "concept:name" ||
-        selector == "activity" ||
+        activity_alias_key(selector) ||
         matches_source(event.activity_source_key, selector)) {
       if (event.activity_attribute &&
           !event.activity_attribute->is_null &&
@@ -1077,7 +1078,7 @@ std::optional<std::string> typed_start_performance_error(const EventLog& log, co
   if (!options.dataframe_arithmetic || options.start_timestamp_attribute.empty() || !log.dataframe_columns)
     return std::nullopt;
   const auto& key = options.start_timestamp_attribute;
-  if (key == "concept:name" || key == "activity" || key == options.timestamp_attribute ||
+  if (key == "concept:name" || activity_alias_key(key) || key == options.timestamp_attribute ||
       (options.timestamp_attribute.empty() && key == "time:timestamp"))
     return std::nullopt;
   const auto keyed = frame_keyed_activities(log, key);
@@ -1145,7 +1146,7 @@ namespace {
 // column of the frame) raises pandas' KeyError there.
 void check_frame_key_column(const EventLog& log, const DfgStatisticalOptions& options) {
   const auto& key = options.activity_attribute;
-  if (!log.dataframe_columns || key.empty() || key == "concept:name" || key == "activity") return;
+  if (!log.dataframe_columns || key.empty() || key == "concept:name" || activity_alias_key(key)) return;
   for (const auto& trace : log.traces)
     for (const auto& event : trace.events) {
       if (dfg_event_field_value(event, key)) return;
@@ -1222,7 +1223,7 @@ void separate_printed_classes(FrameKeyedActivities& keyed, const std::vector<std
 std::optional<FrameKeyedActivities> absent_xes_frame_key(const EventLog& log, const DfgStatisticalOptions& options) {
   const auto& key = options.activity_attribute;
   if (!log.dataframe_columns || log.dataframe_columns->csv_text || key.empty() || key == "concept:name" ||
-      key == "activity")
+      activity_alias_key(key))
     return std::nullopt;
   if (options.variant != DfgStatisticalVariant::kNative && options.variant != DfgStatisticalVariant::kFrequencyTriples &&
       options.variant != DfgStatisticalVariant::kCaseAttributes)

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "components.hpp"
 
 #include <algorithm>
@@ -146,7 +147,7 @@ bool matches_source(std::string_view source_key, std::string_view selector) {
 }
 
 const std::string* event_attribute(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name" ||
+  if (key.empty() || activity_alias_key(key) || key == "concept:name" ||
       matches_source(event.activity_source_key, key)) {
     if (const auto* value =
             first_class_value(event.activity, event.activity_state))
@@ -274,7 +275,7 @@ std::optional<Cases> project_xes_legacy(const EventLog& log, const std::set<std:
                                         const PerformanceSpectrumOptions& options, std::size_t pattern_size) {
   if (!detail::xes_upload_frame(log)) return std::nullopt;
   const auto& akey_option = options.activity_attribute;
-  const std::string akey = akey_option.empty() || akey_option == "activity" ? std::string("concept:name") : akey_option;
+  const std::string akey = akey_option.empty() || activity_alias_key(akey_option) ? std::string("concept:name") : akey_option;
   static const std::string kCase = "case:concept:name";
   const auto rows = frame_rows(log);
   std::vector<std::size_t> order, owner(rows.size());

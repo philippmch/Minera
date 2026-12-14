@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/overlap.hpp"
 #include "reference_activity_selector.hpp"
 
@@ -47,7 +48,7 @@ std::string activity_label(const Event& event, const OverlapOptions& options) {
   const std::string key = !options.activity_attribute.empty()
                               ? options.activity_attribute
                               : options.activity_key;
-  if (key.empty() || key == "concept:name" || key == "activity")
+  if (key.empty() || key == "concept:name" || activity_alias_key(key))
     return event.activity;
   const auto* value = event.attribute(key);
   // A CSV's own header of a selected column (its source key; round BP).

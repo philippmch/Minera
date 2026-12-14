@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/dfg_alignment.hpp"
 #include "minera/cancellation.hpp"
 #include "root_cause_unicode.hpp"
@@ -67,7 +68,7 @@ const EventAttribute* selected_attribute(const Event& event,
   if (event.activity_attribute && !event.activity_attribute->is_null &&
       (matches(event.activity_attribute->key) ||
        matches(event.activity_source_key) ||
-       selector == "concept:name" || selector == "activity")) {
+       selector == "concept:name" || activity_alias_key(selector))) {
     return &*event.activity_attribute;
   }
   if (event.timestamp_attribute && !event.timestamp_attribute->is_null &&
@@ -174,7 +175,7 @@ void set_projected_activity(Event& target, const Event* source,
       replace_selected_attribute(target.attributes, *target.activity_attribute);
       return;
     }
-    if ((selector == "concept:name" || selector == "activity") &&
+    if ((selector == "concept:name" || activity_alias_key(selector)) &&
         !source->activity_source_key.empty()) {
       target.activity_source_key = source->activity_source_key;
       if (source->activity_attribute)
@@ -202,7 +203,7 @@ void bind_selected_activity(Event& target, const Event& source,
     target.activity_attribute = attribute->value == value ? *attribute :
         projected_activity_attribute(*attribute, attribute->key, value);
     replace_selected_attribute(target.attributes, *target.activity_attribute);
-  } else if ((selector == "concept:name" || selector == "activity" ||
+  } else if ((selector == "concept:name" || activity_alias_key(selector) ||
               selector == source.activity_source_key) &&
              !source.activity_source_key.empty()) {
     target.activity_source_key = source.activity_source_key;

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/json_export.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
@@ -2821,7 +2822,7 @@ void validate_performance_spectrum(const PerformanceSpectrum& spectrum,
     throw std::invalid_argument(
         "performance spectrum attribute names must not be empty");
   }
-  const bool built_in_activity = spectrum.activity_attribute == "activity" ||
+  const bool built_in_activity = activity_alias_key(spectrum.activity_attribute) ||
                                  spectrum.activity_attribute == "concept:name";
   // A pattern activity that never occurs in the log yields no observations
   // (the reference returns an empty points list), so only observed activities
@@ -2928,7 +2929,7 @@ std::string_view batch_variant_name(BatchDiscoveryVariant variant) {
 const std::string* batch_event_value(const Event& event, std::string_view key,
                                      std::string_view kind) {
   if (kind == "activity" &&
-      (key.empty() || key == "activity" || key == "concept:name" ||
+      (key.empty() || activity_alias_key(key) || key == "concept:name" ||
        key == event.activity_source_key)) {
     return &event.activity;
   }
@@ -3037,7 +3038,7 @@ void validate_batch_discovery(const BatchDiscovery& discovery,
   bool previous_group_resource_is_null = false;
   bool first_group = true;
   for (const auto& group : discovery.groups) {
-    if (discovery.options.activity_attribute == "activity" ||
+    if (activity_alias_key(discovery.options.activity_attribute) ||
         discovery.options.activity_attribute == "concept:name") {
       if (!graph.activity_id(group.activity)) {
       throw std::invalid_argument("batch discovery activity is not registered: " + group.activity);

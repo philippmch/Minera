@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/case_grouping.hpp"
 #include "frame_cells.hpp"
 
@@ -20,7 +21,7 @@ bool matches_selected_key(std::string_view key, std::string_view source_key,
 }
 
 const std::string* event_value(const Event& event, const std::string& key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return &event.activity;
   if (matches_selected_key(key, event.activity_source_key,
                            event.activity_attribute)) {
@@ -50,7 +51,7 @@ const std::string* event_value(const Event& event, const std::string& key) {
 void set_event_value(Event& event, const std::string& key,
                      const std::string& value) {
   const bool activity_projection =
-      key.empty() || key == "activity" || key == "concept:name" ||
+      key.empty() || activity_alias_key(key) || key == "concept:name" ||
       matches_selected_key(key, event.activity_source_key,
                            event.activity_attribute);
   if (activity_projection) {

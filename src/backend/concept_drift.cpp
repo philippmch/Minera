@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/concept_drift.hpp"
 #include "minera/cancellation.hpp"
 
@@ -182,7 +183,7 @@ void validate_selected_activity_values(const EventLog& log,
     }
     for (const auto& event : trace.events) {
       // Standard aliases select the corresponding first-class projection.
-      if (selector == "concept:name" || selector == "activity") {
+      if (selector == "concept:name" || activity_alias_key(selector)) {
         validate_activity_field(selector, event.activity_state,
                                 event.has_activity(), event.activity_attribute);
         continue;
@@ -213,7 +214,7 @@ void validate_selected_activity_values(const EventLog& log,
 }
 
 const std::string* event_value(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return &event.activity;
   if (key == "timestamp" || key == "time:timestamp")
     return &event.timestamp;
@@ -243,7 +244,7 @@ const std::string* selected_timestamp_value(const Event& event,
     return first_class(event.timestamp, event.timestamp_state,
                        event.has_timestamp(), event.timestamp_attribute);
   }
-  if (selector == "activity" || selector == "concept:name") {
+  if (activity_alias_key(selector) || selector == "concept:name") {
     return first_class(event.activity, event.activity_state,
                        event.has_activity(), event.activity_attribute);
   }

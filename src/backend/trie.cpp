@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/trie.hpp"
 
 #include "minera/dataframe_validation.hpp"
@@ -12,7 +13,7 @@ namespace minera {
 namespace {
 
 std::string event_label(const Event& event, std::string_view key) {
-  if (key == "activity" || key == "concept:name") {
+  if (activity_alias_key(key) || key == "concept:name") {
     return event.activity;
   }
   if (const auto* value = event.attribute(key)) return *value;
@@ -41,7 +42,7 @@ TrieModel discover_trie(const EventLog& log, const TrieOptions& requested) {
   auto options = requested;
   std::optional<FrameKeyedActivities> keyed;
   if (log.dataframe_columns) {
-    const std::string key = options.activity_key == "activity" ? std::string("concept:name") : options.activity_key;
+    const std::string key = activity_alias_key(options.activity_key) ? std::string("concept:name") : options.activity_key;
     const auto columns = frame_keys(log, FrameKeyScope::kDataFrame);
     if (!columns.contains(key))
       throw std::invalid_argument("the specified activity column is not contained in the dataframe. Available columns: " +

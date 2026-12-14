@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/label_splitting.hpp"
 
 #include "minera/dataframe_columns.hpp"
@@ -260,14 +261,14 @@ std::vector<Community> cluster_segments(const std::vector<SegmentRef>& nodes,
 // The labels of a plain log: the activity or the attribute's text ("" when
 // the event lacks it).
 std::string activity_text(const Event& event, const std::string& key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return event.activity;
   if (const auto* value = event.attribute(key)) return *value;
   return {};
 }
 
 bool activity_field(const Event& event, const std::string& key) {
-  return key.empty() || key == "activity" || key == "concept:name" ||
+  return key.empty() || activity_alias_key(key) || key == "concept:name" ||
          (!event.activity_source_key.empty() && key == event.activity_source_key);
 }
 
@@ -330,7 +331,7 @@ std::optional<std::vector<std::vector<Token>>> frame_labels(const EventLog& log,
   if (!log.dataframe_columns) return std::nullopt;
   const auto frame = dataframe_frame_event_log(log);
   if (frame.traces.size() != log.traces.size()) return std::nullopt;
-  const std::string key = requested.empty() || requested == "activity" ? std::string("concept:name") : requested;
+  const std::string key = requested.empty() || activity_alias_key(requested) ? std::string("concept:name") : requested;
   if (!frame_keys(frame, FrameKeyScope::kDataFrame).contains(key))
     throw std::invalid_argument("KeyError: \"Columns not found: '" + key + "'\"");
   const auto column = frame_column_type(frame, key);

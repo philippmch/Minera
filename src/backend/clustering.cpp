@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/clustering.hpp"
 #include "reference_activity_selector.hpp"
 #include "minera/log_to_features.hpp"
@@ -62,7 +63,7 @@ using Counts = std::map<std::string, double>;
 const std::string& selected_activity(const Event& event,
                                      std::string_view selector,
                                      std::string_view family) {
-  if (selector.empty() || selector == "activity" ||
+  if (selector.empty() || activity_alias_key(selector) ||
       selector == "concept:name") {
     return event.activity;
   }

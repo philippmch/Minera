@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KC (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KD (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15478,6 +15478,85 @@ The 16 manifests replay all 2,673 responses unchanged on the final
 binary.
 Harness and probes: `review-harness/round-kc/` (one tarball,
 round-kc.tgz).
+
+Round KD re-reviewed KC. KC's CI run 49228322430 passed on every job,
+Windows and macOS included.
+KD1 the key `activity` on the routes KC left: pm4py reads an attribute or
+column named `activity` as any other key, but rework (both variants),
+boundary activities, variant statistics, the trie, the interval tree,
+service and passed time, chaotic activities, label splitting, the target
+transform, clustering, the DFG, process-tree and Petri alignments
+(/api/align-dfg, /api/align-process-tree, /api/align's deviations on frame
+sessions), decision mining (/api/decide) and /api/mine's performance
+spectrum, batches and overlap still read concept:name for it on XES
+uploads and CSV uploads with a column `activity`. Their selectors and
+alias helpers (`xes_stream_key`, `xes_batch_key`, `frame_times::activity_column`,
+rework's `standard_key`, `role_key`, `dfg_event_field_value`, the batches'
+selector roles, the spectrum and batch presentation checks, the server's
+frame column checks) now ask `activity_alias_key`.
+KD2 the literal rule only for a key the request names: several of these
+routes default their key to Minera's own `activity` (rework, boundary
+activities, variant statistics, trie, interval tree, service and passed
+time, chaotic activities, the target transform, label splitting, the
+performance spectrum), which must stay concept:name, as pm4py's default,
+when the request leaves it unset. The session routes now scope the literal
+rule only when a field's value is `activity` (or a JSON control names it
+under a key, attribute or column field: `request_names_activity_key`),
+or when the session's mine request named it (its stored keys, as for
+/api/evaluate after mining keyed by `activity`:
+`MinedSession::mine_named_activity_key`); /api/mine's spectrum keeps the
+alias for an unset `spectrum_activity_key`
+(`PerformanceSpectrumOptions::activity_attribute_supplied`,
+`ActivityAliasScope`).
+Sweeps (differential, `kd/ct/actdiff4.py`: Minera on jxA keyed by
+`activity` against jxX keyed by n, and the CSV twins kcA/kcX, four shapes):
+24 session probes and the three /api/mine extras 2,146 of 7,440 differing
+on XES before, 0 after; CSV 2,184 of 7,440 before, 0 after; SET=2
+(alignments, decisions, genetic, ILP, attribute statistics and KDE) 878 of
+2,400 before, 143 after, all the process-tree alignment's own error text
+naming its key. Unset keys (NOKEY=1, KD's binary against KC's on jxA and
+jxX): 0 of 9,840 differing. Against pm4py keyed by `activity` on jxA
+(IH's upx.py and svx.py, IM's stx.py, IO's ptx.py with KEYS=activity):
+rework, boundary activities and variants 109 differing on KC's binary,
+3 after; service time, chaotic activities and passed time (log and
+stream) all equal but two TypeError operand orders.
+Open: a column holding both a str and an int that print alike ('2' and 2)
+splits into two pm4py dict keys; Minera's rework and boundary activities
+merge them (also keyed by n; x034, x059 on the log and stream shapes).
+Declared: the process-tree alignment's error names its key unquoted
+("missing or null activity activity"); the probes of IM's stx.py for
+chaotic activities and the rework cases on streams fail in pm4py itself
+("string indices must be integers"); log_to_features and profile
+clustering name their features after the key (`event:activity@x`), so
+their column order follows the name.
+Suite: the new KD test (`minera_server_review_kd_tests`, 345 cases, 297
+fail on KC's binary; its 48 "nokey" cases leave the key unset, 22 of them
+fail on a build that took every `activity` literally).
+Full build 0 errors; full ctest 772 of 773 at first (the KC test's six
+/api/evaluate cases keyed only by the mine request, before
+`mine_named_activity_key`), then the KC and KD tests and the 192 server,
+route and workbench tests pass on the final binary, which replays all
+2,673 responses unchanged.
+Harness and probes: `review-harness/round-kd/` (one tarball,
+round-kd.tgz).
+
+Next round (KE) should start by re-reviewing round KD:
+
+- KD's CI run;
+- the attribute value filters' text contract on typed cells (with
+  Philipp); the decision workbench's source log shape (a product
+  decision); the inductive workbench's stream shape (pm4py fails);
+- str and int cells printing alike in rework and boundary activities (KD
+  open item); the remaining `== "activity"` comparisons (link analysis,
+  attribute statistics and KDE, stochastic map, evaluation, token-replay
+  root cause, POWL, OCEL) against a differential probe; the label
+  splitting target key `activity`;
+- Inductive's NaT/NaN equality rules in the IM cuts (JE, see JL);
+- the older items: cycle time with an explicit start key on lazy frames,
+  timestamp keys naming non-date CSV columns, the features' input order
+  for a NaN variation, np.cov's OpenBLAS order.
+
+Previous list for round KD (kept for its older items):
 
 Next round (KD) should start by re-reviewing round KC:
 

@@ -1,3 +1,4 @@
+#include "minera/activity_alias.hpp"
 #include "minera/rework.hpp"
 #include "minera/dataframe_validation.hpp"
 #include "minera/frame_keys.hpp"
@@ -19,7 +20,7 @@ namespace minera {
 namespace {
 
 std::string activity_value(const Event& event, std::string_view key) {
-  if (key.empty() || key == "activity" || key == "concept:name")
+  if (key.empty() || activity_alias_key(key) || key == "concept:name")
     return event.activity;
   if (key == "resource") return event.resource;
   if (const auto* value = event.attribute(key)) return *value;
@@ -116,7 +117,7 @@ std::optional<FrameLabels> frame_labels(const EventLog& log, const std::string& 
   return out;
 }
 std::string standard_key(const std::string& key, std::string_view alias, const char* standard) {
-  return key.empty() || key == alias ? std::string(standard) : key;
+  return key.empty() || (key == alias && (std::string_view(alias) != "activity" || activity_alias_key(key))) ? std::string(standard) : key;
 }
 bool text_column(const FrameLabels& labels) {
   return labels.column == DataFrameColumnType::kString || labels.column == DataFrameColumnType::kObject;
