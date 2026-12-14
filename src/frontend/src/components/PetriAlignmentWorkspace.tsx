@@ -45,7 +45,9 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
       if (controller.current === current) {controller.current = null; setPending(false);}
     }
   };
-  const table = run?.tables.find(item => item.id === tableId) ?? run?.tables[0], input = run?.value.input_context;
+  // The raw tables are built only once their section is opened (seconds on a large log).
+  const [rawOpen, setRawOpen] = useState(false);
+  const table = rawOpen ? run?.tables.find(item => item.id === tableId) ?? run?.tables[0] : undefined, input = run?.value.input_context;
   const download = (raw: string, name: string, type = "application/json") => downloadQueryBlob(new Blob([activeMiningSourceBytes(raw)], {type}), name);
   const isXes = /\.(?:xes|xes\.gz|gz)$/i.test(log?.name ?? "");
   const activeControls = PETRI_ALIGNMENT_CONTROLS.filter(([,,, scope]) => petriAlignmentControlActive(scope, form.variant));
@@ -102,13 +104,14 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
       {pending && <p role="status">Aligning… <button className="btn-ghost" onClick={() => {controller.current?.abort(); controller.current = null; setPending(false);}}>Cancel alignment request</button></p>}
       {error && <p className="error-banner" role="alert">{error}</p>}
     </section>
-    {run && input && table && <section className="panel" aria-label="Complete independent alignment inspection">
+    {run && input && <section className="panel" aria-label="Complete independent alignment inspection">
       <div className="panel-head"><h2>Complete Petri alignment result</h2><span className="panel-meta">{run.value.result.variant} · {input.adapter}</span></div>
       <p>{input.dataset} against {input.model}: {input.evaluated_case_count} evaluated cases · {input.evaluated_event_count} events. Original import: {input.source_case_count} cases · {input.source_event_count} events. Results retain the inputs and settings of this completed run.</p>
       {run.value.result.computed
         ? <AlignmentResultView data={{activities: run.value.activities.map(name => ({name}))} as unknown as MineraExport} alignments={run.value.result} />
         : <p role="status">{petriAlignmentResultSummary(run.value.result)}</p>}
-      <details className="tool-raw-results"><summary>All result tables and downloads</summary>
+      <details className="tool-raw-results" onToggle={event => setRawOpen(event.currentTarget.open)}><summary>All result tables and downloads</summary>
+      {rawOpen && table && <>
       <p className="conf-inline-note">{petriAlignmentResultSummary(run.value.result)}</p>
       <details><summary>Submitted alignment request and original file hashes</summary><pre>{nativeJson({request: nativeResponseRequest(run.value), log_sha256: run.inputs.log_sha256, model_sha256: run.inputs.model_sha256}, 2)}</pre></details>
       <div className="query-actions">
@@ -124,6 +127,7 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
       </select></label>
       <DiagnosticTableView key={run.raw + ":" + table.id} table={table} noun="alignment" />
       <RawJsonDetails summary="Complete alignment JSON" text={run.raw}/>
+      </>}
       </details>
     </section>}
   </>;

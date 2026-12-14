@@ -1,5 +1,5 @@
 import {appendNativeMultipartField} from "./native-multipart";
-import { backendFetch } from "./backend-fetch";
+import { backendFetch, OMIT_PREPARED_LOG_HEADER } from "./backend-fetch";
 import {activeMiningSourceTables} from "./active-mining-source";
 import {isWorkflowInputTable, type WorkflowInputTable} from "./workflow-input-workbench";
 import type { Alignments, AlignmentVariant } from "./types";
@@ -219,14 +219,16 @@ export interface PetriAlignmentWorkbenchRun {
 async function fileHash(file: File): Promise<string> {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-export async function runPetriAlignmentWorkbench(log: File, model: File, form: PetriAlignmentWorkbenchForm, signal?: AbortSignal): Promise<PetriAlignmentWorkbenchRun> {
+/** `includePreparedLog` asks for the prepared log's echo too, which the app
+ * leaves out (most of the response on a real log). */
+export async function runPetriAlignmentWorkbench(log: File, model: File, form: PetriAlignmentWorkbenchForm, signal?: AbortSignal, includePreparedLog = false): Promise<PetriAlignmentWorkbenchRun> {
   const fields = petriAlignmentWorkbenchFields(form, log.name), submitted = Object.fromEntries(fields);
   const [logHash, modelHash] = await Promise.all([fileHash(log), fileHash(model)]);
   signal?.throwIfAborted();
   const body = new FormData(); body.append("log", log); body.append("model", model);
   fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value));
   const path = "/api/align-petri-workbench";
-  const response = await backendFetch(path, {method: "POST", body, signal});
+  const response = await backendFetch(path, {method: "POST", body, signal, ...(includePreparedLog ? {} : {headers: {[OMIT_PREPARED_LOG_HEADER]: "1"}})});
   const value = await readNativeResponse(response, {path, fields});
   signal?.throwIfAborted();
   if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Petri alignment failed (${response.status}).`);
@@ -237,7 +239,9 @@ export async function runPetriAlignmentWorkbench(log: File, model: File, form: P
     (submitted.alignment_activity_attribute !== undefined && input.activity_attribute !== submitted.alignment_activity_attribute.trim()) ||
     (submitted.alignment_case_id_attribute !== undefined && input.case_id_attribute !== submitted.alignment_case_id_attribute.trim())) throw new Error("The alignment response does not match the submitted inputs and options.");
   if (form.inputFormat === "table" && input.origin !== "uploaded_typed_table") throw new Error("The native result did not retain the uploaded typed source.");
-  return {value, raw: nativeResponseJson(value), fields, tables: petriAlignmentWorkbenchTables(value, fields), inputs: {log, model, log_sha256: logHash, model_sha256: modelHash}};
+  // The tables cover every native member (seconds on a large log): built when first read.
+  let tables: DiagnosticTable[] | undefined;
+  return {value, raw: nativeResponseJson(value), fields, get tables() {return tables ??= petriAlignmentWorkbenchTables(value, fields);}, inputs: {log, model, log_sha256: logHash, model_sha256: modelHash}};
 }
 export function petriAlignmentWorkbenchReport(run: PetriAlignmentWorkbenchRun): string {
   const metadata = (file: File, sha256: string) => ({name: file.name, size: file.size, last_modified: file.lastModified, sha256});

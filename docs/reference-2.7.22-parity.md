@@ -17006,7 +17006,7 @@ Declared (not equivalent, kept on purpose):
 - **Mining admission and memory (declared native limits).** The reference
   mines whatever it is given; the server declares these:
   - Size cap: `/api/mine` counts CSV rows or XES `<event` tags before
-    parsing and estimates 10 KiB per event plus 2 KiB per event for each
+    parsing and estimates 10 KiB per event plus 1 KiB per event for each
     column beyond case, activity, timestamp and resource. Above the budget
     (half the physical or cgroup memory; `--mine-memory-budget`) or
     `--max-mine-events` it answers 413 `MINE_LIMIT` with the estimate, the

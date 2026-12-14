@@ -31,7 +31,9 @@ export function TokenReplayWorkspace({file,source=null}:{file:File|null;source?:
     catch(cause){if(controller.current===current&&!current.signal.aborted){const message=await withInputHints(cause instanceof Error?cause.message:String(cause),[[log,"log"],[model,"pnml"]]);if(controller.current===current&&!current.signal.aborted)setError(message);}}
     finally{if(controller.current===current){controller.current=null;setPending(false);}}
   };
-  const table=run?.tables.find(item=>item.id===tableId)??run?.tables[0];const input=run?.value.input_context;
+  // The raw tables are built only once their section is opened (seconds on a large log).
+  const [rawOpen,setRawOpen]=useState(false);
+  const table=rawOpen?run?.tables.find(item=>item.id===tableId)??run?.tables[0]:undefined;const input=run?.value.input_context;
   const traces=run?.value.diagnostics.traces??[];const scores=run?tokenReplayLogScores(traces):null;
   // Unfit cases first (stable within equal fitness), so the list opens on the problems.
   const worstFirst=run?traces.map(row=>({...row,unknown_activities:Array.isArray(row.unknown_activities)?row.unknown_activities:[]}) as unknown as TokenReplayTraceDiagnostics)
@@ -74,7 +76,7 @@ export function TokenReplayWorkspace({file,source=null}:{file:File|null;source?:
       {pending&&<p role="status">Replaying… <button className="btn-ghost" onClick={()=>{controller.current?.abort();controller.current=null;setPending(false);}}>Cancel replay request</button></p>}
       {error&&<p className="error-banner" role="alert">{error}</p>}
     </section>
-    {run&&input&&table&&<section className="panel" aria-label="Complete independent replay inspection">
+    {run&&input&&<section className="panel" aria-label="Complete independent replay inspection">
       <div className="panel-head"><h2>Complete token replay result</h2><span className="panel-meta">{run.value.variant} · {input.adapter}</span></div>
       <p>{input.dataset} against {input.model}: {input.evaluated_case_count} evaluated cases · {input.evaluated_event_count} events. Original import: {input.source_case_count} cases · {input.source_event_count} events. Results retain the inputs and settings of this completed run.</p>
       {scores&&<section className="conf-metrics">
@@ -84,7 +86,8 @@ export function TokenReplayWorkspace({file,source=null}:{file:File|null;source?:
       </section>}
       {scores&&scores.unknownEvents>0&&<p className="error-banner" role="note">{scores.unknownEvents.toLocaleString("en-US")} of {input.evaluated_event_count.toLocaleString("en-US")} events have an activity the model has no transition for ({scores.unknownLabels.length.toLocaleString("en-US")} distinct, e.g. {scores.unknownLabels.slice(0,3).map(label=>`"${label}"`).join(", ")}). Check that the model was discovered from this log and that the activity attribute matches its labels.</p>}
       {worstFirst&&<TokenReplayDiagnostics traces={worstFirst}/>}
-      <details className="tool-raw-results"><summary>All result tables and downloads</summary>
+      <details className="tool-raw-results" onToggle={event=>setRawOpen(event.currentTarget.open)}><summary>All result tables and downloads</summary>
+      {rawOpen&&table&&<>
       <details><summary>Submitted replay request and original file hashes</summary><pre>{nativeJson({request:nativeResponseRequest(run.value),log_sha256:run.inputs.log_sha256,model_sha256:run.inputs.model_sha256},2)}</pre></details>
       <div className="query-actions">
         <button className="btn-ghost" onClick={()=>download(run.raw,"minera-token-replay-native.json")}>Download complete token replay native JSON</button>
@@ -98,6 +101,7 @@ export function TokenReplayWorkspace({file,source=null}:{file:File|null;source?:
       <label className="filters-field"><span>Token replay result table</span><select value={table.id} onChange={event=>setTableId(event.target.value)}>{run.tables.map(item=><option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={run.raw+":"+table.id} table={table} noun="replay"/>
       <RawJsonDetails summary="Complete token replay JSON" text={run.raw}/>
+      </>}
       </details>
     </section>}
     <Advanced title="Replay durations" hint="Compare problem cases with activity baselines, or reanalyse saved replay diagnostics"><ReplayDurationWorkbench file={file} source={source} replayRun={run}/></Advanced>

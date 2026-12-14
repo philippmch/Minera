@@ -5,7 +5,7 @@ import {
   PETRI_ANTI_MULTI_ALGORITHMS, PETRI_ANTI_MULTI_CONTROLS, PETRI_ANTI_MULTI_INPUT_FORMATS, PETRI_ANTI_MULTI_INPUT_SHAPES,
   PETRI_ANTI_MULTI_MODEL_FORMATS, PETRI_ANTI_MULTI_PNML_CONTROLS, PETRI_ANTI_MULTI_TRACE_EXAMPLE, PETRI_ANTI_MULTI_VARIANT,
   PetriAntiMultiRequestGate, defaultPetriAntiMultiForm, petriAntiMultiAllTablesCsv, petriAntiMultiArtifactFile,
-  petriAntiMultiGraph, petriAntiMultiReport, petriAntiMultiSummary, petriAntiMultiTableFileName, runPetriAntiMultiWorkbench,
+  petriAntiMultiGraph, petriAntiMultiHeadline, petriAntiMultiReport, petriAntiMultiSummary, petriAntiMultiTableFileName, runPetriAntiMultiWorkbench,
   type PetriAntiMultiAlgorithm, type PetriAntiMultiControl, type PetriAntiMultiForm, type PetriAntiMultiRun,
 } from "../petri-anti-multi-workbench";
 import {TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS} from "../token-replay-workbench";
@@ -100,10 +100,19 @@ function PetriObjectiveInspection({run, failed = false}: {run: PetriAntiMultiRun
   const [tableId, setTableId] = useState(failed ? "/options_context" : "complete_transitions"), table = run.tables.find(item => item.id === tableId) ?? run.tables[0];
   const graph = useMemo(() => petriAntiMultiGraph(run.value), [run.value]), request = nativeResponseRequest(run.value) ?? {path: "/api/align-petri-anti-multi-workbench", fields: run.fields}, prefix = `minera-petri-${run.value.algorithm}${failed ? "-failed" : ""}`;
   const download = (text: string, suffix: string, type = "application/json") => downloadQueryBlob(new Blob([workflowInputNativeBytes(text)], {type}), `${prefix}-${suffix}`);
+  const headline = failed ? null : petriAntiMultiHeadline(run.value);
   return <>
+    {headline && <section className="panel" aria-label="Anti/multi alignment result">
+      <div className="panel-head"><h2>{headline.title}</h2><span className="panel-meta">{algorithmLabel(run.value.algorithm)}</span></div>
+      <p>{run.inputs.input.name} against {run.inputs.model.name}: {String(nativeCell(run.value.input_context, "checked_case_count") ?? "?")} cases checked.</p>
+      <p className="conf-inline-note">{headline.explanation}</p>
+      {headline.score && <p><strong>{headline.score.label}: {headline.score.value}</strong> <span className="conf-inline-note">{headline.score.note}</span></p>}
+      <div className="align-moves" aria-label="Visible model sequence">{headline.activities.length ? headline.activities.map((name, index) => <span className="align-move sync" key={index}>{name}</span>) : <span>The model can finish without a visible activity.</span>}</div>
+      <p className="conf-inline-note">{headline.activities.length.toLocaleString("en-US")} visible activities{headline.silent ? `, ${headline.silent.toLocaleString("en-US")} silent steps` : ""}.</p>
+    </section>}
     <ModelGraph graph={graph} title="Original normative PNML net" />
     <section className="panel" aria-label={failed ? "Failed Petri objective inspection" : "Returned Petri objective inspection"}>
-      <div className="panel-head"><h2>{failed ? "Failed anti/multi alignment attempt" : "Returned aggregate Petri objective"}</h2><span className="panel-meta">{algorithmLabel(run.value.algorithm)}</span></div>
+      <div className="panel-head"><h2>{failed ? "Failed anti/multi alignment attempt" : "All result tables and downloads"}</h2><span className="panel-meta">{algorithmLabel(run.value.algorithm)}</span></div>
       <p>{run.inputs.input.name} against {run.inputs.model.name} · {run.value.input_shape}. Checked cases: {run.value.input_context.checked_case_count === null ? "unknown" : String(nativeCell(run.value.input_context, "checked_case_count"))}; checked events: {run.value.input_context.checked_event_count === null ? "unknown" : String(nativeCell(run.value.input_context, "checked_event_count"))}.</p>
       <p role="status">{petriAntiMultiSummary(run.value)}</p>
       <details><summary>Exact anti/multi request and original file hashes</summary><pre>{nativeJson({request, input_sha256: run.inputs.input_sha256, model_sha256: run.inputs.model_sha256}, 2)}</pre></details>

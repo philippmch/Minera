@@ -2352,7 +2352,13 @@ PowlNode discover_powl(const EventLog& event_log, const PowlDiscoveryOptions& op
     return discover_powl(*keyed, powl_concept_name_options(options), cancelled);
   State state{options, 0};
   if (cancelled) state.cancelled = &cancelled;
-  const auto normalized = normalize_powl_event_log_impl(event_log, options);
+  // Canonical keys keep the log as it is: read it without a copy (round KJ).
+  std::optional<EventLog> normalized_storage;
+  const bool identity = canonical_activity_key(options.activity_key) &&
+                        canonical_timestamp_key(options.timestamp_key) &&
+                        canonical_case_id_key(options.case_id_key);
+  const EventLog& normalized =
+      identity ? event_log : normalized_storage.emplace(normalize_powl_event_log_impl(event_log, options));
   const auto log = make_uvcl(normalized, options);
   if (options.variant == PowlDiscoveryVariant::kBruteForce &&
       options.brute_force_activity_limit != 0 &&
@@ -2399,6 +2405,14 @@ EventLog powl_keyed_projection(EventLog projected, const std::string& key) {
 }
 
 }  // namespace
+
+bool powl_normalization_is_identity(const EventLog& event_log, const PowlDiscoveryOptions& options) {
+  validate_options(options);
+  if (!canonical_activity_key(options.activity_key) || !canonical_timestamp_key(options.timestamp_key) ||
+      !canonical_case_id_key(options.case_id_key))
+    return false;
+  return !powl_log_shape_keyed(event_log, options) && !powl_frame_keyed_log(event_log, options);
+}
 
 EventLog normalize_powl_event_log(const EventLog& event_log,
                                   const PowlDiscoveryOptions& options) {

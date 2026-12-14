@@ -1555,6 +1555,15 @@ minera::EventLog project_powl_activity(const minera::EventLog& source,
   return minera::normalize_powl_event_log(source, options);
 }
 
+bool powl_projection_unchanged(const minera::EventLog& source, std::string_view activity_key,
+                               std::string_view timestamp_key, std::string_view case_id_key) {
+  minera::PowlDiscoveryOptions options;
+  options.activity_key = std::string(activity_key);
+  options.timestamp_key = std::string(timestamp_key);
+  options.case_id_key = std::string(case_id_key);
+  return minera::powl_normalization_is_identity(source, options);
+}
+
 // The DataFrame variants below read `frame_table`/`frame_lazy` (a CSV
 // session's frame, session_frame_table) when given, else the source's own.
 minera::MinimumSelfDistances discover_selected_minimum_self_distances(
@@ -6085,9 +6094,14 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const auto powl = minera::discover_powl(log, params.powl, cancelled);
     checkpoint("Model footprints");
     register_powl_labels(graph, powl);
-    const auto powl_log = project_powl_activity(
-        log, params.powl.activity_key, params.powl.timestamp_key,
-        params.powl.case_id_key);
+    // The projection is the log itself on canonical keys: no copy (round KJ).
+    std::optional<minera::EventLog> powl_log_storage;
+    const minera::EventLog& powl_log =
+        powl_projection_unchanged(log, params.powl.activity_key, params.powl.timestamp_key,
+                                  params.powl.case_id_key)
+            ? log
+            : powl_log_storage.emplace(project_powl_activity(log, params.powl.activity_key,
+                                                             params.powl.timestamp_key, params.powl.case_id_key));
     const auto powl_graph =
         minera::discover_directly_follows_graph(powl_log);
     const auto inductive_net = minera::to_petri_net(tree);
@@ -6389,10 +6403,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         // projection by it would sort as the POWL miner does (round HK: no
         // KeyError or TypeError of the miner's).
         const bool replay_key_is_model_key = replay_options.activity_attribute == params.powl.activity_key;
-        projected_powl_log = project_powl_activity(
-            log, replay_key_is_model_key ? replay_options.activity_attribute : std::string("concept:name"),
-            params.powl.timestamp_key, params.powl.case_id_key);
-        conformance_log = &*projected_powl_log;
+        // The log itself when the projection keeps it (round KJ: no copy).
+        const std::string projection_key =
+            replay_key_is_model_key ? replay_options.activity_attribute : std::string("concept:name");
+        if (powl_projection_unchanged(log, projection_key, params.powl.timestamp_key, params.powl.case_id_key)) {
+          conformance_log = &log;
+        } else {
+          projected_powl_log =
+              project_powl_activity(log, projection_key, params.powl.timestamp_key, params.powl.case_id_key);
+          conformance_log = &*projected_powl_log;
+        }
         // pm4py's POWL net keyed by an attribute of other objects than text
         // labels its transitions with those objects, which the replay keyed
         // the same meets (round HK, observed black-box): the projected log's
@@ -12812,6 +12832,13 @@ std::optional<WorkbenchBackwardsInput> workbench_backwards_input(const minera::A
                                                                  const std::string& key,
                                                                  const minera::PetriNet& net);
 
+// Round KJ: the app's standalone token replay and Petri alignment tools send
+// this header to leave the prepared log's echo out of the response (it is
+// most of the response, 227 MB on a 14 MB log). Without it nothing changes.
+bool omit_prepared_log(const httplib::Request& request) {
+  return request.get_header_value("X-Minera-Omit-Prepared-Log") == "1";
+}
+
 void handle_token_replay_workbench(const httplib::Request& request,
                                    httplib::Response& response) {
   try {
@@ -13072,8 +13099,11 @@ void handle_token_replay_workbench(const httplib::Request& request,
     body += "]},\"full_result\":" + full_result + ",\"diagnostics\":" +
         minera::token_replay_traces_json(rows, options.variant) +
         ",\"input_before\":" + (source_table ? minera::serialize_event_table_input_json(*source_table) : "null") +
-        ",\"input_after\":" + (source_table ? minera::serialize_event_table_input_json(*source_table) : "null") +
-        ",\"prepared_log\":" + minera::serialize_active_source_log_json(replay_log) + '}';
+        ",\"input_after\":" + (source_table ? minera::serialize_event_table_input_json(*source_table) : "null");
+    // The app asks without the prepared log's echo (round KJ: 58 MB of a
+    // 60 MB response on a 4 MB log, enough to stall the browser).
+    if (!omit_prepared_log(request)) body += ",\"prepared_log\":" + minera::serialize_active_source_log_json(replay_log);
+    body += '}';
     response.set_content(active_source_safe_json(body), "application/json");
   } catch (const std::exception& error) {
     response.status = 400;
@@ -14059,8 +14089,10 @@ void handle_petri_alignment_workbench(const httplib::Request& request,
       body << '}';
     }
     body << "],\"input_before\":" << (source_table ? minera::serialize_event_table_input_json(*source_table) : "null")
-         << ",\"input_after\":" << (source_table ? minera::serialize_event_table_input_json(*source_table) : "null")
-         << ",\"prepared_log\":" << minera::serialize_active_source_log_json(keyed_log ? evaluated : alignment_log) << '}';
+         << ",\"input_after\":" << (source_table ? minera::serialize_event_table_input_json(*source_table) : "null");
+    if (!omit_prepared_log(request))
+      body << ",\"prepared_log\":" << minera::serialize_active_source_log_json(keyed_log ? evaluated : alignment_log);
+    body << '}';
     reject_nonfinite_alignment_costs(body.str());
     response.set_content(active_source_safe_json(body.str()), "application/json");
   } catch (const std::exception& error) {
@@ -20138,7 +20170,7 @@ int main(int argc, char** argv) {
   });
   const auto preflight = [](const httplib::Request&, httplib::Response& response) {
     response.set_header("Access-Control-Allow-Methods", "POST, OPTIONS");
-    response.set_header("Access-Control-Allow-Headers", "Content-Type, X-Minera-Imported-Model");
+    response.set_header("Access-Control-Allow-Headers", "Content-Type, X-Minera-Imported-Model, X-Minera-Omit-Prepared-Log");
     response.status = 204;
   };
   server.Options("/api/mine", preflight);

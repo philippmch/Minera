@@ -200,3 +200,25 @@ export function petriAntiMultiSummary(value: PetriAntiMultiWorkbench): string {
 }
 export function petriAntiMultiTableFileName(id: string): string {let encoded = ""; for (let i = 0; i < id.length; ++i) encoded += /^[A-Za-z0-9_.-]$/.test(id[i]) ? id[i] : "%" + id.charCodeAt(i).toString(16).padStart(4, "0"); return encoded;}
 export const PETRI_ANTI_MULTI_TRACE_EXAMPLE = nativeJson(["A", "A", "", "東京,blue;line\nnext", ">>"], 2);
+
+/** What a returned anti- or multi-alignment says in plain terms (round KJ):
+ * the model's visible sequence, and the score as a percentage where pm4py
+ * gives a share. Null for a failed run. */
+export interface PetriAntiMultiHeadline {title: string; explanation: string; activities: string[]; score: {label: string; value: string; note: string} | null; silent: number;}
+export function petriAntiMultiHeadline(value: PetriAntiMultiWorkbench): PetriAntiMultiHeadline | null {
+  if (value.error !== null || !value.result) return null;
+  const result = value.result, anti = value.algorithm === "anti";
+  const number = (key: string) => {const cell = Number(nativeCell(result, key)); return Number.isFinite(cell) ? cell : null;};
+  const precision = anti ? number("precision") : null, distance = anti ? null : number("max_distance_to_log");
+  const score = anti
+    ? precision === null ? null : {label: "Anti-alignment precision", value: `${(Math.floor(precision * 1000) / 10).toFixed(1)}%`, note: "Precision measured with anti-alignments: lower values mean the model allows behaviour far from the log."}
+    : distance === null ? null : {label: "Largest distance to a trace", value: Number.isInteger(distance) ? String(distance) : distance.toFixed(3), note: "The edit distance between this model sequence and the trace it fits worst."};
+  return {
+    title: anti ? "Model behaviour least like the log" : "Model run closest to every trace",
+    explanation: anti
+      ? "The anti-alignment is a run of the model that differs as much as possible from every trace in the log. Behaviour the log never shows points to where the model is too permissive."
+      : "The multi-alignment is a single run of the model that keeps its worst distance to any trace as small as possible: a representative path through the model.",
+    activities: result.activities, score, silent: Math.max(0, result.transitions.length - result.activities.length),
+  };
+}
+

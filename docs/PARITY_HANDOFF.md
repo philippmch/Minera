@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KI (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KJ (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,60 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KJ, the fourth usability round: memory on large uploads, response
+size and the remaining standalone tools. KI's CI run 49310137630 was green
+on Linux, Windows, frontend, Python and parity at the start (macOS still
+running).
+
+- Server memory on a 97 MB XES (322,966 events; heaptrack): steady 2.34 GB
+  -> 1.83 GB, peak 4.5 GB -> 3.0 GB, upload 23 s -> 19 s. The XES importer
+  left spare vector capacity on every event's attribute list (capacity 8
+  for the one attribute left after the four selected cells move out) and
+  every trace's event list (shrink_to_fit in finish_event/finish_trace);
+  `frame_case_np_unique_groups` (Declare's np.unique case order) copied
+  the whole table into records to type one column (now the case column
+  alone, `column_records`); `frame_slice_cases` grew its traces without
+  reserve; POWL discovery and its projection copied the log on canonical
+  keys (`powl_normalization_is_identity`, `powl_projection_unchanged`);
+  `retain_native_rows` built every native row only to drop it.
+- CSV uploads: the same check materialised an event stream of the whole log
+  (2 GB on an 89 MB, 15-column CSV); it now converts 16k events at a time
+  (same errors, same order). The `/api/mine` admission estimate charged
+  2 KiB per extra column per event, about three times the measured cost,
+  and refused that CSV (10.2 GB estimated, 5.3 GB real peak before the
+  fix); it is 1 KiB now (README, feature guide, parity doc updated). The
+  CSV now opens under the default budget: 31 s, peak 4.6 GB, 3.3 GB held.
+- Standalone token replay and Petri alignment: the app sends
+  `X-Minera-Omit-Prepared-Log: 1` and the routes leave out the prepared
+  log's echo (58 of 60 MB on receipt; without the header nothing changes,
+  fixtures unchanged). Token replay's default no longer asks for pm4py's
+  place/transition fitness maps (they hold every trace again: 203 MB on
+  teleclaims; still under "Replay options"). The raw tables are built when
+  "All result tables and downloads" opens. Teleclaims token replay: 15 s ->
+  about 2 s after clicking.
+- Process tree alignment, DFG/decomposed graph alignment: open on the
+  Conformance alignment view (fitness, fitting traces, deviating variants,
+  deviating activities; `alignment-overview.ts`). Anti/multi-alignment:
+  the model sequence as chips with what it means and the precision as a
+  percentage. Playout: a "Generated log" card (cases, events, variants,
+  most frequent variants) with "Open generated log in Minera" on top.
+  Streaming: pm4py/Disco/ProM CSV headers fill the column fields
+  (`suggestCsvColumns`, plus concept:name/time:timestamp, which the
+  streaming adapter does not alias); before, receipt.csv failed with "CSV
+  column not found: case_id" or processed 0 events (now a warning says
+  so).
+
+Not changed: related logs and process cubes need a case-relation CSV or a
+cube JSON (expert tools); anti-alignment on receipt takes about 45 s.
+
+Checks: full build 0 errors, ctest 776/776, fixture replay 2,673
+unchanged, vitest 10,761/10,761 plus the KJ tests.
+
+Next round (KK): the 300k-event CSV still holds 3.3 GB (the table, the log
+and the CSV text; worth a heaptrack look); OCEL CSV European
+dates and the source-inspector re-encoding item from KH; walk Source
+inspector, Acquire source data, Saved structures with real files.
 
 Round KI, the third usability round (frontend only). KH's CI run
 49302007318 was still running at the start (Linux, Python scripts and the

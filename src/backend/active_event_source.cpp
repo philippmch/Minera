@@ -258,7 +258,39 @@ std::vector<std::optional<EventRecord>> build_native_rows(
 // drops them; native_rows() rebuilds them (deterministically) when needed.
 // `cancelled` (the source build's hook) is polled while they are built.
 void retain_native_rows(OriginalSource& source, const std::function<bool()>& cancelled = {}) {
-  (void)build_native_rows(source, cancelled);
+  // The same conversion and index checks as build_native_rows, without
+  // copying every row (round KJ: half a gigabyte at the peak of a large
+  // upload, dropped right away).
+  // The conversion goes event by event, so it runs on a few thousand events
+  // at a time: the same errors in the same order, without holding a stream
+  // of the whole log (2 GB on a 90 MB CSV).
+  if (!source.log || !source.table) return;
+  auto options = source.options;
+  options.cancelled = cancelled;
+  options.include_case_attributes = true;  // as canonical_stream converts
+  const auto& log = *source.log;
+  constexpr std::size_t kChunkEvents = std::size_t{1} << 14;
+  EventLog chunk;
+  std::size_t next = 0;
+  do {
+    chunk.traces.clear();
+    std::size_t events = 0;
+    while (next < log.traces.size() && (chunk.traces.empty() || events < kChunkEvents)) {
+      events += log.traces[next].events.size();
+      chunk.traces.push_back(log.traces[next++]);
+    }
+    (void)event_log_to_event_stream(chunk, options);
+  } while (next < log.traces.size());
+  // build_native_rows reads flat.events.at(encounter) for each listed row.
+  const std::vector<char> flat_events(log.event_count());
+  const auto rows_count = source.table->rows.size();
+  std::size_t encounter = 0;
+  for (const auto& rows : source.representatives) {
+    for (const auto row : rows) {
+      if (row && *row < rows_count) (void)flat_events.at(encounter);
+      ++encounter;
+    }
+  }
 }
 
 const std::vector<std::optional<EventRecord>>& native_rows(const OriginalSource& source) {

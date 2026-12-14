@@ -1,7 +1,7 @@
 import { RawJsonDetails } from "./RawJsonDetails";
-import {useEffect, useId, useRef, useState} from "react";
+import {useEffect, useId, useMemo, useRef, useState} from "react";
 import {MINING_SOURCE_SELECTORS, miningSourceFormFromDescriptor, type ActiveMiningSourceDescriptor} from "../active-mining-source";
-import {PLAYOUT_ARTIFACTS, PLAYOUT_DFG_MODEL_EXAMPLE, PLAYOUT_OPERATIONS, PLAYOUT_OPERATION_LABELS, PLAYOUT_OPTION_GROUPS, PLAYOUT_PNML_CONTROLS, PLAYOUT_TREE_MODEL_EXAMPLE, PlayoutRequestGate, defaultPlayoutForm, playoutAllTablesCsv, playoutEditOption, playoutModelFormats, playoutModelKind, playoutNeedsLog, playoutOptionGroup, playoutOptions, playoutReport, playoutSummary, playoutTableFileName, playoutXesOnDemand, playoutGeneratedXesFile, playoutGeneratesLog, runPlayoutWorkbench, type PlayoutForm, type PlayoutModelFormat, type PlayoutOperation, type PlayoutOptionKey, type PlayoutRun} from "../playout-workbench";
+import {PLAYOUT_ARTIFACTS, PLAYOUT_DFG_MODEL_EXAMPLE, PLAYOUT_OPERATIONS, PLAYOUT_OPERATION_LABELS, PLAYOUT_OPTION_GROUPS, PLAYOUT_PNML_CONTROLS, PLAYOUT_TREE_MODEL_EXAMPLE, PlayoutRequestGate, playoutLogOverview, defaultPlayoutForm, playoutAllTablesCsv, playoutEditOption, playoutModelFormats, playoutModelKind, playoutNeedsLog, playoutOptionGroup, playoutOptions, playoutReport, playoutSummary, playoutTableFileName, playoutXesOnDemand, playoutGeneratedXesFile, playoutGeneratesLog, runPlayoutWorkbench, type PlayoutForm, type PlayoutModelFormat, type PlayoutOperation, type PlayoutOptionKey, type PlayoutRun} from "../playout-workbench";
 import {diagnosticCsv} from "../model-diagnostics";
 import {nativeCell, nativeJson} from "../native-json";
 import {nativeResponseRequest} from "../native-response";
@@ -81,7 +81,19 @@ function PlayoutInspection({run, failed = false, onOpenLog}: {run: PlayoutRun; f
   // The generated XES is opt-in: a run that did not ask for it asks again when it is downloaded or opened.
   const onDemand = playoutXesOnDemand(run), [xesPending, setXesPending] = useState(false), [xesError, setXesError] = useState<string | null>(null);
   const withXes = async (use: (file: File) => void) => {setXesPending(true); setXesError(null); try {use(await playoutGeneratedXesFile(run));} catch (cause) {setXesError(cause instanceof Error ? cause.message : String(cause));} finally {setXesPending(false);}};
-  return <section className="panel playout-inspection" aria-label={failed ? "Failed original-model playout inspection" : "Returned original-model playout inspection"}>
+  const overview = useMemo(() => failed ? null : playoutLogOverview(run.value), [run.value, failed]);
+  return <>
+  {overview && <section className="panel" aria-label="Generated log">
+    <div className="panel-head"><h2>Generated log</h2><span className="panel-meta">{PLAYOUT_OPERATION_LABELS[run.value.operation]}</span></div>
+    <p><strong>{overview.cases.toLocaleString("en-US")} cases · {overview.events.toLocaleString("en-US")} events · {overview.variantCount.toLocaleString("en-US")} variants</strong> generated from {run.input.model.name}.</p>
+    {onOpenLog && (run.value.exports.generated_xes !== null || onDemand) && <div className="query-actions"><button className="btn-open" disabled={xesPending} onClick={() => void withXes(onOpenLog)}>Open generated log in Minera</button></div>}
+    <h3>Most frequent variants</h3>
+    <ol className="variant-list">{overview.variants.map((variant, index) => <li className="variant" key={index}>
+      <div className="variant-top"><span className="variant-count">{variant.count.toLocaleString("en-US")} {variant.count === 1 ? "case" : "cases"} · {(variant.count / Math.max(1, overview.cases) * 100).toFixed(1)}%</span></div>
+      <div className="align-moves">{variant.activities.map((name, step) => <span className="align-move sync" key={step}>{name}</span>)}</div>
+    </li>)}</ol>
+  </section>}
+  <section className="panel playout-inspection" aria-label={failed ? "Failed original-model playout inspection" : "Returned original-model playout inspection"}>
     <div className="panel-head"><h2>{failed ? "Failed original-model playout" : "Returned original-model playout"}</h2><span className="panel-meta">{PLAYOUT_OPERATION_LABELS[run.value.operation]}</span></div>
     <p>{run.input.model.name} · {String(nativeCell(run.value.input_context, "original_model_bytes"))} original model bytes{run.input.log ? ` · source ${run.input.log.name}` : ""}. Original inputs unchanged: {String(run.value.input_context.model_unchanged && run.value.input_context.source_unchanged)}.</p><p role="status">{playoutSummary(run.value)}</p>
     <details><summary>Exact request and original input hashes</summary><pre>{nativeJson({request, model_sha256: run.input.model_sha256, log_sha256: run.input.log_sha256}, 2)}</pre></details>
@@ -89,5 +101,6 @@ function PlayoutInspection({run, failed = false, onOpenLog}: {run: PlayoutRun; f
       {PLAYOUT_ARTIFACTS.map(artifact => artifact === "generated_xes" && onDemand ? <button className="btn-ghost" key={artifact} disabled={xesPending} onClick={() => void withXes(file => downloadQueryBlob(file, `${prefix}-${artifact}.xes`))}>Download {artifact.replace(/_/g, " ").toUpperCase()}</button> : <button className="btn-ghost" key={artifact} disabled={run.value.exports[artifact] === null} onClick={() => download(run.value.exports[artifact]!, `${artifact}.${artifact.endsWith("pnml") ? "pnml" : artifact.endsWith("ptml") ? "ptml" : artifact.endsWith("dfg") ? "dfg" : "xes"}`, artifact.endsWith("dfg") ? "text/plain" : "application/xml")}>Download {artifact.replace(/_/g, " ").toUpperCase()}</button>)}{onOpenLog && (run.value.exports.generated_xes !== null || onDemand) && <button className="btn-ghost" disabled={xesPending} onClick={() => void withXes(onOpenLog)}>Open generated playout log</button>}
     </div>{xesPending && <p role="status">Requesting the generated log's XES…</p>}{xesError && <p className="error-banner" role="alert">{xesError}</p>}{PLAYOUT_ARTIFACTS.map(artifact => run.value.exports[`${artifact}_error`] && <p key={artifact}>{artifact.replace(/_/g, " ")} export: {run.value.exports[`${artifact}_error`]}</p>)}
     <label className="filters-field"><span>Complete original-model playout inspection table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{shownTables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>{(hiddenTables > 0 || showAllTables) && <label className="query-check"><input type="checkbox" checked={showAllTables} onChange={event => setShowAllTables(event.target.checked)} /> Also list {showAllTables ? "the" : hiddenTables} empty and compact-log carrier tables</label>}<DiagnosticTableView key={table.id} table={table} noun="playout" /><RawJsonDetails summary="Complete original-model playout native JSON" text={run.raw}/>
-  </section>;
+  </section>
+  </>;
 }

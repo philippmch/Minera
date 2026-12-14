@@ -61,6 +61,11 @@ struct PowlDiscoveryOptions {
 // Canonical defaults retain the existing EventLog trace and event order.
 [[nodiscard]] EventLog normalize_powl_event_log(
     const EventLog& event_log, const PowlDiscoveryOptions& options = {});
+// True when normalize_powl_event_log(event_log, options) returns the log as
+// it is (canonical keys, no keyed objects), so callers can read the log
+// instead of a copy (round KJ: a copy of a large upload is gigabytes).
+[[nodiscard]] bool powl_normalization_is_identity(const EventLog& event_log,
+                                                  const PowlDiscoveryOptions& options = {});
 
 [[nodiscard]] PowlNode discover_powl(
     const EventLog& event_log, const PowlDiscoveryOptions& options = {});

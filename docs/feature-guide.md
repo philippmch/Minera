@@ -407,7 +407,7 @@ OCEL files the server generates for download are limited to 128 MiB.
 estimates the memory a mine needs: it counts the CSV's non-blank rows after
 the header (quote-aware) or the XES `<event` start tags (inflating a gzip XES
 as it counts; without zlib a gzip XES is not pre-scanned), and takes 10 KiB
-per event plus 2 KiB per event for every column beyond case, activity,
+per event plus 1 KiB per event for every column beyond case, activity,
 timestamp and resource (for XES, the attribute keys of the first trace and
 its first event). The budget is half of the physical memory, or of the
 container's cgroup limit when lower; `minera_server --mine-memory-budget

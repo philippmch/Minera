@@ -1,5 +1,5 @@
 import {appendNativeMultipartField} from "./native-multipart";
-import { backendFetch } from "./backend-fetch";
+import { backendFetch, OMIT_PREPARED_LOG_HEADER } from "./backend-fetch";
 import {activeMiningSourceTables} from "./active-mining-source";
 import {isWorkflowInputTable, type WorkflowInputTable} from "./workflow-input-workbench";
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
@@ -47,7 +47,7 @@ export const TOKEN_REPLAY_XES_BOOLEAN_CONTROLS = [
   ["xes_reverse_sort","Reverse XES timestamp sort"],
 ] as const;
 export const defaultTokenReplayWorkbenchForm = (): TokenReplayWorkbenchForm => ({
-  variant:"forward", adapter:"log", importFields:{}, replayFields:{token_replay_enable_pltr_fitness:"true"},
+  variant:"forward", adapter:"log", importFields:{}, replayFields:{token_replay_enable_pltr_fitness:"false"},
 });
 /** Source selectors are exact strings; this carrier is separate from replay-specific options. */
 export function tokenReplayInputFields(form: Pick<TokenReplayWorkbenchForm, "inputFormat" | "miningSelectors">): Array<[string,string]> {
@@ -175,10 +175,12 @@ export interface TokenReplayWorkbenchRun {
   inputs:{log:File;model:File;log_sha256:string;model_sha256:string};
 }
 async function fileHash(file:File):Promise<string>{return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await file.arrayBuffer())),byte=>byte.toString(16).padStart(2,"0")).join("");}
-export async function runTokenReplayWorkbench(log:File,model:File,form:TokenReplayWorkbenchForm,signal?:AbortSignal):Promise<TokenReplayWorkbenchRun>{
+/** `includePreparedLog` asks for the prepared log's echo too (most of the
+ * response: 58 MB on a 4 MB log), which the app leaves out. */
+export async function runTokenReplayWorkbench(log:File,model:File,form:TokenReplayWorkbenchForm,signal?:AbortSignal,includePreparedLog=false):Promise<TokenReplayWorkbenchRun>{
   const fields=tokenReplayWorkbenchFields(form,log.name);const [logHash,modelHash]=await Promise.all([fileHash(log),fileHash(model)]);
   signal?.throwIfAborted();const body=new FormData();body.append("log",log);body.append("model",model);fields.forEach(([key,value])=>appendNativeMultipartField(body,key,value));
-  const path="/api/replay-token-workbench";const response=await backendFetch(path,{method:"POST",body,signal});
+  const path="/api/replay-token-workbench";const response=await backendFetch(path,{method:"POST",body,signal,...(includePreparedLog?{}:{headers:{[OMIT_PREPARED_LOG_HEADER]:"1"}})});
   const value=await readNativeResponse(response,{path,fields});
   signal?.throwIfAborted();
   if(!response.ok)throw new Error(object(value)&&typeof value.error==="string"?value.error:`Token replay failed (${response.status}).`);
@@ -187,7 +189,9 @@ export async function runTokenReplayWorkbench(log:File,model:File,form:TokenRepl
   if(value.variant!==form.variant||input.adapter!==form.adapter||input.dataset!==log.name||input.model!==model.name||input.log_bytes!==log.size||input.model_bytes!==model.size||
       (value.variant==="forward"&&(value.full_result?.type==="tuple")!==(form.replayFields.token_replay_enable_pltr_fitness==="true")))throw new Error("The replay response does not match the submitted inputs and options.");
   if (form.inputFormat === "table" && input.origin !== "uploaded_typed_table") throw new Error("The native result did not retain the uploaded typed source.");
-  return {value,raw:nativeResponseJson(value),fields,tables:tokenReplayWorkbenchTables(value,fields),inputs:{log,model,log_sha256:logHash,model_sha256:modelHash}};
+  // The tables cover every native member (seconds on a large log): built when first read.
+  let tables:DiagnosticTable[]|undefined;
+  return {value,raw:nativeResponseJson(value),fields,get tables(){return tables??=tokenReplayWorkbenchTables(value,fields);},inputs:{log,model,log_sha256:logHash,model_sha256:modelHash}};
 }
 export function tokenReplayWorkbenchReport(run:TokenReplayWorkbenchRun):string{
   const metadata=(file:File,sha256:string)=>({name:file.name,size:file.size,last_modified:file.lastModified,sha256});

@@ -63,6 +63,22 @@ inline std::string datetime_message(std::string message) {
   return message;
 }
 
+// The records of the case column alone, as diagnostics_records gives them:
+// pandas_frame_records and polars_copy_records type each column on its own,
+// and copying every column of a large upload's frame cost more than a
+// gigabyte (round KJ).
+inline std::vector<std::vector<minera::EventAttribute>> column_records(const minera::EventTable& table,
+                                                                       std::size_t at, const std::string& key) {
+  std::vector<std::vector<minera::EventAttribute>> records;
+  records.reserve(table.rows.size());
+  for (const auto& row : table.rows) {
+    auto cell = at < row.size() && row[at] ? *row[at] : minera::detail::diagnostics_nan_cell();
+    cell.key = key;
+    records.emplace_back().push_back(std::move(cell));
+  }
+  return records;
+}
+
 }  // namespace frame_case_groups_detail
 
 // pm4py's Declare on an XES upload's pandas frame meets the cases as
@@ -85,13 +101,13 @@ inline std::optional<std::vector<std::vector<std::size_t>>> frame_case_np_unique
   const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
   if (column == table.columns.end()) return std::nullopt;
   const auto at = static_cast<std::size_t>(column - table.columns.begin());
-  auto records = minera::detail::diagnostics_records(table.columns, table.rows);
+  auto records = frame_case_groups_detail::column_records(table, at, case_key);
   minera::detail::pandas_frame_records(records);
   std::vector<Scalar> cases;
   cases.reserve(records.size());
   bool numbers = true, bools = true, dates = false, any_date = false;
   for (const auto& record : records) {
-    cases.push_back(minera::python::from_attribute(record[at]));
+    cases.push_back(minera::python::from_attribute(record[0]));
     // A gap is pandas' NaN (a float64 column's or an object column's).
     if (minera::python::is_missing(cases.back())) cases.back() = minera::python::real(std::nan(""));
     const auto& value = cases.back();
@@ -232,14 +248,14 @@ inline std::optional<minera::EventTable> frame_case_regrouped(const minera::Even
   const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
   if (column == table.columns.end()) return std::nullopt;
   const auto at = static_cast<std::size_t>(column - table.columns.begin());
-  auto records = minera::detail::diagnostics_records(table.columns, table.rows);
+  auto records = frame_case_groups_detail::column_records(table, at, case_key);
   minera::detail::pandas_frame_records(records);
   if (polars) minera::detail::polars_copy_records(records);
   std::vector<std::vector<std::size_t>> groups;
   if (polars) {
     std::map<std::string, std::size_t> group_of;
     for (std::size_t row = 0; row < records.size(); ++row) {
-      const auto value = minera::python::from_attribute(records[row][at]);
+      const auto value = minera::python::from_attribute(records[row][0]);
       const auto identity = minera::python::is_missing(value) ? std::string("null") : minera::python::identity(value);
       const auto [found, added] = group_of.emplace(identity, groups.size());
       if (added) groups.emplace_back();
@@ -250,7 +266,7 @@ inline std::optional<minera::EventTable> frame_case_regrouped(const minera::Even
     keys.reserve(records.size());
     bool any_date_object = false;
     for (const auto& record : records) {
-      keys.push_back({minera::python::from_attribute(record[at])});
+      keys.push_back({minera::python::from_attribute(record[0])});
       any_date_object = any_date_object || keys.back().front().kind == minera::python::Scalar::Kind::kDate;
     }
     std::vector<minera::python::Group> grouped;

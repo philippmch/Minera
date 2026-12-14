@@ -1,3 +1,4 @@
+import {alignmentOverview, overviewNumber, type AlignmentOverview} from "./alignment-overview";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch } from "./backend-fetch";
 import {diagnosticCsv, nativeObjectTables, type DiagnosticTable} from "./model-diagnostics";
@@ -261,4 +262,17 @@ export function processTreeAlignmentSummary(value: ProcessTreeAlignmentWorkbench
   const result = value.result!;
   if (!result.computed || !result.completed) return `Incomplete process-tree alignment${result.timed_out ? " · time limit reached" : ""}${result.exhausted ? " · search bound reached" : ""}. Every stored score, move and diagnostic remains inspectable.`;
   return `${result.variant} · ${result.traces.length} returned trace alignments · total cost ${nativeCell(result, "total_cost")} · fitness ${nativeCell(result, "fitness")}.`;
+}
+
+/** The returned trace alignments as the Conformance view's alignment result
+ * (round KJ, alignment-overview.ts). Null when nothing was computed. */
+export function processTreeAlignmentOverview(result: NativeProcessTreeAlignment | null): AlignmentOverview | null {
+  if (!result || !result.computed) return null;
+  return alignmentOverview(result.traces.map(trace => ({
+    activities: trace.trace, count: 1, cost: trace.cost, fitness: overviewNumber(trace.fitness),
+    moves: trace.moves.filter(move => move.type !== "UNKNOWN").map(move => {
+      const name = move.type === "log" ? move.log_activity : move.type === "model" ? move.model_activity : move.activity;
+      return {type: move.type as "sync" | "log" | "model", name: move.type === "model" && name === "" ? null : name};
+    }),
+  })), {fitness: overviewNumber(result.fitness), exhausted: result.exhausted});
 }

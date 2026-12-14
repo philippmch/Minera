@@ -1488,6 +1488,10 @@ static EventLog import_xes_impl(
     }
     event_slots.clear();
     current_event.input_order = input_order++;
+    // The selected cells were moved out above; drop the spare capacity the
+    // attribute list grew while reading (round KJ: on a 97 MB log about a
+    // third of the server's memory was unused vector capacity).
+    current_event.attributes.shrink_to_fit();
     current_trace.events.push_back(std::move(current_event));
     current_event = Event{};
     in_event = false;
@@ -1507,6 +1511,8 @@ static EventLog import_xes_impl(
       event.case_id_state = current_trace.case_id_state;
       event.case_id_source_key = current_trace.case_id_source_key;
     }
+    current_trace.events.shrink_to_fit();
+    current_trace.attributes.shrink_to_fit();
     log.traces.push_back(std::move(current_trace));
     current_trace = Trace{};
     case_match_rank = 0;

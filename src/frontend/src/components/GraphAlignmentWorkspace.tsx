@@ -1,12 +1,12 @@
 import { RawJsonDetails } from "./RawJsonDetails";
 import {SavedDfgProjectionWorkspace} from "./SavedDfgProjectionWorkspace";
 import {miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
-import {useEffect, useRef, useState} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 import {
   GRAPH_ALIGNMENT_CONTROLS, GRAPH_ALIGNMENT_DFG_EXAMPLE, GRAPH_ALIGNMENT_INPUT_FORMATS, GRAPH_ALIGNMENT_INPUT_SHAPES,
   GRAPH_ALIGNMENT_MODES, GRAPH_ALIGNMENT_PNML_CONTROLS, GRAPH_ALIGNMENT_PROJECTIONS, GRAPH_ALIGNMENT_TRACE_EXAMPLE,
   GraphAlignmentRequestGate, defaultGraphAlignmentForm, graphAlignmentAllTablesCsv, graphAlignmentArtifactFile,
-  graphAlignmentReport, graphAlignmentSucceeded, graphAlignmentSummary, runGraphAlignmentWorkbench,
+  graphAlignmentOverview, graphAlignmentReport, graphAlignmentSucceeded, graphAlignmentSummary, runGraphAlignmentWorkbench,
   type GraphAlignmentControl, type GraphAlignmentForm, type GraphAlignmentMode, type GraphAlignmentRun,
 } from "../graph-alignment-workbench";
 import {TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS} from "../token-replay-workbench";
@@ -16,6 +16,8 @@ import {nativeCell, nativeJson} from "../native-json";
 import {nativeResponseRequest} from "../native-response";
 import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
+import {AlignmentResultView} from "./Conformance";
+import {type MineraExport} from "../types";
 
 interface ModeState {form: GraphAlignmentForm; input: File | null; model: File | null; completed: GraphAlignmentRun | null; failed: GraphAlignmentRun | null;}
 const modeLabel = (mode: GraphAlignmentMode) => mode === "DFG_CLASSIC" ? "Classic DFG alignment" : "Maximal decomposed Petri alignment";
@@ -119,8 +121,15 @@ function GraphAlignmentInspection({run, incomplete = false}: {run: GraphAlignmen
   const request = nativeResponseRequest(run.value) ?? {path: "/api/align-graph-workbench", fields: run.fields};
   const prefix = `minera-${run.value.mode.toLowerCase()}${incomplete ? "-incomplete" : ""}`;
   const download = (text: string, suffix: string, type = "application/json") => downloadQueryBlob(new Blob([workflowInputNativeBytes(text)], {type}), `${prefix}-${suffix}`);
-  return <section className="panel" aria-label={incomplete ? "Incomplete graph alignment inspection" : "Complete graph alignment inspection"}>
-    <div className="panel-head"><h2>{incomplete ? "Incomplete or failed graph alignment attempt" : "Complete graph alignment result"}</h2><span className="panel-meta">{modeLabel(run.value.mode)}</span></div>
+  const overview = useMemo(() => incomplete ? null : graphAlignmentOverview(run.value), [run.value, incomplete]);
+  return <>
+  {overview && <section className="panel" aria-label="Graph alignment result">
+    <div className="panel-head"><h2>{run.value.mode === "DFG_CLASSIC" ? "DFG alignment" : "Decomposed Petri alignment"}</h2><span className="panel-meta">{modeLabel(run.value.mode)}</span></div>
+    <p>{run.inputs.input.name} against {run.inputs.model.name}: {overview.alignments.trace_count.toLocaleString("en-US")} cases aligned.{run.value.mode === "DFG_CLASSIC" ? " Costs count deviating moves." : ""}</p>
+    <AlignmentResultView data={{activities: overview.activities.map(name => ({name}))} as unknown as MineraExport} alignments={overview.alignments} />
+  </section>}
+  <section className="panel" aria-label={incomplete ? "Incomplete graph alignment inspection" : "Complete graph alignment inspection"}>
+    <div className="panel-head"><h2>{incomplete ? "Incomplete or failed graph alignment attempt" : "All result tables and downloads"}</h2><span className="panel-meta">{modeLabel(run.value.mode)}</span></div>
     <p>{run.inputs.input.name} against {run.inputs.model.name} · {run.value.input_shape}. Checked cases: {run.value.input_context.checked_case_count === null ? "unknown" : String(nativeCell(run.value.input_context, "checked_case_count"))}; checked events: {run.value.input_context.checked_event_count === null ? "unknown" : String(nativeCell(run.value.input_context, "checked_event_count"))}.</p>
     <p role="status">{graphAlignmentSummary(run.value)}</p>
     <details><summary>Exact graph alignment request and original file hashes</summary><pre>{nativeJson({request, input_sha256: run.inputs.input_sha256, model_sha256: run.inputs.model_sha256}, 2)}</pre></details>
@@ -139,5 +148,6 @@ function GraphAlignmentInspection({run, incomplete = false}: {run: GraphAlignmen
     <label className="filters-field"><span>Graph alignment result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
     <DiagnosticTableView key={table.id} table={table} noun="alignment" />
     <RawJsonDetails summary="Complete graph alignment native JSON" text={run.raw}/>
-  </section>;
+  </section>
+  </>;
 }

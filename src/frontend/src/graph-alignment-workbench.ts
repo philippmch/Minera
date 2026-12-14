@@ -1,3 +1,4 @@
+import {alignmentOverview, overviewNumber, type AlignmentOverview} from "./alignment-overview";
 import {appendNativeMultipartField} from "./native-multipart";
 import { backendFetch } from "./backend-fetch";
 import { diagnosticCsv, nativeObjectTables, type DiagnosticTable } from "./model-diagnostics";
@@ -271,3 +272,38 @@ export function graphAlignmentSucceeded(value: GraphAlignmentWorkbench): boolean
   if (!value.executed || !value.result) return false;
   return value.mode === "DFG_CLASSIC" ? "alignments" in value.result ? value.result.alignments.every(trace => trace.computed) : (value.result as DfgNativeTraceAlignment).computed : (value.result as DecomposedNativeAlignment | DecomposedNativeTraceAlignment).complete;
 }
+
+/** The returned alignments as the Conformance view's alignment result (round
+ * KJ, alignment-overview.ts): DFG moves name ">>" for the missing side;
+ * decomposed moves leave it null, and a model move without a label is
+ * silent. Null when nothing was computed. */
+export function graphAlignmentOverview(value: GraphAlignmentWorkbench): AlignmentOverview | null {
+  const result = value.result;
+  if (!result || value.error !== null) return null;
+  const skip = (side: string | null) => side === null || side === ">>";
+  if ("alignments" in result) {
+    const traces = result.alignments.filter(trace => trace.computed).map(trace => ({
+      activities: trace.alignment.filter(move => !skip(move.log)).map(move => move.log), count: 1,
+      cost: overviewNumber(trace.cost), fitness: overviewNumber(trace.fitness),
+      moves: trace.alignment.map(move => skip(move.model) ? {type: "log" as const, name: move.log} : skip(move.log) ? {type: "model" as const, name: move.model} : {type: "sync" as const, name: move.log}),
+    }));
+    // pm4py's DFG costs count 10,000 per deviation; the tool shows deviations.
+    for (const trace of traces) trace.cost = trace.moves.filter(move => move.type !== "sync").length;
+    return traces.length ? alignmentOverview(traces) : null;
+  }
+  if ("traces" in result) {
+    const traces = result.traces.map(trace => ({
+      activities: trace.activities, count: trace.count, cost: overviewNumber(trace.cost), fitness: overviewNumber(trace.fitness),
+      moves: trace.alignment.map(move => {
+        // pm4py's pairs: (">>", label) a model move, (">>", None) a silent one, (label, ">>") a log move.
+        const logSkip = move.log === null || move.log === ">>";
+        if (!logSkip && move.model !== null && move.model !== ">>") return {type: "sync" as const, name: move.log};
+        if (!logSkip) return {type: "log" as const, name: move.log};
+        return {type: "model" as const, name: move.model === ">>" ? null : move.model};
+      }),
+    }));
+    return traces.length ? alignmentOverview(traces, {fitness: overviewNumber(result.fitness), exhausted: result.exhausted}) : null;
+  }
+  return null;
+}
+

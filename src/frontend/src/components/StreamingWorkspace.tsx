@@ -15,6 +15,7 @@ import { DeclareStreamChart } from "./DeclareStreamChart";
 import { LiveStreamingInspection } from "./LiveStreamingInspection";
 import { ReaderStreamWorkspace } from "./ReaderStreamWorkspace";
 import { type CsvOptions } from "../api";
+import { csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "../app-logic";
 import { LIVE_XES_VARIANTS, defaultLiveImport, createLiveSession, getLiveSession, appendLiveSession, actLiveSession, listLiveSessions, formFromLive, importsFromLive, releaseLiveSessionQuietly, type LiveRun, type LiveSnapshot, type LiveAction, type LiveImportForm } from "../live-stream-workspace";
 
 export function StreamingWorkspace({ file = null, sourceFormat, busy = false, data, onOpen }: { file?: File | null; sourceFormat?:"auto"|"table"; busy?: boolean; data?:MineraExport;onOpen?:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void }) {
@@ -49,6 +50,14 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
   const upload = (role: "log" | "model", value: File | null) => {
     cancel(); setRun(null); setError(null);
     if (role === "log") {setLog(value);setBatchFormat(/\.xes(?:\.gz)?$/i.test(value?.name??"")?"xes":"csv");} else setModel(value);
+    // Round KJ: pm4py, Disco or ProM headers ("case:concept:name", "Case ID", ...) fill the blank column fields, as on the start page.
+    if (role === "log" && value && /\.csv$/i.test(value.name)) void value.slice(0, 1 << 16).text().then(sample => {
+      const header = csvHeaderLine(sample), names = csvHeaderNames(header, delimiterForHeader(value.name, header) ?? ","), suggested = suggestCsvColumns(names);
+      // The streaming adapter reads `activity` and `timestamp` only; pm4py's XES-style names need naming.
+      if (!suggested.activityColumn && !names.includes("activity") && names.includes("concept:name")) suggested.activityColumn = "concept:name";
+      if (!suggested.timestampColumn && !names.includes("timestamp") && names.includes("time:timestamp")) suggested.timestampColumn = "time:timestamp";
+      setForm(previous => ({...previous, caseColumn: previous.caseColumn || suggested.caseColumn || "", activityColumn: previous.activityColumn || suggested.activityColumn || "", timestampColumn: previous.timestampColumn || suggested.timestampColumn || ""}));
+    }).catch(() => undefined);
   };
   const remember=(id:string)=>{setConnectionId(id);writeStored("minera.liveStreamSession",id);};
   const liveOperation=async(operation:(signal:AbortSignal)=>Promise<LiveRun>)=>{
@@ -157,6 +166,7 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
     {mode==="fresh"&&run && selected && <section className="panel streaming-inspection">
       <div className="panel-head"><h2>Streaming data</h2><span className="panel-meta">{run.method} · {selection} · {selected.count} rows</span></div>
       <p>Parsed events: {run.result.input.parsed_events} · Processed events: {run.result.family === "STREAMING_DFG" ? run.result.events : run.result.total_events_processed} · Order: {run.result.input.event_order}</p>
+      {Number(run.result.input.parsed_events) > 0 && Number(run.result.family === "STREAMING_DFG" ? run.result.events : run.result.total_events_processed) === 0 && <p className="error-banner" role="note">None of the {String(run.result.input.parsed_events)} parsed events was processed: the stream found no case or activity in them. Name the case and activity columns of this file above and run again.</p>}
       <div className="query-actions">
         <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([run.raw], { type: "application/json" }), "minera-streaming-data.json")}>Download native streaming data</button>
         <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([run.report_json], { type: "application/json" }), "minera-streaming-report.json")}>Download streaming report</button>

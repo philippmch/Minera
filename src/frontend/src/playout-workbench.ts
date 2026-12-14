@@ -163,3 +163,25 @@ export async function playoutGeneratedXesFile(run: PlayoutRun, signal?: AbortSig
   return playoutXesFile(again);
 }
 export function playoutSummary(value: PlayoutWorkbench): string {if (value.error) return `Playout ${value.error.type}: ${value.error.message}. Original inputs and any returned native values remain inspectable.`; const result = value.result; if (!result) return "No native result was returned."; if (result.type === "weights") return `Native fitting returned ${result.value.length} transition weights. No playout was requested.`; if (result.type === "visited") return `Native visited-element execution returned ${result.value.traces.length} traces. Search truncated: ${String(result.value.truncated)}; trace limit: ${String(result.value.trace_limit_reached)}; state limit: ${String(result.value.state_limit_reached)}.`; if (result.type === "dfg_result") return `Native DFG ${result.value.variant.name} returned ${result.value.counts.length} activity-word counts. Complete: ${String(result.value.complete)}; interrupted: ${String(result.value.interrupted)}; completed traces: ${nativeCell(result.value, "completed_traces")}; truncated traces: ${nativeCell(result.value, "truncated_traces")}.`; if (result.type === "tree_result") return `Native tree playout returned a complete event log and ${result.value.trace_strings.length} stored activity words. Enumeration truncated: ${String(result.value.truncated)}.`; return "The requested native log-returning function returned its complete event log.";}
+
+/** The generated log in plain terms (round KJ): cases, events and the most
+ * frequent variants, so a playout opens on what it generated rather than a
+ * table of native events. Null when the run returned no log. */
+export interface PlayoutLogOverview {cases: number; events: number; variantCount: number; variants: Array<{activities: string[]; count: number}>;}
+export function playoutLogOverview(value: PlayoutWorkbench, top = 10): PlayoutLogOverview | null {
+  const result = value.result;
+  const log = !result ? null : result.type === "event_log" ? result.value : result.type === "dfg_result" || result.type === "tree_result" ? result.value.log : null;
+  if (!log || !object(log.native_state) || !Array.isArray(log.native_state.traces)) return null;
+  const state = log.native_state, traces = state.traces as unknown[], counts = new Map<string, {activities: string[]; count: number}>();
+  let events = 0;
+  for (const trace of traces) {
+    if (!object(trace)) continue;
+    const activities = expandPlayoutEvents(state, trace).map(event => object(event) && typeof event.activity === "string" ? event.activity : "?");
+    events += activities.length;
+    const key = JSON.stringify(activities), known = counts.get(key);
+    if (known) known.count += 1; else counts.set(key, {activities, count: 1});
+  }
+  const variants = [...counts.values()].sort((left, right) => right.count - left.count);
+  return {cases: traces.length, events, variantCount: variants.length, variants: variants.slice(0, top)};
+}
+

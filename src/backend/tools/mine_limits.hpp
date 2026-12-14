@@ -33,7 +33,9 @@
 #include <utility>
 
 constexpr std::uint64_t kMineBytesPerEvent = 10 * 1024;
-constexpr std::uint64_t kMineBytesPerExtraColumn = 2 * 1024;
+// Round KJ: measured about 0.7 KB per extra column at the peak of a 15-column
+// CSV (326k events); 2 KB refused logs that load in half the budget.
+constexpr std::uint64_t kMineBytesPerExtraColumn = 1024;
 // Columns the per-event figure already includes.
 constexpr std::uint64_t kMineBaseColumns = 4;
 

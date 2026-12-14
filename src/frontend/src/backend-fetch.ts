@@ -51,6 +51,9 @@ export function backendFetchArgumentError(init: RequestInit | undefined): string
   return null;
 }
 
+/** Asks the standalone token replay and Petri alignment routes to leave the
+ * prepared log's echo out of their response (round KJ). */
+export const OMIT_PREPARED_LOG_HEADER = "X-Minera-Omit-Prepared-Log";
 export async function backendFetch(...args: Parameters<typeof fetch>): Promise<Response> {
   const problem = backendFetchArgumentError(args[1]);
   if (problem) throw new TypeError(problem);

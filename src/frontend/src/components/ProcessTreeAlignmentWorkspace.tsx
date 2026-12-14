@@ -5,7 +5,7 @@ import {
   TREE_ALIGNMENT_CONTROLS, TREE_ALIGNMENT_CONVERSIONS, TREE_ALIGNMENT_INPUT_FORMATS, TREE_ALIGNMENT_INPUT_SHAPES,
   TREE_ALIGNMENT_MODEL_EXAMPLE, TREE_ALIGNMENT_MODEL_FORMATS, TREE_ALIGNMENT_TRACE_EXAMPLE, TREE_ALIGNMENT_VARIANTS,
   ProcessTreeAlignmentRequestGate, defaultProcessTreeAlignmentForm, processTreeAlignmentAllTablesCsv,
-  processTreeAlignmentArtifactFile, processTreeAlignmentReport, processTreeAlignmentSucceeded, processTreeAlignmentSummary,
+  processTreeAlignmentArtifactFile, processTreeAlignmentOverview, processTreeAlignmentReport, processTreeAlignmentSucceeded, processTreeAlignmentSummary,
   processTreeAlignmentTableFileName, processTreeAlignmentTreeGraph, runProcessTreeAlignmentWorkbench,
   type ProcessTreeAlignmentForm, type ProcessTreeAlignmentRun, type TreeAlignmentControl,
 } from "../process-tree-alignment-workbench";
@@ -17,6 +17,8 @@ import {nativeResponseRequest} from "../native-response";
 import {downloadQueryBlob} from "../log-query";
 import {DiagnosticTableView} from "./ModelDiagnosticsInspection";
 import {ModelGraph} from "./ModelGraph";
+import {AlignmentResultView} from "./Conformance";
+import {type MineraExport} from "../types";
 
 const variantLabels = {SEARCH_GRAPH_PT: "Search graph", DYNAMIC_PROGRAMMING: "Dynamic programming", MILP: "MILP", APPROXIMATED_ORIGINAL: "Approximated original"};
 const inputLabels = {auto: "CSV / TSV / XES / gzip XES", table: "Typed EventTable JSON", trace_words: "Literal trace words JSON"};
@@ -98,10 +100,16 @@ function TreeAlignmentInspection({run, failed = false}: {run: ProcessTreeAlignme
   const graph = useMemo(() => processTreeAlignmentTreeGraph(run.value.model_context.native_tree), [run.value]);
   const request = nativeResponseRequest(run.value) ?? {path: "/api/align-process-tree-workbench", fields: run.fields}, prefix = `minera-tree-alignment-${run.value.variant.toLowerCase()}${failed ? "-incomplete" : ""}`;
   const download = (text: string, suffix: string, type = "application/json") => downloadQueryBlob(new Blob([workflowInputNativeBytes(text)], {type}), `${prefix}-${suffix}`);
+  const overview = useMemo(() => failed ? null : processTreeAlignmentOverview(run.value.result), [run.value, failed]);
   return <>
+    {overview && <section className="panel" aria-label="Process tree alignment result">
+      <div className="panel-head"><h2>Process tree alignment</h2><span className="panel-meta">{run.value.variant}</span></div>
+      <p>{run.inputs.input.name} against {run.inputs.model.name}: {overview.alignments.trace_count.toLocaleString("en-US")} cases aligned.</p>
+      <AlignmentResultView data={{activities: overview.activities.map(name => ({name}))} as unknown as MineraExport} alignments={overview.alignments} />
+    </section>}
     <ModelGraph graph={graph} title="Original normative process tree" />
     <section className="panel" aria-label={failed ? "Incomplete tree alignment inspection" : "Complete tree alignment inspection"}>
-      <div className="panel-head"><h2>{failed ? "Incomplete or failed tree alignment attempt" : "Complete process-tree alignment result"}</h2><span className="panel-meta">{run.value.variant}</span></div>
+      <div className="panel-head"><h2>{failed ? "Incomplete or failed tree alignment attempt" : "All result tables and downloads"}</h2><span className="panel-meta">{run.value.variant}</span></div>
       <p>{run.inputs.input.name} against {run.inputs.model.name} · {run.value.input_shape}. Checked cases: {run.value.input_context.checked_case_count === null ? "unknown" : String(nativeCell(run.value.input_context, "checked_case_count"))}; checked events: {run.value.input_context.checked_event_count === null ? "unknown" : String(nativeCell(run.value.input_context, "checked_event_count"))}.</p>
       <p role="status">{processTreeAlignmentSummary(run.value)}</p>
       {run.value.result?.diagnostics.message && <p>{run.value.result.diagnostics.message}</p>}

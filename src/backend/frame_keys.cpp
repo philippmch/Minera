@@ -366,6 +366,7 @@ EventLog frame_slice_cases(const EventLog& frame) {
     if (found == extent.end()) continue;
     Trace copy;
     copy_trace_context(trace, copy);
+    copy.events.reserve(found->second.second);
     for (std::size_t i = found->second.first; i < found->second.first + found->second.second; ++i)
       copy.events.push_back(rows[i].event);
     cases.traces.push_back(std::move(copy));
