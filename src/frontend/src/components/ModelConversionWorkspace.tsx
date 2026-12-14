@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {useEffect, useMemo, useRef, useState} from "react";
 import {
   MODEL_CONVERSION_ARTIFACTS, MODEL_CONVERSION_OPERATIONS, MODEL_CONVERSION_PNML_CONTROLS, MODEL_CONVERSION_POWL_EXAMPLE,
@@ -89,7 +90,7 @@ function ModelConversionInspection({run, failed = false}: {run: ModelConversionR
       {MODEL_CONVERSION_ARTIFACTS.map(artifact => run.value.exports[`${artifact}_error`] && <p key={artifact}>{artifact.replace(/_/g, " ")} export: {run.value.exports[`${artifact}_error`]}</p>)}
       <label className="filters-field"><span>Complete model inspection table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="model operation" />
-      <details><summary>Complete model operation native JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete model operation native JSON" text={run.raw}/>
     </section>
   </>;
 }

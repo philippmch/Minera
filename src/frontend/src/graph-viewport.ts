@@ -78,3 +78,16 @@ export function readableViewBox(full: ViewBox, rect: ViewportRect, centerX = ful
   const x = Math.min(Math.max(centerX - w / 2, full.x), full.x + full.w - w);
   return { x, y: full.y, w, h };
 }
+
+/**
+ * The first view of a left-to-right model graph that is too large to read
+ * when fitted: its left edge at a legible scale, vertically centred on the
+ * start node (a wide rank can push the start far below the top).
+ */
+export function readableViewBoxAt(full: ViewBox, rect: ViewportRect, anchorY: number, maxScale = 1.35): ViewBox {
+  if (!usable(full, rect) || fit(full, rect).scale <= maxScale) return full;
+  const w = Math.min(full.w, rect.width * maxScale);
+  const h = Math.min(full.h, rect.height * maxScale);
+  const y = Math.min(Math.max(anchorY - h / 2, full.y), full.y + full.h - h);
+  return { x: full.x, y, w, h };
+}

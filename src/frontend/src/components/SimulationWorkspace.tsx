@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { defaultSimulationInputs, runSimulationWorkspace, type SimulationInputs, type SimulationRun } from "../simulation-workspace";
 import type { MonteCarloOptions } from "../types";
@@ -119,6 +120,6 @@ function SimulationInspection({ run, onOpenLog, onOpenUnderlying }: { run: Simul
     {shown.length?<svg role="img" aria-label="Simulation occupancy timeline" viewBox={`0 0 940 ${Math.max(90,shown.length*16+50)}`}><text x="80" y="16">{low} epoch seconds</text><text x="900" y="16" textAnchor="end">{high} epoch seconds</text>{shown.map((interval,i)=><g key={i}><text x="8" y={40+i*16}>#{intervalPage*100+i}</text><line x1={scale(interval.start)} x2={scale(interval.end)} y1={36+i*16} y2={36+i*16} stroke="currentColor" strokeWidth="4"/><circle cx={scale(interval.start)} cy={36+i*16} r="2"/><title>{nativeJson(interval)}</title></g>)}</svg>:<p>This native element has no intervals.</p>}
     {intervals.length>100&&<div className="query-actions"><button className="btn-ghost" disabled={!intervalPage} onClick={()=>setIntervalPage(value=>value-1)}>Previous interval page</button><span>{intervalPage+1} / {Math.ceil(intervals.length/100)}</span><button className="btn-ghost" disabled={(intervalPage+1)*100>=intervals.length} onClick={()=>setIntervalPage(value=>value+1)}>Next interval page</button></div>}
     <PetriNet layout={layout} heading="Simulation workflow indices" title={run.value.miner} disconnectedDescription="transitions with no incident arcs" />
-    <details><summary>Complete native simulation response</summary><pre>{run.raw}</pre></details>
+    <RawJsonDetails summary="Complete native simulation response" text={run.raw}/>
   </section>;
 }

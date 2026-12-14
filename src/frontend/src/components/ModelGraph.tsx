@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
 import { modelGraphLayout, type ModelGraph as Graph } from "../model-graph";
 
 export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight" }: { graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string }) {
@@ -8,7 +9,12 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
   const svg = useRef<SVGSVGElement>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
   const arrow = useId().replace(/:/g, "") + "arrow";
-  useEffect(() => setView(layout.fit), [layout.fit]);
+  // A large model opens on its start at a readable size; Fit shows all of it.
+  useLayoutEffect(() => {
+    const element = svg.current; if (!element) { setView(layout.fit); return; }
+    const rect = element.getBoundingClientRect(), start = layout.nodes.find(node => node.start) ?? layout.nodes[0];
+    setView(style === "flow" && start ? readableViewBoxAt(layout.fit, rect, start.y) : readableViewBox(layout.fit, rect));
+  }, [layout.fit]);
   useEffect(() => {
     const element = svg.current; if (!element) return;
     const wheel = (event: WheelEvent) => {

@@ -141,8 +141,10 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
       )}
 
       <footer className="landing-note">
-        CSV logs need <code>case_id</code>, <code>activity</code> and optionally <code>timestamp</code>,{" "}
-        <code>resource</code> and <code>lifecycle</code> columns. JSON exports from <code>minera_export</code> open here too.
+        CSV logs need a case, an activity and ideally a timestamp column. Common names are recognised
+        (<code>case_id</code>, <code>Case ID</code>, <code>case:concept:name</code>, <code>Activity</code>,{" "}
+        <code>Timestamp</code>, also in German, Dutch, Spanish and French), as are comma, semicolon and tab
+        separators and European dates. JSON exports from <code>minera_export</code> open here too.
       </footer>
     </div>
   );

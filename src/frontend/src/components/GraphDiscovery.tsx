@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import { useEffect, useRef, useState } from "react";
 import { FOOTPRINTS_DISCOVERY_VARIANTS, FOOTPRINTS_CONFORMANCE_VARIANTS, type FootprintsModelVariant, type MineraExport } from "../types";
 import { defaultFootprintsForm, defaultTransitionForm, runGraphDiscovery, type FootprintsForm, type TransitionForm, type GraphDiscoveryFamily, type GraphDiscoveryRun } from "../graph-discovery";
@@ -55,7 +56,7 @@ function GraphInspection({run}:{run:GraphDiscoveryRun}) {
       <p>Original source: {value.source.case_count} cases · {value.source.event_count} events. Analysis source: {value.analysis_source.case_count} cases · {value.analysis_source.event_count} events ({value.analysis_source.origin}). The complete native model, relation order, trace results, state identities and optional traversal references remain available.</p>
       <div className="query-actions"><button className="btn-ghost" onClick={()=>download(run.raw,'minera-graph-discovery.json')}>Download complete graph discovery JSON</button><button className="btn-ghost" onClick={()=>download(run.report,'minera-graph-discovery-report.json')}>Download graph discovery report</button><button className="btn-ghost" onClick={()=>download(nativeJson(value.result),'minera-discovered-graph-analysis.json')}>Download graph analysis JSON</button>{value.model_footprint&&<button className="btn-ghost" onClick={()=>download(nativeJson(value.model_footprint),'minera-compared-model-footprint.json')}>Download compared model footprint</button>}</div>
       <label>Graph discovery result table<select value={table.id} onChange={event=>setSelected(event.target.value)}>{run.tables.map(item=><option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label><button className="btn-ghost" onClick={()=>download(diagnosticCsv(table),'minera-graph-discovery-'+encodeURIComponent(table.id)+'.csv','text/csv;charset=utf-8')}>Download complete graph discovery table CSV</button>
-      <DiagnosticTableView key={table.id} table={table} noun="graph discovery"/><details><summary>Complete native graph discovery response</summary><pre>{run.raw}</pre></details>
+      <DiagnosticTableView key={table.id} table={table} noun="graph discovery"/><RawJsonDetails summary="Complete native graph discovery response" text={run.raw}/>
     </section>
   </>;
 }

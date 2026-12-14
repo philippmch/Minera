@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
 import {useEffect, useMemo, useRef, useState} from "react";
 import {
@@ -74,8 +75,10 @@ export function ProcessTreeAlignmentWorkspace({file: original = null, source = n
             {TOKEN_REPLAY_XES_BOOLEAN_CONTROLS.map(([key, label]) => <label className="filters-field" key={key}><span>{label}</span><select value={form.importFields[key] ?? ""} onChange={event => importField(key, event.target.value)}><option value="">Native default</option><option value="true">On</option><option value="false">Off</option></select></label>)}</>
             : <label className="filters-field"><span>Tree alignment CSV delimiter</span><select value={form.importFields.delimiter ?? ""} onChange={event => importField("delimiter", event.target.value)}><option value="">Native default (tab for TSV)</option><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option><option value="|">Pipe</option></select></label>}
         </div></details>}
+        <details className="tool-options"><summary>Alignment options</summary>
         <div className="query-options">{TREE_ALIGNMENT_CONTROLS.map(control => <TreeAlignmentField key={control.key} control={control} value={form.fields[control.key] ?? ""} explicitEmpty={!!form.explicitEmptySelectors[control.key]} onChange={value => field(control.key, value)} onEmptyChange={value => setForm(current => ({...current, explicitEmptySelectors: {...current.explicitEmptySelectors, [control.key]: value}, ...(value ? {fields: {...current.fields, [control.key]: ""}} : {})}))} />)}</div>
         <p>Blank controls use native defaults. Time controls are entered in milliseconds; the complete native options snapshot records seconds. Zero state/time bounds and zero approximation thresholds mean unlimited. Each completed result retains the files and request used for its run.</p>
+        </details>
         <button className="btn-open" disabled={!input || !model} onClick={() => void execute()}>Run independent tree alignment</button>
       </fieldset>
       {pending && <p role="status">Aligning original process-tree input… <button className="btn-ghost" onClick={cancel}>Cancel tree alignment request</button></p>}
@@ -117,7 +120,7 @@ function TreeAlignmentInspection({run, failed = false}: {run: ProcessTreeAlignme
       {run.value.conversion_context.error && <p>Petri conversion: {run.value.conversion_context.error}</p>}
       <label className="filters-field"><span>Tree alignment result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="tree alignment" />
-      <details><summary>Complete tree alignment native JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete tree alignment native JSON" text={run.raw}/>
     </section>
   </>;
 }

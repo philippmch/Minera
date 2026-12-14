@@ -1,3 +1,4 @@
+import { DurationValue } from "./DurationValue";
 import {
   type DfgNamedAttributeCounts,
   type DfgStatisticalAnalysis,
@@ -9,10 +10,8 @@ import {
 const label = (value: string) => value.replaceAll("_", " ");
 const activity = (data: MineraExport, id: number) =>
   data.activities[id]?.name ?? `activity ${id}`;
-// Performance values are seconds at microsecond resolution; the shared
-// three-digit numberFormat would print a 0.4 ms wait as "0s".
-const secondsFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
-const seconds = (value: number) => `${secondsFormat.format(value)}s`;
+// Durations render in readable units with the exact seconds on hover.
+const seconds = (value: number) => <DurationValue seconds={value} />;
 
 function EdgeRows({
   data,

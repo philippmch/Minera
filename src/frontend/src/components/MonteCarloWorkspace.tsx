@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {useEffect, useRef, useState} from "react";
 import {MINING_SOURCE_SELECTORS, miningSourceFormFromDescriptor, type ActiveMiningSourceDescriptor} from "../active-mining-source";
 import {MONTE_CARLO_DURATION_DISTRIBUTIONS, MONTE_CARLO_OPERATIONS, MONTE_CARLO_OPTION_EXAMPLE, MONTE_CARLO_OPTION_FIELDS, MONTE_CARLO_PNML_CONTROLS, MonteCarloRequestGate, defaultMonteCarloForm, monteCarloAllTablesCsv, monteCarloEditOption, monteCarloNeedsLog, monteCarloOptions, monteCarloReport, monteCarloSummary, monteCarloTableFileName, monteCarloXesFile, runMonteCarloWorkbench, type MonteCarloForm, type MonteCarloOperation, type MonteCarloOptionKey, type MonteCarloRun} from "../monte-carlo-workbench";
@@ -85,6 +86,6 @@ function MonteCarloInspection({run, failed = false, onOpenLog}: {run: MonteCarlo
       {onOpenLog && run.value.exports.generated_xes !== null && <button className="btn-ghost" onClick={() => onOpenLog(monteCarloXesFile(run))}>Open generated Monte Carlo log</button>}
     </div>
     {(["source_pnml", "source_xes", "generated_xes"] as const).map(artifact => run.value.exports[`${artifact}_error`] && <p key={artifact}>{artifact.replace(/_/g, " ")} export: {run.value.exports[`${artifact}_error`]}</p>)}
-    <label className="filters-field"><span>Complete Monte Carlo inspection table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label><DiagnosticTableView key={table.id} table={table} noun="Monte Carlo" /><details><summary>Complete Monte Carlo native JSON</summary><pre>{run.raw}</pre></details>
+    <label className="filters-field"><span>Complete Monte Carlo inspection table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label><DiagnosticTableView key={table.id} table={table} noun="Monte Carlo" /><RawJsonDetails summary="Complete Monte Carlo native JSON" text={run.raw}/>
   </section>;
 }

@@ -1,3 +1,4 @@
+import { withInputHints } from "../input-file-hint";
 import { useEffect, useRef, useState } from "react";
 import { requestLogQuerySchema, downloadQueryBlob } from "../log-query";
 import { ocelPreparedCsv } from "../ocel-preparation";
@@ -47,8 +48,10 @@ export function ModelExchangeWorkspace({ available = false, busy = false, onUseM
         setRun(next); setSelection(Object.keys(next.tables)[0]); setPage(0); setColumnPage(0); setSelectedNode(undefined);
       }
     } catch (cause) {
-      if (request.current === controller && !controller.signal.aborted)
-        setError(cause instanceof Error ? cause.message : String(cause));
+      if (request.current === controller && !controller.signal.aborted) {
+        const message = await withInputHints(cause instanceof Error ? cause.message : String(cause), [[file, "model"]]);
+        if (request.current === controller && !controller.signal.aborted) setError(message);
+      }
     } finally {
       if (request.current === controller) { request.current = null; setPending(false); }
     }

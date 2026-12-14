@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import { useEffect,useRef,useState } from "react";
 import type { MineraExport } from "../types";
 import { Advanced } from "./ui";
@@ -46,7 +47,7 @@ function TimingInspection({run}:{run:TimingRun}) {
     <section className="panel" aria-label="Complete timing discovery inspection"><div className="panel-head"><h2>Complete timing results</h2><span className="panel-meta">{value.method} · {value.variant} · source {value.source_id}</span></div><p>Every native observation, pattern offset, batch interval, category, event reference and typed returned value remains available beyond visualization and table paging.</p>
       <div className="query-actions"><button className="btn-ghost" onClick={()=>download(run.raw,'minera-timing-discovery.json')}>Download complete timing JSON</button><button className="btn-ghost" onClick={()=>download(run.report,'minera-timing-discovery-report.json')}>Download timing discovery report</button><button className="btn-ghost" onClick={()=>download(nativeJson(value.result),'minera-discovered-timing-analysis.json')}>Download timing analysis JSON</button></div>
       <label>Timing result table<select value={table.id} onChange={event=>setSelected(event.target.value)}>{run.tables.map(t=><option key={t.id} value={t.id}>{t.title} · {t.rows.length} rows</option>)}</select></label><button className="btn-ghost" onClick={()=>download(diagnosticCsv(table),'minera-timing-'+encodeURIComponent(table.id)+'.csv','text/csv;charset=utf-8')}>Download complete timing table CSV</button><DiagnosticTableView key={table.id} table={table} noun="timing"/>
-      <details><summary>Complete native timing response</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete native timing response" text={run.raw}/>
     </section>
     </Advanced>
   </>;

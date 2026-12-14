@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import { useEffect, useRef, useState } from "react";
 import { DECLARE_TEMPLATES, type MineraExport } from "../types";
@@ -72,7 +73,7 @@ function ConstraintInspection({run,onOpenLog}:{run:ConstraintRun;onOpenLog?:(fil
       <label>Constraint result table<select value={table.id} onChange={event=>setSelected(event.target.value)}>{run.tables.map(item=><option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <button className="btn-ghost" onClick={()=>download(diagnosticCsv(table),'minera-constraint-'+encodeURIComponent(table.id)+'.csv','text/csv;charset=utf-8')}>Download complete constraint table CSV</button>
       <DiagnosticTableView key={table.id} table={table} noun="constraint"/>
-      <details><summary>Complete native constraint response</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete native constraint response" text={run.raw}/>
     </section>
   </>;
 }

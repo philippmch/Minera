@@ -1,3 +1,5 @@
+import { withInputHints } from "../input-file-hint";
+import { DurationValue } from "./DurationValue";
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
 import { useStepFocus } from "../step-focus";
 import { Advanced } from "./ui";
@@ -81,7 +83,7 @@ const IMPORTED = "imported";
 
 // One decimal, but a score short of a bound never prints as the bound: 0.9997
 // is "99.97%", not a perfect "100.0%" next to deviating traces.
-const percent = (value: number) => {
+export const percent = (value: number) => {
   const shown = (value * 100).toFixed(1);
   if ((shown === "100.0" && value < 1) || (shown === "0.0" && value > 0)) {
     for (let digits = 2; digits <= 3; digits += 1) {
@@ -95,7 +97,7 @@ const percent = (value: number) => {
 
 // Maps a [0, 1] quality score to a traffic-light class so fitness and
 // precision read at a glance.
-const grade = (value: number) =>
+export const grade = (value: number) =>
   value >= 0.95 ? "good" : value >= 0.8 ? "fair" : "poor";
 
 // A metric the backend could not compute carries no value and is never graded.
@@ -247,7 +249,8 @@ export function Conformance({
       chooseMiner(IMPORTED);
     } catch (cause) {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) {
-        setImportError(cause instanceof Error ? cause.message : String(cause));
+        const message = await withInputHints(cause instanceof Error ? cause.message : String(cause), [[file, "model"]]);
+        if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) setImportError(message);
       }
     } finally {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) setImporting(false);
@@ -1463,16 +1466,16 @@ export function TokenReplayDurationDiagnosticsView({ diagnostics }: {
               <th scope="col">{group.identity}</th>
               <th scope="col" className="num">{group.fitLabel} cases</th>
               <th scope="col" className="num">{group.problemLabel} cases</th>
-              <th scope="col" className="num">{group.fitLabel} median (seconds)</th>
-              <th scope="col" className="num">{group.problemLabel} median (seconds)</th>
+              <th scope="col" className="num">{group.fitLabel} median</th>
+              <th scope="col" className="num">{group.problemLabel} median</th>
               <th scope="col" className="num">Duration ratio</th>
             </tr></thead>
             <tbody>{group.rows.map((row, index) => <tr key={index}>
               <th scope="row">{row.label}</th>
               <td className="num">{numberFormat.format(row.fit_count)}</td>
               <td className="num">{numberFormat.format(row.problem_count)}</td>
-              <td className="num">{numberFormat.format(row.fit_median_seconds)}</td>
-              <td className="num">{numberFormat.format(row.problem_median_seconds)}</td>
+              <td className="num"><DurationValue seconds={row.fit_median_seconds} /></td>
+              <td className="num"><DurationValue seconds={row.problem_median_seconds} /></td>
               <td className="num">{numberFormat.format(row.relative_throughput)}×</td>
             </tr>)}</tbody>
           </table>
@@ -2418,7 +2421,7 @@ function alignmentDiagnosticItems(diagnostics?: AlignmentDiagnostics) {
 // Renders a computed alignment result: cost-based gauges and, per deviating
 // variant, the optimal alignment move by move so a log-only insertion or a
 // model-only skip is visible at a glance.
-function AlignmentResultView({
+export function AlignmentResultView({
   data,
   alignments,
 }: {

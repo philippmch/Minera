@@ -2553,3 +2553,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .workflow-primary-actions { margin: 12px 0 8px; }
 .workflow-inspection-section { margin-top: 12px; }
 .filters-more-body { display: flex; flex-direction: column; gap: 16px; padding-top: 4px; }
+
+/* Standalone tools: expert options and the raw native output fold away so the
+   inputs, the run button and the readable result come first. */
+.tool-options, .tool-raw-results { margin: 12px 0; }
+.tool-options > summary, .tool-raw-results > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.tool-options[open] > summary { margin-bottom: 8px; }
+.tool-raw-results { border-top: 1px solid var(--line-soft); padding-top: 8px; }

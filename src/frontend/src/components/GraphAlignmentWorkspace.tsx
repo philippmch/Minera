@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {SavedDfgProjectionWorkspace} from "./SavedDfgProjectionWorkspace";
 import {miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
 import {useEffect, useRef, useState} from "react";
@@ -137,6 +138,6 @@ function GraphAlignmentInspection({run, incomplete = false}: {run: GraphAlignmen
     {run.value.projection_error && <p>Projection: {run.value.projection_error}</p>}{run.value.model_export_error && <p>Model export: {run.value.model_export_error}</p>}
     <label className="filters-field"><span>Graph alignment result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
     <DiagnosticTableView key={table.id} table={table} noun="alignment" />
-    <details><summary>Complete graph alignment native JSON</summary><pre>{run.raw}</pre></details>
+    <RawJsonDetails summary="Complete graph alignment native JSON" text={run.raw}/>
   </section>;
 }

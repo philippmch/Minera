@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
 import {useEffect, useMemo, useRef, useState} from "react";
 import {
@@ -119,7 +120,7 @@ function PetriObjectiveInspection({run, failed = false}: {run: PetriAntiMultiRun
       {(["input_log_error", "checked_log_error", "source_xes_error", "pnml_error", "checked_pnml_error"] as const).map(key => run.value[key] && <p key={key}>{key.replace(/_/g, " ")}: {run.value[key]}</p>)}
       <label className="filters-field"><span>Anti/multi result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="Petri objective" />
-      <details><summary>Complete anti/multi native JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete anti/multi native JSON" text={run.raw}/>
     </section>
   </>;
 }

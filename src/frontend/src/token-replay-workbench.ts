@@ -194,3 +194,19 @@ export function tokenReplayWorkbenchReport(run:TokenReplayWorkbenchRun):string{
   return nativeJson({family:"TOKEN_REPLAY_WORKFLOW_REPORT",request:nativeResponseRequest(run.value),
     inputs:{log:metadata(run.inputs.log,run.inputs.log_sha256),model:metadata(run.inputs.model,run.inputs.model_sha256)},native_result:run.value},2);
 }
+
+/** Log-level token replay scores, as pm4py's token-based replay fitness
+ * evaluator aggregates them: fitness over the summed token counts, the share
+ * of fitting traces and the mean trace fitness. */
+export interface TokenReplayLogScores {fitness:number;fitting:number;total:number;averageTraceFitness:number;missing:number;remaining:number;unknownEvents:number;unknownLabels:string[]}
+export function tokenReplayLogScores(traces:readonly Record<string,unknown>[]):TokenReplayLogScores|null{
+  if(traces.length===0)return null;
+  let produced=0,consumed=0,missing=0,remaining=0,fitting=0,fitnessSum=0,unknownEvents=0;const unknown=new Map<string,number>();
+  for(const row of traces){
+    if(Array.isArray(row.unknown_event_indices))unknownEvents+=row.unknown_event_indices.length;
+    if(Array.isArray(row.unknown_activities))for(const label of row.unknown_activities)if(typeof label==="string")unknown.set(label,(unknown.get(label)??0)+1);produced+=Number(row.produced);consumed+=Number(row.consumed);missing+=Number(row.missing);remaining+=Number(row.remaining);if(row.trace_is_fit===true)fitting+=1;fitnessSum+=Number(row.trace_fitness);}
+  const part=(lost:number,total:number)=>total>0?1-lost/total:1;
+  return {fitness:0.5*part(missing,consumed)+0.5*part(remaining,produced),fitting,total:traces.length,averageTraceFitness:fitnessSum/traces.length,missing,remaining,unknownEvents,
+    // Most frequent first: the labels a user most likely needs to recognise.
+    unknownLabels:[...unknown].sort((left,right)=>right[1]-left[1]||(left[0]<right[0]?-1:left[0]>right[0]?1:0)).map(([label])=>label)};
+}

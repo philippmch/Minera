@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {useEffect, useRef, useState} from "react";
 import {type GraphAlignmentRun, GRAPH_ALIGNMENT_CONTROLS, GRAPH_ALIGNMENT_PROJECTIONS, GraphAlignmentRequestGate, graphAlignmentAllTablesCsv} from "../graph-alignment-workbench";
 import {defaultSavedDfgProjectionForm, SAVED_DFG_INPUT_SHAPES, runSavedDfgProjectionWorkbench, savedDfgProjectionReport, savedDfgProjectionReuse, type SavedDfgProjectionRun, type SavedDfgProjectionForm} from "../saved-dfg-projection-workbench";
@@ -100,6 +101,6 @@ function SavedDfgProjectionInspection({run}: {run: SavedDfgProjectionRun}) {
     {["error", "projection_error", "metrics_error", "log_projection_error", "projected_log_error", "projected_xes_error", "model_export_error"].map(key => run.value[key] !== null && <p key={key}>{key}: {nativeJson(run.value[key])}</p>)}
     <label className="filters-field"><span>Saved DFG projection result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(value => <option key={value.id} value={value.id}>{value.title} · {value.rows.length} rows</option>)}</select></label>
     <DiagnosticTableView key={table.id} table={table} noun="saved projection" />
-    <details><summary>Complete supplied routes, input/model snapshots and projection JSON</summary><pre>{run.raw}</pre></details>
+    <RawJsonDetails summary="Complete supplied routes, input/model snapshots and projection JSON" text={run.raw}/>
   </section>;
 }

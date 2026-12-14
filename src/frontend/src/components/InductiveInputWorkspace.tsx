@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
 import {useEffect, useMemo, useRef, useState} from "react";
 import {
@@ -68,8 +69,10 @@ export function InductiveInputWorkspace({file: original = null, source = null}: 
             {TOKEN_REPLAY_XES_BOOLEAN_CONTROLS.map(([key, label]) => <label className="filters-field" key={key}><span>{label}</span><select value={form.importFields[key] ?? ""} onChange={event => importField(key, event.target.value)}><option value="">Native default</option><option value="true">On</option><option value="false">Off</option></select></label>)}</>
             : <label className="filters-field"><span>Independent Inductive CSV delimiter</span><select value={form.importFields.delimiter ?? ""} onChange={event => importField("delimiter", event.target.value)}><option value="">Native default (tab for TSV)</option><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option><option value="|">Pipe</option></select></label>}
         </div></details>}
+        <details className="tool-options"><summary>Inductive miner options</summary>
         <div className="query-options">{INDUCTIVE_INPUT_CONTROLS.map(control => <InductiveInputField key={control.key} control={control} value={form.fields[control.key] ?? ""} explicitEmpty={!!form.explicitEmptySelectors[control.key]} onChange={value => field(control.key, value)} onEmptyChange={value => setForm(current => ({...current, explicitEmptySelectors: {...current.explicitEmptySelectors, [control.key]: value}, ...(value ? {fields: {...current.fields, [control.key]: ""}} : {})}))} />)}</div>
         <p>Blank settings use native defaults. Literal selector spellings and numeric text are submitted as entered. Noise filtering affects IMf. Each completed result retains its original file, request and options.</p>
+        </details>
         <button className="btn-open" disabled={!input} onClick={() => void execute()}>Discover independent Inductive workflow</button>
       </fieldset>
       {pending && <p role="status">Discovering independent Inductive workflow… <button className="btn-ghost" onClick={cancel}>Cancel Inductive discovery request</button></p>}
@@ -109,7 +112,7 @@ function InductiveInputInspection({run, failed = false}: {run: InductiveInputRun
       {run.value.conversion_context.error && <p>Petri conversion: {run.value.conversion_context.error}</p>}
       <label className="filters-field"><span>Independent Inductive result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="discovery" />
-      <details><summary>Complete independent Inductive native JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete independent Inductive native JSON" text={run.raw}/>
     </section>
   </>;
 }

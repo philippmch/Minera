@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {useEffect, useRef, useState} from "react";
 import {downloadQueryBlob} from "../log-query";
 import {diagnosticCsv} from "../model-diagnostics";
@@ -83,7 +84,7 @@ export function TreeReductionInspection({run, failed = false}: {run: TreeReducti
       <details><summary>Both original File hashes, exact request and complete native report</summary><pre>{treeReductionReport(run)}</pre></details>
       <label className="filters-field"><span>Complete tree reduction inspection table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="tree reduction" />
-      <details><summary>Complete original and result native snapshot JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete original and result native snapshot JSON" text={run.raw}/>
       <details><summary>Exact submitted scalar and JSON fields</summary><pre>{nativeJson(run.fields, 2)}</pre></details>
     </section>
   </>;

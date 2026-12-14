@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import { useEffect, useRef, useState } from "react";
 import { defaultReplayResultFitnessForm, replayResultExample, runReplayResultFitness, type ReplayInputKind, type ReplayResultVariant, type ReplayResultFitnessRun } from "../replay-result-fitness";
 import { downloadQueryBlob } from "../log-query";
@@ -56,6 +57,6 @@ function ReplayFitnessInspection({ run }: { run: ReplayResultFitnessRun }) {
     <div className="align-settings-grid"><label>Replay-result fitness table<select aria-label="Replay-result fitness table" value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(value => <option key={value.id} value={value.id}>{value.title} · {value.rows.length} rows</option>)}</select></label></div>
     <button className="btn-ghost" onClick={() => save(encodeURIComponent(table.id) + ".csv", diagnosticCsv(table), "text/csv;charset=utf-8")}>Download complete replay-result fitness table CSV</button>
     <DiagnosticTableView key={table.id} table={table} noun="replay-result fitness" />
-    <details><summary>Complete native replay-result fitness response</summary><pre>{run.raw}</pre></details>
+    <RawJsonDetails summary="Complete native replay-result fitness response" text={run.raw}/>
   </section>;
 }

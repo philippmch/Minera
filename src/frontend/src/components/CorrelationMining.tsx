@@ -1,3 +1,4 @@
+import { DurationValue } from "./DurationValue";
 import {
   type CorrelationMinerAnalysis,
   type MineraExport,
@@ -7,8 +8,7 @@ import {
 const activity = (data: MineraExport, id: number) =>
   data.activities[id]?.name ?? `activity ${id}`;
 const key = (source: number, target: number) => `${source}:${target}`;
-const seconds = (value: number | undefined) =>
-  value === undefined ? "—" : `${numberFormat.format(value)}s`;
+const seconds = (value: number | undefined) => <DurationValue seconds={value} />;
 
 function CorrelationResult({
   data,

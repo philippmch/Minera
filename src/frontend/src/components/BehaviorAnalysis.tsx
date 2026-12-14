@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import { useEffect,useRef,useState } from "react";
 import type { MineraExport } from "../types";
 import { BEHAVIOR_ADAPTERS,BEHAVIOR_VARIANTS,defaultBehaviorForm,runBehaviorAnalysis,type BehaviorFamily,type BehaviorForm,type BehaviorRun,type NativeSwitch } from "../behavior-analysis";
@@ -44,7 +45,7 @@ function BehaviorInspection({run,pending,onUseProfile}:{run:BehaviorRun;pending:
     <section className="panel" aria-label="Complete behavior analysis inspection"><div className="panel-head"><h2>Complete behavior results</h2><span className="panel-meta">{value.method} · {value.variant} · {value.adapter} · source {value.source_id}</span></div><p>Input: {value.input_origin}. Every native moment, witness, matrix, relationship and case result remains available beyond previews and table paging.{value.conformance&&` Native conformance returned ${value.conformance.trace_count} case buckets and ${value.conformance.deviation_count} deviations.`}</p>
       <div className="query-actions"><button className="btn-ghost" onClick={()=>download(run.raw,'minera-behavior-analysis.json')}>Download complete behavior JSON</button><button className="btn-ghost" onClick={()=>download(run.report,'minera-behavior-analysis-report.json')}>Download behavior analysis report</button><button className="btn-ghost" onClick={()=>download(nativeJson(value.result),'minera-discovered-behavior-analysis.json')}>Download behavior analysis JSON</button>{value.profile&&<button className="btn-ghost" onClick={()=>download(nativeJson(value.profile),'minera-temporal-profile.json')}>Download native temporal profile JSON</button>}{value.conformance&&<button className="btn-ghost" onClick={()=>download(nativeJson(value.conformance),'minera-temporal-conformance.json')}>Download native temporal conformance JSON</button>}{value.method==='temporal_profile'&&<button className="btn-ghost" disabled={pending} onClick={onUseProfile}>Use this profile for temporal conformance</button>}</div>
       <label>Behavior result table<select value={table.id} onChange={event=>setSelected(event.target.value)}>{run.tables.map(t=><option key={t.id} value={t.id}>{t.title} · {t.rows.length} rows</option>)}</select></label><button className="btn-ghost" onClick={()=>download(diagnosticCsv(table),'minera-behavior-'+encodeURIComponent(table.id)+'.csv','text/csv;charset=utf-8')}>Download complete behavior table CSV</button><DiagnosticTableView key={table.id} table={table} noun="behavior"/>
-      <details><summary>Complete native behavior response</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete native behavior response" text={run.raw}/>
     </section>
   </>;
 }

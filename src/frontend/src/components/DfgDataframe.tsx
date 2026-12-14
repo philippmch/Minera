@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DurationValue } from "./DurationValue";
 import {
   dfgDataframeQuery,
   requestDfgDataframe,
@@ -39,10 +40,8 @@ export function dfgDataframeActiveOptions(
   };
 }
 
-// Durations are seconds at up to nanosecond resolution; the shared
-// three-digit numberFormat would print a 0.4 ms wait as "0s".
-const secondsFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
-const seconds = (value: number) => `${secondsFormat.format(value)}s`;
+// Durations render in readable units with the exact seconds on hover.
+const seconds = (value: number) => <DurationValue seconds={value} />;
 
 function EventLabel({ event }: { event: DfgDataframeEvent }) {
   return (

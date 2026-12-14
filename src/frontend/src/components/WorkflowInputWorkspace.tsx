@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {ExactLiteralInput,ExactFilterInspection} from "./OriginalLtlFilter";
 import {HEURISTIC_COMPLETE_EXAMPLE,EXACT_HEURISTIC_DFG_EXAMPLE,literalFilterEditor,filterEditorControl,cloneExactFilterFiles,OwnedExactFilterResult,type ExactFilterRun} from "../exact-filter-controls";
 import {miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
@@ -94,8 +95,10 @@ export function WorkflowInputWorkspace({file: original = null, source = null}: {
             {TOKEN_REPLAY_XES_BOOLEAN_CONTROLS.map(([key, label]) => <label className="filters-field" key={key}><span>{label}</span><select value={form.importFields[key] ?? ""} onChange={event => importField(key, event.target.value)}><option value="">Native default</option><option value="true">On</option><option value="false">Off</option></select></label>)}
           </> : <label className="filters-field"><span>Independent discovery CSV delimiter</span><select value={form.importFields.delimiter ?? ""} onChange={event => importField("delimiter", event.target.value)}><option value="">Native default (tab for TSV)</option><option value=",">Comma</option><option value=";">Semicolon</option><option value={"\t"}>Tab</option><option value="|">Pipe</option></select></label>}
         </div></details>}
+        <details className="tool-options"><summary>Discovery options</summary>
         <div className="query-options">{controls.map(control => <WorkflowInputField key={control.key} control={control} value={form.fields[control.key] ?? ""} explicitEmpty={!!form.explicitEmptySelectors[control.key]} onChange={value => field(control.key, value)} onEmptyChange={value => setForm(current => ({...current, explicitEmptySelectors: {...current.explicitEmptySelectors, [control.key]: value}, ...(value ? {fields: {...current.fields, [control.key]: ""}} : {})}))} />)}</div>
         <p>Blank controls use native defaults. Numeric and JSON text is submitted as entered. For a literal empty selector, choose its explicit-empty option. Completed results retain their original input file and options.</p>
+        </details>
         <button className="btn-open" disabled={!input} onClick={() => void execute()}>Discover independent workflow</button>
       </fieldset>
       {form.family==="heuristic"&&<><label className="filters-field"><span>Independent exact Heuristic container</span><select value={exactKind} onChange={e=>{cancel();setExactKind(e.target.value as "pairs"|"options");}}><option value="pairs">Literal protected path pairs</option><option value="options">All 24 native options</option></select></label><ExactLiteralInput label={exactKind==="options"?"Independent complete 24-field Heuristic options":"Independent Heuristic literal protected path pairs"} value={exactEditor} onChange={value=>{cancel();(exactKind==="options"?setFullExact:setPathsExact)(value);}}/>{exactKind==="options"&&exactEditor.mode!=="omitted"&&<p>Full native options supply the Heuristic variant and every setting. The scalar discovery settings remain local; import columns still describe the uploaded source.</p>}<details><summary>Complete byte-safe original Heuristic DFG constructor</summary><p>With any exact Heuristic control, dfg_json accepts all 14 native members. Entry arrays preserve arbitrary byte keys; raw original files, optional fields, variant payloads and errors remain available.</p><pre>{EXACT_HEURISTIC_DFG_EXAMPLE}</pre><button className="btn-ghost" onClick={()=>download(EXACT_HEURISTIC_DFG_EXAMPLE,"minera-complete-heuristic-dfg.json")}>Download full native Heuristic DFG example</button></details></>}
@@ -146,7 +149,7 @@ function WorkflowInputInspection({run, failed = false}: {run: WorkflowInputRun; 
       {(["pnml", "bpmn", "ptml"] as const).map(format => run.value[`${format}_error`] && <p key={format}>{format.toUpperCase()}: {run.value[`${format}_error`]}</p>)}
       <label className="filters-field"><span>Independent discovery result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="discovery" />
-      <details><summary>Complete independent discovery native result JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete independent discovery native result JSON" text={run.raw}/>
     </section>
   </>;
 }

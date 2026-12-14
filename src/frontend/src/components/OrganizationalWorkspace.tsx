@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import { useEffect, useRef, useState } from "react";
 import type { MineraExport } from "../types";
 import { requestLogQuerySchema, downloadQueryBlob } from "../log-query";
@@ -176,6 +177,6 @@ function OrganizationalResult({run}: {run: OrganizationalWorkbenchRun}) {
       {run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}
     </select></label>
     <DiagnosticTableView key={table.id} table={table} noun={name} />
-    <details><summary>Complete {name} native result JSON</summary><pre>{run.raw}</pre></details>
+    <RawJsonDetails summary={<>Complete {name} native result JSON</>} text={run.raw}/>
   </div>;
 }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KH (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KI (2026-11-05 to 2026-12-14, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,60 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KI, the third usability round (frontend only). KH's CI run
+49302007318 was still running at the start (Linux, Python scripts and the
+parity verifier green). KI walked the start-page tools with real files
+(pm4py's running example PNML/BPMN/PTML/XES, receipt, teleclaims):
+
+- Token replay and Petri net alignment (standalone tools) showed a dump of
+  native tables (`/prepared_log/native_state/...`) and "Fitness
+  0.9999933333333333". They now open on score gauges (fitness, precision,
+  fitting traces; token replay computes pm4py's token-based log fitness from
+  the per-trace counts), the per-case list worst first (token replay) or the
+  deviating alignments (Petri alignment reuses the Conformance view's
+  `AlignmentResultView`); the tables, downloads and raw JSON fold under "All
+  result tables and downloads". Expert options fold under "Replay options",
+  "Alignment options", "Discovery options", "Inductive miner options" in the
+  token replay, Petri/tree alignment and workflow/Inductive discovery tools.
+- Token replay of receipt.xes (4 MB) crashed the browser tab: the response is
+  58 MB (`prepared_log` echoes the parsed log; teleclaims: 227 MB) and every
+  workbench rendered the whole raw JSON into a `<pre>` even when folded.
+  `RawJsonDetails` (43 workbenches) renders payloads over 1 MB only when
+  opened, and then the first 0.2 MB.
+- A log where no activity matches the model (wrong model or key) now says
+  how many events have unknown activities, with examples.
+- Swapped or wrong files (a PNML as the log, an XES as the model, a BPMN
+  where a PNML is needed) said "XES document root is <pnml>" / "PNML input
+  contains no net"; `input-file-hint.ts` sniffs the file and leads the
+  message with what it is and what to choose (token replay, Petri alignment,
+  Model files, Conformance "Your model").
+- Model diagrams in the tools (`ModelGraph`) opened fitted to the whole graph
+  (a speck on receipt); they open on the start node at a readable scale
+  (`readableViewBoxAt`), Fit still shows all.
+- Monte Carlo on a pm4py-exported PNML reported "0 completed, 100
+  deadlocked" for complete cases: the PNML's final marking lists every
+  place with 0 tokens, kept as keys (pm4py does the same), so no case
+  matches it; the summary now explains this.
+- Durations in the Dataframe DFG, DFG variants, correlation miner and token
+  replay duration tables print readable units with exact seconds on hover
+  (`DurationValue`); event log times drop ".000" and show "UTC"; the start
+  page hint lists the recognised CSV headers instead of "CSV logs need
+  case_id, activity".
+
+Checked: a 97 MB XES (24,584 cases, 322,966 events) opens in about 25 s and
+views switch in 1.5-2 s, but the server holds 2.3 GB after loading and
+peaks at 4.5 GB (about 7 KB per event): next big item. Standalone token
+replay on teleclaims takes 30 s, mostly the 227 MB response.
+Frontend suite 10,754 tests (new `tests/usability-ki.test.ts`). No C++
+change.
+
+Next round (KJ): server memory per event on large uploads (profile which
+copies of the log a session keeps; `MinedSession`, CSV frame cache, export
+JSON); trim the standalone workbench responses (`prepared_log` echo) or
+make it opt-in; the remaining standalone tools (graph alignment, anti/multi,
+playout, process cube, streaming, related logs) with real files; OCEL CSV
+European dates and the source-inspector re-encoding item from KH.
 
 Round KH, the second usability round. It fixed KG's top item and kept
 walking flows on realistic files:

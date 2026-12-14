@@ -13,8 +13,16 @@ import {
 
 const PAGE_SIZE = 50;
 
-function formatTimestamp(value: string): string {
-  return value ? value.replace("T", " ") : "—";
+// "2011-01-01T10:00:00.000Z" reads "2011-01-01 10:00:00 UTC": all-zero
+// fractions go, the zone stays (as " UTC" or " +01:00").
+export function formatTimestamp(value: string): string {
+  if (!value) return "—";
+  const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$/.exec(value);
+  if (!match) return value.replace("T", " ");
+  const [, date, time, fraction = "", zone = ""] = match;
+  const keptFraction = /^\.0+$/.test(fraction) ? "" : fraction.replace(/0+$/, "");
+  const zoneLabel = zone === "Z" ? " UTC" : zone ? ` ${zone}` : "";
+  return `${date} ${time}${keptFraction}${zoneLabel}`;
 }
 
 function CaseRow({

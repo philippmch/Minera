@@ -1,3 +1,4 @@
+import { RawJsonDetails } from "./RawJsonDetails";
 import {MINING_SOURCE_SELECTORS, activeMiningSourceAllTablesCsv, activeMiningSourceBytes, activeMiningSourceTableFileName, miningSourceWorkbenchFields, type ActiveMiningSourceDescriptor} from "../active-mining-source";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -11,6 +12,9 @@ import { nativeResponseRequest } from "../native-response";
 import { nativeJson } from "../native-json";
 import { downloadQueryBlob } from "../log-query";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
+import { AlignmentResultView } from "./Conformance";
+import { withInputHints } from "../input-file-hint";
+import type { MineraExport } from "../types";
 
 export function PetriAlignmentWorkspace({file, source = null}: {file: File | null; source?: ActiveMiningSourceDescriptor | null}) {
   const [log, setLog] = useState<File | null>(file), [model, setModel] = useState<File | null>(null);
@@ -33,7 +37,10 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
       const result = await runPetriAlignmentWorkbench(log, model, form, current.signal);
       if (controller.current === current && !current.signal.aborted) {setRun(result); setTableId("/trace_groups");}
     } catch (cause) {
-      if (controller.current === current && !current.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+      if (controller.current === current && !current.signal.aborted) {
+        const message = await withInputHints(cause instanceof Error ? cause.message : String(cause), [[log, "log"], [model, "pnml"]]);
+        if (controller.current === current && !current.signal.aborted) setError(message);
+      }
     } finally {
       if (controller.current === current) {controller.current = null; setPending(false);}
     }
@@ -66,6 +73,7 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
             <option value="log">Grouped log</option><option value="stream">Event stream</option><option value="dataframe">Dataframe</option><option value="lazyframe">Lazyframe</option>
           </select></label>
         </div>
+        <details className="tool-options"><summary>Alignment options</summary>
         {file && <button className="btn-ghost" onClick={adoptSource}>Use current original source settings</button>}
         <label className="filters-field"><span>Alignment original source format</span><select value={form.inputFormat ?? "auto"} onChange={event => setForm(current => ({...current, inputFormat: event.target.value as "auto" | "table"}))}><option value="auto">CSV / TSV / XES / gzip XES</option><option value="table">Full native EventTable JSON</option></select></label>
         <details><summary>Literal source selectors</summary><p>Source selectors configure the uploaded source. Specific alignment options below can override their activity and case defaults.</p><div className="query-options">{MINING_SOURCE_SELECTORS.map(([key, label, canonical]) => <div className="filters-field" key={key}><label><span>{label}</span><input disabled={form.miningSelectors?.[key] === undefined} value={form.miningSelectors?.[key] ?? ""} placeholder={canonical} onChange={event => setForm(current => ({...current, miningSelectors: {...current.miningSelectors, [key]: event.target.value}}))} /></label><label className="query-check"><input type="checkbox" checked={form.miningSelectors?.[key] !== undefined} onChange={event => setForm(current => {const selectors = {...current.miningSelectors}; if (event.target.checked) selectors[key] = ""; else delete selectors[key]; return {...current, miningSelectors: selectors};})} />Submit exact selector, including empty</label></div>)}</div></details>
@@ -88,6 +96,7 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
         <details><summary>Alignment cost maps and marking overrides</summary><div className="query-options">{activeControls.filter(([,, kind]) => ["map", "array", "marking"].includes(kind)).map(control)}</div></details>
         <p>Flat inputs retain original row order and columns; the case attribute can regroup events. Grouped logs retain trace boundaries. Blank settings use native defaults. Explicit empty cost objects and arrays are submitted as entered. Marking positions follow the PNML place order shown in the result.</p>
         {form.variant.startsWith("generator_") && <p>Generator search returns the optimal alternatives permitted by the chosen limit. Every returned alternative remains available in the complete tables and downloads.</p>}
+        </details>
         <button className="btn-open" disabled={!log || !model} onClick={() => void execute()}>Run independent Petri alignment</button>
       </fieldset>
       {pending && <p role="status">Aligning… <button className="btn-ghost" onClick={() => {controller.current?.abort(); controller.current = null; setPending(false);}}>Cancel alignment request</button></p>}
@@ -96,7 +105,11 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
     {run && input && table && <section className="panel" aria-label="Complete independent alignment inspection">
       <div className="panel-head"><h2>Complete Petri alignment result</h2><span className="panel-meta">{run.value.result.variant} · {input.adapter}</span></div>
       <p>{input.dataset} against {input.model}: {input.evaluated_case_count} evaluated cases · {input.evaluated_event_count} events. Original import: {input.source_case_count} cases · {input.source_event_count} events. Results retain the inputs and settings of this completed run.</p>
-      <p role="status">{petriAlignmentResultSummary(run.value.result)}</p>
+      {run.value.result.computed
+        ? <AlignmentResultView data={{activities: run.value.activities.map(name => ({name}))} as unknown as MineraExport} alignments={run.value.result} />
+        : <p role="status">{petriAlignmentResultSummary(run.value.result)}</p>}
+      <details className="tool-raw-results"><summary>All result tables and downloads</summary>
+      <p className="conf-inline-note">{petriAlignmentResultSummary(run.value.result)}</p>
       <details><summary>Submitted alignment request and original file hashes</summary><pre>{nativeJson({request: nativeResponseRequest(run.value), log_sha256: run.inputs.log_sha256, model_sha256: run.inputs.model_sha256}, 2)}</pre></details>
       <div className="query-actions">
         <button className="btn-ghost" onClick={() => download(run.raw, "minera-petri-alignment-native.json")}>Download complete alignment native JSON</button>
@@ -110,7 +123,8 @@ export function PetriAlignmentWorkspace({file, source = null}: {file: File | nul
         {run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}
       </select></label>
       <DiagnosticTableView key={run.raw + ":" + table.id} table={table} noun="alignment" />
-      <details><summary>Complete alignment JSON</summary><pre>{run.raw}</pre></details>
+      <RawJsonDetails summary="Complete alignment JSON" text={run.raw}/>
+      </details>
     </section>}
   </>;
 }
