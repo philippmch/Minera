@@ -335,8 +335,9 @@ minera::ActiveEventSource prepare_active_event_source(
     for (const auto& [key, value] : request.files) {referenced.push_back(key); referenced.push_back(value.content);}
     for (const auto& [key, value] : request.params) {referenced.push_back(key); referenced.push_back(value);}
     source = source.with_filters([&](const minera::EventLog& original) {
-      auto log = original;
-      if (params.filter.any()) log = minera::filter_event_log(log, params.filter);
+      // The log filters read the tagged log directly (a copy first cost a
+      // copy of the whole log on every filtered re-mine).
+      auto log = params.filter.any() ? minera::filter_event_log(original, params.filter) : original;
       if (params.segment_enabled && params.segment) log = minera::filter_segments(log, *params.segment);
       if (params.path_enabled && params.path) log = minera::filter_adjacent_path(log, *params.path);
       if (params.ltl_enabled && params.ltl) log = minera::filter_ltl_event_log(log, *params.ltl);

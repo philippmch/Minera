@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KX (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KY (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,81 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KY, the nineteenth usability round: filtering a log the way people do
+it (narrow it down, look, export it) and how long each filter takes on a
+big log. KW's CI run 49510345648 was green on every job; KX's 49518557720
+was green on Linux, macOS, the frontend, Python and parity (Windows still
+running) when KY pushed.
+
+- The Filters panel opened as two screens of fields named after pm4py
+  parameters ("Relative occurrence stake", "Threshold attribute", "Top-variant
+  target %") between the common ones. It now has plain sections: Variants
+  (most common variants, min cases per variant, coverage), Time frame, Case
+  length (duration at least / at most with a unit picker: seconds to weeks,
+  days by default, instead of seconds only; min/max events), Start and end
+  ("Cases that start there: keep them / remove them"), and Activities,
+  people and attributes. Variant shares, activity frequency and the case
+  sample moved under "More log filters".
+- No way to keep only the cases that contain an activity (the most common
+  filter in Disco or Celonis). The Activities chips have a picker for what a
+  click does: drop it from every case (as before), keep only the cases that
+  contain it (picked chips fill), or remove the cases that contain it. It
+  is the attribute filter on concept:name over whole cases (CSV and XES); it
+  refuses to run beside an attribute value filter (one slot) with a message.
+- A filtered log looked like the whole log (only a dot on the bar). Under
+  the bar: "Showing 546 of 1,434 cases (38%) · duration at least 1 day" with
+  "Clear filters" (which clears the log filters and keeps the miner
+  settings) (`src/filter-summary.ts`).
+- The Variants list: a picked variant offers "Keep only these N cases" and
+  "Remove these cases". The bar applies them (so its next Apply keeps them)
+  through the new `admitted_variants_json` field ([["A","B, C"]]): activity
+  names may hold commas or semicolons; it conflicts with admitted_variants.
+- Exports: the Event log offers "Download log as CSV" (case_id, activity,
+  timestamp, resource, lifecycle, event attributes, case:<key>; reopens in
+  Minera without the column picker, checked on receipt filtered to 546
+  cases), and a filtered log downloads as "<name> - filtered.csv/.xes"
+  instead of the original's name (`src/log-csv.ts`).
+- Speed, every filter re-mines the upload:
+  - .xes.gz inflates through zlib where the build has it (the built-in
+    decoder read bit by bit): what zlib refuses is read again by the
+    built-in decoder, so every error keeps its words (checksum, truncation,
+    trailing bytes, limit to the byte; `minera_xes_io_tests`).
+  - Opening an XES no longer converts the whole log once only to raise the
+    conversion's errors (it throws only for invalid options; 0.9 s on BPIC
+    2012).
+  - A filtered source picked its provenance key by collecting every
+    attribute key of every event into a std::set (1 s); only keys with the
+    marker prefix can collide, so only those are kept.
+  - Projecting a filtered log back onto the source rows converted both
+    logs to compare each event with its source row. When every filtered
+    event (and its case, with a present case id) equals its source event,
+    as a selection leaves them, nothing changed and nothing is converted;
+    otherwise the old comparison runs. The source table is no longer copied
+    whole only to drop its rows, and the route's filter reads the log
+    without a copy first.
+  BPIC 2012: open 15.2 -> 13.3 s ("Reading the event log" 3.9 -> 2.4 s);
+  keep cases with A_ACCEPTED 15.5 -> 11.1 s, peak 4.6 -> 3.5 GB; drop
+  SCHEDULE/START 15.0 -> 10.3 s, 4.2 -> 3.0 GB. Old vs new /api/mine
+  identical on 16 filtered and unfiltered mines (receipt XES/CSV, a
+  Disco-style CSV, BPIC 2013 status names and lifecycle drop,
+  running-example, repair, Sepsis, BPIC 2012); the complete
+  /api/active-source snapshot identical on the 12 smaller ones. On BPIC
+  2012 that snapshot (Source inspector) peaks at ~14 GB and was OOM-killed
+  in the container on the old server too, BPIC 2013 at ~9 GB.
+
+Checks: vitest 10,901/10,901 incl. `tests/usability-ky.test.ts`; tsc clean;
+full build + ctest 784/784 (new `minera_server_review_ky_tests`); fixture
+replay 2,673 unchanged.
+
+Next round (KZ): keep walking. Ideas: the filtered re-mine still re-parses
+the upload each time (2.4 s of BPIC 2012; a cached parse per upload hash
+would make every filter after the first faster, memory permitting); the
+Source inspector's GET /api/active-source on BPIC 2012 needs ~14 GB (old
+server too): stream or page its tables;
+"Temporal profile and transition system" (1.6 s) and "Performance and
+resources" (1.3-2 s) are the next slowest stages; the attribute filter has
+one slot (activity case filter and attribute values cannot combine).
 
 Round KX, the eighteenth usability round: speed of the fit check on big
 logs, files people actually have (Excel sheets, XES with times stored as

@@ -20,6 +20,59 @@
 #include <utility>
 
 namespace minera {
+namespace {
+
+// [["A","B"],["C"]] as variants: each inner array is a JSON string array.
+std::vector<std::vector<std::string>> parse_admitted_variants_json(std::string_view text) {
+  const auto fail = [](const std::string& why) {
+    return std::invalid_argument("admitted_variants_json: expected a JSON array of string arrays (" + why + ")");
+  };
+  const auto skip = [&](std::size_t at) {
+    while (at < text.size() && (text[at] == ' ' || text[at] == '\t' || text[at] == '\r' || text[at] == '\n')) ++at;
+    return at;
+  };
+  std::size_t at = skip(0);
+  if (at >= text.size() || text[at] != '[') throw fail("no opening bracket");
+  at = skip(at + 1);
+  std::vector<std::vector<std::string>> variants;
+  if (at < text.size() && text[at] == ']') {
+    if (skip(at + 1) != text.size()) throw fail("text after the array");
+    return variants;
+  }
+  while (true) {
+    if (at >= text.size() || text[at] != '[') throw fail("a variant is not an array");
+    // The inner array ends at the first ']' outside a string.
+    std::size_t end = at + 1;
+    bool in_string = false;
+    for (; end < text.size(); ++end) {
+      const char c = text[end];
+      if (in_string) {
+        if (c == '\\') ++end;
+        else if (c == '"') in_string = false;
+      } else if (c == '"') {
+        in_string = true;
+      } else if (c == ']') {
+        break;
+      }
+    }
+    if (end >= text.size()) throw fail("an unclosed variant");
+    try {
+      variants.push_back(parse_exact_ltl_values_json(text.substr(at, end - at + 1)));
+    } catch (const std::exception& error) {
+      throw fail(error.what());
+    }
+    at = skip(end + 1);
+    if (at < text.size() && text[at] == ',') {at = skip(at + 1); continue;}
+    if (at < text.size() && text[at] == ']') {
+      if (skip(at + 1) != text.size()) throw fail("text after the array");
+      return variants;
+    }
+    throw fail("expected , or ]");
+  }
+}
+
+}  // namespace
+
 
 namespace {
 
@@ -2587,9 +2640,23 @@ MineParams parse_mine_params(const FieldLookup& field,
           field("trace_pattern_positive"), "trace_pattern_positive");
     }
   }
+  // `admitted_variants_json` lists the variants as a JSON array of string
+  // arrays ([["A","B, C"],["D"]]), so activity names may hold commas and
+  // semicolons (the Variants list's "Keep only these cases" sends it).
+  const bool admitted_variants_json_supplied = supplied("admitted_variants_json");
+  if (admitted_variants_json_supplied && supplied("admitted_variants"))
+    throw std::invalid_argument("admitted_variants_json: conflicts by presence with admitted_variants");
   const bool admitted_variants_supplied =
-      supplied("admitted_variants") || supplied("admitted_variants_positive");
-  if (admitted_variants_supplied) {
+      supplied("admitted_variants") || admitted_variants_json_supplied || supplied("admitted_variants_positive");
+  if (admitted_variants_json_supplied) {
+    params.filter.admitted_variants = parse_admitted_variants_json(field("admitted_variants_json"));
+    if (params.filter.admitted_variants.empty())
+      throw std::invalid_argument("admitted_variants_json: at least one exact variant is required");
+    if (supplied("admitted_variants_positive")) {
+      params.filter.admitted_variants_positive = parse_boolean(
+          field("admitted_variants_positive"), "admitted_variants_positive");
+    }
+  } else if (admitted_variants_supplied) {
     if (!supplied("admitted_variants") || field("admitted_variants").empty()) {
       throw std::invalid_argument(
           "admitted_variants: at least one exact variant is required");

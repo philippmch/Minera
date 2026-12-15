@@ -15,13 +15,31 @@ export function visibleChips(names: readonly string[], dropped: (name: string) =
   return matching.filter((name, index) => index < limit || dropped(name));
 }
 
-/** Click-to-drop chips; a long list gets a search box and "Show all". */
-export function FilterChips({ names, dropped, onToggle, noun }: {
+function chipClass(mode: "drop" | "drop-cases" | "pick", on: boolean): string {
+  if (mode === "pick") return on ? "filters-chip picked" : "filters-chip unpicked";
+  return on ? "filters-chip dropped" : "filters-chip";
+}
+
+function chipTitle(mode: "drop" | "drop-cases" | "pick", on: boolean, name: string): string {
+  if (mode === "pick") return on ? `Stop keeping only cases with ${name}` : `Keep only the cases that contain ${name}`;
+  if (mode === "drop-cases") return on ? `Keep the cases with ${name} again` : `Remove the cases that contain ${name}`;
+  return on ? `Add ${name} back` : `Drop ${name}`;
+}
+
+/**
+ * Click-to-drop chips; a long list gets a search box and "Show all". `mode`
+ * says what a click does: "drop" (default) drops the name from every case,
+ * "drop-cases" removes the cases that contain it, "pick" keeps only the cases
+ * that contain a picked name (picked chips are filled, the rest plain).
+ * `dropped` answers whether a name is clicked, whatever the mode.
+ */
+export function FilterChips({ names, dropped, onToggle, noun, mode = "drop" }: {
   names: readonly string[];
   dropped: (name: string) => boolean;
   onToggle: (name: string) => void;
   /** Plural, for "Show all 585 resources". */
   noun: string;
+  mode?: "drop" | "drop-cases" | "pick";
 }) {
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -34,7 +52,7 @@ export function FilterChips({ names, dropped, onToggle, noun }: {
       {shown.map((name) => {
         const off = dropped(name);
         return (
-          <button key={name} className={off ? "filters-chip dropped" : "filters-chip"} onClick={() => onToggle(name)} title={off ? `Add ${name} back` : `Drop ${name}`}>
+          <button key={name} className={chipClass(mode, off)} onClick={() => onToggle(name)} aria-pressed={off} title={chipTitle(mode, off, name)}>
             {name}
           </button>
         );

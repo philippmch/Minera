@@ -15,6 +15,7 @@
 #include <mutex>
 #include <numeric>
 #include <set>
+#include <string_view>
 #include <sstream>
 #include <stdexcept>
 #include <type_traits>
@@ -49,19 +50,39 @@ struct OriginalSource {
   mutable std::vector<std::optional<EventRecord>> native_rows;
 };
 
-void collect_keys(const EventAttribute& attribute, std::set<std::string>& keys) {
+// The keys a provenance marker must avoid. Only a key that starts with the
+// marker prefix can equal a candidate, so only those are kept: collecting
+// every key of every event into a set cost about a second per filtered
+// BPIC 2012 re-mine (262,200 events, round KY) for the same answer.
+constexpr std::string_view kMarkerPrefix = "__minera_private_source_row_";
+class MarkerKeySet {
+ public:
+  void insert(const std::string& key) {
+    if (key.starts_with(kMarkerPrefix)) keys_.insert(key);
+  }
+  template <typename It>
+  void insert(It first, It last) {
+    for (; first != last; ++first) insert(*first);
+  }
+  [[nodiscard]] bool contains(const std::string& key) const { return keys_.contains(key); }
+
+ private:
+  std::set<std::string> keys_;
+};
+
+void collect_keys(const EventAttribute& attribute, MarkerKeySet& keys) {
   keys.insert(attribute.key);
   keys.insert(attribute.first_class_source_key);
   for (const auto& child : attribute.children) collect_keys(child, keys);
 }
 
 void collect_attributes(const std::vector<EventAttribute>& attributes,
-                        std::set<std::string>& keys) {
+                        MarkerKeySet& keys) {
   for (const auto& attribute : attributes) collect_keys(attribute, keys);
 }
 
 void collect_metadata(const EventDataMetadata& metadata,
-                      std::set<std::string>& keys) {
+                      MarkerKeySet& keys) {
   collect_attributes(metadata.trace_globals, keys);
   collect_attributes(metadata.event_globals, keys);
   collect_attributes(metadata.properties, keys);
@@ -72,7 +93,7 @@ void collect_metadata(const EventDataMetadata& metadata,
 }
 
 void collect_index(const EventTableIndexLabel& label,
-                   std::set<std::string>& keys) {
+                   MarkerKeySet& keys) {
   if (const auto* scalar = std::get_if<EventAttribute>(&label.value))
     collect_keys(*scalar, keys);
   else
@@ -82,7 +103,8 @@ void collect_index(const EventTableIndexLabel& label,
 
 std::string marker_key(const OriginalSource& source, const EventLog* current,
                        const std::vector<std::string>& referenced_keys) {
-  std::set<std::string> keys(referenced_keys.begin(), referenced_keys.end());
+  MarkerKeySet keys;
+  keys.insert(referenced_keys.begin(), referenced_keys.end());
   for (const auto* key : {&source.selectors.case_id_key,
                           &source.selectors.activity_key,
                           &source.selectors.timestamp_key,
@@ -129,7 +151,7 @@ std::string marker_key(const OriginalSource& source, const EventLog* current,
   if (source.log) collect_log(*source.log);
   if (current) collect_log(*current);
   for (std::size_t suffix = 0;; ++suffix) {
-    const auto candidate = "__minera_private_source_row_" + std::to_string(suffix);
+    const auto candidate = std::string(kMarkerPrefix) + std::to_string(suffix);
     if (!keys.contains(candidate)) return candidate;
     if (suffix == std::numeric_limits<std::size_t>::max())
       throw std::length_error("active source: no provenance attribute key available");
@@ -259,29 +281,17 @@ std::vector<std::optional<EventRecord>> build_native_rows(
 // drops them; native_rows() rebuilds them (deterministically) when needed.
 // `cancelled` (the source build's hook) is polled while they are built.
 void retain_native_rows(OriginalSource& source, const std::function<bool()>& cancelled = {}) {
-  // The same conversion and index checks as build_native_rows, without
-  // copying every row (round KJ: half a gigabyte at the peak of a large
-  // upload, dropped right away).
-  // The conversion goes event by event, so it runs on a few thousand events
-  // at a time: the same errors in the same order, without holding a stream
-  // of the whole log (2 GB on a 90 MB CSV).
+  // The same checks as build_native_rows, without converting a row: the
+  // event-by-event conversion it runs throws only for invalid options (the
+  // fields of an event and its trace are copied, never checked), so an empty
+  // log raises those. Converting the whole log here once cost about 0.9 s of
+  // opening BPIC 2012 (262,200 events) and found nothing more (round KY).
   if (!source.log || !source.table) return;
   auto options = source.options;
-  options.cancelled = cancelled;
   options.include_case_attributes = true;  // as canonical_stream converts
+  (void)event_log_to_event_stream(EventLog{}, options);
+  if (cancelled && cancelled()) throw OperationCancelled("event data conversion was cancelled");
   const auto& log = *source.log;
-  constexpr std::size_t kChunkEvents = std::size_t{1} << 14;
-  EventLog chunk;
-  std::size_t next = 0;
-  do {
-    chunk.traces.clear();
-    std::size_t events = 0;
-    while (next < log.traces.size() && (chunk.traces.empty() || events < kChunkEvents)) {
-      events += log.traces[next].events.size();
-      chunk.traces.push_back(log.traces[next++]);
-    }
-    (void)event_log_to_event_stream(chunk, options);
-  } while (next < log.traces.size());
   // build_native_rows reads flat.events.at(encounter) for each listed row.
   const std::vector<char> flat_events(log.event_count());
   const auto rows_count = source.table->rows.size();
@@ -346,6 +356,98 @@ std::vector<std::pair<std::string, std::optional<EventAttribute>>> record_change
   return changes;
 }
 
+// The occurrences of a filtered log whose every event (and its case) is the
+// source log's event at its row unchanged, as a filter that only selects
+// leaves them; nullopt as soon as one is not, or a row is not the source's.
+// Such an event converts to its source row's record exactly (the conversion
+// reads only the event, its trace and the options; a case without a present
+// id is left to the full comparison, whose adapter value depends on the
+// trace's place), so no cell changed and no row needs converting: converting
+// both logs cost about 2 s of each filtered BPIC 2012 re-mine (round KY).
+bool same_cell(const EventAttribute& left, const EventAttribute& right) {
+  return left == right && equal_attribute(left, right);
+}
+
+bool same_cells(const std::vector<EventAttribute>& left, const std::vector<EventAttribute>& right) {
+  if (left.size() != right.size()) return false;
+  for (std::size_t index = 0; index < left.size(); ++index)
+    if (!same_cell(left[index], right[index])) return false;
+  return true;
+}
+
+bool same_cell(const std::optional<EventAttribute>& left, const std::optional<EventAttribute>& right) {
+  return left.has_value() == right.has_value() && (!left || same_cell(*left, *right));
+}
+
+bool same_event(const Event& left, const Event& right) {
+  return left.case_id == right.case_id && left.activity == right.activity &&
+         left.timestamp == right.timestamp && left.resource == right.resource &&
+         left.input_order == right.input_order && left.lifecycle == right.lifecycle &&
+         left.case_id_state == right.case_id_state && left.activity_state == right.activity_state &&
+         left.timestamp_state == right.timestamp_state && left.resource_state == right.resource_state &&
+         left.lifecycle_state == right.lifecycle_state &&
+         left.case_id_source_key == right.case_id_source_key &&
+         left.activity_source_key == right.activity_source_key &&
+         left.timestamp_source_key == right.timestamp_source_key &&
+         left.resource_source_key == right.resource_source_key &&
+         left.lifecycle_source_key == right.lifecycle_source_key &&
+         same_cell(left.activity_attribute, right.activity_attribute) &&
+         same_cell(left.timestamp_attribute, right.timestamp_attribute) &&
+         same_cell(left.resource_attribute, right.resource_attribute) &&
+         same_cell(left.lifecycle_attribute, right.lifecycle_attribute) &&
+         left.first_class_source_positions == right.first_class_source_positions &&
+         left.case_row_attributes == right.case_row_attributes &&
+         same_cells(left.attributes, right.attributes);
+}
+
+bool same_case(const Trace& left, const Trace& right) {
+  return left.case_id == right.case_id && left.case_id_state == right.case_id_state &&
+         left.case_id_source_key == right.case_id_source_key &&
+         left.case_id_source_position == right.case_id_source_position &&
+         same_cell(left.case_id_attribute, right.case_id_attribute) &&
+         same_cells(left.attributes, right.attributes) && same_cells(left.properties, right.properties);
+}
+
+bool case_id_present(const Trace& trace) {
+  return trace.case_id_state == FirstClassAttributeState::kPresent ||
+         (trace.case_id_state == FirstClassAttributeState::kMissing && !trace.case_id.empty());
+}
+
+std::optional<std::vector<ProjectedOccurrence>> unchanged_occurrences(
+    const OriginalSource& source, const EventLog& log,
+    const ActiveEventSource::RepresentativeRows& representatives) {
+  if (!source.log || !source.table || representatives.size() != log.traces.size()) return std::nullopt;
+  const auto& original = *source.log;
+  const auto rows_count = source.table->rows.size();
+  // Where each source row's record came from (the last event listing it, as
+  // build_native_rows keeps the last).
+  constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> origin(rows_count, {kNone, kNone});
+  if (source.representatives.size() != original.traces.size()) return std::nullopt;
+  for (std::size_t trace = 0; trace < original.traces.size(); ++trace) {
+    if (source.representatives[trace].size() != original.traces[trace].events.size()) return std::nullopt;
+    for (std::size_t event = 0; event < original.traces[trace].events.size(); ++event)
+      if (const auto row = source.representatives[trace][event]; row && *row < rows_count)
+        origin[*row] = {static_cast<std::uint32_t>(trace), static_cast<std::uint32_t>(event)};
+  }
+  std::vector<ProjectedOccurrence> occurrences;
+  occurrences.reserve(log.event_count());
+  for (std::size_t trace = 0; trace < log.traces.size(); ++trace) {
+    const auto& filtered = log.traces[trace];
+    if (representatives[trace].size() != filtered.events.size() || !case_id_present(filtered)) return std::nullopt;
+    for (std::size_t event = 0; event < filtered.events.size(); ++event) {
+      const auto row = representatives[trace][event];
+      if (!row || *row >= rows_count || origin[*row].first == kNone) return std::nullopt;
+      const auto& source_trace = original.traces[origin[*row].first];
+      if (!case_id_present(source_trace) || !same_case(filtered, source_trace) ||
+          !same_event(filtered.events[event], source_trace.events[origin[*row].second]))
+        return std::nullopt;
+      occurrences.push_back({*row, {}});
+    }
+  }
+  return occurrences;
+}
+
 EventTable project_table(const OriginalSource& source, const EventLog& log,
                          const ActiveEventSource::RepresentativeRows& representatives,
                          std::vector<std::size_t>& ordinals,
@@ -354,12 +456,18 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
     throw std::invalid_argument(source.table_error.empty()
                                     ? "active source: original table is unavailable"
                                     : source.table_error);
-  const auto flat = canonical_stream(log, source.options);
-  const auto& source_rows = native_rows(source);
-  std::vector<ProjectedOccurrence> occurrences;
-  occurrences.reserve(flat.events.size());
   bool transformed = false;
   std::set<std::size_t> seen;
+  auto fast = unchanged_occurrences(source, log, representatives);
+  std::vector<ProjectedOccurrence> occurrences;
+  if (fast) {
+    occurrences = std::move(*fast);
+    for (const auto& occurrence : occurrences)
+      if (!seen.insert(occurrence.source_row).second) {transformed = true; break;}
+  } else {
+  const auto flat = canonical_stream(log, source.options);
+  const auto& source_rows = native_rows(source);
+  occurrences.reserve(flat.events.size());
   std::size_t encounter = 0;
   for (const auto& trace_rows : representatives) {
     for (const auto row : trace_rows) {
@@ -375,6 +483,7 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
   }
   if (encounter != flat.events.size())
     throw std::invalid_argument("active source: filtered event provenance width is inconsistent");
+  }
   // A pure selection keeps physical source order. Mutations or repeated
   // occurrences retain deterministic native filtered trace/event order.
   if (!transformed)
@@ -382,9 +491,21 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
       return left.source_row < right.source_row;
     });
 
+  // Everything but the rows (copying the source rows only to clear them cost
+  // a quarter second on BPIC 2012).
+  const auto without_rows = [](const EventTable& table) {
+    EventTable copy;
+    copy.columns = table.columns;
+    copy.attributes = table.attributes;
+    copy.metadata = table.metadata;
+    copy.dtypes = table.dtypes;
+    // index: assigned below from the source table's
+    copy.categorical_dtypes = table.categorical_dtypes;
+    return copy;
+  };
   EventTable result = source.origin == SourceOrigin::kCsv
                           ? project_csv_event_table(*source.table, log)
-                          : *source.table;
+                          : without_rows(*source.table);
   result.rows.clear();
   result.columns = source.table->columns;
   result.dtypes = source.table->dtypes;

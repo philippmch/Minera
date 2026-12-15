@@ -1,5 +1,6 @@
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
+import { shownCasesText } from "../filter-summary";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
@@ -173,6 +174,10 @@ interface FiltersProps {
   initialRemovedLifecycles?: string[];
   /** Steps named by activity and status when the bar mounts (set by the status notice). */
   initialActivityWithLifecycle?: boolean;
+  /** The applied filters in words and the cases they left, shown under the bar while filters apply. */
+  summary?: { shown: number; total: number; phrases: string[] };
+  /** A variant picked in the Variants list to keep or remove; each new serial applies it. */
+  variantRequest?: { serial: number; activities: string[]; keep: boolean };
 }
 
 /** Validation for temporal controls that are only relevant once enabled. */
@@ -311,6 +316,42 @@ export function pathValidationMessage(input: {
 }
 
 /** Complete-case duration bounds use zero as the implicit lower bound. */
+/** The units the case-duration bounds are typed in. */
+export const DURATION_UNITS = ["seconds", "minutes", "hours", "days", "weeks"] as const;
+export type DurationUnit = (typeof DURATION_UNITS)[number];
+const DURATION_UNIT_SECONDS: Record<DurationUnit, number> = {
+  seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800,
+};
+
+/** A bound typed in `unit` as the seconds the backend filters by. */
+export function durationSeconds(value: string, unit: DurationUnit): number {
+  const seconds = Number(value) * DURATION_UNIT_SECONDS[unit];
+  // 0.1 hours is 360 s, not 360.00000000000006.
+  return Number.isFinite(seconds) ? Math.round(seconds * 1e6) / 1e6 : seconds;
+}
+
+/** What a click on an activity chip does. */
+export type ActivityChipMode = "drop" | "keep_cases" | "remove_cases";
+
+/** The filter fields that keep (or remove) the cases containing the picked activities. */
+export function activityCaseFilter(mode: Exclude<ActivityChipMode, "drop">, picked: string[]): FilterOptions {
+  return {
+    attributeKey: "concept:name",
+    ...(mode === "keep_cases" ? {keepAttributeValues: picked} : {removeAttributeValues: picked}),
+    attributeMode: "traces",
+  };
+}
+
+/** Keeping or removing cases by activity shares the attribute filter with the attribute value chips. */
+export function activityCaseValidationMessage(input: {
+  mode: ActivityChipMode;
+  picked: number;
+  attributeValuesDropped: boolean;
+}): string | null {
+  if (input.mode === "drop" || input.picked === 0 || !input.attributeValuesDropped) return null;
+  return "Cases can be kept or removed by activity, or filtered by an attribute value, but not both at once: clear the picked activities or the dropped attribute values.";
+}
+
 export function caseDurationValidationMessage(input: {
   min: string;
   max: string;
@@ -687,6 +728,8 @@ export function Filters({
   onExactEdit,
   initialRemovedLifecycles,
   initialActivityWithLifecycle,
+  summary,
+  variantRequest,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -710,6 +753,11 @@ export function Filters({
   const [timeMode, setTimeMode] = useState<TimeFilterMode>("events");
   const [caseDurationMin, setCaseDurationMin] = useState("");
   const [caseDurationMax, setCaseDurationMax] = useState("");
+  const [caseDurationUnit, setCaseDurationUnit] = useState<DurationUnit>("days");
+  const [activityMode, setActivityMode] = useState<ActivityChipMode>("drop");
+  // Variants picked in the Variants list: kept (only these) or removed.
+  const [variantLists, setVariantLists] = useState<string[][]>([]);
+  const [variantListsKeep, setVariantListsKeep] = useState(true);
   const [maxCases, setMaxCases] = useState("");
   const [minLength, setMinLength] = useState("");
   const [maxLength, setMaxLength] = useState("");
@@ -1267,6 +1315,11 @@ export function Filters({
     activityAttribute: pathActivityAttribute,
     timestampAttribute: pathTimestampAttribute,
   });
+  const activityCaseValidationError = activityCaseValidationMessage({
+    mode: activityMode,
+    picked: removed.size,
+    attributeValuesDropped: Boolean(selectedAttribute?.values.some((v) => removedValues.has(v.value))),
+  });
   const caseDurationValidationError = caseDurationValidationMessage({
     min: caseDurationMin,
     max: caseDurationMax,
@@ -1366,7 +1419,7 @@ export function Filters({
 
   const apply = () => {
     if (temporalValidationError || ltlValidationError || segmentValidationError ||
-        pathValidationError || caseDurationValidationError ||
+        pathValidationError || caseDurationValidationError || activityCaseValidationError ||
         caseSelectionValidationError ||
         numericAttributeValidationError || topActivitiesValidationError ||
         relativeAttributeValidationError || attributeOccurrenceValidationError ||
@@ -1436,10 +1489,11 @@ export function Filters({
       tracePatternPositive: tracePattern.trim() && !tracePatternPositive
         ? false
         : undefined,
-      admittedVariants: admittedVariants.trim()
+      admittedVariants: !variantLists.length && admittedVariants.trim()
         ? admittedVariants.split(";").map((value) => value.trim()) : undefined,
-      admittedVariantsPositive: admittedVariants.trim() && !admittedVariantsPositive
-        ? false : undefined,
+      admittedVariantLists: variantLists.length ? variantLists : undefined,
+      admittedVariantsPositive: variantLists.length ? (variantListsKeep ? undefined : false)
+        : admittedVariants.trim() && !admittedVariantsPositive ? false : undefined,
       prefixActivity: prefixActivity || undefined,
       suffixActivity: suffixActivity || undefined,
       prefixStrict: prefixActivity ? prefixStrict : undefined,
@@ -1461,7 +1515,7 @@ export function Filters({
       pathMinPerformance: pathMinPerformance.trim() ? Number(pathMinPerformance) : undefined,
       pathMaxPerformance: pathMaxPerformance.trim() ? Number(pathMaxPerformance) : undefined,
       pathPositive: pathPredecessor && pathSuccessor ? pathPositive : undefined,
-      removeActivities: removeList.length > 0 ? removeList : undefined,
+      removeActivities: activityMode === "drop" && removeList.length > 0 ? removeList : undefined,
       removeResources:
         removeResourceList.length > 0 ? removeResourceList : undefined,
       removeLifecycles:
@@ -1470,8 +1524,8 @@ export function Filters({
       timeFrom: timeFrom || undefined,
       timeTo: timeTo || undefined,
       timeMode: timeFrom || timeTo ? timeMode : undefined,
-      caseDurationMin: caseDurationMin.trim() ? Number(caseDurationMin) : undefined,
-      caseDurationMax: caseDurationMax.trim() ? Number(caseDurationMax) : undefined,
+      caseDurationMin: caseDurationMin.trim() ? durationSeconds(caseDurationMin, caseDurationUnit) : undefined,
+      caseDurationMax: caseDurationMax.trim() ? durationSeconds(caseDurationMax, caseDurationUnit) : undefined,
       maxCases: maxCases.trim() ? Number(maxCases) : undefined,
       minLength: minLength.trim() ? Number(minLength) : undefined,
       maxLength: maxLength.trim() ? Number(maxLength) : undefined,
@@ -1510,13 +1564,20 @@ export function Filters({
       timestampGroupingActivityKey: timestampGrouping ? timestampGroupingActivityKey || undefined : undefined,
       timestampGroupingTimestampKey: timestampGrouping ? timestampGroupingTimestampKey || undefined : undefined,
       timestampGroupingSeparator: timestampGrouping ? timestampGroupingSeparator : undefined,
-      attributeKey: removeValueList.length > 0 ? attributeKey : undefined,
-      removeAttributeValues:
-        removeValueList.length > 0 ? removeValueList : undefined,
-      attributeMode:
-        removeValueList.length > 0 && attributeMode !== "events"
-          ? attributeMode
-          : undefined,
+      // Keeping or removing the cases that contain a picked activity is the
+      // attribute filter on the activity, whole cases (it never runs beside an
+      // attribute value filter: activityCaseValidationMessage).
+      ...(removeValueList.length === 0 && activityMode !== "drop" && removeList.length > 0
+        ? activityCaseFilter(activityMode, removeList)
+        : {
+          attributeKey: removeValueList.length > 0 ? attributeKey : undefined,
+          removeAttributeValues:
+            removeValueList.length > 0 ? removeValueList : undefined,
+          attributeMode:
+            removeValueList.length > 0 && attributeMode !== "events"
+              ? attributeMode
+              : undefined,
+        }),
       caseAttributeKey:
         removeCaseValueList.length > 0 ? caseAttributeKey : undefined,
       removeCaseAttributeValues:
@@ -1795,7 +1856,8 @@ export function Filters({
     });
   };
 
-  const reset = () => {
+  // Every log filter back to its default; the miner and analysis settings stay.
+  const resetLogFilterFields = () => {
     setTopVariants("");
     setMaxActivities("");
     setTopActivitiesAttributeKey("");
@@ -1812,6 +1874,10 @@ export function Filters({
     setTimeMode("events");
     setCaseDurationMin("");
     setCaseDurationMax("");
+    setCaseDurationUnit("days");
+    setActivityMode("drop");
+    setVariantLists([]);
+    setVariantListsKeep(true);
     setMaxCases("");
     setMinLength("");
     setMaxLength("");
@@ -1866,6 +1932,59 @@ export function Filters({
     setAttributeOccurrenceMin("");
     setCaseAttributeKey("");
     setRemovedCaseValues(new Set());
+    setLtlVariant("");
+    setLtlAttributeKey("");
+    setLtlAttributeValues("");
+    setLtlPositive(true);
+    setLtlEnableTimestamp(false);
+    setLtlTimestampBounds("");
+    setLtlResourceKey("");
+    setSegmentPrefixActivity("");
+    setSegmentPrefixStrict(true);
+    setSegmentPrefixOccurrence("first");
+    setSegmentSuffixActivity("");
+    setSegmentSuffixStrict(true);
+    setSegmentSuffixOccurrence("first");
+    setSegmentBetweenStart("");
+    setSegmentBetweenEnd("");
+    setPathPredecessor("");
+    setPathSuccessor("");
+    setPathActivityAttribute("");
+    setPathTimestampAttribute("");
+    setPathMinPerformance("");
+    setPathMaxPerformance("");
+    setPathPositive(true);
+  };
+  // "Clear filters" re-mines once the cleared fields have rendered (apply reads them).
+  const [clearPending, setClearPending] = useState(false);
+  const clearLogFilters = () => {
+    resetLogFilterFields();
+    setClearPending(true);
+  };
+  useEffect(() => {
+    if (!clearPending) return;
+    setClearPending(false);
+    apply();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clearPending]);
+  // A variant from the Variants list: "keep only" replaces any picked
+  // variants, "remove" adds to the removed ones; then the log re-mines.
+  const lastVariantRequest = useRef(variantRequest?.serial);
+  useEffect(() => {
+    if (!variantRequest || variantRequest.serial === lastVariantRequest.current) return;
+    lastVariantRequest.current = variantRequest.serial;
+    const same = (list: string[]) => list.length === variantRequest.activities.length && list.every((name, i) => name === variantRequest.activities[i]);
+    setVariantLists((current) => variantRequest.keep || variantListsKeep || current.length === 0
+      ? [variantRequest.activities]
+      : current.some(same) ? current : [...current, variantRequest.activities]);
+    setVariantListsKeep(variantRequest.keep);
+    setAdmittedVariants("");
+    setClearPending(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [variantRequest?.serial]);
+
+  const reset = () => {
+    resetLogFilterFields();
     setNoiseThreshold("");
     setInductiveVariant("log");
     setInductiveDisableStrictSequenceCut(false);
@@ -1993,28 +2112,6 @@ export function Filters({
     setOverlapEpsilon("0.00001");
     setOverlapStrict(false);
     setLtlValuesExact(literalFilterEditor("[]")); setLtlOptionsExact(literalFilterEditor(LTL_COMPLETE_EXAMPLE)); setPathsExact(literalFilterEditor("[]"));setHeuristicOptionsExact(literalFilterEditor(HEURISTIC_COMPLETE_EXAMPLE));setHeuristicExactKind("pairs"); setLtlExactKind("values");
-    setLtlVariant("");
-    setLtlAttributeKey("");
-    setLtlAttributeValues("");
-    setLtlPositive(true);
-    setLtlEnableTimestamp(false);
-    setLtlTimestampBounds("");
-    setLtlResourceKey("");
-    setSegmentPrefixActivity("");
-    setSegmentPrefixStrict(true);
-    setSegmentPrefixOccurrence("first");
-    setSegmentSuffixActivity("");
-    setSegmentSuffixStrict(true);
-    setSegmentSuffixOccurrence("first");
-    setSegmentBetweenStart("");
-    setSegmentBetweenEnd("");
-    setPathPredecessor("");
-    setPathSuccessor("");
-    setPathActivityAttribute("");
-    setPathTimestampAttribute("");
-    setPathMinPerformance("");
-    setPathMaxPerformance("");
-    setPathPositive(true);
     onApply({});
   };
 
@@ -2192,23 +2289,41 @@ export function Filters({
           miner settings
           {active && <span className="filters-dot" aria-label="filters applied" />}
         </button>
+        {active && summary && (summary.phrases.length > 0 || summary.shown < summary.total) && (
+          <div className="filters-summary" role="status">
+            <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
+            {summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.join(" · ")}</span>}
+            <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>
+          </div>
+        )}
       </div>
 
       {open && (
         <div className="filters-body" ref={body}>
+          <div className="filters-subhead">Variants</div>
+          {variantLists.length > 0 && (
+            <div className="filters-variant-pick">
+              <span>
+                {variantListsKeep ? "Only the cases of " : "Without the cases of "}
+                {variantLists.length === 1 ? `the variant ${variantLists[0].join(" → ") || "(no events)"}` : `${variantLists.length} variants`}
+              </span>
+              <button type="button" className="btn-ghost" onClick={() => {setVariantLists([]); setVariantListsKeep(true);}}>Forget</button>
+            </div>
+          )}
           <div className="filters-row">
             <label className="filters-field">
-              <span>Top variants</span>
+              <span>Most common variants</span>
               <input
                 type="number"
                 min={1}
                 placeholder="all"
+                title="Keep the cases of this many most common variants"
                 value={topVariants}
                 onChange={(e) => setTopVariants(e.target.value)}
               />
             </label>
             <label className="filters-field">
-              <span>Min variant frequency</span>
+              <span>Min cases per variant</span>
               <input
                 type="number"
                 min={2}
@@ -2231,6 +2346,7 @@ export function Filters({
             </label>
           </div>
 
+          <div className="filters-subhead">Time frame</div>
           <div className="filters-row">
             <label className="filters-field">
               <span>From</span>
@@ -2261,9 +2377,10 @@ export function Filters({
             </label>
           </div>
 
+          <div className="filters-subhead">Case length</div>
           <div className="filters-row">
             <label className="filters-field">
-              <span>Case duration min (seconds)</span>
+              <span>Duration at least</span>
               <input
                 type="number"
                 min={0}
@@ -2274,182 +2391,24 @@ export function Filters({
               />
             </label>
             <label className="filters-field">
-              <span>Case duration max (seconds)</span>
+              <span>Duration at most</span>
               <input
                 type="number"
                 min={0}
                 step="any"
-                placeholder="unbounded"
+                placeholder="no limit"
                 value={caseDurationMax}
                 onChange={(e) => setCaseDurationMax(e.target.value)}
               />
             </label>
-          </div>
-
-          <div className="filters-row">
             <label className="filters-field">
-              <span>Variant min share %</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step="any"
-                placeholder="none"
-                value={variantMinCoverage}
-                onChange={(e) => setVariantMinCoverage(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Variant max share %</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step="any"
-                placeholder="none"
-                value={variantMaxCoverage}
-                onChange={(e) => setVariantMaxCoverage(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Top-variant target %</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step="any"
-                placeholder="none"
-                title="Keep enough top variants to reach this case share; ties at the boundary stay included"
-                value={variantPercentage}
-                onChange={(e) => setVariantPercentage(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Start activity</span>
-              <select value={startActivities} onChange={(e) => setStartActivities(e.target.value)}>
-                <option value="">any</option>
-                {activities.map((activity) => <option key={`start-${activity}`} value={activity}>{activity}</option>)}
+              <span>Duration in</span>
+              <select value={caseDurationUnit} onChange={(e) => setCaseDurationUnit(e.target.value as DurationUnit)}>
+                {DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
               </select>
             </label>
             <label className="filters-field">
-              <span>Start endpoint</span>
-              <select value={startActivitiesPositive ? "keep" : "exclude"} disabled={!startActivities}
-                onChange={(e) => setStartActivitiesPositive(e.target.value === "keep")}>
-                <option value="keep">keep listed</option>
-                <option value="exclude">exclude listed</option>
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>End activity</span>
-              <select value={endActivities} onChange={(e) => setEndActivities(e.target.value)}>
-                <option value="">any</option>
-                {activities.map((activity) => <option key={`end-${activity}`} value={activity}>{activity}</option>)}
-              </select>
-            </label>
-            <label className="filters-field">
-              <span>End endpoint</span>
-              <select value={endActivitiesPositive ? "keep" : "exclude"} disabled={!endActivities}
-                onChange={(e) => setEndActivitiesPositive(e.target.value === "keep")}>
-                <option value="keep">keep listed</option>
-                <option value="exclude">exclude listed</option>
-              </select>
-            </label>
-          </div>
-
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Top activities</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                placeholder="all"
-                value={maxActivities}
-                onChange={(e) => setMaxActivities(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Ranking attribute <small>(blank = activity)</small></span>
-              <input
-                type="text"
-                value={topActivitiesAttributeKey}
-                disabled={maxActivities === ""}
-                onChange={(e) => setTopActivitiesAttributeKey(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Relative occurrence stake</span>
-              <input
-                type="number"
-                min={0}
-                max={1}
-                step="any"
-                placeholder="off"
-                value={relativeAttributeStake}
-                onChange={(e) => setRelativeAttributeStake(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Occurrence attribute <small>(blank = activity)</small></span>
-              <input
-                type="text"
-                value={relativeAttributeKey}
-                onChange={(e) => setRelativeAttributeKey(e.target.value)}
-              />
-            </label>
-            <label className="filters-field filters-check">
-              <input
-                type="checkbox"
-                checked={relativeAttributeKeepOncePerCase}
-                onChange={(e) => setRelativeAttributeKeepOncePerCase(e.target.checked)}
-              />
-              <span>count once per case</span>
-            </label>
-            <label className="filters-field">
-              <span>Absolute occurrence minimum</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                placeholder="off"
-                value={attributeOccurrenceMin}
-                onChange={(e) => setAttributeOccurrenceMin(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Threshold attribute <small>(blank = activity)</small></span>
-              <input
-                type="text"
-                value={attributeOccurrenceKey}
-                onChange={(e) => setAttributeOccurrenceKey(e.target.value)}
-              />
-            </label>
-          </div>
-          {(topActivitiesValidationError || relativeAttributeValidationError ||
-            attributeOccurrenceValidationError) && (
-            <div className="filters-warning" role="alert">
-              {topActivitiesValidationError || relativeAttributeValidationError ||
-                attributeOccurrenceValidationError}
-            </div>
-          )}
-
-          <div className="filters-row">
-            <label className="filters-field">
-              <span>Maximum cases</span>
-              <input
-                type="number"
-                min={0}
-                step={1}
-                placeholder="all"
-                value={maxCases}
-                onChange={(e) => setMaxCases(e.target.value)}
-              />
-            </label>
-            <label className="filters-field">
-              <span>Minimum events per case</span>
+              <span>Min events per case</span>
               <input
                 type="number"
                 min={0}
@@ -2460,23 +2419,71 @@ export function Filters({
               />
             </label>
             <label className="filters-field">
-              <span>Maximum events per case</span>
+              <span>Max events per case</span>
               <input
                 type="number"
                 min={0}
                 step={1}
-                placeholder="unbounded"
+                placeholder="no limit"
                 value={maxLength}
                 onChange={(e) => setMaxLength(e.target.value)}
               />
             </label>
           </div>
 
+          <div className="filters-subhead">Start and end</div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Start activity</span>
+              <select value={startActivities} onChange={(e) => setStartActivities(e.target.value)}>
+                <option value="">any</option>
+                {activities.map((activity) => <option key={`start-${activity}`} value={activity}>{activity}</option>)}
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>Cases that start there</span>
+              <select value={startActivitiesPositive ? "keep" : "exclude"} disabled={!startActivities}
+                onChange={(e) => setStartActivitiesPositive(e.target.value === "keep")}>
+                <option value="keep">keep them</option>
+                <option value="exclude">remove them</option>
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>End activity</span>
+              <select value={endActivities} onChange={(e) => setEndActivities(e.target.value)}>
+                <option value="">any</option>
+                {activities.map((activity) => <option key={`end-${activity}`} value={activity}>{activity}</option>)}
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>Cases that end there</span>
+              <select value={endActivitiesPositive ? "keep" : "exclude"} disabled={!endActivities}
+                onChange={(e) => setEndActivitiesPositive(e.target.value === "keep")}>
+                <option value="keep">keep them</option>
+                <option value="exclude">remove them</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="filters-subhead">Activities, people and attributes</div>
           <div className="filters-activities">
-            <span className="filters-field-label">
-              Activities <small>(click to drop)</small>
-            </span>
-            <FilterChips names={activities} dropped={(name) => removed.has(name)} onToggle={toggleActivity} noun="activities" />
+            <div className="filters-chip-head">
+              <span className="filters-field-label">Activities</span>
+              <select className="filters-chip-mode" aria-label="What a click on an activity does" value={activityMode}
+                onChange={(e) => setActivityMode(e.target.value as ActivityChipMode)}>
+                <option value="drop">click to drop it from every case</option>
+                <option value="keep_cases">click to keep only the cases that contain it</option>
+                <option value="remove_cases">click to remove the cases that contain it</option>
+              </select>
+            </div>
+            <FilterChips names={activities} dropped={(name) => removed.has(name)} onToggle={toggleActivity} noun="activities"
+              mode={activityMode === "keep_cases" ? "pick" : activityMode === "remove_cases" ? "drop-cases" : "drop"} />
+            {activityMode === "keep_cases" && removed.size > 1 && (
+              <small className="filters-chip-note">Cases that contain any of the picked activities stay.</small>
+            )}
+            {activityCaseValidationError && (
+              <div className="filters-warning" role="alert">{activityCaseValidationError}</div>
+            )}
           </div>
 
           {resources.length > 0 && (
@@ -2718,8 +2725,141 @@ export function Filters({
             </>
           )}
 
-          <Advanced className="filters-more" title="More log filters" hint="Trace patterns, rework, cuts, splits, repetitions, segments, paths and LTL">
+          <Advanced className="filters-more" title="More log filters" hint="Variant shares, activity frequency, case samples, trace patterns, rework, cuts, splits, segments, paths and LTL">
           <div className="filters-more-body">
+          <div className="filters-subhead">Variant shares</div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Variant min share %</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                placeholder="none"
+                value={variantMinCoverage}
+                onChange={(e) => setVariantMinCoverage(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Variant max share %</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                placeholder="none"
+                value={variantMaxCoverage}
+                onChange={(e) => setVariantMaxCoverage(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Top-variant target %</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                placeholder="none"
+                title="Keep enough top variants to reach this case share; ties at the boundary stay included"
+                value={variantPercentage}
+                onChange={(e) => setVariantPercentage(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="filters-subhead">Activity frequency</div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Top activities</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                placeholder="all"
+                value={maxActivities}
+                onChange={(e) => setMaxActivities(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Ranking attribute <small>(blank = activity)</small></span>
+              <input
+                type="text"
+                value={topActivitiesAttributeKey}
+                disabled={maxActivities === ""}
+                onChange={(e) => setTopActivitiesAttributeKey(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Relative occurrence stake</span>
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step="any"
+                placeholder="off"
+                value={relativeAttributeStake}
+                onChange={(e) => setRelativeAttributeStake(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Occurrence attribute <small>(blank = activity)</small></span>
+              <input
+                type="text"
+                value={relativeAttributeKey}
+                onChange={(e) => setRelativeAttributeKey(e.target.value)}
+              />
+            </label>
+            <label className="filters-field filters-check">
+              <input
+                type="checkbox"
+                checked={relativeAttributeKeepOncePerCase}
+                onChange={(e) => setRelativeAttributeKeepOncePerCase(e.target.checked)}
+              />
+              <span>count once per case</span>
+            </label>
+            <label className="filters-field">
+              <span>Absolute occurrence minimum</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                placeholder="off"
+                value={attributeOccurrenceMin}
+                onChange={(e) => setAttributeOccurrenceMin(e.target.value)}
+              />
+            </label>
+            <label className="filters-field">
+              <span>Threshold attribute <small>(blank = activity)</small></span>
+              <input
+                type="text"
+                value={attributeOccurrenceKey}
+                onChange={(e) => setAttributeOccurrenceKey(e.target.value)}
+              />
+            </label>
+          </div>
+          {(topActivitiesValidationError || relativeAttributeValidationError ||
+            attributeOccurrenceValidationError) && (
+            <div className="filters-warning" role="alert">
+              {topActivitiesValidationError || relativeAttributeValidationError ||
+                attributeOccurrenceValidationError}
+            </div>
+          )}
+
+          <div className="filters-subhead">Case sample</div>
+          <div className="filters-row">
+            <label className="filters-field">
+              <span>Maximum cases</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                placeholder="all"
+                value={maxCases}
+                onChange={(e) => setMaxCases(e.target.value)}
+              />
+            </label>
+          </div>
           <div className="filters-subhead">Trace-pattern filter</div>
           <div className="filters-row">
             <label className="filters-field filters-field-wide">
@@ -4476,7 +4616,7 @@ export function Filters({
           </div>
           </Advanced>
           {(temporalValidationError || ltlValidationError || segmentValidationError ||
-            pathValidationError || caseDurationValidationError || caseSelectionValidationError ||
+            pathValidationError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError ||
             numericAttributeValidationError || topActivitiesValidationError ||
             relativeAttributeValidationError || attributeOccurrenceValidationError ||
             variantCoverageValidationError || repetitionValidationError ||
@@ -4484,10 +4624,10 @@ export function Filters({
             heuristicBusinessHourSlotsValidationError ||
             footprintsValidationError || correlationValidationError ||
             selectorValidationError) && (
-            <p className="filters-validation" role="alert">{temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || caseDurationValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError}</p>
+            <p className="filters-validation" role="alert">{temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError}</p>
           )}
           <div className="filters-actions">
-            <button className="filters-apply" onClick={apply} disabled={mining || Boolean(temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || caseDurationValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError)}>
+            <button className="filters-apply" onClick={apply} disabled={mining || Boolean(temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError)}>
               Apply
             </button>
             <button

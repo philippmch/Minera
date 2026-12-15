@@ -1,0 +1,96 @@
+// A short, plain-words account of the filters behind the open view, shown
+// under the Filters bar once a filter is applied ("Showing 546 of 1,434 cases
+// · duration at least 1 day"), so a smaller log never looks like the whole one.
+
+import { type FilterOptions } from "./api";
+
+const count = (value: number) => value.toLocaleString("en-US");
+
+/** A case-duration bound in the largest whole-ish unit: 86400 -> "1 day", 5400 -> "1.5 hours". */
+export function plainDuration(seconds: number): string {
+  const units: [number, string][] = [[604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
+  for (const [size, name] of units) {
+    if (seconds < size && size !== 1) continue;
+    const value = Math.round((seconds / size) * 100) / 100;
+    return `${count(value)} ${name}${value === 1 ? "" : "s"}`;
+  }
+  return `${seconds} seconds`;
+}
+
+const names = (values: readonly string[], noun: string) =>
+  values.length <= 2 ? values.map((value) => `“${value}”`).join(" and ") : `${count(values.length)} ${noun}`;
+
+const date = (value: string) => value.replace("T", " ");
+
+/**
+ * Phrases for the applied log filters, most common first; filters without a
+ * phrase of their own are counted in a last "and N more" phrase.
+ */
+export function describeFilters(filters: FilterOptions): string[] {
+  const phrases: string[] = [];
+  let other = 0;
+  const f = filters;
+  if (f.topVariants) phrases.push(`the ${count(f.topVariants)} most common variant${f.topVariants === 1 ? "" : "s"}`);
+  if (f.minVariantFrequency) phrases.push(`variants with at least ${count(f.minVariantFrequency)} cases`);
+  if (f.variantCoverage) phrases.push(`variants covering ${Math.round(f.variantCoverage * 1000) / 10}% of cases`);
+  if (f.timeFrom || f.timeTo) {
+    const span = f.timeFrom && f.timeTo ? `${date(f.timeFrom)} to ${date(f.timeTo)}`
+      : f.timeFrom ? `from ${date(f.timeFrom)}` : `until ${date(f.timeTo!)}`;
+    const mode = f.timeMode === "traces_contained" ? "cases fully inside " : f.timeMode === "traces_intersecting" ? "cases touching " : "events ";
+    phrases.push(mode + span);
+  }
+  if (f.caseDurationMin !== undefined && f.caseDurationMin > 0) phrases.push(`duration at least ${plainDuration(f.caseDurationMin)}`);
+  if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${plainDuration(f.caseDurationMax)}`);
+  if (f.minLength) phrases.push(`at least ${count(f.minLength)} events per case`);
+  if (f.maxLength) phrases.push(`at most ${count(f.maxLength)} events per case`);
+  if (f.startActivities?.length)
+    phrases.push(`${f.startActivitiesPositive === false ? "not starting" : "starting"} with ${names(f.startActivities, "activities")}`);
+  if (f.endActivities?.length)
+    phrases.push(`${f.endActivitiesPositive === false ? "not ending" : "ending"} with ${names(f.endActivities, "activities")}`);
+  if (f.attributeKey === "concept:name" && f.attributeMode === "traces" && (f.keepAttributeValues?.length || f.removeAttributeValues?.length)) {
+    if (f.keepAttributeValues?.length) phrases.push(`cases with ${f.keepAttributeValues.length === 1 ? names(f.keepAttributeValues, "") : `any of ${names(f.keepAttributeValues, "activities")}`}`);
+    if (f.removeAttributeValues?.length) phrases.push(`cases without ${names(f.removeAttributeValues, "activities")}`);
+  } else if (f.attributeKey) {
+    const dropped = f.removeAttributeValues?.length ?? 0;
+    phrases.push(dropped ? `${f.attributeKey}: ${names(f.removeAttributeValues!, "values")} ${f.attributeMode === "traces" ? "cases" : "events"} removed` : `${f.attributeKey} filtered`);
+  }
+  if (f.admittedVariantLists?.length) {
+    const keep = f.admittedVariantsPositive !== false;
+    phrases.push(f.admittedVariantLists.length === 1
+      ? `${keep ? "only the variant" : "without the variant"} ${f.admittedVariantLists[0].join(" → ") || "(no events)"}`
+      : `${keep ? "only" : "without"} ${count(f.admittedVariantLists.length)} variants`);
+  }
+  if (f.removeActivities?.length) phrases.push(`${names(f.removeActivities, "activities")} dropped`);
+  if (f.removeResources?.length) phrases.push(`${names(f.removeResources, "resources")} dropped`);
+  if (f.removeLifecycles?.length) phrases.push(`${names(f.removeLifecycles, "transitions")} events dropped`);
+  if (f.activityWithLifecycle) phrases.push("steps named by status");
+  if (f.caseAttributeKey && f.removeCaseAttributeValues?.length)
+    phrases.push(`${f.caseAttributeKey}: ${names(f.removeCaseAttributeValues, "values")} removed`);
+  if (f.numericAttributeKey && (f.numericAttributeMin !== undefined || f.numericAttributeMax !== undefined)) {
+    const range = f.numericAttributeMin !== undefined && f.numericAttributeMax !== undefined
+      ? `between ${f.numericAttributeMin} and ${f.numericAttributeMax}`
+      : f.numericAttributeMin !== undefined ? `at least ${f.numericAttributeMin}` : `at most ${f.numericAttributeMax}`;
+    phrases.push(`${f.numericAttributeKey} ${f.numericAttributePositive === false ? "not " : ""}${range}`);
+  }
+  // Everything else the bar can set counts once each.
+  const rest: unknown[] = [
+    f.variantMinCoverage, f.variantMaxCoverage, f.variantPercentage, f.maxCases, f.maxActivities,
+    f.relativeAttributeStake, f.attributeOccurrenceMin, f.reworkActivity, f.tracePatterns?.length,
+    f.admittedVariants?.length, f.prefixActivity, f.suffixActivity, f.betweenStart, f.activitySplit?.length,
+    f.repetitionValue, f.consecutiveGrouping, f.timestampGrouping, f.segmentPrefixActivity, f.segmentSuffixActivity,
+    f.segmentBetweenStarts?.length, f.pathPredecessor, f.ltlVariant, f.keepDirectlyFollows?.length,
+    f.removeDirectlyFollows?.length, f.keepEventuallyFollows?.length, f.removeEventuallyFollows?.length,
+    f.keepActivities?.length, f.keepResources?.length, f.keepLifecycles?.length,
+  ];
+  for (const value of rest) if (value !== undefined && value !== "" && value !== 0) other += 1;
+  if (other) phrases.push(phrases.length ? `${other} more filter${other === 1 ? "" : "s"}` : `${other} filter${other === 1 ? "" : "s"}`);
+  return phrases;
+}
+
+/** "Showing 546 of 1,434 cases (38%)", or "Showing all 1,434 cases" when nothing was left out. */
+export function shownCasesText(shown: number, total: number): string {
+  if (shown >= total) return `Showing all ${count(total)} cases`;
+  const share = total > 0 ? shown / total * 100 : 0;
+  const percent = share >= 10 ? Math.round(share) : share >= 1 ? Math.round(share * 10) / 10 : Math.round(share * 100) / 100;
+  return `Showing ${count(shown)} of ${count(total)} cases (${percent}%)`;
+}

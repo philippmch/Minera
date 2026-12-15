@@ -1,3 +1,4 @@
+import { describeFilters } from "./filter-summary";
 import { csvNeedsColumnChoice } from "./csv-column-guess";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
@@ -205,6 +206,10 @@ export default function App() {
   const [fontsReady, setFontsReady] = useState(false);
   const [threshold, setThreshold] = useState(1);
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
+  // "Keep only these cases" / "Remove these cases" on a variant: the Filters bar applies it.
+  const [variantRequest, setVariantRequest] = useState<{serial: number; activities: string[]; keep: boolean} | undefined>(undefined);
+  const filterVariant = (activities: string[], keep: boolean) =>
+    setVariantRequest((current) => ({serial: (current?.serial ?? 0) + 1, activities, keep}));
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
   const reopenTab = useRef<Tab | null>(null);
@@ -233,6 +238,8 @@ export default function App() {
     lifecycles: string[];
     attributes: EventAttributeStat[];
     caseAttributes: CaseAttributeStat[];
+    /** Cases of the unfiltered log (the first open), for "Showing 546 of 1,434 cases". */
+    totalCases?: number;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -604,6 +611,7 @@ export default function App() {
           lifecycles: analysis ? logLifecycles(analysis) : [],
           attributes: analysis?.event_attributes ?? [],
           caseAttributes: analysis?.case_attributes ?? [],
+          totalCases: analysis?.trace_count,
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
@@ -1121,13 +1129,16 @@ export default function App() {
           mining={mining}
           onApply={applyFilters}
           onExactEdit={cancelSourceLoad}
+          summary={source.totalCases !== undefined && data && appliedFilters
+            ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters)} : undefined}
+          variantRequest={variantRequest}
         />
       )}
     </>,
     <>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} />
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} />
         </main>
       )}
       {shownTab === "model" && (
@@ -1206,7 +1217,7 @@ export default function App() {
             caseDuration={data.performance?.case_duration}
             caseArrival={data.performance?.case_arrival}
           />
-          <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} />
+          <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} onFilter={source ? filterVariant : undefined} busy={mining} />
           <ActivityTable data={data} />
           <DfgVariants data={data} />
           <CorrelationMining data={data} />

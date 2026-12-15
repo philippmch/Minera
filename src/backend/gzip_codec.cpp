@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -387,9 +388,92 @@ std::string gzip_compress(std::string_view bytes) {
 }
 #endif
 
+#if defined(MINERA_HAS_ZLIB)
+namespace {
+
+// zlib's inflate (several times faster than the decoder above on a large
+// .xes.gz). Returns nullopt when zlib refuses the input, so the decoder above
+// reads it again and names what is wrong in its own words; zlib accepts no
+// input that decoder refuses (gzip members back to back, each with its CRC-32
+// and size checked). Throws GzipOutputLimitError past max_output_bytes.
+std::optional<std::string> zlib_gzip_decompress(std::string_view bytes,
+                                                std::size_t max_output_bytes) {
+  z_stream stream{};
+  // windowBits 15 + 16: a gzip wrapper only (no zlib or raw stream).
+  if (inflateInit2(&stream, 15 + 16) != Z_OK) return std::nullopt;
+  struct End {
+    z_stream* stream;
+    ~End() { inflateEnd(stream); }
+  } end{&stream};
+  std::string output;
+  // A gzip trailer records the size of its member modulo 2^32; a guess from
+  // the compressed size keeps the early growth of a large output cheap.
+  output.resize(std::min<std::size_t>(
+      max_output_bytes, std::max<std::size_t>(bytes.size() * 4, 1U << 16U)));
+  std::size_t written = 0;
+  std::size_t offset = 0;
+  bool member_open = false;
+  while (true) {
+    if (!member_open) {
+      if (offset == bytes.size()) break;
+      // The decoder above wants a whole header before each member.
+      if (bytes.size() - offset < 10 || !is_gzip_data(bytes.substr(offset))) return std::nullopt;
+      member_open = true;
+    }
+    const auto in_chunk = std::min<std::size_t>(bytes.size() - offset, std::numeric_limits<uInt>::max());
+    stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(bytes.data() + offset));
+    stream.avail_in = static_cast<uInt>(in_chunk);
+    if (written == output.size()) {
+      if (output.size() >= max_output_bytes) {
+        // Full at the limit: one more byte would pass it.
+        unsigned char probe = 0;
+        stream.next_out = &probe;
+        stream.avail_out = 1;
+        const auto status = inflate(&stream, Z_NO_FLUSH);
+        if (stream.avail_out == 0) throw GzipOutputLimitError("gzip output exceeds the configured limit");
+        offset += in_chunk - stream.avail_in;
+        if (status == Z_STREAM_END) {
+          member_open = false;
+          if (inflateReset(&stream) != Z_OK) return std::nullopt;
+          continue;
+        }
+        if (status != Z_OK) return std::nullopt;
+        continue;
+      }
+      output.resize(std::min<std::size_t>(max_output_bytes, std::max<std::size_t>(output.size() * 2, 1U << 16U)));
+    }
+    const auto out_chunk = std::min<std::size_t>(output.size() - written, std::numeric_limits<uInt>::max());
+    stream.next_out = reinterpret_cast<Bytef*>(output.data() + written);
+    stream.avail_out = static_cast<uInt>(out_chunk);
+    const auto status = inflate(&stream, Z_NO_FLUSH);
+    written += out_chunk - stream.avail_out;
+    offset += in_chunk - stream.avail_in;
+    if (status == Z_STREAM_END) {
+      member_open = false;
+      if (inflateReset(&stream) != Z_OK) return std::nullopt;
+      continue;
+    }
+    if (status == Z_BUF_ERROR) {
+      // No progress: either the output is full (grow it above) or the input
+      // ended inside a member (truncated).
+      if (stream.avail_out != 0) return std::nullopt;
+      continue;
+    }
+    if (status != Z_OK) return std::nullopt;
+  }
+  output.resize(written);
+  return output;
+}
+
+}  // namespace
+#endif
+
 std::string gzip_decompress(std::string_view bytes,
                             std::size_t max_output_bytes) {
   if (!is_gzip_data(bytes)) throw std::runtime_error("input is not gzip data");
+#if defined(MINERA_HAS_ZLIB)
+  if (auto fast = zlib_gzip_decompress(bytes, max_output_bytes)) return std::move(*fast);
+#endif
   std::string output;
   std::size_t offset = 0;
   while (offset < bytes.size()) {

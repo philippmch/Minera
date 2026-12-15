@@ -2127,6 +2127,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-toggle:hover { color: var(--ink); }
 .filters-caret { color: var(--copper); }
 
+.filters-bar { flex-wrap: wrap; }
+.filters-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; color: var(--ink); }
+.filters-summary-count { font-weight: 600; }
+.filters-summary-what { color: var(--ink-45); }
+.filters-summary-clear { font-size: 12px; }
 .filters-dot {
   width: 7px;
   height: 7px;
@@ -2185,6 +2190,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-body .filters-field input[type="text"],
 .filters-body .filters-field input[type="search"] { width: 24ch; max-width: 100%; }
 .filters-body .filters-field input[type="number"] { width: 16ch; max-width: 100%; }
+/* Long activity names (BPIC, SAP exports) would stretch a picker across the panel. */
+.filters-body .filters-field select { max-width: 36ch; }
 .filters-body .filters-field input { text-overflow: ellipsis; }
 .filters-field input:focus,
 .filters-field select:focus {
@@ -2209,6 +2216,14 @@ main p, main li, main summary { overflow-wrap: break-word; }
   cursor: pointer;
 }
 .filters-chip:hover { border-color: var(--copper); }
+.filters-variant-pick { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin: 0 0 10px; font-size: 13px; }
+.variant-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 8px 12px; }
+.variant-actions .btn-ghost { font-size: 11px; }
+.filters-chip.unpicked { background: transparent; }
+.filters-chip.picked { background: var(--copper); border-color: var(--copper); color: var(--paper-raised); }
+.filters-chip-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.filters-chip-mode { font: inherit; font-size: 12px; padding: 3px 6px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; color: var(--ink); }
+.filters-chip-note { font-size: 12px; color: var(--ink-45); }
 .filters-chip.dropped {
   background: transparent;
   color: var(--ink-45);

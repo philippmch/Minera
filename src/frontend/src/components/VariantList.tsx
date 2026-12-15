@@ -6,6 +6,10 @@ interface VariantListProps {
   data: MineraExport;
   selected: number | null;
   onSelect: (index: number | null) => void;
+  /** Filters the log to (keep) or without (remove) the cases of a variant; absent where the log cannot be re-mined. */
+  onFilter?: (activities: string[], keep: boolean) => void;
+  /** A re-mine is running: the filter buttons wait. */
+  busy?: boolean;
 }
 
 /** Variants rendered at first, and added by each "Show more". */
@@ -18,7 +22,7 @@ export function maxVariantCount(variants: readonly { count: number }[]): number 
   return max;
 }
 
-export function VariantList({ data, selected, onSelect }: VariantListProps) {
+export function VariantList({ data, selected, onSelect, onFilter, busy = false }: VariantListProps) {
   const maxCount = useMemo(() => maxVariantCount(data.variants), [data]);
   const coverage = useMemo(() => cumulativeCoverage(data.variants, data.trace_count), [data]);
   // A log with many distinct paths would otherwise render every one of them
@@ -82,6 +86,18 @@ export function VariantList({ data, selected, onSelect }: VariantListProps) {
                   })}
                 </span>
               </button>
+              {selected === index && onFilter && (
+                <span className="variant-actions">
+                  <button type="button" className="btn-ghost" disabled={busy}
+                    onClick={() => onFilter(variant.activities.map((id) => data.activities[id].name), true)}>
+                    Keep only these {numberFormat.format(variant.count)} cases
+                  </button>
+                  <button type="button" className="btn-ghost" disabled={busy}
+                    onClick={() => onFilter(variant.activities.map((id) => data.activities[id].name), false)}>
+                    Remove these cases
+                  </button>
+                </span>
+              )}
             </li>
           );
         })}

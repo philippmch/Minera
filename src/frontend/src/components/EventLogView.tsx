@@ -4,6 +4,7 @@ import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { exportBaseName, logCsvText } from "../log-csv";
 import {
   type DfgExportOptions,
   type XesExportOptions,
@@ -118,7 +119,7 @@ export function buildXesExportOptions(
   return { variant, compress, inferMetadata, preserveNulls };
 }
 
-export function XesButton({ dataset, available = true }: { dataset: string; available?: boolean }) {
+export function XesButton({ dataset, available = true, filtered = false }: { dataset: string; available?: boolean; filtered?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [variant, setVariant] = useState<"line_by_line" | "etree">("line_by_line");
@@ -131,8 +132,7 @@ export function XesButton({ dataset, available = true }: { dataset: string; avai
     setError(null);
     fetchXes(buildXesExportOptions(variant, compress, inferMetadata, preserveNulls))
       .then((blob) => {
-        const base = dataset.replace(/\.[^.]+$/, "") || "log";
-        downloadBlob(blob, `${base}.xes${compress ? ".gz" : ""}`);
+        downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
       })
       .catch((cause: Error) => setError(cause.message))
       .finally(() => setBusy(false));
@@ -161,6 +161,22 @@ export function XesButton({ dataset, available = true }: { dataset: string; avai
       </button>
       {error && <span className="pnml-error" role="alert">{error}</span>}
     </span>
+  );
+}
+
+// The open log (after its filters) as CSV, built from the cases this view
+// loaded: spreadsheets and most process-mining tools read it.
+function CsvButton({ dataset, traces, activities, ready, filtered }: {
+  dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean;
+}) {
+  const download = () => {
+    const text = logCsvText(traces, activities);
+    downloadBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), `${exportBaseName(dataset, filtered)}.csv`);
+  };
+  return (
+    <button className="btn-ghost" onClick={download} disabled={!ready} title={ready ? "One row per event: case_id, activity, timestamp, resource and the other attributes" : "The cases are still loading"}>
+      Download log as CSV
+    </button>
   );
 }
 
@@ -319,7 +335,7 @@ function DfgButton({ dataset, available = true }: { dataset: string; available?:
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true }: { data: MineraExport; available?: boolean }) {
+export function EventLogView({ data, available = true, filtered: logFiltered = false }: { data: MineraExport; available?: boolean; filtered?: boolean }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   // "unavailable" with a summary: a file saved without its cases.
@@ -343,7 +359,8 @@ export function EventLogView({ data, available = true }: { data: MineraExport; a
   );
 
   // Sorted and indexed once; the search runs on a deferred copy of the query so typing stays quick on big logs.
-  const index = useMemo(() => caseSearchIndex(traces, data.activities.map((activity) => activity.name)), [traces, data.activities]);
+  const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
+  const index = useMemo(() => caseSearchIndex(traces, activityNames), [traces, activityNames]);
   const deferredQuery = useDeferredValue(query);
   const filtered = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
 
@@ -370,7 +387,8 @@ export function EventLogView({ data, available = true }: { data: MineraExport; a
           {timeSpan &&
             ` · ${formatTimestamp(timeSpan.min)} — ${formatTimestamp(timeSpan.max)}`}
         </span>
-        <XesButton dataset={data.dataset} available={available} />
+        <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
+        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} />
         <DfgButton dataset={data.dataset} available={available} />
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input

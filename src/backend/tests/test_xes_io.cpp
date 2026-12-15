@@ -167,6 +167,42 @@ void imports_fixed_huffman_and_concatenated_gzip() {
   assert(joined_log.traces[0].events[0].activity == "B");
 }
 
+// Round KY: with zlib a .xes.gz inflates through zlib; what it refuses is read
+// again by the built-in decoder so every error keeps its words, and the size
+// limit holds to the byte (also across members and in large outputs).
+void gzip_inflate_keeps_errors_and_limits() {
+  const auto message = [](const std::string& bytes, std::size_t limit) -> std::string {
+    try {
+      (void)minera::detail::gzip_decompress(bytes, limit);
+    } catch (const minera::detail::GzipOutputLimitError&) {
+      return "LIMIT";
+    } catch (const std::exception& error) {
+      return error.what();
+    }
+    return "OK";
+  };
+  std::string text;
+  for (int index = 0; index < 200000; ++index) text += "<event index=\"" + std::to_string(index % 977) + "\"/>";
+  const auto packed = minera::detail::gzip_compress(text);
+  assert(minera::detail::gzip_decompress(packed, text.size()) == text);
+  assert(message(packed, text.size()) == "OK");
+  assert(message(packed, text.size() - 1) == "LIMIT");
+  assert(message(packed, 0) == "LIMIT");
+  const auto twice = packed + packed;
+  assert(minera::detail::gzip_decompress(twice, 2 * text.size()) == text + text);
+  assert(message(twice, 2 * text.size() - 1) == "LIMIT");
+  // A broken checksum, a cut stream and bytes after the last member.
+  auto broken = packed;
+  broken[broken.size() - 8] = static_cast<char>(broken[broken.size() - 8] ^ 0x5a);
+  assert(message(broken, text.size()) == "gzip data checksum does not match");
+  auto cut = packed.substr(0, packed.size() / 2);
+  assert(message(cut, text.size()) == "deflate stream is truncated");
+  assert(message(packed + "xyz", text.size()) == "gzip member header is invalid");
+  assert(message(packed.substr(0, packed.size() - 3), text.size()) == "gzip trailer is truncated");
+  assert(message(std::string("\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\xff", 10), 16) ==
+         "gzip compression method is unsupported");
+}
+
 // Compressed exports must round-trip, and with zlib they are deflated at level 9
 // (as Python's gzip writes them) rather than stored.
 void compresses_gzip_exports() {
@@ -2267,6 +2303,7 @@ void dataframe_cases_keep_row_case_cells() {
 }
 
 int main() {
+  gzip_inflate_keeps_errors_and_limits();
   dataframe_cases_merge_shared_ids_and_order_by_code_point();
   dataframe_cases_keep_row_case_cells();
   dataframe_case_lists_follow_case_id_order();

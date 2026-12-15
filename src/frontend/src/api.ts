@@ -356,6 +356,8 @@ export interface FilterOptions extends LtlFilterOptions {
   /** Exact admitted variants, encoded as comma-separated activities and
    * semicolon-separated variants; `[]` denotes the empty variant. */
   admittedVariants?: string[];
+  /** Exact variants as activity lists (sent as admitted_variants_json, so names may hold commas); not beside admittedVariants. */
+  admittedVariantLists?: string[][];
   admittedVariantsPositive?: boolean;
   /** Reduce each case to its head up to prefixActivity / its tail from
    * suffixActivity. Strict cuts leave the anchor out, non-strict keep it;
@@ -806,7 +808,11 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     if (options.tracePatternPositive === false)
       add("trace_pattern_positive", "false");
   }
-  if (options.admittedVariants?.length) {
+  if (options.admittedVariantLists?.length) {
+    add("admitted_variants_json", JSON.stringify(options.admittedVariantLists));
+    if (options.admittedVariantsPositive === false)
+      add("admitted_variants_positive", "false");
+  } else if (options.admittedVariants?.length) {
     add("admitted_variants", options.admittedVariants.join(";"));
     if (options.admittedVariantsPositive === false)
       add("admitted_variants_positive", "false");
