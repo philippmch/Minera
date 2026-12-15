@@ -96,71 +96,89 @@ function cubicPoint(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Poin
   };
 }
 
-function edgeGeometry(
-  edge: WorkEdge,
-  boxes: Map<number, Box>,
-  backIndex: number,
-  maxX: number,
-): { p0: Point; p1: Point; p2: Point; p3: Point; label: Point } {
-  if (edge.source === edge.target) {
-    const box = boxes.get(edge.source)!;
-    const x = box.x + box.w / 2;
-    const r = 28;
-    return {
-      p0: { x, y: box.y - box.h * 0.28 },
-      p1: { x: x + r, y: box.y - box.h * 0.62 },
-      p2: { x: x + r, y: box.y + box.h * 0.62 },
-      p3: { x, y: box.y + box.h * 0.28 },
-      label: { x: x + r * 0.82, y: box.y },
-    };
-  }
-
-  const src = boxes.get(edge.source)!;
-  const dst = boxes.get(edge.target)!;
-
-  if (edge.back) {
-    // Rework loops sweep around the right margin of the whole graph so they
-    // never cut through same-layer nodes.
-    const bulge = maxX + 64 + backIndex * 34;
-    const p0 = { x: src.x + src.w * 0.25, y: src.y + src.h / 2 };
-    const p3 = { x: dst.x + dst.w * 0.25, y: dst.y - dst.h / 2 };
-    const p1 = { x: bulge, y: p0.y + 64 };
-    const p2 = { x: bulge, y: p3.y - 64 };
-    const mid = cubicPoint(p0, p1, p2, p3, 0.5);
-    return { p0, p1, p2, p3, label: { x: mid.x + 8, y: mid.y } };
-  }
-
-  const p0 = { x: edge.x1!, y: edge.y1! };
-  const p3 = { x: edge.x2!, y: edge.y2! };
-  const stretch = Math.min(52, Math.abs(p3.y - p0.y) * 0.45);
-  const p1 = { x: p0.x, y: p0.y + stretch };
-  const p2 = { x: p3.x, y: p3.y - stretch };
-  const mid = cubicPoint(p0, p1, p2, p3, 0.5);
-  return { p0, p1, p2, p3, label: { x: mid.x + 7, y: mid.y } };
+/** A self-loop: a small arc on the right side of its box. */
+function selfLoopGeometry(box: Box): { p0: Point; p1: Point; p2: Point; p3: Point; label: Point } {
+  const x = box.x + box.w / 2;
+  const r = 28;
+  return {
+    p0: { x, y: box.y - box.h * 0.28 },
+    p1: { x: x + r, y: box.y - box.h * 0.62 },
+    p2: { x: x + r, y: box.y + box.h * 0.62 },
+    p3: { x, y: box.y + box.h * 0.28 },
+    label: { x: x + r * 0.82, y: box.y },
+  };
 }
 
+type Segment = { kind: "C"; a: Point; c1: Point; c2: Point; b: Point } | { kind: "L"; a: Point; b: Point };
+
 /**
- * A path drawn through its waypoints: a curve into the top of each, straight down through it, and a curve from the
- * last into the target. `lead` is the path up to the last curve, which p0..p3 describe (for the arrowhead); the
- * label sits beside the middle waypoint.
+ * A path drawn downwards from the bottom of its upper end (x1, y1) to the top of its lower end (x2, y2): a curve into
+ * the top of each waypoint between, straight down through it, and a curve into the lower end. A path back to an
+ * earlier activity (rework) runs the same way upwards, so its arrow enters the bottom of its target: loops take the
+ * gaps beside the boxes like every other path instead of sweeping round the whole map.
  */
-function waypointGeometry(edge: WorkEdge, chain: readonly number[], boxes: Map<number, Box>): { lead: string; p0: Point; p1: Point; p2: Point; p3: Point; label: Point } {
-  const curve = (a: Point, b: Point) => {
+function routedGeometry(edge: WorkEdge, chain: readonly number[], boxes: Map<number, Box>): { segments: Segment[]; label: Point } {
+  const curve = (a: Point, b: Point): Segment => {
     const stretch = Math.min(52, Math.abs(b.y - a.y) * 0.45);
-    return { p1: { x: a.x, y: a.y + stretch }, p2: { x: b.x, y: b.y - stretch } };
+    return { kind: "C", a, c1: { x: a.x, y: a.y + stretch }, c2: { x: b.x, y: b.y - stretch }, b };
   };
+  const segments: Segment[] = [];
   let at: Point = { x: edge.x1!, y: edge.y1! };
-  let lead = `M ${at.x} ${at.y}`;
   for (const id of chain) {
     const box = boxes.get(id)!;
     const top = { x: box.x, y: box.y - box.h / 2 }, bottom = { x: box.x, y: box.y + box.h / 2 };
-    const { p1, p2 } = curve(at, top);
-    lead += ` C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${top.x} ${top.y} L ${bottom.x} ${bottom.y}`;
+    segments.push(curve(at, top), { kind: "L", a: top, b: bottom });
     at = bottom;
   }
-  const p3 = { x: edge.x2!, y: edge.y2! }, { p1, p2 } = curve(at, p3);
-  const middle = boxes.get(chain[Math.floor(chain.length / 2)])!;
-  return { lead, p0: at, p1, p2, p3, label: { x: middle.x + 7, y: middle.y } };
+  segments.push(curve(at, { x: edge.x2!, y: edge.y2! }));
+  let label: Point;
+  if (chain.length > 0) {
+    const middle = boxes.get(chain[Math.floor(chain.length / 2)])!;
+    label = { x: middle.x + 7, y: middle.y };
+  } else {
+    const only = segments[0] as Extract<Segment, { kind: "C" }>;
+    const mid = cubicPoint(only.a, only.c1, only.c2, only.b, 0.5);
+    label = { x: mid.x + 7, y: mid.y };
+  }
+  if (!edge.back) return { segments, label };
+  // Rework: the same route, travelled upwards.
+  const reversed = segments.reverse().map((segment): Segment => segment.kind === "L"
+    ? { kind: "L", a: segment.b, b: segment.a }
+    : { kind: "C", a: segment.b, c1: segment.c2, c2: segment.c1, b: segment.a });
+  return { segments: reversed, label };
+}
+
+function segmentsPath(segments: readonly Segment[]): string {
+  let path = `M ${segments[0].a.x} ${segments[0].a.y}`;
+  for (const segment of segments) {
+    path += segment.kind === "L"
+      ? ` L ${segment.b.x} ${segment.b.y}`
+      : ` C ${segment.c1.x} ${segment.c1.y}, ${segment.c2.x} ${segment.c2.y}, ${segment.b.x} ${segment.b.y}`;
+  }
+  return path;
+}
+
+/**
+ * Activities in the order they usually happen: by their mean relative position in the cases (each variant weighted
+ * by its cases; hidden activities left out of the cases), earlier first; ties by frequency. Undefined without variants.
+ */
+function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>): Map<number, number> | undefined {
+  const variants = data.variants ?? [];
+  if (variants.length === 0) return undefined;
+  const sum = new Map<number, number>(), weight = new Map<number, number>();
+  for (const variant of variants) {
+    const steps = hidden?.size ? variant.activities.filter((id) => !hidden.has(id)) : variant.activities;
+    const last = steps.length - 1;
+    steps.forEach((id, index) => {
+      sum.set(id, (sum.get(id) ?? 0) + variant.count * (last > 0 ? index / last : 0.5));
+      weight.set(id, (weight.get(id) ?? 0) + variant.count);
+    });
+  }
+  if (weight.size === 0) return undefined;
+  const mean = (id: number) => sum.get(id)! / Math.max(1, weight.get(id)!);
+  const ordered = [...weight.keys()].filter((id) => data.activities[id] !== undefined)
+    .sort((a, b) => mean(a) - mean(b) || data.activities[b].count - data.activities[a].count || a - b);
+  return new Map(ordered.map((id, index) => [id, index]));
 }
 
 export function edgeKey(source: number, target: number): string {
@@ -181,48 +199,69 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
     }
   });
 
-  // Forward adjacency; back edges (cycles) are detected with a DFS and
-  // excluded from layering, then drawn as side loops.
+  // Forward adjacency. Which paths count as rework (back edges, drawn upwards)
+  // follows the order activities happen in: each activity's mean position in
+  // its cases (0 first, 1 last). A path to an activity that usually happens
+  // earlier is a back edge. Without variants (a streamed map) a DFS from START
+  // that follows the busiest paths first decides instead.
   const out = new Map<number, WorkEdge[]>(ids.map((id) => [id, []]));
   for (const edge of edges) {
     if (edge.source !== edge.target) out.get(edge.source)!.push(edge);
   }
+  for (const list of out.values()) list.sort((a, b) => b.count - a.count);
 
-  const color = new Map<number, number>(ids.map((id) => [id, 0]));
   const finish: number[] = [];
-  const dfs = (root: number) => {
-    const stack: [number, number][] = [[root, 0]];
-    color.set(root, 1);
-    while (stack.length > 0) {
-      const frame = stack[stack.length - 1];
-      const targets = out.get(frame[0])!;
-      if (frame[1] < targets.length) {
-        const edge = targets[frame[1]++];
-        const next = edge.target;
-        if (color.get(next) === 1) {
-          edge.back = true;
-        } else if (color.get(next) === 0) {
-          color.set(next, 1);
-          stack.push([next, 0]);
-        }
-      } else {
-        color.set(frame[0], 2);
-        finish.push(frame[0]);
-        stack.pop();
-      }
+  const rank = activityOrder(data, hidden);
+  if (rank) {
+    const order = [START, ...[...rank.keys()].filter((id) => out.has(id)), ...ids.filter((id) => id !== START && id !== END && !rank.has(id)), END];
+    const position = new Map(order.map((id, index) => [id, index]));
+    for (const edge of edges) {
+      if (edge.source !== edge.target && position.get(edge.source)! > position.get(edge.target)!) edge.back = true;
     }
-  };
-  dfs(START);
-  for (const id of ids) {
-    if (color.get(id) === 0) dfs(id);
+    finish.push(...order.reverse());
+  } else {
+    const color = new Map<number, number>(ids.map((id) => [id, 0]));
+    const dfs = (root: number) => {
+      const stack: [number, number][] = [[root, 0]];
+      color.set(root, 1);
+      while (stack.length > 0) {
+        const frame = stack[stack.length - 1];
+        const targets = out.get(frame[0])!;
+        if (frame[1] < targets.length) {
+          const edge = targets[frame[1]++];
+          const next = edge.target;
+          if (color.get(next) === 1) {
+            edge.back = true;
+          } else if (color.get(next) === 0) {
+            color.set(next, 1);
+            stack.push([next, 0]);
+          }
+        } else {
+          color.set(frame[0], 2);
+          finish.push(frame[0]);
+          stack.pop();
+        }
+      }
+    };
+    dfs(START);
+    for (const id of ids) {
+      if (color.get(id) === 0) dfs(id);
+    }
   }
 
-  // Longest-path layering over forward edges, in topological order.
+  // Longest-path layering over forward edges, in topological order, from
+  // START. An activity no forward path from START reaches (on a reduced map
+  // only rework may lead to it) is placed afterwards, in the row above the
+  // first activity it leads to, instead of in the first row beside START.
   const layer = new Map<number, number>(ids.map((id) => [id, 0]));
   finish.reverse();
+  const reached = new Set<number>([START]);
   for (const id of finish) {
+    if (!reached.has(id)) continue;
     for (const edge of out.get(id)!) {
-      if (edge.back || edge.target === END) continue;
+      if (edge.back) continue;
+      reached.add(edge.target);
+      if (edge.target === END) continue;
       layer.set(edge.target, Math.max(layer.get(edge.target)!, layer.get(id)! + 1));
     }
   }
@@ -231,15 +270,28 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
     if (id !== END) maxLayer = Math.max(maxLayer, layer.get(id)!);
   }
   layer.set(END, maxLayer + 1);
+  for (const id of [...finish].reverse()) {
+    if (id === START || id === END || reached.has(id)) continue;
+    const below = out.get(id)!.filter((edge) => !edge.back).map((edge) => layer.get(edge.target)!);
+    layer.set(id, Math.max(0, Math.min(maxLayer + 1, ...below) - 1));
+  }
+  // A rework path into an activity placed that way may now run downwards:
+  // it is drawn as an ordinary path then.
+  for (const edge of edges) {
+    if (edge.back && edge.source !== edge.target && layer.get(edge.source)! < layer.get(edge.target)!) edge.back = false;
+  }
 
   // A forward path that skips layers runs through a thin waypoint in each
   // layer between (the classic dummy nodes): the ordering then keeps it clear
   // of the boxes, and it is drawn down the gap the waypoints hold open.
   const via = new Map<WorkEdge, number[]>();
   const waypoints: number[] = [];
+  // Rework (back edges) runs upwards through waypoints in the same way.
+  const upper = (edge: WorkEdge) => edge.back ? edge.target : edge.source;
+  const lower = (edge: WorkEdge) => edge.back ? edge.source : edge.target;
   for (const edge of edges) {
-    if (edge.source === edge.target || edge.back) continue;
-    const from = layer.get(edge.source)!, to = layer.get(edge.target)!;
+    if (edge.source === edge.target) continue;
+    const from = layer.get(upper(edge))!, to = layer.get(lower(edge))!;
     if (to - from <= 1) continue;
     const chain: number[] = [];
     for (let depth = from + 1; depth < to; depth += 1) {
@@ -261,7 +313,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
   const neighbors = new Map<number, number[]>(placed.map((id) => [id, []]));
   for (const edge of edges) {
     if (edge.source === edge.target) continue;
-    const chain = [edge.source, ...(via.get(edge) ?? []), edge.target];
+    const chain = [upper(edge), ...(via.get(edge) ?? []), lower(edge)];
     for (let i = 1; i < chain.length; ++i) {
       neighbors.get(chain[i - 1])!.push(chain[i]);
       neighbors.get(chain[i])!.push(chain[i - 1]);
@@ -329,12 +381,12 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
   const outBy = new Map<number, WorkEdge[]>(ids.map((id) => [id, []]));
   const inBy = new Map<number, WorkEdge[]>(ids.map((id) => [id, []]));
   for (const edge of edges) {
-    if (edge.source === edge.target || edge.back) continue;
-    outBy.get(edge.source)!.push(edge);
-    inBy.get(edge.target)!.push(edge);
+    if (edge.source === edge.target) continue;
+    outBy.get(upper(edge))!.push(edge);
+    inBy.get(lower(edge))!.push(edge);
   }
-  const firstStop = (edge: WorkEdge) => boxes.get(via.get(edge)?.[0] ?? edge.target)!;
-  const lastStop = (edge: WorkEdge) => boxes.get(via.get(edge)?.at(-1) ?? edge.source)!;
+  const firstStop = (edge: WorkEdge) => boxes.get(via.get(edge)?.[0] ?? lower(edge))!;
+  const lastStop = (edge: WorkEdge) => boxes.get(via.get(edge)?.at(-1) ?? upper(edge))!;
   for (const [id, list] of outBy) {
     const box = boxes.get(id)!;
     list.sort((a, b) => firstStop(a).x - firstStop(b).x);
@@ -354,7 +406,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
     });
   }
 
-  // Bounds, including room for the loop sweeps on the right.
+  // Bounds (self-loops reach 28 px past their box, inside the padding).
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const box of boxes.values()) {
     minX = Math.min(minX, box.x - box.w / 2);
@@ -362,13 +414,11 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
     minY = Math.min(minY, box.y - box.h / 2);
     maxY = Math.max(maxY, box.y + box.h / 2);
   }
-  const backCount = edges.filter((e) => e.back).length;
-  const loopReach = backCount > 0 ? 64 + (backCount - 1) * 34 + 24 : 0;
   const pad = 60;
   const fit: ViewBox = {
     x: minX - pad,
     y: minY - pad,
-    w: maxX + loopReach - minX + pad * 2,
+    w: maxX - minX + pad * 2,
     h: maxY - minY + pad * 2,
   };
 
@@ -383,10 +433,17 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
 
   // Render geometry.
   const maxCount = Math.max(...edges.map((e) => e.count));
-  let backIndex = 0;
   const edgeLayouts: EdgeLayout[] = edges.map((edge) => {
-    const chain = via.get(edge);
-    const geo = chain ? waypointGeometry(edge, chain, boxes) : edgeGeometry(edge, boxes, edge.back ? backIndex++ : 0, maxX);
+    let segments: Segment[], label: Point;
+    if (edge.source === edge.target) {
+      const loop = selfLoopGeometry(boxes.get(edge.source)!);
+      segments = [{ kind: "C", a: loop.p0, c1: loop.p1, c2: loop.p2, b: loop.p3 }];
+      label = loop.label;
+    } else {
+      ({ segments, label } = routedGeometry(edge, via.get(edge) ?? [], boxes));
+    }
+    const last = segments[segments.length - 1] as Extract<Segment, { kind: "C" }>;
+    const geo = { p0: last.a, p1: last.c1, p2: last.c2, p3: last.b, label };
     const width = 1 + 4.5 * Math.sqrt(edge.count / maxCount);
 
     const tip = geo.p3;
@@ -405,7 +462,7 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
       target: edge.target,
       count: edge.count,
       back: edge.back ?? false,
-      path: `${"lead" in geo ? geo.lead : `M ${geo.p0.x} ${geo.p0.y}`} C ${geo.p1.x} ${geo.p1.y}, ${geo.p2.x} ${geo.p2.y}, ${geo.p3.x} ${geo.p3.y}`,
+      path: segmentsPath(segments),
       headPoints: `${tip.x},${tip.y} ${bx + nx * half},${by + ny * half} ${bx - nx * half},${by - ny * half}`,
       label: geo.label,
       width,

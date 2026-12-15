@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KZ (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LA (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,74 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LA, the twenty-first usability round (frontend only): the Process
+map's layout and what a click on it tells, the Event log's case order and
+Timing's duration bars. KZ's CI run 49561867403 was green on Linux, macOS,
+the frontend, Python and parity (Windows still running) at the start.
+
+- Rework (paths back to an earlier step) swept round the right margin of
+  the whole map, one lane per loop 34 px apart, crossing every row it
+  passed (Sepsis at 10% detail: three thick CRP/Leucocytes/LacticAcid loops
+  far right of the map). A back edge now runs upwards through waypoints in
+  the rows between (like the forward paths that skip rows since KZ) and
+  enters its target from below; the map is no wider than its boxes. The
+  path's arrow points up into the box.
+- Which paths count as rework followed the order a DFS met the edges in
+  (the order the analysis lists them): on Sepsis at 100% Leucocytes, CRP
+  and LacticAcid sat above ER Triage. Rows now follow when activities
+  usually happen: each activity's mean relative position in its cases
+  (from the variants, weighted by cases; hidden activities left out); a
+  path to an activity that usually comes earlier is rework. Without
+  variants (Streaming) the DFS follows the busiest paths first. An
+  activity no forward path from START reaches (on a reduced map only
+  rework leads to it) sits in the row above the first activity it leads
+  to instead of beside START, and a rework path that then runs downwards
+  (decide -> reinitiate request on running-example) is drawn as an
+  ordinary path (`src/layout.ts`, `activityOrder`).
+- Paths that run side by side put their labels at the same spot ("142587383"
+  on Sepsis, "36005419145" into END). Labels are placed busiest first and
+  the others move a line up or down, or beside, to the nearest free spot
+  off the boxes (`src/edge-labels.ts`).
+- A picked variant on a map with hidden activities (Activities slider)
+  highlighted only the paths that still existed; it now runs through the
+  shown activities as its cases do (`variantStepsOnMap`).
+- Click an activity or a path on the map (or Enter on a focused activity):
+  a card shows how often it happens and in how many cases (from the
+  variants), starts/ends, repeats, service time; for a path the times
+  taken, its cases and the wait (typical, average, longest). It offers
+  "Keep cases with it" / "Remove cases with it" (the activity case filter
+  of KY) and "Keep / Remove cases with this path" (directly-follows
+  succession filter), which the Filters bar applies and names ("cases with
+  IV Liquid then directly IV Antibiotics"). A path drawn through hidden
+  activities says so and offers no path filter; START/END paths offer none
+  (`src/map-details.ts`, `MapDetailsSource` in `ProcessMap.tsx`,
+  `mapFilterRequest` on Filters). Names hold the map's names, so they also
+  match on BPIC 2013 named by activity and status.
+- Event log: cases could only be read in log order. A select orders them
+  longest / shortest first, most events first, earliest / latest start
+  first (missing times last; 43k cases in ~0.3 s), and each row shows the
+  case's duration (`src/case-order.ts`).
+- Timing's "How long cases take" bars used fixed bands (under 1 min ... 3
+  months - 1 year): helpdesk showed one bar of all 4,580 cases in "30 days
+  - 3 months". When one band holds more than 60% of the cases the bars use
+  up to twelve even round steps from the shortest case to the longest
+  (helpdesk: 30-33 days ... 57-60 days, ten bars), labelled in one unit.
+- Looked at and left: the filtered re-mine's 5.6 GB high-water on BPIC
+  2012 is the old session kept while the new one is mined (cancel restores
+  it) plus the new one; freeing it first would lose the rollback. Opening
+  BPIC 2017 (pm4py's 43k-case offer log): 13 s, every view switch ~0.3 s.
+
+Checks: vitest 10,930/10,930 (262 files) incl. `tests/usability-la.test.ts`;
+tsc clean. No backend change (server, ctest and fixture replay as in KZ).
+Walked in Chromium on Sepsis, helpdesk, receipt, BPIC 2013 incidents,
+BPIC 2017, BPIC 2020, repairExample, teleclaims and running-example.
+
+Next round (LB): keep walking. Ideas: receipt's map is very wide (a row of
+twelve rare checks); rows could be split when one is far wider than the
+rest. The map's details card could offer "Keep cases that start/end here"
+for START/END paths. The variant list could show durations per variant
+next to the case counts on the map's picked variant.
 
 Round KZ, the twentieth usability round: the Process map on real logs,
 CSV exports that split the date and the time, and the Source inspector on

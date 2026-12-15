@@ -3,6 +3,8 @@ import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
+import { placeEdgeLabels } from "../edge-labels";
+import { type ActivityDetails, type PathDetails } from "../map-details";
 
 interface Highlight {
   edges: Set<string>;
@@ -10,6 +12,72 @@ interface Highlight {
 }
 
 type MapMode = "frequency" | "performance";
+
+/** A filter asked for from the details of a clicked activity or path. */
+export type MapFilterRequest =
+  | { kind: "activity"; name: string; keep: boolean }
+  | { kind: "path"; from: string; to: string; keep: boolean };
+
+/** What a click on an activity or a path shows, and the filters it offers (when the log can be filtered). */
+export interface MapDetailsSource {
+  activity: (id: number) => ActivityDetails;
+  path: (source: number, target: number) => PathDetails;
+  onFilter?: (request: MapFilterRequest) => void;
+  busy?: boolean;
+}
+
+export type Picked = { kind: "node"; id: number } | { kind: "edge"; source: number; target: number };
+
+const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 0.1 ? Math.round(part / whole * 100) : Math.round(part / whole * 1000) / 10}%)` : "";
+/** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
+const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
+
+export function DetailsCard({ picked, source, onClose }: { picked: Picked; source: MapDetailsSource; onClose: () => void }) {
+  const filter = source.onFilter;
+  if (picked.kind === "node") {
+    const info = source.activity(picked.id);
+    return (
+      <div className="map-details" role="dialog" aria-label={`Details of ${info.name}`}>
+        <button className="map-details-close" aria-label="Close details" onClick={onClose}>×</button>
+        <h3>{info.name}</h3>
+        <dl>
+          <dt>Happens</dt><dd>{numberFormat.format(info.events)} times</dd>
+          {info.cases !== null && <><dt>In cases</dt><dd>{numberFormat.format(info.cases)} of {numberFormat.format(info.totalCases)}{share(info.cases, info.totalCases)}</dd></>}
+          {info.starts > 0 && <><dt>Starts</dt><dd>{numberFormat.format(info.starts)} cases</dd></>}
+          {info.ends > 0 && <><dt>Ends</dt><dd>{numberFormat.format(info.ends)} cases</dd></>}
+          {(info.reworkCases ?? 0) > 0 && <><dt>Repeats</dt><dd>in {numberFormat.format(info.reworkCases!)} cases</dd></>}
+          {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average</dd></>}
+        </dl>
+        {filter && (
+          <div className="map-details-actions">
+            <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "activity", name: info.name, keep: true })}>Keep cases with it</button>
+            <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "activity", name: info.name, keep: false })}>Remove cases with it</button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  const info = source.path(picked.source, picked.target);
+  const real = picked.source !== START && picked.target !== END;
+  return (
+    <div className="map-details" role="dialog" aria-label={`Details of the path from ${info.from} to ${info.to}`}>
+      <button className="map-details-close" aria-label="Close details" onClick={onClose}>×</button>
+      <h3>{info.from} → {info.to}</h3>
+      <dl>
+        <dt>Taken</dt><dd>{numberFormat.format(info.times)} times</dd>
+        {info.cases !== null && <><dt>In cases</dt><dd>{numberFormat.format(info.cases)} of {numberFormat.format(info.totalCases)}{share(info.cases, info.totalCases)}</dd></>}
+        {info.wait && <><dt>Wait</dt><dd>{formatDuration(info.wait.median)} typically, {formatDuration(info.wait.mean)} on average, at most {formatDuration(info.wait.max)}</dd></>}
+      </dl>
+      {!info.direct && <p className="map-details-note">Drawn through hidden activities: in the log, other steps happen between these two.</p>}
+      {filter && real && info.direct && pathFilterable(info.from, info.to) && (
+        <div className="map-details-actions">
+          <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "path", from: info.from, to: info.to, keep: true })}>Keep cases with this path</button>
+          <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "path", from: info.from, to: info.to, keep: false })}>Remove cases with this path</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface ProcessMapProps {
   layout: GraphLayout;
@@ -26,6 +94,8 @@ interface ProcessMapProps {
   paths?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
   /** An activity slider (0-100%): only the most frequent activities, with the paths through the others. */
   activities?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
+  /** Details on click of an activity or a path. */
+  details?: MapDetailsSource;
 }
 
 export function ProcessMap({
@@ -38,17 +108,39 @@ export function ProcessMap({
   caseArrival,
   paths,
   activities,
+  details,
 }: ProcessMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(layout.fit);
   const [hoverNode, setHoverNode] = useState<number | null>(null);
   const [mode, setMode] = useState<MapMode>("frequency");
+  // The activity or path whose details are open (a click without dragging picks it).
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const pickedShown = picked && (picked.kind === "node"
+    ? layout.nodes.some((node) => node.id === picked.id)
+    : layout.edges.some((edge) => edge.source === picked.source && edge.target === picked.target)) ? picked : null;
+  const downRef = useRef<{ x: number; y: number; target: Picked | null } | null>(null);
+  useEffect(() => {
+    if (!pickedShown) return undefined;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setPicked(null); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pickedShown]);
 
   // The time view is only meaningful when the log carried timestamps.
   const hasPerformance = (caseDuration?.count ?? 0) > 0;
   const showTime = mode === "performance" && hasPerformance;
   // Performance mode colours each edge by its wait and labels the slow ones, also on maps too dense to label every edge.
   const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold), layout.showLabels) : null, [showTime, layout, threshold]);
+
+  const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatDuration(edge.duration) : numberFormat.format(edge.count);
+  const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && edge.duration !== undefined : layout.showLabels);
+  // Labels moved apart where paths run side by side.
+  const labelSpots = useMemo(() => placeEdgeLabels(
+    layout.edges.filter(labelShown).map((edge) => ({key: edge.key, x: edge.label.x, y: edge.label.y, text: labelText(edge), weight: edge.count})),
+    [...layout.nodes, ...layout.terminals],
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [layout, heat, showTime, threshold]);
 
   // A long map opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {
@@ -93,8 +185,23 @@ export function ProcessMap({
       }
       return { edges, nodes };
     }
+    if (pickedShown?.kind === "node") {
+      const edges = new Set<string>();
+      const nodes = new Set<number>([pickedShown.id]);
+      for (const edge of layout.edges) {
+        if (edge.source === pickedShown.id || edge.target === pickedShown.id) {
+          edges.add(edge.key);
+          nodes.add(edge.source);
+          nodes.add(edge.target);
+        }
+      }
+      return { edges, nodes };
+    }
+    if (pickedShown?.kind === "edge") {
+      return { edges: new Set([edgeKey(pickedShown.source, pickedShown.target)]), nodes: new Set([pickedShown.source, pickedShown.target]) };
+    }
     return selection;
-  }, [hoverNode, selection, layout]);
+  }, [hoverNode, selection, layout, pickedShown]);
 
   const connected = useMemo(() => {
     const ids = new Set<number>();
@@ -202,6 +309,14 @@ export function ProcessMap({
           role="img"
           aria-label="Directly-follows graph"
           onPointerDown={(event) => {
+            // What is under the pointer is picked if it is released without dragging.
+            const hit = details ? (event.target as Element).closest?.("[data-node],[data-edge]") : null;
+            const node = hit?.getAttribute("data-node"), edge = hit?.getAttribute("data-edge");
+            downRef.current = {
+              x: event.clientX, y: event.clientY,
+              target: node != null ? { kind: "node", id: Number(node) }
+                : edge != null ? { kind: "edge", source: Number(edge.split(">")[0]), target: Number(edge.split(">")[1]) } : null,
+            };
             panRef.current = { x: event.clientX, y: event.clientY };
             setPanning(true);
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -213,7 +328,10 @@ export function ProcessMap({
             setView(panViewBox(view, rect, event.clientX - pan.x, event.clientY - pan.y));
             panRef.current = { x: event.clientX, y: event.clientY };
           }}
-          onPointerUp={() => {
+          onPointerUp={(event) => {
+            const down = downRef.current;
+            downRef.current = null;
+            if (details && down && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 4) setPicked(down.target);
             panRef.current = null;
             setPanning(false);
           }}
@@ -226,7 +344,8 @@ export function ProcessMap({
           <g>
             {layout.edges.map((edge) =>
               edge.count >= threshold ? (
-                <g className={`${edgeClass(edge.key)}${heat ? ` heat-${heat.get(edge.key)?.bucket ?? -1}` : ""}`} key={edge.key}>
+                <g className={`${edgeClass(edge.key)}${heat ? ` heat-${heat.get(edge.key)?.bucket ?? -1}` : ""}`} key={edge.key} data-edge={details ? edge.key : undefined}>
+                  {details && <path className="edge-hit" d={edge.path} />}
                   <path
                     className="edge-path"
                     d={edge.path}
@@ -234,15 +353,13 @@ export function ProcessMap({
                     strokeOpacity={edge.opacity.toFixed(3)}
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
-                  {(heat ? heat.get(edge.key)?.label && edge.duration !== undefined : layout.showLabels) && (
+                  {labelShown(edge) && (
                     <text
                       className="edge-label"
-                      x={edge.label.x}
-                      y={edge.label.y + 3}
+                      x={labelSpots.get(edge.key)?.x ?? edge.label.x}
+                      y={(labelSpots.get(edge.key)?.y ?? edge.label.y) + 3}
                     >
-                      {showTime
-                        ? formatDuration(edge.duration)
-                        : numberFormat.format(edge.count)}
+                      {labelText(edge)}
                     </text>
                   )}
                 </g>
@@ -256,8 +373,13 @@ export function ProcessMap({
                 !connected.has(node.id);
               return (
                 <g
-                  className={dimmed ? "node dim" : "node"}
+                  className={`${dimmed ? "node dim" : "node"}${pickedShown?.kind === "node" && pickedShown.id === node.id ? " picked" : ""}`}
                   key={node.id}
+                  data-node={details ? node.id : undefined}
+                  tabIndex={details ? 0 : undefined}
+                  role={details ? "button" : undefined}
+                  aria-label={details ? `${node.name}, ${numberFormat.format(node.count)} events: show details` : undefined}
+                  onKeyDown={details ? (event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setPicked({ kind: "node", id: node.id }); } } : undefined}
                   onMouseEnter={() => setHoverNode(node.id)}
                   onMouseLeave={() => setHoverNode(null)}
                 >
@@ -300,7 +422,8 @@ export function ProcessMap({
             ))}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan</div>
+        <div className="map-hint">scroll to zoom · drag to pan{details ? " · click an activity or path for details" : ""}</div>
+        {details && pickedShown && <DetailsCard picked={pickedShown} source={details} onClose={() => setPicked(null)} />}
       </div>
     </section>
   );

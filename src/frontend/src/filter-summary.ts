@@ -72,14 +72,17 @@ export function describeFilters(filters: FilterOptions): string[] {
       : f.numericAttributeMin !== undefined ? `at least ${f.numericAttributeMin}` : `at most ${f.numericAttributeMax}`;
     phrases.push(`${f.numericAttributeKey} ${f.numericAttributePositive === false ? "not " : ""}${range}`);
   }
+  // A path picked on the Process map: "A -> B" pairs.
+  const pair = (text: string) => text.split(" -> ").join(" then directly ");
+  for (const text of f.keepDirectlyFollows ?? []) phrases.push(`cases with ${pair(text)}`);
+  for (const text of f.removeDirectlyFollows ?? []) phrases.push(`cases without ${pair(text)}`);
   // Everything else the bar can set counts once each.
   const rest: unknown[] = [
     f.variantMinCoverage, f.variantMaxCoverage, f.variantPercentage, f.maxCases, f.maxActivities,
     f.relativeAttributeStake, f.attributeOccurrenceMin, f.reworkActivity, f.tracePatterns?.length,
     f.admittedVariants?.length, f.prefixActivity, f.suffixActivity, f.betweenStart, f.activitySplit?.length,
     f.repetitionValue, f.consecutiveGrouping, f.timestampGrouping, f.segmentPrefixActivity, f.segmentSuffixActivity,
-    f.segmentBetweenStarts?.length, f.pathPredecessor, f.ltlVariant, f.keepDirectlyFollows?.length,
-    f.removeDirectlyFollows?.length, f.keepEventuallyFollows?.length, f.removeEventuallyFollows?.length,
+    f.segmentBetweenStarts?.length, f.pathPredecessor, f.ltlVariant, f.keepEventuallyFollows?.length, f.removeEventuallyFollows?.length,
     f.keepActivities?.length, f.keepResources?.length, f.keepLifecycles?.length,
   ];
   for (const value of rest) if (value !== undefined && value !== "" && value !== 0) other += 1;

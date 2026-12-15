@@ -22,6 +22,7 @@ import {
   type FootprintsDiscoveryVariant,
 } from "../types";
 import { type CaseAttributeStat, type EventAttributeStat } from "../types";
+import { type MapFilterRequest } from "./ProcessMap";
 import { parsePythonFloat } from "../app-logic";
 
 export const TOKEN_REPLAY_POLICY_DEFAULTS = {
@@ -178,6 +179,8 @@ interface FiltersProps {
   summary?: { shown: number; total: number; phrases: string[] };
   /** A variant picked in the Variants list to keep or remove; each new serial applies it. */
   variantRequest?: { serial: number; activities: string[]; keep: boolean };
+  /** An activity or path clicked on the Process map to keep or remove its cases; each new serial applies it. */
+  mapFilterRequest?: { serial: number; request: MapFilterRequest };
 }
 
 /** Validation for temporal controls that are only relevant once enabled. */
@@ -730,6 +733,7 @@ export function Filters({
   initialActivityWithLifecycle,
   summary,
   variantRequest,
+  mapFilterRequest,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -1982,6 +1986,26 @@ export function Filters({
     setClearPending(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [variantRequest?.serial]);
+
+  // An activity or path from the Process map's details: it replaces the
+  // picked activities (or the succession filter) and the log re-mines.
+  const lastMapRequest = useRef(mapFilterRequest?.serial);
+  useEffect(() => {
+    if (!mapFilterRequest || mapFilterRequest.serial === lastMapRequest.current) return;
+    lastMapRequest.current = mapFilterRequest.serial;
+    const request = mapFilterRequest.request;
+    if (request.kind === "activity") {
+      setActivityMode(request.keep ? "keep_cases" : "remove_cases");
+      setRemoved(new Set([request.name]));
+    } else {
+      setSuccessionAction(request.keep ? "keep" : "remove");
+      setSuccessionRelation("directly");
+      setSuccessionFrom(request.from);
+      setSuccessionTo(request.to);
+    }
+    setClearPending(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapFilterRequest?.serial]);
 
   const reset = () => {
     resetLogFilterFields();

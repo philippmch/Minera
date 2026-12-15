@@ -72,7 +72,45 @@ export function durationBuckets(durations: readonly CaseDuration[]): DurationBuc
   if (first < 0) return [];
   let last = bands.length - 1;
   while (last > first && bands[last].count === 0) last--;
+  // When most cases share one band (helpdesk: all 4,580 within "30 days – 3
+  // months") the bands say nothing: even steps from the shortest case to the
+  // longest show the spread instead.
+  const peak = Math.max(...bands.map(b => b.count));
+  if (durations.length >= 10 && peak > durations.length * 0.6) {
+    const even = evenBuckets(durations);
+    if (even) return even;
+  }
   return bands.slice(first, last + 1);
+}
+
+const NICE_STEPS = [1, 5, 10, 15, 30, 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 3 * 3600, 6 * 3600, 12 * 3600,
+  86400, 2 * 86400, 3 * 86400, 7 * 86400, 14 * 86400, 28 * 86400, 91 * 86400, 182 * 86400, 365 * 86400];
+
+const STEP_UNITS: [number, string, string][] = [[7 * 86400, "week", "weeks"], [86400, "day", "days"], [3600, "hour", "hours"], [60, "min", "min"], [1, "s", "s"]];
+
+/** A duration in round words, in the largest unit that divides `unitOf` (default: the duration itself): "15 min", "6 hours", "3 days", "2 weeks". */
+export function stepLabel(seconds: number, unitOf = seconds): string {
+  if (seconds === 0) return "0";
+  const [size, one, many] = STEP_UNITS.find(([size]) => unitOf % size === 0 && unitOf >= size) ?? STEP_UNITS[STEP_UNITS.length - 1];
+  const value = Math.round(seconds / size * 100) / 100;
+  return `${value} ${value === 1 ? one : many}`;
+}
+
+/** At most twelve bins of one round width from the shortest case to the longest; null when all take the same time. */
+function evenBuckets(durations: readonly CaseDuration[]): DurationBucket[] | null {
+  let min = Infinity, max = -Infinity;
+  for (const d of durations) { if (d.seconds < min) min = d.seconds; if (d.seconds > max) max = d.seconds; }
+  if (!(max > min)) return null;
+  const step = NICE_STEPS.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? NICE_STEPS[NICE_STEPS.length - 1];
+  const start = Math.floor(min / step) * step;
+  const bins = Math.floor(max / step) - Math.floor(min / step) + 1;
+  const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
+    const from = start + i * step, to = from + step;
+    // One unit for every bar, the step's: "39 days – 42 days", not "39 days – 6 weeks".
+    return {label: `${stepLabel(from, step)} – ${stepLabel(to, step)}`, from, to, count: 0};
+  });
+  for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
+  return out;
 }
 
 export interface WaitingStep { from: string; to: string; count: number; median: number; mean: number; total: number; share: number; }

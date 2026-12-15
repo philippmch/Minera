@@ -1,0 +1,47 @@
+// The Event log's case order: the log's own, or by how long cases take, how
+// many events they have or when they start, so the slowest or longest cases
+// (the ones people look for first) are a click away instead of a scroll.
+
+export type CaseOrder = "log" | "longest" | "shortest" | "most-events" | "earliest" | "latest";
+
+export const CASE_ORDERS: ReadonlyArray<{value: CaseOrder; label: string}> = [
+  {value: "log", label: "Log order"},
+  {value: "longest", label: "Longest first"},
+  {value: "shortest", label: "Shortest first"},
+  {value: "most-events", label: "Most events first"},
+  {value: "earliest", label: "Earliest start first"},
+  {value: "latest", label: "Latest start first"},
+];
+
+interface TimedTrace { events: ReadonlyArray<{timestamp: string}> }
+
+/** Milliseconds of an event time, or NaN when it is missing or no date. */
+function instant(text: string | undefined): number {
+  return text ? Date.parse(text) : NaN;
+}
+
+/** First event to last, in seconds; undefined when either time is missing or unreadable. */
+export function caseDurationSeconds(trace: TimedTrace): number | undefined {
+  const first = instant(trace.events[0]?.timestamp), last = instant(trace.events[trace.events.length - 1]?.timestamp);
+  return Number.isFinite(first) && Number.isFinite(last) ? (last - first) / 1000 : undefined;
+}
+
+/** `rows` in `order` (a stable sort: ties keep the log's order); cases without the times sort last. */
+export function orderCases<R extends {trace: TimedTrace}>(rows: readonly R[], order: CaseOrder): R[] {
+  if (order === "log") return rows as R[];
+  const key = (row: R): number => {
+    switch (order) {
+      case "longest": case "shortest": return caseDurationSeconds(row.trace) ?? NaN;
+      case "most-events": return row.trace.events.length;
+      default: return instant(row.trace.events[0]?.timestamp);
+    }
+  };
+  const descending = order === "longest" || order === "most-events" || order === "latest";
+  const keyed = rows.map((row, index) => ({row, index, value: key(row)}));
+  keyed.sort((a, b) => {
+    const aMissing = !Number.isFinite(a.value), bMissing = !Number.isFinite(b.value);
+    if (aMissing || bMissing) return aMissing === bMissing ? a.index - b.index : aMissing ? 1 : -1;
+    return (descending ? b.value - a.value : a.value - b.value) || a.index - b.index;
+  });
+  return keyed.map((entry) => entry.row);
+}

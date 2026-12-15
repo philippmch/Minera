@@ -1,6 +1,6 @@
 import { describeFilters } from "./filter-summary";
 import { csvNeedsColumnChoice } from "./csv-column-guess";
-import { activitiesAtDetail, defaultPathDetail, pathsAtDetail } from "./process-map-detail";
+import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
@@ -43,7 +43,8 @@ import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis } from "./components/Kpis";
-import { ProcessMap, variantHighlight } from "./components/ProcessMap";
+import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
+import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
 import { openableLogFile, sourceDisplayName } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
@@ -214,6 +215,10 @@ export default function App() {
   const [variantRequest, setVariantRequest] = useState<{serial: number; activities: string[]; keep: boolean} | undefined>(undefined);
   const filterVariant = (activities: string[], keep: boolean) =>
     setVariantRequest((current) => ({serial: (current?.serial ?? 0) + 1, activities, keep}));
+  // "Keep cases with it" and the like in the details of a clicked activity or path on the Process map.
+  const [mapFilterRequest, setMapFilterRequest] = useState<{serial: number; request: MapFilterRequest} | undefined>(undefined);
+  const filterFromMap = (request: MapFilterRequest) =>
+    setMapFilterRequest((current) => ({serial: (current?.serial ?? 0) + 1, request}));
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
   const reopenTab = useRef<Tab | null>(null);
@@ -771,16 +776,24 @@ export default function App() {
   // Cases loaded on demand belong to the analysis on screen only.
   useEffect(() => { retainTraces(data); }, [data]);
 
-  const selection = useMemo(
-    () =>
-      data && selectedVariant !== null
-        ? variantHighlight(data.variants[selectedVariant].activities)
-        : null,
-    [data, selectedVariant],
-  );
   // The paths the Process map draws: the chosen detail, plus the route of a picked variant.
   const mapActivities = useMemo(() => data ? activitiesAtDetail(data, activityDetail) : null, [data, activityDetail]);
+  // A picked variant runs through the shown activities only, as its cases do on a map with hidden activities.
+  const selection = useMemo(
+    () =>
+      data && selectedVariant !== null && data.variants[selectedVariant]
+        ? variantHighlight(variantStepsOnMap(data.variants[selectedVariant].activities, mapActivities?.hidden))
+        : null,
+    [data, selectedVariant, mapActivities],
+  );
   const mapDetail = pathDetail ?? (mapActivities ? defaultPathDetail(mapActivities.data) : 100);
+  const mapDetails = useMemo<MapDetailsSource | undefined>(() => data && mapActivities ? {
+    activity: (id) => activityDetails(mapActivities.data, id, mapActivities.hidden),
+    path: (from, to) => pathDetails(mapActivities.data, data, from, to, mapActivities.hidden),
+    onFilter: source ? filterFromMap : undefined,
+    busy: mining,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  } : undefined, [data, mapActivities, Boolean(source), mining]);
   const mapPaths = useMemo(() => mapActivities ? pathsAtDetail(mapActivities.data, mapDetail, selection?.edges) : null, [mapActivities, mapDetail, selection]);
 
   const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
@@ -1140,6 +1153,7 @@ export default function App() {
           summary={source.totalCases !== undefined && data && appliedFilters
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters)} : undefined}
           variantRequest={variantRequest}
+          mapFilterRequest={mapFilterRequest}
         />
       )}
     </>,
@@ -1224,6 +1238,7 @@ export default function App() {
             paths={mapPaths ? {percent: mapDetail, shown: mapPaths.shown.size, total: mapPaths.total, onChange: setPathDetail} : undefined}
             activities={mapActivities && mapActivities.total > 2 ? {percent: activityDetail, shown: mapActivities.shown, total: mapActivities.total, onChange: (percent) => {setActivityDetail(percent); setPathDetail(null);}} : undefined}
             selection={selection}
+            details={mapDetails}
             caseDuration={data.performance?.case_duration}
             caseArrival={data.performance?.case_arrival}
           />

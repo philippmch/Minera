@@ -131,3 +131,8 @@ export function activitiesAtDetail(data: MineraExport, percent: number): Activit
     hidden, shown: keep, total,
   };
 }
+
+/** A picked variant's steps as the map draws its cases: through the shown activities only. */
+export function variantStepsOnMap(steps: readonly number[], hidden?: ReadonlySet<number>): number[] {
+  return hidden?.size ? steps.filter((id) => !hidden.has(id)) : [...steps];
+}

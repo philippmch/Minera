@@ -1,7 +1,8 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
-import { type MineraExport, type Trace, numberFormat } from "../types";
+import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
+import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { exportBaseName, logCsvText } from "../log-csv";
@@ -42,6 +43,7 @@ function CaseRow({
   const [open, setOpen] = useState(false);
   const first = trace.events[0]?.timestamp;
   const last = trace.events[trace.events.length - 1]?.timestamp;
+  const duration = caseDurationSeconds(trace);
 
   return (
     <li className={open ? "case open" : "case"}>
@@ -55,6 +57,7 @@ function CaseRow({
           {formatTimestamp(first)}
           {last && last !== first ? ` → ${formatTimestamp(last)}` : ""}
         </span>
+        {duration !== undefined && duration > 0 && <span className="case-duration" title="first to last event">{formatDuration(duration)}</span>}
         <span className="case-seq">
           {trace.events.map((event, i) => (
             <i
@@ -342,6 +345,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const waiting = load.status === "loading" || load.status === "error" || (load.status === "unavailable" && !!data.trace_summary);
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
+  const [order, setOrder] = useState<CaseOrder>("log");
 
   // Show the resource and attribute columns only when the log carries them.
   const showResource = useMemo(
@@ -362,7 +366,8 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const index = useMemo(() => caseSearchIndex(traces, activityNames), [traces, activityNames]);
   const deferredQuery = useDeferredValue(query);
-  const filtered = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
+  const found = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
+  const filtered = useMemo(() => orderCases(found, order), [found, order]);
 
   const timeSpan = useMemo(() => {
     let min = "";
@@ -402,6 +407,10 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             setLimit(PAGE_SIZE);
           }}
         />
+        <select className="case-order" aria-label="Order of the cases" value={order}
+          onChange={(event) => { setOrder(event.target.value as CaseOrder); setLimit(PAGE_SIZE); }}>
+          {CASE_ORDERS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+        </select>
       </div>
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
       <ol className="case-list">
