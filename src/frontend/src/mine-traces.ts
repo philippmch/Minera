@@ -100,33 +100,83 @@ function traceError(status: number, value: unknown): string {
   return message ? `Could not load the cases: ${message}` : `Could not load the cases (status ${status}).`;
 }
 
+/**
+ * How much of each case GET /api/traces sends. "compact" is what the views
+ * show (case id and attributes; per event its activity, timestamp, resource,
+ * lifecycle and attributes), about a tenth of "full", which adds every typed
+ * detail an export writes back. A large log (BPIC 2017's offers: 368 MB in
+ * full) only fits a browser tab compact.
+ */
+export type TraceShape = "compact" | "full";
+
+const isAttributeMap = (value: unknown): value is Record<string, string | null> =>
+  record(value) && Object.values(value).every((item) => item === null || typeof item === "string");
+
+/** One compact case as the views read it, or null when it is not one. */
+function compactTrace(value: unknown, activities: number): Trace | null {
+  if (!record(value) || typeof value.case_id !== "string" || !Array.isArray(value.events)) return null;
+  if (value.attributes !== undefined && !isAttributeMap(value.attributes)) return null;
+  const events: Trace["events"] = new Array(value.events.length);
+  for (let index = 0; index < value.events.length; ++index) {
+    const item = value.events[index] as unknown;
+    if (!Array.isArray(item) || item.length < 2 || item.length > 5) return null;
+    const [activity, timestamp, resource, lifecycle, attributes] = item as unknown[];
+    if (typeof activity !== "number" || !Number.isInteger(activity) || activity < 0 || activity >= activities || typeof timestamp !== "string") return null;
+    if (resource !== undefined && resource !== null && typeof resource !== "string") return null;
+    if (lifecycle !== undefined && lifecycle !== null && typeof lifecycle !== "string") return null;
+    if (attributes !== undefined && !isAttributeMap(attributes)) return null;
+    const event: Trace["events"][number] = { activity, timestamp };
+    if (typeof resource === "string") event.resource = resource;
+    if (typeof lifecycle === "string") event.lifecycle = lifecycle;
+    if (attributes !== undefined) event.attributes = attributes;
+    events[index] = event;
+  }
+  const trace: Trace = { case_id: value.case_id, events };
+  if (value.attributes !== undefined) trace.attributes = value.attributes;
+  return trace;
+}
+
 /** GET /api/traces for the source of `data`, checked against its summary. */
-export async function requestTraces(data: MineraExport, signal?: AbortSignal): Promise<Trace[]> {
+export async function requestTraces(data: MineraExport, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
-  const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}`, { signal });
-  const text = await response.text().catch(() => "");
+  const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal });
+  let text: string | null = await response.text().catch(() => "");
   let value: unknown = null;
   try { value = JSON.parse(text); } catch { value = null; }
   signal?.throwIfAborted();
   if (!response.ok) throw new Error(traceError(response.status, value));
-  const body = value as { family?: unknown; source_id?: unknown; run_id?: unknown; trace_count?: unknown; event_count?: unknown; traces?: unknown } | null;
+  const body = value as { family?: unknown; source_id?: unknown; run_id?: unknown; trace_count?: unknown; event_count?: unknown; shape?: unknown; traces?: unknown } | null;
   if (!body || body.family !== "ANALYSIS_TRACES" || body.source_id !== sourceId || body.run_id !== runId ||
       body.trace_count !== data.trace_count || body.event_count !== data.event_count || !Array.isArray(body.traces))
     throw new Error("The backend's cases do not belong to this analysis. Open the log again.");
-  const traces = body.traces as unknown[];
+  const received = body.traces as unknown[];
   const activities = data.activities.length;
   let events = 0;
-  for (const trace of traces) {
-    if (!isMineraTrace(trace, activities)) throw new Error("The backend returned unreadable cases.");
-    events += trace.events.length;
+  let traces: Trace[];
+  if (body.shape === "compact") {
+    // Expanded into the views' objects; the text is not kept (only full traces are exported).
+    text = null;
+    traces = new Array(received.length);
+    for (let index = 0; index < received.length; ++index) {
+      const trace = compactTrace(received[index], activities);
+      if (!trace) throw new Error("The backend returned unreadable cases.");
+      traces[index] = trace;
+      events += trace.events.length;
+    }
+  } else {
+    for (const trace of received) {
+      if (!isMineraTrace(trace, activities)) throw new Error("The backend returned unreadable cases.");
+      events += trace.events.length;
+    }
+    traces = received as Trace[];
   }
   if (traces.length !== data.trace_count || events !== data.event_count)
     throw new Error("The backend's cases do not belong to this analysis. Open the log again.");
   // The "traces" member is the body's last: keep its text for exact exports.
-  const key = text.indexOf(',"traces":');
-  if (key >= 0 && text.endsWith("}")) rawTraces.set(traces as Trace[], text.slice(key + 10, -1));
-  return traces as Trace[];
+  const key = text?.indexOf(',"traces":') ?? -1;
+  if (text && key >= 0 && text.endsWith("}")) rawTraces.set(traces, text.slice(key + 10, -1));
+  return traces;
 }
 
 /**
@@ -134,7 +184,7 @@ export async function requestTraces(data: MineraExport, signal?: AbortSignal): P
  * already loading; a failed load is tried again. Loading another source
  * aborts the one in flight.
  */
-export function loadTraces(data: MineraExport): Promise<void> {
+export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): Promise<void> {
   const summary = lazySummary(data);
   if (!summary) return Promise.resolve();
   if (entry && entry.summary === summary && entry.state.status !== "error") return entry.promise;
@@ -142,7 +192,7 @@ export function loadTraces(data: MineraExport): Promise<void> {
   const controller = new AbortController();
   const current: Entry = { summary, sourceId: data.source_id!, state: LOADING, controller, promise: Promise.resolve() };
   entry = current;
-  current.promise = requestTraces(data, controller.signal).then(
+  current.promise = requestTraces(data, controller.signal, shape).then(
     (traces) => { if (entry === current) { current.state = { status: "ready", traces }; current.controller = null; emit(); } },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;
@@ -159,18 +209,39 @@ export function loadTraces(data: MineraExport): Promise<void> {
  * so the cases of a log the app no longer shows do not stay in memory.
  */
 export function retainTraces(data: MineraExport | null): void {
+  if (fullCopy && !(data && lazySummary(data) === fullCopy.summary)) fullCopy = null;
   if (!entry || (data && lazySummary(data) === entry.summary)) return;
   entry.controller?.abort();
   entry = null;
   emit();
 }
 
-/** The traces of `data`, loading them when they are on demand; throws when they cannot be had. */
+/** The full cases of the last export whose views hold only the compact ones. */
+let fullCopy: { summary: TraceSummary; traces: Promise<Trace[]> } | null = null;
+
+/**
+ * The full traces of `data` (every typed detail, as an export writes them),
+ * loading them when they are on demand; throws when they cannot be had. When
+ * nothing holds the cases yet they load in full and the views share them;
+ * when the views hold the compact cases, the full ones are fetched apart.
+ */
 async function requireTraces(data: MineraExport): Promise<Trace[]> {
   if (data.traces) return data.traces;
-  if (data.trace_summary && !lazySummary(data))
+  const summary = lazySummary(data);
+  if (data.trace_summary && !summary)
     throw new Error("This analysis was saved without its cases, and they cannot be loaded from the backend.");
-  await loadTraces(data);
+  const held = summary && entry && entry.summary === summary && entry.state.status !== "error" ? entry : null;
+  if (summary && held && !(held.state.status === "ready" && rawTraces.has(held.state.traces))) {
+    if (held.state.status === "loading") await held.promise;
+    if (held.state.status === "ready" && rawTraces.has(held.state.traces)) return held.state.traces;
+    if (!fullCopy || fullCopy.summary !== summary) {
+      const copy = { summary, traces: requestTraces(data, undefined, "full") };
+      fullCopy = copy;
+      copy.traces.catch(() => { if (fullCopy === copy) fullCopy = null; });
+    }
+    return fullCopy.traces;
+  }
+  await loadTraces(data, "full");
   const state = traceLoad(data);
   if (state.status === "ready") return state.traces;
   throw new Error(state.status === "error" ? state.error : "The cases of this analysis could not be loaded.");

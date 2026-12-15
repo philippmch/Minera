@@ -41,6 +41,11 @@ export function Sidebar({ dataset, views, activeView, onSelectView, workspace, a
       if (!focus || focus === document.body || aside.current?.contains(focus)) document.querySelector<HTMLElement>(".mobile-menu")?.focus();
     };
   }, [open]);
+  // The current view or tool stays in sight in a sidebar that scrolls (Ask a model sat under the theme bar).
+  useEffect(() => {
+    const item = aside.current?.querySelector<HTMLElement>(".sidebar-scroll .sidebar-item.active");
+    if (item && typeof item.scrollIntoView === "function") item.scrollIntoView({ block: "nearest" });
+  }, [activeView, activeTool]);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!open) return;
     if (event.key === "Escape") { event.preventDefault(); onClose?.(); return; }

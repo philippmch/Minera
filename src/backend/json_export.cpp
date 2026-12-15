@@ -4675,6 +4675,53 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
 
 }  // namespace
 
+std::string analysis_traces_compact_json(const EventLog& log,
+                                         const DirectlyFollowsGraph& graph) {
+  std::ostringstream out;
+  out << '[';
+  for (std::size_t i = 0; i < log.traces.size(); ++i) {
+    const auto& trace = log.traces[i];
+    out << (i ? ",\n" : "\n") << "{\"case_id\":";
+    write_json_string(out, trace.case_id);
+    if (!trace.attributes.empty()) {
+      out << ",\"attributes\":";
+      write_attribute_object(out, trace.attributes);
+    }
+    out << ",\"events\":[";
+    for (std::size_t j = 0; j < trace.events.size(); ++j) {
+      const auto& event = trace.events[j];
+      if (j) out << ',';
+      out << '[' << *graph.activity_id(event.activity) << ',';
+      write_json_string(out, event.timestamp);
+      const bool resource =
+          effective_first_class_state(event.resource_state, event.resource) !=
+          FirstClassAttributeState::kMissing;
+      const bool lifecycle =
+          effective_first_class_state(event.lifecycle_state, event.lifecycle) !=
+          FirstClassAttributeState::kMissing;
+      const bool attributes = !event.attributes.empty();
+      if (resource || lifecycle || attributes) {
+        out << ',';
+        if (resource) write_json_string(out, event.resource);
+        else out << "null";
+      }
+      if (lifecycle || attributes) {
+        out << ',';
+        if (lifecycle) write_json_string(out, event.lifecycle);
+        else out << "null";
+      }
+      if (attributes) {
+        out << ',';
+        write_attribute_object(out, event.attributes);
+      }
+      out << ']';
+    }
+    out << "]}";
+  }
+  out << "\n]";
+  return std::move(out).str();
+}
+
 std::string analysis_traces_json(const EventLog& log,
                                  const DirectlyFollowsGraph& graph) {
   std::ostringstream out;

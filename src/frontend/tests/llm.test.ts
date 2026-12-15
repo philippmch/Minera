@@ -47,6 +47,6 @@ describe("language-model provider delivery",()=>{
   });
   it("shows a review step and disabled execution before a runtime is configured",()=>{
     const markup=renderToStaticMarkup(createElement(AskModel,{data,mining:false}));
-    expect(markup).toContain("Preview prompt");expect(markup).toContain("Prompt to send");expect(markup).toContain("Send displayed prompt to");expect(markup).toContain("disabled");expect(markup).toContain("Connect a language-model runtime");
+    expect(markup).toContain("Build the prompt");expect(markup).toContain("Prompt to send");expect(markup).toContain("Send displayed prompt to");expect(markup).toContain("disabled");expect(markup).toContain("Connect a language-model runtime");
   });
 });

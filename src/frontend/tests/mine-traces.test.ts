@@ -120,7 +120,7 @@ describe("loading the traces on demand", () => {
     expect(traceLoad(data).status).toBe("loading");
     await Promise.all([first, loadTraces(data), loadTraces({ ...data })]);
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(String((fetch.mock.calls[0] as unknown[])[0])).toBe(`/api/traces?source_id=7&run_id=${RUN}`);
+    expect(String((fetch.mock.calls[0] as unknown[])[0])).toBe(`/api/traces?source_id=7&run_id=${RUN}&shape=compact`);
     expect(loadedTraces(traceLoad(data))).toEqual(TRACES);
     await loadTraces(data);
     expect(fetch).toHaveBeenCalledTimes(1);

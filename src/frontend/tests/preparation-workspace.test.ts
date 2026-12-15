@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PreparationWorkspace } from "../src/components/PreparationWorkspace";
 import { TransformationHub } from "../src/components/TransformationHub";
-import { CONVERSION_METHODS,UTILITY_METHODS,defaultConversionForm,DEFAULT_UTILITY,conversionOptions,utilityOptions,isPreparationRun,requestPreparation,outputLog,preparationTable,preparationCsv,preparedXes,attributedGraphLayout,type PreparationRun } from "../src/preparation-workspace";
+import { CONVERSION_METHODS,UTILITY_METHODS,defaultConversionForm,DEFAULT_UTILITY,conversionOptions,utilityOptions,isPreparationRun,requestPreparation,outputLog,preparationTable,preparationCsv,preparedXes,attributedGraphLayout,type PreparationRun ,PREPARATION_TASKS} from "../src/preparation-workspace";
 import { logConversionQuery,logUtilityQuery } from "../src/api";
 import { type MineraExport,type LogConversionGraph,type LogConversionAttributeKind,type LogConversionAttribute } from "../src/types";
 
@@ -78,7 +78,7 @@ describe("log preparation workflows",()=>{
     vi.stubGlobal("fetch",respond(envelope(fixed,[])));await expect(requestPreparation("utilities","7",{})).rejects.toThrow(/invalid preparation result/);vi.stubGlobal("fetch",vi.fn(async()=>({ok:false,text:async()=>'{"error":"graph node limit exceeded"}'})));await expect(requestPreparation("conversion","7",{})).rejects.toThrow(/node limit/);
   });
   it("keeps saved analysis sources disabled and exposes preparation beside existing transformations",()=>{
-    const data={dataset:"saved.json",trace_count:3,event_count:3} as MineraExport;const html=renderToStaticMarkup(createElement(PreparationWorkspace,{data,available:false,mining:false,onOpenPrepared:()=>{}}));expect(html).toContain("Saved analysis JSON does not provide an active preparation source");expect(html).toContain('<fieldset class="query-fields" disabled');for(const [variant] of CONVERSION_METHODS)expect(html).toContain(`value="${variant}"`);
+    const data={dataset:"saved.json",trace_count:3,event_count:3} as MineraExport;const html=renderToStaticMarkup(createElement(PreparationWorkspace,{data,available:false,mining:false,onOpenPrepared:()=>{}}));expect(html).toContain("Saved analysis JSON does not provide an active preparation source");expect(html).toContain('<fieldset class="query-fields" disabled');for(const task of PREPARATION_TASKS)expect(html).toContain(`value="${task.id}"`);expect(html).toContain("Split the log");
     const hub=renderToStaticMarkup(createElement(TransformationHub,{data,available:false,mining:false,onOpenTransformed:()=>{}}));expect(hub).toContain("Features, targets &amp; labels");expect(hub).toContain("Prepare logs &amp; event data");
   });
 });

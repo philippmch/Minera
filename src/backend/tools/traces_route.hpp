@@ -52,7 +52,7 @@ void handle_traces(const httplib::Request& request, httplib::Response& response)
   try {
     for (const auto& [key, value] : request.params) {
       (void)value;
-      if (key != "source_id" && key != "run_id") throw std::invalid_argument("unknown traces parameter: " + key);
+      if (key != "source_id" && key != "run_id" && key != "shape") throw std::invalid_argument("unknown traces parameter: " + key);
     }
     if (!request.has_param("source_id"))
       throw std::invalid_argument("source_id is required for /api/traces");
@@ -77,12 +77,19 @@ void handle_traces(const httplib::Request& request, httplib::Response& response)
       response.set_content(error_json("the source log changed; reload its traces"), "application/json");
       return;
     }
+    // shape=compact: the cases for display (minera::analysis_traces_compact_json).
+    const std::string shape = request.has_param("shape") ? request.get_param_value("shape") : "full";
+    if (shape != "full" && shape != "compact")
+      throw std::invalid_argument("shape must be full or compact");
     const auto& log = require_prepared_log(*session);
-    std::string body = minera::analysis_traces_json(log, require_graph(*session));
+    std::string body = shape == "compact"
+        ? minera::analysis_traces_compact_json(log, require_graph(*session))
+        : minera::analysis_traces_json(log, require_graph(*session));
     const std::string head = "{\"family\":\"ANALYSIS_TRACES\",\"source_id\":" + active_source_quote(source_id) +
         ",\"run_id\":" + active_source_quote(run_id) +
         ",\"trace_count\":" + std::to_string(log.trace_count()) +
-        ",\"event_count\":" + std::to_string(log.event_count()) + ",\"traces\":";
+        ",\"event_count\":" + std::to_string(log.event_count()) +
+        (shape == "compact" ? ",\"shape\":\"compact\"" : "") + ",\"traces\":";
     body.reserve(head.size() + body.size() + 1);
     body.insert(0, head);
     body += '}';

@@ -77,6 +77,15 @@ class AnalysisDeclareCaseOrder {
 [[nodiscard]] std::string analysis_traces_json(const EventLog& log,
                                                const DirectlyFollowsGraph& graph);
 
+// The same cases for display only (GET /api/traces?shape=compact): per case
+// its id and attributes, per event an array [activity id, timestamp,
+// resource or null, lifecycle or null, attributes] with trailing nulls left
+// out. No typed details, states or source keys: about a tenth of the full
+// array, so a browser can list and plot logs of a million events. Exports
+// still fetch the full array.
+[[nodiscard]] std::string analysis_traces_compact_json(const EventLog& log,
+                                                       const DirectlyFollowsGraph& graph);
+
 // A token naming this server run, set once at startup before any request.
 // When it is set, every "trace_summary" carries it as "run_id" and GET
 // /api/traces requires it back, so a summary saved or held from an earlier

@@ -2673,3 +2673,16 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .ocdfg-type-note { color: var(--ink-70); margin-left: 4px; }
 .ocel-settings { margin: 0 0 12px; }
 .ocel-settings > summary { cursor: pointer; font-size: 13px; padding: 6px 0; }
+
+/* Round KR: plain overview of an object-centric log. */
+.ocel-type-name { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.ocel-type-name i { width:10px; height:10px; border-radius:2px; display:inline-block; flex:none; }
+.ocel-overview h3 { margin:22px 0 6px; }
+.ocel-analysis-more { margin:20px 0; border-top:1px solid var(--line-soft); padding-top:14px; }
+.ocel-analysis-more > summary { cursor:pointer; }
+.preparation-summary { font-size:1.05em; }
+.ask-model-note { border-left:3px solid var(--copper); padding:8px 12px; margin:10px 0; background:var(--copper-soft); }
+.ask-model-context { margin:8px 0 12px; }
+.ask-model-context > summary { cursor:pointer; }
+.ask-model-provider { margin:10px 0; }
+.ask-model-provider > summary { cursor:pointer; }

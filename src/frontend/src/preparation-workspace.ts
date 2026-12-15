@@ -51,3 +51,45 @@ export function preparationTable(run:PreparationRun,selected=""):PreparationTabl
 export function preparationCsv(run:PreparationRun,selected=""):Blob {const table=preparationTable(run,selected);const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[table.columns.map(quote).join(",")];for(let i=0;i<table.count;i++)lines.push(table.rowAt(i).map(quote).join(","));return new Blob([lines.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});}
 export function preparedXes(output:PreparedOutput):Blob {if(output.xes===null)throw new Error(`XES export is unavailable: ${output.xes_error ?? "the backend returned no XES"}`);return new Blob([output.xes],{type:"application/xml"});}
 export function attributedGraphLayout(graph:LogConversionGraph,limit=200) {const slots=new Map<string,number>();const nodes=graph.nodes.slice(0,limit).map((node,index)=>{const slot=slots.get(node.type)??0;slots.set(node.type,slot+1);return {...node,index,x:node.type==="CASE"?120:node.type==="EVENT"?460:800,y:70+slot*42};});const visible=new Map(nodes.map(node=>[node.index,node]));return {nodes,edges:graph.edges.map((edge,index)=>({...edge,index})).filter(edge=>visible.has(edge.source)&&visible.has(edge.target)).map(edge=>({...edge,from:visible.get(edge.source)!,to:visible.get(edge.target)!})),width:1000,height:Math.max(200,...[...slots.values()].map(count=>count*42+100)),totalNodes:graph.nodes.length,totalEdges:graph.edges.length};}
+
+/** The everyday preparations "Prepare logs" offers first; "other" is the complete form. */
+export type PreparationTask="split"|"until"|"prefixes"|"variants"|"table"|"other";
+export const PREPARATION_TASKS:readonly {id:PreparationTask;label:string;blurb:string;action:string}[]=[
+  {id:"split",label:"Split into a training and a test log",blurb:"Puts a random share of the cases into a training log and the rest into a test log, for example to mine a model on one part and check it on cases it has not seen.",action:"Split the log"},
+  {id:"until",label:"Cut each case before an activity",blurb:"Keeps, for every case that reaches the activity, the events that happened before it: what was known at that point. Cases without the activity, or that start with it, are left out.",action:"Cut the cases"},
+  {id:"prefixes",label:"Make prefixes of every case",blurb:"Turns each case into its first 1, 2, 3 … events, one new case per length: the usual input for predicting how a running case continues.",action:"Make the prefixes"},
+  {id:"variants",label:"Keep one case per variant",blurb:"One case for each distinct sequence of activities, a compact log of every path. These cases keep only their activities, not timestamps or other attributes.",action:"Keep one case per variant"},
+  {id:"table",label:"Turn the log into a table",blurb:"One row per event with its case attributes, as a CSV file for a spreadsheet or another tool.",action:"Make the table"},
+  {id:"other",label:"Something else (all conversions and settings)",blurb:"Every conversion and case utility with its native settings: event streams, attributed graphs, all traces by variant, cases before several activities, attribute selection.",action:"Run preparation"},
+];
+export function preparationTask(id:PreparationTask){return PREPARATION_TASKS.find(task=>task.id===id)??PREPARATION_TASKS[0];}
+/** The method and variant an everyday task runs; null for "other" (the form decides). */
+export function taskVariant(task:PreparationTask,fixedLength:string):{method:"utilities";variant:UtilityForm["variant"]}|{method:"conversion";variant:LogConversionSelector}|null {
+  if(task==="split")return {method:"utilities",variant:"split_train_test"};
+  if(task==="until")return {method:"utilities",variant:"until_activity"};
+  if(task==="prefixes")return {method:"utilities",variant:fixedLength.trim()?"fixed_prefixes":"all_prefixes"};
+  if(task==="variants")return {method:"conversion",variant:"df_to_event_log_1v"};
+  if(task==="table")return {method:"conversion",variant:"to_data_frame"};
+  return null;
+}
+const count=new Intl.NumberFormat("en-US");
+const plural=(n:number,one:string,many=one+"s")=>`${count.format(n)} ${n===1?one:many}`;
+/** A sentence on what a run produced, in the words of its task. */
+export function preparationSummary(run:Pick<PreparationRun,"outputs"|"result">,task:PreparationTask,sourceCases?:number,activity?:string):string {
+  const out=(id:string)=>run.outputs.find(item=>item.id===id);
+  const variant=run.result.variant;
+  if(variant==="SPLIT_TRAIN_TEST"){const train=out("training"),test=out("testing");if(train&&test)return `${plural(train.case_count,"case")} (${plural(train.event_count,"event")}) for training and ${plural(test.case_count,"case")} (${plural(test.event_count,"event")}) for testing.`;}
+  const log=run.outputs[0];
+  if(variant==="UNTIL_ACTIVITY"&&log)return `${plural(log.case_count,"case")}${sourceCases!==undefined?` of ${count.format(sourceCases)}`:""} reach ${activity?`“${activity}”`:"the activity"} after other events; ${plural(log.event_count,"event")} come before it.`;
+  if((variant==="ALL_PREFIXES"||variant==="FIXED_PREFIXES")&&log)return `${plural(log.case_count,"prefix","prefixes")} with ${plural(log.event_count,"event")}${sourceCases!==undefined?`, from ${plural(sourceCases,"case")}`:""}.`;
+  if(variant==="DF_TO_EVENT_LOG_1V"&&log)return `${plural(log.case_count,"variant")}, one case each (${plural(log.event_count,"event")}).`;
+  if(variant==="TO_DATA_FRAME"&&task==="table"){const table=preparationTable(run as PreparationRun,"");if(table)return `${plural(table.count,"row")}, one per event, with ${plural(table.columns.length,"column")}.`;}
+  return run.outputs.map(item=>`${item.name}: ${plural(item.case_count,"case")}, ${plural(item.event_count,"event")}`).join(" · ");
+}
+/** The file name a prepared log opens under, such as "receipt - training.xes". */
+export function preparedLogName(dataset:string|undefined,run:Pick<PreparationRun,"result">,id:string,activity?:string):string {
+  const base=(dataset??"").replace(/\.(xes|csv|json)(\.gz)?$/i,"").trim()||"log";
+  const v=run.result.variant;
+  const part=id==="training"?"training":id==="testing"?"test":v==="UNTIL_ACTIVITY"?`before ${activity||"activity"}`:v==="ALL_PREFIXES"||v==="FIXED_PREFIXES"?"prefixes":v==="DF_TO_EVENT_LOG_1V"?"one case per variant":id.startsWith("target/")?`target ${Number(id.slice(7))+1}`:"prepared";
+  return `${base} - ${part.replace(/[\\/:*?"<>|]+/g," ").replace(/\s+/g," ").trim()}.xes`;
+}

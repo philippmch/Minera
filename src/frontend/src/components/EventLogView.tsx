@@ -48,7 +48,7 @@ function CaseRow({
         <span className="case-toggle">{open ? "−" : "+"}</span>
         <span className="case-id">{trace.case_id}</span>
         <span className="case-events">
-          {numberFormat.format(trace.events.length)} events
+          {numberFormat.format(trace.events.length)} {trace.events.length === 1 ? "event" : "events"}
         </span>
         <span className="case-span">
           {formatTimestamp(first)}

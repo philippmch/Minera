@@ -272,6 +272,27 @@ int main(int argc, char** argv) {
     check(r && r->status == 200 && served_traces(r->body) == full_traces,
           "the summary-only source serves the inline traces byte for byte: " + describe(r));
 
+    // shape=compact: the same cases for display, without typed details.
+    r = traces("?source_id=" + lazy_id + run_query + "&shape=compact");
+    check(r && r->status == 200 &&
+              r->body.starts_with("{\"family\":\"ANALYSIS_TRACES\",\"source_id\":\"" + lazy_id + "\",\"run_id\":\"" + run +
+                                  "\",\"trace_count\":2,\"event_count\":7,\"shape\":\"compact\",\"traces\":[\n{\"case_id\":\"c1\",\"events\":[["),
+          "compact traces name their shape: " + describe(r));
+    if (r && r->status == 200) {
+      const auto compact = served_traces(r->body);
+      check(compact.find(",\"2024-01-01T08:00:00Z\",\"Ann\",\"start\"]") != std::string::npos &&
+                compact.find(",\"2024-01-02T11:00:00Z\",\"Cy\",\"complete\"]]}\n]") != std::string::npos,
+            "compact events carry timestamp, resource and lifecycle: " + compact);
+      check(compact.find("_state") == std::string::npos && compact.find("source_key") == std::string::npos &&
+                compact.size() * 3 < full_traces.size(),
+            "compact traces leave the typed details out");
+    }
+    r = traces("?source_id=" + lazy_id + run_query + "&shape=tiny");
+    check(r && r->status == 400 && r->body.find("shape must be full or compact") != std::string::npos,
+          "traces reject an unknown shape: " + describe(r));
+    r = traces("?source_id=" + lazy_id + run_query + "&shape=full");
+    check(r && r->status == 200 && served_traces(r->body) == full_traces, "shape=full is the default: " + describe(r));
+
     // Another source than the active one: 409, like the other session routes.
     r = traces("?source_id=" + full_id + run_query);
     check(r && r->status == 409 && r->body.find("source log changed") != std::string::npos,

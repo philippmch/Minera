@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KQ (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KR (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,76 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KR, the twelfth usability round: the Event log, Timeline and Timing on
+a log of 369,104 events (pm4py's 02_teleclaims.xes.gz eight times over, case
+ids renamed) and on BPIC 2017's offers; Transform's other groups, the OCEL
+"Analyze objects & events" tab and Ask a model with receipt.xes,
+receipt.csv, recruiting-red.jsonocel and ocel20_example.jsonocel. KP's CI run
+49414752270 was green on every job; KQ's 49425393419 had parity and Python
+green, the rest still running.
+
+- Cases for display: the views that list or plot cases loaded GET
+  /api/traces with every typed detail (368 MB of JSON for BPIC 2017
+  offers). The route takes shape=compact: per case its id and attributes,
+  per event [activity id, timestamp, resource or null, lifecycle or null,
+  attributes] with trailing nulls left out (`analysis_traces_compact_json`).
+  BPIC 2017 offers: 42.5 MB instead of 350 MB (0.7 s instead of 3.7 s). The
+  369k-event log opens in about 20 s and the Event log, Timeline and Timing
+  views draw at 139 MB of JS heap. The views load the compact cases; an
+  export that writes the cases back fetches the full ones once, apart, and
+  keeps the views' compact ones (`requireTraces` in mine-traces.ts). The
+  full shape is the default and unchanged byte for byte
+  (`minera_server_traces_route_tests` checks both; fixture replay 2,673
+  unchanged).
+- Transform, "Prepare logs & event data" opened on pm4py's conversion
+  variants (event stream, attributed graph, deep copy, compression). It now
+  asks "What do you want to do?": split into a training and a test log (80%
+  and a seed), cut each case before an activity (chosen from the log's
+  activities), make prefixes (every length or one), keep one case per
+  variant, turn the log into a table; "Something else" keeps the complete
+  form. Results open with a sentence ("1,143 cases (6,783 events) for
+  training and 291 cases (1,794 events) for testing."), an Open button per
+  output and CSV/XES downloads; reports and native data fold under "More
+  downloads". Opened logs are named "receipt - test.xes", "receipt - before
+  T06 ….xes" instead of "minera-prepared-log.xes". All five tasks run in
+  under 2 s on receipt (XES and CSV).
+- OCEL: "Analyze objects & events" (now "Objects & events overview") opened
+  on the feature-matrix form. It now opens on "What this log holds", read
+  from the object-centric DFG the app discovers on open (fetched apart when
+  another model is shown; `ocel-overview.ts`, `OcelOverview.tsx`): events,
+  objects, object types and activities; per object type its objects, events
+  per object, how lives usually start and end, its most common activities;
+  per activity the objects of each type per event; and where objects wait
+  longest (median wait, share of all waiting). Types carry the model's
+  colours. The feature matrices, statistics, descriptions and object graphs
+  fold below.
+- Ask a model: the page started with a context builder and a 50-activity
+  context box, and a send button that stays disabled without an LLM
+  runtime, with only "Start the optional LLM runtime and configure
+  --llm-runtime-url" as explanation. It now asks the question first, folds
+  "What the model is told about the log" (context, context builder and
+  native options), builds the prompt on "Build the prompt", and when no
+  runtime answers says so in a note and offers "Copy the prompt" (for
+  ChatGPT, Claude or Gemini) as the main action; the provider fields fold.
+- The sidebar scrolls the current view or tool into sight (Ask a model sat
+  under the theme bar on a 900 px window). The Event log says "1 event".
+
+Seen, not changed: "Tries, nets & intervals" and "Replay event streams" are
+still expert-shaped (native trie, streaming monitors); pm4py's all-prefixes
+output has empty case ids and one-case-per-variant drops timestamps (parity,
+said in the task text). Mining peaks at about 18 KB per event; the next
+limit for big logs is the server, not the browser.
+
+Checks: vitest incl. `tests/usability-kr.test.ts`; tsc clean;
+`minera_server_traces_route_tests` passes; fixture replay 2,673 unchanged.
+Core change is one added function in json_export.cpp (no existing output
+changes); full ctest left to CI.
+
+Next round (KS): keep walking. Ideas: the Tries and Replay event streams
+groups as everyday tasks (shared prefixes as a readable tree?); heaptrack on
+mining a 200k-event log to cut the 18 KB/event peak; narrow windows on the
+new Prepare, OCEL overview and Ask a model layouts; dark mode on them.
 
 Round KQ, the eleventh usability round: Query and filter, Transform and
 Anonymize with real logs (receipt.xes, a Disco-style CSV, roadtraffic,

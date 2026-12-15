@@ -1,0 +1,67 @@
+import { useEffect, useMemo, useState } from "react";
+import type { OcelDiscoveryResult } from "../types";
+import { requestOcelDiscovery } from "../api";
+import { ocelOverview } from "../ocel-overview";
+import { objectTypeColors } from "../object-type-colors";
+import { longDuration } from "../timing-overview";
+
+const count = (n: number) => n.toLocaleString("en-US");
+const average = (n: number) => n >= 10 ? Math.round(n).toLocaleString("en-US") : (Math.round(n * 10) / 10).toLocaleString("en-US");
+const plural = (n: number, one: string, many = one + "s") => `${count(n)} ${n === 1 ? one : many}`;
+
+function TypeName({ type, colors }: { type: string; colors: Map<string, string> }) {
+  return <span className="ocel-type-name"><i aria-hidden="true" style={{ background: colors.get(type) }} />{type}</span>;
+}
+
+/**
+ * What an object-centric log holds, in plain words: its object types and
+ * what each goes through, the activities and the objects they involve, and
+ * where objects wait. Read from the object-centric DFG the app discovers on
+ * open; when another model is shown, the DFG is fetched for the overview.
+ */
+export function OcelOverview({ result, file }: { result: OcelDiscoveryResult; file: File | null }) {
+  const [own, setOwn] = useState<{ file: File; result: OcelDiscoveryResult } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const needsOwn = result.variant !== "ocdfg";
+  useEffect(() => {
+    setError(null);
+    if (!needsOwn || !file || own?.file === file) return;
+    const controller = new AbortController();
+    requestOcelDiscovery(file, { variant: "ocdfg" }, controller.signal)
+      .then(next => { if (!controller.signal.aborted) setOwn({ file, result: next }); })
+      .catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)); });
+    return () => controller.abort();
+  }, [needsOwn, file, own]);
+  const source = needsOwn ? (own?.file === file ? own.result : null) : result;
+  const overview = useMemo(() => ocelOverview(source), [source]);
+  const colors = useMemo(() => objectTypeColors(overview?.types.map(t => t.type) ?? []), [overview]);
+  const [allActivities, setAllActivities] = useState(false);
+  if (!overview) return <section className="panel ocel-overview"><div className="panel-head"><h2>What this log holds</h2></div>
+    {error ? <div className="error-banner" role="alert">Could not read the overview: {error}</div> : <p className="query-intro" role="status">{file ? "Reading the objects and events…" : "Open an object-centric log to see its overview."}</p>}</section>;
+  const activities = allActivities ? overview.activities : overview.activities.slice(0, 12);
+  const waits = overview.waits.slice(0, 10);
+  return <section className="panel ocel-overview" aria-label="What this log holds">
+    <div className="panel-head"><h2>What this log holds</h2><span className="panel-meta">{plural(overview.events, "event")} · {plural(overview.objects, "object")} · {plural(overview.types.length, "object type")} · {plural(overview.activities.length, "activity", "activities")}</span></div>
+    <p className="query-intro">Each event involves one or more objects, such as an order and its items. Here is what each kind of object goes through.</p>
+    <div className="query-table-wrap"><table className="activity-table ocel-types"><thead><tr><th>Object type</th><th>Objects</th><th>Events per object</th><th>Usually starts with</th><th>Usually ends with</th><th>Most common activities</th></tr></thead>
+      <tbody>{overview.types.map(t => <tr key={t.type}>
+        <td><TypeName type={t.type} colors={colors} /></td>
+        <td>{count(t.objects)}</td>
+        <td>{average(t.eventsPerObject)}</td>
+        <td>{t.starts[0] ? `${t.starts[0].name} (${Math.round(t.starts[0].count / Math.max(1, t.objects) * 100)}%)` : "—"}</td>
+        <td>{t.ends[0] ? `${t.ends[0].name} (${Math.round(t.ends[0].count / Math.max(1, t.objects) * 100)}%)` : "—"}</td>
+        <td>{t.activities.slice(0, 3).map(a => a.name).join(", ")}{t.activities.length > 3 ? ` and ${t.activities.length - 3} more` : ""}</td>
+      </tr>)}</tbody></table></div>
+    <h3>Activities and the objects they involve</h3>
+    <div className="query-table-wrap"><table className="activity-table ocel-activities"><thead><tr><th>Activity</th><th>Events</th><th>Objects per event</th></tr></thead>
+      <tbody>{activities.map(a => <tr key={a.name}><td>{a.name}</td><td>{count(a.events)}</td>
+        <td>{a.types.length ? a.types.map((t, i) => <span key={t.type}>{i ? " · " : ""}{average(t.perEvent)} <TypeName type={t.type} colors={colors} /></span>) : "none"}</td></tr>)}</tbody></table></div>
+    {overview.activities.length > 12 && <button className="btn-ghost" onClick={() => setAllActivities(v => !v)}>{allActivities ? "Show the 12 most common" : `Show all ${overview.activities.length} activities`}</button>}
+    {waits.length > 0 && overview.totalWait > 0 && <>
+      <h3>Where objects wait longest</h3>
+      <p className="query-intro">Steps an object goes through directly one after the other, ranked by the time all objects together spend between them.</p>
+      <div className="query-table-wrap"><table className="activity-table ocel-waits"><thead><tr><th>Object type</th><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Share of all waiting</th></tr></thead>
+        <tbody>{waits.map(w => <tr key={`${w.type}\u0000${w.source}\u0000${w.target}`}><td><TypeName type={w.type} colors={colors} /></td><td>{w.source}</td><td>{w.target}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{longDuration(w.median)}</td><td>{Math.round(w.total / overview.totalWait * 100)}%</td></tr>)}</tbody></table></div>
+    </>}
+  </section>;
+}
