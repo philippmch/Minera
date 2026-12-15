@@ -40,3 +40,25 @@ export function comparisonOrder(ids: readonly string[]): string[] {
   const rank = ["inductive", "heuristic", "powl", "alpha", "imported"];
   return [...ids].sort((a, b) => (rank.indexOf(a) + 1 || 99) - (rank.indexOf(b) + 1 || 99) || a.localeCompare(b));
 }
+
+/**
+ * The rows the opened log already holds: every mined model's token replay
+ * (fitness, precision, generalization, simplicity) is computed when the log
+ * opens, and the composite evaluation returns the same four scores. Null
+ * when a model lacks them (an older export, a failed check), so the
+ * comparison is asked for instead.
+ */
+export function precomputedQualityRows(ids: readonly string[], conformance: Record<string, {token_replay?: {fitness: number; precision: number | null; generalization?: number; simplicity?: number} | null} | undefined> | undefined): ModelQualityRow[] | null {
+  if (!conformance || ids.length === 0) return null;
+  const rows: ModelQualityRow[] = [];
+  for (const id of comparisonOrder(ids)) {
+    const replay = conformance[id]?.token_replay;
+    if (!replay) return null;
+    const fitness = finite(replay.fitness), precision = finite(replay.precision);
+    const generalization = finite(replay.generalization), simplicity = finite(replay.simplicity);
+    if (fitness === null || generalization === null || simplicity === null) return null;
+    const fscore = precision === null ? null : fitness + precision > 0 ? 2 * fitness * precision / (fitness + precision) : 0;
+    rows.push({ id, fitness, precision, generalization, simplicity, fscore });
+  }
+  return rows;
+}

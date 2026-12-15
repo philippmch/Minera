@@ -40,3 +40,41 @@ export function LifecycleStepsNotice({ state, timing, lifecycles, onApply }: Lif
     </div>
   );
 }
+
+interface LifecycleStatusNoticeProps {
+  state: "offer" | "merged";
+  lifecycles: string[];
+  /** The log's step names, for the example in the notice. */
+  activities: string[];
+  onApply: (named: boolean) => void;
+}
+
+/**
+ * A log whose transitions are statuses of a step (BPIC 2013: “In Progress”,
+ * “Wait - User”) shows a few steps that loop to themselves. One click names
+ * each step by activity and status; the same notice takes it back.
+ */
+export function LifecycleStatusNotice({ state, lifecycles, activities, onApply }: LifecycleStatusNoticeProps) {
+  const named = lifecycles.filter((name) => name.trim() !== "");
+  const shown = named.slice(0, 3).map((name) => `“${name}”`).join(", ");
+  const more = named.length > 3 ? ` and ${named.length - 3} more` : "";
+  const example = activities[0] ?? "";
+  if (state === "offer") {
+    return (
+      <div className="lifecycle-steps-notice" role="status">
+        <p>
+          <strong>Each event also records a status.</strong> This log has {named.length} statuses ({shown}{more}),
+          so the map shows {activities.length === 1 ? "one step" : `only ${activities.length} steps`} with loops from a step to itself.
+          Naming each step by activity and status (“activity+status”) shows how cases move between statuses.
+        </p>
+        <button type="button" className="lifecycle-steps-action" onClick={() => onApply(true)}>Name steps by status too</button>
+      </div>
+    );
+  }
+  return (
+    <div className="lifecycle-steps-notice" role="status">
+      <p><strong>Steps named by activity and status,</strong> like “{example}”.</p>
+      <button type="button" className="lifecycle-steps-action" onClick={() => onApply(false)}>Use activity names only</button>
+    </div>
+  );
+}

@@ -115,8 +115,8 @@ import { ClusteringWorkspace } from "./components/ClusteringWorkspace";
 import { TransformationHub } from "./components/TransformationHub";
 import { VisualizationExplain } from "./components/VisualizationExplain";
 import { type VisualizationDraft } from "./visualization-explanation";
-import { lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
-import { LifecycleStepsNotice } from "./components/LifecycleStepsNotice";
+import { lifecycleStatusState, lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
+import { LifecycleStatusNotice, LifecycleStepsNotice } from "./components/LifecycleStepsNotice";
 import {
   alignModel,
   alignDfg,
@@ -236,7 +236,7 @@ export default function App() {
   // The filters of the last applied re-mine (null for a fresh open), and a
   // serial that re-seeds the Filters bar when a notice applies filters.
   const [appliedFilters, setAppliedFilters] = useState<(FilterOptions & MinerOptions) | null>(null);
-  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]}>({serial: 0, removedLifecycles: []});
+  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean}>({serial: 0, removedLifecycles: []});
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
   // Alignments the backend computed on demand, cached per miner for the current
@@ -594,7 +594,8 @@ export default function App() {
           xesActivityAttribute,
           xesOptions,
           activities: analysis?.activities.map((a) => a.name) ?? [],
-          resources: analysis?.resources?.resources.map((r) => r.name) ?? [],
+          // Busiest first: a long list shows them before "Show all".
+          resources: analysis?.resources?.resources.map((r, index) => ({r, index})).sort((a, b) => b.r.event_count - a.r.event_count || a.index - b.index).map(({r}) => r.name) ?? [],
           lifecycles: analysis ? logLifecycles(analysis) : [],
           attributes: analysis?.event_attributes ?? [],
           caseAttributes: analysis?.case_attributes ?? [],
@@ -622,6 +623,19 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
     applyFilters(filters);
   };
+  // A log whose transitions are statuses (BPIC 2013) offers steps named by
+  // activity and status instead.
+  const statusState = source && !stepsState ? lifecycleStatusState(source.lifecycles, appliedFilters) : null;
+  const applyStatusNames = (named: boolean) => {
+    if (!source) return;
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: [], activityWithLifecycle: named}));
+    applyFilters(named ? {activityWithLifecycle: true} : {});
+  };
+  // With steps named by status, the Filters bar offers those names (the
+  // log's own activities would match no event).
+  const filterActivities = source && appliedFilters?.activityWithLifecycle && data
+    ? [...new Set([...data.activities.map(a => a.name), ...(appliedFilters.removeActivities ?? [])])]
+    : source?.activities ?? [];
 
   const loadSample = () => {
     // The CSV mines like an upload, so filters, exports and every view work on it.
@@ -1085,12 +1099,14 @@ export default function App() {
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} />}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
+      {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
         <Filters
           key={`${sourceLoadSerial}:${filterSeed.serial}`}
           initialRemovedLifecycles={filterSeed.removedLifecycles}
-          activities={source.activities}
+          initialActivityWithLifecycle={filterSeed.activityWithLifecycle}
+          activities={filterActivities}
           resources={source.resources}
           lifecycles={source.lifecycles}
           attributes={source.attributes}

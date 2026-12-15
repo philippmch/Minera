@@ -1057,9 +1057,27 @@ EventLog filter_ncases(const EventLog& event_log, std::size_t max_cases) {
   return result;
 }
 
+// Each event with a lifecycle transition is named "<activity>+<transition>"
+// (the separator of pm4py's and ProM's classifiers); the typed activity cell
+// becomes that text.
+EventLog name_steps_with_lifecycle(EventLog log) {
+  for (auto& trace : log.traces) {
+    for (auto& event : trace.events) {
+      if (event.lifecycle.empty() || event.activity.empty()) continue;
+      Event source;
+      source.activity_source_key = event.activity_source_key;
+      source.activity_attribute = event.activity_attribute;
+      set_event_activity_context(source, event.activity + "+" + event.lifecycle, event);
+    }
+  }
+  return log;
+}
+
 EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options) {
   std::optional<EventLog> sampled;
   if (options.sampling) sampled = sample_event_log(input, *options.sampling);
+  if (options.activity_with_lifecycle)
+    sampled = name_steps_with_lifecycle(sampled ? std::move(*sampled) : input);
   const EventLog& log = sampled ? *sampled : input;
   const auto keep = to_set(options.keep_activities);
   const auto remove = to_set(options.remove_activities);

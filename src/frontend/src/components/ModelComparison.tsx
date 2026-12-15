@@ -7,18 +7,22 @@ import { percent } from "./Conformance";
 const pct = (value: number | null) => value === null ? "—" : percent(value);
 
 /** Compares fitness, precision, generalization and simplicity of every mined model. */
-export function ModelComparison({ models, onRequestEvaluation, onCheck }: {
+export function ModelComparison({ models, onRequestEvaluation, onCheck, initialRows = null }: {
   models: string[];
   onRequestEvaluation?: (miner: string, options?: EvaluationOptions) => Promise<ModelEvaluation>;
   onCheck: (id: string) => void;
+  /** Scores the opened log already holds (precomputedQualityRows): shown at once, no request. */
+  initialRows?: ModelQualityRow[] | null;
 }) {
-  const [rows, setRows] = useState<ModelQualityRow[] | null>(null);
+  const [rows, setRows] = useState<ModelQualityRow[] | null>(initialRows);
   const [busy, setBusy] = useState(false);
   const run = useRef(0);
   const key = models.join("|");
-  useEffect(() => { run.current++; setRows(null); setBusy(false); }, [key]);
-  if (!onRequestEvaluation || models.length < 2) return null;
+  const ready = initialRows !== null;
+  useEffect(() => { run.current++; setRows(initialRows); setBusy(false); }, [key]);
+  if (models.length < 2 || (!onRequestEvaluation && !ready)) return null;
   const compare = async () => {
+    if (!onRequestEvaluation) return;
     const id = ++run.current; setBusy(true); setRows([]);
     const done: ModelQualityRow[] = [];
     for (const model of comparisonOrder(models)) {
@@ -32,8 +36,8 @@ export function ModelComparison({ models, onRequestEvaluation, onCheck }: {
   };
   const best = rows && !busy ? bestBalanced(rows) : null;
   return <section className="model-comparison" aria-label="Compare the models">
-    <div className="model-comparison-head"><h3>Not sure which model to check?</h3>
-      <button type="button" className={rows ? "btn-ghost" : "btn-open"} disabled={busy} onClick={() => void compare()}>{busy ? "Comparing…" : rows ? "Compare again" : "Compare the models"}</button></div>
+    <div className="model-comparison-head"><h3>{ready ? "How well each model fits the log" : "Not sure which model to check?"}</h3>
+      {!ready && <button type="button" className={rows ? "btn-ghost" : "btn-open"} disabled={busy} onClick={() => void compare()}>{busy ? "Comparing…" : rows ? "Compare again" : "Compare the models"}</button>}</div>
     {!rows && <p className="query-intro">Scores each model on how much of the log it replays (fitness), how little extra behaviour it allows (precision), how well it generalizes and how simple it is.</p>}
     {rows && rows.length > 0 && <div className="query-table-wrap"><table className="activity-table model-comparison-table">
       <thead><tr><th>Model</th><th title="Share of the log the model can replay">Fitness</th><th title="How little behaviour the model allows beyond the log">Precision</th><th>Generalization</th><th>Simplicity</th><th title="Balance of fitness and precision">Balance</th><th /></tr></thead>

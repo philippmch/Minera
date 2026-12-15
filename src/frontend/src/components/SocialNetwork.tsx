@@ -5,7 +5,16 @@ import { SOCIAL_NETWORK_VARIANTS,defaultSocialNetwork,socialNetworkOptions,type 
 import { socialNetworkGraph,downloadModelJson } from "../model-view-data";
 import { ModelGraph } from "./ModelGraph";
 
-export function SocialNetwork({ available,mining,resourceKey }: {available:boolean;mining:boolean;resourceKey?:string}) {
+/** pm4py's KeyError for a field the log lacks, in words. */
+export function socialNetworkError(message:string):string{
+  const missing=/^KeyError: '(.*)'$/.exec(message.trim());
+  if(missing)return `This log has no “${missing[1]}” field. Enter the field that names who did the work under Fields and metric settings.`;
+  return message;
+}
+
+export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true }: {available:boolean;mining:boolean;resourceKey?:string;
+  /** False when the log records no resources: the network waits for a field. */
+  buildOnOpen?:boolean}) {
   const [settings,setSettings]=useState(()=>defaultSocialNetwork(resourceKey));
   // A new session starts the resource field at its own resource key.
   useEffect(()=>{setSettings(old=>({...old,resource:defaultSocialNetwork(resourceKey).resource}));},[resourceKey]);
@@ -21,7 +30,7 @@ export function SocialNetwork({ available,mining,resourceKey }: {available:boole
     let options;try{options=socialNetworkOptions(settings);}catch(cause){setError(cause instanceof Error?cause.message:String(cause));return;}
     const controller=new AbortController();request.current?.abort();request.current=controller;setPending(true);setResult(null);setError(null);
     try{const next=await requestOrganizationalSna({...options,sna_skip_missing_resources:true},controller.signal);if(request.current===controller && !controller.signal.aborted){setResult(next);setPage(0);setSelected(undefined);}}
-    catch(cause){if(request.current===controller && !controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}
+    catch(cause){if(request.current===controller && !controller.signal.aborted)setError(socialNetworkError(cause instanceof Error?cause.message:String(cause)));}
     finally{if(request.current===controller){request.current=null;setPending(false);}}
   };
   const graph=useMemo(()=>result?socialNetworkGraph(result):null,[result]);
@@ -29,7 +38,7 @@ export function SocialNetwork({ available,mining,resourceKey }: {available:boole
   const ranked=useMemo(()=>result?result.edges.map((edge,index)=>({edge,index})).sort((a,b)=>Math.abs(Number(b.edge.weight??0))-Math.abs(Number(a.edge.weight??0))||a.index-b.index):[],[result]);
   // The handover network builds on its own the first time the view opens.
   const opened=useRef(false);
-  useEffect(()=>{if(available&&!mining&&!opened.current){opened.current=true;void run();}},[available,mining]);
+  useEffect(()=>{if(buildOnOpen&&available&&!mining&&!opened.current){opened.current=true;void run();}},[available,mining]);
   const resource=selected&&result?result.resources[Number(selected.slice(1))]:undefined;
   const incident=selected&&result?result.edges.filter(edge=>`r${edge.source}`===selected || `r${edge.target}`===selected):[];
   return <section className="panel social-network-section">
@@ -53,7 +62,7 @@ export function SocialNetwork({ available,mining,resourceKey }: {available:boole
     {result&&<>
       <p className="model-graph-note">{SOCIAL_NETWORK_VARIANTS.find(item=>item.id===result.variant)?.label} · {result.directed?"directed":"undirected"} · {result.diagnostics.trace_count} cases · {result.diagnostics.event_count} events</p>
       {!result.diagnostics.computed&&<p className="error-banner">{result.diagnostics.message}</p>}
-      {result.diagnostics.output_truncated&&<p className="model-graph-note">The native output reached its resource/edge limit: {result.diagnostics.message}</p>}
+      {result.diagnostics.output_truncated&&<p className="model-graph-note">{/^showing the /.test(result.diagnostics.message)?`This log has more people than the network can show clearly: ${result.diagnostics.message.replace(/\d{4,}/g,n=>Number(n).toLocaleString("en-US"))}.`:`The native output reached its resource/edge limit: ${result.diagnostics.message}`}</p>}
       {graph&&<ModelGraph graph={graph} title="Resource network" style="network" selected={selected} onSelect={setSelected} actions={<button className="btn-ghost" onClick={()=>downloadModelJson(result,"minera-social-network.json")}>Download JSON</button>} />}
       {resource!==undefined&&<div className="model-resource-inspector"><h3>{resource}</h3><p>{incident.length} incident native entries. All entries appear in the table below.</p></div>}
       {!result.edges.length?<p className="model-empty">No relationships for this metric. Try another metric or check the resource field and event sequences.</p>:<>

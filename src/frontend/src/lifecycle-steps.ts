@@ -36,3 +36,29 @@ export function lifecycleStepsState(lifecycles: readonly string[], applied: (Fil
   const rest: FilterOptions & MinerOptions = {...applied, removeLifecycles: undefined};
   return hasActiveFilters(rest) || hasActiveMinerOptions(rest) ? null : "merged";
 }
+
+/**
+ * A log whose transitions are statuses of a step rather than its start and
+ * end (BPIC 2013 incidents: "Accepted" with "In Progress", "Wait - User",
+ * "Assigned"…) draws a few steps that loop to themselves. Naming each step
+ * by activity and status ("Accepted+In Progress") shows the flow. True when
+ * the log has two or more transitions and no single "complete" among others
+ * (those logs get "Count each step once" instead).
+ */
+export function hasStatusSteps(lifecycles: readonly string[]): boolean {
+  const named = lifecycles.filter((name) => name.trim() !== "");
+  return named.length >= 2 && !lifecycleSteps(named);
+}
+
+/**
+ * "offer" when the log has status steps and nothing is applied, "merged"
+ * when the only applied option names steps by activity and status, null
+ * otherwise (other filters decide).
+ */
+export function lifecycleStatusState(lifecycles: readonly string[], applied: (FilterOptions & MinerOptions) | null): "offer" | "merged" | null {
+  if (!hasStatusSteps(lifecycles)) return null;
+  if (!applied || (!hasActiveFilters(applied) && !hasActiveMinerOptions(applied))) return "offer";
+  if (!applied.activityWithLifecycle) return null;
+  const rest: FilterOptions & MinerOptions = {...applied, activityWithLifecycle: undefined};
+  return hasActiveFilters(rest) || hasActiveMinerOptions(rest) ? null : "merged";
+}

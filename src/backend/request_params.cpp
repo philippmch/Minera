@@ -2483,6 +2483,9 @@ MineParams parse_mine_params(const FieldLookup& field,
   if (auto values = label_list("remove_lifecycles")) {
     params.filter.remove_lifecycles = std::move(*values);
   }
+  if (supplied("activity_with_lifecycle"))
+    params.filter.activity_with_lifecycle =
+        parse_boolean(field("activity_with_lifecycle"), "activity_with_lifecycle");
   if (const auto value = field("attribute_key"); !value.empty()) {
     params.filter.attribute_key = value;
   }

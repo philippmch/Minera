@@ -29,7 +29,9 @@ export function TimingDiscovery({data,available,mining}:{data:MineraExport;avail
   const fields: Array<[keyof TimingForm,string,string]>=family==='spectrum'?[['pattern','Spectrum activity pattern','A,B,D (comma separated)'],['sample','Spectrum sample size','10000'],['activity','Spectrum activity field','activity'],['timestamp','Spectrum timestamp field','timestamp'],['caseId','Spectrum case-id field','case_id']]:[['merge','Batch merge distance (seconds)','900'],['minimum','Batch minimum size','2'],['activity','Batch activity field','concept:name'],['resource','Batch resource field','org:resource'],['timestamp','Batch completion-time field','time:timestamp'],['caseId','Batch case-id field','case:concept:name'],['start','Batch start-time field','blank uses completion time'],['eventId','Batch event-id field','table adapters only']];
   // Draw the suggested spectrum once the source is ready: the view opens on a result.
   const autoRun=useRef(false);
-  useEffect(()=>{if(source&&!autoRun.current&&!run&&!pending&&!mining&&family==='spectrum'&&form.pattern.trim()){autoRun.current=true;void discover();}},[source]);
+  // A log without readable times has no spectrum to draw (10_orders.xes: times stored as text).
+  const untimed=Boolean(data.performance&&data.performance.timed_traces===0);
+  useEffect(()=>{if(!untimed&&source&&!autoRun.current&&!run&&!pending&&!mining&&family==='spectrum'&&form.pattern.trim()){autoRun.current=true;void discover();}},[source]);
   const names=data.activities.map(a=>a.name).filter(name=>name&&!name.includes(','));
   const steps=form.pattern?form.pattern.split(','):[];
   const setSteps=(next:string[])=>change('pattern',next.filter(Boolean).join(','));
@@ -48,7 +50,7 @@ export function TimingDiscovery({data,available,mining}:{data:MineraExport;avail
         {fields.map(([key,label,placeholder])=><label key={key}>{label}<input value={String(form[key])} disabled={key==='start'&&!form.overrideStart} placeholder={placeholder} onChange={event=>change(key,event.target.value)}/></label>)}
         {family==='spectrum'?<label><input type="checkbox" checked={form.sort} onChange={event=>change('sort',event.target.checked)}/> Sort native spectrum events</label>:<label><input type="checkbox" checked={form.overrideStart} onChange={event=>change('overrideStart',event.target.checked)}/> Override batch start-time field</label>}
       </div><p>Blank fields retain native defaults. An enabled blank start-time override uses completion times for starts. Event identities require a table adapter.</p><button className="btn-ghost" onClick={()=>void discover()}>Run native timing discovery</button></Advanced></fieldset>
-      {pending&&<p role="status">{family==='spectrum'?'Drawing the spectrum…':'Looking for batches…'} <button className="btn-ghost" onClick={cancel}>Cancel timing discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
+      {pending&&<p role="status">{family==='spectrum'?'Drawing the spectrum…':'Looking for batches…'} <button className="btn-ghost" onClick={cancel}>Cancel timing discovery</button></p>}{error&&<div className="error-banner" role="alert">{/selected event has an invalid timestamp/.test(error)?'Some events of these steps have no readable time, so they cannot be placed on the spectrum. Check the timestamp field under Timing settings.':error}</div>}
     </section>
     {run&&<TimingInspection key={sequence.current} run={run}/>}
   </main>;

@@ -2194,6 +2194,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 
 .filters-activities { display: flex; flex-direction: column; gap: 8px; }
 .filters-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.filters-chip-search { display: block; width: min(320px, 100%); margin: 0 0 8px; padding: 5px 10px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); }
+.filters-chip-more { font-size: 12px; }
+.filters-chip-none { font-size: 12px; opacity: 0.7; align-self: center; }
 
 .filters-chip {
   font-family: var(--font-mono);

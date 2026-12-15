@@ -381,13 +381,22 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   result.diagnostics.trace_count = log.trace_count();
   result.diagnostics.event_count = log.event_count();
   std::set<std::string> names;
+  std::unordered_map<std::string, std::size_t> event_counts;
   // Equal values (1, 1.0, True) take the first one's name: in the frame's
   // row order for the pandas variants, the EventLog's for the others (round
   // BG).
   for (const auto& row : frame && pandas ? frame_rows(log) : trace_rows(log))
-    if (const auto resource = select(row.trace, row.event, options.resource_attribute, true))
+    if (const auto resource = select(row.trace, row.event, options.resource_attribute, true)) {
       names.insert(*resource);
-  if (names.size() > options.max_resources)
+      ++event_counts[*resource];
+    }
+  // The Resources view's network on a log with more people than it can draw
+  // (BPIC 2013 incidents: 1,440) keeps the ones with the most events, their
+  // ties weighed over the whole log; the reference route refuses.
+  const std::size_t all_resources = names.size();
+  const bool keep_most_active = skip_missing_resources && all_resources > options.max_resources &&
+                                all_resources <= kHardResources;
+  if (all_resources > options.max_resources && !keep_most_active)
     throw std::invalid_argument("organizational SNA resource bound exceeded");
   result.resources.assign(names.begin(), names.end());
   result.diagnostics.resource_count = result.resources.size();
@@ -578,6 +587,29 @@ OrganizationalSnaResult discover_organizational_sna_impl(
     if (maximum > 0.0)
       for (auto& [pair, weight] : weights) { (void)pair; weight /= maximum; }
   }
+  if (keep_most_active) {
+    std::vector<std::size_t> ranked(result.resources.size());
+    std::iota(ranked.begin(), ranked.end(), std::size_t{0});
+    std::stable_sort(ranked.begin(), ranked.end(), [&](std::size_t a, std::size_t b) {
+      return event_counts[result.resources[a]] > event_counts[result.resources[b]];
+    });
+    ranked.resize(options.max_resources);
+    std::sort(ranked.begin(), ranked.end());
+    std::vector<std::size_t> shown(result.resources.size(), result.resources.size());
+    std::vector<std::string> kept;
+    for (const auto index : ranked) {
+      shown[index] = kept.size();
+      kept.push_back(result.resources[index]);
+    }
+    std::map<Pair, double> kept_weights;
+    for (const auto& [pair, weight] : weights)
+      if (shown[pair.first] < kept.size() && shown[pair.second] < kept.size())
+        kept_weights.emplace(Pair{shown[pair.first], shown[pair.second]}, weight);
+    result.resources = std::move(kept);
+    weights = std::move(kept_weights);
+    result.diagnostics.resource_count = result.resources.size();
+    result.diagnostics.output_truncated = true;
+  }
   // Every reference SNA variant takes np.max over the connection values and
   // raises ValueError ("zero-size array to reduction operation maximum which
   // has no identity") when there is no connection. The empty network stays
@@ -592,9 +624,13 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   emit_edges(weights, result, options.max_edges);
   result.diagnostics.edge_count = result.edges.size();
   result.diagnostics.computed = true;
-  result.diagnostics.message = result.diagnostics.output_truncated
-                                   ? "edge safety bound applied"
-                                   : (result.resources.empty() ? "no resources" : "ok");
+  result.diagnostics.message =
+      keep_most_active
+          ? "showing the " + std::to_string(result.resources.size()) +
+                " resources with the most events out of " + std::to_string(all_resources)
+          : result.diagnostics.output_truncated
+                ? "edge safety bound applied"
+                : (result.resources.empty() ? "no resources" : "ok");
   return result;
 }
 }  // namespace

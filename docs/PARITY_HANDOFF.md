@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KV (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KW (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,66 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KW, the seventeenth usability round: logs never walked before
+(BPIC 2013 incidents and closed problems, BPIC 2017 applications, Sepsis,
+hospital billing, BPIC 2019 and 2020, the orders and tickets examples, all
+from pm4py's compressed test logs) through every view. KV's CI run
+49493980615 was green on Linux, macOS and the frontend; Windows was still
+running.
+
+- BPIC 2013 records a status with each event ("Accepted" with "In
+  Progress", "Wait - User", "Assigned"; 13 statuses and no "complete"), so
+  the map showed four steps and 22,527 loops from "Accepted" to itself.
+  Such a log (two or more transitions, not a single "complete" among
+  others) now gets a notice offering "Name steps by status too", which
+  re-mines with `activity_with_lifecycle=true`: every event with a
+  transition is named "<activity>+<transition>" (pm4py's and ProM's
+  classifier separator), before every other filter, so activity filters see
+  the new names. The Filters bar has the same switch under the lifecycle
+  chips and lists the new step names while it is on. BPIC 2013 incidents:
+  13 steps ("Accepted+In Progress" 30,239, "Queued+Awaiting Assignment",
+  "Completed+Resolved", ...), re-mine 9.7 s.
+- Resources on BPIC 2013 (1,440 people): the social network failed with
+  "organizational SNA resource bound exceeded". With
+  `sna_skip_missing_resources=true` (the Resources view's request) a log
+  with more people than `sna_max_resources` (256) keeps the 256 with the
+  most events and their ties (weighed over the whole log) and says so; the
+  reference route still refuses. `minera_server_review_kw_tests`.
+- Logs without resources (Sepsis, Billing, BPIC 2019/2020 variants): the
+  Resources view showed "No resource information" and then pm4py's
+  "KeyError: 'org:resource'" from the network it built on open. The network
+  now waits for a field there, and a KeyError reads "This log has no
+  “org:resource” field. Enter the field ...".
+- Timing on a log whose times do not parse (10_orders.xes stores them as
+  text) drew the spectrum on open and showed "performance spectrum: selected
+  event has an invalid timestamp"; it no longer draws on open there, and the
+  error is in words.
+- Conformance opened on two pickers (miner, then method) before any
+  number. Every mined model's token replay (fitness, precision,
+  generalization, simplicity) is already in the opened log and equals the
+  composite evaluation the "Compare the models" button asked for (checked
+  on Sepsis: identical to the last digit), so the view now opens on "How
+  well each model fits the log" with those rows and the best balance marked;
+  the pickers follow. Process models opens on the Inductive Miner's model
+  (already mined), the miner menu one click back.
+- The Filters bar listed every resource as a chip (585 on BPIC 2013
+  closed problems, a wall of names above the other filters). Long chip
+  lists (over 40) show the busiest 40, a search box and "Show all"; dropped
+  names always stay visible.
+
+Checks: vitest 10,886/10,886 incl. `tests/usability-kw.test.ts`; tsc
+clean; full native build and ctest 783/783; fixture replay 2,673
+unchanged; old-vs-new /api/mine identical on nine logs (receipt,
+running-example, helpdesk, roadtraffic 10,000, two CSVs, repair example,
+BPIC 2013 incidents, Sepsis).
+
+Next round (KX): keep walking. Ideas from KV still open: the re-mine of a
+big log peaks at 4 GB on BPIC 2012 (the previous session is kept for a
+cancel), the Inductive net's token replay (7.8 s of BPIC 2012's open); also
+XES timestamps stored as text ("2019/11/03 01:11:19.000" in 10_orders.xes)
+read as no times at all, and the process tree opens cut at the left on
+wide trees (Sepsis).
 
 Round KV, the sixteenth usability round: logs that record each step as
 several events (BPIC 2012 with schedule, start and complete; the repair

@@ -351,6 +351,14 @@ struct LogFilterOptions {
       consecutive_activity_grouping;
   std::optional<TimestampCaseGroupingOptions> timestamp_case_grouping;
 
+  // Name each step by its activity and its lifecycle transition
+  // ("Accepted+In Progress"), as an XES classifier on concept:name and
+  // lifecycle:transition names them. For logs whose transitions are statuses
+  // of the step (BPIC 2013's "In Progress", "Wait - User", ...) rather than
+  // start and complete. Events without a transition keep their activity. It
+  // runs first (after sampling), so every other filter sees the new names.
+  bool activity_with_lifecycle = false;
+
   // Optional seeded sampling (pm4py.sample_cases / sample_events, see
   // minera/sampling.hpp). It runs before every other filter, on the log as
   // imported, so a seeded request reproduces the reference call on the
@@ -394,7 +402,8 @@ struct LogFilterOptions {
            !activity_split_activities.empty() ||
            attribute_value_repetition.has_value() ||
            consecutive_activity_grouping.has_value() ||
-           timestamp_case_grouping.has_value() || sampling.has_value();
+           timestamp_case_grouping.has_value() || sampling.has_value() ||
+           activity_with_lifecycle;
   }
 };
 

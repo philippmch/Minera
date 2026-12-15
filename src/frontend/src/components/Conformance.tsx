@@ -64,6 +64,7 @@ import {
 } from "../conformance";
 import { MINER_GROUPS } from "../miners";
 import { evaluationModelIds, optionalNumber } from "../app-logic";
+import { precomputedQualityRows } from "../model-comparison";
 import { PetriAnalysis } from "./PetriAnalysis";
 import { DecisionWorkspace } from "./DecisionWorkspace";
 import { SimulationWorkspace } from "./SimulationWorkspace";
@@ -300,14 +301,12 @@ export function Conformance({
 
   return (
     <div className="miner-flow reveal" ref={flowRef}>
-      <nav className="miner-trail">
-        <button
-          className={step === "miner" ? "trail-item active" : "trail-item"}
-          onClick={() => setStep("miner")}
-        >
+      {/* At the first step the trail would be a lone "Miner". */}
+      {step !== "miner" && <nav className="miner-trail">
+        <button className="trail-item" onClick={() => setStep("miner")}>
           Miner
         </button>
-        {minerId && step !== "miner" && (
+        {minerId && (
           <>
             <span className="trail-sep">›</span>
             <button
@@ -324,10 +323,11 @@ export function Conformance({
             <span className="trail-item current">{method.name}</span>
           </>
         )}
-      </nav>
+      </nav>}
 
       {step === "miner" && (
         <div className="miner-step">
+          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={chooseMiner} initialRows={precomputedQualityRows(evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported)), data.conformance)} />
           <p className="miner-step-label">Step 1 — Model to check</p>
           <h2 className="miner-step-title">Choose a miner</h2>
           <div className="miner-cards">
@@ -383,7 +383,6 @@ export function Conformance({
                 />
               </label>
           </div>
-          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={chooseMiner} />
         </div>
       )}
 

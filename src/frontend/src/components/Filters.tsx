@@ -1,4 +1,5 @@
 import {ExactLiteralInput} from "./OriginalLtlFilter";
+import { FilterChips } from "./FilterChips";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
@@ -170,6 +171,8 @@ interface FiltersProps {
   onExactEdit?: () => void;
   /** Lifecycle chips dropped when the bar mounts (set by the one-event-per-step notice). */
   initialRemovedLifecycles?: string[];
+  /** Steps named by activity and status when the bar mounts (set by the status notice). */
+  initialActivityWithLifecycle?: boolean;
 }
 
 /** Validation for temporal controls that are only relevant once enabled. */
@@ -683,6 +686,7 @@ export function Filters({
   onApply,
   onExactEdit,
   initialRemovedLifecycles,
+  initialActivityWithLifecycle,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -772,6 +776,7 @@ export function Filters({
   const [removedLifecycles, setRemovedLifecycles] = useState<Set<string>>(
     () => new Set(initialRemovedLifecycles ?? []),
   );
+  const [activityWithLifecycle, setActivityWithLifecycle] = useState(Boolean(initialActivityWithLifecycle));
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1461,6 +1466,7 @@ export function Filters({
         removeResourceList.length > 0 ? removeResourceList : undefined,
       removeLifecycles:
         removeLifecycleList.length > 0 ? removeLifecycleList : undefined,
+      activityWithLifecycle: activityWithLifecycle || undefined,
       timeFrom: timeFrom || undefined,
       timeTo: timeTo || undefined,
       timeMode: timeFrom || timeTo ? timeMode : undefined,
@@ -1844,6 +1850,7 @@ export function Filters({
     setRemoved(new Set());
     setRemovedResources(new Set());
     setRemovedLifecycles(new Set());
+    setActivityWithLifecycle(false);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2063,6 +2070,7 @@ export function Filters({
     removed.size > 0 ||
     removedResources.size > 0 ||
     removedLifecycles.size > 0 ||
+    activityWithLifecycle ||
     attributeKey !== "" ||
     numericAttributeKey !== "" ||
     numericAttributeMin !== "" ||
@@ -2468,21 +2476,7 @@ export function Filters({
             <span className="filters-field-label">
               Activities <small>(click to drop)</small>
             </span>
-            <div className="filters-chips">
-              {activities.map((name) => {
-                const dropped = removed.has(name);
-                return (
-                  <button
-                    key={name}
-                    className={dropped ? "filters-chip dropped" : "filters-chip"}
-                    onClick={() => toggleActivity(name)}
-                    title={dropped ? `Add ${name} back` : `Drop ${name}`}
-                  >
-                    {name}
-                  </button>
-                );
-              })}
-            </div>
+            <FilterChips names={activities} dropped={(name) => removed.has(name)} onToggle={toggleActivity} noun="activities" />
           </div>
 
           {resources.length > 0 && (
@@ -2490,21 +2484,7 @@ export function Filters({
               <span className="filters-field-label">
                 Resources <small>(click to drop)</small>
               </span>
-              <div className="filters-chips">
-                {resources.map((name) => {
-                  const dropped = removedResources.has(name);
-                  return (
-                    <button
-                      key={name}
-                      className={dropped ? "filters-chip dropped" : "filters-chip"}
-                      onClick={() => toggleResource(name)}
-                      title={dropped ? `Add ${name} back` : `Drop ${name}`}
-                    >
-                      {name}
-                    </button>
-                  );
-                })}
-              </div>
+              <FilterChips names={resources} dropped={(name) => removedResources.has(name)} onToggle={toggleResource} noun="resources" />
             </div>
           )}
 
@@ -2530,6 +2510,20 @@ export function Filters({
                   );
                 })}
               </div>
+              {lifecycles.length > 1 && (
+                <label className="filters-check">
+                  <input
+                    type="checkbox"
+                    checked={activityWithLifecycle}
+                    onChange={(e) => {
+                      setActivityWithLifecycle(e.target.checked);
+                      // The step names change, so dropped steps no longer match.
+                      setRemoved(new Set());
+                    }}
+                  />
+                  <span>Name each step by activity and status (“Accepted+In Progress”)</span>
+                </label>
+              )}
             </div>
           )}
 

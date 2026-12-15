@@ -334,6 +334,9 @@ export interface FilterOptions extends LtlFilterOptions {
    * start/complete log to atomic events for discovery. */
   keepLifecycles?: string[];
   removeLifecycles?: string[];
+  /** Name each step "activity+transition" (BPIC 2013's "Accepted+In
+   * Progress"), for logs whose transitions are statuses of the step. */
+  activityWithLifecycle?: boolean;
   startActivities?: string[];
   endActivities?: string[];
   startActivitiesPositive?: boolean;
@@ -774,6 +777,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     add("keep_lifecycles_json", JSON.stringify(options.keepLifecycles));
   if (options.removeLifecycles?.length)
     add("remove_lifecycles_json", JSON.stringify(options.removeLifecycles));
+  if (options.activityWithLifecycle) add("activity_with_lifecycle", "true");
   if (options.startActivities?.length) {
     add("start_activities_json", JSON.stringify(options.startActivities));
     if (options.startActivitiesPositive !== undefined)

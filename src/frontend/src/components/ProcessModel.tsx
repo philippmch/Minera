@@ -48,7 +48,10 @@ export function ProcessModel({
   onCheckDeclare,
   initialMiner,
 }: ProcessModelProps) {
-  const preset = initialMiner && MINER_GROUPS.some((g) => g.id === initialMiner.group && g.variants.some((v) => v.id === initialMiner.variant)) ? initialMiner : null;
+  // Without a tool page's choice the view opens on the Inductive Miner's
+  // model, which the log already holds: a model first, the miner menu one click away.
+  const requested = initialMiner ?? (data.conformance?.inductive ? { group: "inductive", variant: "basic" } : undefined);
+  const preset = requested && MINER_GROUPS.some((g) => g.id === requested.group && g.variants.some((v) => v.id === requested.variant)) ? requested : null;
   const [step, setStep] = useState<Step>(preset ? "result" : "miner");
   const flowRef = useStepFocus<HTMLDivElement>(step);
   const [groupId, setGroupId] = useState<string | null>(preset?.group ?? null);

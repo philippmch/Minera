@@ -34,7 +34,7 @@ export function Resources({ data, available = false, mining = false }: { data: M
           (CSV) or an <code>org:resource</code> attribute (XES) to see who
           performs each activity and how work is handed over.
         </div>
-      </section><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
+      </section><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
     );
   }
 
