@@ -1,5 +1,6 @@
 #include "minera/event_table_json.hpp"
 #include "minera/log_conversion.hpp"
+#include "event_table_stream_check.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/timestamp.hpp"
 #include "minera/xes_event_log_importer.hpp"
@@ -1610,6 +1611,18 @@ ConvertedEventStream event_table_to_event_stream(
     stream.events.push_back(std::move(record));
   }
   return stream;
+}
+
+void check_event_table_to_event_stream(const LogConversionTable& table, const LogConversionOptions& options) {
+  // What event_table_to_event_stream can refuse, without building the
+  // records (round KT: an open check that built and dropped them held a
+  // second copy of a 194k-event log, 0.9 GB, at the peak).
+  validate_options(options);
+  table.validate();
+  EventDataMetadata metadata = table.metadata;
+  infer_standard_extensions(table, metadata);
+  CancellationCheck poll(options.cancelled, kConversionCancelled, 4096);
+  for (std::size_t row = 0; row < table.rows.size(); ++row) poll();
 }
 
 LogConversionTable remove_null_cells(LogConversionTable table,

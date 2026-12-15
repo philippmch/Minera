@@ -152,17 +152,23 @@ export function linkActivityGraph(pairs: readonly ActivityPair[], maxEdges = 80)
 }
 
 export interface InterleavingOverview {
+  /** Hand-overs between real events of the two logs (rows to or from a case's ▶/■ marker are counted apart). */
   total: number;
   leftToRight: number;
   rightToLeft: number;
   medianGap: number | null;
   pairs: ActivityPair[];
+  /** Rows from a case's start marker or to its end marker (round KT: they topped the pair table and say little). */
+  atCaseEdges: number;
 }
+
+const caseEdge = (activity: unknown) => activity === "▶" || activity === "■";
 
 export function interleavingOverview(result: TimestampInterleavingsResult): InterleavingOverview {
   let leftToRight = 0;
   const gaps: number[] = [];
-  for (const item of result.interleavings) {
+  const real = result.interleavings.filter((item) => !caseEdge(item.source_activity) && !caseEdge(item.target_activity));
+  for (const item of real) {
     if (item.direction === "LR") leftToRight += 1;
     if (Number.isFinite(item.timestamp_diff)) gaps.push(Math.abs(item.timestamp_diff));
   }
@@ -171,11 +177,12 @@ export function interleavingOverview(result: TimestampInterleavingsResult): Inte
     ? gaps.length % 2 ? gaps[(gaps.length - 1) / 2] : (gaps[gaps.length / 2 - 1] + gaps[gaps.length / 2]) / 2
     : null;
   return {
-    total: result.interleavings.length,
+    total: real.length,
     leftToRight,
-    rightToLeft: result.interleavings.length - leftToRight,
+    rightToLeft: real.length - leftToRight,
     medianGap,
-    pairs: topPairs(result.interleavings.map((item) => [String(item.source_activity), String(item.target_activity)] as [string, string])),
+    pairs: topPairs(real.map((item) => [String(item.source_activity), String(item.target_activity)] as [string, string])),
+    atCaseEdges: result.interleavings.length - real.length,
   };
 }
 

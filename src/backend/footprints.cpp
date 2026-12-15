@@ -1,4 +1,5 @@
 #include "minera/footprints.hpp"
+#include "footprints_activity_log.hpp"
 #include "minera/activity_alias.hpp"
 
 #include <algorithm>
@@ -331,11 +332,38 @@ Footprint discover_footprints(const LazyEventTable& table,
       table, discovery_parameters(options));
 }
 
-EventLog prepare_footprints_event_log(
-    const EventLog& log, const FootprintsDiscoveryOptions& options) {
+namespace {
+
+// `keep_attributes` false: the traces and events leave their attribute lists
+// behind (footprints and the DFG read only the projected activity and case),
+// so a big log is not copied whole (round KT: 0.6 GB on a 194k-event log).
+EventLog project_footprints_event_log(const EventLog& log, const FootprintsDiscoveryOptions& options,
+                                      bool keep_attributes) {
   validate_discovery_options(options);
   const auto case_ids = resolve_case_ids_impl(log, options.case_id_attribute);
-  EventLog result = log;
+  EventLog result;
+  if (keep_attributes) {
+    result = log;
+  } else {
+    result.attributes = log.attributes;
+    result.metadata = log.metadata;
+    result.dataframe_columns = log.dataframe_columns;
+    result.traces.reserve(log.traces.size());
+    for (const auto& source : log.traces) {
+      Trace trace;
+      trace.case_id = source.case_id;
+      trace.case_id_state = source.case_id_state;
+      trace.case_id_source_key = source.case_id_source_key;
+      trace.case_id_attribute = source.case_id_attribute;
+      trace.case_id_source_position = source.case_id_source_position;
+      trace.events.reserve(source.events.size());
+      for (const auto& event : source.events) {
+        auto& copy = trace.events.emplace_back(event);
+        copy.attributes = {};
+      }
+      result.traces.push_back(std::move(trace));
+    }
+  }
   for (std::size_t trace_index = 0; trace_index < result.traces.size();
        ++trace_index) {
     auto& trace = result.traces[trace_index];
@@ -380,6 +408,17 @@ EventLog prepare_footprints_event_log(
     }
   }
   return result;
+}
+
+}  // namespace
+
+EventLog prepare_footprints_event_log(
+    const EventLog& log, const FootprintsDiscoveryOptions& options) {
+  return project_footprints_event_log(log, options, true);
+}
+
+EventLog prepare_footprints_activity_log(const EventLog& log, const FootprintsDiscoveryOptions& options) {
+  return project_footprints_event_log(log, options, false);
 }
 
 EventTable prepare_footprints_event_table(

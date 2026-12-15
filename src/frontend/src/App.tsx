@@ -1,3 +1,5 @@
+import { csvNeedsColumnChoice } from "./csv-column-guess";
+import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
 import {OriginalLabelSplittingWorkspace} from "./components/OriginalLabelSplittingWorkspace";
@@ -195,6 +197,8 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
+  // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
+  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
   const [threshold, setThreshold] = useState(1);
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
@@ -492,6 +496,7 @@ export default function App() {
 
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
     setTool(null);
+    setColumnChoice(null);
     setPendingSourceFile(picked);
     setMiningLabel(`Opening ${picked.name}…`);
     const {ticket, controller, cancelsSettled} = beginSourceLoad();
@@ -515,8 +520,24 @@ export default function App() {
       let options: MineOptions = {...xesOptions, delimiter: sample === null || csvHeader === null ? delimiterForFile(file.name) : delimiterForHeader(file.name, csvHeader, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute, ...miningOptions};
       usedDelimiter = options.delimiter;
       // Columns named the way pm4py, Disco or ProM export them open without a trip to Source inspector.
-      if (csvHeader !== null && options.miningInputFormat !== "table" && !options.caseColumn && !options.activityColumn && !options.timestampColumn)
+      if (csvHeader !== null && options.miningInputFormat !== "table" && !options.caseColumn && !options.activityColumn && !options.timestampColumn) {
+        // A header without the usual names asks for its columns first (guessed from the values) instead of failing.
+        if (csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","))) {
+          // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
+          // columns are chosen.
+          const pending = sourceRequest.current;
+          if (pending?.controller === controller) {
+            sourceRequest.current = null;
+            setMining(false);
+            if (pending.previousSource) {liveSource.current = pending.previousSource; setLiveSourceId(pending.previousSource);}
+          }
+          setPendingSourceFile(null);
+          setError(null);
+          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions});
+          return;
+        }
         options = {...options, ...suggestCsvColumns(csvHeaderNames(csvHeader, usedDelimiter ?? ","))};
+      }
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
         const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
         if (!accepts()) return;
@@ -1005,6 +1026,7 @@ export default function App() {
       ocelWorkspace,
     );
   }
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(_file, columns) => {const chosen = columnChoice; loadFile(chosen.picked, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed /> : null;
   if (!data || !layouts) {
     return (
       <>
@@ -1021,6 +1043,7 @@ export default function App() {
           onCancel={cancelSourceLoad}
           progress={miningProgress}
           stopping={stoppingMine}
+          columnPicker={columnPicker}
         />
         {palette}
         {dropveil}
@@ -1040,6 +1063,7 @@ export default function App() {
         actions={exportable ? exportToggle : undefined}
       />
       {error && <div className="error-banner" role="alert">{error}</div>}
+      {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {data.dataset}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}

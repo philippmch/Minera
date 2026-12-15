@@ -1245,9 +1245,31 @@ EventTable declare_conformance_diagnostics(
   return make_diagnostics_table(diagnostics_case_ids(data, results.size(), options), results, options);
 }
 
+namespace {
+
+// Whether frame_slice_cases(log) would hold the log's own traces as they are:
+// the frame's rows already in the log's order (a CSV frame, or events in
+// file order) and no trace without rows. Then the log is read in place
+// instead of copied (round KT: 0.6 GB on a 194k-event log).
+bool frame_rows_in_log_order(const EventLog& log) {
+  if (log.dataframe_columns && log.dataframe_columns->csv_text) return true;
+  const Event* previous = nullptr;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) {
+      if (previous && event.input_order < previous->input_order) return false;
+      previous = &event;
+    }
+  return true;
+}
+
+}  // namespace
+
 DeclareModel discover_declare_as_uploaded(const EventLog& log,
                                           const DeclareDiscoveryOptions& options) {
   if (!log.dataframe_columns) return discover_declare(log, options);
+  if (frame_rows_in_log_order(log) &&
+      std::none_of(log.traces.begin(), log.traces.end(), [](const Trace& trace) { return trace.events.empty(); }))
+    return discover_declare(log, options);
   return discover_declare(frame_slice_cases(log), options);
 }
 
@@ -2887,6 +2909,15 @@ std::vector<DeclareConformance> check_declare_conformance_as_uploaded(
     const EventLog& log, const DeclareModel& model,
     const DeclareConformanceOptions& options) {
   if (!log.dataframe_columns) return check_declare_conformance(log, model, options);
+  // Each case's slice is its trace as it is (a trace without rows takes its
+  // own reading below anyway).
+  const bool in_file_order = frame_rows_in_log_order(log);
+  if (in_file_order) {
+    auto results = check_declare_conformance(log, model, options);
+    for (std::size_t i = 0; i < log.traces.size(); ++i)
+      if (log.traces[i].events.empty()) results[i] = check_declare_conformance(log.traces[i], model, options);
+    return results;
+  }
   auto results = check_declare_conformance(frame_slice_cases(log), model, options);
   if (results.size() == log.traces.size()) return results;
   // A trace without rows has no slice; it keeps its own (empty) reading so

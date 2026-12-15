@@ -420,7 +420,7 @@ export function delimiterForHeader(name: string, header: string, rows: readonly 
   return result(best ?? fallback);
 }
 
-type CsvRoleColumns = {caseColumn?: string; activityColumn?: string; timestampColumn?: string; resourceColumn?: string; lifecycleColumn?: string};
+export type CsvRoleColumns = {caseColumn?: string; activityColumn?: string; timestampColumn?: string; resourceColumn?: string; lifecycleColumn?: string};
 
 // Header names the importer reads without being told (exact spelling), and the
 // names other tools export for each role (compared without case, accents,
@@ -430,7 +430,7 @@ const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonl
   {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fall", "fallid", "fallnummer", "vorgang", "vorgangsid", "vorgangsnummer", "aktenzeichen", "akte", "auftrag", "auftragsnummer", "ticket", "ticketid", "ticketnummer", "zaak", "zaakid", "caso", "idcaso", "cas", "idcas", "dossier"]},
   {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation", "aktivitat", "tatigkeit", "ereignis", "schritt", "vorgangsschritt", "activiteit", "actividad", "activite"]},
   {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime", "zeitstempel", "zeitpunkt", "datumuhrzeit", "erfasstam", "erstelltam", "datum", "tijdstempel", "tijdstip", "fechahora", "fecha", "horodatage", "dateheure"]},
-  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "performer", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "sachbearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur"]},
+  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "userid", "performer", "performedby", "executedby", "handledby", "doneby", "assignee", "assignedto", "owner", "operator", "worker", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "sachbearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur"]},
   {role: "lifecycleColumn", native: ["lifecycle", "lifecycle:transition"], common: ["lifecycle", "lifecycletransition", "transition"]},
 ];
 
@@ -439,6 +439,12 @@ const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonl
  * its own, such as pm4py's "case:concept:name" or "Case ID", "Activity" and "Complete Timestamp" from other tools.
  * A role whose native name is in the header gets nothing (the importer finds it), and no column serves two roles.
  */
+/** The case, activity and timestamp roles that neither a native header name nor suggestCsvColumns covers. */
+export function unresolvedCsvRoles(names: readonly string[], suggested: CsvRoleColumns = suggestCsvColumns(names)): Array<"caseColumn" | "activityColumn" | "timestampColumn"> {
+  return CSV_ROLE_NAMES.filter(({role, native}) => role !== "resourceColumn" && role !== "lifecycleColumn" && !suggested[role] && !native.some(name => names.includes(name)))
+    .map(({role}) => role as "caseColumn" | "activityColumn" | "timestampColumn");
+}
+
 export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
   const normalize = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   const taken = new Set<string>();
@@ -528,6 +534,37 @@ export function compareCaseIds(a: string, b: string): number {
 }
 /** The event-log case list in natural case-id order (C2 before C10); equal ids keep the log's order. Display only:
  * views that mirror a reference output keep the backend's order. */
+/** A case of the Event log view with its search text: id, activities and case attribute values, lower-cased. */
+export type CaseSearchRow<T> = { key: number; trace: T; text: string };
+
+/**
+ * The cases sorted by id once, each with the text a search matches: its id, the names of its activities and its case
+ * attribute values (round KT: sorting all cases on every keystroke took ~150 ms on 43k cases).
+ */
+export function caseSearchIndex<T extends { case_id: string; events: ReadonlyArray<{ activity: number }>; attributes?: Record<string, string | null> }>(
+  traces: readonly T[], activityNames: readonly string[]): Array<CaseSearchRow<T>> {
+  const lowered = activityNames.map(name => name.toLowerCase());
+  return caseRowEntries(traces, "").map(({ key, trace }) => {
+    const parts = [trace.case_id.toLowerCase()];
+    const seen = new Set<number>();
+    for (const event of trace.events) if (!seen.has(event.activity)) { seen.add(event.activity); parts.push(lowered[event.activity] ?? ""); }
+    for (const value of Object.values(trace.attributes ?? {})) if (value) parts.push(value.toLowerCase());
+    return { key, trace, text: parts.join("\u0000") };
+  });
+}
+
+/** The indexed cases whose id, activity or case attribute contains `query` (any case); ids first, then the rest. */
+export function searchCases<T extends { case_id: string }>(index: ReadonlyArray<CaseSearchRow<T>>, query: string): Array<CaseSearchRow<T>> {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return index as Array<CaseSearchRow<T>>;
+  const byId: Array<CaseSearchRow<T>> = [], other: Array<CaseSearchRow<T>> = [];
+  for (const row of index) {
+    if (row.trace.case_id.toLowerCase().includes(needle)) byId.push(row);
+    else if (row.text.includes(needle)) other.push(row);
+  }
+  return byId.length ? byId.concat(other) : other;
+}
+
 export function caseRowEntries<T extends { case_id: string }>(traces: readonly T[], query: string): Array<{ key: number; trace: T }> {
   const needle = query.trim().toLowerCase(), rows: Array<{ key: number; trace: T }> = [];
   traces.forEach((trace, key) => { if (!needle || trace.case_id.toLowerCase().includes(needle)) rows.push({ key, trace }); });

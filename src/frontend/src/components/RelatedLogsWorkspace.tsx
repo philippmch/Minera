@@ -7,6 +7,7 @@ import { RELATED_FIELDS, LINK_SWITCHES, FORMAT_FIELDS, defaultRelated, requestRe
 import { activityDisplay, gapText, interleavingOverview, linkActivityGraph, linkOverview, relatedErrorText, relatedHeaderNames, suggestRelatedFields, type ActivityPair } from '../related-overview';
 import { numberFormat, type LinkAnalysisResult, type TimestampInterleavingsResult } from '../types';
 import { ModelGraph } from './ModelGraph';
+import { alignRelatedCsvLogs } from '../related-align';
 
 const columnName = (name: string) => name === 'case_id' ? 'case ID' : name;
 
@@ -44,6 +45,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
   const [failure, setFailure] = useState<RelatedRun | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [alignment, setAlignment] = useState<string | null>(null);
   const [selection, setSelection] = useState('summary');
   const [page, setPage] = useState(0);
   const [columnPage, setColumnPage] = useState(0);
@@ -106,7 +108,11 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
     request.current = controller;
     setPending(true); setError(null); setFailure(null);
     try {
-      const next = await requestRelated(form, { left: left ?? undefined, right: right ?? undefined, relations: relations ?? undefined, format: formatFile ?? undefined, original: file, schema, dataset }, controller.signal);
+      // Two CSV logs keyed or timed by differently named columns are read alike first (round KT).
+      const aligned = await alignRelatedCsvLogs(form, left, right, relations);
+      controller.signal.throwIfAborted();
+      setAlignment(aligned?.summary ?? null);
+      const next = await requestRelated(aligned?.form ?? form, { left: aligned?.left ?? left ?? undefined, right: aligned?.right ?? right ?? undefined, relations: relations ?? undefined, format: formatFile ?? undefined, original: file, schema, dataset }, controller.signal);
       if (request.current === controller && !controller.signal.aborted) {
         if (next.ok) { setRun(next); setSelection(Object.keys(next.tables)[0]); setPage(0); setColumnPage(0); setSelectedNode(undefined); setEventGraph(false); }
         else { setFailure(next); setError(next.error ?? 'Formatting failed.'); }
@@ -117,7 +123,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
       if (request.current === controller) { request.current = null; setPending(false); }
     }
   };
-  const upload = (change: (file: File | null) => void, value: File | null) => { cancel(); setRun(null); setFailure(null); setError(null); change(value); };
+  const upload = (change: (file: File | null) => void, value: File | null) => { cancel(); setRun(null); setFailure(null); setError(null); setAlignment(null); change(value); };
   const changeMergeInput = (next: RelatedForm['mergeInputFormat']) => { cancel(); setForm(f => ({ ...f, mergeInputFormat: next })); setLeft(null); setRight(null); setRelations(null); setRun(null); setFailure(null); setError(null); };
   const reuseTyped = (slot: RelatedTableSlot, role: 'left' | 'right' | 'relations') => {
     if (!run) return;
@@ -180,6 +186,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
         <button className="btn-open" disabled={!canRun} onClick={() => void execute()}>{form.method === 'links' ? 'Find links' : form.method === 'merge' ? 'Merge logs' : form.method === 'interleavings' ? 'Find interleavings' : 'Format table'}</button>
       </fieldset>
       {pending && <p role="status">Running… <button className="btn-ghost" onClick={cancel}>Cancel</button></p>}
+      {alignment && (run || error) && <p className="related-alignment" role="status">{alignment}</p>}
       {error && <div className="error-banner" role="alert">{error}</div>}
       {failure && <div className="query-actions"><button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([failure.raw], { type: 'application/json' }), 'failed-format-native.json')}>Download failed format input state</button><button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([failure.report_json], { type: 'application/json' }), 'failed-format-report.json')}>Download failed format report</button></div>}
       {failure && <details><summary>Failed formatting input</summary><pre>{nativeJson(failure.result.input_after, 2)}</pre></details>}
@@ -207,6 +214,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
         <div className="kpi"><div className="kpi-value">{gapText(interleavings.medianGap)}</div><div className="kpi-label">Median gap</div></div>
       </div>
       {!interleavings.total && <p>The related cases never switch between the two logs. Check that the relation columns pair the right case IDs.</p>}
+      {interleavings.atCaseEdges > 0 && <p>Not counted: {numberFormat.format(interleavings.atCaseEdges)} {interleavings.atCaseEdges === 1 ? 'switch' : 'switches'} from the start or to the end of a case (listed in the result tables).</p>}
       <PairTable pairs={interleavings.pairs} caption="Most frequent hand-overs between the logs" unit="Interleavings" />
     </section>}
 

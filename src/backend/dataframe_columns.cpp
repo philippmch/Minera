@@ -1,4 +1,5 @@
 #include "minera/dataframe_columns.hpp"
+#include "dataframe_frame_in_place.hpp"
 #include "minera/csv_event_log_importer.hpp"
 #include "minera/timestamp.hpp"
 
@@ -360,7 +361,14 @@ std::optional<EventAttribute> dataframe_event_cell(const DataFrameColumns& frame
 EventLog dataframe_frame_event_log(const EventLog& log) {
   if (!log.dataframe_columns) return log;
   EventLog result = log;
-  const auto& frame = *log.dataframe_columns;
+  frame_event_log_in_place(result);
+  return result;
+}
+
+void frame_event_log_in_place(EventLog& result) {
+  if (!result.dataframe_columns) return;
+  const auto columns_holder = result.dataframe_columns;
+  const auto& frame = *columns_holder;
   for (auto& trace : result.traces) {
     // A trace holds every case: column too (typed by the column, a missing
     // one NaN or NaT), in place of its own attribute of that key.
@@ -448,7 +456,6 @@ EventLog dataframe_frame_event_log(const EventLog& log) {
       event.attributes = std::move(attributes);
     }
   }
-  return result;
 }
 
 }  // namespace minera

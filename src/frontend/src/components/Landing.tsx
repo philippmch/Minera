@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { EVERYDAY_TOOLS, REFERENCE_TOOLS, groupTools, searchTools, type ToolGroup, type ToolId, type ToolSpec } from "../tools";
 import { BrandMark, LOG_FILE_ACCEPT, PaletteShortcut, ThemeToggle } from "./ui";
 import { mineProgressText, mineWaitText, type MineProgress } from "../mine-progress";
@@ -20,6 +20,8 @@ interface LandingProps {
   progress?: MineProgress | null;
   /** A load this page canceled whose mine the backend is still stopping. */
   stopping?: boolean;
+  /** A CSV whose columns the person still has to name (shown in place of an error). */
+  columnPicker?: ReactNode;
 }
 
 const SAMPLES = [
@@ -28,7 +30,7 @@ const SAMPLES = [
   { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
 ] as const;
 
-export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, mining, onCancel, progress, stopping }: LandingProps) {
+export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, mining, onCancel, progress, stopping, columnPicker }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
@@ -94,6 +96,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
         {mining && onCancel
           ? <div className="landing-error landing-status" role="status">Mining the event log… <MiningProgress progress={progress} /><button className="btn-ghost landing-cancel" onClick={onCancel}>Cancel</button></div>
           : stopping && !error ? <div className="landing-error landing-status" role="status">{STOPPING_TEXT}</div>
+          : columnPicker ? <div className="landing-error">{columnPicker}</div>
           : error && <div className="error-banner landing-error" role="alert">{error}{onOpenInInspector && <> <button className="btn-ghost landing-inspect" onClick={onOpenInInspector}>Open in Source inspector</button></>}</div>}
 
         <div className="landing-samples reveal" aria-label="Sample data">

@@ -17,6 +17,8 @@ export function defaultRelated():RelatedForm {return {method:'links',fields:{},s
 export function relatedQuery(form:RelatedForm):string {
  const q=new URLSearchParams();if(form.method==='format')return '';const exact=relatedMergeExactValues(form);
  for(const [key,label] of RELATED_FIELDS[form.method]){const value=form.fields[key]??'';if(RELATED_EXACT_MERGE_FIELDS.some(([native,query])=>query===key&&Object.hasOwn(exact,native)))continue;if(value==='')continue;if(key.endsWith('max_links')||key.endsWith('max_results')){if(!/^\d+$/.test(value)||BigInt(value)<1n||BigInt(value)>18446744073709551615n)throw new Error(label+' must be a positive native unsigned integer.');}q.set(key,value);}
+ // Rows the reference cannot measure (from a case's start marker to an event after 1970) are left out, not fatal (round KT).
+ if(form.method==='interleavings')q.set('interleavings_skip_unmeasurable','true');
  if(form.method==='links')for(const [key] of LINK_SWITCHES){const value=form.switches[key]??'native';if(value!=='native')q.set(key,value);}
  if(form.method==='merge'){q.set('merge_variant','pandas');if(form.mergeInputFormat==='event_table_json'){q.set('merge_input_format','event_table_json');for(const [native,key] of RELATED_EXACT_MERGE_FIELDS)if(Object.hasOwn(exact,native))q.set(key+'_json',nativeJson(exact[native]));}if(form.emptySuffixes&&form.mergeInputFormat!=='event_table_json'){let changed=false;for(const side of ['left','right'])if(form.fields['merge_'+side+'_column']){q.set('merge_'+side+'_suffix','');changed=true;}if(!changed)throw new Error('Empty unused suffixes require an explicit relation column.');}q.set('include_open_log','true');q.set('include_format_table','true');}
  return q.toString();

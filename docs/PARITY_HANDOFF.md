@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KS (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KT (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,71 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KT, the fourteenth usability round: memory while opening BPIC
+2017's offers (heaptrack), a first-time user opening CSVs with odd
+headers (German Excel export with ";" and dd.mm.yyyy dates, Celonis-style
+upper case, US AM/PM start and end times, "ref/what/when/who", quoted
+TSV), the Event log's case search on 42,995 cases, Relate logs with an
+orders log keyed by "Order ID", an invoices log keyed by "Invoice ID" and
+a pairing table, and Process cubes on receipt and BPIC 2017. KS's CI run
+49447797128 was green on every job, Windows and macOS included.
+
+- Memory: the open's peak was not the temporal profile but an open check
+  that built the whole event stream from the session table and dropped it
+  (0.9 GB). `check_event_table_to_event_stream` checks what the
+  conversion could refuse without building it; the stream is still built
+  on first use. Then three more whole-log copies at mine time:
+  footprints' projected log (`prepare_footprints_activity_log` keeps no
+  attribute lists; footprints and the DFG read only activity and case),
+  Declare discovery and conformance on frame slices (the log is read in
+  place when its rows are in file order, `frame_rows_in_log_order`), and
+  the temporal profile's frame copy (framed 512 traces at a time,
+  `frame_event_log_in_place`). BPIC 2017 offers: 2.63 -> 2.29 GB, the
+  /api/mine response byte-identical apart from run_id; temporal profiles
+  identical on 11 logs (old vs new binary). Next copies at the peak:
+  `select_event_log_fields` of the Inductive preparation (0.6 GB) and the
+  session table itself (0.94 GB, every case cell repeated per row; a
+  shared case-cell representation would need EventTable changes).
+- A CSV whose header leaves the case, activity or timestamp column unnamed
+  no longer fails with "CSV column not found: case_id": the start page
+  shows the column picker (Source inspector's, round KK) with guesses
+  from the values (`csv-column-guess.ts`: dates by pattern, an end or
+  completion column first; the case a column repeating in runs with the
+  most values; the activity a text column with few values and the longest
+  labels; named matches win). All five odd files open with the right
+  columns after one click; dd.mm.yyyy and AM/PM times read correctly.
+  The error area sits under the drop zone now (above the samples).
+  "Performed By", "Assigned To", "Owner" and similar read as resource.
+- Event log search: the cases are sorted once and searched on a deferred
+  query; typing "Offer_123" on 42,995 cases took 1.3 s, now 0.07 s. The
+  search also matches activity names and case attribute values ("Find
+  cases by ID, activity or attribute…"), id matches first.
+- Relate logs: pm4py's merge and interleavings read one case and one
+  timestamp column (and for interleavings one activity column) by the
+  same name in both logs, so two everyday logs failed. `related-align.ts`
+  finds each CSV's own columns (the form's names when the log has them,
+  else the start page's guesses), sends copies with them renamed to
+  case_id, activity and timestamp, and takes the pairing table's columns
+  by those names; a note says what was read. pm4py-style files are sent
+  as they are. Interleavings on real dates failed with "elapsed time
+  overflows nanoseconds" (a row from a case's start marker at 1677 to an
+  event after 1970; pm4py raises there too): the everyday tool sends
+  interleavings_skip_unmeasurable=true and the server leaves such rows
+  out (`SkipOverflowingInterleavings`); without the flag the reference
+  error stands.
+- Process cubes: from the open log on receipt (16 x 3 cube, 0.4 s) and
+  BPIC 2017 offers (42,995 cases, 3.6 s) read well; no change.
+
+Checks: vitest 10,866/10,866 incl. `tests/usability-kt.test.ts`; tsc
+clean; full native build and ctest 781/781 (new
+`minera_server_review_kt_tests`); fixture replay 2,673 unchanged.
+
+Next round (KU): keep walking. Ideas: the Inductive preparation's copy at
+mine time; a shared case-cell table; the start column of a CSV with start
+and end times (used for durations); Relate logs' link analysis on a log
+with order and invoice numbers in event columns; what the process map
+and Timing show right after opening a CSV picked by guesses.
 
 Round KS, the thirteenth usability round: Transform's "Tries, nets &
 intervals" and "Replay event streams" groups with receipt.xes, a CSV of

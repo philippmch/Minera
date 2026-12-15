@@ -105,7 +105,7 @@ describe("Relate logs column guesses (round KL)", () => {
     expect(linkActivityGraph(overview.pairs).edges.map((edge) => edge.value)).toEqual([2, 1]);
     const inter = { family: "TIMESTAMP_INTERLEAVINGS", variant: "TIMESTAMP", timestamp_key: "time:timestamp", max_interleavings: 10,
       interleavings: [{ source_activity: "A", target_activity: "■", direction: "LR", timestamp_diff: 60 }, { source_activity: "B", target_activity: "A", direction: "RL", timestamp_diff: 120 }, { source_activity: "B", target_activity: "A", direction: "RL", timestamp_diff: 180 }] } as unknown as TimestampInterleavingsResult;
-    expect(interleavingOverview(inter)).toMatchObject({ total: 3, leftToRight: 1, rightToLeft: 2, medianGap: 120 });
+    expect(interleavingOverview(inter)).toMatchObject({ total: 2, leftToRight: 0, rightToLeft: 2, medianGap: 150, atCaseEdges: 1 });
     expect(activityDisplay("■")).toBe("End of case");
   });
 });

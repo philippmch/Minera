@@ -1,0 +1,82 @@
+import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
+
+const DATE_LIKE = [
+  // 2024-03-01, 2024/03/01 13:45, 2024-03-01T13:45:10.123+01:00
+  /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2}|UTC)?)?$/i,
+  // 01.03.2024 13:45, 3/1/2024 1:45 PM, 01-03-24
+  /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?:[ T,]+\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s*[AaPp]\.?[Mm]\.?)?)?$/,
+];
+
+export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern => pattern.test(value.trim()));
+
+const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
+
+type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number};
+
+function profile(names: readonly string[], rows: readonly string[][]): ColumnProfile[] {
+  return names.map((name, index) => {
+    const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
+    let runs = 0;
+    for (let i = 1; i < rows.length; i += 1) if ((rows[i][index] ?? "") !== "" && rows[i][index] === rows[i - 1][index]) runs += 1;
+    return {
+      name, index, filled: values.length,
+      dates: values.filter(looksLikeDate).length,
+      numbers: values.filter(value => NUMBER.test(value)).length,
+      distinct: new Set(values).size,
+      meanLength: values.length ? values.reduce((sum, value) => sum + value.length, 0) / values.length : 0,
+      runs,
+    };
+  });
+}
+
+const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
+const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
+const ACTIVITY_HINT = /activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
+const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure/;
+const END_HINT = /end|complete|finish|stop|ende|abschluss/;
+
+/**
+ * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
+ * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
+ * (an end or completion column first); the case a column whose values repeat in runs, with the most different values;
+ * the activity the text column with few different values and the longest labels. A guess may be wrong; the person
+ * confirms it.
+ */
+export function guessCsvRoles(names: readonly string[], rows: readonly string[][]): CsvRoleColumns {
+  const suggested = suggestCsvColumns(names);
+  const guess: CsvRoleColumns = {...suggested};
+  const native = (candidates: string[]) => candidates.find(name => names.includes(name));
+  guess.caseColumn ??= native(["case_id"]);
+  guess.activityColumn ??= native(["activity", "concept:name"]);
+  guess.timestampColumn ??= native(["timestamp", "time:timestamp"]);
+  guess.resourceColumn ??= native(["resource", "org:resource"]);
+  const columns = profile(names, rows);
+  const taken = () => new Set(Object.values(guess).filter((value): value is string => !!value));
+  const free = () => columns.filter(column => !taken().has(column.name) && column.filled > 0);
+  if (!guess.timestampColumn) {
+    const dates = free().filter(column => column.dates >= column.filled * 0.8);
+    const ordered = [...dates].sort((a, b) => Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
+      Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
+    guess.timestampColumn = ordered[0]?.name;
+  }
+  const notDates = () => free().filter(column => column.dates < column.filled * 0.5);
+  if (!guess.caseColumn) {
+    // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
+    const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1);
+    const score = (column: ColumnProfile) => (hinted(column.name, CASE_HINT) ? 2 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
+    const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
+    guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
+  }
+  if (!guess.activityColumn) {
+    const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1);
+    const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
+    const ordered = [...labels].sort((a, b) => score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
+    guess.activityColumn = ordered[0]?.name ?? notDates()[0]?.name;
+  }
+  return guess;
+}
+
+/** Whether a CSV header leaves the case, activity or timestamp column unnamed (neither the importer's names nor other tools' cover it). */
+export function csvNeedsColumnChoice(names: readonly string[]): boolean {
+  return names.length >= 2 && unresolvedCsvRoles(names).length > 0;
+}

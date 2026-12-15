@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { downloadBlob } from "../download";
-import { caseRowEntries } from "../app-logic";
+import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
@@ -342,7 +342,10 @@ export function EventLogView({ data, available = true }: { data: MineraExport; a
     [traces],
   );
 
-  const filtered = useMemo(() => caseRowEntries(traces, query), [traces, query]);
+  // Sorted and indexed once; the search runs on a deferred copy of the query so typing stays quick on big logs.
+  const index = useMemo(() => caseSearchIndex(traces, data.activities.map((activity) => activity.name)), [traces, data.activities]);
+  const deferredQuery = useDeferredValue(query);
+  const filtered = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
 
   const timeSpan = useMemo(() => {
     let min = "";
@@ -363,7 +366,7 @@ export function EventLogView({ data, available = true }: { data: MineraExport; a
         <h2>Cases</h2>
         <span className="panel-meta">
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
-          {query && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
+          {deferredQuery.trim() && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
           {timeSpan &&
             ` · ${formatTimestamp(timeSpan.min)} — ${formatTimestamp(timeSpan.max)}`}
         </span>
@@ -373,8 +376,8 @@ export function EventLogView({ data, available = true }: { data: MineraExport; a
         <input
           className="case-search"
           type="search"
-          placeholder="Filter case id…"
-          aria-label="Filter case id"
+          placeholder="Find cases by ID, activity or attribute…"
+          aria-label="Find cases by ID, activity or case attribute"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -401,7 +404,7 @@ export function EventLogView({ data, available = true }: { data: MineraExport; a
         </button>
       )}
       {filtered.length === 0 && !waiting && (
-        <div className="case-empty">No cases match “{query}”.</div>
+        <div className="case-empty">No case has “{deferredQuery.trim()}” in its ID, activities or case attributes.</div>
       )}
     </section>
   );

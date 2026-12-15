@@ -24,6 +24,7 @@
 #include "minera/timestamp.hpp"
 #include "business_hours.hpp"
 #include "exact_stdev.hpp"
+#include "dataframe_frame_in_place.hpp"
 #include "frame_cells.hpp"
 #include "frame_temporal_profile.hpp"
 #include "frame_times.hpp"
@@ -2377,6 +2378,70 @@ std::optional<TemporalProfile> frame_temporal_profile(const frame_times::Frame& 
   return frame_arithmetic_profile(ordered, cancelled, slots);
 }
 
+// The same on the log itself, framed a few hundred traces at a time: each
+// chunk's typed copy is built and dropped in turn, so mining a big upload
+// never holds a second copy of the whole log (round KT: ~0.9 GB on BPIC
+// 2017's offers). The rows come in the same order as frame_rows' when the
+// events are in file order (always on a CSV frame); otherwise the whole
+// frame is built as before.
+std::optional<TemporalProfile> chunked_frame_temporal_profile(const EventLog& log,
+                                                              const std::function<bool()>& cancelled,
+                                                              const std::vector<BusinessHourSlot>* slots = nullptr) {
+  bool in_file_order = log.dataframe_columns && log.dataframe_columns->csv_text;
+  if (!in_file_order) {
+    in_file_order = true;
+    const Event* previous = nullptr;
+    for (const auto& trace : log.traces) {
+      for (const auto& event : trace.events) {
+        if (previous && event.input_order < previous->input_order) {
+          in_file_order = false;
+          break;
+        }
+        previous = &event;
+      }
+      if (!in_file_order) break;
+    }
+  }
+  if (!in_file_order) return frame_temporal_profile(frame_times::Frame(log), cancelled, slots);
+  const auto cell = [](const EventLog& frame, const Trace& trace, const Event& event,
+                       const std::string& key) -> std::optional<python::Scalar> {
+    auto value = frame_row_scalar(frame, trace, event, key);
+    if (value && python::is_missing(*value)) return std::nullopt;
+    return value;
+  };
+  static const std::string kCase = "case:concept:name";
+  static const std::string kActivity = "concept:name";
+  static const std::string kTime = "time:timestamp";
+  constexpr std::size_t kChunk = 512;
+  FrameCases cases;
+  EventLog chunk;
+  chunk.attributes = log.attributes;
+  chunk.metadata = log.metadata;
+  for (std::size_t first = 0; first < log.traces.size(); first += kChunk) {
+    throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
+    const auto last = std::min(log.traces.size(), first + kChunk);
+    chunk.dataframe_columns = log.dataframe_columns;
+    chunk.traces.assign(log.traces.begin() + static_cast<std::ptrdiff_t>(first),
+                        log.traces.begin() + static_cast<std::ptrdiff_t>(last));
+    frame_event_log_in_place(chunk);
+    for (std::size_t t = 0; t < chunk.traces.size(); ++t) {
+      const auto& framed = chunk.traces[t];
+      const auto& original = log.traces[first + t];
+      for (std::size_t e = 0; e < framed.events.size(); ++e) {
+        const auto& event = framed.events[e];
+        const auto value = cell(chunk, framed, event, kTime);
+        if (!value || value->kind != python::Scalar::Kind::kDate) return std::nullopt;
+        if (!cell(chunk, framed, event, kActivity)) continue;
+        const Trace* group = cell(chunk, framed, event, kCase) ? &original : nullptr;
+        cases[group].push_back({value->date.seconds, value->date.nanoseconds, &original.events[e].activity,
+                                std::nullopt});
+      }
+    }
+  }
+  auto ordered = frame_cases_ordered(cases);
+  return frame_arithmetic_profile(ordered, cancelled, slots);
+}
+
 // The same with other columns: the activity from `activity_key` (text or
 // numbers or dates), each row's completion from `source_key` and start from
 // `target_key` (round BK, observed black-box); missing cells as pandas reads
@@ -2562,7 +2627,7 @@ TemporalProfile frame_arithmetic_profile(
 
 TemporalProfile discover_temporal_profile_frame(const EventLog& log,
                                                 const std::function<bool()>& cancelled) {
-  auto profile = frame_temporal_profile(frame_times::Frame(log), cancelled);
+  auto profile = chunked_frame_temporal_profile(log, cancelled);
   if (!profile) throw std::invalid_argument("the timestamp column should not contain any empty value.");
   return std::move(*profile);
 }
@@ -2591,7 +2656,7 @@ TemporalProfile discover_temporal_profile_as_uploaded(const EventLog& log,
   if (options.use_business_hours) slots = normalized_slots(options);
   const auto* business = options.use_business_hours ? &slots : nullptr;
   if (log.dataframe_columns && defaults)
-    if (auto profile = frame_temporal_profile(frame_times::Frame(log), cancelled, business)) return std::move(*profile);
+    if (auto profile = chunked_frame_temporal_profile(log, cancelled, business)) return std::move(*profile);
   // Other columns on an upload: pm4py's DataFrame discovery on them, unless
   // a cell is missing or of another type (round BK; BJ1 kept the EventLog
   // algorithm here).

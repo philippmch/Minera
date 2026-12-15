@@ -287,6 +287,8 @@
 #include "minera/process_cube.hpp"
 #include "minera/resource_analysis.hpp"
 #include "minera/temporal_profile.hpp"
+#include "../footprints_activity_log.hpp"
+#include "../timestamp_interleavings_lenient.hpp"
 #include "minera/temporal_profile_json.hpp"
 #include "minera/precomputed_replay_json.hpp"
 #include "minera/timestamp_interleavings.hpp"
@@ -4172,8 +4174,10 @@ minera::FootprintsAnalysis analyze_footprints_models(
   analysis.case_id_attribute = options.case_id_attribute;
   analysis.trace_case_ids = minera::resolve_footprints_case_ids(
       selected_log, discovery_options.case_id_attribute);
+  // Only the projected activities and cases: footprints and the DFG read
+  // nothing else (round KT; the whole copy was 0.6 GB on a 194k-event log).
   const auto projected_log =
-      minera::prepare_footprints_event_log(selected_log, discovery_options);
+      minera::prepare_footprints_activity_log(selected_log, discovery_options);
   const auto projected_graph =
       minera::discover_directly_follows_graph(projected_log);
   std::optional<minera::Footprint> log_footprint;
@@ -15559,7 +15563,8 @@ void handle_timestamp_interleavings(const httplib::Request& request,
     static const std::set<std::string> allowed = {
         "interleavings_timestamp_key", "interleavings_max_results",
         "interleavings_left_column", "interleavings_right_column",
-        "csv_case_column", "csv_activity_column", "csv_timestamp_column"};
+        "csv_case_column", "csv_activity_column", "csv_timestamp_column",
+        "interleavings_skip_unmeasurable"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -15637,6 +15642,10 @@ void handle_timestamp_interleavings(const httplib::Request& request,
     // Uploaded files reach pm4py through format_dataframe or read_xes, whose
     // timestamps are UTC-aware (round CX).
     options.naive_as_utc = true;
+    // interleavings_skip_unmeasurable=true (the everyday tool): rows whose
+    // elapsed time overflows nanoseconds are left out instead of failing.
+    std::optional<minera::SkipOverflowingInterleavings> skip;
+    if (ocel_query_bool(request, "interleavings_skip_unmeasurable", false)) skip.emplace();
     response.set_content(
         minera::timestamp_interleavings_json(
             minera::discover_timestamp_interleavings(left, right, relations,

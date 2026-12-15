@@ -1,4 +1,5 @@
 #include "minera/timestamp_interleavings.hpp"
+#include "timestamp_interleavings_lenient.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -185,6 +186,15 @@ const char* direction_name(TimestampInterleavingDirection direction) {
 
 }  // namespace
 
+namespace {
+thread_local bool g_skip_overflowing_rows = false;
+}  // namespace
+
+SkipOverflowingInterleavings::SkipOverflowingInterleavings() : previous_(g_skip_overflowing_rows) {
+  g_skip_overflowing_rows = true;
+}
+SkipOverflowingInterleavings::~SkipOverflowingInterleavings() { g_skip_overflowing_rows = previous_; }
+
 TimestampInterleavingsResult discover_timestamp_interleavings(
     const EventLog& left, const EventLog& right,
     const std::vector<CaseRelation>& relations,
@@ -218,6 +228,9 @@ TimestampInterleavingsResult discover_timestamp_interleavings(
     // example start boundary -> an event after the epoch, or an event before
     // the epoch -> end boundary) fails the whole discovery.
     const auto elapsed = elapsed_nanoseconds(source.time, target.time);
+    // The everyday Relate logs tool leaves such a row out instead (round KT:
+    // on real logs a pair from a case's start marker fails the whole run).
+    if (!elapsed && g_skip_overflowing_rows) return;
     if (!elapsed)
       throw std::overflow_error(
           "timestamp interleavings: elapsed time overflows nanoseconds");

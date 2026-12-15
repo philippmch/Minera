@@ -2,6 +2,7 @@ import {useEffect, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns} from "../app-logic";
 import type {MineOptions} from "../api";
 import {utf8TableFile} from "../opened-log-file";
+import {guessCsvRoles} from "../csv-column-guess";
 
 /** The roles a CSV column can play when a log is opened, required ones first. */
 export const CSV_PICKER_ROLES = [
@@ -48,7 +49,18 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
  * The first thing Source inspector shows for a CSV or TSV file: one menu per role listing the file's own column names
  * (preselected where a name is recognized), a few rows of the file to pick from, and a button that opens the log.
  */
-export function CsvColumnPicker({file, disabled, onOpen}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void}) {
+/** The roles picked at first: recognized names (initialCsvRoles), then guesses from the values of up to 200 rows for the rest. */
+export function guessedCsvRoles(names: readonly string[], rows: readonly string[][]): Partial<Record<CsvPickerRole, string>> {
+  const named = initialCsvRoles(names), guessed = guessCsvRoles(names, rows), picked: Partial<Record<CsvPickerRole, string>> = {...named};
+  const used = new Set(Object.values(named));
+  for (const role of CSV_PICKER_ROLES) {
+    const column = guessed[role.key];
+    if (role.required && !picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
+  }
+  return picked;
+}
+
+export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean}) {
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
   useEffect(() => {
     let live = true;
@@ -59,7 +71,8 @@ export function CsvColumnPicker({file, disabled, onOpen}: {file: File; disabled:
       const result = csvPreview(file.name, sample, readable.size > 1 << 16);
       if (!live) return;
       setPreview(result);
-      setPicked(result ? initialCsvRoles(result.names) : {});
+      const delimiter = result?.delimiter ?? ",";
+      setPicked(result ? guessedCsvRoles(result.names, csvDataRows(sample, readable.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter))) : {});
     })().catch(() => {if (live) setPreview(null);});
     return () => {live = false;};
   }, [file]);
@@ -67,7 +80,7 @@ export function CsvColumnPicker({file, disabled, onOpen}: {file: File; disabled:
   const outcome = csvPickerOptions(picked, preview.delimiter);
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{file.name} · {preview.names.length} columns</span></div>
-    <p>Tell Minera which column holds each part of an event. The other columns are kept as event attributes.</p>
+    <p>{guessed ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</p>
     <div className="query-options">
       {CSV_PICKER_ROLES.map(role => <label className="filters-field" key={role.key}><span>{role.label}</span>
         <select value={picked[role.key] ?? ""} onChange={event => setPicked(current => ({...current, [role.key]: event.target.value || undefined}))}>
@@ -80,6 +93,7 @@ export function CsvColumnPicker({file, disabled, onOpen}: {file: File; disabled:
     <div className="query-actions">
       <button className="btn-open" disabled={disabled || "missing" in outcome} onClick={() => {if ("options" in outcome) onOpen(file, outcome.options);}}>Open log with these columns</button>
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
+      {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
     </div>
   </section>;
 }

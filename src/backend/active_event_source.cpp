@@ -1,4 +1,5 @@
 #include "minera/active_event_source.hpp"
+#include "event_table_stream_check.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/dataframe_columns.hpp"
 
@@ -1057,7 +1058,10 @@ struct ActiveEventSource::State {
     try {
       auto options = original->options;
       options.cancelled = cancelled;
-      (void)selected_stream(*table, original->selectors, options);
+      // The stream is built on first use (stream_if_available); here only
+      // what building it could refuse is checked (round KT: building and
+      // dropping it was the open's memory peak, 0.9 GB on a 194k-event log).
+      check_event_table_to_event_stream(*table, options);
       stream_available = true;
       lazy = lazy_view(table);
     } catch (const OperationCancelled&) {
