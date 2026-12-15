@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LA (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LB (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,91 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LB, the twenty-second usability round: opening big logs faster,
+the Process map's wide rows and start/end filters, and conformance when a
+model cannot be aligned. LA's CI run 49571241397 and KZ's Windows job
+(49561867403) were still running at the start.
+
+- Opening pm4py's BPIC 2017 applications log (one case per variant:
+  15,930 cases, 771,148 events) took 72 s in the cloud container; the POWL
+  miner alone was 24 s of it (BPIC 2019's one-per-variant log: 16 s of
+  28 s). Its fall-throughs project the variant log once per activity and
+  count the relations of each projection, all on vectors of strings: every
+  projected event copied its label, every variant was copied a second time
+  as the hash key, and every directly/eventually-follows pair went through
+  a map keyed by two strings. Now (`src/backend/powl/semantics.hpp`,
+  `powl_discovery.cpp`):
+  - labels are interned per discovery (`Label`, `LabelPool`,
+    `LabelScope` in `discover_powl`): equal labels are one pointer, copies
+    and compares cost nothing, and labels order by their text as before;
+  - `VariantLog` keeps each sequence once (the index maps a hash to the
+    entries holding it);
+  - `activities` collects labels in a hash set and sorts the texts once;
+    `project` decides each label once; `FollowCounter` counts starts,
+    ends and follows pairs by label id and writes the string maps at the
+    end (overflow still checked on every addition).
+  BPIC 2017 applications 24.5 s -> 3.1 s, BPIC 2019 16.1 s -> 1.6 s,
+  BPIC 2012 4.3 s -> ~0.5 s. The model is byte-identical (serialized) to
+  the old code on 16 logs (pm4py's test logs, the one-per-variant BPIC
+  2012/2017/2019/2020, Sepsis, billing, receipt, helpdesk, ...) times the
+  tree, maximal and both dynamic clustering variants, thresholds 0 and 0.2,
+  both filtering types: 256 of 256 equal. The mine response on BPIC 2017
+  is identical apart from its run id.
+- The four model checks (token replay, footprints) and the decorations run
+  side by side only when the log's planned size plus 50% fits the mine
+  memory budget (half the RAM); a 15 GB machine ran 771k events one after
+  another. Measured side by side the peak stays below the planned size
+  (10 KB an event): BPIC 2017 applications 6.45 GB (8.4 KB/event; one
+  after another 4.49 GB), BPIC 2012 8.7 KB/event (KU). The check is now
+  the planned size alone (also for POWL beside the other miners): BPIC
+  2017 applications opens in 40 s instead of 59 s here. What is left is
+  spread over reading (4.6 s), the temporal profile (5.5 s), the Inductive
+  miner (4.2 s), performance (4.5 s) and the replays.
+- Process map: a row far wider than the others (receipt at 22% detail:
+  eleven rare checks and drafts beside "T04 Determine confirmation", a map
+  4,317 px wide and 1,046 px high) now wraps. An activity whose next steps
+  all lie two or more rows down moves down a row when that row stays
+  narrower; otherwise the rarest activities of the row, up to half its
+  width, move to a new row just below it (no path runs between activities
+  of one row, so none becomes rework; the busier ones' paths skip the new
+  row through waypoints). A row wraps when it is wider than 1,100 px, more
+  than 1.6 times the next widest row and holds at least four activities.
+  Receipt: 2,417 x 1,178 px. Sepsis, helpdesk, teleclaims, BPIC 2013/2020,
+  billing, orders, running-example unchanged or narrower
+  (`balanceRows` in `src/layout.ts`).
+- The map's details card for a START or END path offers "Keep / Remove
+  cases that start (end) here": the Filters' start/end activity filter,
+  named "starting with ..." in the filter summary (`MapFilterRequest`
+  kinds "start" and "end").
+- Conformance: a model that cannot be aligned (unsound, or the search
+  stopped by its state or time limit: Sepsis's Heuristics net) said that
+  token replay works and the Inductive model is sound, but offered no way
+  there. The notice now has "Check this model with token replay" and
+  "Align the Inductive Miner's model" buttons (the second not on the
+  Inductive model itself, whose notice no longer recommends itself).
+- Looked at and left: Sepsis (846 cases) aligned against its Inductive
+  model takes 80 s with Dijkstra (less memory), past the app's 60 s
+  budget, though every case fits (token replay fitness 1); state-equation
+  A* takes longer. Perfectly fitting traces could skip the search (the
+  moves through silent steps would then need to match the search's). The
+  mine response of a log with a variant per case is large (BPIC 2017
+  applications: 149 MB, 85 MB of it the four token replays' per-variant
+  lists and 45 MB Declare's per-case deviations); the browser opens it
+  in about a second.
+
+Checks: vitest 10,934/10,934 (263 files) incl. `tests/usability-lb.test.ts`;
+tsc clean; full build + ctest 785/785; fixture replay 2,673 unchanged. The
+POWL comparison harness is review-harness/round-lb/round-lb.tgz. LA's CI
+run was green on Linux, Windows, the frontend, Python and parity; its
+macOS job was cancelled before any step ran (no runner); KZ's Windows job
+passed.
+
+Next round (LC): keep walking. Ideas: fitting traces in alignments
+(above); the admission estimate (10 KB an event, measured 5.8-6.8 one
+after another) refuses logs that would load in the budget, e.g. the full
+BPIC 2017 applications log (1.2M events) on a 16 GB machine; the Process
+models tree view opens wider than the panel.
 
 Round LA, the twenty-first usability round (frontend only): the Process
 map's layout and what a click on it tells, the Event log's case order and

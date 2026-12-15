@@ -424,6 +424,11 @@ export function Conformance({
               minerName={minerName}
               model={models}
               onRequestAlignment={onRequestAlignment}
+              alternatives={{
+                tokenReplay: () => chooseMethod("token-replay"),
+                ...(minerId !== "inductive" && MINER_GROUPS.some((group) => group.id === "inductive")
+                  ? {inductive: () => { setMinerId("inductive"); chooseMethod("alignments"); }} : {}),
+              }}
             />
           ) : method.artifact === "footprints" ? (
             <Footprints
@@ -2083,12 +2088,15 @@ function Alignments({
   minerName,
   model,
   onRequestAlignment,
+  alternatives,
 }: {
   data: MineraExport;
   minerId: string;
   minerName: string;
   model: ModelConformance;
   onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal) => Promise<AlignmentsResult>;
+  /** Ways on when this model cannot be aligned (token replay; the Inductive Miner's model, always sound). */
+  alternatives?: AlignmentAlternatives;
 }) {
   const embedded = model.alignments;
   const [fetched, setFetched] = useState<AlignmentsResult | null>(embedded ?? null);
@@ -2160,7 +2168,7 @@ function Alignments({
 
   // Known up front from the mine: an unsound model can't be aligned at all.
   if (!model.sound && model.reachability_exhausted !== true) {
-    return <AlignmentNotice minerName={minerName} exhausted={false} />;
+    return <AlignmentNotice minerName={minerName} exhausted={false} alternatives={alternatives} />;
   }
   if (error) {
     return (
@@ -2197,7 +2205,8 @@ function Alignments({
   if (!fetched.computed) {
     return <>{settings}<AlignmentNotice minerName={minerName} exhausted={fetched.exhausted}
       timeLimitReached={fetched.time_limit_reached}
-      budgetSeconds={appliedOptions.max_align_time === undefined ? UI_ALIGNMENT_TIME_BUDGET_SECONDS : undefined} /></>;
+      budgetSeconds={appliedOptions.max_align_time === undefined ? UI_ALIGNMENT_TIME_BUDGET_SECONDS : undefined}
+      alternatives={alternatives} /></>;
   }
   return <><AlignmentResultView data={data} alignments={fetched} />{settingsFor(false)}</>;
 }
@@ -2336,17 +2345,25 @@ export function cleanAlignmentOptions(options: AlignmentOptions): AlignmentOptio
 // exhausted (reachable but the search hit its bound). For an exhausted search,
 // `timeLimitReached` says which bound stopped it: a time limit (true) or the
 // state limit (false); older servers leave it undefined.
+export interface AlignmentAlternatives {
+  tokenReplay?: () => void;
+  /** Absent when the model shown is the Inductive Miner's. */
+  inductive?: () => void;
+}
+
 export function AlignmentNotice({
   minerName,
   exhausted,
   timeLimitReached,
   budgetSeconds,
+  alternatives,
 }: {
   minerName: string;
   exhausted: boolean;
   timeLimitReached?: boolean;
   /** The app's own time budget, when it applied (the global timeout was left empty). */
   budgetSeconds?: number;
+  alternatives?: AlignmentAlternatives;
 }) {
   const stoppedBy =
     timeLimitReached === true ? "ran out of time"
@@ -2397,9 +2414,15 @@ export function AlignmentNotice({
             </p>
           )}
           <p>
-            <strong>Token Replay</strong> still works on this model, and the{" "}
-            <strong>Inductive Miner</strong>'s model is always sound.
+            <strong>Token Replay</strong> still works on this model
+            {minerName === "Inductive Miner" ? "." : <>, and the <strong>Inductive Miner</strong>'s model is always sound.</>}
           </p>
+          {(alternatives?.tokenReplay || alternatives?.inductive) && (
+            <div className="conf-notice-actions">
+              {alternatives.tokenReplay && <button type="button" className="btn-ghost" onClick={alternatives.tokenReplay}>Check this model with token replay</button>}
+              {alternatives.inductive && <button type="button" className="btn-ghost" onClick={alternatives.inductive}>Align the Inductive Miner's model</button>}
+            </div>
+          )}
         </div>
       </div>
     </section>

@@ -1997,6 +1997,12 @@ export function Filters({
     if (request.kind === "activity") {
       setActivityMode(request.keep ? "keep_cases" : "remove_cases");
       setRemoved(new Set([request.name]));
+    } else if (request.kind === "start") {
+      setStartActivities(request.name);
+      setStartActivitiesPositive(request.keep);
+    } else if (request.kind === "end") {
+      setEndActivities(request.name);
+      setEndActivitiesPositive(request.keep);
     } else {
       setSuccessionAction(request.keep ? "keep" : "remove");
       setSuccessionRelation("directly");

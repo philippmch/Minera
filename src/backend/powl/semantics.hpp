@@ -5,6 +5,8 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -14,18 +16,89 @@
 
 namespace minera::powl_detail {
 
-using Sequence = std::vector<std::string>;
+// Activity labels of the variant log, interned: each distinct text is held
+// once in a pool, and a Label points at it. Equal labels are equal pointers,
+// so comparing, hashing and copying a label costs no string work (round LB:
+// string copies and compares were most of POWL's time on logs of thousands
+// of long variants). Labels order by their text, as the strings did.
+class LabelPool {
+ public:
+  const std::string* intern(std::string_view text) {
+    return &*strings_.emplace(text).first;
+  }
+
+ private:
+  std::unordered_set<std::string> strings_;
+};
+
+// The pool of the running discovery (LabelScope); outside one a pool of the
+// thread (unit tests building variant logs by hand).
+inline thread_local LabelPool* current_label_pool = nullptr;
+
+inline LabelPool& label_pool() {
+  if (current_label_pool) return *current_label_pool;
+  thread_local LabelPool fallback;
+  return fallback;
+}
+
+// Opens a pool for one discovery (nested scopes share the outermost); its
+// labels must not outlive it (the discovery returns PowlNodes of strings).
+class LabelScope {
+ public:
+  LabelScope() : owner_(current_label_pool == nullptr) {
+    if (owner_) current_label_pool = &pool_;
+  }
+  ~LabelScope() {
+    if (owner_) current_label_pool = nullptr;
+  }
+  LabelScope(const LabelScope&) = delete;
+  LabelScope& operator=(const LabelScope&) = delete;
+
+ private:
+  bool owner_;
+  LabelPool pool_;
+};
+
+class Label {
+ public:
+  Label() : text_(label_pool().intern({})) {}
+  Label(std::string_view text) : text_(label_pool().intern(text)) {}  // NOLINT: implicit
+  Label(const std::string& text) : text_(label_pool().intern(text)) {}  // NOLINT: implicit
+  Label(const char* text) : text_(label_pool().intern(text)) {}  // NOLINT: implicit
+
+  operator const std::string&() const noexcept { return *text_; }  // NOLINT: implicit
+  [[nodiscard]] const std::string& str() const noexcept { return *text_; }
+  [[nodiscard]] const std::string* id() const noexcept { return text_; }
+
+  friend bool operator==(const Label& left, const Label& right) noexcept { return left.text_ == right.text_; }
+  friend bool operator!=(const Label& left, const Label& right) noexcept { return left.text_ != right.text_; }
+  friend bool operator==(const Label& left, const std::string& right) noexcept { return *left.text_ == right; }
+  friend bool operator==(const std::string& left, const Label& right) noexcept { return left == *right.text_; }
+  friend bool operator!=(const Label& left, const std::string& right) noexcept { return *left.text_ != right; }
+  friend bool operator!=(const std::string& left, const Label& right) noexcept { return left != *right.text_; }
+  friend bool operator<(const Label& left, const Label& right) noexcept {
+    return left.text_ != right.text_ && *left.text_ < *right.text_;
+  }
+
+ private:
+  const std::string* text_;
+};
+
+struct LabelHash {
+  std::size_t operator()(const Label& label) const noexcept {
+    return std::hash<const void*>{}(label.id());
+  }
+};
+
+using Sequence = std::vector<Label>;
 
 struct SequenceHash {
   std::size_t operator()(const Sequence& sequence) const noexcept {
     std::size_t hash = 1469598103934665603ull;
     for (const auto& activity : sequence) {
-      for (const unsigned char byte : activity) {
-        hash ^= static_cast<std::size_t>(byte);
-        hash *= 1099511628211ull;
-      }
-      hash ^= 0xffu;
+      hash ^= reinterpret_cast<std::uintptr_t>(activity.id());
       hash *= 1099511628211ull;
+      hash ^= hash >> 29;
     }
     return hash;
   }
@@ -33,24 +106,50 @@ struct SequenceHash {
 
 // The discovery implementation works on a compressed variant log.  This is
 // intentionally an internal type: public callers continue to use EventLog.
+// Each distinct sequence is held once, in `entries` (first-seen order); the
+// index maps a sequence's hash to the entries holding it, so adding a
+// variant does not copy its sequence a second time (round LB: projections of
+// 15,930 long variants were a third of POWL's time on BPIC 2017).
 struct VariantLog {
   using Entry = std::pair<Sequence, std::uint64_t>;
 
   std::vector<Entry> entries;
-  std::unordered_map<Sequence, std::size_t, SequenceHash> index;
+  std::unordered_multimap<std::size_t, std::size_t> index;
 
   [[nodiscard]] bool empty() const noexcept { return entries.empty(); }
   [[nodiscard]] std::size_t size() const noexcept { return entries.size(); }
   [[nodiscard]] auto begin() const noexcept { return entries.begin(); }
   [[nodiscard]] auto end() const noexcept { return entries.end(); }
 
+  // The entry holding `sequence` (whose hash is `hash`), or entries.size().
+  [[nodiscard]] std::size_t find(const Sequence& sequence, std::size_t hash) const {
+    const auto [first, last] = index.equal_range(hash);
+    for (auto it = first; it != last; ++it)
+      if (entries[it->second].first == sequence) return it->second;
+    return entries.size();
+  }
+  [[nodiscard]] std::size_t find(const Sequence& sequence) const {
+    return find(sequence, SequenceHash{}(sequence));
+  }
+
+  // Adds `count` to the entry of `sequence`, appending one if it is new.
+  // Returns the entry and whether it was appended (the caller checks the
+  // count for overflow when it was not).
+  std::pair<std::size_t, bool> add(Sequence sequence, std::uint64_t count) {
+    const std::size_t hash = SequenceHash{}(sequence);
+    const std::size_t found = find(sequence, hash);
+    if (found != entries.size()) return {found, false};
+    index.emplace(hash, entries.size());
+    entries.emplace_back(std::move(sequence), count);
+    return {entries.size() - 1, true};
+  }
+
   friend bool operator==(const VariantLog& left,
                          const VariantLog& right) noexcept {
     if (left.entries.size() != right.entries.size()) return false;
     for (const auto& [sequence, count] : left.entries) {
-      const auto found = right.index.find(sequence);
-      if (found == right.index.end() ||
-          right.entries[found->second].second != count)
+      const auto found = right.find(sequence);
+      if (found == right.entries.size() || right.entries[found].second != count)
         return false;
     }
     return true;

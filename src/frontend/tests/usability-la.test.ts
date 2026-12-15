@@ -178,8 +178,8 @@ describe("details of a clicked activity or path (round LA)", () => {
     const edge = renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: 1, target: 2}, source, onClose: () => {}}));
     expect(edge).toContain("Keep cases with this path");
     expect(edge).toMatch(/1(\.0)?h typically/);
-    // Paths from START offer no path filter; without a re-minable log no filters at all.
-    expect(renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: START, target: 0}, source, onClose: () => {}}))).not.toContain("Keep cases");
+    // Paths from START offer no path filter (since LB: the start filter); without a re-minable log no filters at all.
+    expect(renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "edge", source: START, target: 0}, source, onClose: () => {}}))).not.toContain("Keep cases with this path");
     expect(renderToStaticMarkup(createElement(DetailsCard, {picked: {kind: "node", id: 1}, source: {...source, onFilter: undefined}, onClose: () => {}}))).not.toContain("Keep cases");
   });
   it("names a path filter in plain words", () => {

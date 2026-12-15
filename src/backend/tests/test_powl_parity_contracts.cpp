@@ -19,13 +19,8 @@ VariantLog variant_log(
   for (const auto sequence : sequences) {
     Sequence value;
     for (const auto* activity : sequence) value.emplace_back(activity);
-    const auto [it, inserted] =
-        result.index.emplace(value, result.entries.size());
-    if (inserted) {
-      result.entries.emplace_back(std::move(value), 1);
-    } else {
-      ++result.entries[it->second].second;
-    }
+    const auto [entry, inserted] = result.add(std::move(value), 1);
+    if (!inserted) ++result.entries[entry].second;
   }
   return result;
 }
@@ -34,12 +29,8 @@ void add_variant(VariantLog& log, std::initializer_list<const char*> sequence,
                  std::uint64_t count) {
   Sequence value;
   for (const auto* activity : sequence) value.emplace_back(activity);
-  const auto [it, inserted] = log.index.emplace(value, log.entries.size());
-  if (inserted) {
-    log.entries.emplace_back(std::move(value), count);
-  } else {
-    log.entries[it->second].second += count;
-  }
+  const auto [entry, inserted] = log.add(std::move(value), count);
+  if (!inserted) log.entries[entry].second += count;
 }
 
 State state_for(PowlDiscoveryVariant variant) {

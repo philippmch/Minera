@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -42,13 +43,8 @@ void add_checked(std::uint64_t& dst, std::uint64_t value) {
 }
 
 void add_variant(UVCL& log, Sequence sequence, std::uint64_t count) {
-  const auto [found, inserted] =
-      log.index.try_emplace(sequence, log.entries.size());
-  if (inserted) {
-    log.entries.emplace_back(std::move(sequence), count);
-    return;
-  }
-  add_checked(log.entries[found->second].second, count);
+  const auto [entry, inserted] = log.add(std::move(sequence), count);
+  if (!inserted) add_checked(log.entries[entry].second, count);
 }
 
 void validate_options(const PowlDiscoveryOptions& options);
@@ -369,20 +365,33 @@ UVCL make_uvcl(const EventLog& log, const PowlDiscoveryOptions& options) {
   return out;
 }
 
+// The distinct activities of the log, sorted. Collected by label (a sorted
+// set of strings compared every event of every variant).
 std::vector<std::string> activities(const UVCL& log) {
-  std::set<std::string> values;
+  std::unordered_set<const std::string*> seen;
   for (const auto& [seq, count] : log) {
     (void)count;
-    values.insert(seq.begin(), seq.end());
+    for (const auto& activity : seq) seen.insert(activity.id());
   }
-  return {values.begin(), values.end()};
+  std::vector<std::string> values;
+  values.reserve(seen.size());
+  for (const auto* text : seen) values.push_back(*text);
+  std::sort(values.begin(), values.end());
+  return values;
 }
 
 UVCL project(const UVCL& log, const std::set<std::string>& keep) {
+  // Each distinct label is looked up in `keep` once.
+  std::unordered_map<const std::string*, bool> kept;
+  const auto keeps = [&](const powl_detail::Label& activity) {
+    const auto [it, inserted] = kept.try_emplace(activity.id(), false);
+    if (inserted) it->second = keep.count(activity.str()) != 0;
+    return it->second;
+  };
   UVCL out;
   for (const auto& [seq, count] : log) {
     Sequence p;
-    for (const auto& a : seq) if (keep.count(a)) p.push_back(a);
+    for (const auto& a : seq) if (keeps(a)) p.push_back(a);
     add_variant(out, std::move(p), count);
   }
   return out;
@@ -407,46 +416,93 @@ struct Relations {
   std::map<std::string, std::set<std::string>> predecessors, successors;
 };
 
+// Counts starts, ends and directly- (and eventually-) follows pairs of a
+// variant log by label, and writes them into a Relations' string maps once
+// at the end (round LB: a string-keyed map lookup per step, and per distinct
+// pair of each variant, was most of compute_relations' time). Overflow is
+// checked on every addition, as the string maps were.
+class FollowCounter {
+ public:
+  void add(const Sequence& seq, std::uint64_t count, bool eventually) {
+    if (seq.empty()) return;
+    ids_.resize(seq.size());
+    for (std::size_t i = 0; i < seq.size(); ++i) {
+      const auto [it, inserted] = id_of_.try_emplace(seq[i].id(), static_cast<std::uint32_t>(text_.size()));
+      if (inserted) text_.push_back(seq[i].id());
+      ids_[i] = it->second;
+    }
+    add_checked(starts_[ids_.front()], count);
+    add_checked(ends_[ids_.back()], count);
+    for (std::size_t i = 1; i < ids_.size(); ++i) add_checked(dfg_[key(ids_[i - 1], ids_[i])], count);
+    if (!eventually) return;
+    // O(L*k) eventually-follows counting over local ids (k distinct labels
+    // in this sequence), added once per distinct pair.
+    if (local_.size() < text_.size()) local_.resize(text_.size(), kNone);
+    names_.clear();
+    local_ids_.resize(ids_.size());
+    for (std::size_t i = 0; i < ids_.size(); ++i) {
+      auto& slot = local_[ids_[i]];
+      if (slot == kNone) {
+        slot = static_cast<std::uint32_t>(names_.size());
+        names_.push_back(ids_[i]);
+      }
+      local_ids_[i] = slot;
+    }
+    const std::size_t k = names_.size();
+    before_.assign(k, 0);
+    pairs_.assign(k * k, 0);
+    seen_.clear();
+    for (const std::uint32_t id : local_ids_) {
+      for (const std::uint32_t x : seen_) pairs_[x * k + id] += before_[x];
+      if (before_[id]++ == 0) seen_.push_back(id);
+    }
+    for (std::size_t x = 0; x < k; ++x)
+      for (std::size_t y = 0; y < k; ++y) {
+        const std::uint64_t n = pairs_[x * k + y];
+        if (n == 0) continue;
+        if (count != 0 && n > std::numeric_limits<std::uint64_t>::max() / count)
+          throw std::overflow_error("POWL counter overflow");
+        const auto pair = key(names_[x], names_[y]);
+        add_checked(efg_[pair], n * count);
+        add_checked(trace_efg_[pair], count);
+      }
+    for (const std::uint32_t id : names_) local_[id] = kNone;
+  }
+
+  void write(Relations& r, bool eventually) const {
+    for (const auto& [id, n] : starts_) r.starts.emplace(*text_[id], n);
+    for (const auto& [id, n] : ends_) r.ends.emplace(*text_[id], n);
+    const auto pair_of = [&](std::uint64_t k) {
+      return std::pair<std::string, std::string>{*text_[k >> 32], *text_[k & 0xffffffffu]};
+    };
+    for (const auto& [k, n] : dfg_) r.dfg.emplace(pair_of(k), n);
+    if (!eventually) return;
+    for (const auto& [k, n] : efg_) r.efg.emplace(pair_of(k), n);
+    for (const auto& [k, n] : trace_efg_) r.trace_efg.emplace(pair_of(k), n);
+  }
+
+ private:
+  static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+  static std::uint64_t key(std::uint32_t a, std::uint32_t b) { return (std::uint64_t{a} << 32) | b; }
+
+  std::unordered_map<const std::string*, std::uint32_t> id_of_;
+  std::vector<const std::string*> text_;
+  std::unordered_map<std::uint32_t, std::uint64_t> starts_, ends_;
+  std::unordered_map<std::uint64_t, std::uint64_t> dfg_, efg_, trace_efg_;
+  std::vector<std::uint32_t> ids_, local_ids_, local_, names_, seen_;
+  std::vector<std::uint64_t> before_, pairs_;
+};
+
 Relations compute_relations(const UVCL& log) {
   Relations r;
   r.acts = activities(log);
   for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
+  FollowCounter counter;
   for (const auto& [seq, count] : log) {
     add_checked(r.trace_count, count);
-    if (seq.empty()) continue;
-    add_checked(r.starts[seq.front()], count);
-    add_checked(r.ends[seq.back()], count);
-    for (std::size_t i = 1; i < seq.size(); ++i) {
-      add_checked(r.dfg[{seq[i - 1], seq[i]}], count);
-    }
-    // O(L*k) eventually-follows counting over local ids (k distinct labels
-    // in this sequence), folded into the string maps once per distinct pair.
-    std::unordered_map<std::string_view, std::size_t> local;
-    std::vector<std::string_view> names;
-    std::vector<std::size_t> ids(seq.size());
-    for (std::size_t i = 0; i < seq.size(); ++i) {
-      const auto [it, inserted] = local.try_emplace(seq[i], names.size());
-      if (inserted) names.push_back(seq[i]);
-      ids[i] = it->second;
-    }
-    const std::size_t k = names.size();
-    std::vector<std::uint64_t> before(k, 0), pairs(k * k, 0);
-    std::vector<std::size_t> seen_ids;
-    for (std::size_t j = 0; j < seq.size(); ++j) {
-      for (const std::size_t x : seen_ids) pairs[x * k + ids[j]] += before[x];
-      if (before[ids[j]]++ == 0) seen_ids.push_back(ids[j]);
-    }
-    for (std::size_t x = 0; x < k; ++x)
-      for (std::size_t y = 0; y < k; ++y) {
-        const std::uint64_t n = pairs[x * k + y];
-        if (n == 0) continue;
-        if (count != 0 && n > std::numeric_limits<std::uint64_t>::max() / count)
-          throw std::overflow_error("POWL counter overflow");
-        const std::pair<std::string, std::string> key{std::string(names[x]), std::string(names[y])};
-        add_checked(r.efg[key], n * count);
-        add_checked(r.trace_efg[key], count);
-      }
+    counter.add(seq, count, true);
   }
+  counter.write(r, true);
   for (const auto& [p, count] : r.efg) {
     (void)count;
     r.successors[p.first].insert(p.second);
@@ -1641,14 +1697,12 @@ Relations relations_after_projection(const Relations& parent,
   Relations r;
   r.acts = activities(projected);
   for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
+  FollowCounter counter;
   for (const auto& [seq, count] : projected) {
     add_checked(r.trace_count, count);
-    if (seq.empty()) continue;
-    add_checked(r.starts[seq.front()], count);
-    add_checked(r.ends[seq.back()], count);
-    for (std::size_t i = 1; i < seq.size(); ++i)
-      add_checked(r.dfg[{seq[i - 1], seq[i]}], count);
+    counter.add(seq, count, false);
   }
+  counter.write(r, false);
   const auto kept = [&](const std::string& activity) {
     return std::binary_search(r.acts.begin(), r.acts.end(), activity);
   };
@@ -2352,6 +2406,8 @@ PowlNode discover_powl(const EventLog& event_log, const PowlDiscoveryOptions& op
     return discover_powl(*keyed, powl_concept_name_options(options), cancelled);
   State state{options, 0};
   if (cancelled) state.cancelled = &cancelled;
+  // The variant log's labels live in this discovery's pool.
+  const powl_detail::LabelScope labels;
   // Canonical keys keep the log as it is: read it without a copy (round KJ).
   std::optional<EventLog> normalized_storage;
   const bool identity = canonical_activity_key(options.activity_key) &&

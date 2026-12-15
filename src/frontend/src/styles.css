@@ -2122,6 +2122,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   max-width: 66ch;
 }
 .conf-notice p:last-child { margin-bottom: 0; }
+.conf-notice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
 .conf-pill {
   font-family: var(--font-mono);

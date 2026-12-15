@@ -5951,7 +5951,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // there, as before; an earlier stage's error still comes first.
     std::uint64_t checked_events = 0;
     for (const auto& trace : log.traces) checked_events += trace.events.size();
-    const bool powl_beside = checked_events * (kMineBytesPerEvent + kMineBytesPerEvent / 2) <= mine_memory_budget();
+    const bool powl_beside = checked_events * kMineBytesPerEvent <= mine_memory_budget();
     auto powl_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
                                [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
@@ -6379,13 +6379,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // checks and 6.5 s the decorations, one after another; now 21 s, with
     // the peak at 2.28 GB instead of 1.78 GB). The request's literal-activity
     // setting is a thread_local, so each thread takes it over. Side by side
-    // the peak is about 30% higher (BPIC 2012: 1.78 -> 2.28 GB), so a log
-    // whose planned size with that much more would pass the mine memory
-    // budget runs them one after another, as before.
+    // the peak is about 30% higher (BPIC 2012: 1.78 -> 2.28 GB). Round LB
+    // measured the side-by-side peak below the planned size of the log
+    // (kMineBytesPerEvent, 10 KB an event: BPIC 2012 8.7 KB, BPIC 2017's
+    // applications 8.4 KB, 6.45 GB for 771k events), so a log whose planned
+    // size fits the mine memory budget runs them side by side (before, only
+    // one planned 50% smaller: 771k events on a 15 GB machine took 59 s one
+    // after another instead of 40 s); a larger one, one after another.
     const bool literal_activity_key = minera::literal_activity_key_flag();
     std::uint64_t mined_events = 0;
     for (const auto& trace : log.traces) mined_events += trace.events.size();
-    const bool side_by_side = mined_events * (kMineBytesPerEvent + kMineBytesPerEvent / 2) <= mine_memory_budget();
+    const bool side_by_side = mined_events * kMineBytesPerEvent <= mine_memory_budget();
     const auto run_async = [&](auto work) {
       return std::async(side_by_side ? std::launch::async : std::launch::deferred,
                         [literal_activity_key, work = std::move(work)] {

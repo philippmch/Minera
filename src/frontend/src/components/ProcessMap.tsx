@@ -16,7 +16,10 @@ type MapMode = "frequency" | "performance";
 /** A filter asked for from the details of a clicked activity or path. */
 export type MapFilterRequest =
   | { kind: "activity"; name: string; keep: boolean }
-  | { kind: "path"; from: string; to: string; keep: boolean };
+  | { kind: "path"; from: string; to: string; keep: boolean }
+  /** Cases that start (or end) with the activity: from a START (or END) path. */
+  | { kind: "start"; name: string; keep: boolean }
+  | { kind: "end"; name: string; keep: boolean };
 
 /** What a click on an activity or a path shows, and the filters it offers (when the log can be filtered). */
 export interface MapDetailsSource {
@@ -75,6 +78,18 @@ export function DetailsCard({ picked, source, onClose }: { picked: Picked; sourc
           <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "path", from: info.from, to: info.to, keep: false })}>Remove cases with this path</button>
         </div>
       )}
+      {filter && !real && (() => {
+        const kind = picked.source === START ? "start" as const : "end" as const;
+        const name = kind === "start" ? info.to : info.from;
+        if (name === "START" || name === "END") return null;
+        const words = kind === "start" ? "start" : "end";
+        return (
+          <div className="map-details-actions">
+            <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind, name, keep: true })}>Keep cases that {words} here</button>
+            <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind, name, keep: false })}>Remove cases that {words} here</button>
+          </div>
+        );
+      })()}
     </div>
   );
 }

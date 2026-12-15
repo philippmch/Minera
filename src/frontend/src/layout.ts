@@ -181,6 +181,82 @@ function activityOrder(data: MineraExport, hidden?: ReadonlySet<number>): Map<nu
   return new Map(ordered.map((id, index) => [id, index]));
 }
 
+const NAME_FONT = '600 12.5px "Familjen Grotesk", sans-serif';
+const COUNT_FONT = '10.5px "Spline Sans Mono", monospace';
+
+/** Width of an activity's box (START and END are narrow). */
+function boxWidth(data: MineraExport, id: number): number {
+  if (id === START || id === END) return 64;
+  const activity = data.activities[id];
+  const label = Math.max(textWidth(activity.name, NAME_FONT), textWidth(numberFormat.format(activity.count), COUNT_FONT));
+  return Math.max(96, Math.ceil(label) + 32);
+}
+
+/** A row wider than this (px) and than 1.6 times the next widest row wraps. */
+const WRAP_MIN_WIDTH = 1100;
+
+/**
+ * Narrows rows far wider than the rest (see computeLayout): `layer` is changed in place. Every forward edge must run
+ * to a lower row before and after; `out` holds each node's outgoing edges.
+ */
+function balanceRows(
+  ids: readonly number[], layer: Map<number, number>, out: Map<number, WorkEdge[]>,
+  width: (id: number) => number, count: (id: number) => number,
+): void {
+  const rowWidth = (members: readonly number[]) =>
+    members.reduce((sum, id) => sum + width(id), 0) + Math.max(0, members.length - 1) * GAP_X;
+  const rows = () => {
+    const result: number[][] = [];
+    for (const id of ids) (result[layer.get(id)!] ??= []).push(id);
+    return result.map((row) => row ?? []);
+  };
+  const tooWide = (all: number[][], index: number) => {
+    const own = rowWidth(all[index]);
+    const others = all.reduce((max, row, i) => i === index ? max : Math.max(max, rowWidth(row)), 0);
+    return own > WRAP_MIN_WIDTH && own > 1.6 * others && all[index].length >= 4;
+  };
+  const end = (id: number) => id === END;
+  for (let round = 0; round < 6; round += 1) {
+    const all = rows();
+    const index = all.findIndex((_, i) => tooWide(all, i));
+    if (index < 0) return;
+    const row = all[index].filter((id) => id !== START && !end(id));
+    if (row.length < 2) return;
+    // Rarest first; an activity whose next steps lie two or more rows down
+    // moves down one row when that row stays narrower than this one.
+    const rarest = [...row].sort((a, b) => count(a) - count(b) || b - a);
+    let moved = false;
+    for (const id of rarest) {
+      const next = (out.get(id) ?? []).filter((edge) => !edge.back && edge.target !== id);
+      const slack = next.every((edge) => end(edge.target) || layer.get(edge.target)! >= index + 2);
+      const below = all[index + 1] ?? [];
+      if (!slack || below.some(end) || index + 1 >= all.length) continue;
+      if (rowWidth([...below, id]) >= rowWidth(all[index].filter((other) => other !== id))) continue;
+      layer.set(id, index + 1);
+      below.push(id);
+      all[index] = all[index].filter((other) => other !== id);
+      moved = true;
+      if (!tooWide(all, index)) break;
+    }
+    if (moved) continue;
+    // Wrap: the rarest activities, up to half the row's width, go to a new row below.
+    const half = rowWidth(row) / 2;
+    const wrap = new Set<number>();
+    let taken = 0;
+    for (const id of rarest) {
+      if (taken + width(id) > half && wrap.size > 0) break;
+      wrap.add(id);
+      taken += width(id) + GAP_X;
+    }
+    if (wrap.size === row.length) wrap.delete(rarest[rarest.length - 1]);
+    for (const id of ids) {
+      const depth = layer.get(id)!;
+      if (depth > index) layer.set(id, depth + 1);
+      else if (wrap.has(id)) layer.set(id, depth + 1);
+    }
+  }
+}
+
 export function edgeKey(source: number, target: number): string {
   return `${source}>${target}`;
 }
@@ -275,6 +351,15 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
     const below = out.get(id)!.filter((edge) => !edge.back).map((edge) => layer.get(edge.target)!);
     layer.set(id, Math.max(0, Math.min(maxLayer + 1, ...below) - 1));
   }
+  // A row far wider than the others (receipt: eleven rare checks and drafts
+  // beside the main step, a map four times wider than high) wraps: first an
+  // activity whose next steps all lie two rows further down moves down a row
+  // where that row stays narrower, then the rarest activities of the row move
+  // to a new row just below it (no path runs between activities of one row,
+  // so none turns into rework); the paths of the busier ones skip the new row
+  // through thin waypoints.
+  balanceRows(ids, layer, out, (id) => boxWidth(data, id), (id) => data.activities[id]?.count ?? 0);
+
   // A rework path into an activity placed that way may now run downwards:
   // it is drawn as an ordinary path then.
   for (const edge of edges) {
@@ -346,22 +431,11 @@ export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>):
   }
 
   // Coordinates.
-  const nameFont = '600 12.5px "Familjen Grotesk", sans-serif';
-  const countFont = '10.5px "Spline Sans Mono", monospace';
   const boxes = new Map<number, Box>();
 
   let y = 0;
   for (const row of layers) {
-    const widths = row.map((id) => {
-      if (id <= WAYPOINT_BASE) return WAYPOINT_W;
-      if (id === START || id === END) return 64;
-      const activity = data.activities[id];
-      const label = Math.max(
-        textWidth(activity.name, nameFont),
-        textWidth(numberFormat.format(activity.count), countFont),
-      );
-      return Math.max(96, Math.ceil(label) + 32);
-    });
+    const widths = row.map((id) => id <= WAYPOINT_BASE ? WAYPOINT_W : boxWidth(data, id));
     // Waypoints sit closer to each other than boxes do.
     const gap = (i: number) => row[i] <= WAYPOINT_BASE && row[i + 1] <= WAYPOINT_BASE ? WAYPOINT_GAP : GAP_X;
     const total = widths.reduce((a, b) => a + b, 0) + row.slice(1).reduce((sum, _, i) => sum + gap(i), 0);
