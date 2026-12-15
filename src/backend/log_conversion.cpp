@@ -1327,13 +1327,13 @@ std::string_view log_conversion_variant_name(LogConversionVariant variant) {
 // The message of a conversion stopped by LogConversionOptions::cancelled.
 constexpr const char* kConversionCancelled = "event data conversion was cancelled";
 
-ConvertedEventStream event_log_to_event_stream(
-    const EventLog& log, const LogConversionOptions& options) {
-  validate_options(options);
-  ConvertedEventStream stream;
-  stream.attributes = log.attributes;
-  stream.metadata = log.metadata;
-  stream.events.reserve(log.event_count());
+namespace {
+// Builds the flat record of every event of `log`, in log order, and hands
+// each to `sink` as soon as it is complete, so a caller that keeps another
+// shape (the table) never holds every record at once.
+template <typename Sink>
+void for_each_log_record(const EventLog& log,
+                         const LogConversionOptions& options, Sink&& sink) {
   CancellationCheck poll(options.cancelled, kConversionCancelled, 4096);
   for (std::size_t trace_index = 0; trace_index < log.traces.size();
        ++trace_index) {
@@ -1343,14 +1343,21 @@ ConvertedEventStream event_log_to_event_stream(
                 !trace.case_id.empty()
             ? FirstClassAttributeState::kPresent
             : trace.case_id_state;
+    const auto case_source_key = trace_case_source_key(trace);
+    const auto trace_attributes =
+        options.include_case_attributes && !trace.events.empty()
+            ? trace_fields(trace)
+            : std::vector<EventAttribute>{};
     for (const auto& event : trace.events) {
       poll();
       LogConversionRecord record;
       record.fields = event_fields(event);
-      const auto case_source_key = trace_case_source_key(trace);
+      // Room for the case cells and the glue cell up front: growth by
+      // doubling left up to half of each record's storage unused.
+      record.fields.reserve(record.fields.size() + trace_attributes.size() + 1);
       std::optional<EventAttribute> case_projection;
       if (options.include_case_attributes) {
-        for (const auto& attribute : trace_fields(trace)) {
+        for (const auto& attribute : trace_attributes) {
           auto injected = attribute;
           // The configured glue key is authoritative for the case id.  Other
           // trace attributes use the configured prefix.
@@ -1404,9 +1411,22 @@ ConvertedEventStream event_log_to_event_stream(
                             }),
             record.fields.end());
       }
-      stream.events.push_back(std::move(record));
+      sink(std::move(record));
     }
   }
+}
+}  // namespace
+
+ConvertedEventStream event_log_to_event_stream(
+    const EventLog& log, const LogConversionOptions& options) {
+  validate_options(options);
+  ConvertedEventStream stream;
+  stream.attributes = log.attributes;
+  stream.metadata = log.metadata;
+  stream.events.reserve(log.event_count());
+  for_each_log_record(log, options, [&](LogConversionRecord&& record) {
+    stream.events.push_back(std::move(record));
+  });
   return stream;
 }
 
@@ -1613,8 +1633,37 @@ LogConversionTable event_log_to_table(const EventLog& log,
                                       const LogConversionOptions& options) {
   validate_options(options);
   enforce_event_log_row_cap(log, options);
-  return event_stream_to_table(event_log_to_event_stream(log, options),
-                               options);
+  // The same table as event_stream_to_table(event_log_to_event_stream(...))
+  // without holding the whole stream: each record becomes its row at once
+  // (columns in first-seen order, as there), and rows built before a later
+  // column appeared are widened at the end. Round KS: on a 194k-event XES
+  // the stream alone took 1.6 GB next to the 0.9 GB table.
+  LogConversionTable table;
+  table.attributes = log.attributes;
+  table.metadata = log.metadata;
+  table.rows.reserve(log.event_count());
+  std::unordered_map<std::string, std::size_t> column_indexes;
+  const auto kept = [&](const EventAttribute& field) {
+    return !options.remove_null_fields || !field.is_null ||
+           field.key == options.case_id_key;
+  };
+  for_each_log_record(log, options, [&](LogConversionRecord&& record) {
+    for (const auto& field : record.fields) {
+      if (kept(field) && column_indexes.emplace(field.key, table.columns.size()).second)
+        table.columns.push_back(field.key);
+    }
+    std::vector<std::optional<EventAttribute>> row(table.columns.size());
+    for (auto& field : record.fields) {
+      if (!kept(field)) continue;
+      const auto index = column_indexes.at(field.key);
+      row[index] = std::move(field);
+    }
+    table.rows.push_back(std::move(row));
+  });
+  for (auto& row : table.rows)
+    if (row.size() < table.columns.size()) row.resize(table.columns.size());
+  table.validate();
+  return table;
 }
 
 LazyEventTable event_log_to_lazy_table(const EventLog& log,

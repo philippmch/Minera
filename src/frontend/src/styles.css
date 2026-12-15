@@ -2686,3 +2686,34 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .ask-model-context > summary { cursor:pointer; }
 .ask-model-provider { margin:10px 0; }
 .ask-model-provider > summary { cursor:pointer; }
+
+/* Round KS: Case paths & waiting work. */
+.case-path-summary p { margin: 4px 0; }
+.case-path-tree { --path-indent: 18px; list-style: none; margin: 10px 0 0; padding: 0; font-size: 14px; }
+.case-path-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) minmax(60px, 160px) auto auto; align-items: center; gap: 10px; padding-top: 3px; padding-bottom: 3px; border-bottom: 1px solid var(--line-soft); }
+.case-path-toggle { width: 22px; height: 22px; padding: 0; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1; cursor: pointer; }
+.case-path-toggle:disabled { border-color: transparent; background: none; color: var(--muted); cursor: default; }
+.case-path-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.case-path-bar { height: 8px; background: var(--line-soft); position: relative; }
+.case-path-bar > span { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: .75; }
+.case-path-count { font-family: var(--font-mono); font-size: 12px; color: var(--ink); white-space: nowrap; }
+.case-path-ends { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.case-path-row.case-path-more { grid-template-columns: minmax(0, 1fr); }
+.case-path-more .btn-ghost { justify-self: start; margin-left: 36px; white-space: nowrap; }
+.waiting-chart { display: block; width: 100%; height: auto; max-height: 220px; cursor: crosshair; margin: 6px 0 10px; }
+.waiting-area { fill: var(--accent); opacity: .18; }
+.waiting-line { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.waiting-axis { stroke: var(--line); }
+.waiting-moment { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.waiting-tick { font-family: var(--font-mono); font-size: 12px; fill: var(--muted); }
+.waiting-handoffs { margin: 4px 0 12px; padding-left: 20px; }
+@media (max-width: 720px) {
+  .case-path-row { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .case-path-bar, .case-path-ends { display: none; }
+  .case-path-tree { --path-indent: 10px; }
+}
+.stream-task-source { align-items: flex-start; }
+.stream-task-source small { display: block; margin-top: 4px; color: var(--muted); }
+.stream-file { position: relative; overflow: hidden; cursor: pointer; display: inline-flex; align-items: center; }
+.stream-file input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.stream-task-result .panel-head { margin-bottom: 6px; }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KR (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KS (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,70 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KS, the thirteenth usability round: Transform's "Tries, nets &
+intervals" and "Replay event streams" groups with receipt.xes, a CSV of
+300 receipt cases with swapped steps and 60-day delays, running-example
+with its PNML, and BPIC 2017's offers (193,849 events); the server's memory
+while opening that log (heaptrack); and Prepare logs, the OCEL overview,
+Ask a model and the new layouts at 700 px and in dark mode. KR's CI run
+49431134694 was green apart from Windows, still running; KQ's Windows job
+in 49425393419 was green.
+
+- "Tries, nets & intervals" is now "Case paths & waiting work" and asks
+  "What do you want to see?". "How cases unfold from the start" draws the
+  log's variants as an expandable tree, each step with its cases (bar,
+  count, share) and the cases ending there; steps with 5% of the cases
+  open at first, more than six next steps fold into one line; it opens
+  with plain sentences ("All 1,434 cases start with Confirmation of
+  receipt.", "92% of cases begin the same way: …", "Then they split: …")
+  and downloads as CSV (`case-paths.ts`, `CasePaths.tsx`; instant, no
+  request). "Which cases waited between steps, and when" runs the native
+  open-path intervals once and charts how many cases sat between two steps
+  over time; the peak moment is preselected, a click on the chart or a
+  date picks another, and the waiting cases (finished step, next step,
+  waiting since, waited so far, whole wait) and the hand-offs they wait in
+  update without a request. BPIC 2017 offers: 2.3 s, 188 MB JS heap, a
+  click 0.2 s. "Turn the case paths into a Petri net" is one button;
+  "Something else" keeps the old form (epoch-second queries and all).
+- "Replay event streams" asks "What do you want to do?": flag steps that
+  take unusually long (the open log's temporal profile, 2/3/6 standard
+  deviations, pairs with no spread left out), flag cases that leave the
+  usual order (the open log's footprints, cases finalized), check against
+  a Petri net, or watch the process map grow; the events are the open log
+  or a CSV of new events. Results are plain tables ("29 of 300 cases had a
+  step more than 3 standard deviations from its usual time": case, step,
+  took, usually, off by n σ slower/faster; repeated flags shown once).
+  Activity names the stream syntax cannot carry (comma, "->", ":") are
+  left out and named. Choosing the model no longer cancels a running
+  "Use the open log". "Something else" keeps the full form, live sessions
+  and readers (`stream-tasks.ts`).
+- Memory: opening BPIC 2017 offers peaked at 3.30 GB of heap (17 KB per
+  event). Two whole-log copies are gone: `event_log_to_table` built the
+  complete event stream (1.6 GB, vectors grown by doubling) before the
+  table; it now turns each record into its row at once
+  (`for_each_log_record`, same table: columns in first-seen order, early
+  rows widened at the end), and records reserve their case cells. The
+  frame column check on every mine copied the whole table (0.9 GB) to set
+  dtypes; `check_dataframe_columns` takes the dtypes beside the table.
+  Peak now 2.63 GB. What remains: the session keeps the log (0.65 GB) and
+  its table (0.9 GB, every case attribute repeated per row, 230 B per
+  cell), and the temporal profile at mine time builds a typed frame copy
+  of the log (`dataframe_frame_event_log`, ~0.9 GB transient).
+- Prepare logs' output buttons print counts with separators. Narrow and
+  dark checks of Prepare, the OCEL overview, Ask a model, the path tree,
+  the waiting chart and the stream results: no horizontal overflow at 700
+  px (tables scroll in their frames); the path tree's indentation narrows.
+
+Checks: vitest 10,859/10,859 incl. `tests/usability-ks.test.ts`; tsc
+clean; full native build and ctest 780/780; fixture replay 2,673
+unchanged.
+
+Next round (KT): keep walking. Ideas: the temporal-profile frame copy at
+mine time (compute it lazily or from the session's table); the session
+table's repeated case cells; Relate logs and Process cubes on realistic
+pairs of logs; the Event log view's case search on 40k cases; what a
+first-time user sees after opening a CSV with odd headers.
 
 Round KR, the twelfth usability round: the Event log, Timeline and Timing on
 a log of 369,104 events (pm4py's 02_teleclaims.xes.gz eight times over, case

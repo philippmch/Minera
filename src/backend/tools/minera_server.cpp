@@ -4653,7 +4653,8 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
   std::optional<minera::EventTable> local;
   auto& storage = keep ? *keep : local;
   const auto& present = minera::detail::xes_frame_present_columns(*table, storage, polars);
-  minera::EventTable typed = present;
+  // The frame's dtypes stand for the table's own (no copy of the table:
+  // round KS, a 900 MB copy on a 194k-event XES during every mine).
   std::vector<std::string> dtypes;
   for (std::size_t column = 0; column < present.columns.size(); ++column) {
     minera::detail::XesFrameDtype dtype{};
@@ -4670,9 +4671,7 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
       case D::kNoneObject: dtypes.emplace_back(polars ? "String" : "object"); break;
     }
   }
-  typed.dtypes = std::move(dtypes);
-  typed.categorical_dtypes.clear();
-  minera::check_dataframe_columns(typed, minera::DataFrameColumnOptions{activity_key,
+  minera::check_dataframe_columns(present, dtypes, minera::DataFrameColumnOptions{activity_key,
                                                                        case_key,
                                                                        timestamp_key, start_key,
                                                                        polars});

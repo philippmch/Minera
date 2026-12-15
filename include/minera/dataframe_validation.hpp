@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 #include "minera/event_data.hpp"
 
 namespace minera {
@@ -24,4 +25,9 @@ struct DataFrameColumnOptions {
 [[nodiscard]] std::string dataframe_available_columns(std::vector<std::string> columns);
 void check_dataframe_columns(const EventTable& table,
                              const DataFrameColumnOptions& options = {});
+// The same check with `dtypes` (one per column) standing for the table's
+// own, so a caller need not copy a large table only to declare them.
+void check_dataframe_columns(const EventTable& table,
+                             const std::vector<std::string>& dtypes,
+                             const DataFrameColumnOptions& options);
 }  // namespace minera

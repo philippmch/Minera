@@ -12,7 +12,7 @@ import { SourceAcquisitionWorkspace } from "./SourceAcquisitionWorkspace";
 const GROUPS = [
   ["transformation", "Features, targets & labels"],
   ["preparation", "Prepare logs & event data"],
-  ["structural", "Tries, nets & intervals"],
+  ["structural", "Case paths & waiting work"],
   ["related", "Relate logs & events"],
   ["streaming", "Replay event streams"],
   ["models", "Inspect & convert model files"],

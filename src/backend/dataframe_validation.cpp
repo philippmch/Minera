@@ -16,7 +16,9 @@ bool missing(const std::optional<EventAttribute>& cell) {
   return number && std::isnan(*number);
 }
 
-std::string inferred_dtype(const EventTable& table, std::size_t column) {
+std::string inferred_dtype(const EventTable& table, std::size_t column,
+                           const std::vector<std::string>* declared) {
+  if (declared) return (*declared)[column];
   if (!table.dtypes.empty()) return table.dtypes[column];
   bool seen = false, dates = true, integers = true, numbers = true, booleans = true;
   for (const auto& row : table.rows) {
@@ -69,15 +71,26 @@ std::string dataframe_available_columns(std::vector<std::string> columns) {
   return available_columns(std::move(columns));
 }
 
-void check_dataframe_columns(const EventTable& table,
-                             const DataFrameColumnOptions& options) {
-  table.validate();
+namespace {
+void check_columns(const EventTable& table, const std::vector<std::string>* declared,
+                   const DataFrameColumnOptions& options) {
+  if (!declared) {
+    table.validate();
+  } else {
+    // The declared dtypes replace the table's own, so only the shape is
+    // checked here (the source table was validated when it was built).
+    if (declared->size() != table.columns.size())
+      throw std::invalid_argument("declared dtypes must match the table's columns");
+    for (const auto& row : table.rows)
+      if (row.size() != table.columns.size())
+        throw std::invalid_argument("event table: row width does not match column count");
+  }
   if (table.columns.size() < 3)
     throw std::invalid_argument("the dataframe should (at least) contain a column for the case identifier, a column for the activity and a column for the timestamp.");
   std::vector<std::string> dtypes;
   std::size_t strings = 0, dates = 0;
   for (std::size_t i = 0; i < table.columns.size(); ++i) {
-    dtypes.push_back(inferred_dtype(table, i));
+    dtypes.push_back(inferred_dtype(table, i, declared));
     if (options.polars) {
       const std::string_view kind = dtypes.back();
       if (kind == "category" || kind.starts_with("Categorical") || kind.starts_with("Enum") ||
@@ -112,5 +125,17 @@ void check_dataframe_columns(const EventTable& table,
   check(options.activity_key, "activity", false);
   check(options.timestamp_key, "timestamp", true);
   check(options.start_timestamp_key, "start timestamp", true);
+}
+}  // namespace
+
+void check_dataframe_columns(const EventTable& table,
+                             const DataFrameColumnOptions& options) {
+  check_columns(table, nullptr, options);
+}
+
+void check_dataframe_columns(const EventTable& table,
+                             const std::vector<std::string>& dtypes,
+                             const DataFrameColumnOptions& options) {
+  check_columns(table, &dtypes, options);
 }
 }  // namespace minera

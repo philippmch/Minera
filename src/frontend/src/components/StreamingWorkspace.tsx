@@ -19,10 +19,17 @@ import { ReaderStreamWorkspace } from "./ReaderStreamWorkspace";
 import { type CsvOptions } from "../api";
 import { csvHeaderLine, csvHeaderNames, delimiterForHeader, suggestCsvColumns } from "../app-logic";
 import { logFootprintFields, openLogEventCsv, streamingKpis } from "../stream-open-log";
+import { STREAM_TASKS, streamTask, streamTaskForm, slowSteps, orderBreaks, unfitCases, type StreamTask } from "../stream-tasks";
+import { waitText } from "../case-paths";
 import { LIVE_XES_VARIANTS, defaultLiveImport, createLiveSession, getLiveSession, appendLiveSession, actLiveSession, listLiveSessions, formFromLive, importsFromLive, releaseLiveSessionQuietly, type LiveRun, type LiveSnapshot, type LiveAction, type LiveImportForm } from "../live-stream-workspace";
 
-export function StreamingWorkspace({ file = null, sourceFormat, busy = false, data, onOpen }: { file?: File | null; sourceFormat?:"auto"|"table"; busy?: boolean; data?:MineraExport;onOpen?:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void }) {
+export function StreamingWorkspace({ file = null, sourceFormat, busy = false, data, onOpen, initialTask = "slow" }: { file?: File | null; sourceFormat?:"auto"|"table"; busy?: boolean; data?:MineraExport;onOpen?:(file:File,activityAttribute:string,importOptions?:CsvOptions)=>void;initialTask?:StreamTask }) {
   const [form, setForm] = useState(defaultStreaming);
+  // Round KS: the group opens on everyday questions; "other" is the full form.
+  const [task,setTask]=useState<StreamTask>(initialTask);
+  const [zeta,setZeta]=useState(3);
+  const [skipped,setSkipped]=useState<string[]>([]);
+  const [taskPage,setTaskPage]=useState(0);
   const [mode,setMode]=useState<"fresh"|"live"|"reader">("fresh");
   const [imports,setImports]=useState(defaultLiveImport);
   const [liveRun,setLiveRun]=useState<LiveRun|null>(null);
@@ -51,7 +58,9 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
     setForm(previous => ({ ...previous, [key]: value })); setRun(null); setError(null);
   };
   const upload = (role: "log" | "model", value: File | null) => {
-    cancel(); setRun(null); setError(null);
+    // Choosing the model keeps a running load of the open log going.
+    if (role === "log" || !pending) cancel();
+    setRun(null); setError(null);
     if (role === "log") {setLog(value);setBatchFormat(/\.xes(?:\.gz)?$/i.test(value?.name??"")?"xes":"csv");} else setModel(value);
     // Round KJ: pm4py, Disco or ProM headers ("case:concept:name", "Case ID", ...) fill the blank column fields, as on the start page.
     if (role === "log" && value && /\.csv$/i.test(value.name)) void value.slice(0, 1 << 16).text().then(sample => {
@@ -94,7 +103,14 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
     cancel(); const controller = new AbortController(); request.current = controller;
     setPending(true); setError(null);
     try {
-      const next = await requestStreamingWorkflow(form, log, model, controller.signal);
+      let runForm = form;
+      if (task !== "other") {
+        if (!data) throw new Error("Open a log first: the checks compare the events with it.");
+        const setup = streamTaskForm(task, data, zeta);
+        runForm = { ...setup.form, caseColumn: form.caseColumn, activityColumn: form.activityColumn, timestampColumn: form.timestampColumn, startColumn: form.startColumn };
+        setForm(runForm); setSkipped(setup.skipped); setTaskPage(0);
+      }
+      const next = await requestStreamingWorkflow(runForm, log, model, controller.signal);
       if (request.current === controller && !controller.signal.aborted) {
         setRun(next); setSelection(Object.keys(next.tables)[0]); setPage(0); setSelectedNode(undefined);
       }
@@ -117,10 +133,46 @@ export function StreamingWorkspace({ file = null, sourceFormat, busy = false, da
   const jsonField = (key: "activities" | "starts" | "ends" | "sequence" | "parallel" | "profile", label: string, help: string) =>
     <label className="filters-field" key={key}><span>{label}</span>
       <textarea rows={3} value={form[key]} onChange={event => change(key, event.target.value)} /><small>{help}</small></label>;
-  if(mode==="reader")return <><section className="panel"><label className="filters-field"><span>Streaming execution</span><select disabled={busy} value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="fresh">Fresh file replay</option><option value="live">Persistent server session</option><option value="reader">Native event and trace readers</option></select></label></section><ReaderStreamWorkspace file={file} busy={busy} onOpen={onOpen}/></>;
+  const chooseTask=(next:StreamTask)=>{cancel();setTask(next);setRun(null);setError(null);setMode("fresh");if(next==="other")setForm(defaultStreaming());};
+  const taskChooser=<label className="filters-field"><span>What do you want to do?</span><select aria-label="What do you want to do?" disabled={busy||pending} value={task} onChange={event=>chooseTask(event.target.value as StreamTask)}>{STREAM_TASKS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>;
+  const slow=run&&task==="slow"?slowSteps(run.result,data??{activities:[],temporal_profile:[]}):null;
+  const order=run&&task==="order"?orderBreaks(run.result):null;
+  const unfit=run&&task==="model"?unfitCases(run.result):null;
+  const page25=<T,>(rows:T[])=>rows.slice(taskPage*25,taskPage*25+25);
+  const pager=(count:number,label:string)=>count>25&&<div className="query-actions"><button className="btn-ghost" disabled={!taskPage} onClick={()=>setTaskPage(p=>p-1)}>Previous {label}</button><span>{taskPage*25+1}–{Math.min(count,taskPage*25+25)} of {count.toLocaleString("en-US")}</span><button className="btn-ghost" disabled={(taskPage+1)*25>=count} onClick={()=>setTaskPage(p=>p+1)}>Next {label}</button></div>;
+  const caseCount=(n:number)=>`${n.toLocaleString("en-US")} ${n===1?"case":"cases"}`;
+  if(task!=="other")return <>
+    <section className="panel streaming-workspace">
+      <div className="panel-head"><h2>Replay event streams</h2><span className="panel-meta">Events checked one by one, as they arrive</span></div>
+      {taskChooser}<p className="query-intro">{streamTask(task).blurb}</p>
+      <div className="query-options stream-task-source">
+        <div><span className="filters-field-label">Events to replay</span><div className="query-actions">{data&&<button className={log?"btn-ghost":"btn-open"} disabled={busy||pending} onClick={()=>void loadOpenLog()}>Use the open log ({data.dataset})</button>}<label className="btn-ghost stream-file"><input type="file" accept=".csv,text/csv" aria-label="A CSV file of new events" disabled={busy||pending} onChange={event=>upload("log",event.target.files?.[0]??null)}/>Choose a CSV of new events</label></div><small>{log?`Replaying ${log.name}`:"A CSV with a case column, an activity column and a timestamp column (headers like case_id, activity, timestamp or the start page's)."}</small></div>
+        {task==="slow"&&<label className="filters-field"><span>Flag a step when its time is more than</span><select value={zeta} onChange={event=>setZeta(Number(event.target.value))}><option value={2}>2 standard deviations from usual</option><option value={3}>3 standard deviations from usual</option><option value={6}>6 standard deviations from usual (pm4py's default)</option></select></label>}
+        {task==="model"&&<label className="filters-field"><span>Process model (PNML)</span><input type="file" accept=".pnml,.xml,application/xml" aria-label="Streaming PNML model" disabled={busy||pending} onChange={event=>upload("model",event.target.files?.[0]??null)}/><small>{model?.name??"A Petri net with one start and one end place, for example one downloaded from Process models."}</small></label>}
+      </div>
+      <button className="btn-open" disabled={busy||pending||!log||(task==="model"&&!model)} onClick={()=>void execute()}>{streamTask(task).action}</button>
+      {pending&&<p role="status">Replaying… <button className="btn-ghost" onClick={cancel}>Cancel</button></p>}
+      {error&&<div className="error-banner" role="alert">{error}</div>}
+    </section>
+    {run&&<section className="panel streaming-inspection stream-task-result" aria-label="Stream check result">
+      {Number(run.result.input.parsed_events)>0&&Number(run.result.family==="STREAMING_DFG"?run.result.events:run.result.total_events_processed)===0?<p className="error-banner" role="note">None of the {String(run.result.input.parsed_events)} events was read: the file has no case or activity column the stream knows. Use headers case_id, activity and timestamp, or choose "Something else" to name the columns.</p>:<>
+      {slow&&<><div className="panel-head"><h2>Steps far from their usual time</h2><span className="panel-meta">{(run.result.family==="STREAMING_TEMPORAL"?run.result.total_events_processed:0).toLocaleString("en-US")} events replayed</span></div><p role="status">{slow.length?<><strong>{new Set(slow.map(row=>row.caseId)).size.toLocaleString("en-US")}</strong> of {caseCount(Object.keys(run.result.family==="STREAMING_TEMPORAL"?run.result.cases:{}).length)} had a step more than {zeta} standard deviations from its usual time ({slow.length.toLocaleString("en-US")} {slow.length===1?"flag":"flags"}).</>:<>No step was more than {zeta} standard deviations from its usual time.</>}</p>{skipped.length>0&&<p className="model-empty">Not checked (the stream cannot read names with a comma, "-&gt;" or ":"): {skipped.slice(0,5).join(", ")}{skipped.length>5?` and ${skipped.length-5} more`:""}.</p>}
+        {slow.length>0&&<div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Step</th><th>Took</th><th>Usually</th><th>Off by</th></tr></thead><tbody>{page25(slow).map((row,i)=><tr key={taskPage*25+i}><td>{row.caseId}</td><td>{row.from} → {row.to}</td><td>{waitText(row.took)}</td><td>{row.usual===null?"–":`${waitText(row.usual)} ± ${waitText(row.spread??0)}`}</td><td>{row.distance.toFixed(1)} σ {row.faster?"faster":"slower"}</td></tr>)}</tbody></table></div>}{pager(slow.length,"flags")}</>}
+      {order&&<><div className="panel-head"><h2>Cases that left the usual order</h2><span className="panel-meta">{run.result.family==="STREAMING_FOOTPRINTS"?run.result.total_events_processed.toLocaleString("en-US"):0} events replayed</span></div><p role="status">{order.broken.length?<><strong>{order.broken.length.toLocaleString("en-US")}</strong> of {caseCount(order.cases)} did something the open log never does (an unknown activity, an unusual next step, or an unusual start or end).</>:<>All {caseCount(order.cases)} followed orders seen in the open log.</>}</p>{skipped.length>0&&<p className="model-empty">Activities the stream cannot read (a comma or "-&gt;" in the name) count as unknown: {skipped.slice(0,5).join(", ")}{skipped.length>5?` and ${skipped.length-5} more`:""}.</p>}
+        {order.broken.length>0&&<div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Events</th><th>Unusual steps</th><th>Ended where cases usually end</th><th>First activity</th><th>Last activity</th></tr></thead><tbody>{page25(order.broken).map(row=><tr key={row.caseId}><td>{row.caseId}</td><td>{row.events}</td><td>{row.deviations}</td><td>{row.endsWell===null?"–":row.endsWell?"yes":"no"}</td><td>{row.first}</td><td>{row.last}</td></tr>)}</tbody></table></div>}{pager(order.broken.length,"cases")}</>}
+      {unfit&&<><div className="panel-head"><h2>Cases that do not fit the model</h2><span className="panel-meta">{model?.name}</span></div><p role="status">{unfit.unfit.length?<><strong>{unfit.unfit.length.toLocaleString("en-US")}</strong> of {caseCount(unfit.cases)} do not fit the model.</>:<>All {caseCount(unfit.cases)} fit the model.</>}</p>
+        {unfit.unfit.length>0&&<div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Missing tokens</th><th>Tokens left over</th></tr></thead><tbody>{page25(unfit.unfit).map(row=><tr key={row.caseId}><td>{row.caseId}</td><td>{row.missing}</td><td>{row.remaining}</td></tr>)}</tbody></table></div>}{pager(unfit.unfit.length,"cases")}</>}
+      {task==="watch"&&streamingKpis(run.result as unknown as { family: string } & Record<string, unknown>).length>0&&<><div className="panel-head"><h2>What the stream built</h2></div><div className="kpis">{streamingKpis(run.result as unknown as { family: string } & Record<string, unknown>).map(kpi=><div className="kpi" key={kpi.label}><div className="kpi-value">{kpi.value.toLocaleString("en-US")}</div><div className="kpi-label">{kpi.label}</div></div>)}</div></>}
+      </>}
+    </section>}
+    {run&&task==="watch"&&mapLayout&&mapData&&<div className="streaming-map"><ProcessMap layout={mapLayout} threshold={threshold} maxEdgeCount={mapData.edges.reduce((max: number, edge: { count: number }) => Math.max(max, edge.count), 1)} onThresholdChange={setThreshold} selection={null} /></div>}
+    {run&&selected&&<section className="panel streaming-inspection"><details><summary>All streaming tables and downloads</summary><div className="query-actions"><button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([run.raw], { type: "application/json" }), "minera-streaming-data.json")}>Download native streaming data</button><button className="btn-ghost" onClick={() => downloadQueryBlob(ocelPreparedCsv(selected), "minera-streaming-" + selection + ".csv")}>Download this table as CSV</button></div><div className="query-actions">{Object.entries(run.tables).map(([name, table]) => <button key={name} className={name === selection ? "btn-open" : "btn-ghost"} onClick={() => { setSelection(name); setPage(0); }}>{name} · {table.count} rows</button>)}</div><div className="query-table-wrap"><table className="activity-table"><thead><tr>{selected.columns.map((column, i) => <th key={i}>{column}</th>)}</tr></thead><tbody>{Array.from({ length: Math.max(0, Math.min(25, selected.count - page * 25)) }, (_, i) => <tr key={i}>{selected.rowAt(page * 25 + i).map((value, k) => <td key={k}>{cellText(value)}</td>)}</tr>)}</tbody></table></div>{selected.count > 25 && <div className="query-actions"><button className="btn-ghost" disabled={!page} onClick={() => setPage(value => value - 1)}>Previous streaming rows</button><span>Rows {page * 25 + 1}–{Math.min(selected.count, page * 25 + 25)} / {selected.count}</span><button className="btn-ghost" disabled={(page + 1) * 25 >= selected.count} onClick={() => setPage(value => value + 1)}>Next streaming rows</button></div>}</details></section>}
+  </>;
+  if(mode==="reader")return <><section className="panel">{taskChooser}<label className="filters-field"><span>Streaming execution</span><select disabled={busy} value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="fresh">Fresh file replay</option><option value="live">Persistent server session</option><option value="reader">Native event and trace readers</option></select></label></section><ReaderStreamWorkspace file={file} busy={busy} onOpen={onOpen}/></>;
   return <>
     <section className="panel streaming-workspace">
       <div className="panel-head"><h2>Replay event streams</h2><span className="panel-meta">{mode==="live"?"Server monitor sessions":"Independent event uploads"}</span></div>
+      {taskChooser}
       {sourceFormat==="table"&&<p>The active native table remains available in source inspection. Streaming batch uploads here require original CSV or XES files.</p>}<p>{mode==="fresh"?"Replay an uploaded event sequence through a fresh native streaming monitor. Inspect open-case prefixes, or finalize footprint and token-replay cases at the end of the file.":"Keep a native monitor in the server, queue uploads, then start and append more batches. Inspect state, detach or reattach the observer, reset cases and finalize conformance."}</p>
       <label className="filters-field streaming-mode"><span>Streaming execution</span><select disabled={busy||pending} value={mode} onChange={event=>{cancel();setMode(event.target.value as typeof mode);setError(null);if(event.target.value==="live"&&liveRun){setForm(formFromLive(liveRun.result));setImports(importsFromLive(liveRun.result));}}}><option value="fresh">Fresh file replay</option><option value="live">Persistent server session</option><option value="reader">Native event and trace readers</option></select></label>
       {mode==="live"&&<div className="query-options live-connections"><label className="filters-field"><span>Server stream session ID</span><input disabled={busy||pending} value={connectionId} onChange={event=>setConnectionId(event.target.value)}/></label><button className="btn-ghost" disabled={busy||pending||!connectionId} onClick={()=>connect(connectionId)}>Connect or refresh session</button><button className="btn-ghost" disabled={busy||pending} onClick={()=>void list()}>List server stream sessions</button>{sessions.map(s=><button className="btn-ghost" disabled={busy||pending} key={s.session_id} onClick={()=>connect(s.session_id)}>Connect {s.method} · {s.session_id} · {s.state}</button>)}</div>}

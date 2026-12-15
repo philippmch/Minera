@@ -156,7 +156,7 @@ describe("native streaming workflow delivery", () => {
     await expect(requestStreamingWorkflow(form, log)).rejects.toThrow(/mismatched/);
   });
   it("renders an accessible source-free entry and the current original CSV handoff", () => {
-    const html = renderToStaticMarkup(createElement(StreamingWorkspace, { file: log }));
+    const html = renderToStaticMarkup(createElement(StreamingWorkspace, { file: log, initialTask: "other" }));
     expect(html).toContain("Replay event streams"); expect(html).toContain("CSV input order");
     expect(html).toContain('aria-label="Streaming event CSV"');
     expect(html).toContain("Use current original CSV for streaming");
