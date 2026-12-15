@@ -1418,8 +1418,8 @@ int main(int argc, char** argv) {
   // Mining admission, on a third server: MINERA_MINE_STAGE_PAUSE_MS slows
   // every stage boundary (250 ms) so the checks can act while a 4-event mine
 // runs;
-  // --mine-memory-budget 2000000 admits about 122 events of a three-column
-  // CSV (16 KiB each) and --max-mine-events 60 fewer.
+  // --mine-memory-budget 2000000 admits about 279 events of a three-column
+  // CSV (7 KiB each) and --max-mine-events 60 fewer.
   {
     ::setenv("MINERA_MINE_STAGE_PAUSE_MS", "250", 1);
     const int limit_port = free_port();
@@ -1464,7 +1464,7 @@ int main(int argc, char** argv) {
       check(r && r->status == 413 && contains(r, "\"family\":\"MINE_LIMIT\"") &&
                 contains(r, "\"limit\":\"mine_memory_budget\"") &&
                 contains(r, "\"estimated_events\":300,") &&
-                contains(r, "\"estimated_bytes\":3072000,") &&
+                contains(r, "\"estimated_bytes\":2150400,") &&
                 contains(r, "\"memory_budget_bytes\":2000000,") &&
                 contains(r, "\"max_mine_events\":60,") &&
                 contains(r, "--mine-memory-budget") && valid_json(r->body),
@@ -1477,7 +1477,7 @@ int main(int argc, char** argv) {
       // one as it inflates); three attribute keys mean no extra columns.
       {
         std::string xes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log xes.version=\"1.0\">";
-        for (int c = 0; c < 50; ++c) {
+        for (int c = 0; c < 75; ++c) {
           xes += "<trace><string key=\"concept:name\" value=\"c" + std::to_string(c) + "\"/>";
           for (int e = 0; e < 4; ++e)
             xes += "<event><string key=\"concept:name\" value=\"A" + std::to_string(e) +
@@ -1494,8 +1494,8 @@ int main(int argc, char** argv) {
           httplib::MultipartFormDataItems items = {{"log", bytes, name, "application/octet-stream"}};
           const auto x = limits.Post("/api/mine", items);
           check(x && x->status == 413 && contains(x, "\"limit\":\"mine_memory_budget\"") &&
-                    contains(x, "\"estimated_events\":200,") && contains(x, "\"extra_columns\":0,") &&
-                    contains(x, "\"estimated_bytes\":2048000,"),
+                    contains(x, "\"estimated_events\":300,") && contains(x, "\"extra_columns\":0,") &&
+                    contains(x, "\"estimated_bytes\":2150400,"),
                 name + " over the budget gets 413 MINE_LIMIT: " + describe(x));
           // xes_max_traces stops the import after that many traces, so the
           // estimate counts only their events (10 traces: 40 events, admitted).
@@ -1725,7 +1725,7 @@ int main(int argc, char** argv) {
   }
 
   // Address-space limits (ulimit -v, prlimit --as). The default mining memory
-  // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 110,000
+  // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 160,000
   // events (about 1.1 GB estimated) gets 413 MINE_LIMIT before it is parsed
   // instead of running the server out of memory. With the budget raised past
   // a 1.5 GiB limit, a mine of 400,000 events that runs out of memory gets
@@ -1773,7 +1773,7 @@ int main(int argc, char** argv) {
             "under a 2 GiB address-space limit the stream event ceiling is at most 524288: " + describe(list));
     }
     std::string csv = "case_id,activity,timestamp\n";
-    for (int e = 0; e < (raised ? 400000 : 110000); ++e)
+    for (int e = 0; e < (raised ? 400000 : 160000); ++e)
       csv += "c" + std::to_string(e / 10) + ",A" + std::to_string(e % 10) + ",2024-01-01T00:00:00Z\n";
     httplib::MultipartFormDataItems big = {{"log", csv, "big.csv", "text/csv"}};
     const auto r = limited.Post("/api/mine", big);

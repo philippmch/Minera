@@ -1,6 +1,7 @@
 #include "minera/conformance.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/token_replay_error.hpp"
+#include "alignment_variant_search.hpp"
 #include "evaluation_internal.hpp"
 #include "petri_replay_internal.hpp"
 #include "model_decoration_internal.hpp"
@@ -4477,10 +4478,15 @@ class Aligner {
   // variants.  The search deliberately keeps the product state explicit and
   // uses floating point edge costs, which is required by discounted A* and
   // custom cost functions.
+  // `replayed`: the firings of the variant's clean forward token replay (per
+  // event its silent routing then its visible transition, plus the routing
+  // to the final marking), empty when the replay did not fit it, null when
+  // the caller did not replay; see the free-move walk.
   [[nodiscard]] ConfiguredOutcome align_configured(
       const std::vector<std::optional<std::size_t>>& ids,
       const std::vector<std::string>& names,
-      const AlignmentOptions& input_options) const {
+      const AlignmentOptions& input_options,
+      const std::vector<std::vector<std::size_t>>* replayed = nullptr) const {
     AlignmentOptions options = input_options;
     bool callback_invalid = false;
     // Resolve callbacks exactly once for this concrete trace/model pair. The
@@ -4760,6 +4766,153 @@ class Aligner {
                   options.max_time_seconds) ||
              cancelled();
     };
+    // Round LC (less-memory Dijkstra): when synchronous and silent moves cost nothing (legacy unit
+    // costs), a trace the model replays is aligned at cost 0 by any run of
+    // synchronous and silent moves that ends in the final marking, and every
+    // such run is optimal. The cost-ordered search reaches one only after
+    // every other free state, which on a model with much concurrency and
+    // many skips is tens of thousands of states a trace (Sepsis against its
+    // Inductive model: 24 million states, 70 s for 846 fitting traces). A
+    // greedy walk over the free moves (furthest into the trace first, then
+    // fewest silent moves, then first found; every product state once) finds
+    // such a run directly; a trace it does not finish within a small budget
+    // goes to the search below as before.
+    if (less_memory && !generator && !net_.has_extended_arcs() && !options.trace_cost_function &&
+        !options.model_cost_function && !options.sync_cost_function) {
+      bool free_moves = true;
+      for (std::size_t t = 0; t < net_.transitions().size() && free_moves; ++t)
+        free_moves = (net_.transitions()[t].silent() ? model_cost_for(t) : sync_cost_for(t)) == 0.0;
+      for (std::size_t d = 0; d < len && free_moves; ++d) free_moves = ids[d].has_value();
+      // The token replay's firings, when they run from the initial to the
+      // final marking with each event's visible transition synchronous, are
+      // such a run already (its silent routing follows shortest place paths,
+      // which stays cheap on wide concurrent models where the walk below
+      // runs out of states: BPIC 2020's permit log against its Inductive
+      // model).
+      if (free_moves && replayed && replayed->size() == len + 1) {
+        ConfiguredOutcome result;
+        State state = start;
+        bool valid = true;
+        for (std::size_t d = 0; d <= len && valid; ++d) {
+          const auto& step = (*replayed)[d];
+          for (std::size_t k = 0; k < step.size() && valid; ++k) {
+            const std::size_t t = step[k];
+            const bool visible = d < len && k + 1 == step.size();
+            if (t >= net_.transitions().size() || !enabled(state, t) ||
+                net_.transitions()[t].silent() == visible ||
+                (visible && *net_.transitions()[t].activity != *ids[d])) {
+              valid = false;
+              break;
+            }
+            const Marking before(state.begin(), state.end() - 1);
+            fire_petri_transition(net_.transitions()[t], state);
+            if (visible) {
+              state.back() = static_cast<int>(d + 1);
+              result.primary.prefix_markings.push_back(before);
+              result.primary.projected_model_moves.push_back(
+                  {names[d], t, before, Marking(state.begin(), state.end() - 1)});
+              result.primary.moves.push_back({AlignmentMoveType::kSynchronous, names[d], t});
+            } else {
+              result.primary.moves.push_back({AlignmentMoveType::kModel, {}, t});
+            }
+          }
+          // An event without its visible transition did not replay.
+          if (d < len && (step.empty() || static_cast<std::size_t>(state.back()) != d + 1)) valid = false;
+        }
+        if (valid && state == goal) {
+          // The run's states, each visited once.
+          result.diagnostics.traversed_arcs = result.primary.moves.size();
+          result.diagnostics.visited_states = result.primary.moves.size() + 1;
+          result.diagnostics.queued_states = result.diagnostics.visited_states;
+          result.diagnostics.closed_set_length = result.diagnostics.visited_states;
+          result.diagnostics.num_visited_markings = result.diagnostics.visited_states;
+          result.primary.cost = 0.0;
+          result.primary.prefix_markings.push_back(Marking(final_.begin(), final_.end()));
+          result.primary.complete_moves = result.primary.moves;
+          return result;
+        }
+      }
+      if (free_moves) {
+        constexpr std::size_t kFreeWalkStates = 20'000;
+        struct WalkNode {
+          State state;
+          std::size_t parent = 0;
+          std::size_t silent = 0;  // silent moves on the way here
+          AlignmentMove move{};    // the move that led here
+        };
+        struct WalkEntry {
+          std::size_t position, silent, node;
+          bool operator<(const WalkEntry& other) const {
+            if (position != other.position) return position < other.position;
+            if (silent != other.silent) return silent > other.silent;
+            return node > other.node;
+          }
+        };
+        std::vector<WalkNode> nodes;
+        std::priority_queue<WalkEntry> open;
+        std::unordered_set<State, MarkingHash> seen;
+        nodes.push_back(WalkNode{start, 0, 0, {}});
+        seen.insert(start);
+        open.push({static_cast<std::size_t>(start.back()), 0, 0});
+        std::size_t walked = 0, walk_arcs = 0;
+        std::optional<std::size_t> reached;
+        State child;
+        // A variant the token replay did not fit seldom has a free run: a
+        // short look only, so a deviating log does not pay for it twice.
+        const std::size_t walk_limit =
+            std::min(replayed && replayed->empty() ? kFreeWalkStates / 10 : kFreeWalkStates, budget);
+        while (!open.empty() && walked < walk_limit) {
+          const auto entry = open.top();
+          open.pop();
+          ++walked;
+          if (nodes[entry.node].state == goal) {reached = entry.node; break;}
+          if ((walked & 255u) == 0 && timed_out()) break;
+          const std::size_t pos = entry.position;
+          for (std::size_t t = 0; t < net_.transitions().size(); ++t) {
+            const auto& tr = net_.transitions()[t];
+            const bool sync = !tr.silent() && pos < len && *tr.activity == *ids[pos];
+            if (!sync && !tr.silent()) continue;
+            if (!enabled(nodes[entry.node].state, t)) continue;
+            ++walk_arcs;
+            child = nodes[entry.node].state;
+            fire_petri_transition(tr, child);
+            if (sync) child.back() = static_cast<int>(pos + 1);
+            if (!seen.insert(child).second) continue;
+            const std::size_t silent = entry.silent + (sync ? 0 : 1);
+            nodes.push_back(WalkNode{child, entry.node, silent,
+                                     sync ? AlignmentMove{AlignmentMoveType::kSynchronous, names[pos], t}
+                                          : AlignmentMove{AlignmentMoveType::kModel, {}, t}});
+            open.push({sync ? pos + 1 : pos, silent, nodes.size() - 1});
+          }
+        }
+        if (reached) {
+          ConfiguredOutcome result;
+          result.diagnostics.visited_states = walked;
+          result.diagnostics.queued_states = nodes.size();
+          result.diagnostics.traversed_arcs = walk_arcs;
+          result.diagnostics.closed_set_length = seen.size();
+          result.diagnostics.num_visited_markings = seen.size();
+          result.primary.cost = 0.0;
+          std::vector<std::size_t> chain;
+          for (std::size_t n = *reached; n != 0; n = nodes[n].parent) chain.push_back(n);
+          std::reverse(chain.begin(), chain.end());
+          for (const std::size_t n : chain) {
+            const auto& move = nodes[n].move;
+            const State& before = nodes[nodes[n].parent].state;
+            if (move.type == AlignmentMoveType::kSynchronous) {
+              result.primary.prefix_markings.push_back(Marking(before.begin(), before.end() - 1));
+              result.primary.projected_model_moves.push_back(
+                  {move.activity, move.transition, Marking(before.begin(), before.end() - 1),
+                   Marking(nodes[n].state.begin(), nodes[n].state.end() - 1)});
+            }
+            result.primary.moves.push_back(move);
+          }
+          result.primary.prefix_markings.push_back(Marking(final_.begin(), final_.end()));
+          result.primary.complete_moves = result.primary.moves;
+          return result;
+        }
+      }
+    }
     State node_state, fired, synced;  // reused buffers
     while (!frontier.empty() && expanded < budget && !timed_out() &&
            records.size() < kStoredPathEntryCap) {
@@ -6851,9 +7004,12 @@ AlignmentResult check_alignment(const EventLog& event_log,
   return check_alignment(event_log, net, AlignmentOptions{});
 }
 
-AlignmentResult check_alignment(const EventLog& event_log,
-                                const PetriNet& net,
-                                const AlignmentOptions& input_options) {
+namespace {
+
+AlignmentResult check_alignment_impl(const EventLog& event_log,
+                                     const PetriNet& net,
+                                     const AlignmentOptions& input_options,
+                                     const detail::ExternalVariantSearch* external) {
   AlignmentResult result;
   AlignmentOptions options = input_options;
   result.variant = options.variant;
@@ -6957,6 +7113,55 @@ AlignmentResult check_alignment(const EventLog& event_log,
   }
   const auto variants = collect_variants(event_log, aligner,
                                           activity_attribute, options.trace_order);
+  // With legacy unit costs (free synchronous and silent moves) a variant the
+  // token replay fits takes the replay's firings as its alignment (round LC,
+  // align_configured); one replay pass serves every variant. Less-memory
+  // Dijkstra only, the app's default: the other searches are optimal on
+  // their own terms and keep their runs.
+  std::vector<std::optional<std::vector<std::vector<std::size_t>>>> replayed;
+  if (!external && options.cost_profile == AlignmentCostProfile::kLegacyUnit &&
+      options.variant == AlignmentVariant::kDijkstraLessMemory &&
+      options.default_silent_cost.value_or(0.0) == 0.0 && options.default_sync_cost.value_or(0.0) == 0.0 &&
+      !net.has_extended_arcs() && !options.model_cost_function && !options.sync_cost_function &&
+      !options.trace_cost_function) {
+    std::vector<std::vector<std::string>> names;
+    names.reserve(variants.size());
+    for (const auto& variant : variants) names.push_back(variant.names);
+    try {
+      replayed = token_replay_firing_sequences(net, names, options.cancelled);
+    } catch (const OperationCancelled&) {
+      throw;
+    } catch (const std::exception&) {
+      replayed.clear();  // the searches below decide alone
+    }
+    if (replayed.size() != variants.size()) replayed.clear();
+  }
+  // One variant's search: the Aligner's, or the caller's (round LC).
+  const auto align_variant = [&](const Variant& variant, const AlignmentOptions& trace_options) {
+    if (!external) {
+      const auto index = static_cast<std::size_t>(&variant - variants.data());
+      static const std::vector<std::vector<std::size_t>> kDidNotFit;
+      const auto* firings = index >= replayed.size() ? nullptr
+                            : replayed[index]        ? &*replayed[index]
+                                                     : &kDidNotFit;
+      return aligner.align_configured(variant.ids, variant.names, trace_options, firings);
+    }
+    auto found = (*external)(variant.names, trace_options);
+    Aligner::ConfiguredOutcome configured;
+    configured.diagnostics = found.diagnostics;
+    configured.primary.capped = found.capped;
+    if (found.capped) return configured;
+    configured.primary.cost = found.cost;
+    for (const auto& move : found.moves) {
+      const bool silent = move.type == AlignmentMoveType::kModel &&
+                          move.transition < net.transitions().size() &&
+                          net.transitions()[move.transition].silent();
+      if (!silent) configured.primary.moves.push_back(move);
+    }
+    configured.primary.complete_moves = std::move(found.moves);
+    configured.primary.prefix_markings = std::move(found.prefix_markings);
+    return configured;
+  };
   std::vector<std::vector<Marking>> variant_markings;
   variant_markings.reserve(variants.size());
   double total_worst = 0.0;
@@ -7061,8 +7266,7 @@ AlignmentResult check_alignment(const EventLog& event_log,
           }
           slot.time_limit = trace_options.max_time_seconds;
           slot.start = std::chrono::steady_clock::now();
-          slot.outcome = aligner.align_configured(variants[index].ids, variants[index].names,
-                                                  trace_options);
+          slot.outcome = align_variant(variants[index], trace_options);
           if (slot.outcome.invalid_cost || slot.outcome.primary.capped) stop_at(index);
         } catch (...) {
           slot.error = std::current_exception();
@@ -7138,7 +7342,7 @@ AlignmentResult check_alignment(const EventLog& event_log,
         trace_options.trace_cost_function = {};
       }
       trace_start = std::chrono::steady_clock::now();
-      configured = aligner.align_configured(variant.ids, variant.names, trace_options);
+      configured = align_variant(variant, trace_options);
     }
     result.diagnostics.visited_states += configured.diagnostics.visited_states;
     result.diagnostics.queued_states = std::max(
@@ -7211,6 +7415,21 @@ AlignmentResult check_alignment(const EventLog& event_log,
                      return a.count > b.count;
                    });
   return result;
+}
+
+}  // namespace
+
+AlignmentResult check_alignment(const EventLog& event_log,
+                                const PetriNet& net,
+                                const AlignmentOptions& input_options) {
+  return check_alignment_impl(event_log, net, input_options, nullptr);
+}
+
+AlignmentResult detail::check_alignment_with_search(const EventLog& event_log,
+                                                    const PetriNet& net,
+                                                    const AlignmentOptions& options,
+                                                    const ExternalVariantSearch& search) {
+  return check_alignment_impl(event_log, net, options, &search);
 }
 
 AlignmentResult check_alignment(const EventLog& event_log,

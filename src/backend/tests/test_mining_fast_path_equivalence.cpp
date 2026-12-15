@@ -8,6 +8,12 @@
 //
 // Run with --print to list the current digests, or --dump DIR to write the
 // serialized outputs to DIR for comparison.
+//
+// Round LC re-pinned the 17 less-memory alignments (align2_*) of logs whose
+// traces fit: those take the token replay's run, so their silent moves,
+// search counters and precision changed; every variant's cost and fitness
+// stayed (compared on --dump output), and random7's Inductive alignment,
+// exhausted before, is now computed.
 #include "minera/alpha_miner.hpp"
 #include "minera/conformance.hpp"
 #include "minera/declare.hpp"

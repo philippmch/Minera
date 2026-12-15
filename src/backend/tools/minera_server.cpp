@@ -5849,7 +5849,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       if (const auto unknown = field_audit.unconsulted(request))
         throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
     }
-    check_mine_size_limit(request, *csv, dataset, params);
+    const auto size_estimate = check_mine_size_limit(request, *csv, dataset, params);
+    // Whether the model checks and POWL run side by side: when the log's
+    // planned size with them so fits the mine memory budget (its further
+    // columns counted as the admission counts them; round LC: BPIC 2012's
+    // seven columns peaked at 10.6 KB an event side by side).
+    const auto fits_side_by_side = [&](std::uint64_t events) {
+      const auto planned = size_estimate.known ? size_estimate.side_by_side_bytes_for(events)
+                                               : events * kMineBytesPerEvent;
+      return planned <= mine_memory_budget();
+    };
     // A cancel-mine (or a newer source request, or a disconnect) stops the
     // read of the upload part-way (source_read_cancel.hpp).
     const auto read_cancelled = mining_cancel_hook(ticket, connection_cancel_hook(request));
@@ -5951,7 +5960,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // there, as before; an earlier stage's error still comes first.
     std::uint64_t checked_events = 0;
     for (const auto& trace : log.traces) checked_events += trace.events.size();
-    const bool powl_beside = checked_events * kMineBytesPerEvent <= mine_memory_budget();
+    const bool powl_beside = fits_side_by_side(checked_events);
     auto powl_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
                                [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
@@ -6389,7 +6398,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const bool literal_activity_key = minera::literal_activity_key_flag();
     std::uint64_t mined_events = 0;
     for (const auto& trace : log.traces) mined_events += trace.events.size();
-    const bool side_by_side = mined_events * kMineBytesPerEvent <= mine_memory_budget();
+    const bool side_by_side = fits_side_by_side(mined_events);
     const auto run_async = [&](auto work) {
       return std::async(side_by_side ? std::launch::async : std::launch::deferred,
                         [literal_activity_key, work = std::move(work)] {

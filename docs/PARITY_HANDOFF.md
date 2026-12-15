@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LB (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LC (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,75 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LC, the twenty-third usability round: alignments of logs whose traces
+fit, the mine admission estimate, and the process tree's width. LB's CI run
+49597658990 was green on Linux, Windows, the frontend, Python and parity at
+the start (macOS still running).
+
+- Conformance, app default (less-memory Dijkstra, legacy unit costs):
+  Sepsis (846 cases) against its Inductive model took 88 s, past the app's
+  60 s budget, though every trace fits; billing's and BPIC 2020 permits'
+  Inductive models ran out of states. With legacy costs synchronous and
+  silent moves cost nothing, so any run of them that ends in the final
+  marking is an optimal alignment of a fitting trace; the cost-ordered
+  search met one only after every other free state (24 million states,
+  FIFO among equal costs). For less-memory Dijkstra (state-equation A* and
+  plain Dijkstra keep their runs and pinned counters), `check_alignment` now
+  replays the variants once
+  (`token_replay_firing_sequences`) and `align_configured` takes a variant's
+  replay firings when they run from the initial to the final marking with
+  each event synchronous; otherwise a greedy walk over the free moves
+  (furthest into the trace first, then fewest silent moves; 20,000 states,
+  2,000 when the replay did not fit) and then the search as before. Sepsis
+  88 s -> 0.4 s, billing 16 s exhausted -> 0.2 s fitness 1, BPIC 2020
+  permits exhausted -> 21 s fitness 1 (most of it the precision walk on a
+  near-flower model). Deviating traces keep the search; costs and fitness of
+  every log checked are unchanged; the silent moves listed and the markings
+  alignment precision reads follow the replay's run (Sepsis precision 0.315
+  -> 0.264, BPIC 2013 closed 0.850 -> 0.793). The fast-path equivalence
+  pins of the 17 less-memory alignments of fitting logs were re-recorded
+  after a --dump comparison: every variant's cost and fitness equal, one
+  exhausted alignment (random7, Inductive) now computed.
+- Conformance, standard costs with less-memory Dijkstra: the bundle ran its
+  own optimal search (silent moves 1) only to replace each result by the
+  reference's pruned search (Sepsis 75 s of 76 s). `reference_log_alignment`
+  now hands the bundle the pruned search
+  (`detail::check_alignment_with_search`, `alignment_variant_search.hpp`)
+  and the dispatcher reuses each outcome: Sepsis 75 s -> 1.7 s, receipt
+  0.5 -> 0.13 s, identical variants, costs and fitness (variants of equal
+  fitness and count may list in another order; the diagnostics count the
+  pruned searches; precision reads the pruned alignments' markings).
+  Heuristics nets that ran out of states before now get pm4py's
+  less-memory numbers, negative fitness included (receipt -0.44): the
+  reference's less-memory best-worst cost leaves log moves out.
+- Admission: `/api/mine` planned 10 KB an event, the side-by-side size, and
+  refused logs that load one after another (6-7 KB an event). It now plans
+  7 KB an event plus 1 KB per further column (`kMineSequentialBytesPerEvent`),
+  and the model checks run side by side only when 10 KB an event plus the
+  columns fits (`fits_side_by_side`; before, a log with many columns could
+  run side by side past its plan). Measured one after another, peak versus
+  plan: BPIC 2012 2.21 / 2.56 GB, BPIC 2017 offers 3.01 / 3.60 GB, BPIC
+  2013 incidents 0.88 / 0.96 GB, BPIC 2019 one per variant 2.29 / 2.31 GB.
+  The full BPIC 2017 log (1.2M events, about 18 attributes) still needs
+  more than a 16 GB machine's half.
+- Process tree: every leaf had a column of its own, so a deep tree was as
+  wide as all its leaves side by side (receipt 9,315 px, Sepsis 2,959 px)
+  and opened as a slice of edges running off the panel. Subtrees are now
+  packed as close as their outlines allow, row by row (`computeTreeLayout`):
+  receipt 2,494 px, Sepsis 1,384 px (fits the panel at a readable size),
+  BPIC 2020 permits 6,272 px.
+
+Checks: vitest 10,936/10,936 (264 files) incl. `tests/usability-lc.test.ts`;
+tsc clean; full build + ctest 786/786 incl. `minera_alignment_free_runs_tests`
+(the admission figures in `minera_server_parameter_contract_tests`); fixture
+replay 2,673 unchanged. LB's CI run was green on all six jobs, macOS
+included. Harness: review-harness/round-lc/round-lc.tgz.
+
+Next round (LD): keep walking. Ideas: precision on near-flower models takes
+most of BPIC 2020's 21 s (TokenMarking hashing); heuristics nets of real
+logs stay unalignable (unsound) and the notice's token replay button is the
+way on; a standard-cost less-memory fitness below zero could get a note.
 
 Round LB, the twenty-second usability round: opening big logs faster,
 the Process map's wide rows and start/end filters, and conformance when a

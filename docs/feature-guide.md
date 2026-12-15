@@ -406,10 +406,12 @@ OCEL files the server generates for download are limited to 128 MiB.
 **Mining size cap and one mine at a time.** Before parsing, `/api/mine`
 estimates the memory a mine needs: it counts the CSV's non-blank rows after
 the header (quote-aware) or the XES `<event` start tags (inflating a gzip XES
-as it counts; without zlib a gzip XES is not pre-scanned), and takes 10 KiB
+as it counts; without zlib a gzip XES is not pre-scanned), and takes 7 KiB
 per event plus 1 KiB per event for every column beyond case, activity,
 timestamp and resource (for XES, the attribute keys of the first trace and
-its first event). The budget is half of the physical memory, or of the
+its first event). That is the size of a mine whose model checks run one
+after another; a log whose events at 10 KiB each fit the budget runs them
+side by side, which is faster. The budget is half of the physical memory, or of the
 container's cgroup limit when lower; `minera_server --mine-memory-budget
 BYTES` (suffix K, M, G or T) sets it and `--max-mine-events N` adds an event
 cap. A log over either gets 413 with `{"family":"MINE_LIMIT", "error",
@@ -656,6 +658,17 @@ overrides are available as separate flags. The Conformance tab's Alignment
 settings exposes the same variant, profile, limits, generator cap, discounted
 controls, and move costs; Apply sends a deferred alignment request to the
 server, while `--no-alignments` remains the export opt-out.
+
+With legacy unit costs, synchronous and silent moves are free, so a trace
+the model replays aligns at cost 0 by any run of them that reaches the final
+marking. Such a trace takes the token replay's firings (or, when the replay
+does not finish it, a short greedy walk over the free moves) instead of the
+cost-ordered search, which on a model with much concurrency and many skips
+visited every free state first (Sepsis against its Inductive model: 88 s
+before, under half a second now). The silent moves listed, and so the
+markings alignment precision reads, come from that run. With standard costs
+the less-memory search reports the reference's pruned alignments, and the
+log result is built from those searches alone.
 
 The same other-alignments operations are available in `minera_export`: pass
 `--align-dfg` with optional `--dfg-max-states`, `--dfg-max-time-ms`,

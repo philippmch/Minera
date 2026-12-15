@@ -5,8 +5,10 @@
 //
 // A mine peaks at about 8 KiB per event for a log with case, activity,
 // timestamp and resource columns (measured on a 200,000-event CSV: 1.59 GB
-// peak, 0.88 GB retained); the estimate uses 10 KiB per event for headroom,
-// and 2 KiB more per event for every further column. The cap
+// peak, 0.88 GB retained) when its model checks run side by side, and at
+// 6-7 KiB one after another; the estimate uses 7 KiB per event (the server
+// runs the checks one after another when 10 KiB an event passes the budget),
+// and 1 KiB more per event for every further column. The cap
 // refuses a mine whose estimate passes the memory budget (half the physical
 // memory, or the cgroup, address-space (RLIMIT_AS/RLIMIT_DATA) or Windows
 // job-object limit when lower, unless
@@ -32,7 +34,14 @@
 #include <string_view>
 #include <utility>
 
+// Planned size of a mine whose model checks run side by side (see the
+// decorations in minera_server.cpp); a larger log runs them one after another.
 constexpr std::uint64_t kMineBytesPerEvent = 10 * 1024;
+// Round LC: the admission check plans for the one-after-another mine, the
+// smallest a log can be mined with: measured 5.8-6.8 KB an event (BPIC 2017
+// applications, BPIC 2012). Planned at 10 KB, a log that loads in the budget
+// one after another was refused (BPIC 2017's 1.2M events on a 16 GB machine).
+constexpr std::uint64_t kMineSequentialBytesPerEvent = 7 * 1024;
 // Round KJ: measured about 0.7 KB per extra column at the peak of a 15-column
 // CSV (326k events); 2 KB refused logs that load in half the budget.
 constexpr std::uint64_t kMineBytesPerExtraColumn = 1024;
@@ -102,8 +111,14 @@ struct MineSizeEstimate {
   std::uint64_t events = 0;
   std::uint64_t columns = 0;
   std::uint64_t extra_columns() const {return columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;}
-  std::uint64_t bytes_for(std::uint64_t retained_events) const {
+  // The planned size of a mine with its model checks side by side.
+  std::uint64_t side_by_side_bytes_for(std::uint64_t events) const {
     const auto per_event = kMineBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
+    if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
+    return events * per_event;
+  }
+  std::uint64_t bytes_for(std::uint64_t retained_events) const {
+    const auto per_event = kMineSequentialBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
     if (retained_events != 0 && per_event > UINT64_MAX / retained_events) return UINT64_MAX;
     return retained_events * per_event;
   }
@@ -269,18 +284,19 @@ struct MineLimitError : std::runtime_error {
 
 // The whole upload is imported and kept as the source (a sampling or filter
 // control trims only the mined view), so the estimate is for every event.
-void check_mine_size_limit(const httplib::Request& request, const std::string& bytes,
-                           const std::string& dataset, const minera::MineParams& params) {
-  if (active_source_field(request, "mining_input_format") == "table") return;  // JSON tables are not pre-scanned
+// Returns the estimate (known false when the input is not pre-scanned).
+MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const std::string& bytes,
+                                       const std::string& dataset, const minera::MineParams& params) {
+  if (active_source_field(request, "mining_input_format") == "table") return {};  // JSON tables are not pre-scanned
   const bool xes = looks_like_xes(dataset, bytes);
   const auto estimate = xes ? scan_xes_mine_size(bytes, params.xes.max_decompressed_bytes, params.xes.max_traces)
                             : scan_csv_mine_size(bytes, params.csv.delimiter);
-  if (!estimate.known) return;
+  if (!estimate.known) return estimate;
   const auto budget = mine_memory_budget();
   const auto needed = estimate.bytes_for(estimate.events);
   const bool over_events = g_max_mine_events != 0 && estimate.events > g_max_mine_events;
   const bool over_budget = needed > budget;
-  if (!over_events && !over_budget) return;
+  if (!over_events && !over_budget) return estimate;
   // The memory budget is the one that protects the server, so it is named
   // when both are passed.
   const std::string limit = over_budget ? "mine_memory_budget" : "max_mine_events";

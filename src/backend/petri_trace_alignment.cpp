@@ -3,6 +3,7 @@
 #include "minera/petri_analysis.hpp"
 #include "minera/petri_reference_arcs.hpp"
 #include "minera/cancellation.hpp"
+#include "alignment_variant_search.hpp"
 
 #include <limits>
 #include <algorithm>
@@ -931,7 +932,58 @@ AlignmentResult reference_log_alignment(const EventLog& log, const PetriNet& net
       options.variant != AlignmentVariant::kDijkstraLessMemory)
     searched = reference_search_net(net, options.variant);
   const PetriNet& bundle_net = collapsed ? *collapsed : searched ? *searched : net;
-  auto result = check_alignment(log, bundle_net, options);
+  PetriLogAlignmentOptions reference;
+  reference.trace.variant = options.variant;
+  reference.trace.initial_marking = options.initial_marking;
+  reference.trace.final_marking = options.final_marking;
+  reference.trace.max_states = options.max_states;
+  reference.trace.max_time_seconds = options.max_time_seconds;
+  reference.trace.cancelled = options.cancelled;
+  reference.trace.none_activity = options.none_activity;
+  // DIJKSTRA_LESS_MEMORY reports the pruned search's alignments, so the
+  // bundle walks its variants with that search too (round LC): its own
+  // optimal search was searched only to be replaced, and on a model with
+  // much concurrency and many skips it was the slow half (Sepsis against its
+  // Inductive model: 77 s, past the app's time limit, though every trace
+  // fits). The bundle's precision then reads the pruned alignments' markings
+  // and its diagnostics count the pruned searches; the dispatcher below
+  // reuses each search instead of running it again.
+  PrecomputedSearches pruned_searches;
+  std::mutex pruned_mutex;
+  const bool less_memory = options.variant == AlignmentVariant::kDijkstraLessMemory;
+  const auto pruned_search = [&](const std::vector<std::string>& names,
+                                 const AlignmentOptions& trace_options) {
+    auto trace = reference.trace;
+    trace.max_time_seconds = trace_options.max_time_seconds;
+    trace.cancelled = trace_options.cancelled;
+    auto outcome = search(names, net, trace);
+    detail::ExternalVariantOutcome out;
+    out.diagnostics = outcome.diagnostics;
+    if (!outcome.found || outcome.alignments.empty()) {
+      // Not found and not stopped: the dispatcher reports the variant
+      // uncomputed, which drops the bundle's answer below.
+      out.capped = outcome.exhausted;
+      out.prefix_markings.assign(names.size() + 1, workflow_marking(bundle_net, options.initial_marking, true));
+    } else {
+      out.cost = outcome.cost;
+      out.moves = outcome.alignments.front();
+      auto marking = workflow_marking(bundle_net, options.initial_marking, true);
+      out.prefix_markings.resize(names.size() + 1);
+      std::size_t position = 0;
+      for (const auto& move : out.moves) {
+        if (move.type != AlignmentMoveType::kModel && position < names.size())
+          out.prefix_markings[position++] = marking;
+        if (move.type != AlignmentMoveType::kLog && move.transition < bundle_net.transitions().size())
+          fire_petri_transition(bundle_net.transitions()[move.transition], marking);
+      }
+      out.prefix_markings[names.size()] = marking;
+    }
+    const std::lock_guard<std::mutex> lock(pruned_mutex);
+    pruned_searches.insert_or_assign(names, std::move(outcome));
+    return out;
+  };
+  auto result = less_memory ? detail::check_alignment_with_search(log, bundle_net, options, pruned_search)
+                            : check_alignment(log, bundle_net, options);
   if (!result.computed || result.variants.empty()) return result;
 
   // One synthetic trace per bundle variant, aligned by the public log
@@ -947,14 +999,6 @@ AlignmentResult reference_log_alignment(const EventLog& log, const PetriNet& net
     }
     variants_log.traces.push_back(std::move(trace));
   }
-  PetriLogAlignmentOptions reference;
-  reference.trace.variant = options.variant;
-  reference.trace.initial_marking = options.initial_marking;
-  reference.trace.final_marking = options.final_marking;
-  reference.trace.max_states = options.max_states;
-  reference.trace.max_time_seconds = options.max_time_seconds;
-  reference.trace.cancelled = options.cancelled;
-  reference.trace.none_activity = options.none_activity;
   // For state-equation A* and DIJKSTRA_NO_HEURISTICS the dispatcher's trace
   // search is the bundle's own: check_alignment with standard costs on the
   // same net (search_options), whose Aligner reads the markings and the
@@ -980,7 +1024,8 @@ AlignmentResult reference_log_alignment(const EventLog& log, const PetriNet& net
   }
   std::vector<PetriTraceAlignment> aligned;
   try {
-    aligned = align_log(variants_log, net, reference, same_search ? &bundle_searches : nullptr);
+    aligned = align_log(variants_log, net, reference,
+                        same_search ? &bundle_searches : less_memory ? &pruned_searches : nullptr);
   } catch (const std::invalid_argument& error) {
     result.computed = false;
     result.exhausted = std::string(error.what()).find("undecided") != std::string::npos;

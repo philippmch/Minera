@@ -62,12 +62,28 @@ function linkPath(x1: number, y1: number, x2: number, y2: number): string {
   return `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
 }
 
-interface Placed {
-  id: number;
-  cx: number;
-  topY: number;
+// A laid-out subtree, relative to its root's centre: the nodes' offsets from
+// their parent and, per depth below the root (0 = the root's own row), the
+// leftmost and rightmost extent of the subtree.
+interface Subtree {
+  node: ProcessTreeNode;
+  w: number;
+  h: number;
+  kind: TreeNodeLayout["kind"];
+  label: string;
+  children: Subtree[];
+  offsets: number[];
+  left: number[];
+  right: number[];
 }
 
+/**
+ * Lays a process tree out top-down. Siblings are packed as close as their
+ * subtrees' outlines allow, depth by depth (round LC): placing every leaf in
+ * a column of its own made a deep tree as wide as all its leaves side by
+ * side (receipt's Inductive tree: 9,300 px, mostly empty, which opened far
+ * wider than its panel and could not be read when fitted).
+ */
 export function computeTreeLayout(
   root: ProcessTreeNode,
   data: MineraExport,
@@ -75,62 +91,65 @@ export function computeTreeLayout(
   const nodes: TreeNodeLayout[] = [];
   const edges: TreeEdgeLayout[] = [];
   let nextId = 0;
-  let cursorX = 0;
 
-  const place = (node: ProcessTreeNode, depth: number): Placed => {
-    const id = nextId++;
-    const y = depth * LEVEL_Y;
+  const build = (node: ProcessTreeNode): Subtree => {
     const children = node.children ?? [];
-
     if (children.length === 0) {
       const isTau = node.operator === "tau";
-      const label = isTau
-        ? "τ"
-        : oneLine(data.activities[node.activity ?? -1]?.name ?? "?");
+      const label = isTau ? "τ" : oneLine(data.activities[node.activity ?? -1]?.name ?? "?");
       const w = isTau ? TAU_W : leafWidth(label);
-      const h = isTau ? TAU_H : LEAF_H;
-      const cx = cursorX + w / 2;
-      cursorX += w + GAP_X;
-      nodes.push({
-        id,
-        kind: isTau ? "tau" : "activity",
-        label,
-        operator: node.operator,
-        x: cx,
-        y,
-        w,
-        h,
-      });
-      return { id, cx, topY: y - h / 2 };
+      return {node, w, h: isTau ? TAU_H : LEAF_H, kind: isTau ? "tau" : "activity", label,
+        children: [], offsets: [], left: [-w / 2], right: [w / 2]};
     }
-
-    const placedChildren = children.map((child) => place(child, depth + 1));
-    const cx =
-      (placedChildren[0].cx + placedChildren[placedChildren.length - 1].cx) / 2;
-    nodes.push({
-      id,
-      kind: "operator",
-      label: OPERATOR_GLYPH[node.operator],
-      operator: node.operator,
-      x: cx,
-      y,
-      w: OP_R * 2,
-      h: OP_R * 2,
-    });
-
-    placedChildren.forEach((child, index) => {
-      edges.push({
-        key: `${id}-${child.id}`,
-        path: linkPath(cx, y + OP_R, child.cx, child.topY),
-        // For a loop the first child is the "do" body; the rest are redo paths.
-        redo: node.operator === "loop" && index > 0,
+    const built = children.map(build);
+    const offsets: number[] = [];
+    const left: number[] = [];
+    const right: number[] = [];
+    built.forEach((child, index) => {
+      let offset = 0;
+      if (index > 0) {
+        offset = -Infinity;
+        for (let k = 0; k < child.left.length && k < right.length; k++)
+          offset = Math.max(offset, right[k] - child.left[k] + GAP_X);
+        // Siblings keep their order even where their outlines would allow less.
+        offset = Math.max(offset, offsets[index - 1] + GAP_X);
+      }
+      offsets.push(offset);
+      child.left.forEach((value, k) => {
+        if (k >= left.length) left.push(value + offset);
+        else left[k] = Math.min(left[k], value + offset);
+      });
+      child.right.forEach((value, k) => {
+        if (k >= right.length) right.push(value + offset);
+        else right[k] = Math.max(right[k], value + offset);
       });
     });
-
-    return { id, cx, topY: y - OP_R };
+    const middle = (offsets[0] + offsets[offsets.length - 1]) / 2;
+    return {node, w: OP_R * 2, h: OP_R * 2, kind: "operator", label: OPERATOR_GLYPH[node.operator],
+      children: built, offsets: offsets.map((offset) => offset - middle),
+      left: [-OP_R, ...left.map((value) => value - middle)],
+      right: [OP_R, ...right.map((value) => value - middle)]};
   };
 
-  place(root, 0);
+  const place = (subtree: Subtree, x: number, depth: number): { id: number; topY: number } => {
+    const id = nextId++;
+    const y = depth * LEVEL_Y;
+    nodes.push({id, kind: subtree.kind, label: subtree.label, operator: subtree.node.operator,
+      x, y, w: subtree.w, h: subtree.h});
+    subtree.children.forEach((child, index) => {
+      const childX = x + subtree.offsets[index];
+      const placed = place(child, childX, depth + 1);
+      edges.push({
+        key: `${id}-${placed.id}`,
+        path: linkPath(x, y + OP_R, childX, placed.topY),
+        // For a loop the first child is the "do" body; the rest are redo paths.
+        redo: subtree.node.operator === "loop" && index > 0,
+      });
+    });
+    return {id, topY: y - subtree.h / 2};
+  };
+
+  place(build(root), 0, 0);
 
   let minX = Infinity;
   let maxX = -Infinity;
