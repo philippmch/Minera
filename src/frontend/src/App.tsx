@@ -327,7 +327,9 @@ export default function App() {
       const sameModel = importedModelGuard(minerId);
       // The backend, like the reference, has no time limit by default; the app
       // gives an unset global timeout its own budget so a hard model cannot hang the view.
-      const result = await alignModel(minerId, withAlignmentTimeBudget(options), signal); assertMiningSourceBinding(sourceId, liveSource.current, generation, cacheGeneration.current); sameModel();
+      // A case that needs more search states than the limit is set aside
+      // instead of leaving every other case unaligned (the result lists it).
+      const result = await alignModel(minerId, withAlignmentTimeBudget({ ...options, skip_unaligned: true }), signal); assertMiningSourceBinding(sourceId, liveSource.current, generation, cacheGeneration.current); sameModel();
       // A search a time limit stopped may finish on another try (on a less
       // loaded machine, say), so it is not cached and reopening the view asks
       // again. Older servers do not say which bound

@@ -1043,8 +1043,24 @@ class Replayer {
 
   // Activities whose transitions can be enabled from `marking` (possibly after
   // firing silent transitions) — the model's allowed next observable steps.
+  // `cache`, when given, keeps the complete answer of every marking asked so
+  // far: a silent search that meets one of them takes its activities and does
+  // not expand it again (everything silently reachable from it is covered).
+  using EnabledActivitiesCache =
+      std::unordered_map<Marking, std::unordered_set<std::size_t>, MarkingHash>;
   [[nodiscard]] std::unordered_set<std::size_t> enabled_activities(
-      const Marking& marking) const {
+      const Marking& marking, EnabledActivitiesCache* cache = nullptr) const {
+    if (cache) {
+      if (const auto hit = cache->find(marking); hit != cache->end()) return hit->second;
+      auto acts = enabled_activities_uncached(marking, cache);
+      cache->emplace(marking, acts);
+      return acts;
+    }
+    return enabled_activities_uncached(marking, nullptr);
+  }
+
+  [[nodiscard]] std::unordered_set<std::size_t> enabled_activities_uncached(
+      const Marking& marking, const EnabledActivitiesCache* cache) const {
     // When every silent transition moves a single token (one input, one
     // output) and every visible transition needs a single place, tokens
     // wander the silent structure independently and the closure is exact and
@@ -1103,25 +1119,78 @@ class Replayer {
       }
     };
 
+    // Only silent transitions that can feed, through further silent ones, an
+    // input place of a still-open candidate are worth firing: on a net
+    // without reset or inhibitor arcs, dropping every other silent firing
+    // from a run leaves it fireable (they only take tokens, and put tokens
+    // where no later useful firing reads). Concurrent optional branches
+    // otherwise multiply the closure by every unrelated interleaving.
+    std::vector<std::size_t> useful;
+    if (extended_arcs_) {
+      useful = silent_transitions_;
+    } else {
+      std::vector<char> relevant(marking.size(), 0);
+      for (const std::size_t a : remaining)
+        for (const std::size_t t : transitions_by_activity_[a])
+          for (const std::size_t place : net_.transitions()[t].inputs)
+            if (place < relevant.size()) relevant[place] = 1;
+      std::vector<char> taken(silent_transitions_.size(), 0);
+      for (bool grew = true; grew;) {
+        grew = false;
+        for (std::size_t i = 0; i < silent_transitions_.size(); ++i) {
+          if (taken[i]) continue;
+          const auto& transition = net_.transitions()[silent_transitions_[i]];
+          const bool feeds = std::any_of(
+              transition.outputs.begin(), transition.outputs.end(),
+              [&](std::size_t place) { return place < relevant.size() && relevant[place]; });
+          if (!feeds) continue;
+          taken[i] = 1;
+          grew = true;
+          for (const std::size_t place : transition.inputs)
+            if (place < relevant.size()) relevant[place] = 1;
+        }
+      }
+      for (std::size_t i = 0; i < silent_transitions_.size(); ++i)
+        if (taken[i]) useful.push_back(silent_transitions_[i]);
+    }
+
+    // Depth first: a candidate behind a join of several branches is met after
+    // one firing per branch rather than after every shallower interleaving.
+    // The answer is the same set either way; only an early stop comes sooner.
     std::unordered_set<Marking, MarkingHash> seen{marking};
-    std::queue<Marking> frontier;
-    frontier.push(marking);
+    std::vector<Marking> frontier;
+    frontier.push_back(marking);
     std::size_t expanded = 0;
     const std::size_t budget = detail::enabled_search_budget();
     while (!frontier.empty() && !remaining.empty()) {
       // Candidates are still open and markings are still unexplored: a
       // partial set would understate escaping edges, so refuse to answer.
       if (expanded++ >= budget) throw detail::SilentSearchBudgetExhausted();
-      const Marking current = std::move(frontier.front());
-      frontier.pop();
-      for (const std::size_t s : silent_transitions_) {
+      const Marking current = std::move(frontier.back());
+      frontier.pop_back();
+      for (const std::size_t s : useful) {
         if (!enabled(current, s)) continue;
         Marking next = current;
         fire_marking(next, s);
         if (!seen.insert(next).second) continue;
+        if (cache) {
+          if (const auto known = cache->find(next); known != cache->end()) {
+            for (std::size_t i = 0; i < remaining.size();) {
+              if (known->second.count(remaining[i])) {
+                acts.insert(remaining[i]);
+                remaining[i] = remaining.back();
+                remaining.pop_back();
+              } else {
+                ++i;
+              }
+            }
+            if (remaining.empty()) break;
+            continue;  // its whole silent closure is already accounted for
+          }
+        }
         collect(next);
         if (remaining.empty()) break;
-        frontier.push(std::move(next));
+        frontier.push_back(std::move(next));
       }
     }
     return acts;
@@ -3323,17 +3392,15 @@ double compute_alignment_precision(
 
   // Distinct prefixes routinely align to the same marking; cache the costly
   // enabled-activities closure per marking.
-  std::unordered_map<Marking, std::unordered_set<std::size_t>, MarkingHash>
-      enabled_cache;
+  Replayer::EnabledActivitiesCache enabled_cache;
 
   std::uint64_t enabled_total = 0;
   std::uint64_t escaping_total = 0;
   for (const auto& node : nodes) {
     std::unordered_set<std::size_t> enabled;
     for (const auto& marking : node.markings) {
-      const auto [it, inserted] = enabled_cache.try_emplace(marking);
-      if (inserted) it->second = replayer.enabled_activities(marking);
-      enabled.insert(it->second.begin(), it->second.end());
+      const auto acts = replayer.enabled_activities(marking, &enabled_cache);
+      enabled.insert(acts.begin(), acts.end());
     }
     std::uint64_t escaping = 0;
     for (const std::size_t a : enabled) {
@@ -3864,6 +3931,7 @@ class Aligner {
     if (const auto cost = shortest_model_run(options, deadline, preflight_exhausted)) {
       reachable_ = true;
       empty_run_cost_ = *cost;
+      empty_run_cost_exact_ = true;
     } else if (preflight_exhausted) {
       // Silent cycles that pump tokens (weighted arcs) make the uniform-cost
       // run unbounded; retry as A* over markings that can still reach the
@@ -3919,6 +3987,13 @@ class Aligner {
         options.cost_profile == AlignmentCostProfile::kStandard ? 10000.0 : 1.0);
     const double silent_default = options.default_silent_cost.value_or(
         options.cost_profile == AlignmentCostProfile::kStandard ? 1.0 : 0.0);
+    // Unit costs (visible 1, silent 0) are what the preflight's uniform-cost
+    // search already priced: reuse its cheapest run instead of searching the
+    // model's markings again (a near-flower net has millions of free ones).
+    if (empty_run_cost_exact_ && !options.model_cost_function &&
+        options.model_costs.empty() && options.model_costs_by_transition.empty() &&
+        model_default == 1.0 && silent_default == 0.0)
+      return static_cast<double>(empty_run_cost_);
     auto transition_cost = [&](std::size_t t) {
       const auto& tr = net_.transitions()[t];
       const std::string name = tr.silent() ? std::string{} : net_.activities()[*tr.activity];
@@ -5518,6 +5593,9 @@ class Aligner {
   bool reachable_ = false;
   bool reachability_exhausted_ = false;
   std::uint64_t empty_run_cost_ = 0;
+  // Whether empty_run_cost_ came from the uniform-cost search (the cheapest
+  // run at visible 1, silent 0) rather than a pruned or breadth-first retry.
+  bool empty_run_cost_exact_ = false;
   // marking_equation_describes_firing(net_): the LP bounds are admissible.
   bool marking_equation_ = true;
   // Per-transition sparse LP column for the marking-equation heuristic:
@@ -7163,6 +7241,7 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     return configured;
   };
   std::vector<std::vector<Marking>> variant_markings;
+  std::vector<std::size_t> aligned_index;  // variants with an alignment, in order
   variant_markings.reserve(variants.size());
   double total_worst = 0.0;
   double weighted_empty = 0.0;
@@ -7218,7 +7297,18 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       variants.size() >= kParallelAlignmentVariants && hardware_threads > 1 &&
       !options.model_cost_function && !options.sync_cost_function &&
       !options.trace_cost_function;
+  // With skip_unaligned_variants a variant stopped by its own bound (states,
+  // or its per-trace time) is set aside; running out of the total time or a
+  // cancellation still stops the whole log.
+  const auto variant_may_stop = [&](const AlignmentOptions& trace_options) {
+    if (!options.skip_unaligned_variants) return false;
+    if (trace_options.cancelled && trace_options.cancelled()) return false;
+    return !(options.max_total_time_seconds > 0.0 &&
+             std::chrono::duration<double>(std::chrono::steady_clock::now() - total_start)
+                     .count() >= options.max_total_time_seconds);
+  };
   struct PrecomputedVariant {
+    bool set_aside = false;  // capped, and variant_may_stop allowed going on
     bool stopped = false;  // out of total time or cancelled before it began
     std::exception_ptr error;
     Aligner::ConfiguredOutcome outcome;
@@ -7267,7 +7357,9 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
           slot.time_limit = trace_options.max_time_seconds;
           slot.start = std::chrono::steady_clock::now();
           slot.outcome = align_variant(variants[index], trace_options);
-          if (slot.outcome.invalid_cost || slot.outcome.primary.capped) stop_at(index);
+          if (slot.outcome.primary.capped) slot.set_aside = variant_may_stop(trace_options);
+          if (slot.outcome.invalid_cost || (slot.outcome.primary.capped && !slot.set_aside))
+            stop_at(index);
         } catch (...) {
           slot.error = std::current_exception();
           stop_at(index);
@@ -7359,6 +7451,12 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       result.exhausted = false;
       return result;
     }
+    if (configured.primary.capped && !configured.invalid_cost &&
+        (parallel_variants ? precomputed[variant_index].set_aside : variant_may_stop(trace_options))) {
+      result.unaligned_variants.push_back(
+          {variant.names, variant.count, out_of_time(trace_start, trace_options.max_time_seconds)});
+      continue;
+    }
     if (configured.primary.capped) {
       result.computed = false;
       result.exhausted = true;
@@ -7398,13 +7496,30 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       item.optimal_alignments.push_back(std::move(alt));
     result.variants.push_back(std::move(item));
     variant_markings.push_back(std::move(configured.primary.prefix_markings));
+    aligned_index.push_back(variant_index);
+  }
+  if (result.variants.empty() && !result.unaligned_variants.empty()) {
+    // Nothing could be aligned: the log is as uncomputed as without the option.
+    result.computed = false;
+    result.exhausted = true;
+    result.time_limit_reached = std::all_of(
+        result.unaligned_variants.begin(), result.unaligned_variants.end(),
+        [](const auto& item) { return item.time_limit_reached; });
+    return result;
   }
   result.fitness = total_worst <= 1e-12
                      ? 1.0
                      : std::clamp(1.0 - result.total_cost / total_worst, 0.0, 1.0);
   const Replayer replayer(net, options.initial_marking, options.final_marking);
   try {
-    result.precision = compute_alignment_precision(variants, variant_markings, replayer);
+    if (result.unaligned_variants.empty()) {
+      result.precision = compute_alignment_precision(variants, variant_markings, replayer);
+    } else {
+      std::vector<Variant> aligned;
+      aligned.reserve(aligned_index.size());
+      for (const std::size_t index : aligned_index) aligned.push_back(variants[index]);
+      result.precision = compute_alignment_precision(aligned, variant_markings, replayer);
+    }
   } catch (const detail::SilentSearchBudgetExhausted&) {
     result.precision = std::numeric_limits<double>::quiet_NaN();
     result.precision_computed = false;

@@ -1953,6 +1953,7 @@ export function alignmentQuery(options: AlignmentOptions = {}): string {
   add("model_cost", options.model_cost);
   add("silent_model_cost", options.silent_model_cost);
   add("sync_cost", options.sync_cost);
+  if (options.skip_unaligned !== undefined) add("skip_unaligned", options.skip_unaligned);
   if (options.activity_attribute !== undefined) {
     const value = options.activity_attribute.trim();
     if (!value) throw new Error("activity_attribute must not be empty");

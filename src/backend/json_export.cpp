@@ -2058,6 +2058,24 @@ void write_alignments(std::ostream& out,
   write_json_string(out, alignments.activity_attribute.empty()
                              ? "concept:name"
                              : alignments.activity_attribute);
+  // Variants set aside at their search bound (skip_unaligned_variants);
+  // absent when none was, so default answers keep their shape.
+  if (!alignments.unaligned_variants.empty()) {
+    std::uint64_t unaligned_traces = 0;
+    out << ", \"unaligned_variants\": [";
+    for (std::size_t i = 0; i < alignments.unaligned_variants.size(); ++i) {
+      const auto& item = alignments.unaligned_variants[i];
+      unaligned_traces += item.count;
+      out << (i ? ", " : "") << "{\"activity_names\": [";
+      for (std::size_t j = 0; j < item.activities.size(); ++j) {
+        if (j) out << ", ";
+        write_activity_label(out, item.activities[j]);
+      }
+      out << "], \"count\": " << item.count << ", \"time_limit_reached\": "
+          << (item.time_limit_reached ? "true" : "false") << '}';
+    }
+    out << "], \"unaligned_traces\": " << unaligned_traces;
+  }
   out
       << ", \"diagnostics\": {\"visited_states\": "
       << alignments.diagnostics.visited_states

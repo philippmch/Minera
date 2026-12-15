@@ -844,6 +844,14 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_alignment_free_runs_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_alignment_free_runs_tests COMMAND minera_alignment_free_runs_tests)
 
+  add_executable(minera_alignment_set_aside_tests
+    src/backend/tests/test_alignment_set_aside.cpp
+  )
+  target_link_libraries(minera_alignment_set_aside_tests PRIVATE minera::core)
+  target_compile_features(minera_alignment_set_aside_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_alignment_set_aside_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_alignment_set_aside_tests COMMAND minera_alignment_set_aside_tests)
+
   add_executable(minera_token_replay_transport_tests
     src/backend/tests/test_token_replay_transport.cpp
   )

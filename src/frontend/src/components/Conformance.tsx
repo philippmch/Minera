@@ -9,6 +9,7 @@ import {OriginalEditDistanceWorkspace} from "./OriginalEditDistanceWorkspace";
 import {LiteralControlsPanel} from "./LiteralControlsPanel";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
+  type UnalignedVariant,
   type Alignments as AlignmentsResult,
   type AlignmentMove,
   type AlignmentDiagnostics,
@@ -86,6 +87,10 @@ const IMPORTED = "imported";
 // One decimal, but a score short of a bound never prints as the bound: 0.9997
 // is "99.97%", not a perfect "100.0%" next to deviating traces.
 export const percent = (value: number) => {
+  // pm4py's less-memory search with standard costs can score a case below 0
+  // (its cost over the cheapest model run alone); the exact value is no
+  // percentage anyone can read, so it shows as such.
+  if (value < 0) return "below 0%";
   const shown = (value * 100).toFixed(1);
   if ((shown === "100.0" && value < 1) || (shown === "0.0" && value > 0)) {
     for (let digits = 2; digits <= 3; digits += 1) {
@@ -2457,6 +2462,34 @@ function alignmentDiagnosticItems(diagnostics?: AlignmentDiagnostics) {
   ].filter((item): item is [string, number] => item[1] !== undefined);
 }
 
+// The cases whose alignment search stopped at its bound: what the numbers
+// leave out, and the setting that brings them in.
+export function UnalignedNotice({ unaligned, unalignedCases, alignedCases }: {
+  unaligned: UnalignedVariant[];
+  unalignedCases: number;
+  alignedCases: number;
+}) {
+  const byTime = unaligned.filter((v) => v.time_limit_reached).length;
+  const bound = byTime === 0 ? "the state limit" : byTime === unaligned.length ? "the per-trace timeout" : "the state limit or the per-trace timeout";
+  const setting = byTime === 0 ? "State limit" : byTime === unaligned.length ? "Per-trace timeout" : "State limit and Per-trace timeout";
+  const longest = Math.max(...unaligned.map((v) => v.activity_names.length));
+  const one = unalignedCases === 1;
+  return (
+    <div className="conf-notice" role="status">
+      <span className="conf-notice-mark">⚠</span>
+      <p>
+        <strong>
+          {one ? "1 case" : `${numberFormat.format(unalignedCases)} cases`} could not be aligned
+        </strong>{" "}
+        within {bound}{unaligned.length > 1 ? ` (${numberFormat.format(unaligned.length)} distinct paths, the longest ${numberFormat.format(longest)} events)` : ` (${numberFormat.format(longest)} events)`}, so
+        fitness, precision and the alignments below cover the other{" "}
+        {numberFormat.format(alignedCases)} {alignedCases === 1 ? "case" : "cases"}. Raise <strong>{setting}</strong> under
+        Alignment settings, below the results, to include {one ? "it" : "them"}; a higher limit takes more memory and time.
+      </p>
+    </div>
+  );
+}
+
 // Renders a computed alignment result: cost-based gauges and, per deviating
 // variant, the optimal alignment move by move so a log-only insertion or a
 // model-only skip is visible at a glance.
@@ -2473,6 +2506,10 @@ export function AlignmentResultView({
       : 1;
   const deviating = alignments.variants.filter((v) => v.cost > 0);
   const deviationRows = deviatingActivities(alignments.activity_deviations);
+  const unaligned = alignments.unaligned_variants ?? [];
+  const unalignedCases = alignments.unaligned_traces ?? unaligned.reduce((sum, v) => sum + v.count, 0);
+  const alignedCases = Math.max(0, alignments.trace_count - unalignedCases);
+  const negativeScores = (alignments.fitness ?? 0) < 0 || alignments.variants.some((v) => v.fitness < 0);
 
   const metrics: Gauge[] = [
     alignmentFitnessGauge(alignments.fitness, alignments.fitting_traces, alignments.trace_count,
@@ -2489,12 +2526,26 @@ export function AlignmentResultView({
       value: fittingShare,
       hint: `${numberFormat.format(alignments.fitting_traces)} of ${numberFormat.format(
         alignments.trace_count,
-      )} cases align with zero cost.`,
+      )} cases align with zero cost${unalignedCases > 0 ? ` (${numberFormat.format(unalignedCases)} could not be aligned)` : ""}.`,
     },
   ];
 
   return (
     <div className="conformance reveal">
+      {unaligned.length > 0 && <UnalignedNotice unaligned={unaligned} unalignedCases={unalignedCases} alignedCases={alignedCases} />}
+      {negativeScores && (
+        <div className="conf-notice" role="note">
+          <span className="conf-notice-mark">ⓘ</span>
+          <p>
+            <strong>Some scores are below 0%.</strong> With standard costs the
+            less-memory search, as in pm4py, weighs a case's cost only against
+            the cheapest run through the model and leaves the case's own steps
+            out, so a case that deviates a lot scores below zero. Legacy unit
+            costs, or the State-equation A* variant, score every case from 0% to
+            100%.
+          </p>
+        </div>
+      )}
       {alignments.activity_attribute &&
         alignments.activity_attribute !== "concept:name" && (
           <p className="conf-inline-note">
@@ -2510,8 +2561,9 @@ export function AlignmentResultView({
           <div className="panel-head">
             <h2>Deviating activities</h2>
             <span className="panel-meta">
-              across all {numberFormat.format(alignments.trace_count)} cases,
-              worst first
+              {unalignedCases > 0
+                ? `across the ${numberFormat.format(alignedCases)} aligned cases, worst first`
+                : `across all ${numberFormat.format(alignments.trace_count)} cases, worst first`}
             </span>
           </div>
           <table className="activity-table deviation-table">
@@ -2597,7 +2649,10 @@ export function AlignmentResultView({
               return (
                 <li className="variant" key={index}>
                   <div className="variant-top">
-                    <span className={`conf-pill ${grade(variant.fitness)}`}>
+                    <span
+                      className={`conf-pill ${grade(variant.fitness)}`}
+                      title={variant.fitness < 0 ? `pm4py's score: ${(variant.fitness * 100).toFixed(1)}%` : undefined}
+                    >
                       {percent(variant.fitness)}
                     </span>
                     <span className="variant-count">

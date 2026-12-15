@@ -3282,6 +3282,12 @@ export interface AlignmentOptions {
   sync_cost?: number;
   /** Event field used to form alignment variants. */
   activity_attribute?: string;
+  /**
+   * Set aside a case whose search reaches the state limit (or its per-trace
+   * timeout) instead of leaving the whole log unaligned; the answer lists it
+   * under unaligned_variants. Legacy unit costs only.
+   */
+  skip_unaligned?: boolean;
 }
 
 export const DEFAULT_ALIGNMENT_OPTIONS: Required<Pick<AlignmentOptions, "variant" | "cost_profile">> = {
@@ -3387,6 +3393,20 @@ export interface Alignments {
   activity_deviations?: ActivityDeviation[];
   /** Event field used to form alignment variants; absent in older exports. */
   activity_attribute?: string;
+  /**
+   * With skip_unaligned: the paths whose search stopped at its bound, left
+   * out of fitness, precision and variants. Absent when every case aligned.
+   */
+  unaligned_variants?: UnalignedVariant[];
+  /** Cases behind unaligned_variants. */
+  unaligned_traces?: number;
+}
+
+export interface UnalignedVariant {
+  activity_names: string[];
+  count: number;
+  /** True when its per-trace timeout stopped it rather than the state limit. */
+  time_limit_reached: boolean;
 }
 
 /** One directly-follows succession (b follows a); indexes into activities. */

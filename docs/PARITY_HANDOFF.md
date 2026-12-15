@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LC (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LD (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,69 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LD, the twenty-fourth usability round: the alignments behind
+"Check this model" on models with much concurrency. LC's CI run 49625522293
+was green on Linux, macOS, the frontend, Python and parity at the start
+(Windows still running).
+
+- Alignment precision (`compute_alignment_precision`): the activities a
+  marking enables after silent moves came from a breadth-first walk over
+  every silent interleaving, once per distinct marking. On a near-flower
+  Inductive model (BPIC 2020 permits) that walk was most of the 24 s
+  check. `Replayer::enabled_activities` now (1) keeps the answer of every
+  marking asked (`EnabledActivitiesCache`) and stops at a marking it
+  already knows, (2) fires only silent transitions that can feed, through
+  further silent ones, an input place of a candidate still open (sound on
+  nets without reset or inhibitor arcs: the other firings only take tokens
+  and put them where no useful firing reads), and (3) walks depth first,
+  so an activity behind a join is met after one firing per branch. The
+  answer is the same set; only the work changes.
+- `weighted_empty_run_cost` with unit costs (visible 1, silent 0, no
+  overrides) reuses the preflight's uniform-cost search
+  (`empty_run_cost_exact_`) instead of searching the model's markings a
+  second time. BPIC 2020 permits against its Inductive model: 24.4 s ->
+  1.8 s, fitness 1 and precision 0.0792 unchanged; receipt, running
+  example, Sepsis, BPIC 2013 closed and billing give identical answers
+  (Inductive and Heuristics, legacy and standard costs), Sepsis Inductive
+  0.46 -> 0.11 s.
+- Heuristic Miner models with legacy costs (the app's default): on Sepsis
+  one 118-event case of 846 needed more than the 200,000-state bound, and
+  the whole log came back "alignments unavailable" though every other case
+  aligned within seconds (receipt: one case of 1,434). The Heuristic Miner
+  is the "best balance" row of the model table, so it is the model people
+  check first. New `AlignmentOptions::skip_unaligned_variants` (request
+  `skip_unaligned=true`, sent by the app's Alignments view): a variant
+  whose search stops at its own bound (states or per-trace time) is set
+  aside in `AlignmentResult::unaligned_variants` (JSON `unaligned_variants`
+  and `unaligned_traces`, absent when empty); fitness, precision, the
+  variants and the deviation table cover the aligned cases, exactly as if
+  the log had not held the others. Out of total time, a cancellation, or
+  every variant capped still leaves the log uncomputed; without the option
+  nothing changes. Sepsis: 844 of 846 cases in 4.6 s (fitness 0.678,
+  precision 0.823), receipt 1,433 of 1,434 in 2.2 s; billing still runs out
+  of its 60 s (84 variants capped). The view says how many cases were left
+  out, how long the longest is, and that State limit (or Per-trace timeout)
+  under Alignment settings brings them in (`UnalignedNotice`).
+- Scores below 0%: with standard costs the less-memory search, as in
+  pm4py, divides a case's cost by the cheapest model run alone, so Sepsis
+  against its Heuristics net showed pills of "-1100.0%". `percent()` now
+  prints any negative score as "below 0%" (pm4py's value stays in the
+  pill's title) and the result explains it once, naming legacy costs or
+  state-equation A* for a 0-100% score.
+- The model table ("How well each model fits the log") says its scores
+  come from token replay, which is forgiving, so a model's alignment
+  fitness can come out lower (Sepsis Heuristics: 90% vs 68%).
+
+Checks: vitest 10,942/10,942 (265 files) incl. `tests/usability-ld.test.ts`;
+tsc clean; full build + ctest 787/787 incl. `minera_alignment_set_aside_tests`;
+fixture replay 2,673 unchanged. Harness: review-harness/round-ld/round-ld.tgz.
+
+Next round (LE): keep walking. Ideas: the legacy search on unbounded
+Heuristics nets still exhausts on billing (each capped variant burns its
+200,000 states; the state-equation A* takes 85 s on Sepsis, all LP);
+standard less-memory on billing's Inductive model takes 21 s; walk views
+not opened since KP (Clustering, Search and embeddings) on BPIC 2013.
 
 Round LC, the twenty-third usability round: alignments of logs whose traces
 fit, the mine admission estimate, and the process tree's width. LB's CI run

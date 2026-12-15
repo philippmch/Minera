@@ -14462,6 +14462,15 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
     };
     auto options = minera::parse_alignment_params(lookup, present);
     options.cancelled = connection_cancel_hook(request);
+    // The app asks for the cases that can be aligned when a few cannot
+    // (round LD): a long case on a model with much concurrency can need more
+    // states than the bound while every other case aligns in seconds.
+    if (audited_has_param(request, "skip_unaligned")) {
+      const auto value = audited_param_value(request, "skip_unaligned");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("skip_unaligned: expected true or false");
+      options.skip_unaligned_variants = value == "true";
+    }
     // A supplied model aligns with the reference's public default variant
     // (state-equation A*) unless alignment_variant chose another.
     if (miner == "imported" && !present("alignment_variant"))

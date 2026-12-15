@@ -706,6 +706,12 @@ struct AlignmentOptions {
   // The reference dispatcher's trace label for Python's None
   // (PetriTraceAlignmentOptions::none_activity; empty: none).
   std::string none_activity;
+  // When set, a variant whose search stops at its state or per-trace time
+  // bound is set aside (AlignmentResult::unaligned_variants) instead of
+  // leaving the whole log uncomputed: fitness, precision and the variants
+  // then cover the cases that were aligned. Out of total time or cancelled
+  // still stops everything. Off by default (the reference's all-or-nothing).
+  bool skip_unaligned_variants = false;
 };
 
 struct AlignmentDiagnostics {
@@ -775,6 +781,14 @@ struct AlignmentResult {
   std::vector<VariantAlignment> variants;  // worst-fitting first
   // Event field used to form alignment variants.
   std::string activity_attribute = "concept:name";
+  // With AlignmentOptions::skip_unaligned_variants: the variants whose search
+  // stopped at its bound, in log order (fitness and precision leave them out).
+  struct UnalignedVariant {
+    std::vector<std::string> activities;
+    std::uint64_t count = 0;
+    bool time_limit_reached = false;
+  };
+  std::vector<UnalignedVariant> unaligned_variants;
 };
 
 // Replays each trace variant (a sequence of activity names) against the net
