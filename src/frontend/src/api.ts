@@ -1820,8 +1820,32 @@ export interface MineResponseOptions {
   onPosting?: () => void;
 }
 
-/** Upload the unchanged original file and retain typed source-only outcomes. */
+/** The server's default ceiling for xes_max_decompressed_bytes (--max-xes-decompressed-bytes). */
+export const GZIP_XES_CEILING_BYTES = 2147483648;
+
+/**
+ * Upload the unchanged original file and retain typed source-only outcomes.
+ * A .xes.gz asks for the server's ceiling as its expansion bound instead of the
+ * request default (256 MiB): the upload limit itself tells users to compress
+ * large XES logs, and the mining memory budget still refuses a log too large to
+ * mine. A server started with a lower ceiling gets the request default again.
+ */
 export async function mineActiveDataset(
+  file: File,
+  options: MineOptions & MineResponseOptions = {},
+  signal?: AbortSignal,
+): Promise<ActiveDatasetResult> {
+  const raise = /\.xes\.gz$/i.test(file.name) && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
+  if (!raise) return mineActiveDatasetOnce(file, options, signal);
+  try {
+    return await mineActiveDatasetOnce(file, {...options, xesMaxDecompressedBytes: GZIP_XES_CEILING_BYTES}, signal);
+  } catch (cause) {
+    if (!(cause instanceof Error && /xes_max_decompressed_bytes \d+ is above the server's ceiling/.test(cause.message)) || signal?.aborted) throw cause;
+    return mineActiveDatasetOnce(file, {...options, miningRequestId: undefined, waitForCanceledMine: false}, signal);
+  }
+}
+
+async function mineActiveDatasetOnce(
   file: File,
   options: MineOptions & MineResponseOptions = {},
   signal?: AbortSignal,

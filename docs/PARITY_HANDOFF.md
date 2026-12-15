@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KP (2026-11-05 to 2026-12-14, cloud container)
+## Review-fix loop, rounds T–KQ (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,77 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KQ, the eleventh usability round: Query and filter, Transform and
+Anonymize with real logs (receipt.xes, a Disco-style CSV, roadtraffic,
+teleclaims), the Event log and opening on BPIC 2017's offer log (pm4py's
+tests/compressed_input_data/05_bpic2017.xes.gz: 42,995 cases, 193,849
+events, 110 MB XES), the Process map's performance mode and OCEL with
+recruiting-red.jsonocel and ocel20_example (no larger OCEL 2.0 file is
+reachable from the container: ocel-standard.org and zenodo are blocked).
+KO's CI run 49407623430 was green; KP's 49414752270 had Linux, frontend,
+Python and parity green, Windows and macOS still running.
+
+- Anonymize: step 2 (PRIPEL) always failed with "pripel_blocklist:
+  expected a value" unless an attribute was listed: an empty list is now
+  left out. Step 1 opened on a path length of min(20, longest case), and
+  SaCoFa's prefix tree grows with every step (receipt: k=8 0.5 s, 10 2.5 s,
+  12 20 s, 14 45 s, 20 over 5 minutes, and the server kept computing after
+  the tab gave up). It now starts at 8 with a sentence on the cost; the
+  output limits start at 100,000 (1,000 capped receipt's release), the
+  safety-bound refusals say what to lower, the release opens with a
+  sentence ("1,434 cases in the source, 3,712 released with 1,535
+  distinct paths ...") and lists paths by frequency. Method, ε and path
+  length stay visible; the rest folds under "More ... settings".
+- Query and filter opened on "SELECT * FROM dataframe LIMIT 100" behind
+  engine fields. It now offers ready-made questions (how often each
+  activity happens, which cases take longest, who does the most work, how
+  cases end), "Keep cases that contain / never contain <activity>" and
+  "Keep cases that take longer than N days" (`query-starters.ts`; the
+  roles come from XES names or common CSV headers such as "Case ID"),
+  clickable column names that insert at the cursor, results without the
+  internal index column and with float tails shortened, and "Open these
+  cases as a new log" as the main action (named "receipt - query.xes").
+  Summaries hide the filter controls. Engine, row limit, native options
+  and reload fold under "Query settings".
+- Large logs: a plain XES over 128 MiB is refused with "compress it as
+  .xes.gz", and the .xes.gz was then refused at 256 MiB decompressed with
+  a server flag to raise. A .xes.gz upload now asks for the server's
+  ceiling (2 GiB) and falls back on a server started with a lower one, so
+  the memory budget decides with its plain MINE_LIMIT message. BPIC 2017
+  offers opens in 18-21 s (progress shows its stages); 3x that log (580k
+  events) needs about 12.5 GB by the server's estimate and is refused on a
+  16 GB machine.
+- Process map performance mode only changed the header on maps with over
+  80 edges (no labels). Edges are now coloured by mean wait (rank buckets,
+  grey to copper), the 12 steps with the most total waiting carry their
+  time, a legend explains it, and the header reads "cases take 47.8m
+  typically, 5.4d on average · a new case every 8.0h".
+- OCEL: the object-centric DFG drew every flow in ink with no object
+  types in sight. Flows take their object type's colour (colour-blind-safe
+  set, `object-type-colors.ts`), a legend lists the types and shows one
+  type's flows alone on click, and the selectors/metric options fold under
+  "Model settings" so the graph is visible on open.
+
+Seen, not changed (next candidates): the cases the Event log, Dotted
+chart and Timing load from GET /api/traces carry every parity detail
+(about 1.5 KB per event: 368 MB of JSON for BPIC 2017 offers, 662 MB JS
+heap), so a log above roughly 300k events would pass the server's memory
+budget on a big machine but hit the browser's 512 MB string limit. A
+compact trace payload for display (exports would refetch the full one)
+or server-side paging would fix it. Mining peaks at about 18 KB per event
+(3.5 GB for 194k events), spread over many stages (frame conversion,
+footprints, performance, conformance); heaptrack would show the biggest.
+Transform's feature matrices work and are fast (receipt 0.35 s); the hub
+is still expert-shaped.
+
+Checks: vitest 10,839/10,839 incl. `tests/usability-kq.test.ts`; tsc clean; frontend
+only, no server or core change.
+
+Next round (KR): keep walking. Ideas: the compact trace payload above;
+Transform's other groups (Prepare logs, Relate logs) with real logs; the
+OCEL analysis tab (feature matrices form) as a plain overview of objects
+and events; Ask a model; narrow windows on the new Query layout.
 
 Round KP, the tenth usability round: Conformance's model quality, Clustering,
 Search and embeddings, and Timing with real logs (receipt.xes,

@@ -32,7 +32,7 @@ export function variantOptions(form: VariantForm): TraceVariantQueryOptions {
   return { tvq_variant: form.variant, tvq_epsilon: epsilon(form.epsilon), tvq_k: integer(form.length, "Maximum prefix length", 0, 100), tvq_p: integer(form.threshold, "Prune threshold", 1, Number.MAX_SAFE_INTEGER), tvq_secure_random: form.noise === "secure", tvq_seed: form.noise === "seeded" ? integer(form.seed, "Seed", 0, Number.MAX_SAFE_INTEGER) : 0, tvq_max_output_traces: integer(form.traces, "Output trace limit", 1, 100000), tvq_max_output_variants: integer(form.variants, "Candidate variant limit", 1, 100000) };
 }
 export function attributeOptions(form: PripelForm): PripelOptions {
-  return { pripel_epsilon: epsilon(form.epsilon), pripel_secure_random: form.noise === "secure", pripel_seed: form.noise === "seeded" ? integer(form.seed, "Seed", 0, Number.MAX_SAFE_INTEGER) : 0, pripel_max_output_traces: integer(form.traces, "Output trace limit", 1, 100000), pripel_max_distance: integer(form.distance, "Maximum matching distance", 0, 1000000), pripel_blocklist: [...new Set(form.blocklist.split(/\r?\n/).map(value => value.trim()).filter(Boolean))] };
+  return { pripel_epsilon: epsilon(form.epsilon), pripel_secure_random: form.noise === "secure", pripel_seed: form.noise === "seeded" ? integer(form.seed, "Seed", 0, Number.MAX_SAFE_INTEGER) : 0, pripel_max_output_traces: integer(form.traces, "Output trace limit", 1, 100000), pripel_max_distance: integer(form.distance, "Maximum matching distance", 0, 1000000), ...blocklistOption(form.blocklist) };
 }
 export function isAnonymizationRelease(value: unknown): value is Omit<AnonymizationRelease, "report_json"> {
   if (!value || typeof value !== "object") return false;
@@ -73,4 +73,34 @@ export function releasedFile(release: AnonymizationRelease): File {
 }
 export function releaseEventCount(release: AnonymizationRelease): number {
   return release.result.log.traces.reduce((total, trace) => total + trace.events.length, 0);
+}
+
+/** Path length the variant release starts on: every extra step multiplies SaCoFa's prefix tree, so 20 took minutes on receipt.xes and 8 takes about a second. */
+export const DEFAULT_PATH_LENGTH = 8;
+// An empty list is left out: the server reads a supplied but empty pripel_blocklist as a mistake.
+function blocklistOption(text: string): { pripel_blocklist?: string[] } {
+  const names = [...new Set(text.split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
+  return names.length ? { pripel_blocklist: names } : {};
+}
+/** Suggests the event attributes that most often carry names or IDs worth removing before a release. */
+export function blocklistHint(schema: { columns: string[]; event_index_column: string } | null): string {
+  if (!schema) return "";
+  const names = schema.columns.filter(name => name !== schema.event_index_column && !/^case:/.test(name) && !["concept:name", "time:timestamp", "lifecycle:transition"].includes(name));
+  return names.length ? `For example:\n${names.slice(0, 3).join("\n")}` : "";
+}
+/** Turns the release's safety-bound refusals into a next step. */
+export function anonymizationErrorText(message: string): string {
+  if (/candidate safety bound exceeded|activity alphabet safety bound exceeded/.test(message))
+    return "There are too many possible paths at this length. Lower \"Longest path kept\" or raise the prune threshold under More release settings, then try again.";
+  if (/released variants exceed max_output_variants/.test(message))
+    return "The release holds more distinct paths than the candidate variant limit. Lower \"Longest path kept\", raise the prune threshold, or raise the limit under More release settings.";
+  return message;
+}
+/** One sentence on what the release did to the log, in place of the method's bare status ("ok"). */
+export function releaseSummary(release: AnonymizationRelease, sourceCases?: number | null): string {
+  const result = release.result; const released = result.log.traces.length;
+  const source = sourceCases == null ? "" : `${sourceCases.toLocaleString()} cases in the source, `;
+  if (result.family === "TRACE_VARIANT_QUERY")
+    return `${source}${released.toLocaleString()} released with ${result.frequencies.length.toLocaleString()} distinct paths (ε ${result.epsilon}, paths cut after ${result.k} steps). The noise drops rare paths and adds copies and invented ones, so counts differ from the source on purpose.`;
+  return `${source}${released.toLocaleString()} released with noisy timestamps and attributes.`;
 }

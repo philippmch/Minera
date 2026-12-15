@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { objectTypeColors } from "../object-type-colors";
 import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
 import {
   aggregateOcdfgPerformance,
@@ -194,7 +195,17 @@ export function OcdfgModel({
     return () => svg.removeEventListener("wheel", onWheel);
   }, [layout.fit]);
 
+  // Each object type draws its flows in its own colour; a legend entry shows one type alone.
+  const typeColors = useMemo(() => objectTypeColors(layout.edges.flatMap((edge) => edge.objectTypes)), [layout.edges]);
+  const [focusType, setFocusType] = useState<string | null>(null);
+  const shownType = focusType !== null && typeColors.has(focusType) ? focusType : null;
   const highlight = useMemo(() => {
+    if (hoverNode === null && shownType !== null) {
+      const edges = new Set<string>();
+      const nodes = new Set<number>();
+      for (const edge of layout.edges) if (edge.objectTypes.includes(shownType)) { edges.add(edge.key); nodes.add(edge.source); nodes.add(edge.target); }
+      return { edges, nodes };
+    }
     if (hoverNode === null) return null;
     const edges = new Set<string>();
     const nodes = new Set<number>([hoverNode]);
@@ -206,8 +217,10 @@ export function OcdfgModel({
       }
     }
     return { edges, nodes };
-  }, [hoverNode, layout.edges]);
+  }, [hoverNode, layout.edges, shownType]);
 
+  // A flow shared by several object types stays in the ink colour (or takes the followed type's colour).
+  const edgeColor = (types: string[]) => shownType !== null && types.includes(shownType) ? typeColors.get(shownType) : types.length === 1 ? typeColors.get(types[0]) : undefined;
   const activityMaximum = maxFinite(layout.nodes.map((node) => node.metric));
   const edgeMaximum = maxFinite(layout.edges.map((edge) => edge.metric));
 
@@ -303,6 +316,17 @@ export function OcdfgModel({
       {!performanceComputed && edgeMetric === "performance" && (
         <div className="model-empty-inline">Performance samples were not computed for this graph.</div>
       )}
+      {typeColors.size > 1 && (
+        <div className="ocdfg-type-legend" role="group" aria-label="Object types">
+          <span>Object types</span>
+          {[...typeColors].map(([type, color]) => (
+            <button key={type} type="button" className={shownType === type ? "ocdfg-type active" : "ocdfg-type"} aria-pressed={shownType === type} onClick={() => setFocusType(shownType === type ? null : type)} title={shownType === type ? "Show every object type" : `Show only the flows of ${type}`}>
+              <i style={{ background: color }} />{type}
+            </button>
+          ))}
+          <span className="ocdfg-type-note">{shownType === null ? "Click a type to follow its flows alone." : `Showing ${shownType}; click it again for all types.`}</span>
+        </div>
+      )}
       <div className="map-wrap" style={{ background }}>
         <svg
           ref={svgRef}
@@ -361,8 +385,9 @@ export function OcdfgModel({
                     strokeWidth={edge.width.toFixed(2)}
                     strokeOpacity={edge.opacity.toFixed(3)}
                     strokeDasharray={edge.back ? "5 3" : undefined}
+                    style={edgeColor(edge.objectTypes) ? { stroke: edgeColor(edge.objectTypes) } : undefined}
                   />
-                  <polygon className="edge-head" points={edge.headPoints} />
+                  <polygon className="edge-head" points={edge.headPoints} style={edgeColor(edge.objectTypes) ? { fill: edgeColor(edge.objectTypes) } : undefined} />
                 </g>
               );
             })}

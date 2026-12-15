@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
+import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 
 interface Highlight {
   edges: Set<string>;
@@ -40,6 +41,8 @@ export function ProcessMap({
   // The time view is only meaningful when the log carried timestamps.
   const hasPerformance = (caseDuration?.count ?? 0) > 0;
   const showTime = mode === "performance" && hasPerformance;
+  // Performance mode colours each edge by its wait and labels the slow ones, also on maps too dense to label every edge.
+  const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold), layout.showLabels) : null, [showTime, layout, threshold]);
 
   // A long map opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {
@@ -128,8 +131,8 @@ export function ProcessMap({
           )}
           {showTime && caseDuration && (
             <span className="map-stat" title="Median / mean case throughput time">
-              case ≈ {formatDuration(caseDuration.median)} ·{" "}
-              {formatDuration(caseDuration.mean)} avg
+              cases take {formatDuration(caseDuration.median)} typically,{" "}
+              {formatDuration(caseDuration.mean)} on average
             </span>
           )}
           {showTime && (caseArrival?.count ?? 0) > 0 && caseArrival && (
@@ -137,7 +140,13 @@ export function ProcessMap({
               className="map-stat"
               title="Mean gap between consecutive case starts (case arrival rate)"
             >
-              new case ≈ every {formatDuration(caseArrival.mean)}
+              a new case every {formatDuration(caseArrival.mean)}
+            </span>
+          )}
+          {heat && (
+            <span className="map-heat-legend" title="Edge colour: mean wait between the two steps, ranked over the edges shown">
+              wait <span className="map-heat-scale" aria-hidden="true">{[0, 1, 2, 3, 4].map((bucket) => <i key={bucket} className={`heat-${bucket}`} />)}</span> short → long
+              {!layout.showLabels && ` · times on the ${HEAT_LABELS} steps with the most waiting`}
             </span>
           )}
           <label className="threshold">
@@ -188,7 +197,7 @@ export function ProcessMap({
           <g>
             {layout.edges.map((edge) =>
               edge.count >= threshold ? (
-                <g className={edgeClass(edge.key)} key={edge.key}>
+                <g className={`${edgeClass(edge.key)}${heat ? ` heat-${heat.get(edge.key)?.bucket ?? -1}` : ""}`} key={edge.key}>
                   <path
                     className="edge-path"
                     d={edge.path}
@@ -196,7 +205,7 @@ export function ProcessMap({
                     strokeOpacity={edge.opacity.toFixed(3)}
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
-                  {layout.showLabels && (
+                  {(heat ? heat.get(edge.key)?.label && edge.duration !== undefined : layout.showLabels) && (
                     <text
                       className="edge-label"
                       x={edge.label.x}

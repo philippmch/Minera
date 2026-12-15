@@ -73,6 +73,8 @@ export function OcelExplorer({ result, busy, onDiscover }: OcelExplorerProps) {
         </label>
         {busy ? <span className="panel-meta">discovering…</span> : null}
       </div>
+      {/* The graph comes first: the selectors and metric options fold away until someone needs them. */}
+      <details className="ocel-settings"><summary>Model settings</summary>
       {hasSelectors && <div className="ocel-options-row">
         <label>Activity attribute<input aria-label="OCEL activity attribute" disabled={busy} value={settings.activityAttribute} placeholder="Default activity" onChange={e => setSettings({...settings,activityAttribute:e.target.value})} /></label>
         <label>Object-type attribute<input aria-label="OCEL object-type attribute" disabled={busy} value={settings.objectTypeAttribute} placeholder="Default object type" onChange={e => setSettings({...settings,objectTypeAttribute:e.target.value})} /></label>
@@ -86,6 +88,7 @@ export function OcelExplorer({ result, busy, onDiscover }: OcelExplorerProps) {
       </div>}
       {selected === "ocdfg" && <OcdfgPerformanceControls settings={settings.ocdfgPerformance ?? DEFAULT_OCDFG_PERFORMANCE} disabled={busy} onChange={ocdfgPerformance => setSettings({...settings,ocdfgPerformance})} />}
       {selected === "ocdfg" && <OcdfgEdgeMetricsControls settings={settings.ocdfgEdgeMetrics ?? defaultOcdfgEdgeMetricsSettings()} disabled={busy} onChange={ocdfgEdgeMetrics=>setSettings({...settings,ocdfgEdgeMetrics})}/>}
+      </details>
       </form>
       {selected === "ocdfg" ? (
         <OcdfgModel result={result} />

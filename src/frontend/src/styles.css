@@ -26,6 +26,17 @@
 .query-schema, .query-natural { margin: 16px 0; padding: 12px 0; border-block: 1px solid var(--line-soft); }
 .query-schema summary, .query-natural summary, .query-setup summary { cursor: pointer; }
 .query-workspace pre { font: 12px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 450px; overflow: auto; }
+.query-starters { display: grid; gap: 10px; margin: 4px 0 16px; }
+.query-starter-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.query-starter-row > span { color: var(--muted); font-size: 13px; }
+.query-starter-row select { max-width: min(420px, 100%); }
+.query-starter-row input[type=number] { width: 80px; }
+.query-columns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0 0; font-size: 12px; }
+.query-columns > span { margin-right: 4px; }
+.query-column { font: 12px var(--font-mono); padding: 2px 8px; border: 1px solid var(--line-soft); background: var(--paper-raised); color: var(--ink); cursor: pointer; border-radius: 3px; }
+.query-column:hover { border-color: var(--line); }
+.query-settings { margin: 16px 0; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+.query-settings > summary { cursor: pointer; }
 .query-text { display: block; margin: 16px 0; }
 .query-text > span { display: block; margin-bottom: 6px; }
 .query-text textarea { width: 100%; padding: 10px; font: 13px var(--font-mono); background: var(--paper-raised); color: var(--ink); border: 1px solid var(--line); resize: vertical; }
@@ -895,6 +906,26 @@ main p, main li, main summary { overflow-wrap: break-word; }
   transition: opacity 0.2s ease;
 }
 
+/* performance mode: edge colour by wait rank, grey (short) to copper (long) */
+.edge.heat-0 .edge-path { stroke: var(--ink-70); stroke-opacity: 0.55; }
+.edge.heat-1 .edge-path { stroke: color-mix(in srgb, var(--copper) 30%, var(--ink-70)); }
+.edge.heat-2 .edge-path { stroke: color-mix(in srgb, var(--copper) 55%, var(--ink-70)); }
+.edge.heat-3 .edge-path { stroke: var(--copper); }
+.edge.heat-4 .edge-path { stroke: var(--copper-deep); }
+.edge.heat-0 .edge-head { fill: var(--ink-70); }
+.edge.heat-1 .edge-head { fill: color-mix(in srgb, var(--copper) 30%, var(--ink-70)); }
+.edge.heat-2 .edge-head { fill: color-mix(in srgb, var(--copper) 55%, var(--ink-70)); }
+.edge.heat-3 .edge-head { fill: var(--copper); }
+.edge.heat-4 .edge-head { fill: var(--copper-deep); }
+.edge.heat-3 .edge-label, .edge.heat-4 .edge-label { fill: var(--copper-deep); }
+.map-heat-legend { font: 11px var(--font-mono); color: var(--ink-70); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.map-heat-scale { display: inline-flex; }
+.map-heat-scale i { width: 14px; height: 6px; display: inline-block; }
+.map-heat-scale .heat-0 { background: var(--ink-70); opacity: 0.55; }
+.map-heat-scale .heat-1 { background: color-mix(in srgb, var(--copper) 30%, var(--ink-70)); }
+.map-heat-scale .heat-2 { background: color-mix(in srgb, var(--copper) 55%, var(--ink-70)); }
+.map-heat-scale .heat-3 { background: var(--copper); }
+.map-heat-scale .heat-4 { background: var(--copper-deep); }
 .edge.dim .edge-path, .edge.dim .edge-head { opacity: 0.10; }
 .edge.dim .edge-label { opacity: 0.06; }
 .edge.lit .edge-path { stroke: var(--copper); opacity: 1; }
@@ -2634,3 +2665,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-controls label, .timing-steps label { display: flex; flex-direction: column; gap: .25rem; font-size: .78rem; }
 .timing-controls select { max-width: 17rem; }
 .timing-steps { display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-end; }
+.ocdfg-type-legend { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 10px; font-size: 12px; }
+.ocdfg-type-legend > span:first-child { font: 11px var(--font-mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-70); margin-right: 4px; }
+.ocdfg-type { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--line-soft); background: var(--paper-raised); color: var(--ink); cursor: pointer; font: inherit; border-radius: 3px; }
+.ocdfg-type i { width: 12px; height: 4px; display: inline-block; border-radius: 2px; }
+.ocdfg-type.active { border-color: var(--ink); }
+.ocdfg-type-note { color: var(--ink-70); margin-left: 4px; }
+.ocel-settings { margin: 0 0 12px; }
+.ocel-settings > summary { cursor: pointer; font-size: 13px; padding: 6px 0; }
