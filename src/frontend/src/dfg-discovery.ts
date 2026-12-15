@@ -1,4 +1,5 @@
 import {parseDiscoveryStringVector, discoveryStringVectorJson, type DiscoveryVectorMode} from "./discovery-string-vectors";
+import { completeRequestFor, withoutCases, type CompleteRequest } from "./complete-response";
 import { backendFetch } from "./backend-fetch";
 import { isMineraExport,type MineraExport } from "./types";
 import { nativeCell,nativeJson } from "./native-json";
@@ -53,9 +54,12 @@ export function dfgDiscoveryTables(value:DfgDiscovery,q:URLSearchParams):Diagnos
   for(const table of tables)if(!table.records)table.records=table.rows.map(row=>Object.fromEntries(table.columns.map((column,index)=>[column,row[index]])));
   return tables;
 }
-export interface DfgDiscoveryRun {value:DfgDiscovery;raw:string;report:string;tables:DiagnosticTable[];}
+export interface DfgDiscoveryRun {value:DfgDiscovery;raw:string;report:string;tables:DiagnosticTable[];
+  /** Present when the response left the cases out (round LE): the request that returns them. */
+  complete?:CompleteRequest;}
 export async function runDfgDiscovery(form:DfgDiscoveryForm,source:LogQuerySchema,signal?:AbortSignal):Promise<DfgDiscoveryRun> {
-  const q=dfgDiscoveryQuery(form,source.source_id),path='/api/discover-dfg?'+q;const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native DFG discovery failed.');if(!validDfgDiscovery(value))throw new Error('Native DFG discovery returned an invalid result.');
+  const q=dfgDiscoveryQuery(form,source.source_id),path=withoutCases('/api/discover-dfg?'+q);const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native DFG discovery failed.');if(!validDfgDiscovery(value))throw new Error('Native DFG discovery returned an invalid result.');
   if(value.source_id!==source.source_id||value.source.case_count!==source.case_count||value.source.event_count!==source.event_count||!equal(value.statistical_variants,selected(DFG_STATISTICAL,form.statistical))||!equal(value.causal_variants,selected(DFG_CAUSAL,form.causal)))throw new Error('DFG result does not match the requested source or variants.');
-  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'DFG_DISCOVERY_REPORT',request:{method:'POST',path:'/api/discover-dfg',parameters:Object.fromEntries(q)},response:value},2),tables:dfgDiscoveryTables(value,q)};
+  const reportRequest={method:'POST',path:'/api/discover-dfg',parameters:Object.fromEntries(q)},complete=completeRequestFor(value,{path:'/api/discover-dfg?'+q,reportFamily:'DFG_DISCOVERY_REPORT',reportRequest});
+  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'DFG_DISCOVERY_REPORT',request:reportRequest,response:value},2),tables:dfgDiscoveryTables(value,q),...(complete?{complete}:{})};
 }

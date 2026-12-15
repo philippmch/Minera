@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LD (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LE (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,54 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LE, the twenty-fifth usability round: what the discovery views send
+to the browser on larger logs. LD's CI run 49650354753 was green on Linux,
+the frontend, Python and parity at the start (macOS cancelled before any
+step, Windows still running).
+
+- Process models view: opening it discovers the selected miner's variant
+  (`/api/discover-workflow`), whose response held the whole log twice, as
+  the result's "traces" with every attribute and as the adapted source XES.
+  BPIC 2017's offer log (43,000 cases, 194,000 events): 474 MB for one
+  process tree, 13.6 s, 793 MB of browser memory; BPIC 2012: 363 MB. A
+  log a little larger passes the engine's longest string (about 512 MB)
+  and the view cannot draw at all. `/api/discover-workflow` now takes
+  `include_traces=false` (all four families; Inductive and POWL then send
+  `"source_xes": null`), which the view sends: 2.5 MB, 2.6 s, 109 MB. The
+  model, exports, tables and every other field are those of the complete
+  response (`minera_server_review_le_tests`).
+- The same for the other discovery and analysis tools, whose routes
+  already took the flag (`/api/discover-constraints`, `-graph`, `-timing`,
+  `-dfg`, `/api/analyze-behavior`): Declare, Log skeleton, footprints and
+  transition systems in Process models, the Timing and Behavior tools and
+  DFG discovery each answered 350-380 MB on BPIC 2017 (Declare now 13 MB).
+  None of their views reads the cases.
+- The files that hold every case (complete JSON, report, analysis JSON,
+  adapted source XES) send the request again without the flag when they
+  are downloaded (`complete-response.ts`, `CompleteDownloads.tsx`,
+  `completeWorkflowDiscovery*` in `workflow-discovery.ts`), as a Blob so a
+  log larger than a string still downloads; the runs say so in a note.
+  Reports name the request the user made, without the flag.
+- Looked at, not changed: Clustering (BPIC 2013 incidents 2.9 s, BPIC 2017
+  offers 10 s, conversion and framing spread out), Search and embeddings
+  (token hashing ranks bag-of-words; ties on logs with few activity names),
+  a CSV upload with renamed columns (opens directly). Billing's Heuristic
+  net is unsound and unbounded: pm4py 2.7.22 itself needs 10 min and gives
+  up on 531 of 1,020 variants (10 s per trace); Minera's 60 s budget sets
+  aside 197 cases at a 50,000-state bound in 53 s and 388 at 5,000 in
+  4.5 s, so a smaller bound would hide too much of the log.
+
+Checks: vitest 10,952/10,952 (266 files) incl. `tests/usability-le.test.ts`;
+tsc clean; full build + ctest 788/788 incl. `minera_server_review_le_tests`;
+fixture replay 2,673 unchanged. Harness: review-harness/round-le/round-le.tgz.
+
+Next round (LF): keep walking. Ideas: the billing Heuristics alignment
+waits its full 60 s before saying it cannot finish (an early estimate from
+the first variants could say so sooner, with the time it would take);
+standard less-memory on billing's Inductive model 21 s; Clustering on
+BPIC 2017 10 s; the Search view's vector preview shows only zeros on logs
+with few activity names (first eight dimensions).
 
 Round LD, the twenty-fourth usability round: the alignments behind
 "Check this model" on models with much concurrency. LC's CI run 49625522293

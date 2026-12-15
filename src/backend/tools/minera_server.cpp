@@ -10589,9 +10589,14 @@ void handle_structured_discovery(const httplib::Request& request,
     (void)value;
     if (key != "family" && key != "source_id" &&
         key != "discovery_playout_traces" && key != "discovery_playout_max_steps" &&
-        key != "discovery_playout_seed" && !allowed.contains(key))
+        key != "discovery_playout_seed" && key != "include_traces" && !allowed.contains(key))
       throw std::invalid_argument("unknown structured discovery parameter: " + key);
   }
+  // include_traces=false (the app's Process models view, round LE) leaves the
+  // cases out: the result's "traces" array and the adapted source XES
+  // ("source_xes": null). On BPIC 2017's offer log the complete response is
+  // 474 MB, nearly all of it the log twice, to draw one model.
+  const bool include_traces = analysis_include_traces(request);
   const auto lookup = [&](std::string_view name) { return request.has_param(std::string(name)) ? request.get_param_value(std::string(name)) : std::string{}; };
   const auto present = [&](std::string_view name) { return request.has_param(std::string(name)); };
   auto params = minera::parse_mine_params(lookup, present);
@@ -10639,12 +10644,14 @@ void handle_structured_discovery(const httplib::Request& request,
   }
   auto graph = minera::discover_directly_follows_graph(discovery_log);
   for (const auto& name : net.activities()) graph.ensure_activity(name);
+  std::optional<minera::OmitAnalysisTraces> omit_traces(std::in_place, !include_traces);
   const auto result = minera::analysis_json(session.dataset, discovery_log, graph,
       tree ? &*tree : nullptr, nullptr, nullptr, // tree, Alpha, heuristics
       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       tree ? &net : nullptr, nullptr, nullptr, nullptr, // Inductive and heuristic nets/decorations
       nullptr, nullptr, nullptr, // temporal, minimum-self-distance, transition system
       powl ? &*powl : nullptr, powl ? &net : nullptr);
+  omit_traces.reset();
   std::string pnml, bpmn, ptml, bpmn_error, ptml_error, playout, playout_error;
   pnml = minera::to_pnml(net, family + " " + variant + " discovery");
   try { bpmn = tree ? minera::to_bpmn(*tree) : minera::to_bpmn(net); }
@@ -10683,7 +10690,8 @@ void handle_structured_discovery(const httplib::Request& request,
       (session.log_ready ? std::to_string(require_prepared_log(session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session.active_source && session.active_source->checked_table_if_available() ? std::to_string(session.active_source->checked_table().rows.size()) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null")) +
       "},\"discovery_source\":{\"case_count\":" + std::to_string(discovery_log.trace_count()) +
       ",\"event_count\":" + std::to_string(discovery_log.event_count()) + "},\"source_xes\":" +
-      quote(minera::to_xes(discovery_log, family + " adapted discovery source")) +
+      (include_traces ? quote(minera::to_xes(discovery_log, family + " adapted discovery source"))
+                      : std::string("null")) +
       ",\"source_xes_options\":{\"xesActivityAttribute\":" + quote(xes_activity) +
       ",\"xesCaseAttribute\":" + quote(xes_case) + ",\"xesTimestampAttribute\":" + quote(xes_timestamp) +
       ",\"xesTimestampSort\":false}" +
@@ -10736,9 +10744,10 @@ void handle_workflow_discovery(const httplib::Request& request,
       (void)value;
       if (key != "family" && key != "source_id" &&
           key != "discovery_playout_traces" && key != "discovery_playout_max_steps" &&
-          key != "discovery_playout_seed" && !allowed.contains(key))
+          key != "discovery_playout_seed" && key != "include_traces" && !allowed.contains(key))
         throw std::invalid_argument("unknown workflow discovery parameter: " + key);
     }
+    const bool include_traces = analysis_include_traces(request);  // as structured discovery
     const auto lookup = [&](std::string_view name) {
       return request.has_param(std::string(name)) ? request.get_param_value(std::string(name)) : std::string{};
     };
@@ -10777,7 +10786,7 @@ void handle_workflow_discovery(const httplib::Request& request,
     for (const auto& activity : net.activities()) graph.ensure_activity(activity);
     if (heuristic) for (const auto& activity : heuristic->activities) graph.ensure_activity(activity);
     std::string result = "null", result_error;
-    if (session->log_ready) try { result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
+    if (session->log_ready) try { const minera::OmitAnalysisTraces omit_traces(!include_traces); result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
       nullptr, family == "alpha" ? &net : nullptr, heuristic ? &*heuristic : nullptr,
       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       nullptr, nullptr, family == "heuristic" ? &net : nullptr); } catch (const std::exception& error) { result_error = error.what(); }

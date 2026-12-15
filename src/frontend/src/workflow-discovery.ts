@@ -46,7 +46,8 @@ export interface WorkflowDiscovery {
  family:'WORKFLOW_DISCOVERY';method:WorkflowFamily;variant:WorkflowVariant;activity_key:string;source_id:string;dataset:string;source:{case_count:number;event_count:number};
  result:MineraExport;alpha_discovery:Record<string,unknown>|null;pnml:string|null;pnml_error:string|null;
  bpmn?:string|null;bpmn_error?:string|null;ptml?:string|null;ptml_error?:string|null;playout_xes?:string|null;playout_error?:string|null;
- discovery_source?:{case_count:number;event_count:number};source_xes?:string;
+ /** The adapted discovery source; null when the request left the cases out (include_traces=false). */
+ discovery_source?:{case_count:number;event_count:number};source_xes?:string|null;
  source_xes_options?:CsvOptions;
 }
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
@@ -56,7 +57,7 @@ export function validWorkflowDiscovery(value:unknown):value is WorkflowDiscovery
  if(counts.case_count!==value.result.trace_count||counts.event_count!==value.result.event_count)return false;
  if(value.method==='alpha'&&(!['classic','plus'].includes(value.variant as string)||!value.result.petri_net))return false;
  if(value.method==='heuristic'&&(!['classic','plusplus'].includes(value.variant as string)||!value.result.heuristic_petri_net||!value.result.heuristics_net||value.result.heuristics_net.variant!==value.variant))return false;
- if((value.method==='inductive'||value.method==='powl')&&(!WORKFLOW_VARIANTS[value.method].some(([variant])=>variant===value.variant)||!record(value.discovery_source)||typeof value.source_xes!=='string'))return false;
+ if((value.method==='inductive'||value.method==='powl')&&(!WORKFLOW_VARIANTS[value.method].some(([variant])=>variant===value.variant)||!record(value.discovery_source)||(typeof value.source_xes!=='string'&&value.source_xes!==null)))return false;
  if(value.method==='inductive'||value.method==='powl'){
    const options=value.source_xes_options;
    if(!record(options)||!['xesActivityAttribute','xesCaseAttribute','xesTimestampAttribute'].every(key=>typeof options[key]==='string'&&options[key])||options.xesTimestampSort!==false)return false;
@@ -82,16 +83,53 @@ export function workflowTables(value:WorkflowDiscovery):Record<string,OcelPrepar
  return tables;
 }
 export interface WorkflowRun {value:WorkflowDiscovery;raw:string;report:string;tables:Record<string,OcelPreparedTable>;
+ /** The discovery request's query, without include_traces: sent again, it returns the complete result. */
+ query?:string;
+ /** The response left the cases out (round LE): the result has no traces and no adapted source XES. The files
+  * that hold them come from {@link completeWorkflowDiscovery} on demand. */
+ casesLeftOut?:boolean;
  /** The activity selector the user typed for this run, or undefined when discovery used the native default. */
  replayActivityKey?:string;}
 /** Checking a discovered model sends a replay selector only when the run used an explicit one: the native
  * default (reported as concept:name) is not an attribute of CSV-sourced logs, so naming it fails the check. */
 export function workflowReplayKey(run:WorkflowRun):string|undefined {return run.replayActivityKey===undefined?undefined:run.value.activity_key;}
 export async function runWorkflowDiscovery(family:WorkflowFamily,form:WorkflowForm,schema:LogQuerySchema,signal?:AbortSignal):Promise<WorkflowRun> {
- const q=workflowQuery(family,form,schema.source_id),response=await backendFetch('/api/discover-workflow?'+q,{method:'POST',...(signal?{signal}:{})}),raw=await response.text();let value:unknown;
+ // The view draws the model and its tables, which never read the cases: the request leaves them out (round LE;
+ // BPIC 2017's offer log answered 474 MB, the log twice over, to draw one process tree).
+ const q=workflowQuery(family,form,schema.source_id),compact=new URLSearchParams(q);compact.set('include_traces','false');
+ const response=await backendFetch('/api/discover-workflow?'+compact,{method:'POST',...(signal?{signal}:{})}),raw=await response.text();let value:unknown;
  try{value=parseNativeJson(raw);}catch{throw new Error('The backend returned invalid discovery JSON.');}
  if(record(value)&&'error'in value)throw new Error(String(value.error));if(!response.ok)throw new Error('Workflow discovery returned '+response.status+'.');if(!validWorkflowDiscovery(value))throw new Error('The backend returned an invalid native workflow discovery result.');
  if(value.method!==family||value.variant!==form.variant||value.source_id!==schema.source_id||value.source.case_count!==schema.case_count||value.source.event_count!==schema.event_count)throw new Error('Discovery result does not match the selected source and variant.');
- const tables=workflowTables(value),entries=Array.from(q);tables.configuration=table(['parameter','value'],entries.length,i=>entries[i]);return{value,raw,tables,...(form.activity.trim()?{replayActivityKey:form.activity.trim()}:{}),report:'{"family":"WORKFLOW_DISCOVERY_REPORT","request":'+JSON.stringify({parameters:Object.fromEntries(q)})+',"response":'+raw+'}'};
+ const tables=workflowTables(value),entries=Array.from(q);tables.configuration=table(['parameter','value'],entries.length,i=>entries[i]);
+ const casesLeftOut=value.result.traces===undefined;
+ return{value,raw,tables,query:q.toString(),...(casesLeftOut?{casesLeftOut}:{}),...(form.activity.trim()?{replayActivityKey:form.activity.trim()}:{}),report:workflowReportText(q,raw)};
+}
+const workflowReportPrefix=(q:URLSearchParams)=>'{"family":"WORKFLOW_DISCOVERY_REPORT","request":'+JSON.stringify({parameters:Object.fromEntries(q)})+',"response":';
+const workflowReportText=(q:URLSearchParams,raw:string)=>workflowReportPrefix(q)+raw+'}';
+/** The complete response of a run, cases included, as bytes: the run's request sent again without
+ * include_traces=false. A Blob, so a log larger than a JavaScript string still downloads. */
+export async function completeWorkflowDiscoveryBlob(run:WorkflowRun,signal?:AbortSignal):Promise<Blob>{
+ if(!run.casesLeftOut)return new Blob([run.raw],{type:'application/json'});
+ if(run.query===undefined)throw new Error('This discovery run cannot be repeated; discover the workflow again.');
+ const response=await backendFetch('/api/discover-workflow?'+run.query,{method:'POST',...(signal?{signal}:{})});
+ if(!response.ok){const text=await response.text();let message='Workflow discovery returned '+response.status+'.';try{const body=JSON.parse(text);if(record(body)&&typeof body.error==='string')message=body.error;}catch{/* not JSON */}throw new Error(message);}
+ return new Blob([await response.blob()],{type:'application/json'});
+}
+/** The complete discovery result (cases and adapted source XES included), validated like the run itself. */
+export async function completeWorkflowDiscovery(run:WorkflowRun,signal?:AbortSignal):Promise<WorkflowDiscovery>{
+ if(!run.casesLeftOut)return run.value;
+ const blob=await completeWorkflowDiscoveryBlob(run,signal);let raw:string,value:unknown;
+ // A string past the engine's limit (about 512 MB) cannot be read; the JSON download still works.
+ try{raw=await blob.text();}catch{throw new Error('The complete discovery result with every case is too large to open in the browser; download the complete discovery JSON instead.');}
+ try{value=parseNativeJson(raw);}catch{throw new Error('The backend returned invalid discovery JSON.');}
+ if(record(value)&&'error'in value)throw new Error(String(value.error));
+ if(!validWorkflowDiscovery(value)||value.source_id!==run.value.source_id||value.method!==run.value.method||value.variant!==run.value.variant)throw new Error('The complete discovery result does not match this run; discover the workflow again.');
+ return value;
+}
+/** The run's report (request and response), with the complete response when the run left the cases out. */
+export async function workflowReportBlob(run:WorkflowRun,signal?:AbortSignal):Promise<Blob>{
+ if(!run.casesLeftOut)return new Blob([run.report],{type:'application/json'});
+ const q=new URLSearchParams(run.query??'');return new Blob([workflowReportPrefix(q),await completeWorkflowDiscoveryBlob(run,signal),'}'],{type:'application/json'});
 }
 export function workflowModelFile(run:WorkflowRun,format:'pnml'|'bpmn'|'ptml'):File {const raw=run.value[format];if(!raw)throw new Error(run.value[(format+'_error')as 'pnml_error']??'This discovery result has no '+format+' export.');return new File([raw],`minera-${run.value.method}-${run.value.variant}.${format}`,{type:'application/xml'});}

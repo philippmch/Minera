@@ -1,4 +1,5 @@
 import {parseDiscoveryStringVector, discoveryStringVectorJson, type DiscoveryVectorMode} from "./discovery-string-vectors";
+import { completeRequestFor, withoutCases, type CompleteRequest } from "./complete-response";
 import { parsePythonFloat } from "./app-logic";
 import { backendFetch } from "./backend-fetch";
 import { DECLARE_TEMPLATES, isMineraExport, type MineraExport } from "./types";
@@ -83,7 +84,9 @@ export function validConstraintDiscovery(value:unknown):value is ConstraintDisco
   if ((value.playout_xes === null) !== (value.playout_result === null)) return false;
   return ["diagnostics_error","playout_error"].every(key=>value[key] === null || typeof value[key] === "string");
 }
-export interface ConstraintRun {value:ConstraintDiscovery;raw:string;report:string;tables:DiagnosticTable[];}
+export interface ConstraintRun {value:ConstraintDiscovery;raw:string;report:string;tables:DiagnosticTable[];
+  /** Present when the response left the cases out (round LE): the request that returns them. */
+  complete?:CompleteRequest;}
 export function constraintTables(value:ConstraintDiscovery, parameters:URLSearchParams):DiagnosticTable[] {
   const model = value.method === "declare" ? value.result.declare! : value.result.log_skeleton!;
   const conformance = value.method === "declare" ? value.result.declare_conformance! : value.result.log_skeleton_conformance!;
@@ -93,11 +96,12 @@ export function constraintTables(value:ConstraintDiscovery, parameters:URLSearch
   return tables;
 }
 export async function runConstraintDiscovery(family:ConstraintFamily, form:ConstraintForm, source:LogQuerySchema, signal?:AbortSignal):Promise<ConstraintRun> {
-  const parameters=constraintQuery(family,form,source.source_id), path="/api/discover-constraints?"+parameters;
+  const parameters=constraintQuery(family,form,source.source_id), path=withoutCases("/api/discover-constraints?"+parameters);
   const response=await backendFetch(path,{method:"POST",signal});
   const value=await readNativeResponse(response,{path});
   if (!response.ok || record(value)&&"error" in value) throw new Error(record(value)&&typeof value.error === "string" ? value.error : "Native constraint discovery failed.");
   if (!validConstraintDiscovery(value)) throw new Error("Native constraint discovery returned an invalid result.");
   if (value.method !== family || value.source_id !== source.source_id || value.source.case_count !== source.case_count || value.source.event_count !== source.event_count) throw new Error("Discovery result does not match the active source.");
-  return {value,raw:nativeResponseJson(value),report:nativeJson({family:"CONSTRAINT_DISCOVERY_REPORT",request:{method:"POST",path:"/api/discover-constraints",parameters:Object.fromEntries(parameters)},response:value},2),tables:constraintTables(value,parameters)};
+  const reportRequest={method:"POST",path:"/api/discover-constraints",parameters:Object.fromEntries(parameters)},complete=completeRequestFor(value,{path:"/api/discover-constraints?"+parameters,reportFamily:"CONSTRAINT_DISCOVERY_REPORT",reportRequest});
+  return {value,raw:nativeResponseJson(value),report:nativeJson({family:"CONSTRAINT_DISCOVERY_REPORT",request:reportRequest,response:value},2),tables:constraintTables(value,parameters),...(complete?{complete}:{})};
 }

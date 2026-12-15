@@ -1,4 +1,5 @@
 import { FOOTPRINTS_DISCOVERY_VARIANTS, FOOTPRINTS_CONFORMANCE_VARIANTS, isMineraExport, type AggregateFootprint, type FootprintsModelVariant, type MineraExport } from "./types";
+import { completeRequestFor, withoutCases, type CompleteRequest } from "./complete-response";
 import { backendFetch } from "./backend-fetch";
 import type { LogQuerySchema } from "./log-query";
 import { nativeCell, nativeJson } from "./native-json";
@@ -51,7 +52,9 @@ export function validGraphDiscovery(value:unknown):value is GraphDiscovery {
   if(value.method==='footprints')return value.variant==='aggregate'&&!!value.result.footprints&&record(value.model_footprint)&&['cached_analysis_model','selected_source_dfg'].includes(String(value.model_origin));
   return value.variant==='view_based'&&!!value.result.transition_system&&value.model_footprint===null&&value.model_origin===null;
 }
-export interface GraphDiscoveryRun {value:GraphDiscovery;raw:string;report:string;tables:DiagnosticTable[];}
+export interface GraphDiscoveryRun {value:GraphDiscovery;raw:string;report:string;tables:DiagnosticTable[];
+  /** Present when the response left the cases out (round LE): the request that returns them. */
+  complete?:CompleteRequest;}
 export function graphDiscoveryTables(value:GraphDiscovery,parameters:URLSearchParams):DiagnosticTable[] {
   const tables=nativeObjectTables(value);
   if(value.result.transition_system){
@@ -65,7 +68,7 @@ export function graphDiscoveryTables(value:GraphDiscovery,parameters:URLSearchPa
   return tables;
 }
 export async function runGraphDiscovery(family:GraphDiscoveryFamily,form:FootprintsForm|TransitionForm,source:LogQuerySchema,signal?:AbortSignal):Promise<GraphDiscoveryRun> {
-  const parameters=graphDiscoveryQuery(family,form,source.source_id),path='/api/discover-graph?'+parameters;
+  const parameters=graphDiscoveryQuery(family,form,source.source_id),path=withoutCases('/api/discover-graph?'+parameters);
   const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});
   if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native graph discovery failed.');
   if(!validGraphDiscovery(value))throw new Error('Native graph discovery returned an invalid result.');
@@ -78,5 +81,6 @@ export async function runGraphDiscovery(family:GraphDiscoveryFamily,form:Footpri
     const matches=(keys:string[],expected:string[])=>keys.length===new Set(expected).size&&expected.every(key=>keys.includes(key));
     if(actual.conformance?.model!==requested.model||!matches(Object.keys(actual.discovery??{}),requested.discovery)||!matches(Object.keys(actual.conformance??{}).filter(key=>key!=='model'),requested.conformance))throw new Error('Footprint result does not match the requested variants or comparison model.');
   }
-  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'GRAPH_DISCOVERY_REPORT',request:{method:'POST',path:'/api/discover-graph',parameters:Object.fromEntries(parameters)},response:value},2),tables:graphDiscoveryTables(value,parameters)};
+  const reportRequest={method:'POST',path:'/api/discover-graph',parameters:Object.fromEntries(parameters)},complete=completeRequestFor(value,{path:'/api/discover-graph?'+parameters,reportFamily:'GRAPH_DISCOVERY_REPORT',reportRequest});
+  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'GRAPH_DISCOVERY_REPORT',request:reportRequest,response:value},2),tables:graphDiscoveryTables(value,parameters),...(complete?{complete}:{})};
 }

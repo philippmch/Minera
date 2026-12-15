@@ -1,4 +1,6 @@
 import { RawJsonDetails } from "./RawJsonDetails";
+import { runCompleteResult, runJsonBlob, runReportBlob } from "../complete-response";
+import { CompleteDownloadsStatus, useCompleteDownloads } from "./CompleteDownloads";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import { useEffect, useRef, useState } from "react";
 import { DECLARE_TEMPLATES, type MineraExport } from "../types";
@@ -69,16 +71,16 @@ function ConstraintInspection({run,onOpenLog,onCheckDeclare}:{run:ConstraintRun;
   const [selected,setSelected]=useState('/conformance');const table=run.tables.find(item=>item.id===selected)??run.tables[0], value=run.value;
   const conformance=value.method === "declare" ? value.result.declare_conformance! : value.result.log_skeleton_conformance!;
   const log=()=>new File([value.playout_xes!],'minera-discovered-declare-playout.xes',{type:'application/xml'});
-  const download=(raw:string,name:string,type='application/json')=>downloadQueryBlob(new Blob([raw],{type}),name);
+  const download=(raw:string,name:string,type='application/json')=>downloadQueryBlob(new Blob([raw],{type}),name);const complete=useCompleteDownloads();
   return <>
     {value.method === "declare" ? <DeclareModel model={value.result.declare!} conformance={value.result.declare_conformance} data={value.result} title="Declare model" onCheckLog={onCheckDeclare}/> : <LogSkeletonModel model={value.result.log_skeleton!} conformance={value.result.log_skeleton_conformance} data={value.result} title="Log skeleton"/>}
     <Advanced title="Complete constraint results" hint="Every rule, case and deviation as tables and native JSON">
     <section className="panel" aria-label="Complete constraint discovery inspection"><div className="panel-head"><h2>Complete constraint results</h2><span className="panel-meta">{value.method} · classic · source {value.source_id}</span></div>
       <p>{conformance.filter(trace=>trace.is_fit).length} of {conformance.length} source cases satisfy this model. Tables retain every rule, activity, case and deviation. Native counts, fitness values and errors remain unchanged.</p>
-      <div className="query-actions">
-        <button className="btn-ghost" onClick={()=>download(run.raw,'minera-constraint-discovery.json')}>Download complete constraint JSON</button>
-        <button className="btn-ghost" onClick={()=>download(run.report,'minera-constraint-discovery-report.json')}>Download constraint discovery report</button>
-        <button className="btn-ghost" onClick={()=>download(nativeJson(value.result),'minera-discovered-constraints-analysis.json')}>Download constraint analysis JSON</button>
+      <CompleteDownloadsStatus casesLeftOut={!!run.complete} state={complete}/><div className="query-actions">
+        <button className="btn-ghost" disabled={!!complete.fetching} onClick={complete.start('the complete constraint JSON',async signal=>downloadQueryBlob(await runJsonBlob(run,signal),'minera-constraint-discovery.json'))}>Download complete constraint JSON</button>
+        <button className="btn-ghost" disabled={!!complete.fetching} onClick={complete.start('the constraint discovery report',async signal=>downloadQueryBlob(await runReportBlob(run,signal),'minera-constraint-discovery-report.json'))}>Download constraint discovery report</button>
+        <button className="btn-ghost" disabled={!!complete.fetching} onClick={complete.start('the constraint analysis JSON',async signal=>download(nativeJson(await runCompleteResult(run,signal)),'minera-discovered-constraints-analysis.json'))}>Download constraint analysis JSON</button>
         <button className="btn-ghost" onClick={()=>download(nativeJson(value.diagnostics),'minera-constraint-diagnostics.json')}>Download native constraint diagnostics</button>
         <button className="btn-ghost" disabled={!value.playout_xes} onClick={()=>downloadQueryBlob(log(),log().name)}>Download discovered Declare playout</button>
         {onOpenLog&&<button className="btn-ghost" disabled={!value.playout_xes} onClick={()=>onOpenLog(log())}>Mine discovered Declare playout</button>}
@@ -89,7 +91,7 @@ function ConstraintInspection({run,onOpenLog,onCheckDeclare}:{run:ConstraintRun;
       <label>Constraint result table<select value={table.id} onChange={event=>setSelected(event.target.value)}>{run.tables.map(item=><option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <button className="btn-ghost" onClick={()=>download(diagnosticCsv(table),'minera-constraint-'+encodeURIComponent(table.id)+'.csv','text/csv;charset=utf-8')}>Download complete constraint table CSV</button>
       <DiagnosticTableView key={table.id} table={table} noun="constraint"/>
-      <RawJsonDetails summary="Complete native constraint response" text={run.raw}/>
+      <RawJsonDetails summary={run.complete?"Native constraint response (cases left out)":"Complete native constraint response"} text={run.raw}/>
     </section>
     </Advanced>
   </>;

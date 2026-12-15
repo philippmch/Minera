@@ -1,6 +1,6 @@
 import { RawJsonDetails } from "./RawJsonDetails";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { WORKFLOW_VARIANTS, defaultWorkflowForm, runWorkflowDiscovery, workflowModelFile, workflowNet, workflowReplayKey, type WorkflowFamily, type WorkflowVariant, type WorkflowForm, type WorkflowRun } from "../workflow-discovery";
+import { WORKFLOW_VARIANTS, completeWorkflowDiscovery, completeWorkflowDiscoveryBlob, defaultWorkflowForm, runWorkflowDiscovery, workflowModelFile, workflowNet, workflowReplayKey, workflowReportBlob, type WorkflowFamily, type WorkflowVariant, type WorkflowForm, type WorkflowRun } from "../workflow-discovery";
 import type { MineraExport } from "../types";
 import { requestLogQuerySchema, downloadQueryBlob, type LogQuerySchema } from "../log-query";
 import { ocelPreparedCsv } from "../ocel-preparation";
@@ -93,6 +93,12 @@ function WorkflowInspection({run,onUseModel,onOpenPlayout}:{run:WorkflowRun;onUs
  const treeLayout=useMemo(()=>run.value.result.process_tree?computeTreeLayout(run.value.result.process_tree,run.value.result):null,[run.value.result]);
  const download=(raw:string,name:string,type='application/json')=>downloadQueryBlob(new Blob([raw],{type}),name),playout=()=>new File([run.value.playout_xes!],`minera-${run.value.method}-${run.value.variant}-playout.xes`,{type:'application/xml'});
  const columns=current.columns.slice(columnPage*8,(columnPage+1)*8);
+ // Files that hold the cases come from the complete response, fetched when asked for (round LE).
+ const [fetching,setFetching]=useState<string|null>(null),[fetchError,setFetchError]=useState<string|null>(null),fetchRequest=useRef<AbortController|null>(null);
+ useEffect(()=>()=>fetchRequest.current?.abort(),[]);
+ const withComplete=(label:string,work:(signal:AbortSignal)=>Promise<void>)=>async()=>{if(fetching)return;const controller=new AbortController();fetchRequest.current=controller;setFetching(label);setFetchError(null);try{await work(controller.signal);}catch(cause){if(!controller.signal.aborted)setFetchError(cause instanceof Error?cause.message:String(cause));}finally{if(fetchRequest.current===controller){fetchRequest.current=null;setFetching(null);}}};
+ const sourceXes=async(signal:AbortSignal)=>{const complete=await completeWorkflowDiscovery(run,signal);if(!complete.source_xes)throw new Error('This discovery result has no adapted source.');return {xes:complete.source_xes,options:complete.source_xes_options};};
+ const hasSource=!!run.value.source_xes||(!!run.casesLeftOut&&!!run.value.discovery_source);
  return <>
   {run.value.method==='heuristic'&&<DependencyGraph data={run.value.result} title={`Native ${run.value.variant}`}/>}
   {treeLayout&&<ProcessTree layout={treeLayout} title={`Native ${run.value.variant}`}/>}
@@ -106,13 +112,15 @@ function WorkflowInspection({run,onUseModel,onOpenPlayout}:{run:WorkflowRun;onUs
   <section className="panel workflow-inspection" aria-label="Complete workflow discovery inspection"><div className="panel-head"><h3>Complete discovery results</h3><span className="panel-meta">{run.value.method} · {run.value.variant} · source {run.value.source_id}</span></div>
    <p>The model, marking/heuristic tables and export files come from this exact native discovery. Existing cached analysis models remain unchanged. Alpha+ retains live and detached markings in its full discovery JSON.</p>
    {run.value.discovery_source&&<p>Original source: {run.value.source.case_count} cases · {run.value.source.event_count} events. Adapted discovery source: {run.value.discovery_source.case_count} cases · {run.value.discovery_source.event_count} events. Checking the current source uses its existing case/order projection; open the adapted source to use the discovery grouping and ordering.</p>}
-   <div className="query-actions"><button className="btn-ghost" onClick={()=>download(run.raw,'minera-workflow-discovery.json')}>Download complete discovery JSON</button><button className="btn-ghost" onClick={()=>download(run.report,'minera-workflow-discovery-report.json')}>Download workflow discovery report</button><button className="btn-ghost" onClick={()=>download(nativeJson(run.value.result),'minera-discovered-analysis.json')}>Download discovered analysis JSON</button>
+   {run.casesLeftOut&&<p className="conf-inline-note">The model and tables below were discovered without sending the cases to the browser. The JSON, report and source files that hold every case are prepared when you download them, which repeats the discovery.</p>}
+   {fetching&&<p role="status">Preparing {fetching} with every case… <button className="btn-ghost" onClick={()=>fetchRequest.current?.abort()}>Cancel</button></p>}{fetchError&&<div className="error-banner" role="alert">{fetchError}</div>}
+   <div className="query-actions"><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the complete discovery JSON',async signal=>downloadQueryBlob(await completeWorkflowDiscoveryBlob(run,signal),'minera-workflow-discovery.json'))}>Download complete discovery JSON</button><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the workflow discovery report',async signal=>downloadQueryBlob(await workflowReportBlob(run,signal),'minera-workflow-discovery-report.json'))}>Download workflow discovery report</button><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the discovered analysis JSON',async signal=>download(nativeJson((await completeWorkflowDiscovery(run,signal)).result),'minera-discovered-analysis.json'))}>Download discovered analysis JSON</button>
     {(['pnml','bpmn','ptml']as const).map(format=><button key={format} className="btn-ghost" disabled={!run.value[format]} onClick={()=>downloadQueryBlob(workflowModelFile(run,format),workflowModelFile(run,format).name)}>Download discovered {format.toUpperCase()}</button>)}
     {onUseModel&&<button className="btn-ghost" disabled={!run.value.pnml} onClick={()=>onUseModel(workflowModelFile(run,'pnml'),run.value.source_id,workflowReplayKey(run))}>Check this discovered workflow</button>}
-    {run.value.source_xes&&<><button className="btn-ghost" onClick={()=>download(run.value.source_xes!,'minera-adapted-discovery-source.xes','application/xml')}>Download adapted discovery source XES</button>{onOpenPlayout&&<button className="btn-ghost" onClick={()=>{
-      const file=new File([run.value.source_xes!],'minera-adapted-discovery-source.xes',{type:'application/xml'});
-      onOpenPlayout(file,run.value.source_xes_options?.xesActivityAttribute,run.value.source_xes_options);
-    }}>Open adapted discovery source</button>}</>}
+    {hasSource&&<><button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the adapted discovery source',async signal=>{const {xes}=await sourceXes(signal);download(xes,'minera-adapted-discovery-source.xes','application/xml');})}>Download adapted discovery source XES</button>{onOpenPlayout&&<button className="btn-ghost" disabled={!!fetching} onClick={withComplete('the adapted discovery source',async signal=>{
+      const {xes,options}=await sourceXes(signal);const file=new File([xes],'minera-adapted-discovery-source.xes',{type:'application/xml'});
+      onOpenPlayout(file,options?.xesActivityAttribute,options);
+    })}>Open adapted discovery source</button>}</>}
     <button className="btn-ghost" disabled={!run.value.playout_xes} onClick={()=>downloadQueryBlob(playout(),playout().name)}>Download discovered-model playout</button>{onOpenPlayout&&<button className="btn-ghost" disabled={!run.value.playout_xes} onClick={()=>onOpenPlayout(playout())}>Mine discovered-model playout</button>}
    </div>
    {(['pnml_error','bpmn_error','ptml_error','playout_error']as const).map(key=>run.value[key]?<p role="status" key={key}>{key.replaceAll('_',' ')}: {run.value[key]}</p>:null)}
@@ -120,7 +128,7 @@ function WorkflowInspection({run,onUseModel,onOpenPlayout}:{run:WorkflowRun;onUs
    <button className="btn-ghost" onClick={()=>downloadQueryBlob(ocelPreparedCsv(current),`minera-discovery-${selected}.csv`)}>Download complete discovery table CSV</button>
    <div className="query-table-wrap"><table className="activity-table"><thead><tr>{columns.map(column=><th scope="col" key={column}>{column}</th>)}</tr></thead><tbody>{Array.from({length:Math.min(25,Math.max(0,current.count-page*25))},(_,i)=>{const row=current.rowAt(page*25+i);return <tr key={page*25+i}>{columns.map((column,j)=><td key={column}>{cellText(row[columnPage*8+j])}</td>)}</tr>;})}</tbody></table>{!current.count&&<p>No native rows in this table.</p>}</div>
    <div className="query-actions"><button className="btn-ghost" disabled={!page} onClick={()=>setPage(value=>value-1)}>Previous discovery rows</button><span>Page {page+1} of {Math.max(1,Math.ceil(current.count/25))}</span><button className="btn-ghost" disabled={(page+1)*25>=current.count} onClick={()=>setPage(value=>value+1)}>Next discovery rows</button>{current.columns.length>8&&<><button className="btn-ghost" disabled={!columnPage} onClick={()=>setColumnPage(value=>value-1)}>Previous discovery columns</button><span>Columns {columnPage*8+1}–{Math.min((columnPage+1)*8,current.columns.length)} of {current.columns.length}</span><button className="btn-ghost" disabled={(columnPage+1)*8>=current.columns.length} onClick={()=>setColumnPage(value=>value+1)}>Next discovery columns</button></>}</div>
-   <RawJsonDetails summary="Complete native discovery response" text={run.raw}/>
+   <RawJsonDetails summary={run.casesLeftOut?"Native discovery response (cases left out)":"Complete native discovery response"} text={run.raw}/>
   </section>
   </Advanced>
  </>;

@@ -1,4 +1,5 @@
 import { isMineraExport,isTemporalConformanceResult,type MineraExport,type TemporalConformanceResult } from "./types";
+import { completeRequestFor, withoutCases, type CompleteRequest } from "./complete-response";
 import { backendFetch } from "./backend-fetch";
 import { nativeCell,nativeJson,parseNativeJson } from "./native-json";
 import { nativeResponseJson,readNativeResponse } from "./native-response";
@@ -56,14 +57,17 @@ export function behaviorTables(value:BehaviorAnalysis,parameters:URLSearchParams
   }
   tables.push({id:'configuration',title:'Submitted configuration',columns:['parameter','value'],rows:[...parameters.entries()]});return tables;
 }
-export interface BehaviorRun {value:BehaviorAnalysis;raw:string;report:string;tables:DiagnosticTable[];form:BehaviorForm;}
+export interface BehaviorRun {value:BehaviorAnalysis;raw:string;report:string;tables:DiagnosticTable[];form:BehaviorForm;
+  /** Present when the response left the cases out (round LE): the request that returns them. */
+  complete?:CompleteRequest;}
 export async function runBehaviorAnalysis(family:BehaviorFamily,form:BehaviorForm,source:LogQuerySchema,signal?:AbortSignal):Promise<BehaviorRun> {
   // A real log's profile is longer than a URL may be (8 KB): it goes as the JSON body.
   const q=behaviorQuery(family,form,source.source_id),wire=new URLSearchParams(q),profile=wire.get('temporal_profile_json');wire.delete('temporal_profile_json');
-  const path='/api/analyze-behavior?'+wire;const response=await backendFetch(path,{method:'POST',signal,...(profile===null?{}:{headers:{'Content-Type':'application/json'},body:profile})});const value=await readNativeResponse(response,{path});
+  const path=withoutCases('/api/analyze-behavior?'+wire);const response=await backendFetch(path,{method:'POST',signal,...(profile===null?{}:{headers:{'Content-Type':'application/json'},body:profile})});const value=await readNativeResponse(response,{path});
   if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native behavior analysis failed.');
   if(!validBehaviorAnalysis(value))throw new Error('Native behavior analysis returned an invalid result.');
   const adapter=family==='correlation'?form.adapter:family==='minimum_self_distance'?({log:'log',pandas:'dataframe',polars:'lazyframe'}as Record<string,string>)[form.variant]:form.variant;
   if(value.method!==family||value.variant!==form.variant||value.adapter!==adapter||value.source_id!==source.source_id||value.source.case_count!==source.case_count||value.source.event_count!==source.event_count)throw new Error('Behavior result does not match the requested source, adapter or variant.');
-  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'BEHAVIOR_ANALYSIS_REPORT',request:{method:'POST',path:'/api/analyze-behavior',parameters:Object.fromEntries(q)},response:value},2),tables:behaviorTables(value,q),form:{...form}};
+  const reportRequest={method:'POST',path:'/api/analyze-behavior',parameters:Object.fromEntries(q)},complete=completeRequestFor(value,{path:'/api/analyze-behavior?'+wire,...(profile===null?{}:{body:profile,contentType:'application/json'}),reportFamily:'BEHAVIOR_ANALYSIS_REPORT',reportRequest});
+  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'BEHAVIOR_ANALYSIS_REPORT',request:reportRequest,response:value},2),tables:behaviorTables(value,q),form:{...form},...(complete?{complete}:{})};
 }

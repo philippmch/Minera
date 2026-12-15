@@ -1,4 +1,5 @@
 import { isMineraExport,type MineraExport } from "./types";
+import { completeRequestFor, withoutCases, type CompleteRequest } from "./complete-response";
 import { backendFetch } from "./backend-fetch";
 import { nativeJson } from "./native-json";
 import { nativeResponseJson,readNativeResponse } from "./native-response";
@@ -34,12 +35,15 @@ export function validTimingDiscovery(v:unknown):v is TimingDiscovery {
   if(v.source.case_count!==v.result.trace_count||v.source.event_count!==v.result.event_count||!(TIMING_VARIANTS[v.method as TimingFamily]as readonly string[]).includes(String(v.variant)))return false;
   return v.method==='spectrum'?!!v.result.performance_spectrum:!!v.result.batch_discovery;
 }
-export interface TimingRun {value:TimingDiscovery;raw:string;report:string;tables:DiagnosticTable[];}
+export interface TimingRun {value:TimingDiscovery;raw:string;report:string;tables:DiagnosticTable[];
+  /** Present when the response left the cases out (round LE): the request that returns them. */
+  complete?:CompleteRequest;}
 export async function runTimingDiscovery(family:TimingFamily,form:TimingForm,source:LogQuerySchema,signal?:AbortSignal):Promise<TimingRun> {
-  const q=timingQuery(family,form,source.source_id),path='/api/discover-timing?'+q;const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});
+  const q=timingQuery(family,form,source.source_id),path=withoutCases('/api/discover-timing?'+q);const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});
   if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native timing discovery failed.');
   if(!validTimingDiscovery(value))throw new Error('Native timing discovery returned an invalid result.');
   if(value.method!==family||value.variant!==form.variant||value.source_id!==source.source_id||value.source.case_count!==source.case_count||value.source.event_count!==source.event_count)throw new Error('Timing result does not match the requested source or variant.');
   const tables=nativeObjectTables(value);tables.push({id:'configuration',title:'Submitted configuration',columns:['parameter','value'],rows:[...q.entries()]});
-  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'TIMING_DISCOVERY_REPORT',request:{method:'POST',path:'/api/discover-timing',parameters:Object.fromEntries(q)},response:value},2),tables};
+  const reportRequest={method:'POST',path:'/api/discover-timing',parameters:Object.fromEntries(q)},complete=completeRequestFor(value,{path:'/api/discover-timing?'+q,reportFamily:'TIMING_DISCOVERY_REPORT',reportRequest});
+  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'TIMING_DISCOVERY_REPORT',request:reportRequest,response:value},2),tables,...(complete?{complete}:{})};
 }
