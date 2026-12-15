@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KY (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KZ (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,94 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KZ, the twentieth usability round: the Process map on real logs,
+CSV exports that split the date and the time, and the Source inspector on
+big logs. KY's CI run 49541563247 was green on Linux, macOS, the frontend,
+Python and parity at the start (Windows still running).
+
+- The Process map drew every path at once: Sepsis (16 activities, 135
+  paths), receipt (114), helpdesk (67) and the BPIC 2019/2020 logs (540+)
+  opened as a tangle, and the only control was "paths ≥ N" by count, which
+  cut activities off their routes. Like Disco's sliders it now has:
+  - Paths (0-100%): each activity keeps its busiest way in and its busiest
+    way out (so it stays on a route from start to end), and the slider adds
+    the other paths most frequent first. A map with at most about 2.5 paths
+    per activity beside self-loops opens whole (running-example, BPIC 2013,
+    BPIC 2017, teleclaims); a larger one opens at the detail that shows
+    about two paths per activity (Sepsis 36 of 135, receipt 58 of 114,
+    helpdesk 32 of 67, BPIC 2020 104 of 568). A picked variant's route is
+    always drawn.
+  - Activities (0-100%, all by default): only the most frequent activities;
+    each variant runs through the shown ones, so a case that passed a
+    hidden step goes straight from the step before to the one after. A
+    path whose count changed loses its waiting time (it was measured
+    between those two steps only).
+  - The map is laid out from the paths and activities it shows (before, the
+    layout held every path and the slider only hid lines, so loops still
+    pushed lanes far to the right). Layouts are cached per selection (eight
+    kept); moving a slider on BPIC 2020 takes ~0.3 s
+    (`src/process-map-detail.ts`, `computeLayout(data, hidden)`,
+    `modelLayouts().processMap(shown, activities)`). Streaming keeps the
+    old count slider.
+  - A forward path that skips layers was one curve from its source to its
+    target, straight through the boxes between (helpdesk: Take in charge
+    ticket -> Require upgrade crossed Create SW anomaly and Resolve SW
+    anomaly). It now runs through a thin waypoint in each layer between
+    (the classic dummy nodes, 10 px wide, 8 px apart): the barycenter
+    ordering places them beside the boxes and the path is drawn down the
+    gap they hold open.
+- A CSV with the date and the time of day in two columns ("Date"
+  2024-01-13, "Time" 08:00) opened with one of them as the timestamp: the
+  map read "08:00 — 12:28" and no durations existed. The column picker now
+  finds such a pair (80% of sampled values date-only / time-of-day), offers
+  "Date + Time (date and time joined)" as the Timestamp and picks it; the
+  browser adds a "Date Time" column (every other field written back as
+  read, quotes and ; delimiters kept) and opens the log with it. A header
+  with the usual names (case_id, activity, date, time) now asks for the
+  columns too instead of opening on the date alone (`src/csv-date-time.ts`,
+  `csvNeedsColumnChoice(names, rows)`). 260,000 rows join and open in 8 s.
+  ISO, German (13.01.2024 08:00, ;), US (1/13/2024 8:00 AM), UK and BOM/CRLF
+  CSVs were checked and already read right. Unix seconds still show as
+  numbers (open with Philipp).
+- Source inspector on a big log: opening it on BPIC 2012 asked for the
+  complete snapshot, which the server builds as one string of every cell
+  of every view (typed cells, legacy and native log states, the stream):
+  about 17 KB of JSON and 90 KB of memory per row (helpdesk, 21,348
+  events: 355 MB, 2 GB, 11 s; BPIC 2012 OOM-killed at ~14 GB). GET
+  /api/active-source now takes `rows=N` (1-20,000): the first N rows of
+  each table and stream and the first whole cases of each log holding N
+  events, marked "detail":"preview" with "preview":{table_rows,
+  shown_table_rows, log_cases, shown_cases, stream_events,
+  complete_available, ...}. The complete views of a source above 20,000
+  rows are refused with 413 and a message. The inspector loads all views
+  for originals up to 256 KB as before and the first 1,000 rows for larger
+  ones ("Showing the first 1,000 of 262,200 rows and the first 37 of
+  13,087 cases."), with "Load all rows" when the server allows it;
+  downloads say "shown" instead of "complete" then. BPIC 2012: 2 s, 70 MB
+  (its 81 log-level meta attributes are 18 MB of each log view), no extra
+  memory; BPIC 2013 1.6 s (`minera_server_review_kz_tests`).
+- Looked at and left: caching the parsed upload for filtered re-mines
+  would save 2.4 s of BPIC 2012's 12 s but keep the unfiltered source
+  (~1 GB) alive next to the filtered one; a perf profile of the BPIC 2012
+  open is flat (allocation and token replay spread over every stage).
+
+- KY's Windows job failed `minera_xes_io_tests`: the cut-stream check
+  expected zlib's "deflate stream is truncated", but without zlib (the
+  Windows build) exports are written in stored blocks and the cut lands in
+  one ("deflate stored block is truncated"). The test now expects each
+  build's own words (checked with and without zlib).
+
+Checks: vitest 10,915/10,915 (261 files) incl. `tests/usability-kz.test.ts`
+and `tests/process-map-detail.test.ts`; tsc clean; full build + ctest
+785/785 (new `minera_server_review_kz_tests`); fixture replay 2,673
+unchanged.
+
+Next round (LA): keep walking. Ideas: back edges (rework) still sweep
+round the right margin in one lane each and cross the rows they pass; a picked
+variant on a map with hidden activities highlights only the paths that
+still exist; the filtered re-mine still holds the old session (5.6 GB
+high-water on BPIC 2012 during a filter) until the rollback window ends.
 
 Round KY, the nineteenth usability round: filtering a log the way people do
 it (narrow it down, look, export it) and how long each filter takes on a

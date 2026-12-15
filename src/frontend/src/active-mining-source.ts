@@ -28,8 +28,26 @@ export interface ActiveMiningSourceSnapshot extends Record<string, unknown> {
   original_log: Record<string, unknown> | null; checked_log: Record<string, unknown> | null; prepared_stream: Record<string, unknown> | null; prepared_lazy_table: WorkflowInputTable | null; source_row_ordinals: number[];
   original_table_origin: string; checked_table_origin: string; checked_log_preparation_error: string | null; checked_flat_projection_error: string | null;
   representative_row_ordinals: Array<Array<number | null>>; projection_changes: Array<{checked_row: number; source_row: number; column: string; removed: boolean}>;
-  /** "summary" when a mining response left the complete tables, logs and stream null; GET /api/active-source returns them. */
-  detail?: "summary";
+  /** "summary" when a mining response left the complete tables, logs and stream null; GET /api/active-source returns them.
+   * "preview" when GET /api/active-source?rows=N wrote only the first rows of each view (see `preview`). */
+  detail?: "summary" | "preview";
+  preview?: ActiveSourcePreview;
+}
+/** What a preview snapshot shows of each view, and whether the server can send the complete views. */
+export interface ActiveSourcePreview {rows: number; table_rows: number | null; shown_table_rows: number | null; log_cases: number | null; log_events: number | null; shown_cases: number | null; shown_events: number | null; stream_events: number | null; complete_available: boolean;}
+/** Rows asked for when the inspector opens a large source: enough to see how it was read, small enough to load at once. */
+export const ACTIVE_SOURCE_PREVIEW_ROWS = 1000;
+const grouped = (value: number): string => value.toLocaleString("en-US");
+const plural = (count: number, one: string, many = `${one}s`) => `${grouped(count)} ${count === 1 ? one : many}`;
+/** "Showing the first 1,000 of 262,200 rows and the first 81 of 13,087 cases." for a preview snapshot, else null. */
+export function activeSourcePreviewText(snapshot: unknown): string | null {
+  if (!object(snapshot) || snapshot.detail !== "preview" || !object(snapshot.preview)) return null;
+  const preview = snapshot.preview as Partial<ActiveSourcePreview>, parts: string[] = [];
+  const part = (shown: unknown, total: unknown, noun: string) => {if (typeof shown === "number" && typeof total === "number") parts.push(shown >= total ? `all ${plural(total, noun)}` : `the first ${grouped(shown)} of ${plural(total, noun)}`);};
+  part(preview.shown_table_rows, preview.table_rows, "row");
+  part(preview.shown_cases, preview.log_cases, "case");
+  if (!parts.length) return "Showing the first rows of each view.";
+  return `Showing ${parts.join(" and ")}.`;
 }
 export interface ActiveMiningSourceDescriptor {file: File; sha256: string; format: MiningInputFormat; shape: MiningInputShape; selectors: Partial<Record<MiningSourceSelector, string>>; options: MineOptions; source_id: string; snapshot: ActiveMiningSourceSnapshot | null;}
 export interface ActiveSourceMining extends Record<string, unknown> {family: "ACTIVE_SOURCE_MINING"; source_id: string; active_source: ActiveMiningSourceSnapshot; analysis: MineraExport | null; family_results: Record<string, unknown>; error: null | {type: string; message: string};}
@@ -152,7 +170,8 @@ export function activeMiningSourceRequest(source: ActiveMiningSourceDescriptor, 
 export function activeMiningSourceBytes(text: string): Uint8Array<ArrayBuffer> {return workflowInputNativeBytes(text);}
 /** `raw` is the response text as received; `referenced` says it named members by reference, which `value` and `envelope` hold expanded. */
 export interface ActiveMiningSourceRun {value: ActiveMiningSourceSnapshot; envelope: object; raw: string; referenced: boolean; tables: DiagnosticTable[];}
-export async function requestActiveMiningSource(sourceId: string, signal?: AbortSignal): Promise<ActiveMiningSourceRun> {const path = `/api/active-source?source_id=${encodeURIComponent(sourceId)}`, response = await backendFetch(path, {signal}), value = await readNativeResponse(response, {path}); signal?.throwIfAborted(); const referenced = object(value) && object(value.active_source) && hasActiveSourceReferences(value.active_source); if (object(value) && object(value.active_source)) resolveActiveSourceReferences(value.active_source); if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Could not inspect the active source (${response.status}).`); if (!object(value) || value.family !== "ACTIVE_EVENT_SOURCE" || value.source_id !== sourceId || !isActiveMiningSourceSnapshot(value.active_source) || value.active_source.source_id !== sourceId) throw new Error("The source inspector response does not match the active native source."); return {value: value.active_source, envelope: value, raw: nativeResponseJson(value), referenced, tables: activeMiningSourceTables(value.active_source)};}
+/** The source's native views: all of them, or with `rows` only the first rows of each (a preview, for large sources). */
+export async function requestActiveMiningSource(sourceId: string, signal?: AbortSignal, rows?: number): Promise<ActiveMiningSourceRun> {const path = `/api/active-source?source_id=${encodeURIComponent(sourceId)}${rows === undefined ? "" : `&rows=${rows}`}`, response = await backendFetch(path, {signal}), value = await readNativeResponse(response, {path}); signal?.throwIfAborted(); const referenced = object(value) && object(value.active_source) && hasActiveSourceReferences(value.active_source); if (object(value) && object(value.active_source)) resolveActiveSourceReferences(value.active_source); if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Could not inspect the active source (${response.status}).`); if (!object(value) || value.family !== "ACTIVE_EVENT_SOURCE" || value.source_id !== sourceId || !isActiveMiningSourceSnapshot(value.active_source) || value.active_source.source_id !== sourceId) throw new Error("The source inspector response does not match the active native source."); return {value: value.active_source, envelope: value, raw: nativeResponseJson(value), referenced, tables: activeMiningSourceTables(value.active_source)};}
 /**
  * The complete native source JSON of an inspection: the response bytes as
  * received, or, when they named members by reference, the envelope with every

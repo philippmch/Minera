@@ -347,15 +347,121 @@ minera::ActiveEventSource prepare_active_event_source(
   return source;
 }
 
+// The first `rows` rows of a table, with its whole header (columns, dtypes,
+// categories, attributes) and the index labels of the rows kept.
+minera::EventTable active_source_table_head(const minera::EventTable& table, std::size_t rows) {
+  minera::EventTable head;
+  head.columns = table.columns;
+  head.attributes = table.attributes;
+  head.metadata = table.metadata;
+  head.dtypes = table.dtypes;
+  head.categorical_dtypes = table.categorical_dtypes;
+  head.rows.assign(table.rows.begin(), table.rows.begin() + static_cast<std::ptrdiff_t>(std::min(rows, table.rows.size())));
+  if (table.index) {
+    head.index = minera::EventTableIndex{table.index->kind, table.index->dtype, table.index->names, {}};
+    const auto labels = std::min(head.rows.size(), table.index->labels.size());
+    head.index->labels.assign(table.index->labels.begin(), table.index->labels.begin() + static_cast<std::ptrdiff_t>(labels));
+  }
+  return head;
+}
+
+// Whole cases from the start of a log until they hold `events` events (at least one case).
+minera::EventLog active_source_log_head(const minera::EventLog& log, std::size_t events) {
+  minera::EventLog head;
+  head.attributes = log.attributes;
+  head.metadata = log.metadata;
+  head.dataframe_columns = log.dataframe_columns;
+  std::size_t kept = 0;
+  for (const auto& trace : log.traces) {
+    if (!head.traces.empty() && kept >= events) break;
+    head.traces.push_back(trace);
+    kept += trace.events.size();
+  }
+  return head;
+}
+
+minera::EventStream active_source_stream_head(const minera::EventStream& stream, std::size_t events) {
+  minera::EventStream head;
+  head.attributes = stream.attributes;
+  head.metadata = stream.metadata;
+  head.events.assign(stream.events.begin(), stream.events.begin() + static_cast<std::ptrdiff_t>(std::min(events, stream.events.size())));
+  return head;
+}
+
+std::size_t active_source_log_events(const minera::EventLog* log) {
+  std::size_t events = 0;
+  if (log) for (const auto& trace : log->traces) events += trace.events.size();
+  return events;
+}
+
+// The complete snapshot writes every cell of every view several times over
+// (typed cells, legacy and native log states, the stream): about 17 KB of
+// JSON and 90 KB of peak memory per source row (helpdesk, 21,348 events: a
+// 355 MB response, 2 GB, 11 s; BPIC 2012 was OOM-killed at ~14 GB). Above
+// this many rows (table rows or events) the complete views are refused with
+// a message and the inspector shows the first rows (?rows=N) instead.
+constexpr std::size_t kActiveSourceCompleteRowLimit = 20000;
+
+std::size_t active_source_row_count(const minera::ActiveEventSource& source) {
+  std::size_t rows = 0;
+  for (const auto* table : {source.original_table_if_available(), source.checked_table_if_available()})
+    if (table) rows = std::max(rows, table->rows.size());
+  for (const auto* log : {source.original_log_if_available(), source.checked_log_if_available()})
+    rows = std::max(rows, active_source_log_events(log));
+  if (const auto* stream = source.checked_stream_if_available()) rows = std::max(rows, stream->events.size());
+  return rows;
+}
+
+bool active_source_complete_available(const minera::ActiveEventSource& source) {
+  return active_source_row_count(source) <= kActiveSourceCompleteRowLimit;
+}
+
 // A summary snapshot leaves the seven complete source-state copies (tables, logs, stream) as null and marks
 // itself "detail":"summary"; the source inspector fetches the complete snapshot from /api/active-source.
 // Mining responses embed the summary so their size stays linear in the log with a small constant.
-std::string active_source_snapshot_json(const MinedSession& session, bool complete = true) {
+// A preview snapshot (preview_rows set) writes the first rows of each table
+// and stream and the first whole cases of each log holding that many events,
+// marks itself "detail":"preview" and says how much each view holds in full.
+std::string active_source_snapshot_json(const MinedSession& session, bool complete = true,
+                                        std::optional<std::size_t> preview_rows = std::nullopt) {
   if (!session.active_source) throw std::invalid_argument("the cached session has no retained original source");
   const auto& source = *session.active_source;
   const auto& s = source.selectors();
-  const auto table = [complete](const minera::EventTable* value) {return complete && value ? minera::serialize_event_table_input_json(*value) : "null";};
-  const auto log = [complete](const minera::EventLog* value) {return complete && value ? minera::serialize_active_source_log_json(*value) : "null";};
+  const auto table = [complete, preview_rows](const minera::EventTable* value) -> std::string {
+    if (!complete || !value) return "null";
+    return preview_rows ? minera::serialize_event_table_input_json(active_source_table_head(*value, *preview_rows))
+                        : minera::serialize_event_table_input_json(*value);
+  };
+  const auto log = [complete, preview_rows](const minera::EventLog* value) -> std::string {
+    if (!complete || !value) return "null";
+    return preview_rows ? minera::serialize_active_source_log_json(active_source_log_head(*value, *preview_rows))
+                        : minera::serialize_active_source_log_json(*value);
+  };
+  const auto stream = [complete, preview_rows](const minera::EventStream* value) -> std::string {
+    if (!complete || !value) return "null";
+    return preview_rows ? minera::serialize_active_source_stream_json(active_source_stream_head(*value, *preview_rows))
+                        : minera::serialize_active_source_stream_json(*value);
+  };
+  std::string preview;
+  if (complete && preview_rows) {
+    const auto* table_value = source.original_table_if_available() ? source.original_table_if_available() : source.checked_table_if_available();
+    const auto* log_value = source.original_log_if_available() ? source.original_log_if_available() : source.checked_log_if_available();
+    std::size_t shown_cases = 0, shown_events = 0;
+    if (log_value)
+      for (const auto& trace : log_value->traces) {
+        if (shown_cases && shown_events >= *preview_rows) break;
+        ++shown_cases; shown_events += trace.events.size();
+      }
+    preview = ",\"detail\":\"preview\",\"preview\":{\"rows\":" + std::to_string(*preview_rows) +
+        ",\"table_rows\":" + (table_value ? std::to_string(table_value->rows.size()) : "null") +
+        ",\"shown_table_rows\":" + (table_value ? std::to_string(std::min(*preview_rows, table_value->rows.size())) : "null") +
+        ",\"log_cases\":" + (log_value ? std::to_string(log_value->traces.size()) : "null") +
+        ",\"log_events\":" + (log_value ? std::to_string(active_source_log_events(log_value)) : "null") +
+        ",\"shown_cases\":" + (log_value ? std::to_string(shown_cases) : "null") +
+        ",\"shown_events\":" + (log_value ? std::to_string(shown_events) : "null") +
+        ",\"stream_events\":" + (source.checked_stream_if_available() ? std::to_string(source.checked_stream_if_available()->events.size()) : "null") +
+        ",\"complete_available\":" + (active_source_complete_available(source) ? "true" : "false") + '}';
+  }
   // A view equal to an earlier member is written once: later members are
   // {"same_as":"<member>"} references, which the inspector resolves.
   const auto same_as = [](const std::string& value, const std::string& earlier, const char* name) {
@@ -378,9 +484,9 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
       ",\"checked_table\":" + same_as(checked, input, "input_before") +
       ",\"original_log\":" + original_log +
       ",\"checked_log\":" + same_as(log(source.checked_log_if_available()), original_log, "original_log") +
-      ",\"prepared_stream\":" + (complete && source.checked_stream_if_available() ? minera::serialize_active_source_stream_json(*source.checked_stream_if_available()) : "null") +
+      ",\"prepared_stream\":" + stream(source.checked_stream_if_available()) +
       ",\"prepared_lazy_table\":" + (source.checked_lazy_if_available() ? same_as(checked, checked, "checked_table") : "null") +
-      (complete ? "" : ",\"detail\":\"summary\"") +
+      (complete ? preview : ",\"detail\":\"summary\"") +
       ",\"original_table_origin\":" + active_source_quote(source.original_table_origin()) +
       ",\"paired_csv_import_error\":" + (session.paired_csv_import_error.empty() ? "null" : active_source_quote(session.paired_csv_import_error)) +
       ",\"checked_table_origin\":" + active_source_quote(source.checked_table_origin()) +
@@ -966,7 +1072,8 @@ void handle_cancel_mine(const httplib::Request& request, httplib::Response& resp
 std::shared_ptr<const MinedSession> active_source_session(const httplib::Request& request) {
   std::lock_guard<std::mutex> lock(g_session_mutex);
   if (!g_session || !g_session->active_source) throw std::invalid_argument("no retained active source; mine an original event dataset first");
-  if (!request.has_param("source_id") || request.params.size() != 1 || request.get_param_value("source_id") != std::to_string(g_session->query_source_id))
+  const auto extra = request.has_param("rows") && request.get_param_value_count("rows") == 1 ? 1u : 0u;
+  if (!request.has_param("source_id") || request.params.size() != 1 + extra || request.get_param_value("source_id") != std::to_string(g_session->query_source_id))
     throw std::invalid_argument("the active source changed; refresh its descriptor");
   return g_session;
 }
@@ -974,7 +1081,22 @@ std::shared_ptr<const MinedSession> active_source_session(const httplib::Request
 void handle_active_source(const httplib::Request& request, httplib::Response& response) {
   try {
     const auto session = active_source_session(request);
-    response.set_content("{\"family\":\"ACTIVE_EVENT_SOURCE\",\"source_id\":" + active_source_quote(std::to_string(session->query_source_id)) + ",\"active_source\":" + active_source_snapshot_json(*session) + '}', "application/json");
+    std::optional<std::size_t> rows;
+    if (request.has_param("rows")) {
+      const auto text = request.get_param_value("rows");
+      std::size_t value = 0;
+      const auto [end, code] = std::from_chars(text.data(), text.data() + text.size(), value);
+      if (code != std::errc{} || end != text.data() + text.size() || value == 0 || value > kActiveSourceCompleteRowLimit)
+        throw std::invalid_argument("rows must be a whole number from 1 to " + std::to_string(kActiveSourceCompleteRowLimit));
+      rows = value;
+    } else if (!active_source_complete_available(*session->active_source)) {
+      response.status = 413;
+      response.set_content(error_json("This source has " + std::to_string(active_source_row_count(*session->active_source)) +
+          " rows; its complete native views are shown only up to " + std::to_string(kActiveSourceCompleteRowLimit) +
+          " rows. Ask for the first rows with rows=N, or download the original file or the event log as CSV."), "application/json");
+      return;
+    }
+    response.set_content("{\"family\":\"ACTIVE_EVENT_SOURCE\",\"source_id\":" + active_source_quote(std::to_string(session->query_source_id)) + ",\"active_source\":" + active_source_snapshot_json(*session, true, rows) + '}', "application/json");
   } catch (const std::exception& error) {response.status = 400; response.set_content(error_json(error.what()), "application/json");}
 }
 

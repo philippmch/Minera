@@ -1,8 +1,9 @@
 import {useEffect, useState} from "react";
-import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns} from "../app-logic";
+import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {utf8TableFile} from "../opened-log-file";
 import {guessCsvRoles} from "../csv-column-guess";
+import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 
 /** The roles a CSV column can play when a log is opened, required ones first. */
 export const CSV_PICKER_ROLES = [
@@ -35,10 +36,10 @@ export function initialCsvRoles(names: readonly string[]): Partial<Record<CsvPic
 }
 
 /** The mining options that open the CSV with the picked columns, or the reason it cannot open yet. */
-export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>, delimiter: string | undefined): {options: MineOptions} | {missing: string} {
+export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>, delimiter: string | undefined, split: DateTimeColumns | null = null): {options: MineOptions} | {missing: string} {
   const missing = CSV_PICKER_ROLES.filter(role => role.required && !picked[role.key]).map(role => role.label.toLowerCase());
   if (missing.length) return {missing: `Choose the ${missing.join(", ").replace(/, ([^,]*)$/, " and $1")} column${missing.length > 1 ? "s" : ""}.`};
-  const used = CSV_PICKER_ROLES.map(role => picked[role.key]).filter((value): value is string => !!value);
+  const used = CSV_PICKER_ROLES.flatMap(role => picked[role.key] === COMBINED_TIMESTAMP && split ? [split.date, split.time] : [picked[role.key]]).filter((value): value is string => !!value);
   if (new Set(used).size !== used.length) return {missing: "Each column can play one role only."};
   const options: MineOptions = {delimiter};
   for (const role of CSV_PICKER_ROLES) if (picked[role.key]) options[role.key] = picked[role.key];
@@ -50,9 +51,13 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
  * (preselected where a name is recognized), a few rows of the file to pick from, and a button that opens the log.
  */
 /** The roles picked at first: recognized names (initialCsvRoles), then guesses from the values of up to 200 rows for the rest. */
+/** A date column and a time-of-day column (splitDateTimeColumns) are picked together as the timestamp. */
 export function guessedCsvRoles(names: readonly string[], rows: readonly string[][]): Partial<Record<CsvPickerRole, string>> {
   const named = initialCsvRoles(names), guessed = guessCsvRoles(names, rows), picked: Partial<Record<CsvPickerRole, string>> = {...named};
-  const used = new Set(Object.values(named));
+  const split = splitDateTimeColumns(names, rows);
+  if (split && (!picked.timestampColumn || picked.timestampColumn === split.date || picked.timestampColumn === split.time)) picked.timestampColumn = COMBINED_TIMESTAMP;
+  const used = new Set(Object.values(picked));
+  if (picked.timestampColumn === COMBINED_TIMESTAMP && split) {used.add(split.date); used.add(split.time);}
   for (const role of CSV_PICKER_ROLES) {
     const column = guessed[role.key];
     if ((role.required || role.key === "resourceColumn") && !picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
@@ -62,6 +67,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
 
 export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean}) {
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
+  const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setPreview(null);
@@ -72,27 +78,41 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
       if (!live) return;
       setPreview(result);
       const delimiter = result?.delimiter ?? ",";
-      setPicked(result ? guessedCsvRoles(result.names, csvDataRows(sample, readable.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter))) : {});
+      const rows = result ? csvDataRows(sample, readable.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter)) : [];
+      setSplit(result ? splitDateTimeColumns(result.names, rows) : null);
+      setPicked(result ? guessedCsvRoles(result.names, rows) : {});
     })().catch(() => {if (live) setPreview(null);});
     return () => {live = false;};
   }, [file]);
   if (!isDelimitedTextName(file.name) || !preview || preview.names.length < 2) return null;
-  const outcome = csvPickerOptions(picked, preview.delimiter);
+  const outcome = csvPickerOptions(picked, preview.delimiter, split), combined = !!split && picked.timestampColumn === COMBINED_TIMESTAMP;
+  const roleOf = (name: string) => CSV_PICKER_ROLES.find(item => picked[item.key] === name || combined && item.key === "timestampColumn" && (name === split.date || name === split.time));
+  // The date and time columns are joined in the browser into a new column, which opens as the timestamp.
+  const open = async () => {
+    if (!("options" in outcome)) return;
+    if (!combined || !split) {onOpen(file, outcome.options); return;}
+    setJoining(null);
+    try {onOpen(await fileWithDateTimeColumn(file, preview.delimiter ?? ",", split), {...outcome.options, timestampColumn: split.name});}
+    catch (cause) {setJoining(cause instanceof Error ? cause.message : String(cause));}
+  };
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{file.name} · {preview.names.length} columns</span></div>
-    <p>{guessed ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</p>
+    <p>{split && `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `}{guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</p>
     <div className="query-options">
       {CSV_PICKER_ROLES.map(role => <label className="filters-field" key={role.key}><span>{role.label}</span>
         <select value={picked[role.key] ?? ""} onChange={event => setPicked(current => ({...current, [role.key]: event.target.value || undefined}))}>
           <option value="">{role.required ? "Choose a column" : "None"}</option>
+          {role.key === "timestampColumn" && split && <option value={COMBINED_TIMESTAMP}>{split.date} + {split.time} (date and time joined)</option>}
           {preview.names.map(name => <option key={name} value={name}>{name || "(unnamed column)"}</option>)}
         </select><small>{role.hint}</small></label>)}
     </div>
-    {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{preview.names.map((name, index) => {const role = CSV_PICKER_ROLES.find(item => picked[item.key] === name); return <th key={index}>{name}{role && <em> · {role.label}</em>}</th>;})}</tr></thead>
+    {preview.rows.length > 0 && <div className="table-scroll"><table className="csv-picker-preview"><thead><tr>{preview.names.map((name, index) => {const role = roleOf(name); return <th key={index}>{name}{role && <em> · {role.label}</em>}</th>;})}</tr></thead>
       <tbody>{preview.rows.map((row, index) => <tr key={index}>{preview.names.map((_, column) => <td key={column}>{row[column] ?? ""}</td>)}</tr>)}</tbody></table></div>}
     <div className="query-actions">
-      <button className="btn-open" disabled={disabled || "missing" in outcome} onClick={() => {if ("options" in outcome) onOpen(file, outcome.options);}}>Open log with these columns</button>
+      <button className="btn-open" disabled={disabled || "missing" in outcome} onClick={() => void open()}>Open log with these columns</button>
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
+      {combined && split && <span role="status">The dates in {split.date} and the times in {split.time} are joined into one timestamp.</span>}
+      {joining && <span role="alert">{joining}</span>}
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
     </div>
   </section>;

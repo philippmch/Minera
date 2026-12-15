@@ -76,6 +76,10 @@ const NODE_H = 46;
 const TERMINAL_H = 24;
 const GAP_X = 42;
 const GAP_Y = 86;
+/** Waypoints of paths that skip layers: ids at and below this, and their width in a row. */
+const WAYPOINT_BASE = -1000;
+const WAYPOINT_W = 10;
+const WAYPOINT_GAP = 8;
 
 const measureCtx = document.createElement("canvas").getContext("2d")!;
 
@@ -135,12 +139,37 @@ function edgeGeometry(
   return { p0, p1, p2, p3, label: { x: mid.x + 7, y: mid.y } };
 }
 
+/**
+ * A path drawn through its waypoints: a curve into the top of each, straight down through it, and a curve from the
+ * last into the target. `lead` is the path up to the last curve, which p0..p3 describe (for the arrowhead); the
+ * label sits beside the middle waypoint.
+ */
+function waypointGeometry(edge: WorkEdge, chain: readonly number[], boxes: Map<number, Box>): { lead: string; p0: Point; p1: Point; p2: Point; p3: Point; label: Point } {
+  const curve = (a: Point, b: Point) => {
+    const stretch = Math.min(52, Math.abs(b.y - a.y) * 0.45);
+    return { p1: { x: a.x, y: a.y + stretch }, p2: { x: b.x, y: b.y - stretch } };
+  };
+  let at: Point = { x: edge.x1!, y: edge.y1! };
+  let lead = `M ${at.x} ${at.y}`;
+  for (const id of chain) {
+    const box = boxes.get(id)!;
+    const top = { x: box.x, y: box.y - box.h / 2 }, bottom = { x: box.x, y: box.y + box.h / 2 };
+    const { p1, p2 } = curve(at, top);
+    lead += ` C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${top.x} ${top.y} L ${bottom.x} ${bottom.y}`;
+    at = bottom;
+  }
+  const p3 = { x: edge.x2!, y: edge.y2! }, { p1, p2 } = curve(at, p3);
+  const middle = boxes.get(chain[Math.floor(chain.length / 2)])!;
+  return { lead, p0: at, p1, p2, p3, label: { x: middle.x + 7, y: middle.y } };
+}
+
 export function edgeKey(source: number, target: number): string {
   return `${source}>${target}`;
 }
 
-export function computeLayout(data: MineraExport): GraphLayout {
-  const ids = [START, ...data.activities.map((_, id) => id), END];
+/** `hidden` activities are left off the map (the Process map's activity slider; their paths are already gone). */
+export function computeLayout(data: MineraExport, hidden?: ReadonlySet<number>): GraphLayout {
+  const ids = [START, ...data.activities.map((_, id) => id).filter((id) => !hidden?.has(id)), END];
 
   const edges: WorkEdge[] = data.edges.map((edge) => ({ ...edge }));
   data.activities.forEach((activity, id) => {
@@ -203,17 +232,40 @@ export function computeLayout(data: MineraExport): GraphLayout {
   }
   layer.set(END, maxLayer + 1);
 
+  // A forward path that skips layers runs through a thin waypoint in each
+  // layer between (the classic dummy nodes): the ordering then keeps it clear
+  // of the boxes, and it is drawn down the gap the waypoints hold open.
+  const via = new Map<WorkEdge, number[]>();
+  const waypoints: number[] = [];
+  for (const edge of edges) {
+    if (edge.source === edge.target || edge.back) continue;
+    const from = layer.get(edge.source)!, to = layer.get(edge.target)!;
+    if (to - from <= 1) continue;
+    const chain: number[] = [];
+    for (let depth = from + 1; depth < to; depth += 1) {
+      const id = WAYPOINT_BASE - waypoints.length;
+      waypoints.push(id);
+      layer.set(id, depth);
+      chain.push(id);
+    }
+    via.set(edge, chain);
+  }
+  const placed = [...ids, ...waypoints];
+
   // Group into layers and order with a few barycenter sweeps.
   const layers: number[][] = [];
-  for (const id of ids) {
+  for (const id of placed) {
     const depth = layer.get(id)!;
     (layers[depth] ??= []).push(id);
   }
-  const neighbors = new Map<number, number[]>(ids.map((id) => [id, []]));
+  const neighbors = new Map<number, number[]>(placed.map((id) => [id, []]));
   for (const edge of edges) {
     if (edge.source === edge.target) continue;
-    neighbors.get(edge.source)!.push(edge.target);
-    neighbors.get(edge.target)!.push(edge.source);
+    const chain = [edge.source, ...(via.get(edge) ?? []), edge.target];
+    for (let i = 1; i < chain.length; ++i) {
+      neighbors.get(chain[i - 1])!.push(chain[i]);
+      neighbors.get(chain[i])!.push(chain[i - 1]);
+    }
   }
   const pos = new Map<number, number>();
   const reindex = () => {
@@ -249,6 +301,7 @@ export function computeLayout(data: MineraExport): GraphLayout {
   let y = 0;
   for (const row of layers) {
     const widths = row.map((id) => {
+      if (id <= WAYPOINT_BASE) return WAYPOINT_W;
       if (id === START || id === END) return 64;
       const activity = data.activities[id];
       const label = Math.max(
@@ -257,7 +310,9 @@ export function computeLayout(data: MineraExport): GraphLayout {
       );
       return Math.max(96, Math.ceil(label) + 32);
     });
-    const total = widths.reduce((a, b) => a + b, 0) + GAP_X * (row.length - 1);
+    // Waypoints sit closer to each other than boxes do.
+    const gap = (i: number) => row[i] <= WAYPOINT_BASE && row[i + 1] <= WAYPOINT_BASE ? WAYPOINT_GAP : GAP_X;
+    const total = widths.reduce((a, b) => a + b, 0) + row.slice(1).reduce((sum, _, i) => sum + gap(i), 0);
     let x = -total / 2;
     const rowH = row.length === 1 && (row[0] === START || row[0] === END)
       ? TERMINAL_H
@@ -265,7 +320,7 @@ export function computeLayout(data: MineraExport): GraphLayout {
     row.forEach((id, i) => {
       const boxH = id === START || id === END ? TERMINAL_H : NODE_H;
       boxes.set(id, { x: x + widths[i] / 2, y: y + boxH / 2, w: widths[i], h: boxH });
-      x += widths[i] + GAP_X;
+      x += widths[i] + gap(i);
     });
     y += rowH + GAP_Y;
   }
@@ -278,9 +333,11 @@ export function computeLayout(data: MineraExport): GraphLayout {
     outBy.get(edge.source)!.push(edge);
     inBy.get(edge.target)!.push(edge);
   }
+  const firstStop = (edge: WorkEdge) => boxes.get(via.get(edge)?.[0] ?? edge.target)!;
+  const lastStop = (edge: WorkEdge) => boxes.get(via.get(edge)?.at(-1) ?? edge.source)!;
   for (const [id, list] of outBy) {
     const box = boxes.get(id)!;
-    list.sort((a, b) => boxes.get(a.target)!.x - boxes.get(b.target)!.x);
+    list.sort((a, b) => firstStop(a).x - firstStop(b).x);
     list.forEach((edge, i) => {
       const t = list.length === 1 ? 0.5 : i / (list.length - 1);
       edge.x1 = box.x + (t - 0.5) * box.w * 0.64;
@@ -289,7 +346,7 @@ export function computeLayout(data: MineraExport): GraphLayout {
   }
   for (const [id, list] of inBy) {
     const box = boxes.get(id)!;
-    list.sort((a, b) => boxes.get(a.source)!.x - boxes.get(b.source)!.x);
+    list.sort((a, b) => lastStop(a).x - lastStop(b).x);
     list.forEach((edge, i) => {
       const t = list.length === 1 ? 0.5 : i / (list.length - 1);
       edge.x2 = box.x + (t - 0.5) * box.w * 0.64;
@@ -328,7 +385,8 @@ export function computeLayout(data: MineraExport): GraphLayout {
   const maxCount = Math.max(...edges.map((e) => e.count));
   let backIndex = 0;
   const edgeLayouts: EdgeLayout[] = edges.map((edge) => {
-    const geo = edgeGeometry(edge, boxes, edge.back ? backIndex++ : 0, maxX);
+    const chain = via.get(edge);
+    const geo = chain ? waypointGeometry(edge, chain, boxes) : edgeGeometry(edge, boxes, edge.back ? backIndex++ : 0, maxX);
     const width = 1 + 4.5 * Math.sqrt(edge.count / maxCount);
 
     const tip = geo.p3;
@@ -347,7 +405,7 @@ export function computeLayout(data: MineraExport): GraphLayout {
       target: edge.target,
       count: edge.count,
       back: edge.back ?? false,
-      path: `M ${geo.p0.x} ${geo.p0.y} C ${geo.p1.x} ${geo.p1.y}, ${geo.p2.x} ${geo.p2.y}, ${geo.p3.x} ${geo.p3.y}`,
+      path: `${"lead" in geo ? geo.lead : `M ${geo.p0.x} ${geo.p0.y}`} C ${geo.p1.x} ${geo.p1.y}, ${geo.p2.x} ${geo.p2.y}, ${geo.p3.x} ${geo.p3.y}`,
       headPoints: `${tip.x},${tip.y} ${bx + nx * half},${by + ny * half} ${bx - nx * half},${by - ny * half}`,
       label: geo.label,
       width,
@@ -356,9 +414,9 @@ export function computeLayout(data: MineraExport): GraphLayout {
     };
   });
 
-  const nodes: NodeLayout[] = data.activities.map((activity, id) => {
-    const box = boxes.get(id)!;
-    return { id, name: activity.name, count: activity.count, ...box };
+  const nodes: NodeLayout[] = data.activities.flatMap((activity, id) => {
+    const box = boxes.get(id);
+    return box ? [{ id, name: activity.name, count: activity.count, ...box }] : [];
   });
 
   const terminals: TerminalLayout[] = [

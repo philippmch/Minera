@@ -22,6 +22,10 @@ interface ProcessMapProps {
   caseDuration?: DurationStats;
   /** Gaps between consecutive case starts — the case arrival rate. */
   caseArrival?: DurationStats;
+  /** A path-detail slider (0-100%) in place of the count threshold: the layout then holds only the paths shown. */
+  paths?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
+  /** An activity slider (0-100%): only the most frequent activities, with the paths through the others. */
+  activities?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
 }
 
 export function ProcessMap({
@@ -32,6 +36,8 @@ export function ProcessMap({
   selection,
   caseDuration,
   caseArrival,
+  paths,
+  activities,
 }: ProcessMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(layout.fit);
@@ -149,7 +155,30 @@ export function ProcessMap({
               {!layout.showLabels && ` · times on the ${HEAT_LABELS} steps with the most waiting`}
             </span>
           )}
-          <label className="threshold">
+          {activities && <label className="threshold" title="Only the most frequent activities; cases pass straight through the hidden ones">
+            <span className="threshold-label">activities</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={activities.percent}
+              aria-label="Activity detail"
+              onChange={(event) => activities.onChange(Number(event.target.value))}
+            />
+            <span className="threshold-value">{activities.shown} of {activities.total}</span>
+          </label>}
+          {paths ? <label className="threshold" title="Each activity keeps its busiest way in and out; the slider adds the other paths, most frequent first">
+            <span className="threshold-label">paths</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={paths.percent}
+              aria-label="Path detail"
+              onChange={(event) => paths.onChange(Number(event.target.value))}
+            />
+            <span className="threshold-value">{paths.percent}% · {paths.shown} of {paths.total}</span>
+          </label> : <label className="threshold">
             <span className="threshold-label">paths ≥</span>
             <input
               type="range"
@@ -159,7 +188,7 @@ export function ProcessMap({
               onChange={(event) => onThresholdChange(Number(event.target.value))}
             />
             <span className="threshold-value">{threshold}</span>
-          </label>
+          </label>}
           <button className="btn-ghost" onClick={() => setView(layout.fit)}>
             Fit
           </button>

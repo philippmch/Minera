@@ -6,6 +6,7 @@
 // which drops every layout of the previous one.
 
 import { computeLayout, type GraphLayout } from "./layout";
+import { activitiesAtDetail, withPaths } from "./process-map-detail";
 import { computePetriLayout, type PetriLayout } from "./petri-layout";
 import { computeTreeLayout, type TreeLayout } from "./tree-layout";
 import type { MineraExport, PetriNetModel } from "./types";
@@ -14,8 +15,11 @@ import type { MineraExport, PetriNetModel } from "./types";
 export type ModelNet = "alpha" | "inductive" | "heuristic" | "powl";
 
 export interface ModelLayouts {
-  /** The directly-follows process map. */
-  processMap(): GraphLayout;
+  /**
+   * The directly-follows process map: every path, or only the paths in `shown` (edgeKey keys, see process-map-detail;
+   * pass none for all), of the map with the most frequent `activities` percent of the activities (activitiesAtDetail).
+   */
+  processMap(shown?: ReadonlySet<string>, activities?: number): GraphLayout;
   /** Whether the analysis carries a process tree (without laying it out). */
   hasTree(): boolean;
   /** The inductive miner's process tree, or null when the analysis has none. */
@@ -28,7 +32,7 @@ export interface ModelLayouts {
 
 /** The layout functions; tests pass counting stand-ins. */
 export interface LayoutBuilders {
-  processMap: (data: MineraExport) => GraphLayout;
+  processMap: (data: MineraExport, hidden?: ReadonlySet<number>) => GraphLayout;
   tree: (root: NonNullable<MineraExport["process_tree"]>, data: MineraExport) => TreeLayout;
   net: (net: PetriNetModel, data: MineraExport) => PetriLayout;
 }
@@ -46,10 +50,23 @@ function netModel(data: MineraExport, net: ModelNet): PetriNetModel | null {
 
 export function modelLayouts(data: MineraExport, builders: LayoutBuilders = BUILDERS): ModelLayouts {
   let processMap: GraphLayout | undefined;
+  // The maps of the last few path selections (the slider moves back and forth).
+  const partial = new Map<string, GraphLayout>();
   let tree: TreeLayout | null | undefined;
   const nets = new Map<ModelNet, PetriLayout | null>();
   return {
-    processMap: () => (processMap ??= builders.processMap(data)),
+    processMap: (shown, activities = 100) => {
+      if (!shown && activities >= 100) return (processMap ??= builders.processMap(data));
+      const key = `${activities}|${shown ? [...shown].sort().join(" ") : "*"}`;
+      let layout = partial.get(key);
+      if (!layout) {
+        const projected = activitiesAtDetail(data, activities);
+        layout = builders.processMap(shown ? withPaths(projected.data, shown) : projected.data, projected.hidden);
+        if (partial.size >= 8) partial.delete(partial.keys().next().value as string);
+        partial.set(key, layout);
+      }
+      return layout;
+    },
     hasTree: () => Boolean(data.process_tree),
     tree: () => {
       if (tree === undefined) tree = data.process_tree ? builders.tree(data.process_tree, data) : null;

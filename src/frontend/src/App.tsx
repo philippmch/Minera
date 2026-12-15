@@ -1,5 +1,6 @@
 import { describeFilters } from "./filter-summary";
 import { csvNeedsColumnChoice } from "./csv-column-guess";
+import { activitiesAtDetail, defaultPathDetail, pathsAtDetail } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
@@ -204,7 +205,10 @@ export default function App() {
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
   const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
-  const [threshold, setThreshold] = useState(1);
+  // The Process map's path detail (0-100%); null opens each log at its default (defaultPathDetail).
+  const [pathDetail, setPathDetail] = useState<number | null>(null);
+  // The share of activities it shows (most frequent first; 100 shows all).
+  const [activityDetail, setActivityDetail] = useState(100);
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
   // "Keep only these cases" / "Remove these cases" on a variant: the Filters bar applies it.
   const [variantRequest, setVariantRequest] = useState<{serial: number; activities: string[]; keep: boolean} | undefined>(undefined);
@@ -484,7 +488,7 @@ export default function App() {
     emdCache.current = {};
     conceptDriftCache.current = {};
     setSelectedVariant(null);
-    setThreshold(1);
+    setPathDetail(null); setActivityDetail(100);
     setError(null);
     // The text-times notice re-opens the log as CSV and keeps its view.
     setTab(reopenTab.current ?? initialTab(parsed));
@@ -540,7 +544,7 @@ export default function App() {
       // Columns named the way pm4py, Disco or ProM export them open without a trip to Source inspector.
       if (csvHeader !== null && options.miningInputFormat !== "table" && !options.caseColumn && !options.activityColumn && !options.timestampColumn) {
         // A header without the usual names asks for its columns first (guessed from the values) instead of failing.
-        if (csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","))) {
+        if (csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")))) {
           // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
           // columns are chosen.
           const pending = sourceRequest.current;
@@ -703,7 +707,7 @@ export default function App() {
         emdCache.current = {};
         conceptDriftCache.current = {};
         setSelectedVariant(null);
-        setThreshold(1);
+        setPathDetail(null); setActivityDetail(100);
         setError(null);
         void acknowledgeMiningRequest(ticket.request_id);
       })
@@ -774,6 +778,10 @@ export default function App() {
         : null,
     [data, selectedVariant],
   );
+  // The paths the Process map draws: the chosen detail, plus the route of a picked variant.
+  const mapActivities = useMemo(() => data ? activitiesAtDetail(data, activityDetail) : null, [data, activityDetail]);
+  const mapDetail = pathDetail ?? (mapActivities ? defaultPathDetail(mapActivities.data) : 100);
+  const mapPaths = useMemo(() => mapActivities ? pathsAtDetail(mapActivities.data, mapDetail, selection?.edges) : null, [mapActivities, mapDetail, selection]);
 
   const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
   const closeTool = () => setTool(null);
@@ -1069,7 +1077,7 @@ export default function App() {
       ocelWorkspace,
     );
   }
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(_file, columns) => {const chosen = columnChoice; loadFile(chosen.picked, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed /> : null;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed /> : null;
   if (!data || !layouts) {
     return (
       <>
@@ -1209,10 +1217,12 @@ export default function App() {
       {shownTab === "dfg" && (
         <main className="layout">
           <ProcessMap
-            layout={layouts.processMap()}
-            threshold={threshold}
+            layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
+            threshold={1}
             maxEdgeCount={maxEdgeCount(data)}
-            onThresholdChange={setThreshold}
+            onThresholdChange={() => {}}
+            paths={mapPaths ? {percent: mapDetail, shown: mapPaths.shown.size, total: mapPaths.total, onChange: setPathDetail} : undefined}
+            activities={mapActivities && mapActivities.total > 2 ? {percent: activityDetail, shown: mapActivities.shown, total: mapActivities.total, onChange: (percent) => {setActivityDetail(percent); setPathDetail(null);}} : undefined}
             selection={selection}
             caseDuration={data.performance?.case_duration}
             caseArrival={data.performance?.case_arrival}

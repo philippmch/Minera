@@ -1,4 +1,5 @@
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
+import {splitDateTimeColumns} from "./csv-date-time";
 
 const DATE_LIKE = [
   // 2024-03-01, 2024/03/01 13:45, 2024-03-01T13:45:10.123+01:00
@@ -82,7 +83,14 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   return guess;
 }
 
-/** Whether a CSV header leaves the case, activity or timestamp column unnamed (neither the importer's names nor other tools' cover it). */
-export function csvNeedsColumnChoice(names: readonly string[]): boolean {
-  return names.length >= 2 && unresolvedCsvRoles(names).length > 0;
+/**
+ * Whether a CSV header leaves the case, activity or timestamp column unnamed (neither the importer's names nor other
+ * tools' cover it), or, given sampled rows, keeps its dates and times of day in two columns (one of them alone would
+ * be read as the timestamp).
+ */
+export function csvNeedsColumnChoice(names: readonly string[], rows: readonly string[][] = []): boolean {
+  if (names.length < 2) return false;
+  if (unresolvedCsvRoles(names).length > 0) return true;
+  const split = splitDateTimeColumns(names, rows), timestamp = suggestCsvColumns(names).timestampColumn;
+  return split !== null && (timestamp === split.date || timestamp === split.time);
 }

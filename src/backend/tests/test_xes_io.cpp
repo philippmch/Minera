@@ -196,7 +196,12 @@ void gzip_inflate_keeps_errors_and_limits() {
   broken[broken.size() - 8] = static_cast<char>(broken[broken.size() - 8] ^ 0x5a);
   assert(message(broken, text.size()) == "gzip data checksum does not match");
   auto cut = packed.substr(0, packed.size() / 2);
+#if defined(MINERA_HAS_ZLIB)
   assert(message(cut, text.size()) == "deflate stream is truncated");
+#else
+  // Without zlib the export is written in stored blocks, so the cut falls inside one.
+  assert(message(cut, text.size()) == "deflate stored block is truncated");
+#endif
   assert(message(packed + "xyz", text.size()) == "gzip member header is invalid");
   assert(message(packed.substr(0, packed.size() - 3), text.size()) == "gzip trailer is truncated");
   assert(message(std::string("\x1f\x8b\x07\x00\x00\x00\x00\x00\x00\xff", 10), 16) ==

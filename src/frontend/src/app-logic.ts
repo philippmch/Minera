@@ -341,7 +341,7 @@ export const isDelimitedTextName = (name: string): boolean => /\.(?:csv|tsv)$/i.
  * skipped. At most `limit` records; when the text is the start of a longer file (`truncated`), a last record the text
  * may have cut short is left out.
  */
-function csvRecords(text: string, truncated: boolean, limit: number): string[] {
+export function csvRecords(text: string, truncated: boolean, limit: number): string[] {
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, records: string[] = [];
   const delimiters: readonly string[] = CSV_HEADER_DELIMITERS;
   const add = (record: string) => { if (!/^[ \t]*$/.test(record)) records.push(record); };
