@@ -58,6 +58,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <future>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -6356,6 +6357,48 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         heuristic_keyed_log = minera::detail::legacy_log_keyed_replay_log(log, heuristic_key);
         heuristic_legacy = legacy;
       }
+    // Frequency/performance annotations for every miner's Petri-net view:
+    // one more token replay per net. They read the logs and nets only, so
+    // they run on threads of their own beside the conformance checks below
+    // (round KU: BPIC 2012 opened in 35 s, 11 s of it the four models'
+    // checks and 6.5 s the decorations, one after another; now 21 s, with
+    // the peak at 2.28 GB instead of 1.78 GB). The request's literal-activity
+    // setting is a thread_local, so each thread takes it over. Side by side
+    // the peak is about 30% higher (BPIC 2012: 1.78 -> 2.28 GB), so a log
+    // whose planned size with that much more would pass the mine memory
+    // budget runs them one after another, as before.
+    const bool literal_activity_key = minera::literal_activity_key_flag();
+    std::uint64_t mined_events = 0;
+    for (const auto& trace : log.traces) mined_events += trace.events.size();
+    const bool side_by_side = mined_events * (kMineBytesPerEvent + kMineBytesPerEvent / 2) <= mine_memory_budget();
+    const auto run_async = [&](auto work) {
+      return std::async(side_by_side ? std::launch::async : std::launch::deferred,
+                        [literal_activity_key, work = std::move(work)] {
+        const minera::LiteralActivityKeyScope literal(literal_activity_key);
+        return work();
+      });
+    };
+    auto petri_decoration_job = run_async([&] {
+      return minera::decorate_model(alpha_log, net, "concept:name", "time:timestamp", cancelled);
+    });
+    auto inductive_decoration_job = run_async([&] {
+      return minera::decorate_model(inductive_log, inductive_net, "concept:name", "time:timestamp", cancelled);
+    });
+    // The heuristics and POWL nets replay under pm4py's names (round GF).
+    auto heuristic_decoration_job = run_async([&] {
+      return minera::detail::decorate_model(
+          heuristic_keyed_log ? *heuristic_keyed_log : log, heuristic_replay ? heuristic_replay->net : heuristic_net,
+          heuristic_keyed_log ? std::string("concept:name") : params.heuristic.activity_attribute,
+          params.heuristic.timestamp_attribute, cancelled,
+          heuristic_replay ? heuristic_replay->place_outgoing : std::nullopt);
+    });
+    auto powl_decoration_job = run_async([&] {
+      return minera::detail::decorate_model(
+          powl_log, powl_replay ? powl_replay->net : powl_net,
+          minera::powl_keyed_by_log_objects(log, params.powl) ? std::string("concept:name") : params.powl.activity_key,
+          params.powl.timestamp_key, cancelled,
+          powl_replay ? powl_replay->place_outgoing : std::nullopt);
+    });
     // Token replay is cheap and robust, so run it for every model now; defer the
     // costlier alignment to POST /api/align, which reuses the cached nets below.
     const auto model = [&](std::string id, const minera::PetriNet& petri) {
@@ -6506,10 +6549,18 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       replay_options.cancelled = cancelled;
       const std::string net_name = is_inductive ? "Inductive net" : is_alpha ? "Alpha net"
                                    : is_powl ? "POWL net" : "Heuristics net";
-      checkpoint(net_name + ": reachability");
+      // Side by side, the caller reports the stages in the old order (each
+      // net's three stages while it waits for that net), so the progress
+      // reads as before; here only the cancel checks remain.
+      if (side_by_side) {
+        abort_if_mining_canceled(ticket);
+        minera::throw_if_cancelled(disconnected, "mining request was cancelled: the client disconnected");
+      } else {
+        checkpoint(net_name + ": reachability");
+      }
       // In the order the braced initializer evaluated them.
       const auto reachability = minera::final_marking_reachability(petri, cancelled);
-      mine_progress_stage(net_name + ": token replay");
+      if (!side_by_side) mine_progress_stage(net_name + ": token replay");
       // pm4py's POWL and heuristics nets' names break its routing ties, and
       // its silent path search on the POWL net follows the arcs as the
       // converter made them (rounds GE and GF; ReferenceReplayNet).
@@ -6536,7 +6587,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       // log (its own case key; see session_case_order).
       minera::order_trace_diagnostics(token_replay,
           session_case_order(active_source.get(), *conformance_log));
-      mine_progress_stage(net_name + ": footprints");
+      if (!side_by_side) mine_progress_stage(net_name + ": footprints");
       // The model's marking exploration can take seconds; a disconnect (or a
       // cancel) stops it.
       auto model_footprints = minera::check_footprints(
@@ -6550,28 +6601,35 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       minera::set_model_soundness(result, reachability);
       return result;
     };
-    const std::vector<minera::ModelConformance> conformance = {
-        model("inductive", inductive_net), model("alpha", net),
-        model("heuristic", heuristic_net), model("powl", powl_net)};
+    // The four models' checks read the same logs and nets and write only
+    // their own results, so they run side by side too; the first error in
+    // the old order (inductive, alpha, heuristic, POWL) is the one raised.
+    auto inductive_check = run_async([&] { return model("inductive", inductive_net); });
+    auto alpha_check = run_async([&] { return model("alpha", net); });
+    auto heuristic_check = run_async([&] { return model("heuristic", heuristic_net); });
+    auto powl_check = run_async([&] { return model("powl", powl_net); });
+    std::vector<minera::ModelConformance> conformance;
+    conformance.reserve(4);
+    const auto collect = [&](std::future<minera::ModelConformance>& check, const std::string& net_name) {
+      if (side_by_side) {
+        checkpoint(net_name + ": reachability");
+        mine_progress_stage(net_name + ": token replay");
+        conformance.push_back(check.get());
+        mine_progress_stage(net_name + ": footprints");
+      } else {
+        conformance.push_back(check.get());
+      }
+    };
+    collect(inductive_check, "Inductive net");
+    collect(alpha_check, "Alpha net");
+    collect(heuristic_check, "Heuristics net");
+    collect(powl_check, "POWL net");
 
-    // Frequency/performance annotations for every miner's Petri-net view:
-    // one more token replay per net, cheap enough to compute up front.
     checkpoint("Model decorations");
-    const auto petri_decoration = minera::decorate_model(
-        alpha_log, net, "concept:name", "time:timestamp", cancelled);
-    const auto inductive_decoration = minera::decorate_model(
-        inductive_log, inductive_net, "concept:name", "time:timestamp", cancelled);
-    // The heuristics and POWL nets replay under pm4py's names (round GF).
-    const auto heuristic_decoration = minera::detail::decorate_model(
-        heuristic_keyed_log ? *heuristic_keyed_log : log, heuristic_replay ? heuristic_replay->net : heuristic_net,
-        heuristic_keyed_log ? std::string("concept:name") : params.heuristic.activity_attribute,
-        params.heuristic.timestamp_attribute, cancelled,
-        heuristic_replay ? heuristic_replay->place_outgoing : std::nullopt);
-    const auto powl_decoration = minera::detail::decorate_model(
-        powl_log, powl_replay ? powl_replay->net : powl_net,
-        minera::powl_keyed_by_log_objects(log, params.powl) ? std::string("concept:name") : params.powl.activity_key,
-        params.powl.timestamp_key, cancelled,
-        powl_replay ? powl_replay->place_outgoing : std::nullopt);
+    const auto petri_decoration = petri_decoration_job.get();
+    const auto inductive_decoration = inductive_decoration_job.get();
+    const auto heuristic_decoration = heuristic_decoration_job.get();
+    const auto powl_decoration = powl_decoration_job.get();
 
     checkpoint("Writing the response");
     const minera::AnalysisConstraintCaseOrder constraint_list_order(

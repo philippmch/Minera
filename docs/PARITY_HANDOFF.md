@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KT (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KU (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,67 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KU, the fifteenth usability round: Timing on logs that record when a
+step started (a CSV with "Start Time" and "End Time" columns, pm4py's
+interval_event_log.csv, BPIC 2012 with START and COMPLETE events), opening
+BPIC 2012 (262,200 events, 13,087 cases) and how long it takes, the column
+picker on a CSV with "ref/what/when/who", and Relate logs' link analysis on
+a purchase-to-pay log whose goods receipts and invoices name their order in
+a "RefDoc" column. KT's CI run 49461975706 was green apart from Windows,
+still running at the time.
+
+- Timing: a log with start times showed only the time between two ends,
+  which counts the next step's work as waiting (BPIC 2012's "longest wait"
+  was W_Nabellen offertes to itself, its own start to its complete).
+  `step-durations.ts` finds the starts: start and complete lifecycle events
+  (a start paired with the next complete of the same activity in the case,
+  first in first out; schedule and other transitions left out), else an
+  event attribute named like a start ("Start Time", start_timestamp,
+  "Beginn", …) whose values read as times no later than the event's own
+  (day-first or month-first by the column's cells, on the same clock as
+  the log's timestamps). Timing then adds "How long each step takes"
+  (typical, average, share of all work, and how much of the time cases are
+  open some step is worked on) and "Where cases wait longest" measures from
+  the end of one step to the start of the next; case durations run from
+  the first start. Logs without starts are unchanged.
+- Opening BPIC 2012 took 35 s, 11 s of it the four models' conformance
+  checks and 6.5 s their Petri-net decorations, one after another. Both
+  read the logs and nets only, so the eight run on threads side by side
+  (each takes the request's literal-activity thread_local over; the first
+  error in the old order is the one raised): 21 s, the /api/mine body
+  identical apart from run ids. The decorations' replay
+  (`token_replay_firing_sequences`) kept every variant's full replay
+  diagnostics until all were read (1.1 GB at once over the four nets in
+  heaptrack); it now replays 256 variants at a time. Peak 1.78 GB serial,
+  3.37 GB parallel before the blocks, 2.21-2.28 GB after; a log whose
+  planned size (10 KiB per event) half again would pass the mine memory
+  budget keeps them one after another. The main thread reports each net's
+  three progress stages in the old order while it waits for that net
+  (`minera_server_mine_progress_tests` cancels inside "Inductive net: token
+  replay"). Old-vs-new /api/mine on eight logs (receipt, running-example,
+  helpdesk, roadtraffic 10,000, three CSVs, BPIC 2012): identical JSON.
+  `MINERA_STAGE_LOG=1` prints each /api/mine stage's seconds to the
+  server's stderr.
+- The column picker also guesses the resource column, from a name like a
+  person or role only ("who", "User", "Bearbeiter", "Assigned to"): a
+  department column has values just like it.
+- Relate logs' link analysis opened on "Case ID" to "Case ID", which links
+  nothing a person asks about. It now reads up to 20,000 events of the open
+  log (SQLite query route) and picks the column pair where one column's
+  values are mostly other events' values of another
+  (`related-link-guess.ts`: DocNo to RefDoc, 600 events), with a note that
+  says so; the person's own choice is kept.
+
+Checks: vitest 10,874/10,874 incl. `tests/usability-ku.test.ts`; tsc
+clean; full native build and ctest 781/781 (the server tests rerun on the
+final binary); fixture replay 2,673 unchanged.
+
+Next round (KV): keep walking. Ideas: the footprints projection copy at
+the peak of a serial open (project_footprints_event_log, 400 MB on BPIC
+2012); the POWL miner (4 s on BPIC 2012) and the other discovery stages
+side by side; the process map on lifecycle logs (start and complete as
+one step); link analysis linking the last earlier event only.
 
 Round KT, the fourteenth usability round: memory while opening BPIC
 2017's offers (heaptrack), a first-time user opening CSVs with odd

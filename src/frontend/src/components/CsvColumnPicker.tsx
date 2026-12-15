@@ -55,7 +55,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   const used = new Set(Object.values(named));
   for (const role of CSV_PICKER_ROLES) {
     const column = guessed[role.key];
-    if (role.required && !picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
+    if ((role.required || role.key === "resourceColumn") && !picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
   }
   return picked;
 }

@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -62,6 +63,12 @@ class MineProgress {
 void mine_progress_stage(std::string_view name) {
   std::lock_guard<std::mutex> lock(g_mine_progress_mutex);
   if (!g_mine_progress.running) return;
+  // MINERA_STAGE_LOG=1 writes each finished stage's seconds to stderr (for
+  // finding slow stages on a real log; off by default).
+  static const bool log_stages = std::getenv("MINERA_STAGE_LOG") != nullptr;
+  if (log_stages)
+    std::fprintf(stderr, "[mine] %-40s %8.2f s\n", g_mine_progress.stage.c_str(),
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - g_mine_progress.stage_started).count());
   g_mine_progress.stage = std::string(name);
   ++g_mine_progress.stage_index;
   if (g_mine_progress.stages_total != 0 && g_mine_progress.stage_index > g_mine_progress.stages_total)

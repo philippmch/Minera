@@ -1,0 +1,236 @@
+// How long each step takes and how long cases wait between steps, when the
+// log records when a step started as well as when it ended (round KU): a
+// start column beside the end time (an export with "Start Time" and "End
+// Time"), or start and complete lifecycle events (XES logs such as BPIC
+// 2012). Without start times a log only tells the time between two ends,
+// which mixes the work of the next step into the wait before it.
+import type { MineraExport, Trace } from "./types";
+import { parseTime, type CaseDuration } from "./timing-overview";
+
+/** Where a log's step start times come from. */
+export type StartSource =
+  | { kind: "lifecycle" }
+  | { kind: "column"; key: string; dayFirst: boolean };
+
+const START_NAME = /start|begin|beginn|anfang|opened|created|received|eingang|inicio|debut|aanvang/i;
+const LIFECYCLE_START = /^start$/i;
+const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
+
+const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*([AaPp])?\.?[Mm]?\.?)?$/;
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/**
+ * A time cell as milliseconds on the same clock as parseTime reads the log's
+ * own timestamps (ISO text, or a time with no zone read as local, like the
+ * timestamps Minera sends). Numeric dates other than year-first ("05.03.2024
+ * 14:10", "3/5/2024 2:10 PM") are read day-first or month-first as the
+ * column says.
+ */
+export function parseStartTime(text: string, dayFirst: boolean): number {
+  const trimmed = text.trim();
+  const numeric = NUMERIC_DATE.exec(trimmed);
+  if (!numeric) return parseTime(trimmed);
+  const [, a, , b, y, h, m, s, ampm] = numeric;
+  const first = Number(a), second = Number(b);
+  const [day, month] = dayFirst ? [first, second] : [second, first];
+  if (month < 1 || month > 12 || day < 1 || day > 31) return NaN;
+  let year = Number(y);
+  if (y.length === 2) year += year < 70 ? 2000 : 1900;
+  let hour = h ? Number(h) : 0;
+  if (ampm) {
+    if (hour > 12) return NaN;
+    const pm = ampm.toLowerCase() === "p";
+    hour = hour % 12 + (pm ? 12 : 0);
+  }
+  return parseTime(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${m ?? "00"}:${s ? pad(Number(s)) : "00"}`);
+}
+
+/** Whether numeric dates in these cells are day-first: dots ("05.03.2024"), or a first number over 12 somewhere. */
+export function dayFirstColumn(cells: readonly string[]): boolean {
+  let dots = 0, firstOver = 0, secondOver = 0;
+  for (const cell of cells) {
+    const match = NUMERIC_DATE.exec(cell.trim());
+    if (!match) continue;
+    if (match[2] === ".") dots++;
+    if (Number(match[1]) > 12) firstOver++;
+    if (Number(match[3]) > 12) secondOver++;
+  }
+  if (firstOver && !secondOver) return true;
+  if (secondOver && !firstOver) return false;
+  return dots > 0;
+}
+
+/**
+ * The start times of a log's steps, or null when it has none: start and
+ * complete lifecycle events, else an event attribute named like a start
+ * ("Start Time", "start_timestamp", "Beginn") whose values read as times no
+ * later than the event's own timestamp.
+ */
+export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): StartSource | null {
+  let starts = 0, completes = 0, seen = 0;
+  const candidates = new Map<string, string[]>();
+  outer: for (const trace of traces) {
+    for (const event of trace.events) {
+      if (++seen > sampleEvents) break outer;
+      if (event.lifecycle !== undefined) {
+        if (LIFECYCLE_START.test(event.lifecycle)) starts++;
+        else if (LIFECYCLE_COMPLETE.test(event.lifecycle)) completes++;
+      }
+      if (event.attributes) for (const [key, value] of Object.entries(event.attributes)) {
+        if (value === null || value === "" || !START_NAME.test(key)) continue;
+        let list = candidates.get(key);
+        if (!list) candidates.set(key, list = []);
+        list.push(value);
+      }
+    }
+  }
+  if (starts > 0 && completes > 0) return { kind: "lifecycle" };
+  let best: { key: string; dayFirst: boolean; score: number } | null = null;
+  for (const [key, cells] of candidates) {
+    const dayFirst = dayFirstColumn(cells);
+    const readable = cells.filter(cell => Number.isFinite(parseStartTime(cell, dayFirst))).length;
+    if (readable < cells.length * 0.8) continue;
+    // Prefer the name that says start most plainly.
+    const score = readable + (/start/i.test(key) ? 1e9 : 0);
+    if (!best || score > best.score) best = { key, dayFirst, score };
+  }
+  if (!best) return null;
+  // The starts must come before the ends, or the column is something else (a "created" date of the case).
+  const source: StartSource = { kind: "column", key: best.key, dayFirst: best.dayFirst };
+  let checked = 0, before = 0;
+  outer2: for (const trace of traces) for (const event of trace.events) {
+    const raw = event.attributes?.[best.key];
+    if (raw === undefined || raw === null) continue;
+    const start = parseStartTime(raw, best.dayFirst), end = parseTime(event.timestamp);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    checked++;
+    if (start <= end && end - start < 366 * 86400_000) before++;
+    if (checked >= 2000) break outer2;
+  }
+  return checked > 0 && before >= checked * 0.9 ? source : null;
+}
+
+/** One performed step of a case: its activity, when it started and when it ended (ms). */
+export interface StepInstance { activity: number; start: number; end: number; }
+
+/**
+ * The steps of one case in the order they ended. A start column gives each
+ * event its start; with lifecycle events a start is paired with the next
+ * complete of the same activity in the case (first in, first out), and a
+ * complete without a start is a step with no measured work. Other lifecycle
+ * events (schedule, assign, …) are left out.
+ */
+export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
+  const steps: StepInstance[] = [];
+  if (source.kind === "column") {
+    for (const event of trace.events) {
+      const end = parseTime(event.timestamp);
+      if (!Number.isFinite(end)) continue;
+      const raw = event.attributes?.[source.key];
+      const start = raw ? parseStartTime(raw, source.dayFirst) : NaN;
+      steps.push({ activity: event.activity, start: Number.isFinite(start) && start <= end ? start : end, end });
+    }
+  } else {
+    const open = new Map<number, number[]>();
+    for (const event of trace.events) {
+      const time = parseTime(event.timestamp);
+      if (!Number.isFinite(time)) continue;
+      const lifecycle = event.lifecycle ?? "complete";
+      if (LIFECYCLE_START.test(lifecycle)) {
+        const queue = open.get(event.activity);
+        if (queue) queue.push(time); else open.set(event.activity, [time]);
+      } else if (LIFECYCLE_COMPLETE.test(lifecycle)) {
+        const start = open.get(event.activity)?.shift();
+        steps.push({ activity: event.activity, start: start !== undefined && start <= time ? start : time, end: time });
+      }
+    }
+  }
+  return steps.sort((a, b) => a.end - b.end || a.start - b.start);
+}
+
+export interface StepDuration { activity: string; count: number; median: number; mean: number; total: number; share: number; }
+export interface StepWait { from: string; to: string; count: number; median: number; mean: number; total: number; share: number; }
+
+export interface StepTiming {
+  source: StartSource;
+  /** Per activity: the time from start to end, longest total first. */
+  durations: StepDuration[];
+  /** Per pair of steps that follow each other: from the end of one to the start of the next. */
+  waits: StepWait[];
+  /** Share of the time cases are open in which some step is being worked on. */
+  busyShare: number;
+  /** Steps measured (with a start before their end). */
+  measured: number;
+  steps: number;
+}
+
+const median = (values: number[]) => {
+  if (!values.length) return NaN;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.5 * sorted.length) - 1))];
+};
+
+/** Step durations, waits between steps and how much of the case time is work, from the log's start times. */
+export function stepTiming(data: MineraExport, traces: readonly Trace[], source: StartSource, limit = 8): StepTiming {
+  const name = (activity: number) => data.activities[activity]?.name ?? "?";
+  const byActivity = new Map<number, number[]>();
+  const byPair = new Map<string, { from: number; to: number; values: number[] }>();
+  let busy = 0, open = 0, measured = 0, steps = 0;
+  for (const trace of traces) {
+    const instances = caseSteps(trace, source);
+    if (!instances.length) continue;
+    steps += instances.length;
+    let first = Infinity, last = -Infinity;
+    for (const step of instances) {
+      first = Math.min(first, step.start); last = Math.max(last, step.end);
+      if (step.end > step.start) measured++;
+      const list = byActivity.get(step.activity);
+      const seconds = (step.end - step.start) / 1000;
+      if (list) list.push(seconds); else byActivity.set(step.activity, [seconds]);
+    }
+    open += last - first;
+    // Busy time: the union of the steps' intervals (parallel work counts once).
+    const ordered = [...instances].sort((a, b) => a.start - b.start);
+    let from = ordered[0].start, to = ordered[0].end;
+    for (const step of ordered.slice(1)) {
+      if (step.start > to) { busy += to - from; from = step.start; to = step.end; } else to = Math.max(to, step.end);
+    }
+    busy += to - from;
+    for (let i = 1; i < instances.length; i++) {
+      const prev = instances[i - 1], next = instances[i];
+      const key = `${prev.activity}\u0000${next.activity}`;
+      let entry = byPair.get(key);
+      if (!entry) byPair.set(key, entry = { from: prev.activity, to: next.activity, values: [] });
+      entry.values.push(Math.max(0, next.start - prev.end) / 1000);
+    }
+  }
+  const workTotal = [...byActivity.values()].reduce((sum, list) => sum + list.reduce((a, b) => a + b, 0), 0);
+  const durations = [...byActivity].map(([activity, values]) => {
+    const total = values.reduce((a, b) => a + b, 0);
+    return { activity: name(activity), count: values.length, median: median(values), mean: total / values.length, total, share: workTotal > 0 ? total / workTotal : 0 };
+  }).filter(d => d.total > 0).sort((a, b) => b.total - a.total || a.activity.localeCompare(b.activity)).slice(0, limit);
+  const pairs = [...byPair.values()].map(entry => {
+    const total = entry.values.reduce((a, b) => a + b, 0);
+    return { from: entry.from, to: entry.to, values: entry.values, total };
+  });
+  const waitTotal = pairs.reduce((sum, pair) => sum + pair.total, 0);
+  const waits = pairs.filter(pair => pair.total > 0).map(pair => ({
+    from: name(pair.from), to: name(pair.to), count: pair.values.length, median: median(pair.values), mean: pair.total / pair.values.length,
+    total: pair.total, share: waitTotal > 0 ? pair.total / waitTotal : 0,
+  })).sort((a, b) => b.total - a.total || a.from.localeCompare(b.from)).slice(0, limit);
+  return { source, durations, waits, busyShare: open > 0 ? Math.min(1, busy / open) : 0, measured, steps };
+}
+
+/** First start to last end of every case, for a log with start times. */
+export function caseDurationsWithStarts(traces: readonly Trace[], source: StartSource): CaseDuration[] {
+  const out: CaseDuration[] = [];
+  for (const trace of traces) {
+    const instances = caseSteps(trace, source);
+    if (!instances.length) continue;
+    let first = Infinity, last = -Infinity;
+    for (const step of instances) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
+    out.push({ caseId: trace.case_id, seconds: (last - first) / 1000, events: trace.events.length });
+  }
+  return out;
+}

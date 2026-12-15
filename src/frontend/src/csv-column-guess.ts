@@ -34,6 +34,7 @@ const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|do
 const ACTIVITY_HINT = /activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure/;
 const END_HINT = /end|complete|finish|stop|ende|abschluss/;
+const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
@@ -72,6 +73,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
     const ordered = [...labels].sort((a, b) => score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
     guess.activityColumn = ordered[0]?.name ?? notDates()[0]?.name;
+  }
+  if (!guess.resourceColumn) {
+    // Only a column named like a person or role: a department or a product column looks the same by its values.
+    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && hinted(column.name, RESOURCE_HINT));
+    guess.resourceColumn = people.sort((a, b) => a.index - b.index)[0]?.name;
   }
   return guess;
 }

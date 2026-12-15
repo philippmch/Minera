@@ -7221,57 +7221,66 @@ detail::token_replay_firing_sequences(const PetriNet& net,
                                       const PlaceOutgoingOrder& place_outgoing) {
   // One trace per variant, replayed exactly as replay_token_traces replays a
   // log of them with default options (forward, final routing through hidden
-  // transitions, activities outside the model skipped).
-  EventLog variant_log;
-  variant_log.traces.reserve(variants.size());
-  for (std::size_t v = 0; v < variants.size(); ++v) {
-    Trace trace;
-    trace.case_id = std::to_string(v);
-    trace.events.reserve(variants[v].size());
-    for (const auto& activity : variants[v]) {
-      Event event;
-      event.case_id = trace.case_id;
-      event.case_id_state = FirstClassAttributeState::kPresent;
-      event.activity = activity;
-      event.activity_state = FirstClassAttributeState::kPresent;
-      trace.events.push_back(std::move(event));
-    }
-    variant_log.traces.push_back(std::move(trace));
-  }
+  // transitions, activities outside the model skipped). Each trace replays
+  // on its own, so the variants go through in blocks: a block's diagnostics
+  // (markings and per-event lists) are dropped once its firings are read.
+  // All of them at once held 1.1 GB on BPIC 2012's 4,366 variants over the
+  // four nets (round KU).
   TokenReplayOptions options;
   options.cancelled = cancelled;
   options.place_outgoing_transition_order = place_outgoing;
-  const auto rows = replay_token_trace_rows(variant_log, net, options, true, false,
-                                            /*enabled_transitions=*/false);
   std::vector<std::optional<std::vector<std::vector<std::size_t>>>> result(variants.size());
-  for (const auto& row : rows) {
-    if (row.trace_index >= variants.size()) continue;
-    // An event outside the model is skipped (its list is empty), as the
-    // replay's fitness does; it does not make the trace deviate.
-    if (!row.trace_is_fit || row.missing != 0 || row.remaining != 0 ||
-        row.replay_stopped ||
-        row.event_diagnostics.size() != variants[row.trace_index].size())
-      continue;
-    std::vector<std::vector<std::size_t>> steps;
-    steps.reserve(row.event_diagnostics.size() + 1);
-    std::size_t used = 0;
-    bool consistent = true;
-    for (const auto& event : row.event_diagnostics) {
-      // The trace-level list is the events' lists in order, then the final
-      // routing; anything else would not be one firing sequence.
-      if (used + event.activated_transitions.size() > row.activated_transitions.size() ||
-          !std::equal(event.activated_transitions.begin(), event.activated_transitions.end(),
-                      row.activated_transitions.begin() + static_cast<std::ptrdiff_t>(used))) {
-        consistent = false;
-        break;
+  constexpr std::size_t kBlock = 256;
+  for (std::size_t first = 0; first < variants.size(); first += kBlock) {
+    const std::size_t last = std::min(variants.size(), first + kBlock);
+    EventLog variant_log;
+    variant_log.traces.reserve(last - first);
+    for (std::size_t v = first; v < last; ++v) {
+      Trace trace;
+      trace.case_id = std::to_string(v);
+      trace.events.reserve(variants[v].size());
+      for (const auto& activity : variants[v]) {
+        Event event;
+        event.case_id = trace.case_id;
+        event.case_id_state = FirstClassAttributeState::kPresent;
+        event.activity = activity;
+        event.activity_state = FirstClassAttributeState::kPresent;
+        trace.events.push_back(std::move(event));
       }
-      used += event.activated_transitions.size();
-      steps.push_back(event.activated_transitions);
+      variant_log.traces.push_back(std::move(trace));
     }
-    if (!consistent) continue;
-    steps.emplace_back(row.activated_transitions.begin() + static_cast<std::ptrdiff_t>(used),
-                       row.activated_transitions.end());
-    result[row.trace_index] = std::move(steps);
+    const auto rows = replay_token_trace_rows(variant_log, net, options, true, false,
+                                              /*enabled_transitions=*/false);
+    for (const auto& row : rows) {
+      const std::size_t variant = first + row.trace_index;
+      if (row.trace_index >= last - first) continue;
+      // An event outside the model is skipped (its list is empty), as the
+      // replay's fitness does; it does not make the trace deviate.
+      if (!row.trace_is_fit || row.missing != 0 || row.remaining != 0 ||
+          row.replay_stopped ||
+          row.event_diagnostics.size() != variants[variant].size())
+        continue;
+      std::vector<std::vector<std::size_t>> steps;
+      steps.reserve(row.event_diagnostics.size() + 1);
+      std::size_t used = 0;
+      bool consistent = true;
+      for (const auto& event : row.event_diagnostics) {
+        // The trace-level list is the events' lists in order, then the final
+        // routing; anything else would not be one firing sequence.
+        if (used + event.activated_transitions.size() > row.activated_transitions.size() ||
+            !std::equal(event.activated_transitions.begin(), event.activated_transitions.end(),
+                        row.activated_transitions.begin() + static_cast<std::ptrdiff_t>(used))) {
+          consistent = false;
+          break;
+        }
+        used += event.activated_transitions.size();
+        steps.push_back(event.activated_transitions);
+      }
+      if (!consistent) continue;
+      steps.emplace_back(row.activated_transitions.begin() + static_cast<std::ptrdiff_t>(used),
+                         row.activated_transitions.end());
+      result[variant] = std::move(steps);
+    }
   }
   return result;
 }

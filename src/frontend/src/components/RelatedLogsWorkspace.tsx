@@ -8,6 +8,7 @@ import { activityDisplay, gapText, interleavingOverview, linkActivityGraph, link
 import { numberFormat, type LinkAnalysisResult, type TimestampInterleavingsResult } from '../types';
 import { ModelGraph } from './ModelGraph';
 import { alignRelatedCsvLogs } from '../related-align';
+import { guessOpenLogLinkColumns, type LinkColumnGuess } from '../related-link-guess';
 
 const columnName = (name: string) => name === 'case_id' ? 'case ID' : name;
 
@@ -51,6 +52,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
   const [columnPage, setColumnPage] = useState(0);
   const [selectedNode, setSelectedNode] = useState<string | undefined>();
   const [eventGraph, setEventGraph] = useState(false);
+  const [linkGuess, setLinkGuess] = useState<LinkColumnGuess | null>(null);
   const request = useRef<AbortController | null>(null);
   const sourceRequest = useRef<AbortController | null>(null);
   const cancel = () => { request.current?.abort(); request.current = null; setPending(false); };
@@ -84,6 +86,23 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
     })().catch(() => undefined);
     return () => { live = false; };
   }, [left, right, relations, form.method, form.mergeInputFormat]);
+
+  // Link analysis on the open log starts from the columns that link its
+  // events (a document number and the column that refers to it), when the
+  // person has not chosen any (round KU).
+  useEffect(() => {
+    setLinkGuess(null);
+    if (form.method !== 'links' || !schema || form.fields.link_analysis_out_column || form.fields.link_analysis_in_column) return;
+    const controller = new AbortController();
+    void guessOpenLogLinkColumns(schema, [], controller.signal).then(guess => {
+      if (controller.signal.aborted || !guess) return;
+      setLinkGuess(guess);
+      setForm(f => f.fields.link_analysis_out_column || f.fields.link_analysis_in_column ? f
+        : { ...f, fields: { ...f.fields, link_analysis_out_column: guess.out, link_analysis_in_column: guess.in } });
+    }).catch(() => undefined);
+    return () => controller.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schema, form.method]);
 
   const locked = mining || pending;
   const canRun = form.method === 'links' ? available && !!schema : form.method === 'format' ? !!formatFile : !!left && !!right && !!relations;
@@ -153,6 +172,7 @@ export function RelatedLogsWorkspace({ file, sourceFormat, available, mining, da
             <ColumnSelect label="Matches the value of the later event" value={form.fields.link_analysis_in_column ?? ''} columns={columns} empty="Case ID (default)" onChange={value => setField('link_analysis_in_column', value)} />
             <label className="filters-field"><span>Link each event to</span><select value={form.switches.link_analysis_keep_first_occurrence ?? 'native'} onChange={e => setForm(f => ({ ...f, switches: { ...f.switches, link_analysis_keep_first_occurrence: e.target.value as 'native' | 'true' | 'false' } }))}><option value="true">The next matching event</option><option value="native">Every matching event (pm4py default)</option><option value="false">Every matching event</option></select></label>
           </div>
+          {linkGuess && form.fields.link_analysis_out_column === linkGuess.out && form.fields.link_analysis_in_column === linkGuess.in && <p className="query-intro related-link-guess">Minera picked these columns: {numberFormat.format(linkGuess.references)} events carry a {linkGuess.in} that is another event&apos;s {linkGuess.out}. Change them if you meant other columns.</p>}
           <details><summary>More options</summary>
             <div className="query-options">
               <ColumnSelect label="Order events by" value={form.fields.link_analysis_sorting_column ?? ''} columns={columns} empty="Timestamp (default)" onChange={value => setField('link_analysis_sorting_column', value)} />
