@@ -1,5 +1,6 @@
 #include "minera/activity_alias.hpp"
 #include "minera/organizational_mining.hpp"
+#include "minera/organizational_sna_everyday.hpp"
 
 #include "frame_cells.hpp"
 #include "numpy_object_sort.hpp"
@@ -214,8 +215,24 @@ void require_sortable_variants(const std::vector<std::vector<python::Scalar>>& s
 
 }  // namespace
 
+namespace {
+OrganizationalSnaResult discover_organizational_sna_impl(
+    const EventLog& input, const OrganizationalSnaOptions& options, bool skip_missing_resources);
+}  // namespace
+
 OrganizationalSnaResult discover_organizational_sna(
     const EventLog& input, const OrganizationalSnaOptions& options) {
+  return discover_organizational_sna_impl(input, options, false);
+}
+
+OrganizationalSnaResult discover_organizational_sna_skipping_missing_resources(
+    const EventLog& input, const OrganizationalSnaOptions& options) {
+  return discover_organizational_sna_impl(input, options, true);
+}
+
+namespace {
+OrganizationalSnaResult discover_organizational_sna_impl(
+    const EventLog& input, const OrganizationalSnaOptions& options, bool skip_missing_resources) {
   if (!std::isfinite(options.beta) || options.beta < 0.0 || options.beta > 1.0)
     throw std::invalid_argument("organizational SNA beta must be finite and in [0,1]");
   if (options.n == 0 || options.n > kHardGap)
@@ -324,7 +341,7 @@ OrganizationalSnaResult discover_organizational_sna(
       } catch (const python::TypeError&) {
         sequences.clear();  // the case column's own sort error is not modelled here
       }
-      require_sortable_variants(sequences);
+      if (!skip_missing_resources) require_sortable_variants(sequences);
     }
     std::vector<python::Scalar> resource_values, activity_values;
     // The case-grouped pandas variants sort the resources of the rows their
@@ -347,7 +364,7 @@ OrganizationalSnaResult discover_organizational_sna(
         if (!(drop_missing && !activity))
           if (const auto value = sorted_cell(activity, options.activity_attribute)) activity_values.push_back(*value);
       }
-      if (drop_missing && !resource) continue;
+      if ((drop_missing || skip_missing_resources) && !resource) continue;
       if (const auto value = sorted_cell(resource, options.resource_attribute)) resource_values.push_back(*value);
     }
     const auto object_column = [&](const std::string& key) {
@@ -580,5 +597,6 @@ OrganizationalSnaResult discover_organizational_sna(
                                    : (result.resources.empty() ? "no resources" : "ok");
   return result;
 }
+}  // namespace
 
 }  // namespace minera

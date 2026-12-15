@@ -168,6 +168,8 @@ interface FiltersProps {
   mining: boolean;
   onApply: (options: FilterOptions & MinerOptions) => void;
   onExactEdit?: () => void;
+  /** Lifecycle chips dropped when the bar mounts (set by the one-event-per-step notice). */
+  initialRemovedLifecycles?: string[];
 }
 
 /** Validation for temporal controls that are only relevant once enabled. */
@@ -680,6 +682,7 @@ export function Filters({
   mining,
   onApply,
   onExactEdit,
+  initialRemovedLifecycles,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -767,7 +770,7 @@ export function Filters({
     new Set(),
   );
   const [removedLifecycles, setRemovedLifecycles] = useState<Set<string>>(
-    new Set(),
+    () => new Set(initialRemovedLifecycles ?? []),
   );
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.

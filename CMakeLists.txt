@@ -3559,6 +3559,14 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_kl_tests minera_server)
     add_test(NAME minera_server_review_kl_tests
              COMMAND minera_server_review_kl_tests $<TARGET_FILE:minera_server>)
+    add_executable(minera_server_review_kv_tests
+      src/backend/tests/test_server_review_kv.cpp)
+    target_include_directories(minera_server_review_kv_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_kv_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_kv_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_kv_tests minera_server)
+    add_test(NAME minera_server_review_kv_tests
+             COMMAND minera_server_review_kv_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_review_kn_tests
       src/backend/tests/test_server_review_kn.cpp)
     target_include_directories(minera_server_review_kn_tests PRIVATE third_party)

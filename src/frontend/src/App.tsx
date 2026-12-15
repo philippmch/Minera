@@ -115,6 +115,8 @@ import { ClusteringWorkspace } from "./components/ClusteringWorkspace";
 import { TransformationHub } from "./components/TransformationHub";
 import { VisualizationExplain } from "./components/VisualizationExplain";
 import { type VisualizationDraft } from "./visualization-explanation";
+import { lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
+import { LifecycleStepsNotice } from "./components/LifecycleStepsNotice";
 import {
   alignModel,
   alignDfg,
@@ -231,6 +233,10 @@ export default function App() {
     caseAttributes: CaseAttributeStat[];
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
+  // The filters of the last applied re-mine (null for a fresh open), and a
+  // serial that re-seeds the Filters bar when a notice applies filters.
+  const [appliedFilters, setAppliedFilters] = useState<(FilterOptions & MinerOptions) | null>(null);
+  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]}>({serial: 0, removedLifecycles: []});
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
   // Alignments the backend computed on demand, cached per miner for the current
@@ -561,7 +567,7 @@ export default function App() {
           setSource(null);
           setSourceOutcome(null);
           setPendingSourceFile(null);
-          setFiltersActive(false);
+          setFiltersActive(false); setAppliedFilters(null);
           setError(null);
           return;
         } else {
@@ -595,8 +601,8 @@ export default function App() {
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
-        setFiltersActive(false);
-        setSourceLoadSerial(serial => serial + 1);
+        setFiltersActive(false); setAppliedFilters(null);
+        setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}
         // Applied: the backend may now release the previous session it kept for a cancel.
         void acknowledgeMiningRequest(ticket.request_id);
@@ -605,6 +611,16 @@ export default function App() {
         if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); setError(`Could not load ${picked.name}: ${message}`); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name)) setTool("active-source");}
       })
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; ocelRequest.current = null; setMining(false);}});
+  };
+
+  // A start/complete log offers one event per step; the Filters bar is
+  // re-seeded so its lifecycle chips show what the notice applied.
+  const stepsState = source ? lifecycleStepsState(source.lifecycles, appliedFilters) : null;
+  const applyStepFilters = (merge: boolean) => {
+    if (!source) return;
+    const filters = merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
+    applyFilters(filters);
   };
 
   const loadSample = () => {
@@ -642,7 +658,7 @@ export default function App() {
         const descriptor = miningSourceDescriptor(original.file, original.sha256, options, result), analysis = activeDatasetAnalysis(result);
         liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id);
         setSource({...original, ...descriptor}); setSourceOutcome(isActiveSourceMining(result) ? result : null);
-        setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters));
+        setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters);
         clearSourceCaches(); setData(analysis); if (!analysis) setTool("active-source");
         // The re-mine replaced the server session, so cached on-demand
         // results belong to the previous analysis.
@@ -785,7 +801,7 @@ export default function App() {
     setOcelDataset(null);
     setError(null);
     setSource(null);
-    setFiltersActive(false);
+    setFiltersActive(false); setAppliedFilters(null);
     conceptDriftCache.current = {};
   };
   // Open data is lost by going to the start page, so that asks first (in the app, not with window.confirm).
@@ -1068,10 +1084,12 @@ export default function App() {
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {data.dataset}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} />}
+      {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
         <Filters
-          key={sourceLoadSerial}
+          key={`${sourceLoadSerial}:${filterSeed.serial}`}
+          initialRemovedLifecycles={filterSeed.removedLifecycles}
           activities={source.activities}
           resources={source.resources}
           lifecycles={source.lifecycles}

@@ -1,0 +1,42 @@
+import { lifecycleSteps } from "../lifecycle-steps";
+
+interface LifecycleStepsNoticeProps {
+  state: "offer" | "merged";
+  /** On Timing the start events carry each step's duration. */
+  timing: boolean;
+  lifecycles: string[];
+  onApply: (merge: boolean) => void;
+}
+
+/**
+ * A log that records schedule, start and complete events counts each step
+ * several times on the map and in the variants. One click keeps the complete
+ * events only; the same notice takes it back.
+ */
+export function LifecycleStepsNotice({ state, timing, lifecycles, onApply }: LifecycleStepsNoticeProps) {
+  const steps = lifecycleSteps(lifecycles);
+  if (!steps) return null;
+  const others = steps.others.map((name) => `“${name.toLowerCase()}”`).join(" and ");
+  if (state === "offer") {
+    // Timing reads the start events for how long each step takes; offering to drop them there would only cost.
+    if (timing) return null;
+    return (
+      <div className="lifecycle-steps-notice" role="status">
+        <p>
+          <strong>Each step is recorded as several events.</strong> This log has {others} events beside “{steps.complete.toLowerCase()}”,
+          so the map, variants and models count {steps.others.length === 1 ? "each step twice" : `a step up to ${steps.others.length + 1} times`} and draw loops from a step to itself.
+        </p>
+        <button type="button" className="lifecycle-steps-action" onClick={() => onApply(true)}>Count each step once</button>
+      </div>
+    );
+  }
+  return (
+    <div className="lifecycle-steps-notice" role="status">
+      <p>
+        <strong>Each step counted once.</strong> Only the “{steps.complete.toLowerCase()}” events are shown
+        {timing ? "; how long each step takes needs the start events." : "."}
+      </p>
+      <button type="button" className="lifecycle-steps-action" onClick={() => onApply(false)}>Show every event</button>
+    </div>
+  );
+}

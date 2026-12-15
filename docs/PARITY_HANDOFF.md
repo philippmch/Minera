@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KU (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KV (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,59 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KV, the sixteenth usability round: logs that record each step as
+several events (BPIC 2012 with schedule, start and complete; the repair
+example with start and complete) on the process map, variants and
+models, the Resources view on BPIC 2012, the models and conformance
+pickers, dark mode and a narrow window, and where BPIC 2012's 26 s open
+goes (`MINERA_STAGE_LOG=1`). KU's CI run 49480174677 was green on every
+job, Windows and macOS included.
+
+- The process map of a start/complete log counted every lifecycle event
+  as a step: "W_Completeren aanvraag 54,850" on BPIC 2012, loops from each
+  W_ step to itself, and variants like "W_Afhandelen leads → W_Afhandelen
+  leads". When the log has a "complete" transition beside others and no
+  filter is applied, a notice under the figures (Event log, Process map,
+  Process models, Conformance, Behavior) says so and offers "Count each
+  step once", which re-mines with the other transitions dropped (the
+  lifecycle filter, `lifecycle-steps.ts`); the Filters bar is re-seeded so
+  its lifecycle chips show it. Afterwards the notice says "Each step
+  counted once" with "Show every event"; on Timing it adds that how long
+  each step takes needs the start events (Timing gets no offer: it reads
+  the starts). BPIC 2012 then shows 23 activities and 164,506 events;
+  the re-mine takes 19.5 s.
+- Resources: the social network that builds when the view opens failed
+  on BPIC 2012 with "TypeError: '<' not supported between instances of
+  'float' and 'str'" (its first events have no org:resource; pm4py sorts
+  the names with NaN among them and raises too). The route takes
+  `sna_skip_missing_resources=true`, which leaves the empty cells out of
+  that sort (`discover_organizational_sna_skipping_missing_resources` in
+  the new header `organizational_sna_everyday.hpp`; the network already
+  left them out); the Resources view sends it, the reference route is
+  unchanged. `minera_server_review_kv_tests`.
+- Opening: POWL discovery (4.2 s on BPIC 2012) runs on a thread of its own
+  from before the temporal profile until its own progress stage, beside
+  the temporal profile and the Inductive, Alpha and Heuristics miners,
+  under the same memory-budget guard as KU's decorations (a larger log
+  mines it in place); an earlier stage's error still comes first.
+  Old-vs-new /api/mine on nine logs: identical JSON; BPIC 2012 24.8 s ->
+  18.7 s, peak 2.21 -> 2.66 GB.
+
+Lesson: a server holding BPIC 2012 (3.7 GB after one re-mine) plus
+Chromium next to the -j3 full build got a compiler OOM-killed: stop the
+server while the full build runs.
+
+Checks: vitest 10,877/10,877 incl. `tests/usability-kv.test.ts`; tsc
+clean; full native build and ctest 782/782; fixture replay 2,673 unchanged.
+
+Next round (KW): keep walking. Ideas: a re-mine of a big log (filters,
+"Count each step once") peaks at 4 GB on BPIC 2012 because the previous
+session is kept for a cancel while the new one is mined; BPIC 2013's
+lifecycle holds sub-states ("Accepted" with "In Progress", "Wait"), so its
+map is mostly self-loops (offer activity plus lifecycle as the step name);
+the Inductive net's token replay (7.8 s of BPIC 2012's open, the slowest
+of the four checks); link analysis to the last earlier event.
 
 Round KU, the fifteenth usability round: Timing on logs that record when a
 step started (a CSV with "Start Time" and "End Time" columns, pm4py's

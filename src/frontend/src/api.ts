@@ -2737,6 +2737,7 @@ export function organizationalSnaQuery(options: OrganizationalSnaOptions = {}): 
     ["sna_metric_normalization", options.sna_metric_normalization === undefined ? undefined : String(options.sna_metric_normalization)],
     ["sna_max_resources", options.sna_max_resources === undefined ? undefined : String(options.sna_max_resources)],
     ["sna_max_edges", options.sna_max_edges === undefined ? undefined : String(options.sna_max_edges)],
+    ["sna_skip_missing_resources", options.sna_skip_missing_resources ? "true" : undefined],
   ];
   for (const [key, value] of entries) if (value !== undefined) query.set(key, value);
   return query.toString();

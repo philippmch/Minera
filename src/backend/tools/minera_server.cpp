@@ -1,3 +1,4 @@
+#include "minera/organizational_sna_everyday.hpp"
 #include "minera/exact_filter_discovery_json.hpp"
 #include "minera/activity_alias.hpp"
 #include "minera/cancellation.hpp"
@@ -5942,6 +5943,22 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       minera::register_correlation_activities(
           graph, *correlation_variants_analysis);
     }
+    // POWL discovery reads the checked log and its own settings only, and is
+    // the slowest miner (BPIC 2012: 4.2 s of a 26 s open), so it runs on a
+    // thread of its own beside the temporal profile and the other three
+    // miners and is taken at its own progress stage (round KV). A log too
+    // large for the side-by-side budget (see the decorations below) mines it
+    // there, as before; an earlier stage's error still comes first.
+    std::uint64_t checked_events = 0;
+    for (const auto& trace : log.traces) checked_events += trace.events.size();
+    const bool powl_beside = checked_events * (kMineBytesPerEvent + kMineBytesPerEvent / 2) <= mine_memory_budget();
+    auto powl_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+                               [&, literal = minera::literal_activity_key_flag()] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      // Its fall-throughs try every activity of a sublog in turn (minutes on
+      // logs with hundreds of activities), so a disconnect stops it.
+      return minera::discover_powl(log, params.powl, cancelled);
+    });
     checkpoint("Temporal profile and transition system");
     // Quadratic in the trace length: one long case can keep it busy for
     // minutes, so a disconnect (or a cancel) stops it.
@@ -6093,9 +6110,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       }
     const auto heuristics = heuristics_typed ? *heuristics_typed : minera::discover_heuristics_net(log, params.heuristic);
     checkpoint("POWL miner");
-    // Its fall-throughs try every activity of a sublog in turn (minutes on
-    // logs with hundreds of activities), so a disconnect stops it.
-    const auto powl = minera::discover_powl(log, params.powl, cancelled);
+    const auto powl = powl_job.get();
     checkpoint("Model footprints");
     register_powl_labels(graph, powl);
     // The projection is the log itself on canonical keys: no copy (round KJ).
@@ -11198,7 +11213,7 @@ void handle_organizational_sna(const httplib::Request& request,
         "sna_variant", "sna_activity_attribute", "sna_resource_attribute",
         "sna_case_id_attribute",
         "sna_beta", "sna_n", "sna_metric_normalization",
-        "sna_max_resources", "sna_max_edges"};
+        "sna_max_resources", "sna_max_edges", "sna_skip_missing_resources"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -11212,7 +11227,14 @@ void handle_organizational_sna(const httplib::Request& request,
       return request.has_param(std::string(name));
     };
     const auto options = minera::parse_organizational_sna_params(lookup, present);
-    const auto result = minera::discover_organizational_sna(require_prepared_log(*session), options);
+    // The Resources view asks to leave events without a resource out of
+    // pm4py's sort, which raises on a names column with empty cells.
+    const auto skip = lookup("sna_skip_missing_resources");
+    if (!skip.empty() && skip != "true" && skip != "false")
+      throw std::invalid_argument("sna_skip_missing_resources must be true or false");
+    const auto result = skip == "true"
+        ? minera::discover_organizational_sna_skipping_missing_resources(require_prepared_log(*session), options)
+        : minera::discover_organizational_sna(require_prepared_log(*session), options);
     response.set_content(minera::organizational_sna_json(result),
                          "application/json");
   } catch (const std::exception& error) {

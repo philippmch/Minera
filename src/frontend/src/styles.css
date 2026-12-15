@@ -2717,3 +2717,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .stream-file { position: relative; overflow: hidden; cursor: pointer; display: inline-flex; align-items: center; }
 .stream-file input[type=file] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
 .stream-task-result .panel-head { margin-bottom: 6px; }
+
+/* One event per step on start/complete logs (round KV). */
+.lifecycle-steps-notice { display: flex; align-items: center; gap: 16px; margin: 12px 0; padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--fair); border-radius: var(--radius, 6px); background: var(--paper-raised); color: var(--ink); font-size: 14px; }
+.lifecycle-steps-notice p { margin: 0; flex: 1; line-height: 1.45; }
+.lifecycle-steps-notice strong { margin-right: 4px; }
+.lifecycle-steps-action { flex: none; padding: 6px 12px; border: 1px solid var(--ink); border-radius: var(--radius, 6px); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.lifecycle-steps-action:hover { background: var(--ink); color: var(--paper-raised); }
+@media (max-width: 720px) { .lifecycle-steps-notice { flex-direction: column; align-items: flex-start; } }

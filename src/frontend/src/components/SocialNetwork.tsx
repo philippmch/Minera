@@ -20,7 +20,7 @@ export function SocialNetwork({ available,mining,resourceKey }: {available:boole
     if(!available || mining || pending)return;
     let options;try{options=socialNetworkOptions(settings);}catch(cause){setError(cause instanceof Error?cause.message:String(cause));return;}
     const controller=new AbortController();request.current?.abort();request.current=controller;setPending(true);setResult(null);setError(null);
-    try{const next=await requestOrganizationalSna(options,controller.signal);if(request.current===controller && !controller.signal.aborted){setResult(next);setPage(0);setSelected(undefined);}}
+    try{const next=await requestOrganizationalSna({...options,sna_skip_missing_resources:true},controller.signal);if(request.current===controller && !controller.signal.aborted){setResult(next);setPage(0);setSelected(undefined);}}
     catch(cause){if(request.current===controller && !controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}
     finally{if(request.current===controller){request.current=null;setPending(false);}}
   };

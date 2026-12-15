@@ -305,6 +305,8 @@ export interface OrganizationalSnaOptions {
   sna_case_id_attribute?: string;
   sna_beta?: number; sna_n?: number;
   sna_metric_normalization?: boolean; sna_max_resources?: number; sna_max_edges?: number;
+  /** Leave events without a resource out of the sort pm4py raises on (the Resources view). */
+  sna_skip_missing_resources?: boolean;
 }
 
 /** A null performance value is pandas' NaN difference of a joined row with a NaT. */
