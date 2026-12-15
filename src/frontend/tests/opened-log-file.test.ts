@@ -111,8 +111,8 @@ describe("opened log files with pm4py extensions", () => {
   });
 
   it("explains spreadsheets, models and documents instead of mining them as CSV", async () => {
-    expect(unsupportedLogFileMessage("orders.xlsx")).toMatch(/Save the sheet as CSV/);
-    expect(unsupportedLogFileMessage("Orders.XLS")).toMatch(/spreadsheet/);
+    expect(unsupportedLogFileMessage("orders.xlsx")).toBeNull();
+    expect(unsupportedLogFileMessage("Orders.XLS")).toMatch(/spreadsheet format.*\.xlsx can/);
     expect(unsupportedLogFileMessage("model.pnml")).toMatch(/process model, not an event log/);
     expect(unsupportedLogFileMessage("diagram.bpmn")).toMatch(/process model/);
     expect(unsupportedLogFileMessage("report.pdf")).toMatch(/not an event log/);

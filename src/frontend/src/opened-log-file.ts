@@ -6,6 +6,7 @@
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
+import { xlsxCsv } from "./xlsx-table";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "as_is";
 
@@ -80,8 +81,8 @@ export function isOcelCsvHeader(head: string): boolean {
 
 /** Why a file cannot be opened as a log, for files people often try (spreadsheets, models, documents); null otherwise. */
 export function unsupportedLogFileMessage(name: string): string | null {
-  if (/\.(xlsx|xlsm|xlsb|xls|ods|numbers)$/i.test(name))
-    return "spreadsheet files cannot be opened directly. Save the sheet as CSV (UTF-8) and open that file.";
+  if (/\.(xlsb|xls|ods|numbers)$/i.test(name))
+    return "this spreadsheet format cannot be opened directly (Excel .xlsx can). Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
   if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
   if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg|zip|7z|rar)$/i.test(name))
@@ -112,6 +113,12 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   let route: OpenedFileRoute | "ocel_csv" = openedFileRoute(file.name);
   // An OCEL CSV would otherwise be mined as a case log and fail on its missing case column.
   if (route === "as_is" && /\.csv$/i.test(file.name) && isOcelCsvHeader(await file.slice(0, 1 << 16).text())) route = "ocel_csv";
+  if (/\.(xlsx|xlsm)$/i.test(file.name)) {
+    // The first sheet with data, as the CSV it would be saved as.
+    const csv = await xlsxCsv(await file.arrayBuffer());
+    signal?.throwIfAborted();
+    return new File([csv], `${file.name}.csv`, { type: "text/csv" });
+  }
   if (route === "gzip_table") {
     const name = file.name.replace(/\.gz$/i, "");
     return utf8TableFile(await gunzipFile(file, name, /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv", signal));

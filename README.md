@@ -35,7 +35,7 @@ time.
 
 | Area | Included |
 | --- | --- |
-| Logs and models | CSV, XES and gzip XES import and export; OCEL 2.0 as JSON, XML, SQLite and CSV; PNML, BPMN, PTML, POWL and DFG models |
+| Logs and models | CSV, XES and gzip XES import and export, Excel (.xlsx) import; OCEL 2.0 as JSON, XML, SQLite and CSV; PNML, BPMN, PTML, POWL and DFG models |
 | Discovery | Alpha and Alpha+, Inductive, Heuristics, ILP, genetic, directly-follows graphs, POWL, Declare, Log Skeleton, footprints, transition systems, temporal profiles |
 | Conformance | Token-based replay; alignments on Petri nets, process trees and DFGs, including decomposed alignments; Declare, Log Skeleton and temporal-profile checks; fitness, precision, generalisation and simplicity |
 | Performance and people | Timing and performance spectra, batches, resource profiles, social and organisational networks |
@@ -60,7 +60,7 @@ cmake --build build -j4
 ./build/minera_server        # then open http://localhost:8484
 ```
 
-The start screen takes a CSV or XES log. `data/sample_event_log.csv` is a
+The start screen takes a CSV, Excel (.xlsx) or XES log. `data/sample_event_log.csv` is a
 small order-to-cash sample to try first.
 
 <p align="center">

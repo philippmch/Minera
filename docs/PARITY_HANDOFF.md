@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–KW (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–KX (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,56 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round KX, the eighteenth usability round: speed of the fit check on big
+logs, files people actually have (Excel sheets, XES with times stored as
+text) and the process tree's first view. KW's CI run 49510345648 was green
+on macOS, the frontend, Python and parity at the start (Linux and Windows
+still running).
+
+- Opening BPIC 2012 (262,200 events) spent 8.4 s of its 19 s in the
+  Inductive net's token replay, most of it listing the same silent place
+  paths again and again: every variant reaches the same few markings and
+  asks which hidden paths lead from the marked places to the short ones.
+  The replayer now keeps those sorted answers per (marked places, short
+  places) pair (shared, at most 4 million stored steps, then it starts
+  over), and a lookup copies no keys. Token replay 8.4 s -> 1.8 s, the open
+  19.0 -> 15.7 s; /api/mine output identical on ten logs (BPIC 2012,
+  receipt, running-example, helpdesk, roadtraffic 10,000, two CSVs, repair
+  example, BPIC 2013 incidents, Sepsis).
+- Excel workbooks (.xlsx, .xlsm) open directly: the browser reads the zip,
+  the shared strings and the date formats, takes the first sheet with a
+  header and a row, and opens it as a CSV (dates as "YYYY-MM-DD
+  HH:MM:SS"). BPIC 2012 as a 262,200-row sheet converts in 1.7 s and opens
+  in 15.7 s like its CSV. .xls, .xlsb, .ods and .numbers still get a
+  message, now naming .xlsx as the way in (`src/xlsx-table.ts`).
+- An XES log that stores its times as text (pm4py's 10_orders.xes:
+  `<string key="time:timestamp" value="2019/11/03 01:11:19.000">`) showed
+  times in the Event log and the dotted chart but "no readable timestamps"
+  in Timing and no durations anywhere. When the backend found no times and
+  the browser reads them, the Event log, Dotted chart, Process map and
+  Timing show "This log stores its times as text" with "Read the times as
+  dates", which re-opens the same events as a pm4py-style CSV (case
+  attributes as case:..., event attributes as columns) on the same view;
+  the CSV reader parses the dates (`src/text-times.ts`).
+- The process tree opened with a leaf cut off at the left on wide trees
+  (Sepsis): the first view started at the leftmost node of the root's two
+  top rows, but a deeper first step sat further left. It now starts at the
+  leftmost node of every row the first screen shows.
+- A 262,000-event CSV open measured 67 s once: a full native build ran
+  beside it and the container ran out of memory (the server was killed).
+  Alone it opens in 15 s at a 4 GB peak; not a code issue, but keep heavy
+  builds and big-log walks apart (and builds at -j2 next to a server).
+
+Checks: vitest incl. `tests/usability-kx.test.ts` (and an openpyxl-written
+fixture `tests/fixtures/orders-sheet.xlsx`); tsc clean; fixture replay
+2,673 unchanged; the 31 conformance/replay/precision/evaluation test
+binaries on the new core.
+
+Next round (KY): keep walking. Open ideas: the re-mine of a big log still
+peaks near 4 GB (the previous session is kept for a cancel); "Reading the
+event log" is now the slowest stage of BPIC 2012 (4.2 s of XES parsing);
+the parked KG edge cases.
 
 Round KW, the seventeenth usability round: logs never walked before
 (BPIC 2013 incidents and closed problems, BPIC 2017 applications, Sepsis,

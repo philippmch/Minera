@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <queue>
 #include <set>
@@ -541,6 +542,14 @@ inline std::vector<HiddenPlacePath> silent_place_paths(
 // Public hidden routing first fires enabled path prefixes, then recomputes
 // paths and explores blocked dependencies. Visiting a target is distinct from
 // firing it: a failed recursive attempt still suppresses later visits.
+inline const std::vector<HiddenPlacePath>& hidden_paths_of(const std::vector<HiddenPlacePath>& paths) {
+  return paths;
+}
+inline const std::vector<HiddenPlacePath>& hidden_paths_of(
+    const std::shared_ptr<const std::vector<HiddenPlacePath>>& paths) {
+  return *paths;
+}
+
 template <class Required, class Candidates, class Enabled, class Emit, class Trial>
 void route_hidden_dependencies(std::size_t transition_count, std::size_t target,
                                bool exhaustive, const Candidates& candidates,
@@ -563,7 +572,9 @@ void route_hidden_dependencies(std::size_t transition_count, std::size_t target,
     // marking keys, but the target requirement must not change after an
     // enabled prefix has fired.
     const auto required_keys = required(selected);
-    const auto initial_paths = candidates(selected, required_keys);
+    // Candidates may hand back the paths or a shared pointer to cached ones.
+    const auto initial_holder = candidates(selected, required_keys);
+    const auto& initial_paths = hidden_paths_of(initial_holder);
     if (exhaustive) {
       // The public exhaustive helper pools candidate transitions and searches
       // the pool transactionally. Only a successful path affects the caller.
@@ -584,8 +595,8 @@ void route_hidden_dependencies(std::size_t transition_count, std::size_t target,
       }
     }
     if (enabled(selected)) return;
-    const auto paths = candidates(selected, required_keys);
-    for (const auto& path : paths) {
+    const auto paths_holder = candidates(selected, required_keys);
+    for (const auto& path : hidden_paths_of(paths_holder)) {
       for (const auto transition : path.transitions) {
         if (visited[transition]) continue;
         if (!enabled(transition)) self(self, transition, depth + 1);

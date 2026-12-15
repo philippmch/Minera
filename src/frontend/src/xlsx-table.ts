@@ -1,0 +1,172 @@
+// Excel workbooks (.xlsx, .xlsm) open as logs: the first sheet with data is
+// read in the browser and handed on as a CSV, so a sheet exported from an ERP
+// or ticket system needs no "Save as CSV" step first (round KX). An .xlsx is a
+// zip of XML parts; the cells, shared strings and date formats are all this
+// reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
+
+interface ZipEntry { name: string; method: number; compressed: number; offset: number; }
+
+const u16 = (bytes: Uint8Array, at: number) => bytes[at] | (bytes[at + 1] << 8);
+const u32 = (bytes: Uint8Array, at: number) => (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
+
+function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
+  let end = -1;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 65535); at--)
+    if (u32(bytes, at) === 0x06054b50) { end = at; break; }
+  if (end < 0) throw new Error("the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.");
+  const count = u16(bytes, end + 10);
+  let at = u32(bytes, end + 16);
+  if (at === 0xffffffff || count === 0xffff) throw new Error("this workbook is too large to read in the browser. Save the sheet as CSV (UTF-8) and open that file.");
+  const entries = new Map<string, ZipEntry>();
+  const names = new TextDecoder();
+  for (let i = 0; i < count && u32(bytes, at) === 0x02014b50; i++) {
+    const nameLength = u16(bytes, at + 28), extra = u16(bytes, at + 30), comment = u16(bytes, at + 32);
+    const name = names.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    entries.set(name, { name, method: u16(bytes, at + 10), compressed: u32(bytes, at + 20), offset: u32(bytes, at + 42) });
+    at += 46 + nameLength + extra + comment;
+  }
+  return entries;
+}
+
+async function entryText(bytes: Uint8Array, entry: ZipEntry): Promise<string> {
+  const local = entry.offset;
+  if (u32(bytes, local) !== 0x04034b50) throw new Error("the workbook is damaged. Save the sheet as CSV (UTF-8) and open that file.");
+  const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
+  const data = bytes.subarray(start, start + entry.compressed);
+  if (entry.method === 0) return new TextDecoder().decode(data);
+  if (entry.method !== 8) throw new Error("the workbook uses a compression the browser cannot read. Save the sheet as CSV (UTF-8) and open that file.");
+  if (typeof DecompressionStream === "undefined") throw new Error("this browser cannot read Excel files. Save the sheet as CSV (UTF-8) and open that file.");
+  const stream = new Blob([data as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return await new Response(stream).text();
+}
+
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+export function xmlText(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, name: string) => {
+    if (name[0] !== "#") return ENTITY[name.toLowerCase()] ?? whole;
+    const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+    return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
+  });
+}
+
+const attribute = (tag: string, name: string) => {
+  const match = new RegExp(`\\s${name}="([^"]*)"`).exec(tag);
+  return match ? xmlText(match[1]) : undefined;
+};
+
+/** The text of a string item: every <t> run, without phonetic hints. */
+const runsText = (xml: string) => {
+  let text = "";
+  for (const match of xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>|<t(?:\s[^>]*)?\/>/g)) text += xmlText(match[1] ?? "");
+  return text;
+};
+
+const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57]);
+/** Whether a number format shows a date or time (quoted text and [colour] sections aside). */
+export function isDateFormat(code: string): boolean {
+  const bare = code.replace(/"[^"]*"/g, "").replace(/\\./g, "").replace(/\[[^\]]*\]/g, "");
+  return /[dmyhs]/i.test(bare) && !/^general$/i.test(bare.trim());
+}
+
+/** Which cell styles (by index) show dates. */
+function dateStyles(styles: string): boolean[] {
+  const custom = new Map<number, string>();
+  for (const match of styles.matchAll(/<numFmt\s[^>]*>/g)) {
+    const id = Number(attribute(match[0], "numFmtId")), code = attribute(match[0], "formatCode");
+    if (Number.isFinite(id) && code !== undefined) custom.set(id, code);
+  }
+  const xfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] ?? "";
+  return [...xfs.matchAll(/<xf\s[^>]*?\/?>/g)].map((match) => {
+    const id = Number(attribute(match[0], "numFmtId") ?? 0);
+    return BUILTIN_DATE_FORMATS.has(id) || (custom.has(id) && isDateFormat(custom.get(id)!));
+  });
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+/** An Excel date serial as "YYYY-MM-DD HH:MM:SS" (".mmm" when it has milliseconds). */
+export function excelDate(serial: number, date1904 = false): string {
+  const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+  const date = new Date(epoch + Math.round(serial * 86400000));
+  const day = `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}`;
+  const ms = date.getUTCMilliseconds();
+  return `${day} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}${ms ? "." + String(ms).padStart(3, "0") : ""}`;
+}
+
+const columnIndex = (reference: string) => {
+  let index = 0;
+  for (const char of reference.toUpperCase()) {
+    const code = char.charCodeAt(0);
+    if (code < 65 || code > 90) break;
+    index = index * 26 + (code - 64);
+  }
+  return index - 1;
+};
+
+/** A sheet's rows of cell texts, in sheet order (gaps as empty cells). */
+export function sheetRows(sheet: string, shared: readonly string[], dates: readonly boolean[], date1904 = false): string[][] {
+  const rows: string[][] = [];
+  for (const row of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    const cells: string[] = [];
+    let next = 0;
+    for (const cell of (row[1] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const tag = " " + cell[1], body = cell[2] ?? "";
+      const reference = attribute(tag, "r");
+      const index = reference ? columnIndex(reference) : next;
+      next = index + 1;
+      const type = attribute(tag, "t") ?? "n";
+      const value = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+      let text = "";
+      if (type === "s") text = value === undefined ? "" : shared[Number(value)] ?? "";
+      else if (type === "inlineStr") text = runsText(/<is>([\s\S]*?)<\/is>/.exec(body)?.[1] ?? "");
+      else if (type === "b") text = value === "1" ? "TRUE" : value === "0" ? "FALSE" : "";
+      else if (value !== undefined) {
+        text = xmlText(value);
+        const number = Number(text);
+        if (type === "n" && text !== "" && Number.isFinite(number) && dates[Number(attribute(tag, "s") ?? 0)]) text = excelDate(number, date1904);
+      }
+      while (cells.length < index) cells.push("");
+      cells[index] = text;
+    }
+    rows.push(cells);
+  }
+  while (rows.length && rows[rows.length - 1].every((text) => text === "")) rows.pop();
+  return rows;
+}
+
+const csvCell = (text: string) => /[",\r\n]/.test(text) || text !== text.trim() ? `"${text.replace(/"/g, '""')}"` : text;
+
+/** Rows as CSV, from the first row with a value (the header) on, every row as wide as the widest. */
+export function rowsCsv(rows: readonly string[][]): string {
+  const start = rows.findIndex((row) => row.some((text) => text !== ""));
+  if (start < 0) return "";
+  const body = rows.slice(start);
+  // A loop, not Math.max(...rows): a spread of 262,000 rows overflows the stack.
+  let width = 0;
+  for (const row of body) width = Math.max(width, row.length);
+  return body.map((row) => Array.from({ length: width }, (_, i) => csvCell(row[i] ?? "")).join(",")).join("\n") + "\n";
+}
+
+/** The first sheet with at least a header and one row, as CSV text. */
+export async function xlsxCsv(data: ArrayBuffer): Promise<string> {
+  const bytes = new Uint8Array(data);
+  const entries = zipEntries(bytes);
+  const read = async (name: string) => { const entry = entries.get(name); return entry ? entryText(bytes, entry) : ""; };
+  const workbook = await read("xl/workbook.xml");
+  if (!workbook) throw new Error("the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file.");
+  const date1904 = /<workbookPr\b[^>]*\sdate1904="(1|true)"/.test(workbook);
+  const rels = await read("xl/_rels/workbook.xml.rels");
+  const targets = new Map<string, string>();
+  for (const match of rels.matchAll(/<Relationship\s[^>]*>/g)) {
+    const id = attribute(match[0], "Id"), target = attribute(match[0], "Target");
+    if (id && target) targets.set(id, target.startsWith("/") ? target.slice(1) : `xl/${target}`);
+  }
+  const shared = [...(await read("xl/sharedStrings.xml")).matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g)].map((match) => runsText(match[1] ?? ""));
+  const dates = dateStyles(await read("xl/styles.xml"));
+  const sheets = [...workbook.matchAll(/<sheet\s[^>]*>/g)].map((match) => targets.get(attribute(match[0], "r:id") ?? "") ?? "");
+  for (const path of sheets) {
+    if (!entries.has(path)) continue;
+    const rows = sheetRows(await read(path), shared, dates, date1904);
+    if (rows.filter((row) => row.some((text) => text !== "")).length >= 2) return rowsCsv(rows);
+  }
+  throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
+}

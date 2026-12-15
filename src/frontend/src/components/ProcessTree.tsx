@@ -28,13 +28,16 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
   useLayoutEffect(() => {
     const svg = svgRef.current;
     if (!svg) { setView(layout.fit); return; }
-    // Start at the root and the first of its children, so the first steps
-    // of the process read left to right from there.
+    // Start at the left edge of what the first screen shows (every node in
+    // its rows, not only the root's children: a deeper first step can sit
+    // further left, and Sepsis' tree opened with it cut off), so the first
+    // steps of the process read left to right from there.
     const rect = svg.getBoundingClientRect();
-    const rootY = Math.min(...layout.nodes.map((node) => node.y));
-    const childY = Math.min(...layout.nodes.filter((node) => node.y > rootY).map((node) => node.y));
-    const xs = layout.nodes.filter((node) => node.y === rootY || node.y === childY).map((node) => node.x - node.w / 2);
     const width = Math.min(layout.fit.w, rect.width * 1.35);
+    const height = Math.min(layout.fit.h, rect.height * 1.35);
+    const xs = layout.nodes
+      .filter((node) => node.y - node.h / 2 < layout.fit.y + height)
+      .map((node) => node.x - node.w / 2);
     setView(readableViewBox(layout.fit, rect, xs.length ? Math.min(...xs) - 40 + width / 2 : undefined));
   }, [layout]);
 

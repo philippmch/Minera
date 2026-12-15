@@ -804,7 +804,7 @@ class Replayer {
         const auto paths = forward_place_paths(keys, final_keys, place_names, options,
                                                &configuration.place_name_rank);
         bool fired = false;
-        for (const auto& path : paths) {
+        for (const auto& path : *paths) {
           for (const auto transition : path.transitions) {
             if (!enabled(marking, transition)) break;
             emit(transition, false);
@@ -1454,7 +1454,9 @@ class Replayer {
     return !value || !value->is_null;
   }
 
-  [[nodiscard]] std::vector<detail::HiddenPlacePath> forward_place_paths(
+  using SharedPlacePaths = std::shared_ptr<const std::vector<detail::HiddenPlacePath>>;
+
+  [[nodiscard]] SharedPlacePaths forward_place_paths(
       const detail::ReplayMarkingKeys& source_keys,
       const detail::ReplayMarkingKeys& target_keys,
       const std::vector<std::string>& place_names,
@@ -1467,11 +1469,38 @@ class Replayer {
                               ? &*options.place_outgoing_transition_order
                               : nullptr;
       if (!place_path_index_ ||
-          !place_path_index_->matches(net_, source_keys.size(), 51, order))
+          !place_path_index_->matches(net_, source_keys.size(), 51, order)) {
         place_path_index_.emplace(net_, source_keys.size(), 51, order);
-      return place_name_rank
-                 ? place_path_index_->ranked_paths(source_keys, target_keys, *place_name_rank)
-                 : place_path_index_->paths(source_keys, target_keys, place_names);
+        ranked_path_cache_.clear();
+        ranked_path_cache_steps_ = 0;
+      }
+      if (!place_name_rank)
+        return std::make_shared<const std::vector<detail::HiddenPlacePath>>(
+            place_path_index_->paths(source_keys, target_keys, place_names));
+      // The sorted paths depend only on the marked places, the short places,
+      // the index and the name ranks, and replay asks the same question over
+      // and over (every variant through the same model part: BPIC 2012's
+      // Inductive net spent most of its 8 s replay listing the same paths).
+      // Answers are shared, so a cleared cache leaves callers' copies intact.
+      if (ranked_path_cache_rank_ != *place_name_rank) {
+        ranked_path_cache_.clear();
+        ranked_path_cache_steps_ = 0;
+        ranked_path_cache_rank_ = *place_name_rank;
+      }
+      if (const auto found = ranked_path_cache_.find(PlaceKeysView{&source_keys, &target_keys});
+          found != ranked_path_cache_.end())
+        return found->second;
+      auto paths = std::make_shared<const std::vector<detail::HiddenPlacePath>>(
+          place_path_index_->ranked_paths(source_keys, target_keys, *place_name_rank));
+      std::size_t steps = 1;
+      for (const auto& path : *paths) steps += path.transitions.size() + 2;
+      if (ranked_path_cache_steps_ + steps > kRankedPathCacheSteps) {
+        ranked_path_cache_.clear();
+        ranked_path_cache_steps_ = 0;
+      }
+      ranked_path_cache_steps_ += steps;
+      ranked_path_cache_.emplace(PlaceKeysPair{source_keys, target_keys}, paths);
+      return paths;
     }
     std::vector<detail::HiddenPlacePath> result;
     const auto* matrix = std::get_if<TokenReplayHiddenPathMatrix>(
@@ -1514,10 +1543,10 @@ class Replayer {
       const auto& value = std::get<EventAttribute>(*options.places_shortest_path_by_hidden);
       if (value.container != AttributeContainerKind::kScalar ||
           value.kind == AttributeKind::kString || value.kind == AttributeKind::kBytes)
-        return result;
+        return std::make_shared<const std::vector<detail::HiddenPlacePath>>();
       if (std::any_of(source_keys.begin(), source_keys.end(), [](bool present) { return present; }))
         throw std::invalid_argument("hidden path cache is not iterable");
-      return result;
+      return std::make_shared<const std::vector<detail::HiddenPlacePath>>();
     } else {
       for (std::size_t source = 0; source < source_keys.size(); ++source) {
         if (!source_keys[source]) continue;
@@ -1540,7 +1569,7 @@ class Replayer {
            < std::tuple{right.transitions.size(), std::string_view(place_names[right.source]),
                         std::string_view(place_names[right.target]), right.source, right.target};
     });
-    return result;
+    return std::make_shared<const std::vector<detail::HiddenPlacePath>>(std::move(result));
   }
 
   template <class Emit>
@@ -2928,6 +2957,38 @@ class Replayer {
   // kSilentSearchCap; cached steps record whether theirs did.
   mutable std::size_t capped_searches_ = 0;
   mutable std::optional<detail::SilentPlacePathIndex> place_path_index_;
+  // forward_place_paths' answers by (marked places, short places), for the
+  // name ranks in ranked_path_cache_rank_; at most kRankedPathCacheSteps
+  // stored path steps (about 32 MB), then it starts over.
+  // Lookups pass PlaceKeysView, so a hit copies no keys.
+  using PlaceKeysPair = std::pair<detail::ReplayMarkingKeys, detail::ReplayMarkingKeys>;
+  struct PlaceKeysView {
+    const detail::ReplayMarkingKeys* source;
+    const detail::ReplayMarkingKeys* target;
+  };
+  struct PlaceKeysPairHash {
+    using is_transparent = void;
+    std::size_t operator()(const PlaceKeysView& key) const noexcept {
+      const std::hash<std::vector<bool>> hash;
+      return hash(*key.source) ^ (hash(*key.target) * 0x9e3779b97f4a7c15ull);
+    }
+    std::size_t operator()(const PlaceKeysPair& key) const noexcept {
+      return (*this)(PlaceKeysView{&key.first, &key.second});
+    }
+  };
+  struct PlaceKeysPairEqual {
+    using is_transparent = void;
+    bool operator()(const PlaceKeysPair& a, const PlaceKeysPair& b) const noexcept { return a == b; }
+    bool operator()(const PlaceKeysView& a, const PlaceKeysPair& b) const noexcept {
+      return *a.source == b.first && *a.target == b.second;
+    }
+    bool operator()(const PlaceKeysPair& a, const PlaceKeysView& b) const noexcept { return (*this)(b, a); }
+  };
+  static constexpr std::size_t kRankedPathCacheSteps = 4'000'000;
+  mutable std::unordered_map<PlaceKeysPair, SharedPlacePaths, PlaceKeysPairHash,
+                             PlaceKeysPairEqual> ranked_path_cache_;
+  mutable std::vector<std::size_t> ranked_path_cache_rank_;
+  mutable std::size_t ranked_path_cache_steps_ = 0;
   mutable std::vector<std::optional<ArcWeights>> arc_weights_;
   mutable std::vector<std::optional<InputChecks>> input_checks_;
   mutable std::vector<std::optional<FireInputs>> fire_inputs_;

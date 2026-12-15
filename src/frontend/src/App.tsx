@@ -117,6 +117,7 @@ import { VisualizationExplain } from "./components/VisualizationExplain";
 import { type VisualizationDraft } from "./visualization-explanation";
 import { lifecycleStatusState, lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
 import { LifecycleStatusNotice, LifecycleStepsNotice } from "./components/LifecycleStepsNotice";
+import { TextTimesNotice } from "./components/TextTimesNotice";
 import {
   alignModel,
   alignDfg,
@@ -206,6 +207,7 @@ export default function App() {
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
+  const reopenTab = useRef<Tab | null>(null);
   const [mining, setMining] = useState(false);
   // The mining_request_id of the load in progress, whose stages the overlay polls (GET /api/mine-progress).
   const [miningRequestId, setMiningRequestId] = useState<string | null>(null);
@@ -477,7 +479,9 @@ export default function App() {
     setSelectedVariant(null);
     setThreshold(1);
     setError(null);
-    setTab(initialTab(parsed));
+    // The text-times notice re-opens the log as CSV and keeps its view.
+    setTab(reopenTab.current ?? initialTab(parsed));
+    reopenTab.current = null;
   };
 
   // Object-centric uploads stay available so the graph projection can be
@@ -501,6 +505,7 @@ export default function App() {
   }, [ocelFile]);
 
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
+    reopenTab.current = null;
     setTool(null);
     setColumnChoice(null);
     setPendingSourceFile(picked);
@@ -1100,6 +1105,7 @@ export default function App() {
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} />}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
+      {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
         <Filters

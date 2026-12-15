@@ -67,7 +67,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
         <div className="landing-copy reveal">
           <h1 className="landing-title">Mine your processes locally.</h1>
           <p className="landing-lede">
-            Open a CSV or XES event log, an OCEL file or a Minera export. The native core
+            Open a CSV, Excel or XES event log, an OCEL file or a Minera export. The native core
             discovers models, checks conformance and analyses performance on your machine.
           </p>
         </div>
@@ -89,7 +89,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
             {mining ? "Mining event log…" : "Drop an event log here"}
           </span>
           <span className="landing-drop-sub">
-            or click to browse · .csv, .csv.gz, .xes, .xes.gz, OCEL (.json, .jsonocel, .xmlocel, .sqlite) or Minera JSON
+            or click to browse · .csv, .csv.gz, .xlsx, .xes, .xes.gz, OCEL (.json, .jsonocel, .xmlocel, .sqlite) or Minera JSON
           </span>
         </label>
 
