@@ -24,6 +24,25 @@ class OmitAnalysisTraces {
   bool previous_;
 };
 
+// While an instance lives on a thread, analysis_json writes two long lists
+// of the opening answer by reference (round LK): each token replay path as
+// {"variant": i, "count", "fitness"}, i its position in the answer's own
+// "variants" list, when it is one of them and every step has an id; and
+// each Declare case's "deviations" as positions into a list
+// "declare_deviation_rules" written before "declare_conformance". The app
+// puts the referenced items back in place when it reads the answer. On BPIC
+// 2017's application log they were 59 MB of a 78 MB answer.
+class CompactAnalysisLists {
+ public:
+  explicit CompactAnalysisLists(bool compact = true);
+  ~CompactAnalysisLists();
+  CompactAnalysisLists(const CompactAnalysisLists&) = delete;
+  CompactAnalysisLists& operator=(const CompactAnalysisLists&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // While an instance lives on a thread, analysis_json takes the batches as
 // they are: batches read from a CSV upload's frame (case: trace attributes,
 // @@ columns, typed cells) name the log's trace and event but group by

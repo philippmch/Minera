@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LJ (2026-11-05 to 2026-12-16, cloud container)
+## Review-fix loop, rounds T–LK (2026-11-05 to 2026-12-16, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,71 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LK, the thirty-first usability round: the opening of a large log and
+the views seldom visited. LJ's CI run 49859780896: Linux, Windows,
+frontend, Python and parity green, macOS cancelled before any step.
+
+- Walked Query and filter, Anonymize, Transform, Ask a model and Search on
+  helpdesk (US dates CSV): the ready-made questions, SQL that summarises,
+  SQL that selects events, SaCoFa and PRIPEL releases, all worked. SQLite's
+  errors stopped at "no such table: events" or "no such column: agent_";
+  `explainQueryError` (`log-query.ts`) now names the event table, the
+  column meant (or lists them) and, on a syntax error where the query
+  spells a column with spaces or symbols ("Ticket #") unquoted, asks for
+  double quotes.
+- BPIC 2017 application (CSV, 771k events, 15,930 cases, all distinct
+  paths) answered the opening with 78.7 MB: 45 MB Declare per-case
+  deviations (about 60 rule objects a case), 14 MB the four models' token
+  replay paths (each repeating the path's activity ids), 12 MB the source
+  summary's `source_row_ordinals`/`representative_row_ordinals`, which no
+  view reads. With include_traces=false (the app's request) `/api/mine` now
+  writes them by reference (`CompactAnalysisLists`, `json_export.cpp`): a
+  replay path is `{"variant": i, "count", "fitness"}` with i its position in
+  the answer's own "variants" (paths it does not hold, or with unnamed
+  steps, keep their activities), a Declare case's "deviations" are
+  positions into `"declare_deviation_rules"` (the distinct broken rules,
+  written just before "declare_conformance"), and the summary says
+  `"row_ordinals": "omitted"`. The app expands them right after reading the
+  answer (`compact-analysis.ts`, also for an opened JSON file), sharing the
+  rule objects and activity arrays, so every view reads the usual shape; a
+  download writes the expanded analysis (`inlineMiningJson` no longer
+  splices the raw text of such an answer). 78.7 MB -> 18.2 MB (BPIC 2012
+  XES 18.4 -> 6.9 MB, receipt 2.1 -> 1.0 MB, helpdesk 3.0 -> 1.6 MB). Each
+  expanded answer equals the old server's apart from the run and source
+  ids and the omitted ordinals (BPIC 2017 app, BPIC 2012, receipt,
+  helpdesk, running example); include_traces=true answers are unchanged
+  byte for byte. The Declare model, the model scores and the Alpha token
+  replay page read the same text in the browser as before.
+- The same log on this 16 GB container ran the four model checks and four
+  decorations one after another (planned 11 KiB an event side by side,
+  above half the memory): 58 s to open, peak 5.7 GB. A third mode runs
+  them two at a time (`JobSlots`, planned at `kMineTwoAtATimeBytesPerEvent`
+  9 KiB + 1 KiB per further column): 41 s, peak 6.9 GB (side by side: 36 s,
+  8.0 GB). Logs that fit side by side are unchanged. In the browser the
+  open now takes 38.5 s.
+- Looked at, not changed: the Inductive preparation's copy on CSV uploads
+  differs from the checked log only in each event's activity source key
+  (concept:name instead of the CSV header), but routes keyed by the header
+  read the copy, so sharing it needs a per-route audit first. Glibc malloc
+  is a third of the open's CPU (`_int_malloc`, `malloc_consolidate`);
+  Windows and macOS use their own allocators.
+
+Checks: vitest 10,993/10,993 (272 files) incl. `tests/usability-lk.test.ts`;
+tsc clean; full build + ctest 796/796 incl. `minera_server_review_lk_tests`
+(compact answer read back as the complete one; two at a time and one after
+another mine the side-by-side answer); `minera_server_traces_route_tests`,
+`minera_server_review_hb_tests` and `_hs_tests` read the compact Declare
+list now (hs crashed on it and its orphaned server held ctest until the
+timeout); fixture replay 2,673 unchanged. Harness:
+`review-harness/round-lk/round-lk.tgz`.
+
+Next round (LL): keep walking. Ideas: the Inductive copy (audit the
+routes reading `session_inductive_log` with a custom key, then share the
+checked log when only source keys differ); German decimal commas
+("20.000,00") as numbers; the log skeleton's per-case list (2.1 MB on
+BPIC 2017 app) by reference too; "Model footprints" 3.5 s and the
+temporal profile 5 s on the open of BPIC 2017 app.
 
 Round LJ, the thirtieth usability round: first visits with CSV exports as
 other tools write them. LI's CI run 49831512572: all six jobs green

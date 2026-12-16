@@ -252,12 +252,18 @@ std::string outcome(httplib::Client& client, const std::string& name, const std:
       return declare_rules(families);
     }
     std::vector<std::string> rows;
+    // The app's answer names each case's broken rules by their position in
+    // "declare_deviation_rules" (round LK).
+    const auto& listed_rules = body["declare_deviation_rules"].items;
     for (const auto& row : body["declare_conformance"].items) {
       std::vector<std::string> deviations;
-      for (const auto& d : row["deviations"].items)
+      for (const auto& item : row["deviations"].items) {
+        const auto& d = item.kind == Json::Kind::kNumber && std::stoul(item.text) < listed_rules.size()
+                            ? listed_rules[std::stoul(item.text)] : item;
         deviations.push_back(d["template"].text + ":" +
                              (d.has("source") ? activity(d["source"]) + ">" + activity(d["target"])
                                   : activity(d["activity"])));
+      }
       rows.push_back(conformance_row(std::move(deviations), row));
     }
     return joined(rows, ";");

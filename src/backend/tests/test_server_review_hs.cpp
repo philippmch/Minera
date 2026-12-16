@@ -259,12 +259,18 @@ std::string mined_declare(httplib::Client& client, const std::string& name, cons
       const auto at = std::stoul(index.text);
       return at < names.size() ? names[at] : "#" + index.text;
     };
+    // The app's answer names each case's broken rules by their position in
+    // "declare_deviation_rules" (round LK).
+    const auto& listed_rules = m["declare_deviation_rules"].items;
     for (const auto& x : m["declare_conformance"].items) {
       std::vector<std::string> devs;
-      for (const auto& d : x["deviations"].items)
+      for (const auto& item : x["deviations"].items) {
+        const auto& d = item.kind == Json::Kind::kNumber && std::stoul(item.text) < listed_rules.size()
+                            ? listed_rules[std::stoul(item.text)] : item;
         devs.push_back(d["template"].text + ":" +
                        (d["source"].kind != Json::Kind::kNull ? name_of(d["source"]) + ">" + name_of(d["target"])
                                                               : name_of(d["activity"])));
+      }
       std::sort(devs.begin(), devs.end());
       out.push_back(x["trace_index"].text + "|" + join(devs, ",") + "|" + x["no_constr_total"].text + "|" +
                     x["no_dev_total"].text + "|" + x["is_fit"].text);

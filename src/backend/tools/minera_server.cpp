@@ -1828,6 +1828,41 @@ const minera::EventLog& session_alpha_log(const MinedSession& session) {
   return session.alpha_log_view ? *session.alpha_log_view : session.alpha_log;
 }
 
+// At most `limit` jobs hold a slot at once; the others wait for one (the
+// opening mine's checks and decorations two at a time, round LK). A null
+// JobSlots* holds nothing.
+class JobSlots {
+ public:
+  explicit JobSlots(std::size_t limit) : free_(limit) {}
+  class Held {
+   public:
+    explicit Held(JobSlots* slots) : slots_(slots) {
+      if (!slots_) return;
+      std::unique_lock<std::mutex> lock(slots_->mutex_);
+      slots_->changed_.wait(lock, [&] { return slots_->free_ > 0; });
+      --slots_->free_;
+    }
+    ~Held() {
+      if (!slots_) return;
+      {
+        std::lock_guard<std::mutex> lock(slots_->mutex_);
+        ++slots_->free_;
+      }
+      slots_->changed_.notify_one();
+    }
+    Held(const Held&) = delete;
+    Held& operator=(const Held&) = delete;
+
+   private:
+    JobSlots* slots_;
+  };
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  std::size_t free_;
+};
+
 // True when a miner's prepared log (normalize_alpha_event_log,
 // prepare_inductive_event_log) came back equal to its input in every field
 // those preparations can set, so the session can share the input instead of
@@ -5792,6 +5827,8 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       return value == "true";
     }();
     const minera::OmitAnalysisTraces omit_traces(!include_traces);
+    // The app's answer also names its long lists by reference (round LK).
+    const minera::CompactAnalysisLists compact_lists(!include_traces);
     const auto ticket = begin_active_mining(request);
     running_ticket = ticket;
     // GET /api/mine-progress reports these stages (kMineStages in all; the
@@ -5858,6 +5895,11 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const auto fits_side_by_side = [&](std::uint64_t events) {
       const auto planned = size_estimate.known ? size_estimate.side_by_side_bytes_for(events)
                                                : events * kMineBytesPerEvent;
+      return planned <= mine_memory_budget();
+    };
+    const auto fits_two_at_a_time = [&](std::uint64_t events) {
+      const auto planned = size_estimate.known ? size_estimate.two_at_a_time_bytes_for(events)
+                                               : events * kMineTwoAtATimeBytesPerEvent;
       return planned <= mine_memory_budget();
     };
     // A cancel-mine (or a newer source request, or a disconnect) stops the
@@ -6400,9 +6442,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     std::uint64_t mined_events = 0;
     for (const auto& trace : log.traces) mined_events += trace.events.size();
     const bool side_by_side = fits_side_by_side(mined_events);
+    // Round LK: a log too large to run all eight side by side but small
+    // enough to run two at a time does so (BPIC 2017's applications, 771k
+    // events on a 16 GB machine: 58 s one after another, 41 s two at a
+    // time, peak 5.7 -> 6.9 GB; all eight at once 36 s, 8.0 GB).
+    const bool two_at_a_time = !side_by_side && fits_two_at_a_time(mined_events);
+    const auto pair_slots = std::make_shared<JobSlots>(2);
     const auto run_async = [&](auto work) {
-      return std::async(side_by_side ? std::launch::async : std::launch::deferred,
-                        [literal_activity_key, work = std::move(work)] {
+      return std::async(side_by_side || two_at_a_time ? std::launch::async : std::launch::deferred,
+                        [literal_activity_key, work = std::move(work),
+                         slots = two_at_a_time ? pair_slots : std::shared_ptr<JobSlots>()] {
+        const JobSlots::Held held(slots.get());
         const minera::LiteralActivityKeyScope literal(literal_activity_key);
         return work();
       });
@@ -6749,7 +6799,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       throw std::logic_error("mining response is not a JSON object");
     const auto bound_tail = ",\"source_id\":" +
         minera::embedding_runtime::detail::escape_json(std::to_string(session->query_source_id)) +
-        ",\"active_source\":" + active_source_snapshot_json(*session, false) +
+        ",\"active_source\":" + active_source_snapshot_json(*session, false, std::nullopt, include_traces) +
         (params.filter.sampling
              ? ",\"sampling\":" +
                    minera::sampling_options_json(*params.filter.sampling)

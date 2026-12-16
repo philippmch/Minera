@@ -422,8 +422,13 @@ bool active_source_complete_available(const minera::ActiveEventSource& source) {
 // A preview snapshot (preview_rows set) writes the first rows of each table
 // and stream and the first whole cases of each log holding that many events,
 // marks itself "detail":"preview" and says how much each view holds in full.
+// row_ordinals=false (the app's opening answer, round LK) leaves out each
+// row's source row and each case's representative rows, which no view reads
+// (12 MB of BPIC 2017's application log); the summary then says
+// "row_ordinals":"omitted" instead.
 std::string active_source_snapshot_json(const MinedSession& session, bool complete = true,
-                                        std::optional<std::size_t> preview_rows = std::nullopt) {
+                                        std::optional<std::size_t> preview_rows = std::nullopt,
+                                        bool row_ordinals = true) {
   if (!session.active_source) throw std::invalid_argument("the cached session has no retained original source");
   const auto& source = *session.active_source;
   const auto& s = source.selectors();
@@ -491,8 +496,10 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
       ",\"paired_csv_import_error\":" + (session.paired_csv_import_error.empty() ? "null" : active_source_quote(session.paired_csv_import_error)) +
       ",\"checked_table_origin\":" + active_source_quote(source.checked_table_origin()) +
       ",\"checked_log_preparation_error\":" + (source.checked_log_preparation_error().empty() ? "null" : active_source_quote(source.checked_log_preparation_error())) +
-      ",\"checked_flat_projection_error\":" + (source.checked_flat_projection_error().empty() ? "null" : active_source_quote(source.checked_flat_projection_error())) +
-      ",\"source_row_ordinals\":[";
+      ",\"checked_flat_projection_error\":" + (source.checked_flat_projection_error().empty() ? "null" : active_source_quote(source.checked_flat_projection_error()));
+  if (!row_ordinals && !complete) body += ",\"row_ordinals\":\"omitted\"";
+  else {
+  body += ",\"source_row_ordinals\":[";
   for (std::size_t i = 0; i < source.source_row_ordinals().size(); ++i) {if (i) body += ','; body += std::to_string(source.source_row_ordinals()[i]);}
   body += "],\"representative_row_ordinals\":[";
   for (std::size_t i = 0; i < source.representative_row_ordinals().size(); ++i) {
@@ -501,7 +508,9 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
     for (std::size_t j = 0; j < rows.size(); ++j) {if (j) body += ','; body += rows[j] ? std::to_string(*rows[j]) : "null";}
     body += ']';
   }
-  body += "],\"projection_changes\":[";
+  body += ']';
+  }
+  body += ",\"projection_changes\":[";
   for (std::size_t i = 0; i < source.projection_changes().size(); ++i) {
     if (i) body += ','; const auto& change = source.projection_changes()[i];
     body += "{\"checked_row\":" + std::to_string(change.checked_row) + ",\"source_row\":" + std::to_string(change.source_row) +

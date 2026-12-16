@@ -13,6 +13,7 @@
 // the requests they record ask for them (inlineMiningRequest).
 import { useEffect, useSyncExternalStore } from "react";
 import { backendFetch } from "./backend-fetch";
+import { wasCompactAnalysis } from "./compact-analysis";
 import { parseInstant } from "./dotted-chart";
 import { isMineraTrace, type MineraExport, type Trace, type TraceSummary } from "./types";
 
@@ -342,7 +343,9 @@ export async function inlineMiningJson(value: object, raw: string | undefined, s
   const start = raw?.indexOf(SUMMARY_LINE) ?? -1;
   // The summary is one line (its strings are escaped), ending at ",\n".
   const end = start >= 0 && raw!.indexOf(SUMMARY_LINE, start + 1) < 0 ? raw!.indexOf(",\n", start + SUMMARY_LINE.length) : -1;
-  if (raw && bytes !== undefined && end >= 0) {
+  // An answer that named its long lists by reference is written from the
+  // analysis as the app expanded it (compact-analysis.ts).
+  if (raw && bytes !== undefined && end >= 0 && !wasCompactAnalysis(analysis)) {
     const spliced = raw.slice(0, start) + '\n  "traces": ' + bytes + raw.slice(end);
     if (analysis === (value as unknown)) return spliced;
     const echoed = echoInlineTraces(spliced);

@@ -22,3 +22,31 @@ export function queryCellText(value:QueryCell):string {if(value===null)return "N
 export function downloadQueryBlob(blob:Blob,name:string){downloadBlob(blob,name);}
 export type {LlmProvider,LlmRuntimeStatus};export {isLlmRuntimeStatus};
 export {requestExactLogQuery,requestExactQueryFilter,parseExactQueryOptions,exactQueryArtifacts,exactQueryAllTablesCsv,exactQueryFilteredFile,type ExactLogQueryRun,type ExactQueryControls} from "./exact-log-query";
+
+/**
+ * A query error with what usually fixes it (round LK): SQLite names a wrong
+ * table or column and stops there, and a column with spaces or symbols in
+ * its name ("Ticket #", "Betrag (€)") reads as a syntax error unless it is
+ * quoted.
+ */
+export function explainQueryError(message:string,schema:Pick<LogQuerySchema,"table_name"|"columns">|null,sql=""):string {
+  if(!schema)return message;
+  const quoted=(name:string)=>/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)?name:`"${name.replace(/"/g,'""')}"`;
+  const table=/no such table: ?(\S+)/i.exec(message)??/Table with name (\S+) does not exist/i.exec(message);
+  if(table&&table[1].replace(/^["'`]|["'`]$/g,"").toLowerCase()!==schema.table_name.toLowerCase())
+    return `${message}. The log's events are in the table ${quoted(schema.table_name)}, for example SELECT * FROM ${quoted(schema.table_name)} LIMIT 100.`;
+  const column=/no such column: ?(.+)$/i.exec(message)??/Referenced column "?([^"]+)"? not found/i.exec(message);
+  if(column){
+    const asked=column[1].trim().replace(/^["'`]|["'`]$/g,"");
+    const bare=(text:string)=>text.toLowerCase().replace(/[^a-z0-9]/g,"");
+    const near=schema.columns.find(name=>bare(name)===bare(asked)&&name!==asked)??schema.columns.find(name=>bare(name).startsWith(bare(asked))&&bare(asked).length>=3);
+    if(near)return `${message}. Did you mean ${quoted(near)}?`;
+    return `${message}. The columns are ${schema.columns.map(quoted).join(", ")}.`;
+  }
+  // A name with spaces or symbols the query spells without its quotes.
+  const spaced=schema.columns.filter(name=>!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)&&sql.split(`"${name}"`).join("").includes(name));
+  if(/syntax error|parser error/i.test(message)&&spaced.length)
+    return `${message}. Column names with spaces or symbols need double quotes, for example ${quoted(spaced[0])}.`;
+  return message;
+}
+

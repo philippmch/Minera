@@ -39,6 +39,11 @@ namespace minera {
 namespace {
 // Set while an answer without its cases is written (OmitAnalysisTraces).
 thread_local bool t_omit_analysis_traces = false;
+// Set while the long lists are written by reference (CompactAnalysisLists).
+thread_local bool t_compact_analysis_lists = false;
+// While the models' conformance is written compactly: each top-level
+// variant's activity ids and its position in the answer's "variants".
+thread_local const std::map<std::vector<std::size_t>, std::size_t>* t_variant_positions = nullptr;
 
 void write_attribute_detail(std::ostream& out, const EventAttribute& attribute);
 
@@ -549,10 +554,52 @@ void write_declare_model(std::ostream& out, const DeclareModel& model,
   out << '}';
 }
 
+// A Declare deviation's rule: template, binary, first and second activity.
+using DeclareRuleKey = std::tuple<std::string, bool, std::string, std::string>;
+
+DeclareRuleKey declare_rule_key(const DeclareDeviation& deviation) {
+  return {deviation.template_name, deviation.binary, deviation.first,
+          deviation.binary ? deviation.second : std::string()};
+}
+
+void write_declare_rule(std::ostream& out, const DeclareDeviation& deviation,
+                        const DirectlyFollowsGraph& graph) {
+  out << "{\"template\": ";
+  write_json_string(out, deviation.template_name);
+  if (deviation.binary) {
+    out << ", \"source\": " << *graph.activity_id(deviation.first)
+        << ", \"target\": " << *graph.activity_id(deviation.second);
+  } else {
+    out << ", \"activity\": " << *graph.activity_id(deviation.first);
+  }
+  out << '}';
+}
+
+// The distinct rules the cases break, in the order the list meets them, as
+// the "declare_deviation_rules" list (CompactAnalysisLists); `positions`
+// receives each rule's place in it.
+void write_declare_deviation_rules(std::ostream& out,
+                                   const std::vector<DeclareConformance>& conformance,
+                                   const DirectlyFollowsGraph& graph,
+                                   std::map<DeclareRuleKey, std::size_t>& positions) {
+  out << '[';
+  for (std::size_t n = 0; n < conformance.size(); ++n) {
+    const auto i = constraint_list_trace(n, conformance.size(), true);
+    for (const auto& deviation : conformance[i].deviations) {
+      const auto [it, inserted] = positions.emplace(declare_rule_key(deviation), positions.size());
+      if (!inserted) continue;
+      if (it->second != 0) out << ", ";
+      write_declare_rule(out, deviation, graph);
+    }
+  }
+  out << ']';
+}
+
 void write_declare_conformance(
     std::ostream& out, const EventLog& log,
     const std::vector<DeclareConformance>& conformance,
-    const DirectlyFollowsGraph& graph) {
+    const DirectlyFollowsGraph& graph,
+    const std::map<DeclareRuleKey, std::size_t>* rule_positions = nullptr) {
   out << '[';
   for (std::size_t n = 0; n < conformance.size(); ++n) {
     const auto i = constraint_list_trace(n, conformance.size(), true);
@@ -564,6 +611,10 @@ void write_declare_conformance(
     for (std::size_t j = 0; j < result.deviations.size(); ++j) {
       const auto& deviation = result.deviations[j];
       if (j != 0) out << ", ";
+      if (rule_positions != nullptr) {
+        out << rule_positions->at(declare_rule_key(deviation));
+        continue;
+      }
       out << "{\"template\": ";
       write_json_string(out, deviation.template_name);
       if (deviation.binary) {
@@ -1927,7 +1978,26 @@ void write_conformance(std::ostream& out,
                              : conformance.activity_attribute);
   out << ", \"variants\": [";
   const auto& variants = conformance.variants;
+  std::vector<std::size_t> ids;
   for (std::size_t i = 0; i < variants.size(); ++i) {
+    // A path the answer's "variants" list holds is named by its position
+    // there (CompactAnalysisLists).
+    if (t_variant_positions != nullptr && variants[i].null_activity_indices.empty()) {
+      ids.clear();
+      for (const auto& activity : variants[i].activities) {
+        const auto id = graph.activity_id(activity);
+        if (!id) break;
+        ids.push_back(*id);
+      }
+      const auto found = ids.size() == variants[i].activities.size() ? t_variant_positions->find(ids)
+                                                                      : t_variant_positions->end();
+      if (found != t_variant_positions->end()) {
+        out << "{\"variant\": " << found->second << ", \"count\": " << variants[i].count << ", \"fitness\": ";
+        write_finite_or_null(out, variants[i].fitness);
+        out << '}' << (i + 1 < variants.size() ? ", " : "");
+        continue;
+      }
+    }
     out << "{\"activities\": [";
     for (std::size_t j = 0; j < variants[i].activities.size(); ++j) {
       // Resolve names to the activity ids used elsewhere in the document.
@@ -4524,6 +4594,15 @@ OmitAnalysisTraces::~OmitAnalysisTraces() {
   t_omit_analysis_traces = previous_;
 }
 
+CompactAnalysisLists::CompactAnalysisLists(bool compact)
+    : previous_(t_compact_analysis_lists) {
+  t_compact_analysis_lists = previous_ || compact;
+}
+
+CompactAnalysisLists::~CompactAnalysisLists() {
+  t_compact_analysis_lists = previous_;
+}
+
 AnalysisBatchFrameReferences::AnalysisBatchFrameReferences(bool frame)
     : previous_(t_batch_frame_references) {
   t_batch_frame_references = previous_ || frame;
@@ -5050,8 +5129,16 @@ void write_analysis_json(std::ostream& out,
     write_declare_model(out, *declare, graph);
   }
   if (declare_conformance != nullptr) {
+    // Compactly, each case names the rules it breaks by their position in
+    // a list of the distinct ones (CompactAnalysisLists).
+    std::map<DeclareRuleKey, std::size_t> rule_positions;
+    if (t_compact_analysis_lists) {
+      out << ",\n  \"declare_deviation_rules\": ";
+      write_declare_deviation_rules(out, *declare_conformance, graph, rule_positions);
+    }
     out << ",\n  \"declare_conformance\": ";
-    write_declare_conformance(out, log, *declare_conformance, graph);
+    write_declare_conformance(out, log, *declare_conformance, graph,
+                              t_compact_analysis_lists ? &rule_positions : nullptr);
   }
   if (footprints != nullptr) {
     out << ",\n  \"footprints\": ";
@@ -5071,7 +5158,31 @@ void write_analysis_json(std::ostream& out,
   }
   if (conformance != nullptr) {
     out << ",\n  \"conformance\": ";
-    write_conformance_models(out, *conformance, graph);
+    // Compactly, a replayed path the "variants" list above holds is named
+    // by its position there (CompactAnalysisLists).
+    std::map<std::vector<std::size_t>, std::size_t> variant_positions;
+    if (t_compact_analysis_lists) {
+      for (std::size_t i = 0; i < variant_order.size(); ++i) {
+        if (variant_order[i] == empty_variant_index) continue;
+        std::vector<std::size_t> ids;
+        bool named = true;
+        for (const auto& activity : variants[variant_order[i]].activities) {
+          const auto id = graph.activity_id(activity);
+          if (!id) { named = false; break; }
+          ids.push_back(*id);
+        }
+        if (named) variant_positions.emplace(std::move(ids), i);
+      }
+    }
+    const auto* previous_positions = t_variant_positions;
+    t_variant_positions = t_compact_analysis_lists ? &variant_positions : nullptr;
+    try {
+      write_conformance_models(out, *conformance, graph);
+    } catch (...) {
+      t_variant_positions = previous_positions;
+      throw;
+    }
+    t_variant_positions = previous_positions;
   }
   if (performance != nullptr) {
     out << ",\n  \"performance\": ";

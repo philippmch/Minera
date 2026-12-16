@@ -7,7 +7,7 @@ import {defaultProviderCallForms,providerCallOverrides,providerCallConfigured,Pr
 import { useEffect,useRef,useState } from "react";
 import { type MineraExport } from "../types";
 import { LLM_PROVIDERS,requestLlmStatus,type LlmProvider,type LlmRuntimeStatus } from "../llm";
-import { requestLogQuerySchema,requestLogQuery,requestQueryFilter,generateLogSql,queryPrompt,queryCellText,downloadQueryBlob,type LogQuerySchema,type LogQueryResult,type QueryEngine } from "../log-query";
+import { explainQueryError,requestLogQuerySchema,requestLogQuery,requestQueryFilter,generateLogSql,queryPrompt,queryCellText,downloadQueryBlob,type LogQuerySchema,type LogQueryResult,type QueryEngine } from "../log-query";
 import { downloadModelJson } from "../model-view-data";
 import type {MiningInputOptions} from "../active-mining-source";
 import {queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName} from "../query-starters";
@@ -27,12 +27,13 @@ export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mi
  const disabled=!available||mining||!!pending||!schema;
  const run=async(operation:"query"|"generate"|"generate-run"|"xes"|"json"|"open"|"open-table")=>{
   if(disabled||!schema||!queryDraft.ready)return;if((operation==="generate"||operation==="generate-run")&&queryDraft.preview.table===null)return;const queryTicket=exactGate.current.issue(currentQuery.current);const controller=new AbortController();const callTicket=callGate.current.issue(provider,callForms[provider]);request.current=controller;setPending(operation);setError(null);if(operation==="query"||operation==="generate"||operation==="generate-run"){setResult(null);setExactSuccess(null);setExactFailure(null);}
+  let currentSql=sql;
   try{
-   let currentSql=sql;const accepts=()=>request.current===controller&&exactGate.current.accepts(queryTicket,currentQuery.current,controller.signal);
+   const accepts=()=>request.current===controller&&exactGate.current.accepts(queryTicket,currentQuery.current,controller.signal);
    if(operation==="generate"||operation==="generate-run"){currentSql=await generateLogSql({...schema,table_name:queryDraft.preview.table!},engine,question,filterTask,provider,model,controller.signal,overrides);if(!accepts()||!callGate.current.accepts(callTicket,callCurrent.current.provider,callCurrent.current.form,controller.signal))return;setSql(currentSql);currentQuery.current=exactGate.current.advanceGeneratedSql(queryTicket,currentQuery.current,currentSql,controller.signal);setResult(null);setExactSuccess(null);setExactFailure(null);}
    if(operation==="query"||operation==="generate-run"){if(queryDraft.exact){const next=await requestExactLogQuery(schema,engine,currentSql,queryDraft.controls!,controller.signal);if(accepts()){setResult(null);if(next.value.error)setExactFailure(next);else{setExactFailure(null);setExactSuccess(next);}}}else{const next=await requestLogQuery(schema,engine,currentSql,Number(limit),controller.signal);if(accepts()){setResult(next);setPage(0);}}}
    if(operation==="xes"||operation==="json"||operation==="open"||operation==="open-table"){const format=operation==="json"||operation==="open-table"?"json":"xes";let blob:Blob;if(queryDraft.exact){const next=await requestExactQueryFilter(schema,engine,currentSql,mode,format,queryDraft.controls!,controller.signal);if(!accepts())return;if(next.value.error){setExactFailure(next);return;}setExactFailure(null);setExactSuccess(next);if(operation==="open-table"){onOpenFiltered(exactQueryFilteredFile(next,"table"),{miningInputFormat:"table",miningInputShape:sourceOptions?.miningInputShape??"log",miningSelectors:sourceOptions?.miningSelectors});return;}const output=next.value.output;if(!output)throw new Error("No actual filtered output bytes were returned.");blob=new Blob([exactQueryStringBytes(output.bytes)],{type:output.mime});}else blob=await requestQueryFilter(schema,engine,currentSql,mode,format,controller.signal);if(accepts()){if(operation==="open-table")onOpenFiltered(new File([blob],"minera-filtered-table.json",{type:"application/json"}),{miningInputFormat:"table",miningInputShape:sourceOptions?.miningInputShape??"log",miningSelectors:sourceOptions?.miningSelectors});else if(operation==="open")onOpenFiltered(new File([blob],queryLogName(dataset??data?.dataset,"xes"),{type:"application/xml"}));else downloadQueryBlob(blob,`minera-filtered.${format}`);}}
-  }catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}
+  }catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(explainQueryError(cause instanceof Error?cause.message:String(cause),schema,currentSql));}
   finally{if(request.current===controller){request.current=null;setPending(null);}}
  };
  const configured=providerCallConfigured(status,provider,overrides);

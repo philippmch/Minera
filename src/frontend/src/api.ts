@@ -265,6 +265,7 @@ import { nativeResponseFailure, readNativeResponse } from "./native-response";
 import { importedModelFetch, importedModelIdOf, setImportedModelId } from "./imported-model-binding";
 import {isActiveSourceMining, miningSourceFields, type ActiveDatasetResult, type MiningInputOptions} from "./active-mining-source";
 import {markLiveTraces} from "./mine-traces";
+import {expandCompactAnalysis} from "./compact-analysis";
 import {waitForCanceledMine} from "./mine-progress";
 
 export interface CsvOptions {
@@ -1908,7 +1909,10 @@ async function mineActiveDatasetOnce(
   if (exactRun && (!response.ok || exactRun.value.family === "EXACT_FILTER_DISCOVERY")) throw new OwnedExactFilterResult(exactRun);
   signal?.throwIfAborted();
   // This response's summary (if any) may fetch its cases from the backend.
-  if (response.ok) markLiveTraces(parsed);
+  if (response.ok) {
+    expandCompactAnalysis(parsed);
+    markLiveTraces(parsed);
+  }
   if (isActiveSourceMining(parsed)) return parsed;
   if (parsed !== null && typeof parsed === "object" && "error" in parsed) {
     if (exactRun) throw new OwnedExactFilterResult(exactRun);

@@ -37,6 +37,11 @@
 // Planned size of a mine whose model checks run side by side (see the
 // decorations in minera_server.cpp); a larger log runs them one after another.
 constexpr std::uint64_t kMineBytesPerEvent = 10 * 1024;
+// Round LK: planned size of a mine whose checks and decorations run two at a
+// time, for a log too large for kMineBytesPerEvent (BPIC 2017's
+// applications, 771k events and 5 columns: 6.9 GB peak, 8.8 KiB an event,
+// against 7.2 KiB one after another and 10.1 KiB side by side).
+constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 9 * 1024;
 // Round LC: the admission check plans for the one-after-another mine, the
 // smallest a log can be mined with: measured 5.8-6.8 KB an event (BPIC 2017
 // applications, BPIC 2012). Planned at 10 KB, a log that loads in the budget
@@ -114,6 +119,12 @@ struct MineSizeEstimate {
   // The planned size of a mine with its model checks side by side.
   std::uint64_t side_by_side_bytes_for(std::uint64_t events) const {
     const auto per_event = kMineBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
+    if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
+    return events * per_event;
+  }
+  // The planned size of a mine with its model checks two at a time.
+  std::uint64_t two_at_a_time_bytes_for(std::uint64_t events) const {
+    const auto per_event = kMineTwoAtATimeBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
     if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
     return events * per_event;
   }

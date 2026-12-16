@@ -28,6 +28,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <utility>
 
 #include "httplib.h"
 
@@ -153,6 +154,163 @@ std::string without_replay_names(const std::string& body) {
 std::string analysis_part(const std::string& body) {
   const auto at = body.find(",\"source_id\":\"");
   return at == std::string::npos ? body : body.substr(0, at);
+}
+
+// A small JSON reader: enough for the routes' results.
+struct Json {
+  enum class Kind { kNull, kBool, kNumber, kString, kArray, kObject } kind = Kind::kNull;
+  std::string text;  // a string's value, a number's or boolean's literal
+  std::vector<Json> items;
+  std::vector<std::pair<std::string, Json>> members;
+  const Json& operator[](const std::string& key) const {
+    static const Json null;
+    for (const auto& [name, value] : members)
+      if (name == key) return value;
+    return null;
+  }
+};
+
+struct JsonReader {
+  const std::string& s;
+  std::size_t i = 0;
+  void space() {
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) ++i;
+  }
+  std::string string() {
+    std::string out;
+    for (++i; i < s.size() && s[i] != '"'; ++i) {
+      if (s[i] != '\\') {
+        out += s[i];
+        continue;
+      }
+      const char c = s[++i];
+      if (c == 'n') out += '\n';
+      else if (c == 't') out += '\t';
+      else if (c == 'r') out += '\r';
+      else if (c == 'b') out += '\b';
+      else if (c == 'f') out += '\f';
+      else if (c == 'u') {
+        const auto code = std::stoul(s.substr(i + 1, 4), nullptr, 16);
+        i += 4;
+        if (code < 0x80) out += static_cast<char>(code);
+        else if (code < 0x800) {
+          out += static_cast<char>(0xc0 | (code >> 6));
+          out += static_cast<char>(0x80 | (code & 0x3f));
+        } else {
+          out += static_cast<char>(0xe0 | (code >> 12));
+          out += static_cast<char>(0x80 | ((code >> 6) & 0x3f));
+          out += static_cast<char>(0x80 | (code & 0x3f));
+        }
+      } else out += c;
+    }
+    ++i;
+    return out;
+  }
+  Json value() {
+    space();
+    Json out;
+    if (i >= s.size()) return out;
+    const char c = s[i];
+    if (c == '{') {
+      out.kind = Json::Kind::kObject;
+      ++i;
+      space();
+      if (s[i] == '}') { ++i; return out; }
+      while (true) {
+        space();
+        auto key = string();
+        space();
+        ++i;  // ':'
+        auto item = value();
+        out.members.emplace_back(std::move(key), std::move(item));
+        space();
+        if (s[i++] == '}') return out;
+      }
+    }
+    if (c == '[') {
+      out.kind = Json::Kind::kArray;
+      ++i;
+      space();
+      if (s[i] == ']') { ++i; return out; }
+      while (true) {
+        out.items.push_back(value());
+        space();
+        if (s[i++] == ']') return out;
+      }
+    }
+    if (c == '"') {
+      out.kind = Json::Kind::kString;
+      out.text = string();
+      return out;
+    }
+    const auto end = s.find_first_of(",]} \n\r\t", i);
+    out.text = s.substr(i, end - i);
+    i = end;
+    out.kind = out.text == "null" ? Json::Kind::kNull
+               : out.text == "true" || out.text == "false" ? Json::Kind::kBool : Json::Kind::kNumber;
+    return out;
+  }
+};
+
+std::string dump(const Json& value) {
+  switch (value.kind) {
+    case Json::Kind::kNull: return "null";
+    case Json::Kind::kBool:
+    case Json::Kind::kNumber: return value.text;
+    case Json::Kind::kString: return "\"" + value.text + "\"";
+    case Json::Kind::kArray: {
+      std::string out = "[";
+      for (std::size_t k = 0; k < value.items.size(); ++k) out += (k ? "," : "") + dump(value.items[k]);
+      return out + "]";
+    }
+    case Json::Kind::kObject: {
+      std::string out = "{";
+      for (std::size_t k = 0; k < value.members.size(); ++k)
+        out += (k ? "," : "") + ("\"" + value.members[k].first + "\":") + dump(value.members[k].second);
+      return out + "}";
+    }
+  }
+  return "";
+}
+
+// An analysis part (the object without its closing brace) as JSON text,
+// with the long lists an answer without the cases names by reference (round
+// LK: token replay paths by their place in "variants", Declare cases' rules
+// by their place in "declare_deviation_rules") put back in place.
+std::string expanded_analysis(const std::string& part) {
+  const std::string text = part + "\n}";
+  JsonReader reader{text};
+  Json analysis = reader.value();
+  const Json variants = analysis["variants"];
+  Json rules;
+  for (auto it = analysis.members.begin(); it != analysis.members.end(); ++it)
+    if (it->first == "declare_deviation_rules") {
+      rules = it->second;
+      analysis.members.erase(it);
+      break;
+    }
+  for (auto& [key, value] : analysis.members) {
+    if (key == "declare_conformance")
+      for (auto& row : value.items)
+        for (auto& [field, list] : row.members)
+          if (field == "deviations")
+            for (auto& item : list.items)
+              if (item.kind == Json::Kind::kNumber) item = rules.items.at(std::stoul(item.text));
+    if (key == "conformance")
+      for (auto& [model, result] : value.members)
+        for (auto& [field, replay] : result.members)
+          if (field == "token_replay")
+            for (auto& [name, paths] : replay.members)
+              if (name == "variants")
+                for (auto& path : paths.items)
+                  for (auto& [member, item] : path.members)
+                    if (member == "variant") {
+                      const Json activities = variants.items.at(std::stoul(item.text))["activities"];
+                      member = "activities";
+                      item = activities;
+                    }
+  }
+  return dump(analysis);
 }
 
 }  // namespace
@@ -286,7 +444,8 @@ int main(int argc, char** argv) {
 
     // include_traces=false: the summary takes the traces' place, the typed
     // log attribute details (round LF) and the token replay paths' names
-    // (round LG) are left out; nothing else in the analysis changes.
+    // (round LG) are left out, and the long lists are named by reference
+    // (round LK); put back in place, nothing else in the analysis changes.
     const auto lazy = mine({{"include_traces", "false"}});
     check(lazy && lazy->status == 200, "include_traces=false mine: " + describe(lazy));
     const std::string lazy_body = lazy ? lazy->body : "";
@@ -298,9 +457,12 @@ int main(int argc, char** argv) {
                          "\"max_trace_length\": 4, \"timestamped_trace_count\": 2, \"has_timestamps\": true, "
                          "\"has_lifecycles\": true, \"lifecycles\": [\"start\", \"complete\"], \"run_id\": \"" + run + "\"},\n") != std::string::npos,
           "include_traces=false writes the trace summary: " + lazy_body.substr(0, 400));
-    check(analysis_part(without_line(lazy_body, kSummaryLine)) ==
-              analysis_part(without_replay_names(without_attribute_details(without_line(full_body, kTracesLine)))),
+    check(expanded_analysis(analysis_part(without_line(lazy_body, kSummaryLine))) ==
+              expanded_analysis(analysis_part(without_replay_names(without_attribute_details(without_line(full_body, kTracesLine))))),
           "the summary-only analysis equals the complete one without its traces");
+    check(lazy_body.find("\"variants\": [{\"variant\": ") != std::string::npos &&
+              full_body.find("\"variants\": [{\"variant\": ") == std::string::npos,
+          "the summary-only analysis names its replayed paths by reference");
     check(lazy_body.size() < full_body.size(), "the summary-only body is smaller");
     const auto lazy_id = source_id_of(lazy_body);
     r = traces("?source_id=" + lazy_id + run_query);
