@@ -5237,7 +5237,21 @@ OtgGraph discover_otg_classic(const Ocel& log) {
   }
   for (const auto& [source, target] : interactions)
     add(source, "object_interaction", target);
-  std::unordered_set<std::string> seen; for (const auto& ev : order) { std::unordered_set<std::string> old(seen.begin(), seen.end()); auto& v = by_event[ev]; for (const auto& a : v) if (old.count(a)) for (const auto& b : v) if (!old.count(b)) add(a, "object_descendants", b); for (const auto& a : v) seen.insert(a); }
+  // Descendants: an object seen before the event to one first seen there.
+  // Only the event's own objects are asked whether they were seen before
+  // (round LL: copying every object seen so far, once an event, took 12 s
+  // on a log of 27,000 events and 11,000 objects).
+  std::unordered_set<std::string> seen;
+  for (const auto& ev : order) {
+    auto& v = by_event[ev];
+    std::vector<char> old(v.size());
+    for (std::size_t i = 0; i < v.size(); ++i) old[i] = seen.count(v[i]) ? 1 : 0;
+    for (std::size_t i = 0; i < v.size(); ++i)
+      if (old[i])
+        for (std::size_t j = 0; j < v.size(); ++j)
+          if (!old[j]) add(v[i], "object_descendants", v[j]);
+    for (const auto& a : v) seen.insert(a);
+  }
   seen.clear(); for (const auto& ev : order) { auto& v = by_event[ev]; std::vector<std::string> fresh; for (const auto& a : v) if (!seen.count(a)) fresh.push_back(a); for (std::size_t i = 0; i < fresh.size(); ++i) for (std::size_t j = i + 1; j < fresh.size(); ++j) add(fresh[i], "object_cobirth", fresh[j]); for (const auto& a : fresh) seen.insert(a); }
   seen.clear(); for (auto it = order.rbegin(); it != order.rend(); ++it) { auto& v = by_event[*it]; std::vector<std::string> fresh; for (const auto& a : v) if (!seen.count(a)) fresh.push_back(a); for (std::size_t i = 0; i < fresh.size(); ++i) for (std::size_t j = i + 1; j < fresh.size(); ++j) add(fresh[i], "object_codeath", fresh[j]); for (const auto& a : fresh) seen.insert(a); }
   std::unordered_map<std::string, std::size_t> first, last; for (std::size_t i = 0; i < order.size(); ++i) for (const auto& a : by_event[order[i]]) { if (!first.count(a)) first[a] = i; last[a] = i; } std::set<std::pair<std::string, std::string>> inheritance; for (std::size_t i = 0; i < order.size(); ++i) { for (const auto& a : by_event[order[i]]) if (last[a] == i) for (const auto& b : by_event[order[i]]) if (first[b] == i && a != b) inheritance.insert({a, b}); } for (const auto& [a, b] : inheritance) if (!inheritance.count({b, a})) add(a, "object_inheritance", b);

@@ -39721,3 +39721,21 @@ tool lists the pools by participant name and lets the user pick one. Single
 pool files are unchanged (the reference BPMN cases and the fixture replay,
 2,673 responses, are unchanged). The reference merges every pool into one
 graph and fails on three of the eleven real files tried (call activities).
+
+## Review LL1: decimal commas in CSV uploads, a deliberate divergence (2026-12-16)
+
+pm4py 2.7.22 reads a CSV with pandas' `read_csv` defaults, whose decimal
+point is ".", so a European export's amounts ("20.000,00", "9,6") stay
+text: the numeric filter cannot range them, sums and clustering cannot use
+them. Minera now reads such a column as numbers when the file is not
+separated by commas (European exports use semicolons), the column is an
+extra attribute (event or `case:`), every filled cell is a number written
+with an optional sign, thousands grouped by dots, spaces or no-break
+spaces (three digits a group, one separator throughout) and an optional
+decimal comma, and at least one cell has a decimal comma. The cells are
+rewritten to pandas' spelling ("20000.00") before the columns are typed,
+so the column and its frame cells read as floats. A column mixing "1.5"
+and "2,5" or holding text keeps its text, and so does every column of a
+comma-separated file (a quoted "1,5" may list two numbers).
+`minera_review_ll_tests` covers it; no reference bank holds such a file
+(every CSV bank is comma-separated), so the banks are unchanged.

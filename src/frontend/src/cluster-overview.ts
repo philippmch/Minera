@@ -223,3 +223,9 @@ export function leftOutIdentifiers(message: string): string[] {
   const found = /; identifier columns left out: (.*?)(?:; |$)/.exec(message);
   return found ? found[1].split(", ").filter(name => name && !name.startsWith("@@")) : [];
 }
+
+/** Numeric attributes the grouping left out because some cases have no value for them (round LL), each named once. */
+export function leftOutGapped(message: string): string[] {
+  const found = /; columns with gaps left out: (.*?)(?:; |$)/.exec(message);
+  return found ? [...new Set(found[1].split(", ").filter(name => name && !name.startsWith("@@")))] : [];
+}

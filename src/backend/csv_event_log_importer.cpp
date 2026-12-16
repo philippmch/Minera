@@ -2279,6 +2279,57 @@ ReferenceCsvColumn infer_reference_column(
 
 namespace {
 
+// A number written with a decimal comma, as European spreadsheet exports
+// write them ("20.000,00", "-9,6", "1 234,5"): the text pandas would read
+// as the same number ("20000.00"), or nullopt. Thousands are grouped by
+// dots, spaces or (narrow) no-break spaces, three digits a group, the same
+// separator throughout; `comma` tells whether the cell had a decimal comma.
+std::optional<std::string> decimal_comma_number(std::string_view text, bool& comma) {
+  comma = false;
+  std::string out;
+  std::size_t i = 0;
+  if (i < text.size() && (text[i] == '+' || text[i] == '-')) {
+    if (text[i] == '-') out.push_back('-');
+    ++i;
+  }
+  const auto digits = [&](std::size_t from) {
+    std::size_t end = from;
+    while (end < text.size() && text[end] >= '0' && text[end] <= '9') ++end;
+    return end - from;
+  };
+  const auto lead = digits(i);
+  if (lead == 0) return std::nullopt;
+  out.append(text.substr(i, lead));
+  i += lead;
+  std::string_view separator;
+  for (const std::string_view candidate : {std::string_view("."), std::string_view(" "),
+                                           std::string_view("\xC2\xA0"), std::string_view("\xE2\x80\xAF")}) {
+    if (text.substr(i, candidate.size()) == candidate && digits(i + candidate.size()) == 3) {
+      separator = candidate;
+      break;
+    }
+  }
+  if (!separator.empty()) {
+    if (lead > 3) return std::nullopt;
+    while (text.substr(i, separator.size()) == separator) {
+      i += separator.size();
+      if (digits(i) != 3) return std::nullopt;
+      out.append(text.substr(i, 3));
+      i += 3;
+    }
+  }
+  if (i < text.size() && text[i] == ',') {
+    const auto fraction = digits(i + 1);
+    if (fraction == 0) return std::nullopt;
+    out.push_back('.');
+    out.append(text.substr(i + 1, fraction));
+    i += 1 + fraction;
+    comma = true;
+  }
+  if (i != text.size()) return std::nullopt;
+  return out;
+}
+
 CsvEventData import_csv_event_data_impl(
     std::istream& input,
     const CsvImportOptions& options,
@@ -2659,6 +2710,45 @@ CsvEventData import_csv_event_data_impl(
   ReferenceCsvColumnKind activity_kind = ReferenceCsvColumnKind::kText;
   bool activity_ints = false;
   between_passes();
+  // Decimal commas (deliberate divergence from pm4py, round LL): in a file
+  // not separated by commas (European exports use semicolons), an extra
+  // column whose filled cells are all numbers and that writes at least one
+  // with a decimal comma ("20.000,00", "9,6") holds numbers. pandas keeps
+  // such a column as text, so amounts and lab values could not be ranged,
+  // summed or clustered by value; the cells are rewritten as pandas'
+  // numbers ("20000.00") before the columns are typed.
+  if (reference_batch && options.delimiter != ',') {
+    const auto decimal_column = [&](std::size_t index, bool case_column) {
+      const std::string key = case_column ? header[index].substr(kCasePrefix.size()) : header[index];
+      const auto value_of = [&](PendingRow& row) -> std::string* {
+        auto& attributes = case_column ? row.case_attributes : row.event.attributes;
+        for (auto& attribute : attributes)
+          if (attribute.key == key) return &attribute.value;
+        return nullptr;
+      };
+      const auto present = [](const std::string& value) {
+        return !value.empty() && !is_reference_na_token(value);
+      };
+      bool any_comma = false;
+      for (auto& row : pending) {
+        const auto* value = value_of(row);
+        if (!value || !present(*value)) continue;
+        bool comma = false;
+        if (!decimal_comma_number(*value, comma)) return;
+        any_comma = any_comma || comma;
+      }
+      if (!any_comma) return;
+      for (auto& row : pending) {
+        bool comma = false;
+        if (auto* value = value_of(row); value && present(*value)) *value = *decimal_comma_number(*value, comma);
+        if (index < row.table_row.size() && row.table_row[index] && present(row.table_row[index]->value))
+          if (auto number = decimal_comma_number(row.table_row[index]->value, comma))
+            row.table_row[index]->value = std::move(*number);
+      }
+    };
+    for (const auto index : attribute_indices) decimal_column(index, false);
+    for (const auto index : case_attribute_indices) decimal_column(index, true);
+  }
   if (reference_batch) {
     // A column read_csv keeps as its text (values above int64 beside a
     // negative or NA cell) is str, not Python ints.

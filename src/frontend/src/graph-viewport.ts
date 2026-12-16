@@ -91,3 +91,15 @@ export function readableViewBoxAt(full: ViewBox, rect: ViewportRect, anchorY: nu
   const y = Math.min(Math.max(anchorY - h / 2, full.y), full.y + full.h - h);
   return { x: full.x, y, w, h };
 }
+
+/**
+ * A first view that does not blow a small graph up: when the fit would draw it
+ * larger than `maxZoom` screen pixels a unit (three object types filled the
+ * panel with 30 px labels), the view widens around the graph's centre so it
+ * is drawn at that size instead.
+ */
+export function unmagnifiedViewBox(full: ViewBox, rect: ViewportRect, maxZoom = 1.2): ViewBox {
+  if (!usable(full, rect) || fit(full, rect).scale * maxZoom >= 1) return full;
+  const w = rect.width / maxZoom, h = rect.height / maxZoom;
+  return { x: full.x + full.w / 2 - w / 2, y: full.y + full.h / 2 - h / 2, w, h };
+}

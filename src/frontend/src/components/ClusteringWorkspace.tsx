@@ -2,7 +2,7 @@ import { useEffect,useMemo,useRef,useState } from "react";
 import { type MineraExport,type ClusteringNode } from "../types";
 import { requestLogQuerySchema,downloadQueryBlob,type LogQuerySchema } from "../log-query";
 import { Advanced } from "./ui";
-import { leftOutIdentifiers,summarizeClusters,commonPath,suggestedClusterCount,isMissingNumberError,numericClusterTraits,formatClusterNumber,type ClusterSummary,type ClusterNumberTrait } from "../cluster-overview";
+import { leftOutIdentifiers,leftOutGapped,summarizeClusters,commonPath,suggestedClusterCount,isMissingNumberError,numericClusterTraits,formatClusterNumber,type ClusterSummary,type ClusterNumberTrait } from "../cluster-overview";
 import { loadedTraces,useTraces } from "../mine-traces";
 import { type MineraExport as Data } from "../types";
 import { DEFAULT_HIERARCHY,DEFAULT_PROFILE,hierarchyOptions,profileOptions,requestClusterAnalysis,requestClusterExport,hierarchyEntries,selectedClusterCases,dendrogramLayout,type ClusteringMethod,type ClusterAnalysis } from "../clustering-workspace";
@@ -65,8 +65,8 @@ function ClusterCards({data,analysis,result,activityKey,fallback,busy,onOpen,onD
   const summaries=useMemo(()=>summarizeClusters(result,activityKey),[result,activityKey]);const load=useTraces(data);const traces=loadedTraces(load);
   const numbers=useMemo(()=>numericClusterTraits(result.feature_names,result.clusters,analysis.cases.map(c=>c?.case_id),traces),[result,analysis,traces]);
   const order=summaries.slice().sort((a,b)=>b.size-a.size||a.index-b.index);
-  const skipped=leftOutIdentifiers(result.diagnostics.message);
-  return <div className="cluster-cards">{fallback&&<p className="query-intro">Some numeric attributes have gaps, so these groups use the activities and their order.</p>}{skipped.length>0&&<p className="query-intro">Left out of the grouping: {skipped.join(", ")}. {skipped.length>1?"They number":"It numbers"} the cases rather than describing them.</p>}
+  const skipped=leftOutIdentifiers(result.diagnostics.message);const gapped=leftOutGapped(result.diagnostics.message);
+  return <div className="cluster-cards">{fallback&&<p className="query-intro">Some numeric attributes have gaps, so these groups use the activities and their order.</p>}{skipped.length>0&&<p className="query-intro">Left out of the grouping: {skipped.join(", ")}. {skipped.length>1?"They number":"It numbers"} the cases rather than describing them.</p>}{gapped.length>0&&<p className="query-intro">{skipped.length>0?"Also left out":"Left out of the grouping"}: {gapped.join(", ")}, since some cases have no value for {gapped.length>1?"them":"it"}.</p>}
     {order.map((g,rank)=>{const ids=(result.clusters[g.index]??[]).map(i=>analysis.cases[i]?.case_id).filter((id):id is string=>id!==undefined);const path=commonPath(data,traces,ids);const events=(result.clusters[g.index]??[]).reduce((sum,i)=>sum+(analysis.cases[i]?.event_count??0),0);
       return <article className="cluster-card" key={g.index} aria-label={`Group ${rank+1}`}><div className="cluster-card-head"><h3>Group {rank+1}</h3><span className="panel-meta">{g.size.toLocaleString("en-US")} cases · {pct(g.share)} · {g.size?(events/g.size).toFixed(1):"0"} events per case</span></div>
         {path&&(path.count>1||g.size<=1?<p className="cluster-path"><span>Most common path ({path.count.toLocaleString("en-US")} of {g.size.toLocaleString("en-US")})</span>{path.path}</p>:<p className="query-intro">No two cases in this group take the same path.</p>)}

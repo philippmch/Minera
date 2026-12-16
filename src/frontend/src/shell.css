@@ -189,6 +189,9 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
   white-space: nowrap;
 }
 .sidebar-dataset-detail { font-family: var(--font-mono); font-size: 11px; color: var(--ink-45); }
+.sidebar-dataset-from { font-size: 12px; color: var(--ink-45); line-height: 1.4; }
+.sidebar-dataset-from .sidebar-back { display: block; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; text-align: left; }
+.sidebar-dataset-from .sidebar-back:disabled { opacity: 0.5; cursor: default; }
 .sidebar-open { margin-top: 8px; text-align: center; align-self: stretch; }
 .btn-open.disabled { opacity: 0.6; cursor: progress; }
 

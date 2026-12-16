@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LK (2026-11-05 to 2026-12-16, cloud container)
+## Review-fix loop, rounds T–LL (2026-11-05 to 2026-12-16, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,68 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LL, the thirty-second usability round: European CSV exports and
+object-centric logs. LK's CI run 49886739332: Linux, Windows,
+frontend, Python and parity green, macOS still running at this push.
+
+- A German export (semicolons, "Betrag (€)" written "20.000,00", a lab
+  value "9,6") opened with its amounts as text: the numeric filter did not
+  list them and clustering could not use them. In a file not separated by
+  commas, an extra column (event or `case:`) whose filled cells are all
+  numbers and that writes at least one with a decimal comma is now read as
+  numbers: thousands grouped by dots, spaces or no-break spaces, the comma
+  as decimal point, rewritten to pandas' spelling ("20000.00") before the
+  columns are typed (`decimal_comma_number`, `csv_event_log_importer.cpp`,
+  a deliberate divergence like the day-first dates of round KH). A column
+  mixing "1.5" and "2,5", or holding text, keeps its text, and a
+  comma-separated file keeps a quoted "1,5". BPIC 2012 as the German
+  export: "Betrag (€)" is in the numeric filter (hint 5,000) and 10,000 to
+  20,000 keeps 161 of 435 cases.
+- Object-centric logs: the step most analyses start with, following one
+  object type as a classic log, sat in Prepare as a free-text field ("OCEL
+  flatten object_type must be a non-empty string" when left empty) and
+  ended in a raw table. The workspace now offers each object type above its
+  tabs ("applications · 916 cases", `ObjectTypeLogs` in
+  `OcelWorkspaceHub.tsx`): a click flattens it (`/api/ocel/flatten`,
+  `ocel-object-type-log.ts`) and opens it as an event log named
+  "recruiting-red (applications).xes" with every view; the sidebar says
+  whose objects the cases are and links back to the object-centric log.
+  The Prepare form lists the types too and asks for one in words. Walked on
+  recruiting-red (JSON), the OCEL 2.0 example (XML, SQLite, JSON: object
+  and event attributes carried) and the order simulation (OCEL CSV, items:
+  8,159 cases, 27,805 events, opened in 4 s).
+- The object-type relations model took 12 s on the order simulation (27,000
+  events, 11,000 objects): telling descendants copied the set of every
+  object seen so far once an event. It now asks only the event's own
+  objects (`discover_otg_classic`): 0.5 s, the same answer byte for byte.
+- Object-centric graphs (event-to-object-type, object-type relations)
+  opened at the fit: three object types filled the panel with 30 px labels
+  printed over each other, a row of eleven activities shrank to 6 px. The
+  first view now keeps a small graph at natural size
+  (`unmagnifiedViewBox`) and a large one legible from its start
+  (`readableViewBox`, as the process map); relations read "interact",
+  "descendant", "hands over", "start together", "end together" (native
+  name in the tooltip), labels of edges sharing a path stack, and the
+  event-to-object-type edges show only their count.
+- Clustering a log with one numeric column some cases lack (BPIC 2012's
+  resource numbers) failed the attribute grouping ("features contain NaN")
+  and fell back to activities only. With the app's
+  `profile_skip_identifiers` such columns are left out and named
+  (`drop_gapped_features`, diagnostics "columns with gaps left out: ...");
+  the cards say "Also left out: Sachbearbeiter, since some cases have no
+  value for it." and the grouping keeps the paths and amounts.
+
+Checks: vitest 11,000/11,000 (273 files) incl. `tests/usability-ll.test.ts`;
+tsc clean; full build + ctest 797/797 incl. `minera_review_ll_tests`
+(decimal commas, descendants counts, gapped columns left out); fixture
+replay 2,673 unchanged. Harness: `review-harness/round-ll/round-ll.tgz`.
+
+Next round (LM): keep walking. Ideas: the Inductive copy audit from LK;
+the log skeleton's per-case list by reference; "Model footprints" and the
+temporal profile on the open of BPIC 2017 app; the OCEL "Compare &
+simulate" and "Import & export" tabs (expert wording, raw JSON fields); the
+event-to-object-type graph of many activities (one long row).
 
 Round LK, the thirty-first usability round: the opening of a large log and
 the views seldom visited. LJ's CI run 49859780896: Linux, Windows,

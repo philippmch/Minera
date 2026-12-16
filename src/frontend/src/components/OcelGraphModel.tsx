@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { readableViewBox, readableViewBoxAt, unmagnifiedViewBox } from "../graph-viewport";
 import {
   computeOcelGraphLayout,
   type OcelGraphInput,
@@ -25,6 +26,19 @@ export interface OcelGraphModelProps {
 }
 
 const DIRECTIONS: readonly OcelGraphRankDirection[] = ["TB", "BT", "LR", "RL"];
+
+/** The object-type relations in plain words, as edge labels (the native name stays in the edge's tooltip). */
+const RELATION_WORDS: Record<string, string> = {
+  object_interaction: "interact",
+  object_descendants: "descendant",
+  object_inheritance: "hands over",
+  object_cobirth: "start together",
+  object_codeath: "end together",
+};
+export function relationLabel(relation: string, frequency: string): string {
+  if (relation === "event-to-object-type") return frequency;
+  return `${RELATION_WORDS[relation] ?? relation}: ${frequency}`;
+}
 
 function maxFinite(values: readonly number[], fallback = 1): number {
   let maximum = fallback;
@@ -67,7 +81,23 @@ export function OcelGraphModel({
   const [panning, setPanning] = useState(false);
   const [hoverNode, setHoverNode] = useState<number | null>(null);
 
-  useEffect(() => setView(layout.fit), [layout.fit]);
+  // The first view: a small graph at its natural size, a large one at a legible scale from where it starts
+  // (Fit and a double click still show all of it).
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    const full = layout.fit;
+    if (!svg || typeof svg.getBoundingClientRect !== "function") { setView(full); return; }
+    const rect = svg.getBoundingClientRect();
+    const small = unmagnifiedViewBox(full, rect);
+    if (small !== full) { setView(small); return; }
+    const centerX = full.x + full.w / 2, centerY = full.y + full.h / 2;
+    switch (layout.rankDirection) {
+      case "LR": setView(readableViewBoxAt(full, rect, centerY)); break;
+      case "RL": { const start = readableViewBoxAt(full, rect, centerY); setView({ ...start, x: full.x + full.w - start.w }); break; }
+      case "BT": { const start = readableViewBox(full, rect, centerX); setView({ ...start, y: full.y + full.h - start.h }); break; }
+      default: setView(readableViewBox(full, rect, centerX));
+    }
+  }, [layout]);
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -107,6 +137,22 @@ export function OcelGraphModel({
     return { edges, nodes };
   }, [hoverNode, layout.edges]);
   const maximum = maxFinite(layout.edges.map((edge) => edge.frequency));
+  // Edges between the same two types (interact, start together, end together…) share a path, so their labels
+  // stack one under the other instead of printing over each other.
+  const labelOffsets = useMemo(() => {
+    const taken = new Map<string, number>();
+    const centers = new Map(layout.nodes.map((node) => [node.id, node.x]));
+    return layout.edges.map((edge) => {
+      const at = `${Math.round(edge.label.x / 8)}:${Math.round(edge.label.y / 8)}`;
+      const index = taken.get(at) ?? 0;
+      taken.set(at, index + 1);
+      // A label of an edge leaving to the left reads leftwards from it, one leaving to the right rightwards, so
+      // two edges fanning out of one type keep their labels apart.
+      const drift = (centers.get(edge.target) ?? 0) - (centers.get(edge.source) ?? 0);
+      const anchor: "start" | "end" = drift < -4 ? "end" : "start";
+      return { dy: index * 13, anchor, dx: anchor === "end" ? -6 : 6 };
+    });
+  }, [layout.edges]);
 
   return (
     <section className="panel map-panel reveal">
@@ -185,7 +231,7 @@ export function OcelGraphModel({
           <title>{title}</title>
           <desc>{layout.nodes.length} nodes and {layout.edges.length} typed object-centric edges.</desc>
           <g>
-            {layout.edges.map((edge) => {
+            {layout.edges.map((edge, index) => {
               const dimmed = highlight !== null && !highlight.edges.has(edge.key);
               return (
                 <g className={dimmed ? "edge dim" : "edge"} key={edge.key}>
@@ -201,8 +247,8 @@ export function OcelGraphModel({
                   />
                   <polygon className="edge-head" points={edge.headPoints} />
                   {layout.showLabels && (
-                    <text className="edge-label" x={edge.label.x} y={edge.label.y + 3}>
-                      {edge.relation}: {edge.frequencyText}
+                    <text className="edge-label" x={edge.label.x + labelOffsets[index].dx} y={edge.label.y + 3 + labelOffsets[index].dy} textAnchor={labelOffsets[index].anchor}>
+                      {relationLabel(edge.relation, edge.frequencyText)}
                     </text>
                   )}
                 </g>

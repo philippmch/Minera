@@ -1299,6 +1299,38 @@ void drop_identifier_features(LogToFeaturesResult& features, std::vector<std::st
   features.feature_names = std::move(kept_names);
 }
 
+// The numeric attribute features some cases lack (NaN: the attribute is
+// absent from every event of the case, or its cell was blank), which
+// scikit-learn refuses. With skip_identifiers (the app's grouping) they are
+// taken out and named in `dropped` rather than failing the whole grouping
+// (round LL: one blank resource number sent a log back to activities only).
+void drop_gapped_features(LogToFeaturesResult& features, std::vector<std::string>& dropped) {
+  const auto& names = features.feature_names;
+  std::vector<char> drop(names.size(), 0);
+  for (const auto& row : features.trace_rows)
+    for (std::size_t j = 0; j < row.size() && j < drop.size(); ++j) {
+      const auto* value = std::get_if<double>(&row[j]);
+      if (value && !std::isfinite(*value)) drop[j] = 1;
+    }
+  if (std::none_of(drop.begin(), drop.end(), [](char d) { return d != 0; })) return;
+  std::vector<std::string> kept_names;
+  for (std::size_t j = 0; j < names.size(); ++j) {
+    if (!drop[j]) {
+      kept_names.push_back(names[j]);
+      continue;
+    }
+    const auto colon = names[j].find(':');
+    dropped.push_back(colon == std::string::npos ? names[j] : names[j].substr(colon + 1));
+  }
+  for (auto& row : features.trace_rows) {
+    std::size_t out = 0;
+    for (std::size_t j = 0; j < row.size(); ++j)
+      if (j >= drop.size() || !drop[j]) row[out++] = std::move(row[j]);
+    row.resize(out);
+  }
+  features.feature_names = std::move(kept_names);
+}
+
 std::string join_names(const std::vector<std::string>& names) {
   std::string out;
   for (const auto& name : names) out += (out.empty() ? "" : ", ") + name;
@@ -1324,7 +1356,11 @@ ProfileClusteringResult reference_profile_clustering_result(
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
   std::vector<std::string> identifiers;
-  if (options.skip_identifiers) drop_identifier_features(features, identifiers);
+  std::vector<std::string> gapped;
+  if (options.skip_identifiers) {
+    drop_identifier_features(features, identifiers);
+    drop_gapped_features(features, gapped);
+  }
   std::vector<std::vector<double>> rows;
   rows.reserve(features.trace_rows.size());
   for (const auto& trace : features.trace_rows) {
@@ -1395,6 +1431,7 @@ ProfileClusteringResult reference_profile_clustering_result(
       ") on TRACE_BASED features" +
       (options.scale_numeric ? "; numeric attributes rescaled to 0..1" : "") +
       (identifiers.empty() ? std::string() : "; identifier columns left out: " + join_names(identifiers)) +
+      (gapped.empty() ? std::string() : "; columns with gaps left out: " + join_names(gapped)) +
       (fitted.tie_dependent ? "; a decision sat on a distance tie, which the reference "
                               "breaks by its BLAS rounding" : "");
   return result;

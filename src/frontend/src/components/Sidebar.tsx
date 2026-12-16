@@ -7,6 +7,8 @@ export interface SidebarDataset {
   kind: string;
   name: string;
   detail?: string;
+  /** A log made from another one (one object type of an object-centric log), with the way back to it. */
+  from?: { label: string; back: string; onBack: () => void };
 }
 
 interface SidebarProps {
@@ -71,6 +73,7 @@ export function Sidebar({ dataset, views, activeView, onSelectView, workspace, a
         <span className="sidebar-label">{dataset ? dataset.kind : "No log open"}</span>
         {dataset && <span className="sidebar-dataset-name" title={dataset.name}>{dataset.name}</span>}
         {dataset?.detail && <span className="sidebar-dataset-detail">{dataset.detail}</span>}
+        {dataset?.from && <span className="sidebar-dataset-from">{dataset.from.label} <button className="sidebar-back" disabled={mining} onClick={dataset.from.onBack}>{dataset.from.back}</button></span>}
         <FileButton className="btn-open sidebar-open" disabled={mining} onFile={onOpenFile}>
           {mining ? "Loading…" : dataset ? "Open another log" : "Open log"}
         </FileButton>

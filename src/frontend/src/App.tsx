@@ -200,6 +200,10 @@ export default function App() {
   const liveSourceHandback = useRef(new LiveSourceHandback());
   const ocelRequest = useRef<AbortController | null>(null);
   const [ocelFile, setOcelFile] = useState<File | null>(null);
+  // A classic log made from one object type of the open object-centric log (pending while it opens), and once open,
+  // the object-centric log it came from, which the sidebar offers to go back to.
+  const objectTypeOpen = useRef<{ log: File; parent: File; parentName: string; type: string } | null>(null);
+  const [objectTypeParent, setObjectTypeParent] = useState<{ file: File; name: string; type: string } | null>(null);
   const [ocelDataset, setOcelDataset] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
@@ -531,6 +535,9 @@ export default function App() {
 
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
     reopenTab.current = null;
+    const fromObjectType = objectTypeOpen.current?.log === picked ? objectTypeOpen.current : null;
+    objectTypeOpen.current = null;
+    setObjectTypeParent(fromObjectType ? { file: fromObjectType.parent, name: fromObjectType.parentName, type: fromObjectType.type } : null);
     // Another open replaces a pending restore of the last log.
     if (!restoreLoad.current) restoring.current = null;
     restoreLoad.current = false;
@@ -1009,7 +1016,8 @@ export default function App() {
     void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null });
   }, [lastLogSaved, data, mining, appliedFilters, routeTarget]);
   const datasetCard: SidebarDataset | null = data
-    ? { kind: "Event log", name: data.dataset, detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}` }
+    ? { kind: "Event log", name: data.dataset, detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}`,
+        ...(objectTypeParent ? { from: { label: `Cases are the ${objectTypeParent.type} objects of ${objectTypeParent.name}.`, back: "Back to the object-centric log", onBack: () => loadFile(objectTypeParent.file) } } : {}) }
     : ocelResult
       ? { kind: "Object-centric log", name: ocelDataset ?? "object-centric log" }
       : source
@@ -1181,6 +1189,11 @@ export default function App() {
           busy={mining}
           onDiscover={changeOcelModel}
           onOpen={loadFile}
+          onOpenObjectType={(log, type) => {
+            if (!ocelFile) return;
+            objectTypeOpen.current = { log, parent: ocelFile, parentName: ocelDataset ?? ocelFile.name, type };
+            loadFile(log);
+          }}
         />
         <details ref={ocelQuestions} className="ocel-model-question"><summary>Ask a model about this object-centric log</summary><PromptChat key={cacheGeneration.current+":"+(visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft.id:"")} mining={mining} available={ocelFile!==null} ocelFile={ocelFile} dataset={ocelDataset??undefined} visualization={visualizationDraft?.generation===cacheGeneration.current?visualizationDraft.draft:null} /></details>
       </main>,
