@@ -714,6 +714,11 @@ struct AlignmentOptions {
   // so the answer covers the cases aligned in time; a cancellation still
   // stops everything. Off by default (the reference's all-or-nothing).
   bool skip_unaligned_variants = false;
+  // When set, called as the variants are settled: (cases whose variant has
+  // been aligned or set aside, cases of the log). Called from the search
+  // threads under a lock, so it is never called twice at once; it must be
+  // cheap. Unset: no reports. The server shows it while the app waits.
+  std::function<void(std::size_t settled_cases, std::size_t total_cases)> progress;
 };
 
 struct AlignmentDiagnostics {

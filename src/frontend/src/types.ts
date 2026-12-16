@@ -3290,6 +3290,11 @@ export interface AlignmentOptions {
    * under unaligned_variants. Legacy unit costs only.
    */
   skip_unaligned?: boolean;
+  /**
+   * Names the request for GET /api/align-progress, so the view can show how
+   * many cases are aligned while it waits. Not part of what is computed.
+   */
+  progress_id?: string;
 }
 
 export const DEFAULT_ALIGNMENT_OPTIONS: Required<Pick<AlignmentOptions, "variant" | "cost_profile">> = {

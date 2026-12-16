@@ -2,7 +2,7 @@ import { useEffect,useMemo,useRef,useState } from "react";
 import { type MineraExport,type ClusteringNode } from "../types";
 import { requestLogQuerySchema,downloadQueryBlob,type LogQuerySchema } from "../log-query";
 import { Advanced } from "./ui";
-import { summarizeClusters,commonPath,suggestedClusterCount,isMissingNumberError,type ClusterSummary } from "../cluster-overview";
+import { summarizeClusters,commonPath,suggestedClusterCount,isMissingNumberError,numericClusterTraits,formatClusterNumber,type ClusterSummary,type ClusterNumberTrait } from "../cluster-overview";
 import { loadedTraces,useTraces } from "../mine-traces";
 import { type MineraExport as Data } from "../types";
 import { DEFAULT_HIERARCHY,DEFAULT_PROFILE,hierarchyOptions,profileOptions,requestClusterAnalysis,requestClusterExport,hierarchyEntries,selectedClusterCases,dendrogramLayout,type ClusteringMethod,type ClusterAnalysis } from "../clustering-workspace";
@@ -60,14 +60,16 @@ export function ClusteringWorkspace({data,available,mining,onOpenCluster}:{data:
 function groupChoices(cases:number,current:number):number[]{const top=Math.max(1,Math.min(8,cases));const list=Array.from({length:top},(_,i)=>i+1).filter(n=>n>=2||top===1);if(Number.isSafeInteger(current)&&current>=1&&!list.includes(current))list.push(current);return list.sort((a,b)=>a-b);}
 const pct=(v:number)=>`${Math.round(v*100)}%`;
 function TraitList({title,traits}:{title:string;traits:ClusterSummary["more"]}){if(!traits.length)return null;return <div className="cluster-traits"><h4>{title}</h4><ul>{traits.map(t=><li key={t.label}><span className="cluster-trait-label">{t.label}</span><span className="cluster-trait-share">{pct(t.here)} here · {pct(t.elsewhere)} of other cases</span></li>)}</ul></div>;}
+function NumberTraitList({traits}:{traits:ClusterNumberTrait[]}){if(!traits.length)return null;return <div className="cluster-traits"><h4>Numbers that differ</h4><ul>{traits.map(t=><li key={`${t.scope}|${t.name}`}><span className="cluster-trait-label">{t.here>t.elsewhere?"Higher":"Lower"} {t.name}{t.scope==="event"?" (last value)":""}</span><span className="cluster-trait-share">average {formatClusterNumber(t.here)} here · {formatClusterNumber(t.elsewhere)} in other cases</span></li>)}</ul></div>;}
 function ClusterCards({data,analysis,result,activityKey,fallback,busy,onOpen,onDownload}:{data:Data;analysis:ClusterAnalysis;result:Extract<ClusterAnalysis["result"],{family:"PROFILE_CLUSTERING"}>;activityKey:string;fallback:boolean;busy:boolean;onOpen:(id:string)=>void;onDownload:(id:string)=>void}){
   const summaries=useMemo(()=>summarizeClusters(result,activityKey),[result,activityKey]);const load=useTraces(data);const traces=loadedTraces(load);
+  const numbers=useMemo(()=>numericClusterTraits(result.feature_names,result.clusters,analysis.cases.map(c=>c?.case_id),traces),[result,analysis,traces]);
   const order=summaries.slice().sort((a,b)=>b.size-a.size||a.index-b.index);
   return <div className="cluster-cards">{fallback&&<p className="query-intro">Some numeric attributes have gaps, so these groups use the activities and their order.</p>}
     {order.map((g,rank)=>{const ids=(result.clusters[g.index]??[]).map(i=>analysis.cases[i]?.case_id).filter((id):id is string=>id!==undefined);const path=commonPath(data,traces,ids);const events=(result.clusters[g.index]??[]).reduce((sum,i)=>sum+(analysis.cases[i]?.event_count??0),0);
       return <article className="cluster-card" key={g.index} aria-label={`Group ${rank+1}`}><div className="cluster-card-head"><h3>Group {rank+1}</h3><span className="panel-meta">{g.size.toLocaleString("en-US")} cases · {pct(g.share)} · {g.size?(events/g.size).toFixed(1):"0"} events per case</span></div>
-        {path&&<p className="cluster-path"><span>Most common path ({path.count.toLocaleString("en-US")} of {g.size.toLocaleString("en-US")})</span>{path.path}</p>}
-        <TraitList title="More common here" traits={g.more}/><TraitList title="Rarer here" traits={g.less}/>{!g.more.length&&!g.less.length&&<p className="query-intro">No activity or attribute stands out against the other cases.</p>}
+        {path&&(path.count>1||g.size<=1?<p className="cluster-path"><span>Most common path ({path.count.toLocaleString("en-US")} of {g.size.toLocaleString("en-US")})</span>{path.path}</p>:<p className="query-intro">No two cases in this group take the same path.</p>)}
+        <TraitList title="More common here" traits={g.more}/><TraitList title="Rarer here" traits={g.less}/><NumberTraitList traits={numbers[g.index]??[]}/>{!g.more.length&&!g.less.length&&!(numbers[g.index]?.length)&&<p className="query-intro">No activity or attribute stands out against the other cases.</p>}
         <div className="query-actions"><button className="btn-open" disabled={busy||!g.size} onClick={()=>onOpen(`c/${g.index}`)}>Open these cases</button><button className="btn-ghost" disabled={busy} onClick={()=>onDownload(`c/${g.index}`)}>Download XES</button></div></article>;})}</div>;
 }
 

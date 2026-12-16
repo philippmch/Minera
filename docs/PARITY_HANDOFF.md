@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LF (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LG (2026-11-05 to 2026-12-16, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,69 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LG, the twenty-seventh usability round: waiting for alignments, and
+what the large logs send and draw. LF's CI run 49686094462 and LE's Windows
+job (49669271651) were still running at the start.
+
+- Progress while alignments run: the Alignments view said "Computing
+  optimal alignments" for up to its 60 s with nothing else. New
+  `AlignmentOptions::progress` (called under a lock as each variant is
+  aligned or set aside: settled cases, the log's cases), `/api/align`
+  takes `progress_id` (1-64 letters, digits or '-'), and
+  `GET /api/align-progress?progress_id=ID` answers `{"family":
+  "ALIGN_PROGRESS","running":true,"cases_settled":664,"cases_total":1020,
+  "elapsed_seconds":34.2}` (counts null during the model's preflight,
+  `"running": false` once the request ends; `align_progress.hpp`). The view
+  makes a UUID per request, polls every second and shows a bar and "664 of
+  1,020 cases checked · 0:34", then "All N cases done; measuring
+  precision" (`align-progress.ts`, `AlignProgressLine`).
+- Alignments on logs with many deviating paths: with
+  `skip_unaligned_variants` the parallel searches now start with the
+  variants the token replay fits (they take the replay's run at once),
+  then the rest by count. BPIC 2019 (11,973 paths, one case each) against
+  its POWL model: 55 cases aligned in the 60 s before (four deviating
+  paths held the four threads), 11,834 now (139 set aside); Heuristics 1 ->
+  238, Alpha 192 -> 535; billing Heuristics 664 -> 713; Sepsis unchanged.
+- Opening answer: without the cases (`include_traces=false`) a token
+  replay path leaves out `activity_names` when every step's id names it
+  (the view reads the id's name then). BPIC 2019: the four models' replays
+  repeated 11,973 paths as text, 45 MB of the 68 MB answer; now 30 MB. The
+  complete answer keeps the names (fixture replay unchanged).
+- Long deviation lists: the Token Replay and Alignments views drew every
+  deviating path; BPIC 2019 against its Alpha net (11,973) froze the page
+  13 s with 737,000 elements. They show 50 at a time, most cases first,
+  with "Show 50 more" (`MoreVariants`, `mostCasesFirst`): 0.7 s.
+- Clustering cards: "Numbers that differ" names numeric attributes whose
+  group average is at least 0.8 pooled standard deviations from the other
+  cases', with both averages in the log's own units, read from the cases
+  (a case attribute, or an event attribute's last value per case;
+  `numericClusterTraits`). BPIC 2017 offers: "Higher CreditScore, average
+  795 here, 0.13 in other cases" on the accepted group. On logs with one
+  case per path the card no longer calls a random path "most common (1 of
+  377)".
+- Looked at, not changed: BPIC 2019 opening (16 s: Inductive token replay
+  3.3 s, temporal profile and transition system 3.1 s, Inductive miner
+  2.2 s, reading 1.9 s; diffuse); Sepsis and helpdesk walks clean.
+  BPIC 2019 against its Inductive model stays "Alignments unavailable":
+  the preflight (`shortest_model_run`, uniform cost over the model's
+  markings) reaches the state limit in 4 s on the net's silent
+  interleavings, before any case is tried, though 11,851 of 11,973 cases
+  fit by token replay.
+
+Checks: vitest 10,966/10,966 (268 files) incl. `tests/usability-lg.test.ts`;
+tsc clean; full build + ctest 792/792 incl. `minera_review_lg_tests` and
+`minera_server_review_lg_tests` (`minera_server_traces_route_tests` also
+strips the replay names from the complete answer before comparing;
+`minera_server_review_jj_tests` hashes the complete answer); fixture replay 2,673 unchanged. Harness:
+review-harness/round-lg/round-lg.tgz.
+
+Next round (LH): keep walking. Ideas: the Inductive model's alignment
+preflight on wide concurrent nets (BPIC 2019; a process-tree bound or
+depth-first ties among cost-0 silent moves), precision after many aligned
+paths (BPIC 2019 POWL: 6 s past the budget), BPIC 2019's 12 MB Declare
+conformance in the opening answer, per-trace time caps for the app's
+alignments (Heuristics on BPIC 2019 still sets aside 11,735 paths).
 
 Round LF, the twenty-sixth usability round: results that came back empty
 or unexplained. LE's CI run 49669271651 and LD's Windows job (49650354753)

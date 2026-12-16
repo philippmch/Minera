@@ -37,6 +37,8 @@
 
 namespace minera {
 namespace {
+// Set while an answer without its cases is written (OmitAnalysisTraces).
+thread_local bool t_omit_analysis_traces = false;
 
 void write_attribute_detail(std::ostream& out, const EventAttribute& attribute);
 
@@ -1937,12 +1939,22 @@ void write_conformance(std::ostream& out,
       else out << "null";
       out << (j + 1 < variants[i].activities.size() ? ", " : "");
     }
-    out << "], \"activity_names\": [";
-    for (std::size_t j = 0; j < variants[i].activities.size(); ++j) {
-      write_activity_label(out, variants[i].activities[j]);
-      out << (j + 1 < variants[i].activities.size() ? ", " : "");
-    }
     out << ']';
+    // The summary without the cases leaves out the names when every step's
+    // id names it already (the app reads the id's name then): on BPIC 2019
+    // the four models' replays repeated 11,973 paths as text, 45 MB of a
+    // 68 MB answer (round LG). The complete answer keeps them.
+    bool names_needed = !t_omit_analysis_traces || !variants[i].null_activity_indices.empty();
+    for (std::size_t j = 0; !names_needed && j < variants[i].activities.size(); ++j)
+      names_needed = !graph.activity_id(variants[i].activities[j]);
+    if (names_needed) {
+      out << ", \"activity_names\": [";
+      for (std::size_t j = 0; j < variants[i].activities.size(); ++j) {
+        write_activity_label(out, variants[i].activities[j]);
+        out << (j + 1 < variants[i].activities.size() ? ", " : "");
+      }
+      out << ']';
+    }
     if (!variants[i].null_activity_indices.empty()) {
       out << ", \"null_activity_indices\": [";
       for (std::size_t j = 0; j < variants[i].null_activity_indices.size(); ++j) {
@@ -4494,7 +4506,6 @@ std::string token_replay_traces_json(
 }
 
 namespace {
-thread_local bool t_omit_analysis_traces = false;
 std::string g_analysis_trace_run_id;
 }  // namespace
 

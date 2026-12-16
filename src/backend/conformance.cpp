@@ -7284,6 +7284,18 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     return result;
   }
   const double baseline_model_cost = weighted_empty;
+  // Progress for a caller that shows it (AlignmentOptions::progress): the
+  // cases whose variant has been aligned or set aside, out of the log's.
+  std::mutex progress_mutex;
+  std::uint64_t settled_cases = 0, total_cases = 0;
+  for (const auto& variant : variants) total_cases += variant.count;
+  const auto report_settled = [&](std::uint64_t cases) {
+    if (!options.progress) return;
+    const std::lock_guard<std::mutex> lock(progress_mutex);
+    settled_cases += cases;
+    options.progress(static_cast<std::size_t>(settled_cases), static_cast<std::size_t>(total_cases));
+  };
+  report_settled(0);
   // The variant searches are independent and deterministic, so a large log
   // runs them on up to four threads and the loop below consumes the
   // outcomes in variant order, exactly as it consumes sequential ones (a
@@ -7347,14 +7359,24 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     };
     // With skip_unaligned_variants the searches start with the most frequent
     // variants, so a log that runs out of time has its common paths aligned;
-    // the results are still consumed in variant order.
+    // the results are still consumed in variant order. The variants the token
+    // replay fits go first: they take the replay's run and finish at once,
+    // while a deviating variant on a large concurrent model can take seconds
+    // each (round LG: BPIC 2019 against its POWL model has 11,679 fitting
+    // and 294 deviating paths; in variant order the 60 s ran out after about
+    // 3,000 paths, fitting ones first aligns them all).
     std::vector<std::size_t> start_order(variants.size());
     std::iota(start_order.begin(), start_order.end(), std::size_t{0});
-    if (options.skip_unaligned_variants)
+    if (options.skip_unaligned_variants) {
+      const auto fits = [&](std::size_t index) {
+        return index < replayed.size() && replayed[index].has_value();
+      };
       std::stable_sort(start_order.begin(), start_order.end(),
                        [&](std::size_t a, std::size_t b) {
+                         if (fits(a) != fits(b)) return fits(a);
                          return variants[a].count > variants[b].count;
                        });
+    }
     const auto work = [&] {
       for (;;) {
         const std::size_t position = next_variant.fetch_add(1);
@@ -7365,6 +7387,7 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
         try {
           if (set_aside_at_total_time(locked_cancel)) {
             slot.total_time = true;
+            report_settled(variants[index].count);
             continue;
           }
           if ((options.max_total_time_seconds > 0.0 &&
@@ -7394,11 +7417,14 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
             slot.set_aside = variant_may_stop(trace_options);
             if (!slot.set_aside && set_aside_at_total_time(locked_cancel)) {
               slot.total_time = true;
+              report_settled(variants[index].count);
               continue;
             }
           }
           if (slot.outcome.invalid_cost || (slot.outcome.primary.capped && !slot.set_aside))
             stop_at(index);
+          else
+            report_settled(variants[index].count);
         } catch (...) {
           slot.error = std::current_exception();
           stop_at(index);
@@ -7448,6 +7474,7 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     } else {
       if (set_aside_at_total_time(options.cancelled)) {
         result.unaligned_variants.push_back({variant.names, variant.count, true, true});
+        report_settled(variant.count);
         continue;
       }
       if ((options.max_total_time_seconds > 0.0 &&
@@ -7482,6 +7509,7 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       }
       trace_start = std::chrono::steady_clock::now();
       configured = align_variant(variant, trace_options);
+      report_settled(variant.count);
     }
     result.diagnostics.visited_states += configured.diagnostics.visited_states;
     result.diagnostics.queued_states = std::max(

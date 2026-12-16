@@ -103,3 +103,101 @@ export function suggestedClusterCount(cases: number): number {
 export function isMissingNumberError(message: string): boolean {
   return /NaN or infinity/i.test(message);
 }
+
+/** A number that differs between a group and the other cases. */
+export interface ClusterNumberTrait {
+  /** The attribute, e.g. "OfferedAmount". */
+  name: string;
+  /** "case" for a case attribute; "event" for an event attribute (each case's last value). */
+  scope: "case" | "event";
+  /** Mean of the group's cases that carry it. */
+  here: number;
+  /** Mean of the other cases that carry it. */
+  elsewhere: number;
+}
+
+/** The numeric attribute a profile feature reads ("trace:OfferedAmount"), or null for a presence feature. */
+export function numericClusterFeature(name: string): { name: string; scope: "case" | "event" } | null {
+  for (const [prefix, scope] of [["trace:", "case"], ["event:", "event"]] as const) {
+    if (!name.startsWith(prefix)) continue;
+    const rest = name.slice(prefix.length);
+    if (!rest || rest.includes("@")) return null;
+    return { name: rest, scope };
+  }
+  return null;
+}
+
+function numberOf(value: string | null | undefined): number | null {
+  if (value === null || value === undefined || value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * The numeric attributes of a profile clustering whose average in a group
+ * differs from the other cases' by at least `minimumEffect` standard
+ * deviations (pooled), read from the cases themselves so the numbers are
+ * the log's own, whether or not the clustering scaled them. A case
+ * attribute is the case's value; an event attribute the case's last value
+ * (as the case profiles read it). Larger differences first; empty when the
+ * cases are not loaded.
+ */
+export function numericClusterTraits(featureNames: readonly string[], clusters: readonly (readonly number[])[],
+  caseIds: readonly (string | undefined)[], traces: readonly Trace[], limit = 3, minimumEffect = 0.8): ClusterNumberTrait[][] {
+  const empty = clusters.map(() => [] as ClusterNumberTrait[]);
+  const features = featureNames.map(numericClusterFeature).filter((f): f is NonNullable<typeof f> => f !== null);
+  if (!features.length || !traces.length) return empty;
+  const byId = new Map<string, Trace>();
+  for (const trace of traces) if (!byId.has(trace.case_id)) byId.set(trace.case_id, trace);
+  const found = new Map<string, ClusterNumberTrait & { effect: number }>();
+  const result = clusters.map(() => [] as (ClusterNumberTrait & { effect: number })[]);
+  for (const feature of features) {
+    const valueOf = (trace: Trace): number | null => {
+      if (feature.scope === "case") return numberOf(trace.attributes?.[feature.name]);
+      for (let i = trace.events.length - 1; i >= 0; --i) {
+        const raw = trace.events[i]?.attributes?.[feature.name];
+        if (raw !== undefined) return numberOf(raw);
+      }
+      return null;
+    };
+    const groups = clusters.map(members => {
+      const values: number[] = [];
+      for (const index of members) {
+        const id = caseIds[index];
+        const trace = id === undefined ? undefined : byId.get(id);
+        const value = trace ? valueOf(trace) : null;
+        if (value !== null) values.push(value);
+      }
+      const sum = values.reduce((a, b) => a + b, 0), squares = values.reduce((a, b) => a + b * b, 0);
+      return { n: values.length, sum, squares };
+    });
+    const all = groups.reduce((a, g) => ({ n: a.n + g.n, sum: a.sum + g.sum, squares: a.squares + g.squares }), { n: 0, sum: 0, squares: 0 });
+    if (all.n < 2) continue;
+    const variance = (all.squares - all.sum * all.sum / all.n) / (all.n - 1);
+    const spread = Math.sqrt(Math.max(0, variance));
+    if (!(spread > 0) || !Number.isFinite(spread)) continue;
+    groups.forEach((g, k) => {
+      const otherN = all.n - g.n;
+      if (g.n === 0 || otherN === 0) return;
+      const here = g.sum / g.n, elsewhere = (all.sum - g.sum) / otherN;
+      const effect = (here - elsewhere) / spread;
+      if (Math.abs(effect) < minimumEffect) return;
+      const key = `${k}|${feature.scope}|${feature.name}`;
+      if (found.has(key)) return;
+      const trait = { name: feature.name, scope: feature.scope, here, elsewhere, effect };
+      found.set(key, trait);
+      result[k]!.push(trait);
+    });
+  }
+  return result.map(list => list.sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect) || a.name.localeCompare(b.name))
+    .slice(0, limit).map(({ name, scope, here, elsewhere }) => ({ name, scope, here, elsewhere })));
+}
+
+/** A group's average as people read it: "18,400", "0.73", "1.2 million". */
+export function formatClusterNumber(value: number): string {
+  const magnitude = Math.abs(value);
+  if (magnitude >= 1e6) return `${(value / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 })} million`;
+  if (magnitude >= 100) return Math.round(value).toLocaleString("en-US");
+  if (magnitude >= 1) return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  return value.toLocaleString("en-US", { maximumSignificantDigits: 2 });
+}

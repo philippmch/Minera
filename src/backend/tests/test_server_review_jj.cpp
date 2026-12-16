@@ -239,8 +239,10 @@ std::string canon(const Json& v) {
 }
 Json mine(httplib::Client& client, const std::string& name, const std::string& content,
           const std::vector<std::pair<std::string, std::string>>& fields) {
+  // The complete answer: the summary leaves out the token replay paths'
+  // names that the hashes below include (round LG).
   httplib::MultipartFormDataItems items = {{"log", content, name, "application/octet-stream"},
-                                           {"include_traces", "false", "", ""}};
+                                           {"include_traces", "true", "", ""}};
   for (const auto& [key, value] : fields) items.push_back({key, value, "", ""});
   return parse(client.Post("/api/mine", items));
 }

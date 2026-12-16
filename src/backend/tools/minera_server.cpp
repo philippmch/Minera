@@ -5456,6 +5456,7 @@ void check_server_stochastic_visited_peak(const minera::PlayoutVisitedResult& vi
 #include "active_source_route.hpp"
 #include "mine_limits.hpp"
 #include "mine_progress.hpp"
+#include "align_progress.hpp"
 #include "active_source_options.hpp"
 // The order in which pm4py's DataFrame log skeleton and Declare meet and
 // list the cases of an XES input (read_xes keeps the file order; these group
@@ -14472,6 +14473,16 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
     };
     auto options = minera::parse_alignment_params(lookup, present);
     options.cancelled = connection_cancel_hook(request);
+    // The app names its request so it can show how many cases are aligned
+    // while it waits (GET /api/align-progress, round LG).
+    std::string progress_id;
+    if (audited_has_param(request, "progress_id")) {
+      progress_id = audited_param_value(request, "progress_id");
+      if (!valid_align_progress_id(progress_id))
+        throw std::invalid_argument("progress_id: expected 1-64 letters, digits or '-'");
+    }
+    const AlignProgress progress(progress_id);
+    options.progress = progress.callback();
     // The app asks for the cases that can be aligned when a few cannot
     // (round LD): a long case on a model with much concurrency can need more
     // states than the bound while every other case aligns in seconds.
@@ -20476,6 +20487,7 @@ int main(int argc, char** argv) {
   });
   api_post(server, "/api/cancel-mine", handle_cancel_mine);
   api_get(server, "/api/mine-progress", handle_mine_progress);
+  api_get(server, "/api/align-progress", handle_align_progress);
   api_post(server, "/api/mine-ack", handle_mine_ack);
   api_get(server, "/api/active-source", handle_active_source);
   api_get(server, "/api/active-source-file", handle_active_source_file);

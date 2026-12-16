@@ -311,7 +311,7 @@ export default function App() {
   // Returns a model's alignments: embedded (CLI exports), cached, or fetched
   // from the backend (server mines defer it). Stable except across data loads.
   const requestAlignment = useCallback(
-    async (minerId: string, options: AlignmentOptions = {}, signal?: AbortSignal): Promise<Alignments> => {
+    async (minerId: string, options: AlignmentOptions = {}, signal?: AbortSignal, progressId?: string): Promise<Alignments> => {
       const effective = { ...DEFAULT_ALIGNMENT_OPTIONS, ...options };
       const cacheKey = `${resultCacheScope()}|${minerId}|${JSON.stringify(effective)}`;
       const embedded = data?.conformance?.[minerId]?.alignments;
@@ -329,7 +329,7 @@ export default function App() {
       // gives an unset global timeout its own budget so a hard model cannot hang the view.
       // A case that needs more search states than the limit is set aside
       // instead of leaving every other case unaligned (the result lists it).
-      const result = await alignModel(minerId, withAlignmentTimeBudget({ ...options, skip_unaligned: true }), signal); assertMiningSourceBinding(sourceId, liveSource.current, generation, cacheGeneration.current); sameModel();
+      const result = await alignModel(minerId, withAlignmentTimeBudget({ ...options, skip_unaligned: true, ...(progressId ? { progress_id: progressId } : {}) }), signal); assertMiningSourceBinding(sourceId, liveSource.current, generation, cacheGeneration.current); sameModel();
       // A search a time limit stopped may finish on another try (on a less
       // loaded machine, say), so it is not cached and reopening the view asks
       // again. Older servers do not say which bound

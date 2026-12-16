@@ -1,4 +1,5 @@
 import { withInputHints } from "../input-file-hint";
+import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
 import { useStepFocus } from "../step-focus";
@@ -174,7 +175,7 @@ export function Conformance({
   playoutSourceId,
 }: {
   data: MineraExport;
-  onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal) => Promise<AlignmentsResult>;
+  onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal, progressId?: string) => Promise<AlignmentsResult>;
   onRequestDecisions?: (minerId: string, options?: DecisionMiningOptions) => Promise<DecisionsResult>;
   onCheckModel?: (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean) => Promise<ImportedModelCheck>;
   initialModel?: {file:File;sourceId:string;activityKey?:string;inferLegacyBoundaries?:boolean}|null;
@@ -1603,7 +1604,8 @@ function TokenReplay({
     conformance.trace_count > 0
       ? conformance.fitting_traces / conformance.trace_count
       : 1;
-  const deviating = conformance.variants.filter((v) => v.fitness < 0.9999);
+  const deviating = mostCasesFirst(conformance.variants.filter((v) => v.fitness < 0.9999));
+  const [shownVariants, setShownVariants] = useState(VARIANT_PAGE);
 
   const metrics: Gauge[] = [
     {
@@ -1708,8 +1710,9 @@ function TokenReplay({
             remaining tokens.
           </p>
         ) : (
+          <>
           <ol className="variant-list">
-            {deviating.map((variant, index) => {
+            {deviating.slice(0, shownVariants).map((variant, index) => {
               const share =
                 conformance.trace_count > 0
                   ? variant.count / conformance.trace_count
@@ -1744,6 +1747,8 @@ function TokenReplay({
               );
             })}
           </ol>
+          <MoreVariants shown={shownVariants} total={deviating.length} onMore={() => setShownVariants((n) => n + VARIANT_PAGE)} />
+          </>
         )}
       </section>
     </div>
@@ -2099,7 +2104,7 @@ function Alignments({
   minerId: string;
   minerName: string;
   model: ModelConformance;
-  onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal) => Promise<AlignmentsResult>;
+  onRequestAlignment: (minerId: string, options?: AlignmentOptions, signal?: AbortSignal, progressId?: string) => Promise<AlignmentsResult>;
   /** Ways on when this model cannot be aligned (token replay; the Inductive Miner's model, always sound). */
   alternatives?: AlignmentAlternatives;
 }) {
@@ -2120,6 +2125,9 @@ function Alignments({
   const [appliedOptions, setAppliedOptions] = useState<AlignmentOptions>(initialAlignmentOptions);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Names the running request so the wait shows how many cases are aligned.
+  const [progressId, setProgressId] = useState<string | null>(null);
+  const progress = useAlignProgress(progressId, loading);
   const requestRef = useRef(onRequestAlignment);
   requestRef.current = onRequestAlignment;
 
@@ -2140,8 +2148,10 @@ function Alignments({
     setFetched(null);
     setError(null);
     setLoading(true);
+    const id = newProgressId();
+    setProgressId(id);
     requestRef
-      .current(minerId, appliedOptions, controller.signal)
+      .current(minerId, appliedOptions, controller.signal, id ?? undefined)
       .then((result) => !cancelled && setFetched(result))
       .catch((cause) =>
         !cancelled && setError(cause instanceof Error ? cause.message : String(cause)),
@@ -2197,6 +2207,7 @@ function Alignments({
         {settings}
         <section className="panel conf-panel">
           <p className="conf-loading">Computing optimal alignments</p>
+          <AlignProgressLine progress={progress} />
           {appliedOptions.max_align_time === undefined && (
             <p className="conf-inline-note">
               Stops after {UI_ALIGNMENT_TIME_BUDGET_SECONDS} s unless you set a global timeout (0 for no limit).
@@ -2214,6 +2225,50 @@ function Alignments({
       alternatives={alternatives} /></>;
   }
   return <><AlignmentResultView data={data} alignments={fetched} />{settingsFor(false)}</>;
+}
+
+/** A fresh id for GET /api/align-progress; null where the browser cannot make one. */
+function newProgressId(): string | null {
+  try { return crypto.randomUUID(); } catch { return null; }
+}
+
+/** How far the running alignment has come: a bar and "664 of 1,020 cases checked · 0:34". */
+export function AlignProgressLine({ progress }: { progress: AlignProgress | null }) {
+  const text = alignProgressText(progress);
+  if (!text || !progress) return null;
+  const total = progress.casesTotal ?? undefined, settled = progress.casesSettled ?? undefined;
+  return (
+    <p className="conf-progress" role="status">
+      {total !== undefined && settled !== undefined && total > 0 && (
+        <progress className="conf-progress-bar" max={total} value={Math.min(settled, total)} aria-label="Cases checked" />
+      )}
+      <span>{text}</span>
+    </p>
+  );
+}
+
+/**
+ * Deviating paths shown at first, and added by each "Show more": BPIC 2019
+ * against its Alpha net deviates on all 11,973 paths, and drawing them all
+ * froze the view for 13 s (round LG).
+ */
+export const VARIANT_PAGE = 50;
+
+/** The paths with the most cases first; equal counts keep their order. */
+export function mostCasesFirst<T extends { count: number }>(variants: readonly T[]): T[] {
+  return variants.map((v, i) => [v, i] as const).sort((a, b) => b[0].count - a[0].count || a[1] - b[1]).map(([v]) => v);
+}
+
+/** "Showing 50 of 11,973 paths, most cases first" and a button for the next ones. */
+export function MoreVariants({ shown, total, onMore }: { shown: number; total: number; onMore: () => void }) {
+  if (total <= shown) return null;
+  const next = Math.min(VARIANT_PAGE, total - shown);
+  return (
+    <p className="conf-more-variants">
+      Showing {numberFormat.format(shown)} of {numberFormat.format(total)} paths, most cases first.{" "}
+      <button className="btn-ghost" onClick={onMore}>Show {numberFormat.format(next)} more</button>
+    </p>
+  );
 }
 
 const ALIGNMENT_VARIANTS: { value: AlignmentVariant; label: string }[] = [
@@ -2521,7 +2576,8 @@ export function AlignmentResultView({
     alignments.trace_count > 0
       ? alignments.fitting_traces / alignments.trace_count
       : 1;
-  const deviating = alignments.variants.filter((v) => v.cost > 0);
+  const deviating = mostCasesFirst(alignments.variants.filter((v) => v.cost > 0));
+  const [shownVariants, setShownVariants] = useState(VARIANT_PAGE);
   const deviationRows = deviatingActivities(alignments.activity_deviations);
   const unaligned = alignments.unaligned_variants ?? [];
   const unalignedCases = alignments.unaligned_traces ?? unaligned.reduce((sum, v) => sum + v.count, 0);
@@ -2657,8 +2713,9 @@ export function AlignmentResultView({
             log-only or model-only deviations.
           </p>
         ) : (
+          <>
           <ol className="variant-list">
-            {deviating.map((variant, index) => {
+            {deviating.slice(0, shownVariants).map((variant, index) => {
               const share =
                 alignments.trace_count > 0
                   ? variant.count / alignments.trace_count
@@ -2722,6 +2779,8 @@ export function AlignmentResultView({
               );
             })}
           </ol>
+          <MoreVariants shown={shownVariants} total={deviating.length} onMore={() => setShownVariants((n) => n + VARIANT_PAGE)} />
+          </>
         )}
       </section>
       {/* The search counters matter for tuning only, so they follow the results. */}
