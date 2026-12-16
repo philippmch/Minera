@@ -40,6 +40,7 @@ import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "./routing";
+import { fileSizeText, forgetLastLog, indexedDbStore, markTabLog, readLastLog, saveLastLog, saveLastLogState, savedAgo, tabLogId, type LastLog } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis } from "./components/Kpis";
@@ -257,6 +258,12 @@ export default function App() {
   const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean}>({serial: 0, removedLifecycles: []});
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
+  // The last log opened in this browser (last-log.ts): a reload opens it again
+  // with its filters and view; the start page offers it on a later visit.
+  const lastLogStore = useRef(indexedDbStore());
+  const [lastLogSaved, setLastLogSaved] = useState<string | null>(null);
+  const [reopenable, setReopenable] = useState<LastLog | null>(null);
+  const restoring = useRef<LastLog | null>(null), restoreLoad = useRef(false);
   // Alignments the backend computed on demand, cached per miner for the current
   // analysis so revisiting a model never refetches. Reset whenever data changes.
   const alignCache = useRef<Record<string, Alignments>>({});
@@ -524,6 +531,10 @@ export default function App() {
 
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
     reopenTab.current = null;
+    // Another open replaces a pending restore of the last log.
+    if (!restoreLoad.current) restoring.current = null;
+    restoreLoad.current = false;
+    const restored = restoring.current;
     setTool(null);
     setColumnChoice(null);
     setPendingSourceFile(picked);
@@ -576,6 +587,7 @@ export default function App() {
           setSourceOutcome(null);
           setPendingSourceFile(null);
           openData(classified.data);
+          forgetTabLog();
           return;
         } else if (classified.kind === "ocel") {
           ocelRequest.current = controller;
@@ -592,6 +604,7 @@ export default function App() {
           setPendingSourceFile(null);
           setFiltersActive(false); setAppliedFilters(null);
           setError(null);
+          forgetTabLog();
           return;
         } else {
           options = {...options, ...miningSourceOptions(suggestMiningSourceForm(classified.table)), ...miningOptions, miningInputFormat: "table"};
@@ -629,6 +642,7 @@ export default function App() {
         setFiltersActive(false); setAppliedFilters(null);
         setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}
+        if (analysis) rememberLastLog(restored, picked, xesActivityAttribute, xesOptions, miningOptions); else forgetTabLog();
         // Applied: the backend may now release the previous session it kept for a cancel.
         void acknowledgeMiningRequest(ticket.request_id);
     })()
@@ -637,6 +651,66 @@ export default function App() {
       })
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; ocelRequest.current = null; setMining(false);}});
   };
+
+  // Keeps the log just opened for a reload (a restored one is kept already).
+  const lastLogLoads = useRef(0);
+  const forgetTabLog = () => { lastLogLoads.current += 1; setLastLogSaved(null); markTabLog(null); };
+  const rememberLastLog = (restored: LastLog | null, file: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
+    setReopenable(null);
+    // Until this log is kept, a reload shows the start page (not the log it replaced).
+    forgetTabLog();
+    const store = lastLogStore.current, load = ++lastLogLoads.current;
+    if (!store) return;
+    if (restored) { markTabLog(restored.id); setLastLogSaved(restored.id); return; }
+    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions }).then((id) => {
+      if (!id || load !== lastLogLoads.current) return;
+      markTabLog(id);
+      setLastLogSaved(id);
+    });
+  };
+  // Opens the kept log again, on the view it showed; its filters follow once it is open.
+  const restoreLastLog = (record: LastLog) => {
+    restoring.current = record;
+    restoreLoad.current = true;
+    loadFile(record.file, record.xesActivityAttribute, record.xesOptions, record.miningOptions);
+    const route = record.route ? parseRoute(record.route) : null;
+    if (route?.kind === "view") reopenTab.current = route.id as Tab;
+  };
+  const forgetReopenable = () => {
+    setReopenable(null);
+    if (lastLogStore.current) void forgetLastLog(lastLogStore.current);
+  };
+  // On start: a reload of a tab that had a log open opens it again; otherwise
+  // the start page offers the last log. A #/tool link opens only that tool.
+  useEffect(() => {
+    const store = lastLogStore.current;
+    if (!store) return;
+    let live = true;
+    const linkedTool = initialToolFromHash(window.location.hash) !== null;
+    void readLastLog(store).then((record) => {
+      if (!live || !record) return;
+      // Offered on the start page too, should the reopen fail.
+      setReopenable(record);
+      if (tabLogId() === record.id && !linkedTool && !sourceRequest.current && !liveSource.current) restoreLastLog(record);
+    });
+    return () => { live = false; };
+    // Once, on start.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A restored log re-applies the filters it had once it is open.
+  // Until then (restoring set) the kept filters and view are not overwritten.
+  useEffect(() => {
+    const pending = restoring.current;
+    if (!pending || !source || !data || mining || lastLogSaved !== pending.id) return;
+    if (pending.filters && (hasActiveFilters(pending.filters) || hasActiveMinerOptions(pending.filters))) {
+      restoring.current = {...pending, filters: null};
+      applyFilters(pending.filters);
+      return;
+    }
+    restoring.current = null;
+    // applyFilters reads this render's source.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sourceLoadSerial, lastLogSaved, source, data, mining]);
 
   // A start/complete log offers one event per step; the Filters bar is
   // re-seeded so its lifecycle chips show what the notice applied.
@@ -853,6 +927,9 @@ export default function App() {
     setSource(null);
     setFiltersActive(false); setAppliedFilters(null);
     conceptDriftCache.current = {};
+    // Closed on purpose: a reload shows the start page, which offers the log again.
+    restoring.current = null; setLastLogSaved(null); markTabLog(null);
+    if (lastLogStore.current) void readLastLog(lastLogStore.current).then(setReopenable);
   };
   // Open data is lost by going to the start page, so that asks first (in the app, not with window.confirm).
   const hasOpenData = Boolean(data || ocelResult || source);
@@ -907,12 +984,20 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onRoute);
   }, []);
   // Closing the tab or reloading drops the open data, so the browser asks first while there is some.
+  // A log kept for the reload (last-log.ts) opens again, so it needs no warning.
+  const reloadKeepsData = Boolean(data && lastLogSaved && !ocelResult);
   useEffect(() => {
-    if (!hasOpenData) return;
+    if (!hasOpenData || reloadKeepsData) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [hasOpenData]);
+  }, [hasOpenData, reloadKeepsData]);
+  // The open log's filters and view, kept with it for the next reload.
+  useEffect(() => {
+    const store = lastLogStore.current;
+    if (!store || !lastLogSaved || !data || mining || restoring.current) return;
+    void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null });
+  }, [lastLogSaved, data, mining, appliedFilters, routeTarget]);
   const datasetCard: SidebarDataset | null = data
     ? { kind: "Event log", name: data.dataset, detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}` }
     : ocelResult
@@ -1110,6 +1195,7 @@ export default function App() {
           progress={miningProgress}
           stopping={stoppingMine}
           columnPicker={columnPicker}
+          reopen={reopenable && !mining ? { name: reopenable.file.name, detail: `${fileSizeText(reopenable.file.size)} · opened ${savedAgo(reopenable.savedAt)}`, onReopen: () => restoreLastLog(reopenable), onForget: forgetReopenable } : undefined}
         />
         {palette}
         {dropveil}

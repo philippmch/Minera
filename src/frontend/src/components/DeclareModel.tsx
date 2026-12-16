@@ -38,6 +38,12 @@ function activityName(data: MineraExport, id: unknown): string {
 const NEGATIVE = new Set(["absence", "noncoexistence", "nonsuccession", "nonchainsuccession"]);
 const SHOWN_CASES = 20;
 
+/** Support counts the cases a rule applies to, confidence the ones that keep it. */
+export function declareRuleStats(support: number, confidence: number): string {
+  const n = (value: number) => Number.isFinite(value) ? value.toLocaleString("en-US") : String(value);
+  return `kept in ${n(confidence)} of the ${n(support)} ${support === 1 ? "case" : "cases"} it applies to`;
+}
+
 export function DeclareModel({ model, conformance, data, title = "Declare", actions, onCheckLog }: DeclareModelProps) {
   const [allCases, setAllCases] = useState(false);
   const listed = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
@@ -60,7 +66,7 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
               <span className="declare-rule-activities">
                 {binary ? `${activityName(data, rule.source)} → ${activityName(data, rule.target)}` : activityName(data, rule.activity)}
               </span>
-              <span className="declare-rule-stats">support {rule.support} · confidence {rule.confidence}</span>
+              <span className="declare-rule-stats" title={`support ${rule.support} · confidence ${rule.confidence}`}>{declareRuleStats(rule.support, rule.confidence)}</span>
             </li>;
           })}
         </ul>

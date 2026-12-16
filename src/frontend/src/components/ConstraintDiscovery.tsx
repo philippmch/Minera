@@ -34,7 +34,7 @@ export function ConstraintDiscovery({family,data,available,mining,onOpenLog,onCh
   return <>
     {pending&&<p role="status">Discovering constraints… <button className="btn-ghost" onClick={cancel}>Cancel constraint discovery</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
     {family==="declare"&&available&&<div className="query-options declare-keep"><label className="filters-field"><span>Rules to show</span><select aria-label="Declare rules to show" value={keep==="custom"?"custom":keep} onChange={event=>chooseKeep(event.target.value as "every"|"most")}>
-      <option value="every">Rules every case keeps (found in at least 80% of cases)</option>
+      <option value="every">Rules no case breaks (each applying to at least 80% of cases)</option>
       <option value="most">Rules most cases keep (automatic thresholds)</option>
       {keep==="custom"&&<option value="custom">Your discovery settings</option>}
     </select></label></div>}

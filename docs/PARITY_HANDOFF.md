@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LG (2026-11-05 to 2026-12-16, cloud container)
+## Review-fix loop, rounds T–LH (2026-11-05 to 2026-12-16, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,70 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LH, the twenty-eighth usability round: a model that could not be
+aligned at all, and a reload that lost the open log. LG's CI run
+49701652988 and LF's (49686094462) were green on every job, macOS and
+Windows included.
+
+- BPIC 2019 against its Inductive model: "Check this model" answered
+  "Alignments unavailable" in 4 s. The preflight's uniform-cost search for
+  the model's cheapest run ran out of its 200,000 states (80 places, 132
+  transitions, wide parallel blocks of optional steps: every interleaving
+  of the cost-0 silent moves comes before the first visible one), its
+  pruned A* retry found the run in 0.1 s, but the fitness denominator
+  (`weighted_empty_run_cost`) then searched the same markings uniformly
+  again, because only a uniform-cost answer was marked exact, and ran out
+  the same way. The pruned A* is an A* under an admissible bound at the same
+  unit costs, so its run is the cheapest too and is now marked exact
+  (`conformance.cpp`, Aligner constructor). Now 11,851 cases align at once
+  (the replay-fitting paths, round LG's order), the 122 deviating paths are
+  worked through until the 60 s run out (20 aligned, the rest set aside),
+  precision 8.3%. `minera_review_lh_tests` builds a net whose cost-0 silent
+  region (1,024 markings) is above `max_states` = 200: not computed before,
+  fitness 1 now, same as with room. Tried and dropped: depth-first ties in
+  the pruned A* (the preflight was not the failing step) and retrying
+  capped variants with the state-equation A* (40 s for the first case on
+  this model).
+- Reload: F5 dropped the open log and showed the start page, after the
+  browser's generic "Leave site?" prompt;
+  BPIC 2019 takes 16-20 s to open again by hand. The app now keeps the last
+  opened log in the browser's IndexedDB (`last-log.ts`: the file and how it
+  was opened, written once; its filters and view in a second record, so
+  the file is not copied again; logs above the 128 MB upload limit are not
+  kept). A reload of the tab that showed it opens it again on the same view
+  and re-applies its filters (the Filters summary shows them; the form
+  fields start empty); sessionStorage names the kept log per tab, so a
+  reload never opens another tab's log. A new tab or visit shows "Pick up
+  where you left off" on the start page with the name, size and when it was
+  opened, plus Forget. With the log kept, the leave-page prompt is no longer
+  shown for it (OCEL and unsaved sources still ask). Going to the start page
+  on purpose keeps the card but no longer reopens on reload.
+- Declare rules: "support 4559 · confidence 4559" now reads "kept in 4,559
+  of the 4,559 cases it applies to" (support counts the cases a rule
+  applies to, confidence those that keep it; the raw numbers stay in the
+  tooltip). The default choice reads "Rules no case breaks (each applying
+  to at least 80% of cases)" instead of "Rules every case keeps (found in
+  at least 80% of cases)".
+- Looked at, not changed: German CSV (`Fall;Aktivität;Zeitstempel`,
+  dd.mm.yyyy) and day-first slashes open right; helpdesk walk clean. The
+  deviating BPIC 2019 paths on the Inductive model cost about 5-15 s each
+  in the less-memory Dijkstra (perf: 27% the push lambda, 27% the
+  `unordered_map<vector<int>>` state table, 8% malloc); interning states as
+  the preflight's `MarkingTable` does would make the set-aside cases fail
+  faster but not align more.
+
+Checks: vitest 10,971/10,971 (269 files) incl. `tests/usability-lh.test.ts`;
+tsc clean; full build + ctest 793/793 incl. `minera_review_lh_tests`
+(`minera_mining_fast_path_equivalence_tests` re-pinned 10 alignments: five
+that were "alignment search exhausted" compute now, five still stop but at a
+trace's search, so their counters changed); fixture replay 2,673 unchanged.
+
+Next round (LI): keep walking. Ideas: the less-memory Dijkstra's state table
+(flat interning like `MarkingTable`, see above), Declare's "Cases that break a
+rule" as rules most often broken (BPIC 2019 sends 12 MB of per-case
+deviations in the opening answer), the Filters form showing restored
+filters after a reload, Heuristics on BPIC 2019 (11,735 paths set aside).
 
 Round LG, the twenty-seventh usability round: waiting for alignments, and
 what the large logs send and draw. LF's CI run 49686094462 and LE's Windows

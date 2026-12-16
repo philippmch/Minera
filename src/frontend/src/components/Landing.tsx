@@ -22,6 +22,8 @@ interface LandingProps {
   stopping?: boolean;
   /** A CSV whose columns the person still has to name (shown in place of an error). */
   columnPicker?: ReactNode;
+  /** The log last opened in this browser, offered again (last-log.ts). */
+  reopen?: { name: string; detail: string; onReopen: () => void; onForget: () => void };
 }
 
 const SAMPLES = [
@@ -30,7 +32,7 @@ const SAMPLES = [
   { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
 ] as const;
 
-export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, mining, onCancel, progress, stopping, columnPicker }: LandingProps) {
+export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, mining, onCancel, progress, stopping, columnPicker, reopen }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
@@ -98,6 +100,20 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
           : stopping && !error ? <div className="landing-error landing-status" role="status">{STOPPING_TEXT}</div>
           : columnPicker ? <div className="landing-error">{columnPicker}</div>
           : error && <div className="error-banner landing-error" role="alert">{error}{onOpenInInspector && <> <button className="btn-ghost landing-inspect" onClick={onOpenInInspector}>Open in Source inspector</button></>}</div>}
+
+        {reopen && !mining && (
+          <div className="landing-reopen reveal" aria-label="Last log">
+            <span className="section-label">Pick up where you left off</span>
+            <div className="landing-reopen-row">
+              <button className="landing-sample landing-reopen-open" onClick={reopen.onReopen}>
+                <span className="landing-sample-title">{reopen.name}</span>
+                <span className="landing-sample-detail">{reopen.detail}</span>
+                <span className="landing-sample-action">Open it again, with its filters and view →</span>
+              </button>
+              <button className="btn-ghost landing-reopen-forget" onClick={reopen.onForget} title="Remove the copy this browser keeps">Forget</button>
+            </div>
+          </div>
+        )}
 
         <div className="landing-samples reveal" aria-label="Sample data">
           <span className="section-label">Or start from a sample</span>

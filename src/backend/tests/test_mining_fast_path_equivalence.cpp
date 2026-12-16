@@ -14,6 +14,16 @@
 // search counters and precision changed; every variant's cost and fitness
 // stayed (compared on --dump output), and random7's Inductive alignment,
 // exhausted before, is now computed.
+//
+// Round LH re-pinned 10 alignments whose model's cheapest run the uniform-cost
+// preflight could not price within the state bound but its pruned A* retry
+// could: that run now counts as the cheapest (it is), so the fitness
+// denominator no longer runs out of states on a second uniform search.
+// Five were "alignment search exhausted" before and compute now (the three
+// pump nets' and many60's Heuristics state-equation A*, and structured20's
+// Inductive less-memory alignment, every case fitting); the other five still
+// stop, at a trace's search instead of the preflight, so their counters
+// changed.
 #include "minera/alpha_miner.hpp"
 #include "minera/conformance.hpp"
 #include "minera/declare.hpp"

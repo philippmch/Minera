@@ -3944,6 +3944,14 @@ class Aligner {
       auto pruned = marking_equation_
                         ? pruned_model_run(options, deadline, preflight_exhausted)
                         : breadth_first_model_run(options, deadline, preflight_exhausted);
+      // The pruned search is an A* under an admissible bound at the same unit
+      // costs, so the run it finds is the cheapest one too. Marking it exact
+      // spares weighted_empty_run_cost a second uniform-cost search over the
+      // same markings, which ran out of states exactly where the first one
+      // had: BPIC 2019's Inductive model (80 places, 132 transitions, wide
+      // parallel blocks of optional steps) showed "Alignments unavailable"
+      // though 11,851 of its 11,973 paths fit (round LH).
+      const bool pruned_is_cheapest = marking_equation_ && pruned.has_value();
       // A reachability-only search (final_marking_reachability and
       // final_marking_reachable) whose pruned A* stopped at its budget tries
       // breadth-first too: a cost-0 silent pump that a silent drain can always
@@ -3959,6 +3967,7 @@ class Aligner {
       if (pruned) {
         reachable_ = true;
         empty_run_cost_ = *pruned;
+        empty_run_cost_exact_ = pruned_is_cheapest;
       }
     }
     reachability_exhausted_ = preflight_exhausted;
@@ -5594,8 +5603,8 @@ class Aligner {
   bool reachable_ = false;
   bool reachability_exhausted_ = false;
   std::uint64_t empty_run_cost_ = 0;
-  // Whether empty_run_cost_ came from the uniform-cost search (the cheapest
-  // run at visible 1, silent 0) rather than a pruned or breadth-first retry.
+  // Whether empty_run_cost_ is the cheapest run at visible 1, silent 0: found
+  // by the uniform-cost search or its pruned A* retry, not breadth-first.
   bool empty_run_cost_exact_ = false;
   // marking_equation_describes_firing(net_): the LP bounds are admissible.
   bool marking_equation_ = true;

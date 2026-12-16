@@ -1,0 +1,184 @@
+// The event log last opened in this browser, kept so a page reload opens it
+// again (with its filters and the view that was shown) instead of dropping
+// back to the start page, and so the start page can offer it on the next
+// visit. The file itself stays in the browser's own storage (IndexedDB) on
+// this machine; "Forget" on the start page removes it.
+//
+// Two records: "file" (the upload and how it was opened, written once per
+// open) and "state" (filters and view, rewritten as they change, so the file
+// is never copied again). Every access swallows storage failures: a browser
+// that refuses (private mode, a full quota) simply remembers nothing.
+import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
+
+export interface LastLogFile {
+  id: string;
+  file: File;
+  xesActivityAttribute?: string;
+  xesOptions?: CsvOptions;
+  miningOptions?: MineOptions;
+  savedAt: number;
+}
+
+export interface LastLogState {
+  id: string;
+  filters: (FilterOptions & MinerOptions) | null;
+  /** A view route such as "#/view/timing", or null. */
+  route: string | null;
+}
+
+export interface LastLog extends LastLogFile {
+  filters: (FilterOptions & MinerOptions) | null;
+  route: string | null;
+}
+
+/** A small async key-value store; IndexedDB in the browser, a Map in tests. */
+export interface LastLogStore {
+  get(key: string): Promise<unknown>;
+  put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+/** Logs above this size are not kept (the backend's upload limit is 128 MB). */
+export const LAST_LOG_MAX_BYTES = 128 * 1024 * 1024;
+const TAB_KEY = "minera.tab-log";
+
+/** Drops function-valued options (callbacks cannot be stored). */
+export function storableOptions<T extends object>(options: T | undefined): T | undefined {
+  if (!options) return undefined;
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => typeof value !== "function" && value !== undefined)) as T;
+}
+
+/** Only a view route is restored: tools keep their own inputs. */
+export function restorableRoute(route: string | null | undefined): string | null {
+  return typeof route === "string" && /^#\/view\/[a-z-]+$/.test(route) ? route : null;
+}
+
+function isFile(value: unknown): value is File {
+  return typeof File !== "undefined" ? value instanceof File : typeof value === "object" && value !== null && "name" in value && "size" in value;
+}
+
+export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, "id" | "savedAt">, now = Date.now()): Promise<string | null> {
+  if (entry.file.size > LAST_LOG_MAX_BYTES) return null;
+  const id = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    const record: LastLogFile = { id, file: entry.file, savedAt: now };
+    if (entry.xesActivityAttribute !== undefined) record.xesActivityAttribute = entry.xesActivityAttribute;
+    const xesOptions = storableOptions(entry.xesOptions), miningOptions = storableOptions(entry.miningOptions);
+    if (xesOptions) record.xesOptions = xesOptions;
+    if (miningOptions) record.miningOptions = miningOptions;
+    await store.put("state", { id, filters: null, route: null } satisfies LastLogState);
+    await store.put("file", record);
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveLastLogState(store: LastLogStore, state: LastLogState): Promise<boolean> {
+  try {
+    const file = await store.get("file");
+    if (!file || typeof file !== "object" || (file as LastLogFile).id !== state.id) return false;
+    await store.put("state", { id: state.id, filters: state.filters ? storableOptions(state.filters) ?? null : null, route: restorableRoute(state.route) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readLastLog(store: LastLogStore): Promise<LastLog | null> {
+  try {
+    const file = await store.get("file");
+    if (!file || typeof file !== "object" || !isFile((file as LastLogFile).file) || typeof (file as LastLogFile).id !== "string") return null;
+    const record = file as LastLogFile;
+    const state = await store.get("state");
+    const matching = state && typeof state === "object" && (state as LastLogState).id === record.id ? state as LastLogState : null;
+    return { ...record, filters: matching?.filters ?? null, route: restorableRoute(matching?.route) };
+  } catch {
+    return null;
+  }
+}
+
+export async function forgetLastLog(store: LastLogStore): Promise<void> {
+  try {
+    await store.delete("file");
+    await store.delete("state");
+  } catch {
+    // nothing remembered either way
+  }
+}
+
+/** The kept log this browser tab had open before the page was reloaded (its id), if any. */
+export function tabLogId(storage: Pick<Storage, "getItem"> | null = sessionStore()): string | null {
+  try {
+    return storage?.getItem(TAB_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Notes the kept log this tab shows (null: none), so a reload opens that one and not another tab's. */
+export function markTabLog(id: string | null, storage: Pick<Storage, "setItem" | "removeItem"> | null = sessionStore()): void {
+  try {
+    if (id) storage?.setItem(TAB_KEY, id);
+    else storage?.removeItem(TAB_KEY);
+  } catch {
+    // a tab that cannot remember just shows the start page after a reload
+  }
+}
+
+function sessionStore(): Storage | null {
+  try {
+    return typeof sessionStorage === "undefined" ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** "5 minutes ago", "2 hours ago", "3 days ago" for the start page card. */
+export function savedAgo(savedAt: number, now = Date.now()): string {
+  const seconds = Math.max(0, Math.round((now - savedAt) / 1000));
+  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"} ago`;
+  if (seconds < 60) return "just now";
+  if (seconds < 3600) return unit(Math.floor(seconds / 60), "minute");
+  if (seconds < 86400) return unit(Math.floor(seconds / 3600), "hour");
+  return unit(Math.floor(seconds / 86400), "day");
+}
+
+export function fileSizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+const DB_NAME = "minera", STORE = "last-log";
+
+/** The browser's IndexedDB as a LastLogStore, or null where there is none. */
+export function indexedDbStore(): LastLogStore | null {
+  let factory: IDBFactory | undefined;
+  try {
+    factory = typeof indexedDB === "undefined" ? undefined : indexedDB;
+  } catch {
+    factory = undefined;
+  }
+  if (!factory) return null;
+  const idb = factory;
+  let opened: Promise<IDBDatabase> | null = null;
+  const database = () => opened ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = idb.open(DB_NAME, 1);
+    request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE); };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => { opened = null; reject(request.error); };
+  });
+  const run = <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>) => database().then((db) => new Promise<T>((resolve, reject) => {
+    const transaction = db.transaction(STORE, mode);
+    const request = work(transaction.objectStore(STORE));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  }));
+  return {
+    get: (key) => run("readonly", (store) => store.get(key)),
+    put: (key, value) => run("readwrite", (store) => store.put(value, key)).then(() => undefined),
+    delete: (key) => run("readwrite", (store) => store.delete(key)).then(() => undefined),
+  };
+}
