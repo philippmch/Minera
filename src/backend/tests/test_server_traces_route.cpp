@@ -117,6 +117,16 @@ std::string without_line(const std::string& body, const std::string& line) {
   return body.substr(0, at) + body.substr(end + 2);  // keeps "  \"activities\""
 }
 
+// The body without its ",\n  "log_attribute_details": ..." member, which
+// answers without the cases leave out since round LF.
+std::string without_attribute_details(const std::string& body) {
+  const auto at = body.find(",\n  \"log_attribute_details\": ");
+  if (at == std::string::npos) return body;
+  const auto end = body.find(",\n  \"log_metadata\": ", at);
+  if (end == std::string::npos) return body;
+  return body.substr(0, at) + body.substr(end);
+}
+
 // The analysis part of a classic mining body: everything before the bound
 // tail (",\"source_id\":..."), which names the session.
 std::string analysis_part(const std::string& body) {
@@ -253,18 +263,22 @@ int main(int argc, char** argv) {
             "a client that accepts gzip gets gzipped traces: " + describe(gz));
     }
 
-    // include_traces=false: the summary takes the traces' place, and nothing
-    // else in the analysis changes.
+    // include_traces=false: the summary takes the traces' place and the
+    // typed log attribute details are left out (round LF); nothing else in
+    // the analysis changes.
     const auto lazy = mine({{"include_traces", "false"}});
     check(lazy && lazy->status == 200, "include_traces=false mine: " + describe(lazy));
     const std::string lazy_body = lazy ? lazy->body : "";
     check(lazy_body.find(kTracesLine) == std::string::npos, "include_traces=false leaves the traces out");
+    check(lazy_body.find("\"log_attribute_details\"") == std::string::npos &&
+              full_body.find("\"log_attribute_details\"") != std::string::npos,
+          "include_traces=false leaves the log attribute details out; the complete answer keeps them");
     check(lazy_body.find("  \"trace_summary\": {\"traces\": \"on_demand\", \"trace_count\": 2, \"event_count\": 7, "
                          "\"max_trace_length\": 4, \"timestamped_trace_count\": 2, \"has_timestamps\": true, "
                          "\"has_lifecycles\": true, \"lifecycles\": [\"start\", \"complete\"], \"run_id\": \"" + run + "\"},\n") != std::string::npos,
           "include_traces=false writes the trace summary: " + lazy_body.substr(0, 400));
     check(analysis_part(without_line(lazy_body, kSummaryLine)) ==
-              analysis_part(without_line(full_body, kTracesLine)),
+              analysis_part(without_attribute_details(without_line(full_body, kTracesLine))),
           "the summary-only analysis equals the complete one without its traces");
     check(lazy_body.size() < full_body.size(), "the summary-only body is smaller");
     const auto lazy_id = source_id_of(lazy_body);

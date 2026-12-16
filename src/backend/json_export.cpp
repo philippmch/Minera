@@ -2072,7 +2072,9 @@ void write_alignments(std::ostream& out,
         write_activity_label(out, item.activities[j]);
       }
       out << "], \"count\": " << item.count << ", \"time_limit_reached\": "
-          << (item.time_limit_reached ? "true" : "false") << '}';
+          << (item.time_limit_reached ? "true" : "false");
+      if (item.total_time_reached) out << ", \"total_time_reached\": true";
+      out << '}';
     }
     out << "], \"unaligned_traces\": " << unaligned_traces;
   }
@@ -4883,8 +4885,14 @@ void write_analysis_json(std::ostream& out,
 
   out << "  \"log_attributes\": ";
   write_attribute_object(out, log.attributes);
-  out << ",\n  \"log_attribute_details\": ";
-  write_attribute_details(out, log.attributes);
+  // The summary without the cases also leaves out the typed, nested form of
+  // the log's own attributes, which no view reads: BPIC 2012's "meta_"
+  // statistics list every resource and made 7.5 MB of each discovery answer
+  // (round LF). The complete answer, which the downloads ask for, keeps it.
+  if (!t_omit_analysis_traces) {
+    out << ",\n  \"log_attribute_details\": ";
+    write_attribute_details(out, log.attributes);
+  }
   out << ",\n  \"log_metadata\": ";
   write_projected_metadata(out, log.metadata);
   out << ",\n";

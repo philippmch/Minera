@@ -1285,6 +1285,23 @@ ProfileClusteringResult reference_profile_clustering_result(
     }
     rows.push_back(std::move(row));
   }
+  if (options.scale_numeric) {
+    // Numeric attribute features carry no "@value" part; presence features
+    // are already 0/1.
+    for (std::size_t j = 0; j < features.feature_names.size(); ++j) {
+      if (features.feature_names[j].find('@') != std::string::npos) continue;
+      double low = std::numeric_limits<double>::infinity();
+      double high = -std::numeric_limits<double>::infinity();
+      for (const auto& row : rows) {
+        if (j >= row.size()) continue;
+        low = std::min(low, row[j]);
+        high = std::max(high, row[j]);
+      }
+      const double span = high - low;
+      for (auto& row : rows)
+        if (j < row.size()) row[j] = span > 0.0 && std::isfinite(span) ? (row[j] - low) / span : 0.0;
+    }
+  }
   const auto fitted = reference_kmeans_labels(rows, kmeans);
 
   ProfileClusteringResult result;
@@ -1322,6 +1339,7 @@ ProfileClusteringResult reference_profile_clustering_result(
       std::string("reference SKLEARN_PROFILES: KMeans(n_clusters=") +
       std::to_string(kmeans.cluster_count) + ", random_state=" + std::to_string(kmeans.seed) +
       ") on TRACE_BASED features" +
+      (options.scale_numeric ? "; numeric attributes rescaled to 0..1" : "") +
       (fitted.tie_dependent ? "; a decision sat on a distance tie, which the reference "
                               "breaks by its BLAS rounding" : "");
   return result;

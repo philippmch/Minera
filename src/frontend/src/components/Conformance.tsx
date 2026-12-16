@@ -2469,23 +2469,40 @@ export function UnalignedNotice({ unaligned, unalignedCases, alignedCases }: {
   unalignedCases: number;
   alignedCases: number;
 }) {
-  const byTime = unaligned.filter((v) => v.time_limit_reached).length;
-  const bound = byTime === 0 ? "the state limit" : byTime === unaligned.length ? "the per-trace timeout" : "the state limit or the per-trace timeout";
-  const setting = byTime === 0 ? "State limit" : byTime === unaligned.length ? "Per-trace timeout" : "State limit and Per-trace timeout";
-  const longest = Math.max(...unaligned.map((v) => v.activity_names.length));
-  const one = unalignedCases === 1;
+  const cases = (n: number) => (n === 1 ? "1 case" : `${numberFormat.format(n)} cases`);
+  // Variants the total time budget never finished, and those stopped at their own bound.
+  const late = unaligned.filter((v) => v.total_time_reached);
+  const bounded = unaligned.filter((v) => !v.total_time_reached);
+  const lateCases = late.reduce((sum, v) => sum + v.count, 0);
+  const boundedCases = Math.max(0, unalignedCases - lateCases);
+  const byTime = bounded.filter((v) => v.time_limit_reached).length;
+  const bound = byTime === 0 ? "the state limit" : byTime === bounded.length ? "the per-trace timeout" : "the state limit or the per-trace timeout";
+  const setting = byTime === 0 ? "State limit" : byTime === bounded.length ? "Per-trace timeout" : "State limit and Per-trace timeout";
+  const longest = bounded.length ? Math.max(...bounded.map((v) => v.activity_names.length)) : 0;
+  const total = alignedCases + unalignedCases;
   return (
     <div className="conf-notice" role="status">
       <span className="conf-notice-mark">⚠</span>
-      <p>
-        <strong>
-          {one ? "1 case" : `${numberFormat.format(unalignedCases)} cases`} could not be aligned
-        </strong>{" "}
-        within {bound}{unaligned.length > 1 ? ` (${numberFormat.format(unaligned.length)} distinct paths, the longest ${numberFormat.format(longest)} events)` : ` (${numberFormat.format(longest)} events)`}, so
-        fitness, precision and the alignments below cover the other{" "}
-        {numberFormat.format(alignedCases)} {alignedCases === 1 ? "case" : "cases"}. Raise <strong>{setting}</strong> under
-        Alignment settings, below the results, to include {one ? "it" : "them"}; a higher limit takes more memory and time.
-      </p>
+      {late.length > 0 ? (
+        <p>
+          <strong>
+            The time budget ran out after {alignedCases === total ? "all" : `${numberFormat.format(alignedCases)} of ${numberFormat.format(total)}`} cases were aligned
+          </strong>
+          , so fitness, precision and the alignments below cover those {numberFormat.format(alignedCases)}, starting with the most
+          common paths; {cases(lateCases)} {lateCases === 1 ? "was" : "were"} not reached.
+          {boundedCases > 0 && <> Another {cases(boundedCases)} could not be aligned within {bound}.</>}{" "}
+          Raise <strong>Global timeout</strong> under Alignment settings, below the results (0 for no limit), to align the
+          rest; this model may need much longer.
+        </p>
+      ) : (
+        <p>
+          <strong>{cases(unalignedCases)} could not be aligned</strong>{" "}
+          within {bound}{bounded.length > 1 ? ` (${numberFormat.format(bounded.length)} distinct paths, the longest ${numberFormat.format(longest)} events)` : ` (${numberFormat.format(longest)} events)`}, so
+          fitness, precision and the alignments below cover the other{" "}
+          {numberFormat.format(alignedCases)} {alignedCases === 1 ? "case" : "cases"}. Raise <strong>{setting}</strong> under
+          Alignment settings, below the results, to include {unalignedCases === 1 ? "it" : "them"}; a higher limit takes more memory and time.
+        </p>
+      )}
     </div>
   );
 }

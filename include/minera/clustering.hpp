@@ -109,6 +109,12 @@ struct ProfileClusteringOptions {
   // LogToFeaturesOptions::standard_keys for the reference profile
   // extraction (true for a CSV-sourced log).
   bool standard_keys = false;
+  // Reference engine only (request profile_scale_numeric=true): rescale each
+  // numeric attribute feature (a feature name without "@") to 0..1 by its
+  // minimum and maximum before k-means, so an amount in the thousands does
+  // not outweigh the 0/1 activity and attribute features; the centroids are
+  // then in that scale. Off by default (the reference clusters raw values).
+  bool scale_numeric = false;
 };
 
 struct ProfileClusteringDiagnostics {

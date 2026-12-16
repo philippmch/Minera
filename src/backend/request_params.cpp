@@ -6690,6 +6690,9 @@ ProfileClusteringOptions parse_profile_clustering_params(
   if (supplied("profile_feature_names"))
     options.feature_names = parse_strict_csv(require("profile_feature_names"),
                                              "profile_feature_names");
+  if (supplied("profile_scale_numeric"))
+    options.scale_numeric = parse_boolean(require("profile_scale_numeric"),
+                                          "profile_scale_numeric");
   return options;
 }
 

@@ -11831,7 +11831,8 @@ void handle_profile_clustering(const httplib::Request& request,
         "profile_include_activity", "profile_include_succession",
         "profile_trace_string_attributes", "profile_event_string_attributes",
         "profile_trace_numeric_attributes", "profile_event_numeric_attributes",
-        "profile_feature_names", "profile_engine", "source_id", "include_cases"};
+        "profile_feature_names", "profile_scale_numeric", "profile_engine", "source_id",
+        "include_cases"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))

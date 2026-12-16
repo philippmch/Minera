@@ -3212,6 +3212,7 @@ export function profileClusteringQuery(options: ProfileClusteringOptions = {}): 
     profile_max_features: options.profile_max_features === undefined ? undefined : String(options.profile_max_features),
     profile_max_iterations: options.profile_max_iterations === undefined ? undefined : String(options.profile_max_iterations),
     profile_max_traces: options.profile_max_traces === undefined ? undefined : String(options.profile_max_traces),
+    profile_scale_numeric: options.profile_scale_numeric ? "true" : undefined,
     profile_seed: options.profile_seed === undefined ? undefined : String(options.profile_seed),
     profile_tolerance: options.profile_tolerance === undefined ? undefined : String(options.profile_tolerance),
     profile_trace_numeric_attributes: profileAttributeList(options.profile_trace_numeric_attributes, "profile_trace_numeric_attributes"),

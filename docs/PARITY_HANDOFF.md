@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LE (2026-11-05 to 2026-12-15, cloud container)
+## Review-fix loop, rounds T–LF (2026-11-05 to 2026-12-15, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,62 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LF, the twenty-sixth usability round: results that came back empty
+or unexplained. LE's CI run 49669271651 and LD's Windows job (49650354753)
+were still running at the start; the other LD jobs were green.
+
+- Alignments out of time: "Check this model" on billing's Heuristics net
+  waited its 60 s and then showed "Alignments unavailable", though most
+  cases had aligned. With `skip_unaligned_variants` (the app's request)
+  running out of the total time now sets aside every variant not aligned
+  by then (`UnalignedVariant::total_time_reached`, JSON
+  `"total_time_reached": true`) and reports the rest; a cancellation still
+  stops everything, and without the option nothing changes. The parallel
+  searches start with the most frequent variants, so a log that runs out of
+  time has its common paths aligned (results are still consumed in variant
+  order). Billing: 664 of 1,020 cases aligned in the 60 s (fitness 69%,
+  precision 90%), 264 not reached, 92 past the state limit. The notice says
+  the time budget ran out after N of M cases and points to Global timeout.
+  Also fixed: in the parallel path a variant stopped by its state bound was
+  judged "per-trace timeout" when the results were consumed after the
+  total time had run out (now judged when its search stops).
+- Clustering: the overview's case profiles took numeric case attributes
+  raw, so BPIC 2017's OfferedAmount (thousands) outweighed every 0/1
+  activity feature; the three groups split by amount and each card said
+  "No activity or attribute stands out". New `profile_scale_numeric=true`
+  (`ProfileClusteringOptions::scale_numeric`, reference engine) rescales
+  numeric features to 0..1 before k-means; the app sends it by default
+  ("Scale numbers to 0–1" in Clustering settings). BPIC 2017 now splits
+  into cancelled (43%), accepted (40%) and refused (17%) offers, each card
+  naming the steps that set it apart.
+- Answers without the cases (`include_traces=false`: `/api/mine` and the
+  discovery routes) also leave out `log_attribute_details`, the typed and
+  nested form of the log's own attributes, which no view reads. BPIC
+  2012's "meta_" statistics list every resource: 7.5 MB of each Process
+  models / Behavior answer (8.3 MB -> 0.8 MB) and of the 42 MB mine answer.
+  The complete answers (downloads) keep it.
+- Search and embeddings: the vector preview showed the first eight
+  dimensions, all zeros for hashed vectors on logs with few activity
+  names; it now lists the eight strongest entries as "dimension: value".
+- Looked at, not changed: BPIC 2019 (52 MB, 338,000 events) opens in 22 s,
+  of which token replay of the four models takes 8 s spread over many
+  small costs; Clustering BPIC 2012 3.4 s, BPIC 2017 8.5 s (feature
+  framing, hashing and copies, no single hot spot); teleclaims (start and
+  complete events) already offers "Count each step once".
+
+`minera_server_traces_route_tests` now expects the summary to equal the
+complete analysis without its traces and without `log_attribute_details`.
+
+Checks: vitest 10,956/10,956 (267 files) incl. `tests/usability-lf.test.ts`;
+tsc clean; full build + ctest 790/790 incl. `minera_review_lf_tests` and
+`minera_server_review_lf_tests`; fixture replay 2,673 unchanged. Harness: review-harness/round-lf/round-lf.tgz.
+
+Next round (LG): keep walking. Ideas: a progress line while alignments run
+(cases aligned so far), numeric traits on the clustering cards ("higher
+OfferedAmount"), BPIC 2019 opening time (token replay of four models on
+11,973 variants), the 20 MB of per-variant token replay in the mine answer
+(four models x 4,366 variants on BPIC 2012).
 
 Round LE, the twenty-fifth usability round: what the discovery views send
 to the browser on larger logs. LD's CI run 49650354753 was green on Linux,

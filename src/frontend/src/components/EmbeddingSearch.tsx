@@ -113,15 +113,33 @@ export function EmbeddingSearch({ data, available, mining }: { data: MineraExpor
       {result.variant === "cases_transformers" && load.status === "error" && <TraceLoadNote load={load} />}
       {result.family === "TO_EMBEDDINGS_SIMILARITY" && <p className="embedding-query">Query: <strong>{result.target}</strong><span>Higher means closer; 100% is identical</span></p>}
       {result.items.length === 0 ? <p className="model-empty">No items in this log.</p> : <div className="embedding-table-wrap"><table className="activity-table">
-        <thead><tr><th>{result.variant === "cases_transformers" ? "Case ID" : "Event ID"}</th><th>{isSearch ? "Similarity" : "Vector preview · first 8 values"}</th>{result.variant === "cases_transformers" && <th>Activity sequence</th>}</tr></thead>
+        <thead><tr><th>{result.variant === "cases_transformers" ? "Case ID" : "Event ID"}</th><th>{isSearch ? "Similarity" : "Strongest values · dimension: value"}</th>{result.variant === "cases_transformers" && <th>Activity sequence</th>}</tr></thead>
         <tbody>{result.items.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((item, index) => <tr key={`${index}-${item.id}`}>
-          <td>{item.id}</td><td className="embedding-values">{"score" in item ? <span title={`cosine ${item.score.toFixed(6)}`}>{similarityPercent(item.score)}</span> : item.embedding.slice(0, 8).map(value => value.toFixed(5)).join(", ")}</td>
+          <td>{item.id}</td><td className="embedding-values">{"score" in item ? <span title={`cosine ${item.score.toFixed(6)}`}>{similarityPercent(item.score)}</span> : vectorPreview(item.embedding)}</td>
           {result.variant === "cases_transformers" && <td>{embeddingCaseSequence(data, load, traces.get(item.id))}</td>}
         </tr>)}</tbody>
       </table></div>}
       {pageCount > 1 && <div className="embedding-pagination"><button className="btn-ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span className="panel-meta">Page {page + 1} of {pageCount}</span><button className="btn-ghost" disabled={page + 1 >= pageCount} onClick={() => setPage(page + 1)}>Next</button></div>}
     </div>}
   </section>;
+}
+
+/**
+ * The strongest entries of a vector, as "dimension: value" in dimension order.
+ * Hashed vectors are mostly zeros, so the first few dimensions often showed
+ * nothing but 0.00000 on logs with few activity names.
+ */
+export function vectorPreview(values: readonly number[], count = 8): string {
+  const strongest = values
+    .map((value, index) => ({ value, index }))
+    .filter(entry => Number.isFinite(entry.value) && entry.value !== 0)
+    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value) || a.index - b.index)
+    .slice(0, count)
+    .sort((a, b) => a.index - b.index);
+  if (strongest.length === 0) return values.length ? "all zeros" : "empty vector";
+  const shown = strongest.map(entry => `${entry.index}: ${entry.value.toFixed(3)}`).join(", ");
+  const nonZero = values.filter(value => Number.isFinite(value) && value !== 0).length;
+  return nonZero > strongest.length ? `${shown} · ${nonZero - strongest.length} more non-zero` : shown;
 }
 
 /** A cosine score as a share: 0.851257 reads "85%". Negative scores read 0%. */

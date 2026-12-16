@@ -709,8 +709,10 @@ struct AlignmentOptions {
   // When set, a variant whose search stops at its state or per-trace time
   // bound is set aside (AlignmentResult::unaligned_variants) instead of
   // leaving the whole log uncomputed: fitness, precision and the variants
-  // then cover the cases that were aligned. Out of total time or cancelled
-  // still stops everything. Off by default (the reference's all-or-nothing).
+  // then cover the cases that were aligned. Running out of the total time
+  // (max_total_time_seconds) sets aside every variant not aligned by then,
+  // so the answer covers the cases aligned in time; a cancellation still
+  // stops everything. Off by default (the reference's all-or-nothing).
   bool skip_unaligned_variants = false;
 };
 
@@ -787,6 +789,9 @@ struct AlignmentResult {
     std::vector<std::string> activities;
     std::uint64_t count = 0;
     bool time_limit_reached = false;
+    // The total time ran out before this variant was aligned (it was not
+    // reached, or its search was still running).
+    bool total_time_reached = false;
   };
   std::vector<UnalignedVariant> unaligned_variants;
 };

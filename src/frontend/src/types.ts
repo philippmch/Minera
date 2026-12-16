@@ -487,6 +487,8 @@ export interface ProfileClusteringOptions {
   profile_trace_numeric_attributes?: string[];
   profile_event_numeric_attributes?: string[];
   profile_feature_names?: string[];
+  /** Rescale numeric attribute features to 0..1 before k-means (Minera's overview; the reference clusters raw values). */
+  profile_scale_numeric?: boolean;
 }
 export interface ProfileClusteringResult {
   family: "PROFILE_CLUSTERING";
@@ -3407,6 +3409,8 @@ export interface UnalignedVariant {
   count: number;
   /** True when its per-trace timeout stopped it rather than the state limit. */
   time_limit_reached: boolean;
+  /** True when the total time budget ran out before it was aligned (not reached, or still searching). */
+  total_time_reached?: boolean;
 }
 
 /** One directly-follows succession (b follows a); indexes into activities. */

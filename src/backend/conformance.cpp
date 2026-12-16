@@ -21,6 +21,7 @@
 #include <deque>
 #include <exception>
 #include <functional>
+#include <numeric>
 #include <chrono>
 #include <limits>
 #include <map>
@@ -7298,8 +7299,19 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       !options.model_cost_function && !options.sync_cost_function &&
       !options.trace_cost_function;
   // With skip_unaligned_variants a variant stopped by its own bound (states,
-  // or its per-trace time) is set aside; running out of the total time or a
-  // cancellation still stops the whole log.
+  // or its per-trace time) is set aside; a cancellation still stops the whole
+  // log. Running out of the total time sets aside every variant not aligned
+  // by then (total_time_reached), so the answer covers the cases aligned in
+  // time instead of none (round LF: billing against its Heuristics net used
+  // to wait its 60 s and show nothing).
+  const auto total_time_out = [&] {
+    return options.max_total_time_seconds > 0.0 &&
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - total_start)
+                   .count() >= options.max_total_time_seconds;
+  };
+  const auto set_aside_at_total_time = [&](const std::function<bool()>& cancel) {
+    return options.skip_unaligned_variants && !(cancel && cancel()) && total_time_out();
+  };
   const auto variant_may_stop = [&](const AlignmentOptions& trace_options) {
     if (!options.skip_unaligned_variants) return false;
     if (trace_options.cancelled && trace_options.cancelled()) return false;
@@ -7310,6 +7322,8 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
   struct PrecomputedVariant {
     bool set_aside = false;  // capped, and variant_may_stop allowed going on
     bool stopped = false;  // out of total time or cancelled before it began
+    bool total_time = false;  // set aside: the total time ran out first
+    bool capped_by_time = false;  // when capped: a time limit had run out then
     std::exception_ptr error;
     Aligner::ConfiguredOutcome outcome;
     std::chrono::steady_clock::time_point start;
@@ -7331,12 +7345,28 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       std::size_t current = first_stop.load();
       while (index < current && !first_stop.compare_exchange_weak(current, index)) {}
     };
+    // With skip_unaligned_variants the searches start with the most frequent
+    // variants, so a log that runs out of time has its common paths aligned;
+    // the results are still consumed in variant order.
+    std::vector<std::size_t> start_order(variants.size());
+    std::iota(start_order.begin(), start_order.end(), std::size_t{0});
+    if (options.skip_unaligned_variants)
+      std::stable_sort(start_order.begin(), start_order.end(),
+                       [&](std::size_t a, std::size_t b) {
+                         return variants[a].count > variants[b].count;
+                       });
     const auto work = [&] {
       for (;;) {
-        const std::size_t index = next_variant.fetch_add(1);
-        if (index >= variants.size() || index > first_stop.load()) return;
+        const std::size_t position = next_variant.fetch_add(1);
+        if (position >= variants.size()) return;
+        const std::size_t index = start_order[position];
+        if (index > first_stop.load()) continue;
         auto& slot = precomputed[index];
         try {
+          if (set_aside_at_total_time(locked_cancel)) {
+            slot.total_time = true;
+            continue;
+          }
           if ((options.max_total_time_seconds > 0.0 &&
                std::chrono::duration<double>(std::chrono::steady_clock::now() - total_start)
                        .count() >= options.max_total_time_seconds) ||
@@ -7357,7 +7387,16 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
           slot.time_limit = trace_options.max_time_seconds;
           slot.start = std::chrono::steady_clock::now();
           slot.outcome = align_variant(variants[index], trace_options);
-          if (slot.outcome.primary.capped) slot.set_aside = variant_may_stop(trace_options);
+          if (slot.outcome.primary.capped) {
+            // Judged now: by the time the results are consumed in order the
+            // total time may have run out for a search the state bound stopped.
+            slot.capped_by_time = out_of_time(slot.start, slot.time_limit);
+            slot.set_aside = variant_may_stop(trace_options);
+            if (!slot.set_aside && set_aside_at_total_time(locked_cancel)) {
+              slot.total_time = true;
+              continue;
+            }
+          }
           if (slot.outcome.invalid_cost || (slot.outcome.primary.capped && !slot.set_aside))
             stop_at(index);
         } catch (...) {
@@ -7393,6 +7432,10 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     if (parallel_variants) {
       auto& slot = precomputed[variant_index];
       if (slot.error) std::rethrow_exception(slot.error);
+      if (slot.total_time) {
+        result.unaligned_variants.push_back({variant.names, variant.count, true, true});
+        continue;
+      }
       if (slot.stopped) {
         result.computed = false;
         result.exhausted = true;
@@ -7403,6 +7446,10 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       trace_start = slot.start;
       configured = std::move(slot.outcome);
     } else {
+      if (set_aside_at_total_time(options.cancelled)) {
+        result.unaligned_variants.push_back({variant.names, variant.count, true, true});
+        continue;
+      }
       if ((options.max_total_time_seconds > 0.0 &&
            std::chrono::duration<double>(std::chrono::steady_clock::now() - total_start)
                    .count() >= options.max_total_time_seconds) ||
@@ -7454,14 +7501,22 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
     if (configured.primary.capped && !configured.invalid_cost &&
         (parallel_variants ? precomputed[variant_index].set_aside : variant_may_stop(trace_options))) {
       result.unaligned_variants.push_back(
-          {variant.names, variant.count, out_of_time(trace_start, trace_options.max_time_seconds)});
+          {variant.names, variant.count,
+           parallel_variants ? precomputed[variant_index].capped_by_time
+                             : out_of_time(trace_start, trace_options.max_time_seconds)});
+      continue;
+    }
+    if (configured.primary.capped && !configured.invalid_cost && !parallel_variants &&
+        set_aside_at_total_time(options.cancelled)) {
+      result.unaligned_variants.push_back({variant.names, variant.count, true, true});
       continue;
     }
     if (configured.primary.capped) {
       result.computed = false;
       result.exhausted = true;
       result.time_limit_reached =
-          out_of_time(trace_start, trace_options.max_time_seconds);
+          parallel_variants ? precomputed[variant_index].capped_by_time
+                            : out_of_time(trace_start, trace_options.max_time_seconds);
       result.variants.clear();
       return result;
     }
