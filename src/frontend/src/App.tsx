@@ -255,7 +255,7 @@ export default function App() {
   // The filters of the last applied re-mine (null for a fresh open), and a
   // serial that re-seeds the Filters bar when a notice applies filters.
   const [appliedFilters, setAppliedFilters] = useState<(FilterOptions & MinerOptions) | null>(null);
-  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean}>({serial: 0, removedLifecycles: []});
+  const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean; filters?: FilterOptions & MinerOptions}>({serial: 0, removedLifecycles: []});
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
   // The last log opened in this browser (last-log.ts): a reload opens it again
@@ -704,7 +704,10 @@ export default function App() {
     if (!pending || !source || !data || mining || lastLogSaved !== pending.id) return;
     if (pending.filters && (hasActiveFilters(pending.filters) || hasActiveMinerOptions(pending.filters))) {
       restoring.current = {...pending, filters: null};
-      applyFilters(pending.filters);
+      // The Filters form starts from them, so Apply there keeps them.
+      const filters = pending.filters;
+      setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+      applyFilters(filters);
       return;
     }
     restoring.current = null;
@@ -1229,6 +1232,7 @@ export default function App() {
           key={`${sourceLoadSerial}:${filterSeed.serial}`}
           initialRemovedLifecycles={filterSeed.removedLifecycles}
           initialActivityWithLifecycle={filterSeed.activityWithLifecycle}
+          initialFilters={filterSeed.filters}
           activities={filterActivities}
           resources={source.resources}
           lifecycles={source.lifecycles}

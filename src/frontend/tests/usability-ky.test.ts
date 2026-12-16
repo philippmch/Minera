@@ -82,8 +82,11 @@ describe("the applied filters in words", () => {
       .toEqual(["cases fully inside from 2012-01-01 00:00"]);
     expect(describeFilters({variantCoverage: 0.8})).toEqual(["variants covering 80% of cases"]);
     expect(describeFilters({removeActivities: ["X"], tracePatterns: ["A,..."], reworkActivity: "B"}))
-      .toEqual(["“X” dropped", "2 more filters"]);
-    expect(describeFilters({maxCases: 100})).toEqual(["1 filter"]);
+      .toEqual(["“X” dropped", "cases matching “A,...”", "cases with “B” at least 2 times"]);
+    // Round LI: the first N cases has a phrase now; the rarer filters are still counted.
+    expect(describeFilters({maxCases: 100})).toEqual(["the first 100 cases"]);
+    expect(describeFilters({removeActivities: ["X"], prefixActivity: "A", segmentPrefixActivity: "B"})).toEqual(["“X” dropped", "2 more filters"]);
+    expect(describeFilters({suffixActivity: "A"})).toEqual(["1 filter"]);
     expect(describeFilters({})).toEqual([]);
   });
 });

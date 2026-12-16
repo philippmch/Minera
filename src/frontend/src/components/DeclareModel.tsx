@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { declareModelJson, declareRuleSentence } from "../declare-rules";
+import { declareCheckSummary, declareModelJson, declareRuleSentence, type DeclareCheckCase } from "../declare-rules";
 import { downloadQueryBlob } from "../log-query";
 import {
   DECLARE_TEMPLATES,
@@ -44,6 +44,20 @@ export function declareRuleStats(support: number, confidence: number): string {
   return `kept in ${n(confidence)} of the ${n(support)} ${support === 1 ? "case" : "cases"} it applies to`;
 }
 
+const SHOWN_BROKEN_RULES = 10;
+
+/** The model's conformance cases in the Declare check's shape (activity names instead of ids). */
+export function declareConformanceCases(conformance: readonly DeclareConformanceTrace[], data: MineraExport): DeclareCheckCase[] {
+  return conformance.map((trace) => ({
+    deviations: trace.deviations.map((deviation) => "source" in deviation && "target" in deviation
+      ? { template_name: deviation.template, first: activityName(data, deviation.source), second: activityName(data, deviation.target), binary: true }
+      : { template_name: deviation.template, first: activityName(data, (deviation as { activity: number }).activity), second: "", binary: false }),
+    no_constr_total: trace.no_constr_total,
+    is_fit: trace.is_fit,
+    dev_fitness: trace.dev_fitness,
+  }));
+}
+
 export function DeclareModel({ model, conformance, data, title = "Declare", actions, onCheckLog }: DeclareModelProps) {
   const [allCases, setAllCases] = useState(false);
   const listed = DECLARE_TEMPLATES.filter((template) => Array.isArray(model[template]));
@@ -74,6 +88,10 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
     );
   };
   const unfit = (conformance ?? []).filter((trace) => !trace.is_fit);
+  // Which rules the cases break, most cases first: on a log where most cases
+  // break something, this says more than reading the cases one by one.
+  const broken = unfit.length > 0 ? declareCheckSummary(declareConformanceCases(unfit, data)).broken : [];
+  const total = conformance?.length ?? 0;
   return (
     <section className="model-card declare-model reveal">
       <div className="model-card-header">
@@ -96,6 +114,13 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
       {empty.length > 0 && <p className="muted declare-empty-families">No rules for {empty.map((family) => labels[family] ?? family).join(", ")}.</p>}
       {unfit.length > 0 && (
         <section className="declare-conformance">
+          {broken.length > 0 && <>
+            <h3>Rules broken most often</h3>
+            <table className="declare-broken-rules"><thead><tr><th>Rule</th><th>Cases breaking it</th></tr></thead><tbody>
+              {broken.slice(0, SHOWN_BROKEN_RULES).map((rule) => <tr key={`${rule.template}|${rule.first}|${rule.second}`}><td>{rule.sentence} <small className="muted">({labels[rule.template] ?? rule.template})</small></td><td>{rule.cases.toLocaleString("en-US")} · {total ? `${(rule.cases / total * 100).toFixed(1)}%` : ""}</td></tr>)}
+            </tbody></table>
+            {broken.length > SHOWN_BROKEN_RULES && <p className="muted">{(broken.length - SHOWN_BROKEN_RULES).toLocaleString("en-US")} more {broken.length - SHOWN_BROKEN_RULES === 1 ? "rule breaks" : "rules break"} in fewer cases.</p>}
+          </>}
           <h3>Cases that break a rule</h3>
           <div className="declare-diagnostics">
             {(allCases ? unfit : unfit.slice(0, SHOWN_CASES)).map((trace, index) => (

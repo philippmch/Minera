@@ -1,0 +1,199 @@
+// Fills the Filters form from filters applied before the form existed (a log
+// reopened after a reload re-applies the filters it had). The fields the form
+// can show are seeded; the rest are carried and sent along with the form's
+// own options, so applying the form never silently drops them.
+import type { FilterOptions, MinerOptions } from "./api";
+import type { DurationUnit } from "./components/Filters";
+import { hasActiveMinerOptions } from "./app-logic";
+
+type Options = FilterOptions & MinerOptions;
+
+export interface FilterFormSeed {
+  topVariants?: string;
+  minFrequency?: string;
+  variantCoverage?: string;
+  variantMinCoverage?: string;
+  variantMaxCoverage?: string;
+  variantPercentage?: string;
+  startActivities?: string;
+  startActivitiesPositive?: boolean;
+  endActivities?: string;
+  endActivitiesPositive?: boolean;
+  succession?: { action: "keep" | "remove"; relation: "directly" | "eventually"; from: string; to: string };
+  tracePattern?: string;
+  tracePatternPositive?: boolean;
+  variantLists?: string[][];
+  variantListsKeep?: boolean;
+  activityMode?: "drop" | "keep_cases" | "remove_cases";
+  activities?: string[];
+  removedResources?: string[];
+  removedLifecycles?: string[];
+  activityWithLifecycle?: boolean;
+  timeFrom?: string;
+  timeTo?: string;
+  timeMode?: NonNullable<FilterOptions["timeMode"]>;
+  caseDurationMin?: string;
+  caseDurationMax?: string;
+  caseDurationUnit?: DurationUnit;
+  maxCases?: string;
+  minLength?: string;
+  maxLength?: string;
+  reworkActivity?: string;
+  reworkMin?: string;
+  betweenStart?: string;
+  betweenEnd?: string;
+  noiseThreshold?: string;
+}
+
+const UNIT_SECONDS: Record<DurationUnit, number> = {
+  seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800,
+};
+
+/** A number as the form shows it: no float noise (0.30000000000000004 -> 0.3). */
+function formNumber(value: number): string {
+  return String(Number(value.toPrecision(12)));
+}
+
+/** The largest unit that shows both durations as numbers with at most two decimals. */
+export function durationFormUnit(seconds: Array<number | undefined>): DurationUnit {
+  const given = seconds.filter((value): value is number => value !== undefined && Number.isFinite(value));
+  for (const unit of ["weeks", "days", "hours", "minutes"] as const) {
+    const factor = UNIT_SECONDS[unit];
+    if (given.every((value) => Math.abs(value / factor * 100 - Math.round(value / factor * 100)) < 1e-6)) return unit;
+  }
+  return "seconds";
+}
+
+function percent(fraction: number | undefined): string | undefined {
+  return fraction === undefined ? undefined : formNumber(fraction * 100);
+}
+
+function count(value: number | undefined): string | undefined {
+  return value === undefined ? undefined : formNumber(value);
+}
+
+/**
+ * Splits applied filters into what the Filters form can show and what it
+ * cannot (carried: kept as they are when the form is applied).
+ */
+export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carried: Options } {
+  const rest: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(applied)) if (value !== undefined) rest[key] = value;
+  const seed: FilterFormSeed = {};
+  const take = <K extends keyof Options>(key: K): Options[K] => {
+    const value = rest[key as string] as Options[K];
+    delete rest[key as string];
+    return value;
+  };
+  const single = (list: string[] | undefined) => list && list.length === 1 ? list[0] : undefined;
+
+  if (applied.topVariants !== undefined) seed.topVariants = count(take("topVariants"));
+  if (applied.minVariantFrequency !== undefined) seed.minFrequency = count(take("minVariantFrequency"));
+  if (applied.variantCoverage !== undefined) seed.variantCoverage = percent(take("variantCoverage"));
+  if (applied.variantMinCoverage !== undefined) seed.variantMinCoverage = percent(take("variantMinCoverage"));
+  if (applied.variantMaxCoverage !== undefined) seed.variantMaxCoverage = percent(take("variantMaxCoverage"));
+  if (applied.variantPercentage !== undefined) seed.variantPercentage = percent(take("variantPercentage"));
+
+  const start = single(applied.startActivities);
+  if (start !== undefined) {
+    take("startActivities");
+    seed.startActivities = start;
+    seed.startActivitiesPositive = take("startActivitiesPositive") ?? true;
+  }
+  const end = single(applied.endActivities);
+  if (end !== undefined) {
+    take("endActivities");
+    seed.endActivities = end;
+    seed.endActivitiesPositive = take("endActivitiesPositive") ?? true;
+  }
+
+  // The form holds one succession pair ("A -> B").
+  const successions = ([
+    ["keep", "directly", "keepDirectlyFollows"],
+    ["remove", "directly", "removeDirectlyFollows"],
+    ["keep", "eventually", "keepEventuallyFollows"],
+    ["remove", "eventually", "removeEventuallyFollows"],
+  ] as const).filter(([, , key]) => applied[key]?.length);
+  if (successions.length === 1) {
+    const [action, relation, key] = successions[0];
+    const pair = single(applied[key]);
+    const parts = pair?.split(" -> ");
+    if (parts && parts.length === 2 && parts[0] && parts[1]) {
+      take(key);
+      seed.succession = { action, relation, from: parts[0], to: parts[1] };
+    }
+  }
+
+  const pattern = single(applied.tracePatterns);
+  if (pattern !== undefined) {
+    take("tracePatterns");
+    seed.tracePattern = pattern;
+    seed.tracePatternPositive = take("tracePatternPositive") !== false;
+  }
+  if (applied.admittedVariantLists?.length) {
+    seed.variantLists = take("admittedVariantLists");
+    seed.variantListsKeep = take("admittedVariantsPositive") !== false;
+  }
+
+  // Activity chips: dropped events, or whole cases kept/removed by activity.
+  const caseValues = applied.keepAttributeValues ?? applied.removeAttributeValues;
+  if (applied.removeActivities?.length) {
+    seed.activityMode = "drop";
+    seed.activities = take("removeActivities");
+  } else if (applied.attributeKey === "concept:name" && applied.attributeMode === "traces" && caseValues?.length
+    && !(applied.keepAttributeValues?.length && applied.removeAttributeValues?.length)) {
+    seed.activityMode = applied.keepAttributeValues?.length ? "keep_cases" : "remove_cases";
+    seed.activities = caseValues;
+    take("attributeKey"); take("attributeMode"); take("keepAttributeValues"); take("removeAttributeValues");
+  }
+  if (applied.removeResources?.length) seed.removedResources = take("removeResources");
+  if (applied.removeLifecycles?.length) seed.removedLifecycles = take("removeLifecycles");
+  if (applied.activityWithLifecycle !== undefined) seed.activityWithLifecycle = take("activityWithLifecycle");
+
+  if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {
+    seed.timeFrom = take("timeFrom") ?? "";
+    seed.timeTo = take("timeTo") ?? "";
+    seed.timeMode = take("timeMode") ?? "events";
+  }
+  if (applied.caseDurationMin !== undefined || applied.caseDurationMax !== undefined) {
+    const unit = durationFormUnit([applied.caseDurationMin, applied.caseDurationMax]);
+    const shown = (value: number | undefined) => value === undefined ? "" : formNumber(value / UNIT_SECONDS[unit]);
+    seed.caseDurationMin = shown(take("caseDurationMin"));
+    seed.caseDurationMax = shown(take("caseDurationMax"));
+    seed.caseDurationUnit = unit;
+  }
+  if (applied.maxCases !== undefined) seed.maxCases = count(take("maxCases"));
+  if (applied.minLength !== undefined) seed.minLength = count(take("minLength"));
+  if (applied.maxLength !== undefined) seed.maxLength = count(take("maxLength"));
+  if (applied.reworkActivity) {
+    seed.reworkActivity = take("reworkActivity");
+    seed.reworkMin = count(take("reworkMin")) ?? "";
+  }
+  if (applied.betweenStart && applied.betweenEnd) {
+    seed.betweenStart = take("betweenStart");
+    seed.betweenEnd = take("betweenEnd");
+  }
+  if (applied.noiseThreshold !== undefined) seed.noiseThreshold = formNumber(take("noiseThreshold") as number);
+  return { seed, carried: rest as Options };
+}
+
+/** Whether carried options hold anything the form's Apply would send. */
+export function hasCarriedOptions(carried: Options): boolean {
+  return Object.keys(carried).length > 0;
+}
+
+/** Carried options without their filters (Clear filters keeps miner settings). */
+export function carriedWithoutFilters(carried: Options): Options {
+  const kept: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(carried)) {
+    if (hasActiveMinerOptions({ [key]: value } as MinerOptions)) kept[key] = value;
+  }
+  return kept as Options;
+}
+
+/** The form's options with the carried ones filled in where the form sets nothing. */
+export function withCarriedOptions<T extends Options>(options: T, carried: Options): T {
+  const merged = { ...options } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(carried)) if (merged[key] === undefined) merged[key] = value;
+  return merged as T;
+}

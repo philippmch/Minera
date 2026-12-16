@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LH (2026-11-05 to 2026-12-16, cloud container)
+## Review-fix loop, rounds T–LI (2026-11-05 to 2026-12-16, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,75 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LI, the twenty-ninth usability round: the standard log's model
+checks, and the Filters form after a reload. LH's CI run 49810020935 was
+still running at the start (Python and parity green).
+
+- BPIC 2012 "Check this model" on its Inductive model: 3,960 of 13,087
+  cases (3,789 paths) were set aside after the 60 s, and the same on POWL.
+  None of them deviates: they fit at cost 0, but the token replay's silent
+  routing does not find their runs, and the free-move walk of round LC
+  (furthest into the trace, then fewest silent moves) ran out of its states
+  among the interleavings of concurrent optional skips, so each went to the
+  less-memory Dijkstra (35,000 to 290,000 states, 0.3-0.8 s each, four at a
+  time). A second walk now fires only the silent moves that help the next
+  step: a silent transition helps an activity when tokens it produces can
+  reach, through silent transitions only, a place that activity's
+  transitions consume (the final marking at the end); the rest can wait
+  until they help (`conformance.cpp`, `free_walk(.., guided)`, tried after
+  the plain walk fails, 20,000 states). The 40 first set-aside paths: 1,000
+  to 8,500 states each, 0.44 s together instead of 37 s. In the app: BPIC
+  2012 Inductive and POWL align all 13,087 cases in 15-16 s; BPIC 2019
+  Inductive 11,969 of 11,973 in 26 s (11,851 before, the "deviating" 122 of
+  round LH were fitting ones), POWL 11,968 (11,834 before); Sepsis and BPIC
+  2020 unchanged. `minera_review_li_tests`: a short cut that strands a
+  token (the replay's route) and a 2^16-marking silent detour; with 5,000
+  states the log was not aligned before, now both cases fit along the chain.
+- Heuristics alignments stay slow where cases truly deviate: BPIC 2019
+  against its Heuristics net (121 places, 292 transitions, 250 silent)
+  aligns 236 of 11,973 cases in 60 s. pm4py's state-equation A* needs 8-10 s
+  per deviating case there (about 700 states each), so the reference would
+  take a day too; Minera's own state-equation A* solves a dense LP per state
+  (about 20 ms at this size, 11,449 LPs for 1,402 states) and does not reuse
+  the parent's solution as pm4py does (a child whose move the parent's LP
+  solution uses inherits the bound exactly). BPIC 2012 Heuristics: 3,703
+  cases set aside, also deviating ones.
+- Filters form after a reload: a reopened log re-applied its filters (round
+  LH) but the form started empty, so changing one field and applying dropped
+  the rest. The restored filters now fill the form (`filter-form-seed.ts`:
+  variants, start/end, one succession pair, one trace pattern, picked
+  variants, activity/resource/status chips including keep/remove cases,
+  time range, case duration in the largest unit that reads cleanly, length,
+  rework, between, noise threshold); those it cannot show are carried and
+  sent with the form's own options, listed in the form ("Also applied (kept
+  from before the page was reloaded, not shown below)") with "Remove these";
+  Clear filters keeps carried miner settings only.
+- Filter summary: trace patterns, eventually-follows pairs, rework, "the
+  steps from X to Y" and "the first N cases" have phrases of their own
+  instead of "N more filters".
+- Declare model: "Rules broken most often" lists the rules by the cases that
+  break them (template in words, count and share), above "Cases that break a
+  rule" (BPIC 2019 with "Rules most cases keep": non-coexistence of Create
+  Purchase Order Item and Vendor creates debit memo, 2,379 cases, 19.9%).
+- Durations pick their unit by the shown value: "2 days" beside "48 hours"
+  (47.9 h) in the timing table now reads "2 days" for both.
+- Looked at, not changed: BPIC 2012 view by view (1-2 s each, clustering
+  4 s), filtered CSV and XES export round trip (Sepsis, receipt: counts and
+  attributes kept), the backend-gone message, BPIC 2019's 30 MB opening answer
+  (Declare per-case deviations 12 MB; little gain for a local app).
+
+Checks: vitest 10,979/10,979 (270 files) incl. `tests/usability-li.test.ts`
+(`usability-ky` updated for the new filter phrases); tsc clean; full build +
+ctest 794/794 incl. `minera_review_li_tests` (the fast-path equivalence pins
+unchanged); fixture replay 2,673 unchanged.
+Harness: `review-harness/round-li/round-li.tgz`.
+
+Next round (LJ): keep walking. Ideas: the state-equation A* (reuse the
+parent's LP solution, a sparse or warm-started LP) so truly deviating cases
+on heuristics nets align (BPIC 2012/2019 Heuristics); the 4 BPIC 2019
+Inductive paths still set aside (a depth-first end phase in the guided
+walk); other first-visit flows on realistic CSV uploads.
 
 Round LH, the twenty-eighth usability round: a model that could not be
 aligned at all, and a reload that lost the open log. LG's CI run

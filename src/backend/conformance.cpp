@@ -4919,6 +4919,58 @@ class Aligner {
       }
       if (free_moves) {
         constexpr std::size_t kFreeWalkStates = 20'000;
+        // Round LI: the silent moves that can help the next step. A silent
+        // transition helps an activity when tokens it produces can reach,
+        // through silent transitions only, a place the activity's transitions
+        // consume (helps the end when they can reach the final marking).
+        // Every other silent move can wait until it helps, so a walk that
+        // fires only helpful ones skips the interleavings of unrelated
+        // concurrent skips that make the plain walk below run out of states
+        // (BPIC 2012 against its Inductive model: 3,789 paths that fit, each
+        // tens of thousands of states, none aligned in the app's 60 s).
+        const std::size_t place_count = final_.size();
+        std::unordered_map<std::size_t, std::vector<char>> helps_activity;
+        std::vector<char> helps_end;
+        const auto helpful_silent = [&](const std::vector<char>& targets) {
+          std::vector<char> reach = targets, helps(net_.transitions().size(), 0);
+          for (bool grown = true; grown;) {
+            grown = false;
+            for (std::size_t t = 0; t < net_.transitions().size(); ++t) {
+              const auto& tr = net_.transitions()[t];
+              if (!tr.silent() || helps[t]) continue;
+              bool feeds = false;
+              for (const std::size_t o : tr.outputs) feeds = feeds || (o < reach.size() && reach[o]);
+              if (!feeds) continue;
+              helps[t] = 1;
+              grown = true;
+              for (const std::size_t in : tr.inputs) if (in < reach.size()) reach[in] = 1;
+            }
+          }
+          return helps;
+        };
+        const auto helps = [&](std::size_t pos, std::size_t t) -> bool {
+          if (pos >= len) {
+            if (helps_end.empty()) {
+              std::vector<char> targets(place_count, 0);
+              for (std::size_t p = 0; p < place_count; ++p) targets[p] = final_[p] > 0;
+              helps_end = helpful_silent(targets);
+            }
+            return helps_end[t] != 0;
+          }
+          const std::size_t activity = *ids[pos];
+          auto found = helps_activity.find(activity);
+          if (found == helps_activity.end()) {
+            std::vector<char> targets(place_count, 0);
+            for (const auto& tr : net_.transitions())
+              if (!tr.silent() && *tr.activity == activity)
+                for (const std::size_t in : tr.inputs) if (in < place_count) targets[in] = 1;
+            found = helps_activity.emplace(activity, helpful_silent(targets)).first;
+          }
+          return found->second[t] != 0;
+        };
+        // One walk; `guided` fires only the silent moves that help.
+        const auto free_walk = [&](std::size_t walk_limit, bool guided) -> std::optional<ConfiguredOutcome> {
+
         struct WalkNode {
           State state;
           std::size_t parent = 0;
@@ -4942,10 +4994,6 @@ class Aligner {
         std::size_t walked = 0, walk_arcs = 0;
         std::optional<std::size_t> reached;
         State child;
-        // A variant the token replay did not fit seldom has a free run: a
-        // short look only, so a deviating log does not pay for it twice.
-        const std::size_t walk_limit =
-            std::min(replayed && replayed->empty() ? kFreeWalkStates / 10 : kFreeWalkStates, budget);
         while (!open.empty() && walked < walk_limit) {
           const auto entry = open.top();
           open.pop();
@@ -4957,6 +5005,7 @@ class Aligner {
             const auto& tr = net_.transitions()[t];
             const bool sync = !tr.silent() && pos < len && *tr.activity == *ids[pos];
             if (!sync && !tr.silent()) continue;
+            if (guided && !sync && !helps(pos, t)) continue;
             if (!enabled(nodes[entry.node].state, t)) continue;
             ++walk_arcs;
             child = nodes[entry.node].state;
@@ -4996,6 +5045,14 @@ class Aligner {
           result.primary.complete_moves = result.primary.moves;
           return result;
         }
+        return std::nullopt;
+        };
+        // A variant the token replay did not fit seldom has a free run: a
+        // short look only, so a deviating log does not pay for it twice.
+        if (auto walked = free_walk(
+                std::min(replayed && replayed->empty() ? kFreeWalkStates / 10 : kFreeWalkStates, budget), false))
+          return std::move(*walked);
+        if (auto walked = free_walk(std::min(kFreeWalkStates, budget), true)) return std::move(*walked);
       }
     }
     State node_state, fired, synced;  // reused buffers

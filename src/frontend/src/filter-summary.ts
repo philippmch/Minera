@@ -76,13 +76,20 @@ export function describeFilters(filters: FilterOptions): string[] {
   const pair = (text: string) => text.split(" -> ").join(" then directly ");
   for (const text of f.keepDirectlyFollows ?? []) phrases.push(`cases with ${pair(text)}`);
   for (const text of f.removeDirectlyFollows ?? []) phrases.push(`cases without ${pair(text)}`);
+  const later = (text: string) => text.split(" -> ").join(" then later ");
+  for (const text of f.keepEventuallyFollows ?? []) phrases.push(`cases with ${later(text)}`);
+  for (const text of f.removeEventuallyFollows ?? []) phrases.push(`cases without ${later(text)}`);
+  for (const text of f.tracePatterns ?? []) phrases.push(`cases ${f.tracePatternPositive === false ? "not " : ""}matching “${text}”`);
+  if (f.reworkActivity) phrases.push(`cases with ${names([f.reworkActivity], "")} at least ${count(f.reworkMin ?? 2)} times`);
+  if (f.betweenStart && f.betweenEnd) phrases.push(`the steps from ${names([f.betweenStart], "")} to ${names([f.betweenEnd], "")}`);
+  if (f.maxCases) phrases.push(`the first ${count(f.maxCases)} cases`);
   // Everything else the bar can set counts once each.
   const rest: unknown[] = [
-    f.variantMinCoverage, f.variantMaxCoverage, f.variantPercentage, f.maxCases, f.maxActivities,
-    f.relativeAttributeStake, f.attributeOccurrenceMin, f.reworkActivity, f.tracePatterns?.length,
-    f.admittedVariants?.length, f.prefixActivity, f.suffixActivity, f.betweenStart, f.activitySplit?.length,
+    f.variantMinCoverage, f.variantMaxCoverage, f.variantPercentage, f.maxActivities,
+    f.relativeAttributeStake, f.attributeOccurrenceMin,
+    f.admittedVariants?.length, f.prefixActivity, f.suffixActivity, f.activitySplit?.length,
     f.repetitionValue, f.consecutiveGrouping, f.timestampGrouping, f.segmentPrefixActivity, f.segmentSuffixActivity,
-    f.segmentBetweenStarts?.length, f.pathPredecessor, f.ltlVariant, f.keepEventuallyFollows?.length, f.removeEventuallyFollows?.length,
+    f.segmentBetweenStarts?.length, f.pathPredecessor, f.ltlVariant,
     f.keepActivities?.length, f.keepResources?.length, f.keepLifecycles?.length,
   ];
   for (const value of rest) if (value !== undefined && value !== "" && value !== 0) other += 1;

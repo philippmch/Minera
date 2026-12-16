@@ -2261,6 +2261,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 }
 .filters-chip:hover { border-color: var(--copper); }
 .filters-variant-pick { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin: 0 0 10px; font-size: 13px; }
+.filters-carried { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin: 0 0 12px; padding: 8px 10px; font-size: 13px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: 4px; }
 .variant-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 8px 12px; }
 .variant-actions .btn-ghost { font-size: 11px; }
 .filters-chip.unpicked { background: transparent; }

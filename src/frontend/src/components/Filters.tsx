@@ -1,6 +1,7 @@
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
-import { shownCasesText } from "../filter-summary";
+import { describeFilters, shownCasesText } from "../filter-summary";
+import { carriedWithoutFilters, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
@@ -175,6 +176,8 @@ interface FiltersProps {
   initialRemovedLifecycles?: string[];
   /** Steps named by activity and status when the bar mounts (set by the status notice). */
   initialActivityWithLifecycle?: boolean;
+  /** Filters applied before the bar mounted (a log reopened after a reload): the form starts with them. */
+  initialFilters?: FilterOptions & MinerOptions;
   /** The applied filters in words and the cases they left, shown under the bar while filters apply. */
   summary?: { shown: number; total: number; phrases: string[] };
   /** A variant picked in the Variants list to keep or remove; each new serial applies it. */
@@ -731,6 +734,7 @@ export function Filters({
   onExactEdit,
   initialRemovedLifecycles,
   initialActivityWithLifecycle,
+  initialFilters,
   summary,
   variantRequest,
   mapFilterRequest,
@@ -1469,7 +1473,7 @@ export function Filters({
         : undefined;
     const declareAutoSelectionActive =
       declareMinSupportRatio.trim() === "" && declareMinConfidenceRatio.trim() === "";
-    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(options);setOpen(false);};
+    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(withCarriedOptions(options, carried));setOpen(false);};
     emit({
       ...exactOptions,
       topVariants: toInt(topVariants),
@@ -1961,8 +1965,48 @@ export function Filters({
   };
   // "Clear filters" re-mines once the cleared fields have rendered (apply reads them).
   const [clearPending, setClearPending] = useState(false);
+  // A reopened log's filters fill the form, so Apply starts from them; those
+  // the form cannot show are carried along unchanged (and listed in the form).
+  const [carried, setCarried] = useState<FilterOptions & MinerOptions>({});
+  useEffect(() => {
+    if (!initialFilters) return;
+    const { seed, carried: rest } = filterFormSeed(initialFilters);
+    if (seed.topVariants !== undefined) setTopVariants(seed.topVariants);
+    if (seed.minFrequency !== undefined) setMinFrequency(seed.minFrequency);
+    if (seed.variantCoverage !== undefined) setVariantCoverage(seed.variantCoverage);
+    if (seed.variantMinCoverage !== undefined) setVariantMinCoverage(seed.variantMinCoverage);
+    if (seed.variantMaxCoverage !== undefined) setVariantMaxCoverage(seed.variantMaxCoverage);
+    if (seed.variantPercentage !== undefined) setVariantPercentage(seed.variantPercentage);
+    if (seed.startActivities !== undefined) { setStartActivities(seed.startActivities); setStartActivitiesPositive(seed.startActivitiesPositive ?? true); }
+    if (seed.endActivities !== undefined) { setEndActivities(seed.endActivities); setEndActivitiesPositive(seed.endActivitiesPositive ?? true); }
+    if (seed.succession) {
+      setSuccessionAction(seed.succession.action);
+      setSuccessionRelation(seed.succession.relation);
+      setSuccessionFrom(seed.succession.from);
+      setSuccessionTo(seed.succession.to);
+    }
+    if (seed.tracePattern !== undefined) { setTracePattern(seed.tracePattern); setTracePatternPositive(seed.tracePatternPositive ?? true); }
+    if (seed.variantLists) { setVariantLists(seed.variantLists); setVariantListsKeep(seed.variantListsKeep ?? true); }
+    if (seed.activities) { setActivityMode(seed.activityMode ?? "drop"); setRemoved(new Set(seed.activities)); }
+    if (seed.removedResources) setRemovedResources(new Set(seed.removedResources));
+    if (seed.removedLifecycles) setRemovedLifecycles(new Set(seed.removedLifecycles));
+    if (seed.activityWithLifecycle !== undefined) setActivityWithLifecycle(seed.activityWithLifecycle);
+    if (seed.timeFrom !== undefined) { setTimeFrom(seed.timeFrom); setTimeTo(seed.timeTo ?? ""); setTimeMode(seed.timeMode ?? "events"); }
+    if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
+    if (seed.maxCases !== undefined) setMaxCases(seed.maxCases);
+    if (seed.minLength !== undefined) setMinLength(seed.minLength);
+    if (seed.maxLength !== undefined) setMaxLength(seed.maxLength);
+    if (seed.reworkActivity !== undefined) { setReworkActivity(seed.reworkActivity); setReworkMin(seed.reworkMin ?? ""); }
+    if (seed.betweenStart !== undefined) { setBetweenStart(seed.betweenStart); setBetweenEnd(seed.betweenEnd ?? ""); }
+    if (seed.noiseThreshold !== undefined) setNoiseThreshold(seed.noiseThreshold);
+    setCarried(rest);
+    // Once, as the bar mounts (it is keyed per seed).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const carriedPhrases = describeFilters(carried);
   const clearLogFilters = () => {
     resetLogFilterFields();
+    setCarried((current) => carriedWithoutFilters(current));
     setClearPending(true);
   };
   useEffect(() => {
@@ -2142,6 +2186,7 @@ export function Filters({
     setOverlapEpsilon("0.00001");
     setOverlapStrict(false);
     setLtlValuesExact(literalFilterEditor("[]")); setLtlOptionsExact(literalFilterEditor(LTL_COMPLETE_EXAMPLE)); setPathsExact(literalFilterEditor("[]"));setHeuristicOptionsExact(literalFilterEditor(HEURISTIC_COMPLETE_EXAMPLE));setHeuristicExactKind("pairs"); setLtlExactKind("values");
+    setCarried({});
     onApply({});
   };
 
@@ -2330,6 +2375,12 @@ export function Filters({
 
       {open && (
         <div className="filters-body" ref={body}>
+          {carriedPhrases.length > 0 && (
+            <div className="filters-carried" role="note">
+              <span>Also applied (kept from before the page was reloaded, not shown below): {carriedPhrases.join(" · ")}</span>
+              <button type="button" className="btn-ghost" disabled={mining} onClick={() => { setCarried((current) => carriedWithoutFilters(current)); setClearPending(true); }}>Remove these</button>
+            </div>
+          )}
           <div className="filters-subhead">Variants</div>
           {variantLists.length > 0 && (
             <div className="filters-variant-pick">

@@ -135,7 +135,8 @@ export function longDuration(seconds: number): string {
   const units: [number, string][] = [[365.25 * 86400, "year"], [30.44 * 86400, "month"], [7 * 86400, "week"], [86400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
   if (seconds < 1) return seconds === 0 ? "0 seconds" : "under a second";
   // Days up to two weeks, then weeks to two months, and so on: no "0.3 years".
-  const [size, name] = units.find(([size]) => seconds >= size * 2) ?? units.find(([size]) => seconds >= size)!;
+  // Judged on the shown (rounded) value, so 47.9 hours reads "2 days" like 48.1 hours.
+  const [size, name] = units.find(([size]) => Math.round(seconds / size * 10) / 10 >= 2) ?? units.find(([size]) => seconds >= size)!;
   const value = seconds / size;
   const shown = value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
   return `${shown} ${name}${shown === "1" ? "" : "s"}`;
