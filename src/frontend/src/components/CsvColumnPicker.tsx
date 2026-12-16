@@ -11,6 +11,7 @@ export const CSV_PICKER_ROLES = [
   {key: "activityColumn", label: "Activity", hint: "what happened", required: true, native: ["activity", "concept:name"]},
   {key: "timestampColumn", label: "Timestamp", hint: "when it happened", required: true, native: ["timestamp", "time:timestamp"]},
   {key: "resourceColumn", label: "Resource", hint: "who did it (optional)", required: false, native: ["resource", "org:resource"]},
+  {key: "lifecycleColumn", label: "Lifecycle", hint: "start or complete of a step (optional)", required: false, native: ["lifecycle", "lifecycle:transition"]},
 ] as const;
 export type CsvPickerRole = typeof CSV_PICKER_ROLES[number]["key"];
 
@@ -60,7 +61,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (picked.timestampColumn === COMBINED_TIMESTAMP && split) {used.add(split.date); used.add(split.time);}
   for (const role of CSV_PICKER_ROLES) {
     const column = guessed[role.key];
-    if ((role.required || role.key === "resourceColumn") && !picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
+    if (!picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
   }
   return picked;
 }

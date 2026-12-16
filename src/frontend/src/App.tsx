@@ -1,5 +1,5 @@
 import { describeFilters } from "./filter-summary";
-import { csvNeedsColumnChoice } from "./csv-column-guess";
+import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
@@ -576,7 +576,14 @@ export default function App() {
           setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions});
           return;
         }
-        options = {...options, ...suggestCsvColumns(csvHeaderNames(csvHeader, usedDelimiter ?? ","))};
+        const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
+        options = {...options, ...suggestCsvColumns(names)};
+        // A lifecycle column under another name (Lebenszyklus, Event type) is found by its start/complete values.
+        if (!options.lifecycleColumn) {
+          const taken = new Set([options.caseColumn, options.activityColumn, options.timestampColumn, options.resourceColumn, "case_id", "activity", "timestamp", "resource", "case:concept:name", "concept:name", "time:timestamp", "org:resource"].filter((name): name is string => !!name));
+          const lifecycle = guessLifecycleColumn(names, csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), taken);
+          if (lifecycle) options = {...options, lifecycleColumn: lifecycle};
+        }
       }
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
         const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));

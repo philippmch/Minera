@@ -63,11 +63,23 @@ export function summarizeClusters(result: ProfileClusteringResult & { centroids:
   return result.clusters.map((members, k) => {
     const size = members.length, others = total - size;
     const traits: (ClusterTrait & { gap: number })[] = [];
+    const shares = (j: number) => {
+      const here = result.centroids[k]?.[j] ?? 0;
+      return { here, elsewhere: others > 0 ? (overall[j] * total - here * size) / others : here };
+    };
+    // A CSV keeps its activity column as an attribute too ("activity is X"
+    // beside X): the copy says nothing the activity does not.
+    const activityShares = new Map<string, { here: number; elsewhere: number }>();
+    result.feature_names.forEach((name, j) => { if (name.startsWith(`event:${activityKey}@`)) activityShares.set(name.slice(activityKey.length + 7), shares(j)); });
     labels.forEach((label, j) => {
       if (label === null) return;
-      const here = result.centroids[k]?.[j] ?? 0;
-      const elsewhere = others > 0 ? (overall[j] * total - here * size) / others : here;
+      const { here, elsewhere } = shares(j);
       if (!Number.isFinite(here) || !Number.isFinite(elsewhere) || here < -1e-9 || here > 1 + 1e-9) return;
+      const name = result.feature_names[j];
+      if (name.startsWith("event:") && !name.startsWith(`event:${activityKey}@`)) {
+        const same = activityShares.get(name.slice(name.indexOf("@") + 1));
+        if (same && Math.abs(same.here - here) < 1e-9 && Math.abs(same.elsewhere - elsewhere) < 1e-9) return;
+      }
       traits.push({ label, here: clamp(here), elsewhere: clamp(elsewhere), gap: here - elsewhere });
     });
     const pick = (sign: 1 | -1) => traits.filter(t => sign * t.gap >= minimumGap)
@@ -200,4 +212,14 @@ export function formatClusterNumber(value: number): string {
   if (magnitude >= 100) return Math.round(value).toLocaleString("en-US");
   if (magnitude >= 1) return value.toLocaleString("en-US", { maximumFractionDigits: 1 });
   return value.toLocaleString("en-US", { maximumSignificantDigits: 2 });
+}
+
+/**
+ * The attribute columns the backend left out of a profile clustering because they only number the cases (a ticket
+ * number column), read from its diagnostics message; pandas' own row and case numbers (@@index, @@case_index) are not
+ * named, as the person never saw them.
+ */
+export function leftOutIdentifiers(message: string): string[] {
+  const found = /; identifier columns left out: (.*?)(?:; |$)/.exec(message);
+  return found ? found[1].split(", ").filter(name => name && !name.startsWith("@@")) : [];
 }

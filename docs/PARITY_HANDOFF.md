@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LI (2026-11-05 to 2026-12-16, cloud container)
+## Review-fix loop, rounds T–LJ (2026-11-05 to 2026-12-16, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,74 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LJ, the thirtieth usability round: first visits with CSV exports as
+other tools write them. LI's CI run 49831512572: all six jobs green
+(Windows and macOS included).
+
+- Walked five CSV exports built from the pm4py test logs: BPIC 2012 as a
+  German export (semicolons, Windows-1252, "Fall-ID;Aktivität;Lebenszyklus;
+  Zeitstempel;Sachbearbeiter;Betrag (€)", day-first dates, decimal commas),
+  helpdesk with US dates ("10/9/2012 2:50 PM") and with day-first ones,
+  BPIC 2012 with "Started"/"Finished" columns, BPIC 2017 offers (193,849
+  events) and BPIC 2017 application (770,000 events, 58 MB). Delimiter,
+  encoding, date order, the start column and the column guesses all held.
+- A lifecycle column under another name ("Lebenszyklus", "Lifecycle State",
+  "Event type") was not read, so every step of BPIC 2012 counted up to three
+  times and the timing view had no step durations. The header names now
+  include more spellings (`app-logic.ts`), a column whose values are nearly
+  all lifecycle words (start, complete, schedule…) is found by its values
+  (`guessLifecycleColumn`, also when the file opens without the picker), and
+  the column picker has an optional "Lifecycle" role. The "Count each step
+  once" notice and the step durations then appear as for the XES log.
+- The numeric attribute filter listed every attribute (Accepted, Action,
+  EventOrigin); it now lists those whose values are numbers, with the
+  lowest and highest value as a hint (`numeric-attributes.ts`).
+- Opening BPIC 2017 application: 45 s in the browser, server stages 38 s.
+  The temporal profile (10 s) framed 512 cases at a time on one thread and
+  summed 37 million pairs in a map keyed by two copied strings. It now
+  frames the chunks on up to four threads (rows gathered in chunk order) and
+  sums by activity ids (a dense table up to 1,024 activities), entries
+  sorted by name as before: 4.5 s. The `/api/mine` answers of BPIC 2017
+  application, helpdesk and BPIC 2012 (start/end columns) are byte-identical
+  to the old server's apart from the run id.
+- Clustering a CSV upload split the cases by pandas' row and case numbers
+  ("@@index" was even left unscaled) and by a numeric case column: helpdesk
+  came out as three groups of 33% with the same path and "No activity or
+  attribute stands out". New `profile_skip_identifiers=true`
+  (`ProfileClusteringOptions::skip_identifiers`, reference engine, sent with
+  the app's scaling) leaves out "@@index", "@@case_index" and whole-number
+  columns with a different value in every case (20 or more cases), and names
+  them in the diagnostics message; the cards say "Left out of the grouping:
+  Ticket #". Helpdesk: 73% straight through, 17% with Wait, the rest. The
+  cards no longer repeat an activity through the CSV's copy of its activity
+  column ("activity is O_Cancelled" beside "O_Cancelled").
+- Looked at, not changed: BPIC 2017 application holds 4.2 GB after the open
+  (7.2 GB at the peak): the CSV import (1.8 GB), the Inductive preparation's
+  full copy (1.15 GB at the peak; `select_event_log_fields` sets each event's
+  activity source key to concept:name, so on a CSV whose activity column has
+  another name `prepared_log_is_identity` likely fails and the session keeps
+  the copy: not verified), token replay variant
+  collection (0.5 GB). The opening answer is 78 MB, 44 MB of it Declare
+  per-case deviations. Token replay of the Inductive net 5.3 s (all 15,930
+  cases distinct), Inductive 4.3 s, reading 5.9 s.
+
+Checks: vitest 10,985/10,985 (271 files) incl. `tests/usability-lj.test.ts`;
+tsc clean; full build + ctest 795/795 incl. `minera_review_lj_tests` (2,000-case
+temporal profile across chunks and threads; ticket numbers left out of the
+groups, a repeating amount kept); fixture replay 2,673 unchanged. The
+threaded chunk framing reads no caller thread state (day-first dates are
+scoped per column in the cell conversion): `/api/mine` answers on a German
+BPIC 2012 CSV (day-first "01.10.2011") and a UK helpdesk CSV ("09/10/2012")
+are identical to the single-threaded server's apart from the run id.
+Harness: `review-harness/round-lj/round-lj.tgz`.
+
+Next round (LK): keep walking. Ideas: let the Inductive preparation share
+the checked log when it only renames source keys (1.15 GB per CSV upload;
+check every consumer of `session_inductive_log` reads activities by
+concept:name first); the Declare per-case deviations in the opening answer
+(load on demand like the cases); German decimal commas ("20.000,00") read as
+numbers; token replay variant collection shared across the four models.
 
 Round LI, the twenty-ninth usability round: the standard log's model
 checks, and the Filters form after a reload. LH's CI run 49810020935 was

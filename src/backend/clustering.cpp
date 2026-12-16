@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <iomanip>
 #include <functional>
 #include <limits>
@@ -1253,6 +1254,57 @@ LogToFeaturesOptions reference_profile_features(const ProfileClusteringOptions& 
   return features;
 }
 
+// The numeric features that only number the rows or cases (see
+// ProfileClusteringOptions::skip_identifiers): pandas' "@@index" and
+// "@@case_index" columns, and an attribute whose value is a whole number,
+// different in every case (at least 20 of them). They are taken out of the
+// features and named in `dropped` (attribute keys, in feature order).
+void drop_identifier_features(LogToFeaturesResult& features, std::vector<std::string>& dropped) {
+  const auto& names = features.feature_names;
+  std::vector<char> drop(names.size(), 0);
+  for (std::size_t j = 0; j < names.size(); ++j) {
+    const auto colon = names[j].find(':');
+    if (colon == std::string::npos) continue;
+    const auto key = names[j].substr(colon + 1);
+    const auto prefix = names[j].substr(0, colon);
+    if (prefix != "event" && prefix != "trace") continue;
+    if (key == "@@index" || key == "@@case_index") {
+      drop[j] = 1;
+      continue;
+    }
+    if (key.find('@') != std::string::npos || features.trace_rows.size() < 20) continue;
+    std::unordered_set<double> seen;
+    bool identifier = true;
+    for (const auto& row : features.trace_rows) {
+      const auto* value = j < row.size() ? std::get_if<double>(&row[j]) : nullptr;
+      if (!value || !std::isfinite(*value) || *value != std::floor(*value) || !seen.insert(*value).second) {
+        identifier = false;
+        break;
+      }
+    }
+    if (identifier) drop[j] = 1;
+  }
+  if (std::none_of(drop.begin(), drop.end(), [](char d) { return d != 0; })) return;
+  std::vector<std::string> kept_names;
+  for (std::size_t j = 0; j < names.size(); ++j) {
+    if (drop[j]) dropped.push_back(names[j].substr(names[j].find(':') + 1));
+    else kept_names.push_back(names[j]);
+  }
+  for (auto& row : features.trace_rows) {
+    std::size_t out = 0;
+    for (std::size_t j = 0; j < row.size(); ++j)
+      if (j >= drop.size() || !drop[j]) row[out++] = std::move(row[j]);
+    row.resize(out);
+  }
+  features.feature_names = std::move(kept_names);
+}
+
+std::string join_names(const std::vector<std::string>& names) {
+  std::string out;
+  for (const auto& name : names) out += (out.empty() ? "" : ", ") + name;
+  return out;
+}
+
 }  // namespace
 
 ProfileClusteringResult reference_profile_clustering_result(
@@ -1268,9 +1320,11 @@ ProfileClusteringResult reference_profile_clustering_result(
     throw std::invalid_argument("profile clustering: trace bound exceeded");
   if (log.traces.size() < kmeans.cluster_count)
     throw std::invalid_argument("profile clustering: fewer traces than clusters");
-  const auto features = log_to_features(log, reference_profile_features(options));
+  auto features = log_to_features(log, reference_profile_features(options));
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
+  std::vector<std::string> identifiers;
+  if (options.skip_identifiers) drop_identifier_features(features, identifiers);
   std::vector<std::vector<double>> rows;
   rows.reserve(features.trace_rows.size());
   for (const auto& trace : features.trace_rows) {
@@ -1340,6 +1394,7 @@ ProfileClusteringResult reference_profile_clustering_result(
       std::to_string(kmeans.cluster_count) + ", random_state=" + std::to_string(kmeans.seed) +
       ") on TRACE_BASED features" +
       (options.scale_numeric ? "; numeric attributes rescaled to 0..1" : "") +
+      (identifiers.empty() ? std::string() : "; identifier columns left out: " + join_names(identifiers)) +
       (fitted.tie_dependent ? "; a decision sat on a distance tie, which the reference "
                               "breaks by its BLAS rounding" : "");
   return result;

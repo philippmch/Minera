@@ -489,6 +489,8 @@ export interface ProfileClusteringOptions {
   profile_feature_names?: string[];
   /** Rescale numeric attribute features to 0..1 before k-means (Minera's overview; the reference clusters raw values). */
   profile_scale_numeric?: boolean;
+  /** Leave out numeric features that only number the rows or cases (@@index, a ticket number column). */
+  profile_skip_identifiers?: boolean;
 }
 export interface ProfileClusteringResult {
   family: "PROFILE_CLUSTERING";

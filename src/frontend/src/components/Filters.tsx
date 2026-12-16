@@ -1,3 +1,4 @@
+import { numericAttributes } from "../numeric-attributes";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
@@ -1200,6 +1201,10 @@ export function Filters({
     setRemovedValues(new Set());
   };
   const selectedAttribute = attributes.find((a) => a.key === attributeKey);
+  // A range only makes sense over numbers; a restored key stays listed.
+  const numericChoices = numericAttributes(attributes);
+  const numericChoice = numericChoices.find((a) => a.key === numericAttributeKey);
+  const numericListed = numericAttributeKey && !numericChoice ? [...numericChoices.map((a) => a.key), numericAttributeKey] : numericChoices.map((a) => a.key);
 
   const pickCaseAttributeKey = (key: string) => {
     setCaseAttributeKey(key);
@@ -2685,7 +2690,7 @@ export function Filters({
             </>
           )}
 
-          {attributes.length > 0 && (
+          {numericListed.length > 0 && (
             <div className="filters-row">
               <label className="filters-field">
                 <span>Numeric attribute</span>
@@ -2694,9 +2699,9 @@ export function Filters({
                   onChange={(e) => setNumericAttributeKey(e.target.value)}
                 >
                   <option value="">off</option>
-                  {attributes.map((attribute) => (
-                    <option key={attribute.key} value={attribute.key}>
-                      {attribute.key}
+                  {numericListed.map((key) => (
+                    <option key={key} value={key}>
+                      {key}
                     </option>
                   ))}
                 </select>
@@ -2732,7 +2737,7 @@ export function Filters({
                 <input
                   type="number"
                   step="any"
-                  placeholder="unbounded"
+                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (lowest ${numericChoice.min})` : `unbounded (e.g. ${numericChoice.min})` : "unbounded"}
                   value={numericAttributeMin}
                   onChange={(e) => setNumericAttributeMin(e.target.value)}
                 />
@@ -2742,7 +2747,7 @@ export function Filters({
                 <input
                   type="number"
                   step="any"
-                  placeholder="unbounded"
+                  placeholder={numericChoice ? numericChoice.values.length >= numericChoice.distinct_values ? `unbounded (highest ${numericChoice.max})` : `unbounded (e.g. ${numericChoice.max})` : "unbounded"}
                   value={numericAttributeMax}
                   onChange={(e) => setNumericAttributeMax(e.target.value)}
                 />

@@ -6693,6 +6693,9 @@ ProfileClusteringOptions parse_profile_clustering_params(
   if (supplied("profile_scale_numeric"))
     options.scale_numeric = parse_boolean(require("profile_scale_numeric"),
                                           "profile_scale_numeric");
+  if (supplied("profile_skip_identifiers"))
+    options.skip_identifiers = parse_boolean(require("profile_skip_identifiers"),
+                                             "profile_skip_identifiers");
   return options;
 }
 

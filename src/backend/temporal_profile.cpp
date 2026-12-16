@@ -2,6 +2,10 @@
 #include "minera/activity_alias.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <exception>
+#include <mutex>
+#include <thread>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -2413,31 +2417,71 @@ std::optional<TemporalProfile> chunked_frame_temporal_profile(const EventLog& lo
   static const std::string kActivity = "concept:name";
   static const std::string kTime = "time:timestamp";
   constexpr std::size_t kChunk = 512;
-  FrameCases cases;
-  EventLog chunk;
-  chunk.attributes = log.attributes;
-  chunk.metadata = log.metadata;
-  for (std::size_t first = 0; first < log.traces.size(); first += kChunk) {
-    throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
-    const auto last = std::min(log.traces.size(), first + kChunk);
-    chunk.dataframe_columns = log.dataframe_columns;
-    chunk.traces.assign(log.traces.begin() + static_cast<std::ptrdiff_t>(first),
-                        log.traces.begin() + static_cast<std::ptrdiff_t>(last));
-    frame_event_log_in_place(chunk);
-    for (std::size_t t = 0; t < chunk.traces.size(); ++t) {
-      const auto& framed = chunk.traces[t];
-      const auto& original = log.traces[first + t];
-      for (std::size_t e = 0; e < framed.events.size(); ++e) {
-        const auto& event = framed.events[e];
-        const auto value = cell(chunk, framed, event, kTime);
-        if (!value || value->kind != python::Scalar::Kind::kDate) return std::nullopt;
-        if (!cell(chunk, framed, event, kActivity)) continue;
-        const Trace* group = cell(chunk, framed, event, kCase) ? &original : nullptr;
-        cases[group].push_back({value->date.seconds, value->date.nanoseconds, &original.events[e].activity,
-                                std::nullopt});
+  // Framing a chunk (a typed copy of its traces) is most of the work and
+  // each chunk stands alone, so a few threads frame them side by side; the
+  // rows are then gathered in chunk order, as one pass would list them
+  // (BPIC 2017 application, 770,000 events: about 7 s on one thread).
+  const std::size_t chunks = (log.traces.size() + kChunk - 1) / kChunk;
+  struct ChunkRows {
+    std::vector<std::pair<const Trace*, FrameProfileRow>> rows;
+    bool undated = false;
+  };
+  std::vector<ChunkRows> framed_chunks(chunks);
+  std::atomic<std::size_t> next{0};
+  std::atomic<bool> stop{false};
+  std::exception_ptr failure;
+  std::mutex failure_mutex;
+  // Only the calling thread asks `cancelled` (it may read the request's
+  // socket); the helpers stop when it does.
+  const auto work = [&](bool caller) {
+    try {
+      EventLog chunk;
+      chunk.attributes = log.attributes;
+      chunk.metadata = log.metadata;
+      for (std::size_t index = next++; index < chunks && !stop; index = next++) {
+        if (caller) throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
+        const std::size_t first = index * kChunk, last = std::min(log.traces.size(), first + kChunk);
+        auto& out = framed_chunks[index];
+        chunk.dataframe_columns = log.dataframe_columns;
+        chunk.traces.assign(log.traces.begin() + static_cast<std::ptrdiff_t>(first),
+                            log.traces.begin() + static_cast<std::ptrdiff_t>(last));
+        frame_event_log_in_place(chunk);
+        for (std::size_t t = 0; t < chunk.traces.size() && !out.undated; ++t) {
+          const auto& framed = chunk.traces[t];
+          const auto& original = log.traces[first + t];
+          for (std::size_t e = 0; e < framed.events.size(); ++e) {
+            const auto& event = framed.events[e];
+            const auto value = cell(chunk, framed, event, kTime);
+            if (!value || value->kind != python::Scalar::Kind::kDate) {
+              out.undated = true;
+              stop = true;
+              break;
+            }
+            if (!cell(chunk, framed, event, kActivity)) continue;
+            const Trace* group = cell(chunk, framed, event, kCase) ? &original : nullptr;
+            out.rows.push_back({group, {value->date.seconds, value->date.nanoseconds, &original.events[e].activity,
+                                        std::nullopt}});
+          }
+        }
       }
+    } catch (...) {
+      stop = true;
+      const std::lock_guard<std::mutex> lock(failure_mutex);
+      if (!failure) failure = std::current_exception();
     }
+  };
+  const std::size_t threads = std::min<std::size_t>(chunks, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 4));
+  std::vector<std::thread> helpers;
+  for (std::size_t i = 1; i < threads; ++i) helpers.emplace_back(work, false);
+  work(true);
+  for (auto& helper : helpers) helper.join();
+  if (failure) std::rethrow_exception(failure);
+  FrameCases cases;
+  for (auto& framed : framed_chunks) {
+    if (framed.undated) return std::nullopt;
+    for (auto& [group, row] : framed.rows) cases[group].push_back(std::move(row));
   }
+  framed_chunks.clear();
   auto ordered = frame_cases_ordered(cases);
   return frame_arithmetic_profile(ordered, cancelled, slots);
 }
@@ -2527,9 +2571,37 @@ TemporalProfile frame_arithmetic_profile(
     double sum = 0.0, compensation = 0.0;  // Kahan
     double mean = 0.0, squares = 0.0;      // Welford
   };
-  std::map<std::pair<std::string, std::string>, Sums> pairs;
-  const auto accumulate = [&](const std::string& source, const std::string& target, double value) {
-    auto& sums = pairs[{source, target}];
+  // Each activity name gets a small id once, and the pairs are summed by
+  // ids: a string-keyed map built two strings per pair (BPIC 2017: 37
+  // million pairs, 12 s of a 45 s open). The sums are taken in the same
+  // order, and the entries come out sorted by the names as before.
+  std::unordered_map<std::string_view, std::uint32_t> ids;
+  std::vector<const std::string*> names;
+  const auto id_of = [&](const std::string* name) {
+    const auto [at, added] = ids.try_emplace(std::string_view(*name), static_cast<std::uint32_t>(names.size()));
+    if (added) names.push_back(name);
+    return at->second;
+  };
+  for (auto& [case_id, rows] : ordered) {
+    (void)case_id;
+    for (const auto& row : *rows) id_of(row.activity);
+  }
+  const std::size_t width = names.size();
+  // A dense table up to 1,024 activities (40 MB at most); keyed by the id
+  // pair beyond.
+  const bool dense = width <= 1024;
+  std::vector<Sums> dense_sums(dense ? width * width : 0);
+  std::vector<bool> dense_seen(dense ? width * width : 0);
+  std::unordered_map<std::uint64_t, Sums> sparse_sums;
+  const auto accumulate = [&](std::uint64_t source, std::uint64_t target, double value) {
+    Sums* slot = nullptr;
+    if (dense && source < width && target < width) {
+      dense_seen[source * width + target] = true;
+      slot = &dense_sums[source * width + target];
+    } else {
+      slot = &sparse_sums[(source << 32) | target];
+    }
+    auto& sums = *slot;
     ++sums.count;
     const double y = value - sums.compensation;
     const double t = sums.sum + y;
@@ -2549,6 +2621,7 @@ TemporalProfile frame_arithmetic_profile(
     double value = 0.0;
   };
   std::vector<Deferred> deferred;
+  std::vector<std::uint32_t> row_ids;
   std::uint64_t visited = 0;
   for (auto& [case_id, rows] : ordered) {
     (void)case_id;
@@ -2567,6 +2640,8 @@ TemporalProfile frame_arithmetic_profile(
     // after it (round BL, observed black-box).
     const bool ranked = !rows->empty() && std::all_of(rows->begin(), rows->end(),
                                                       [](const Row& row) { return row.index.has_value(); });
+    row_ids.clear();
+    for (const auto& row : *rows) row_ids.push_back(id_of(row.activity));
     for (std::size_t i = 0; i < rows->size(); ++i)
       for (std::size_t j = ranked ? 0 : i + 1; j < rows->size(); ++j) {
         if ((++visited & 0xfffff) == 0) throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
@@ -2601,19 +2676,33 @@ TemporalProfile frame_arithmetic_profile(
                               source.activity, (*rows)[j].activity, value});
         } else {
           if (g_frame_pair_listener) (*g_frame_pair_listener)(source.row, (*rows)[j].row);
-          accumulate(*source.activity, *(*rows)[j].activity, value);
+          accumulate(row_ids[i], row_ids[j], value);
         }
       }
   }
   std::stable_sort(deferred.begin(), deferred.end(), [](const Deferred& left, const Deferred& right) {
     return std::tie(left.later, left.earlier) < std::tie(right.later, right.earlier);
   });
-  for (const auto& pair : deferred) accumulate(*pair.source, *pair.target, pair.value);
+  for (const auto& pair : deferred) accumulate(id_of(pair.source), id_of(pair.target), pair.value);
+  std::vector<std::tuple<const std::string*, const std::string*, const Sums*>> pairs;
+  if (dense)
+    for (std::size_t source = 0; source < width; ++source)
+      for (std::size_t target = 0; target < width; ++target)
+        if (dense_seen[source * width + target])
+          pairs.emplace_back(names[source], names[target], &dense_sums[source * width + target]);
+  for (const auto& [key, sums] : sparse_sums)
+    pairs.emplace_back(names[key >> 32], names[key & 0xffffffffu], &sums);
+  std::sort(pairs.begin(), pairs.end(), [](const auto& left, const auto& right) {
+    const int first = std::get<0>(left)->compare(*std::get<0>(right));
+    return first != 0 ? first < 0 : *std::get<1>(left) < *std::get<1>(right);
+  });
   TemporalProfile profile;
-  for (const auto& [key, sums] : pairs) {
+  profile.entries.reserve(pairs.size());
+  for (const auto& [source_name, target_name, sums_pointer] : pairs) {
+    const auto& sums = *sums_pointer;
     TemporalProfileEntry entry;
-    entry.source = key.first;
-    entry.target = key.second;
+    entry.source = *source_name;
+    entry.target = *target_name;
     entry.count = sums.count;
     entry.mean_seconds = sums.sum / static_cast<double>(sums.count);
     entry.standard_deviation_seconds =

@@ -115,6 +115,12 @@ struct ProfileClusteringOptions {
   // not outweigh the 0/1 activity and attribute features; the centroids are
   // then in that scale. Off by default (the reference clusters raw values).
   bool scale_numeric = false;
+  // Reference engine only (request profile_skip_identifiers=true): leave out
+  // the numeric features that only number the rows or cases (pandas'
+  // "@@index" and "@@case_index", a whole-number column with a different
+  // value in every case, such as a CSV's ticket number), which would
+  // otherwise split the cases into bands of their numbers. Off by default.
+  bool skip_identifiers = false;
 };
 
 struct ProfileClusteringDiagnostics {

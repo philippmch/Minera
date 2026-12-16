@@ -433,7 +433,7 @@ const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonl
   {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation", "aktivitat", "tatigkeit", "ereignis", "schritt", "vorgangsschritt", "activiteit", "actividad", "activite"]},
   {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime", "zeitstempel", "zeitpunkt", "datumuhrzeit", "erfasstam", "erstelltam", "datum", "tijdstempel", "tijdstip", "fechahora", "fecha", "horodatage", "dateheure"]},
   {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "userid", "performer", "performedby", "executedby", "handledby", "doneby", "assignee", "assignedto", "owner", "operator", "worker", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "sachbearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur"]},
-  {role: "lifecycleColumn", native: ["lifecycle", "lifecycle:transition"], common: ["lifecycle", "lifecycletransition", "transition"]},
+  {role: "lifecycleColumn", native: ["lifecycle", "lifecycle:transition"], common: ["lifecycle", "lifecycletransition", "lifecyclestate", "lifecyclestatus", "transition", "lebenszyklus", "levenscyclus", "ciclodevida", "cycledevie"]},
 ];
 
 /**

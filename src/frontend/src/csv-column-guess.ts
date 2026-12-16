@@ -80,7 +80,36 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && hinted(column.name, RESOURCE_HINT));
     guess.resourceColumn = people.sort((a, b) => a.index - b.index)[0]?.name;
   }
+  guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
+  if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
+}
+
+// The XES lifecycle transitions, and the plain words exports use for the start and end of a step.
+const LIFECYCLE_VALUE = /^(schedule[d]?|assign(ed)?|reassign(ed)?|start(ed)?|begin|resume[d]?|suspend(ed)?|complete[d]?|end(ed)?|finish(ed)?|withdraw[n]?|ate_abort|pi_abort|autoskip|manualskip|unknown)$/i;
+const LIFECYCLE_NAME = /lifecycle|lebenszyklus|levenscyclus|ciclo ?de ?vida|cycle ?de ?vie|transition/;
+
+/**
+ * The column that says whether an event starts, completes (or schedules, suspends…) its step, read from its values:
+ * nearly all of them lifecycle words, with at least two different ones or a lifecycle-like name. Exports name it
+ * "Lifecycle", "Lebenszyklus", "Event type" or "Status"; without it a step recorded as start and complete counts twice
+ * on the map and its duration is lost. Undefined when no column reads that way.
+ */
+export function guessLifecycleColumn(names: readonly string[], rows: readonly string[][], taken: ReadonlySet<string> = new Set()): string | undefined {
+  if (names.some(name => name === "lifecycle" || name === "lifecycle:transition")) return undefined;
+  let best: {name: string; score: number} | undefined;
+  names.forEach((name, index) => {
+    if (taken.has(name)) return;
+    const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
+    if (values.length < Math.max(1, rows.length * 0.5)) return;
+    const words = values.filter(value => LIFECYCLE_VALUE.test(value));
+    if (words.length < values.length * 0.95) return;
+    const distinct = new Set(words.map(value => value.toLowerCase())).size;
+    if (distinct < 2 && !hinted(name, LIFECYCLE_NAME)) return;
+    const score = distinct + (hinted(name, LIFECYCLE_NAME) ? 100 : 0);
+    if (!best || score > best.score) best = {name, score};
+  });
+  return best?.name;
 }
 
 /**
