@@ -2870,6 +2870,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .work-cursor { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 .work-axis { stroke: var(--line); }
 .work-hit { fill: transparent; }
+.work-hit-pick { cursor: col-resize; }
+.work-selection { fill: var(--accent); opacity: .12; pointer-events: none; }
+.work-strip { user-select: none; }
+.work-pick { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.work-pick p { margin: 0 0 6px; }
 .work-tick { font-family: var(--font-mono); font-size: 12px; fill: var(--muted); }
 .work-readout { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); margin: 6px 0; }
 .batch-list > .btn-ghost { justify-self: start; }

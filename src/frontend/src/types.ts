@@ -7041,9 +7041,17 @@ export interface TraceSummary {
   clock?: [number | null, number][];
   /** Round LM-C4: the first and last instant of the log (epoch ms); absent without times. */
   span_ms?: [number, number];
+  /**
+   * Round LM-C5: the CSV rows the import left out for their time, when the
+   * app's open asked (csv_drop_unreadable_times): empty or NA times, and times
+   * that could not be read with the first such text and its row.
+   */
+  untimed_rows?: UntimedRows;
   /** The server run holding the traces; GET /api/traces requires it back. */
   run_id?: string;
 }
+
+export interface UntimedRows { missing: number; unreadable: number; example?: string; example_row?: number }
 
 export function isTraceSummary(value: unknown, traceCount: number, eventCount: number): value is TraceSummary {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

@@ -1,5 +1,6 @@
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
-import {splitDateTimeColumns} from "./csv-date-time";
+import {splitDateTimeColumns, unixTimeUnit} from "./csv-date-time";
+import {zonedTimeText} from "./zoned-times";
 
 const DATE_LIKE = [
   // 2024-03-01, 2024/03/01 13:45, 2024-03-01T13:45:10.123+01:00
@@ -8,7 +9,8 @@ const DATE_LIKE = [
   /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?:[ T,]+\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s*[AaPp]\.?[Mm]\.?)?)?$/,
 ];
 
-export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern => pattern.test(value.trim()));
+// Round LM-C5: a time that names its zone ("2024-01-15 10:00:00 CET", Java's "Mon Jan 15 10:00:00 CET 2024") is a date too.
+export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern => pattern.test(value.trim())) || zonedTimeText(value) !== null;
 
 const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
 
@@ -37,7 +39,7 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
 const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
 const ACTIVITY_HINT = /activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
-const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure/;
+const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
 const END_HINT = /end|complete|finish|stop|ende|abschluss/;
 const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
@@ -64,6 +66,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const ordered = [...dates].sort((a, b) => Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     guess.timestampColumn = ordered[0]?.name;
+    // Round LM-C5: Unix times ("1293715920") under a time-like name ("created_at", "event_time"); a number column
+    // named otherwise (an order number of ten digits) is not taken for one.
+    guess.timestampColumn ??= free().find(column => hinted(column.name, TIME_HINT) && unixTimeUnit(rows, column.index) !== null)?.name;
   }
   // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
   const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5);

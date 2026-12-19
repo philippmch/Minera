@@ -184,6 +184,13 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
 
 const leftOut = new WeakMap<File, string[]>();
 
+/** Round LM-C5: a file rewritten from an opened one (its times made readable) names the same left-out columns. */
+export function keepLeftOutColumns(from: File, to: File): File {
+  const skipped = leftOut.get(from);
+  if (skipped) leftOut.set(to, skipped);
+  return to;
+}
+
 /**
  * Round LM-C4: the columns a Parquet file had that its table leaves out
  * (lists of records, lists in lists, maps of records); they were dropped

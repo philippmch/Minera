@@ -1,5 +1,8 @@
 import { describeFilters } from "./filter-summary";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
+import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
+import { withoutPreamble } from "./csv-preamble";
+import { untimedRowsText } from "./untimed-rows";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
@@ -33,6 +36,7 @@ import {
   type EventAttributeStat,
   type MineraExport,
   type OcelDiscoveryResult,
+  type UntimedRows,
 } from "./types";
 import { modelLayouts } from "./model-layouts";
 import { Sidebar, type SidebarDataset } from "./components/Sidebar";
@@ -47,7 +51,7 @@ import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
-import { leftOutColumns, openableLogFile, sourceDisplayName } from "./opened-log-file";
+import { keepLeftOutColumns, leftOutColumns, openableLogFile, sourceDisplayName } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -152,6 +156,7 @@ import {
   mineActiveDataset,
   requestOcelDiscovery,
   type FilterOptions,
+  type TimeFilterMode,
   type CsvOptions,
   type MinerOptions,
   type MineOptions,
@@ -179,7 +184,7 @@ import {
   ocelResultHasNoObjects,
   type Tab,
 } from "./app-logic";
-import { dataClock, logSpan } from "./log-clock";
+import { dataClock, logSpan, type LogClock } from "./log-clock";
 
 export default function App() {
   const [exactInspection,setExactInspection] = useState<ExactFilterRun|null>(null);
@@ -211,7 +216,7 @@ export default function App() {
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
-  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions} | null>(null);
+  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
   // The Process map's path detail (0-100%); null opens each log at its default (defaultPathDetail).
   const [pathDetail, setPathDetail] = useState<number | null>(null);
@@ -260,6 +265,14 @@ export default function App() {
     baseline?: KpiBaseline;
     /** Round LM-C4: the unfiltered log's first and last instant (epoch ms), for the time frame inputs. */
     span?: readonly [number, number] | null;
+    /**
+     * Round LM-C5: the unfiltered log's clock. A filtered log's clock knows only the offsets of the events it kept,
+     * so after a time frame of December the log's own first day (October, summer time) read an hour off, and a
+     * widened time frame was sent with the wrong offset.
+     */
+    clock?: LogClock;
+    /** Round LM-C5: the CSV rows the first open left out for their time. */
+    untimedRows?: UntimedRows;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -561,7 +574,7 @@ export default function App() {
     (async () => {
       // pm4py's OCEL XML/SQLite files become OCEL JSON and gzip CSV is
       // decompressed first, so neither reaches the CSV/XES path.
-      const file = opened = await openableLogFile(picked, controller.signal);
+      let file = opened = await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
       // through the local backend, and other files are mined as event logs.
@@ -569,7 +582,15 @@ export default function App() {
       // The first data rows confirm a delimiter other than the name's default when the header alone is ambiguous.
       // A .txt export (Excel's "Unicode Text", database dumps) is a table too, unless it holds XML.
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
-      const sample = isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : textSample !== null && !/^\s*</.test(textSample) ? textSample : null;
+      let sample = isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : textSample !== null && !/^\s*</.test(textSample) ? textSample : null;
+      // Round LM-C5: a title or "generated on" line above the header (report exports) is left out, so the header
+      // names the columns.
+      const preamble = sample === null ? null : withoutPreamble(file, sample, file.size > 1 << 16);
+      if (preamble) {
+        file = opened = keepLeftOutColumns(file, preamble.file);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
       csvHeader = sample === null ? null : csvHeaderLine(sample);
       if (!accepts()) return;
       let options: MineOptions = {...xesOptions, delimiter: sample === null || csvHeader === null ? delimiterForFile(file.name) : delimiterForHeader(file.name, csvHeader, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute, ...miningOptions};
@@ -588,7 +609,7 @@ export default function App() {
           }
           setPendingSourceFile(null);
           setError(null);
-          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions});
+          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped});
           return;
         }
         const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
@@ -598,6 +619,20 @@ export default function App() {
           const taken = new Set([options.caseColumn, options.activityColumn, options.timestampColumn, options.resourceColumn, "case_id", "activity", "timestamp", "resource", "case:concept:name", "concept:name", "time:timestamp", "org:resource"].filter((name): name is string => !!name));
           const lifecycle = guessLifecycleColumn(names, csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), taken);
           if (lifecycle) options = {...options, lifecycleColumn: lifecycle};
+        }
+      }
+      // Round LM-C5: times written with a zone name ("10:00:00 CET") or as Unix seconds/milliseconds are text or
+      // numbers to the CSV reader, so the log opened without durations (zone names only through the "Read the times as
+      // dates" offer); they are written as ISO times with their offsets before the first open instead (the same
+      // instants).
+      if (csvHeader !== null && options.miningInputFormat !== "table") {
+        const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
+        const column = options.timestampColumn ?? ["time:timestamp", "timestamp"].find(name => names.includes(name));
+        const rows = csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ","));
+        const rewrite = column ? timeColumnRewrite(rows, names.indexOf(column)) : null;
+        if (column && rewrite) {
+          file = opened = keepLeftOutColumns(file, await fileWithReadableTimes(file, usedDelimiter ?? ",", column, rewrite.convert));
+          if (!accepts()) return;
         }
       }
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
@@ -660,6 +695,8 @@ export default function App() {
           totalCases: analysis?.trace_count,
           baseline: analysis ? kpiBaseline(analysis) : undefined,
           span: analysis ? logSpan(analysis) : null,
+          clock: analysis ? dataClock(analysis) : undefined,
+          untimedRows: analysis?.trace_summary?.untimed_rows,
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
@@ -754,6 +791,14 @@ export default function App() {
   const findBatches = () => {
     if (!source) return;
     const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), batches: true, batchTimeOrder: true};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
+  // Round LM-C5: periods picked on the Work over time chart become the
+  // Filters panel's time frame (the other applied filters stay).
+  const keepPeriod = (timeFrom: string, timeTo: string, timeMode: TimeFilterMode) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), timeFrom, timeTo, timeMode};
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
@@ -1227,7 +1272,7 @@ export default function App() {
       ocelWorkspace,
     );
   }
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed /> : null;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} /> : null;
   if (!data || !layouts) {
     return (
       <>
@@ -1280,6 +1325,9 @@ export default function App() {
           </p>
         </div>
       )}
+      {source && !mining && shownTab === "log" && untimedRowsText(source.untimedRows) && (
+        <div className="lifecycle-steps-notice" role="status"><p>{untimedRowsText(source.untimedRows)} The other events opened; correct those times in the file to include them.</p></div>
+      )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
@@ -1301,7 +1349,7 @@ export default function App() {
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters)} : undefined}
           variantRequest={variantRequest}
           mapFilterRequest={mapFilterRequest}
-          clock={dataClock(data)}
+          clock={source.clock ?? dataClock(data)}
           span={source.span ?? logSpan(data)}
         />
       )}
@@ -1330,7 +1378,7 @@ export default function App() {
       )}
       {shownTab === "dotted" && (
         <main className="layout-log">
-          <WorkOverTimeView data={data} />
+          <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} busy={mining} />
           <DottedChartView data={data} />
           <PerformanceSpectrumView data={data} />
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />

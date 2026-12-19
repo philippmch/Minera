@@ -196,6 +196,7 @@
 #include "minera/time_analysis_workbench_json.hpp"
 #include "minera/structural_inputs_json.hpp"
 #include "minera/genetic_matrix_conversion.hpp"
+#include "minera/csv_untimed_rows.hpp"
 #include "../footprints/conformance_log_model.hpp"
 #include "../footprints/conformance_log_extensive.hpp"
 #include "../footprints/conformance_trace_extensive.hpp"
@@ -5947,6 +5948,18 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const minera::OmitAnalysisTraces omit_traces(!include_traces);
     // The app's answer also names its long lists by reference (round LK).
     const minera::CompactAnalysisLists compact_lists(!include_traces);
+    // Round LM-C5: the app's open leaves out a CSV row whose time cannot be
+    // read instead of refusing the file, and its answer names the rows left
+    // out for their time (a deliberate divergence like xes_keep_offsets; the
+    // default keeps pm4py's refusal and silent drops).
+    const bool drop_unreadable_times = active_source_supplied(request, "csv_drop_unreadable_times") && [&] {
+      const auto value = active_source_field(request, "csv_drop_unreadable_times");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("csv_drop_unreadable_times expects true or false");
+      return value == "true";
+    }();
+    std::optional<minera::CsvUntimedRowsScope> untimed_rows;
+    if (drop_unreadable_times) untimed_rows.emplace(true);
     const auto ticket = begin_active_mining(request);
     running_ticket = ticket;
     // GET /api/mine-progress reports these stages (kMineStages in all; the

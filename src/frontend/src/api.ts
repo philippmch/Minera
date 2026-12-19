@@ -1869,6 +1869,15 @@ export function keepsXesOffsets(fileName: string, options: MineOptions & MineRes
   return /\.xes(\.gz)?$/i.test(fileName) && !hasExactFilters(options) && options.miningInputFormat !== "table";
 }
 
+/**
+ * Whether the app's open of this file asks the server to leave out a CSV row
+ * whose time cannot be read ("unknown", "TBD") instead of refusing the whole
+ * file, and to name the rows left out for their time (round LM-C5).
+ */
+export function dropsUnreadableTimes(fileName: string, options: MineOptions & MineResponseOptions): boolean {
+  return !/\.(xes(\.gz)?|json|jsonocel)$/i.test(fileName) && !hasExactFilters(options) && options.miningInputFormat !== "table";
+}
+
 async function mineActiveDatasetOnce(
   file: File,
   options: MineOptions & MineResponseOptions = {},
@@ -1887,6 +1896,7 @@ async function mineActiveDatasetOnce(
   // +01:00/+02:00 reads on its own clock (the reference reads the wall clock
   // and labels it UTC; exact native-control mines keep that).
   if (keepsXesOffsets(file.name, options)) fields.push(["xes_keep_offsets", "true"]);
+  if (dropsUnreadableTimes(file.name, options)) fields.push(["csv_drop_unreadable_times", "true"]);
   for (const [name, value] of fields) {if (hasExactFilters(options)) appendNativeMultipartField(form, name, value); else form.append(name, value);}
   appendExactFilterFiles(form, options);
 

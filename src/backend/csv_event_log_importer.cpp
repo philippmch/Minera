@@ -1,4 +1,5 @@
 #include "minera/csv_event_log_importer.hpp"
+#include "minera/csv_untimed_rows.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/csv_date_order.hpp"
@@ -30,6 +31,20 @@
 #include "minera/timestamp.hpp"
 
 namespace minera {
+
+namespace {
+thread_local CsvUntimedRowsScope* g_csv_untimed_rows = nullptr;
+}  // namespace
+
+CsvUntimedRowsScope::CsvUntimedRowsScope(bool drop_unreadable)
+    : drop_unreadable_(drop_unreadable), previous_(g_csv_untimed_rows) {
+  g_csv_untimed_rows = this;
+}
+CsvUntimedRowsScope::~CsvUntimedRowsScope() { g_csv_untimed_rows = previous_; }
+CsvUntimedRowsScope* active_csv_untimed_rows_scope() { return g_csv_untimed_rows; }
+bool csv_drop_unreadable_times() { return g_csv_untimed_rows && g_csv_untimed_rows->drop_unreadable_; }
+CsvUntimedRows* csv_untimed_rows_record() { return g_csv_untimed_rows ? &g_csv_untimed_rows->rows_ : nullptr; }
+
 namespace {
 
 std::string trim(std::string value) {
@@ -3127,6 +3142,10 @@ CsvEventData import_csv_event_data_impl(
   };
   bool drop_untimed_rows = false;
   std::optional<std::pair<std::size_t, std::string>> first_unconverted_timestamp;
+  // Round LM-C5 (csv_untimed_rows.hpp): the app's open drops a row whose time
+  // cannot be read instead of refusing the file, and counts what it dropped.
+  const bool drop_unreadable = reference_batch && csv_drop_unreadable_times();
+  CsvUntimedRows* const untimed_record = reference_batch ? csv_untimed_rows_record() : nullptr;
   // to_datetime moves the whole column to nanoseconds when an ISO cell has
   // more than six fraction digits; a date outside that range then fails the
   // conversion and the column stays text.
@@ -3181,7 +3200,9 @@ CsvEventData import_csv_event_data_impl(
       poll();
       const auto& timestamp = row.event.timestamp;
       if (row.blank_timestamp) {
-        if (!first_unconverted_timestamp)
+        // Round LM-C5: with the app's csv_drop_unreadable_times a cell of only
+        // spaces is an empty time (its row is dropped), not a refusal.
+        if (!first_unconverted_timestamp && !drop_unreadable)
           first_unconverted_timestamp = std::make_pair(row.line_number, std::string{});
         continue;
       }
@@ -3195,7 +3216,7 @@ CsvEventData import_csv_event_data_impl(
       if (auto parsed = parse_timestamp(timestamp, row.padded_timestamp)) {
         drop_untimed_rows = true;
         note_timestamp(*parsed, row.line_number, timestamp);
-      } else if (!first_unconverted_timestamp)
+      } else if (!first_unconverted_timestamp && !drop_unreadable)
         first_unconverted_timestamp = std::make_pair(row.line_number, timestamp);
     }
   }
@@ -3215,7 +3236,11 @@ CsvEventData import_csv_event_data_impl(
     poll();
     const auto& case_id = case_ids[row.token];
     const auto& activity = activities[row.token];
-    if (!row_kept(row)) continue;
+    if (!row_kept(row)) {
+      // A row with a case and an activity left out for its empty or NA time.
+      if (untimed_record && case_id && activity) ++untimed_record->missing;
+      continue;
+    }
     if (timestamp_index) {
       // Decided per column after the scan; see apply below.
       const auto& timestamp = row.event.timestamp;
@@ -3225,6 +3250,16 @@ CsvEventData import_csv_event_data_impl(
         note_timestamp(*parsed, row.line_number, timestamp);
         timestamp_texts.push_back(std::move(parsed->text));
         ++parsed_timestamps;
+      } else if (drop_unreadable && drop_untimed_rows) {
+        // Round LM-C5: the column holds dates; this row's time is text they
+        // cannot read, so the row is left out (and named) instead of the file.
+        if (untimed_record) {
+          if (untimed_record->unreadable++ == 0) {
+            untimed_record->example = timestamp;
+            untimed_record->example_row = row.line_number;
+          }
+        }
+        continue;
       } else {
         timestamp_texts.emplace_back(std::nullopt);
         if (!first_bad_timestamp)

@@ -16010,6 +16010,77 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C5, the import/filter/statistics/export line after LM-C4 (run
+beside LR), walked with Playwright on pm4py's receipt (XES; browsers in UTC
+and Europe/Berlin), its interval log, and CSVs made from them the way
+exports come: a German Disco-style file (semicolons, "05.01.2015 09:00",
+Windows-1252), Unix seconds and milliseconds, a ticket report with title
+lines, times with zone names, and a file with 61 of 2,000 times empty, "n/a"
+or "unknown".
+
+- A time frame picked on the chart. Work over time only showed how busy the
+  process was; a press and drag across its days, weeks or months now picks
+  them ("6 Dec 2010 to 9 Jan 2011: 941 events, 180 cases active (123 of them
+  started and finished in these 5 weeks)") with "Keep the 180 cases active
+  in these 5 weeks" (the Filters panel's "cases touching it") and "Keep only
+  the events in these 5 weeks". The other applied filters stay and the
+  Filters form shows the time frame (the periods' first minute and last
+  second, sent on the log's clock: "2010-12-06T00:00:00+01:00";
+  `periodRange`, `periodRangeCounts` in `work-over-time.ts`, `keepPeriod` in
+  `App.tsx`).
+- After any filter the Filters panel took its clock from the filtered log,
+  which knows only the offsets of the events it kept: with a December time
+  frame on receipt the log's own first and last times read an hour off
+  ("2010-10-02 08:20" for 09:20) and a widened frame went out with the wrong
+  offset. The first open's clock is kept beside its span (`source.clock`).
+- Unix times: a timestamp column of seconds, milliseconds, microseconds or
+  nanoseconds since 1970 (database, telemetry and API exports) opened with
+  no times at all (numbers to the reader, as to pandas). Such a column
+  (whole numbers of one unit between 1990 and 2100, 80% of the sampled
+  values) is written as ISO UTC times before the first open
+  (`unixTimeUnit`, `timeColumnRewrite` in `csv-date-time.ts`), and the
+  column guess takes one under a time-like name ("created_at", "event_ts").
+- Zone-named times ("2024-01-15 10:00:00 CET", Java's "Mon Jan 15 10:00:00
+  CET 2024", "... Europe/Berlin") are now written with their offsets before
+  the first open as well, so the log opens with durations at once instead
+  of through LM-C4's "Read the times as dates" offer, and the column guess
+  reads them as dates.
+- Title lines above the header: a report export starting "Ticket
+  export;;;" / "Generated 2024-02-01 08:00;;;" / ";;;" offered "Ticket
+  export" and three unnamed columns in the picker and could not open. The
+  lines above the first fully named record are left out (when every line
+  above it fills at most half as many fields and the rows below have its
+  shape, and the first line does not read as a header under any delimiter;
+  `csv-preamble.ts`), and the picker names them ("The 2 lines above the
+  header were left out: “Ticket export”, “Generated 2024-02-01 08:00”").
+  None of the repository's 64 fixture CSVs is affected.
+- Unreadable times. One time pandas cannot read ("unknown", "TBD") refused
+  the whole file ("CSV row 9 has a timestamp 'unknown' ... cannot be parsed
+  as a date/time"), and rows with an empty or NA time were dropped without a
+  word (1,939 of 2,000 events opened as if complete). The app's open sends
+  `csv_drop_unreadable_times=true` (a deliberate divergence like
+  `xes_keep_offsets`; `CsvUntimedRowsScope` in `csv_untimed_rows.hpp`): such
+  rows are left out and the trace summary names them (`"untimed_rows":
+  {"missing": 21, "unreadable": 40, "example": "unknown", "example_row":
+  9}`); the Event log says "61 rows of the file were left out for their time:
+  21 had none and 40 had text that is not a date (like “unknown” in row 9)".
+  The default and the reference forms keep pm4py's refusal and silent drop,
+  so the fixture replay is unchanged.
+
+Checked, no change: the German Disco-style CSV (picker guesses Fall-ID,
+Aktivität, Endzeit, Bearbeiter; Timing reads Startzeit as the step starts),
+the interval log, the event list's trimmed millisecond digits (kept).
+
+Checks: vitest 11,088/11,088 (281 files) incl. `tests/usability-lmc5.test.ts`;
+tsc clean; full build + ctest 808/808 incl. `minera_review_lmc5_tests`;
+fixture replay 2,673 unchanged. Harness:
+`review-harness/round-lm-c5/round-lm-c5.tgz`.
+
+Ideas for LM-C6: business hours on the log's clock for offset logs (still
+UTC hours), a time frame picked on the dotted chart too, a header guess for
+sheets with two header rows (merged group titles), the unreadable-time
+rule for XES files (a date attribute pm4py cannot read).
+
 Round LM-C4, the import/filter/statistics/export line after LM-C3 (run
 beside LQ and LM-B3), walked with Playwright on pm4py's receipt and running
 example as XES (browsers in UTC, Europe/Berlin and America/New_York) and on

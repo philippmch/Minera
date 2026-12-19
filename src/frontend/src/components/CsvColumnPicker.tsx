@@ -5,6 +5,12 @@ import {utf8TableFile} from "../opened-log-file";
 import {guessCsvRoles} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 
+/** A skipped title line as read: its cells without the empty ones ("Ticket export;;;" reads "Ticket export"), cut at 80 characters. */
+const skippedText = (line: string) => {
+  const text = line.split(/[,;\t|]/).map(cell => cell.trim().replace(/^"|"$/g, "")).filter(Boolean).join(" ");
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+};
+
 /** The roles a CSV column can play when a log is opened, required ones first. */
 export const CSV_PICKER_ROLES = [
   {key: "caseColumn", label: "Case", hint: "groups the events of one case (order, ticket, patient)", required: true, native: ["case_id", "case:concept:name"]},
@@ -66,7 +72,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   return picked;
 }
 
-export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean}) {
+export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false, skippedLines = []}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+  /** Round LM-C5: the title lines found above the header and left out. */
+  skippedLines?: readonly string[]}) {
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
   const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
   useEffect(() => {
@@ -99,6 +107,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{file.name} · {preview.names.length} columns</span></div>
     <p>{split && `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `}{guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</p>
+    {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}
     <div className="query-options">
       {CSV_PICKER_ROLES.map(role => <label className="filters-field" key={role.key}><span>{role.label}</span>
         <select value={picked[role.key] ?? ""} onChange={event => setPicked(current => ({...current, [role.key]: event.target.value || undefined}))}>

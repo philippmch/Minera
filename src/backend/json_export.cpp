@@ -34,6 +34,7 @@
 #include <vector>
 
 #include "minera/version.hpp"
+#include "minera/csv_untimed_rows.hpp"
 
 namespace minera {
 namespace {
@@ -4853,6 +4854,19 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
     out << ", \"span_ms\": [" << milliseconds(first) << ", " << milliseconds(last) << ']';
   }
   write_trace_summary_clock(out, log);
+  // Round LM-C5: the rows the CSV import left out for their time, when the
+  // app's open asked to hear of them (csv_untimed_rows.hpp).
+  if (const auto* untimed = active_csv_untimed_rows_scope();
+      untimed && (untimed->rows().missing || untimed->rows().unreadable)) {
+    const auto& rows = untimed->rows();
+    out << ", \"untimed_rows\": {\"missing\": " << rows.missing << ", \"unreadable\": " << rows.unreadable;
+    if (rows.unreadable) {
+      out << ", \"example\": ";
+      write_json_string(out, rows.example);
+      out << ", \"example_row\": " << rows.example_row;
+    }
+    out << '}';
+  }
   // The server run these traces live in: GET /api/traces refuses another.
   if (!g_analysis_trace_run_id.empty()) {
     out << ", \"run_id\": ";
