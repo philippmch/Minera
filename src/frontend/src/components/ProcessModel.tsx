@@ -231,12 +231,15 @@ function ModelResult({
   const savedView = savedNet || minerId === "heuristic" || minerId === "inductive" && layouts.tree() !== null || minerId === "powl" && !!data.powl
     ? <AnalysisModelView minerId={minerId as ModelNet} title={`${groupName} · mined with this analysis (analysis settings)`} data={data} layouts={layouts} />
     : null;
+  // The analysis model's exports sit with it, shown only while no run of the chosen variant is: beside a run they
+  // read as that run's downloads but exported the other model (round LM-B).
+  const analysisModel = savedView ? <>{saved}{savedView}</> : savedView;
   if (minerId === "ilp" || minerId === "genetic")
     return <NativeDiscovery family={minerId} data={data} available={canExportPnml} mining={mining} onUseModel={onUseModel} />;
   if (minerId === "alpha" || minerId === "heuristic")
-    return <>{saved}<WorkflowDiscovery family={minerId} variant={variant.id as "classic"|"plus"|"plusplus"} savedView={savedView} data={data} available={canExportPnml} mining={mining} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout} onVariantChange={variantChanged} /></>;
+    return <WorkflowDiscovery family={minerId} variant={variant.id as "classic"|"plus"|"plusplus"} savedView={analysisModel} data={data} available={canExportPnml} mining={mining} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout} onVariantChange={variantChanged} />;
   if (minerId === "inductive" || minerId === "powl")
-    return <>{saved}<WorkflowDiscovery family={minerId} variant={workflowVariantOf(minerId, variant.id) as WorkflowVariant} savedView={savedView} data={data} available={canExportPnml} mining={mining} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout} onVariantChange={variantChanged} /></>;
+    return <WorkflowDiscovery family={minerId} variant={workflowVariantOf(minerId, variant.id) as WorkflowVariant} savedView={analysisModel} data={data} available={canExportPnml} mining={mining} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout} onVariantChange={variantChanged} />;
   if (minerId === "declare" || minerId === "log_skeleton")
     return <ConstraintDiscovery family={minerId} data={data} available={canExportPnml} mining={mining} onOpenLog={onOpenPlayout} onCheckDeclare={onCheckDeclare} />;
   if (minerId === "footprints" || minerId === "transition_system")

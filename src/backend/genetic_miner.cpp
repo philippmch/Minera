@@ -3,6 +3,10 @@
 #include "minera/cancellation.hpp"
 
 #include <algorithm>
+#include <thread>
+#include <mutex>
+#include <exception>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -514,17 +518,76 @@ GeneticMinerResult mine_genetic(const EventLog& event_log,
     population.push_back({std::move(candidate), 0.0});
   }
 
+  // The fitness log is prepared once; an individual of the last scored generation met again (the elite, a child
+  // equal to a parent) takes its fitness; the other replays of a generation run on up to four threads. The replay is
+  // the whole cost of a run: pm4py's defaults (500 individuals, 100 generations) took 4.4 minutes on receipt. Every
+  // candidate still counts toward max_states in order, so the bound, the diagnostics and the result are those of
+  // scoring each candidate afresh, one after another.
+  const auto fitness_log = reference_genetic_fitness_log(log.conformance_log);
+  using Known = std::map<Individual, double, bool (*)(const Individual&, const Individual&)>;
+  Known known(&individual_less);
   const auto evaluate = [&](std::vector<Scored>& candidates) {
-    for (auto& candidate : candidates) {
-      if (result.diagnostics.candidates_evaluated >= options.max_states) {
-        result.diagnostics.exhausted = true;
+    std::size_t limit = candidates.size();
+    std::vector<const Individual*> fresh;
+    std::set<const Individual*, bool (*)(const Individual*, const Individual*)> queued(
+        [](const Individual* a, const Individual* b) { return individual_less(*a, *b); });
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+      if (result.diagnostics.candidates_evaluated + i >= options.max_states) {
+        limit = i;
         break;
       }
+      // Polled once per counted candidate, as before the replays were shared: a cancel lands within a generation.
       throw_if_cancelled(options.cancelled, "genetic mining was cancelled");
-      candidate.fitness = reference_genetic_fitness(
-          to_reference_matrix(candidate.individual, log.names), log.conformance_log);
+      const auto& individual = candidates[i].individual;
+      if (!known.count(individual) && queued.insert(&individual).second) fresh.push_back(&individual);
+    }
+    std::vector<double> values(fresh.size(), 0.0);
+    std::atomic<std::size_t> next_index{0};
+    std::atomic<bool> stop{false};
+    std::exception_ptr failure;
+    std::mutex failure_mutex;
+    const auto work = [&]() {
+      for (;;) {
+        if (stop.load()) return;
+        const std::size_t k = next_index.fetch_add(1);
+        if (k >= fresh.size()) return;
+        try {
+          values[k] = reference_genetic_fitness(to_reference_matrix(*fresh[k], log.names), fitness_log);
+        } catch (...) {
+          const std::lock_guard<std::mutex> lock(failure_mutex);
+          if (!failure) failure = std::current_exception();
+          stop.store(true);
+          return;
+        }
+      }
+    };
+    {
+      const std::size_t hardware = std::max<std::size_t>(1, std::thread::hardware_concurrency());
+      const std::size_t helpers = fresh.size() < 64 ? 0 : std::min<std::size_t>(3, hardware - 1);
+      std::vector<std::thread> threads;
+      for (std::size_t t = 0; t < helpers; ++t) {
+        try {
+          threads.emplace_back(work);
+        } catch (...) {
+          break;  // fewer helpers; the calling thread takes the rest
+        }
+      }
+      work();
+      stop.store(true);
+      for (auto& thread : threads) thread.join();
+    }
+    if (failure) std::rethrow_exception(failure);
+    Known scored(&individual_less);
+    for (std::size_t k = 0; k < fresh.size(); ++k) scored.emplace(*fresh[k], values[k]);
+    for (std::size_t i = 0; i < limit; ++i) {
+      auto& candidate = candidates[i];
+      const auto found = scored.find(candidate.individual);
+      candidate.fitness = found != scored.end() ? found->second : known.at(candidate.individual);
+      scored.emplace(candidate.individual, candidate.fitness);
       ++result.diagnostics.candidates_evaluated;
     }
+    if (limit < candidates.size()) result.diagnostics.exhausted = true;
+    known = std::move(scored);
     std::sort(candidates.begin(), candidates.end(), [](const Scored& a, const Scored& b) {
       if (a.fitness != b.fitness) return a.fitness > b.fitness;
       return individual_less(a.individual, b.individual);

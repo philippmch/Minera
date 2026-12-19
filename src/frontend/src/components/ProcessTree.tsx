@@ -38,7 +38,12 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
     const xs = layout.nodes
       .filter((node) => node.y - node.h / 2 < layout.fit.y + height)
       .map((node) => node.x - node.w / 2);
-    setView(readableViewBox(layout.fit, rect, xs.length ? Math.min(...xs) - 40 + width / 2 : undefined));
+    // The root stays on the first screen (round LM-B): IMf's tree of receipt is wider to the left of its root
+    // than a screen, and opened on a deep left branch with the root and the first step off to the right.
+    const root = layout.nodes[0];
+    let left = xs.length ? Math.min(...xs) - 40 : undefined;
+    if (left !== undefined && root && root.x + root.w / 2 + 40 > left + width) left = root.x - width * 0.3;
+    setView(readableViewBox(layout.fit, rect, left !== undefined ? left + width / 2 : undefined));
   }, [layout]);
 
   // React attaches wheel listeners as passive; a manual non-passive listener is

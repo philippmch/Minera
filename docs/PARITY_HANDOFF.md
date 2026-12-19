@@ -15648,6 +15648,61 @@ export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
 
+Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
+alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
+closed, teleclaims, repair, billing, helpdesk and the running example.
+
+- The ILP Miner never answered on real logs: receipt (1,434 cases) ran
+  past 20 minutes, Sepsis past 10. Each causal pair's LP has one row per
+  distinct trace prefix (thousands) against twice as many variables as
+  activities, and the primal tableau pivoted through all of them under
+  Bland's rule. The pair LPs now go through their dual (`solve_through_dual`
+  in `ilp_reference.cpp`: a tableau of one row per variable, Dantzig's rule
+  with a switch to Bland, the primal point read from the artificial
+  columns' reduced costs and checked against every row and the dual value;
+  anything off falls back to the old solve). Receipt 0.09 s, Sepsis 0.25 s,
+  the app shows the net in 2 s. Parity bank: 353 exact nets equal, 795
+  tied (361 equal anyway, was 360), 0 failures; tied nets may differ from
+  before, as the contract allows. The miner now runs on its own when
+  picked, net first, settings folded below it.
+- The Genetic Miner took 261 s on receipt in the app (pm4py's 500 x 100).
+  It now scores the log's variants once (`reference_genetic_fitness_log`),
+  reuses the fitness of individuals already scored in the last generation
+  and replays new ones on up to four threads: 17 s, the same model, fitness
+  and evaluation count (compared byte for byte on receipt and in the app;
+  the max_states budget still counts every candidate).
+- An uploaded BPMN or PNML model aligned with the state-equation A* search
+  (receipt against its BPMN: 54 s); it now starts on the less-memory search
+  like mined models (1.1 s, same all-fit result).
+- "Check this model" (and checking an uploaded model) lands on alignments;
+  the methods sit as tabs above the result. Alignments hide the model's
+  silent steps unless asked ("Show the model's silent steps"), long labels
+  wrap, per-variant search counters moved to a tooltip.
+- IMf with pm4py's default noise 0 gave the same model as IM: the app's IMf
+  starts at noise 0.2 (`appWorkflowForm`; the reference-call form keeps
+  0) and names the run ("IMf · infrequent · noise 0.2"). Variant runs show
+  their actions (check, PNML, BPMN) above the graphs; the analysis model's
+  export panel shows only while no run replaced it. Brute-force POWL's
+  partition limit reads in words (`plainDiscoveryError`). Miner cards and
+  ILP/Genetic intros describe what you get in plain words; the ILP text no
+  longer promises that every case fits (receipt: 92.7 % of cases fit).
+  The process tree opens with its root in view.
+- Looked at, not changed: ILP nets come from rounding fractional LP optima
+  and can block cases or be unsound (repair: alignments unavailable, token
+  replay works), in the original solver too; Heuristics alignments on
+  Sepsis take 9 s with two cases set aside; token replay's variant list
+  says nothing about where a case deviates (one click to alignments now).
+
+Checks: `minera_review_lm_b_tests` (ILP on 600 varied traces in seconds,
+over 5 minutes before; places are optimal roundings; Genetic deterministic
+with exact budget counting), ctest, fixture replay (2,673 responses, 0
+changed), tsc, vitest incl. `tests/usability-lm-b.test.ts`. Harness:
+`review-harness/round-lm-b/round-lm-b.tgz`.
+
+Next discovery/conformance round: a feasible rounding among tied ILP optima
+(fewer blocked cases), where-it-deviates in the token replay variant list,
+the Heuristics alignment fallbacks on Sepsis.
+
 Round LM, the thirty-third usability round: object-centric logs past their
 first view. LL's CI run 49906520348: all six jobs green. Frontend only.
 

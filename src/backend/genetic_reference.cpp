@@ -437,15 +437,12 @@ bool plain_replay_event(const Event& event) {
          event.attributes.empty();
 }
 
-// The log's distinct activity sequences, each once (its first trace), and the
-// variant of every trace; empty when some event is not plain.
-struct GeneticReplayVariants {
-  EventLog log;
-  std::vector<std::size_t> trace_variant;
-};
+}  // namespace
 
-std::optional<GeneticReplayVariants> genetic_replay_variants(const EventLog& log) {
-  GeneticReplayVariants result;
+// The log's distinct activity sequences, each once (its first trace), and the
+// variant of every trace; the whole log when some event is not plain.
+ReferenceGeneticFitnessLog reference_genetic_fitness_log(const EventLog& log) {
+  ReferenceGeneticFitnessLog result;
   result.log.attributes = log.attributes;
   result.log.metadata = log.metadata;
   result.trace_variant.reserve(log.traces.size());
@@ -454,35 +451,35 @@ std::optional<GeneticReplayVariants> genetic_replay_variants(const EventLog& log
   for (const auto& trace : log.traces) {
     key.clear();
     for (const auto& event : trace.events) {
-      if (!plain_replay_event(event)) return std::nullopt;
+      if (!plain_replay_event(event)) {
+        ReferenceGeneticFitnessLog whole;
+        whole.log = log;
+        return whole;
+      }
       key.push_back(event.activity);
     }
     const auto [found, added] = variants.try_emplace(key, result.log.traces.size());
     if (added) result.log.traces.push_back(trace);
     result.trace_variant.push_back(found->second);
   }
+  result.by_variant = true;
   return result;
 }
 
-}  // namespace
-
-double reference_genetic_fitness(const ReferenceGeneticMatrix& matrix, const EventLog& log,
+double reference_genetic_fitness(const ReferenceGeneticMatrix& matrix,
+                                 const ReferenceGeneticFitnessLog& log,
                                  const ReferenceGeneticReplayOrder* order) {
   const auto petri = reference_genetic_petri_net(reference_genetic_net(matrix), order);
   ReplayFitnessOptions options;
   options.place_outgoing_transition_order = petri.outgoing_order;
   options.place_names = petri.place_names;
-  const auto variants = genetic_replay_variants(log);
-  if (!variants) {
-    const auto replay =
-        evaluate_replay_fitness(log, petri.net, ReplayFitnessVariant::TOKEN_BASED, options);
+  const auto replay =
+      evaluate_replay_fitness(log.log, petri.net, ReplayFitnessVariant::TOKEN_BASED, options);
+  if (!log.by_variant)
     return 0.4 * replay.average_trace_fitness + 0.6 * replay.percentage_fit_traces / 100.0;
-  }
   // Token replay of a trace depends only on its activity sequence, so each
   // variant is replayed once; the totals are then accumulated over every
   // trace in log order exactly as the whole-log replay accumulates them.
-  const auto replay = evaluate_replay_fitness(variants->log, petri.net,
-                                              ReplayFitnessVariant::TOKEN_BASED, options);
   // Without per-trace rows the replay stopped before any trace (an invalid
   // net or marking), and its result does not depend on the traces.
   if (!replay.token_result.trace_diagnostics)
@@ -491,14 +488,14 @@ double reference_genetic_fitness(const ReferenceGeneticMatrix& matrix, const Eve
   double fitness_sum = 0.0;
   std::size_t fitting = 0;
   TokenInteger produced = 0, consumed = 0;
-  for (const auto variant : variants->trace_variant) {
+  for (const auto variant : log.trace_variant) {
     const auto& row = rows.at(variant);
     fitting += row.trace_is_fit ? 1 : 0;
     fitness_sum += row.trace_fitness;
     produced += row.produced;
     consumed += row.consumed;
   }
-  const std::size_t trace_count = variants->trace_variant.size();
+  const std::size_t trace_count = log.trace_variant.size();
   double average_trace_fitness = 0.0, percentage_fit_traces = 0.0;
   if (trace_count > 0 && consumed > 0 && produced > 0) {
     average_trace_fitness = fitness_sum / double(trace_count);
@@ -507,14 +504,20 @@ double reference_genetic_fitness(const ReferenceGeneticMatrix& matrix, const Eve
   return 0.4 * average_trace_fitness + 0.6 * percentage_fit_traces / 100.0;
 }
 
+double reference_genetic_fitness(const ReferenceGeneticMatrix& matrix, const EventLog& log,
+                                 const ReferenceGeneticReplayOrder* order) {
+  return reference_genetic_fitness(matrix, reference_genetic_fitness_log(log), order);
+}
+
 ReferenceGeneticTournament reference_genetic_tournament(
     const std::vector<ReferenceGeneticMatrix>& population, const EventLog& log, bool sort,
     const std::vector<ReferenceGeneticReplayOrder>* orders) {
   ReferenceGeneticTournament result;
   std::vector<double> fitness;
+  const auto prepared = reference_genetic_fitness_log(log);
   for (std::size_t i = 0; i < population.size(); ++i)
     fitness.push_back(reference_genetic_fitness(
-        population[i], log, orders ? &orders->at(i) : nullptr));
+        population[i], prepared, orders ? &orders->at(i) : nullptr));
   for (std::size_t i = 0; i < population.size(); ++i) result.order.push_back(i);
   if (sort)
     std::stable_sort(result.order.begin(), result.order.end(),

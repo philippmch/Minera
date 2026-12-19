@@ -252,6 +252,12 @@ export function Conformance({
     setMethodId(id);
     setStep("result");
   };
+  // "Check this model" in the model table opens the model's alignments at once (round LM-B); the method tabs above
+  // the result switch to token replay, footprints or decisions.
+  const checkWithAlignments = (id: string) => {
+    setMinerId(id);
+    chooseMethod("alignments");
+  };
 
   const uploadModel = async (file: File, sourceId?: string, activityKey?: string, inferLegacyBoundaries?: boolean) => {
     if (!onCheckModel) return;
@@ -265,7 +271,7 @@ export function Conformance({
       setImported(result);
       setImportedAnalysisId(requestedAnalysis);
       setImportedGeneration((current) => current + 1);
-      chooseMiner(IMPORTED);
+      checkWithAlignments(IMPORTED);
     } catch (cause) {
       if (sequence === uploadSequence.current && requestedAnalysis === analysisIdentity.current.id) {
         const message = await withInputHints(cause instanceof Error ? cause.message : String(cause), [[file, "model"]]);
@@ -333,7 +339,7 @@ export function Conformance({
 
       {step === "miner" && (
         <div className="miner-step">
-          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={chooseMiner} initialRows={precomputedQualityRows(evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported)), data.conformance)} />
+          <ModelComparison key={`comparison-${analysisId}-${importedGeneration}`} models={evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported))} onRequestEvaluation={onRequestEvaluation} onCheck={checkWithAlignments} initialRows={precomputedQualityRows(evaluationModelIds(data, Boolean(currentImported || data.conformance?.imported)), data.conformance)} />
           <p className="miner-step-label">Step 1 — Model to check</p>
           <h2 className="miner-step-title">Choose a miner</h2>
           <div className="miner-cards">
@@ -412,6 +418,15 @@ export function Conformance({
         </div>
       )}
 
+      {step === "result" && minerId && method && (
+        <div className="map-mode conf-method-tabs" role="group" aria-label="Conformance method">
+          {CONFORMANCE_METHODS.map((m) => (
+            <button key={m.id} className={m.id === method.id ? "mode-btn active" : "mode-btn"} aria-pressed={m.id === method.id} title={m.description} onClick={() => chooseMethod(m.id)}>
+              {m.name}
+            </button>
+          ))}
+        </div>
+      )}
       {step === "result" &&
         minerId &&
         method &&
@@ -2281,15 +2296,15 @@ const ALIGNMENT_VARIANTS: { value: AlignmentVariant; label: string }[] = [
 ];
 
 /**
- * The alignment settings a model's view starts from. A supplied model aligns
- * with the reference's public default variant, state-equation A*, as the
- * backend does when no variant is given; discovered models keep the legacy
- * less-memory search their mined alignments were computed with.
+ * The alignment settings a model's view starts from: the less-memory search
+ * with legacy costs for every model, a supplied one included. Round AI started
+ * supplied models on the reference's public default (state-equation A*), but
+ * that search solves an LP per state: receipt against its own BPMN model took
+ * 54 s though every case fits, the less-memory search under a second (it walks
+ * a fitting case's token replay run). State-equation A* stays one setting away.
  */
-export function defaultAlignmentOptionsFor(minerId: string): Required<Pick<AlignmentOptions, "variant" | "cost_profile">> {
-  return minerId === IMPORTED
-    ? { ...DEFAULT_ALIGNMENT_OPTIONS, variant: "state_equation_a_star" }
-    : DEFAULT_ALIGNMENT_OPTIONS;
+export function defaultAlignmentOptionsFor(_minerId: string): Required<Pick<AlignmentOptions, "variant" | "cost_profile">> {
+  return DEFAULT_ALIGNMENT_OPTIONS;
 }
 
 function isDefaultAlignmentOptions(options: AlignmentOptions): boolean {
@@ -2468,9 +2483,9 @@ export function AlignmentNotice({
             <p>
               The {minerName} model isn't a <strong>sound workflow net</strong>:
               its end state can't be reached without leftover or duplicated
-              tokens. (The Alpha Miner produces this when concurrent activities
-              are the process's start or end points.) Optimal alignments require a
-              sound net.
+              tokens. (Nets from the Alpha and ILP Miners are often like this, for
+              example when parallel steps start or end the process.) Optimal
+              alignments require a sound net.
             </p>
           )}
           <p>
@@ -2578,6 +2593,10 @@ export function AlignmentResultView({
       : 1;
   const deviating = mostCasesFirst(alignments.variants.filter((v) => v.cost > 0));
   const [shownVariants, setShownVariants] = useState(VARIANT_PAGE);
+  // Silent (τ) moves are the model's own routing: hidden by default so the deviations stand out (round LM-B).
+  const [showSilent, setShowSilent] = useState(false);
+  const visibleMoves = (moves: AlignmentMove[]) => showSilent ? moves : moves.filter((move) => !alignmentMoveIsSilent(move));
+  const anySilent = alignments.variants.some((v) => v.moves.some(alignmentMoveIsSilent));
   const deviationRows = deviatingActivities(alignments.activity_deviations);
   const unaligned = alignments.unaligned_variants ?? [];
   const unalignedCases = alignments.unaligned_traces ?? unaligned.reduce((sum, v) => sum + v.count, 0);
@@ -2705,6 +2724,11 @@ export function AlignmentResultView({
           <span className="align-move sync">A</span> sync — log &amp; model agree
           <span className="align-move log">A</span> log only — inserted
           <span className="align-move model">A</span> model only — skipped
+          {anySilent && deviating.length > 0 && (
+            <label className="align-silent-toggle">
+              <input type="checkbox" checked={showSilent} onChange={(event) => setShowSilent(event.target.checked)} /> Show the model's silent steps (τ)
+            </label>
+          )}
         </div>
 
         {deviating.length === 0 ? (
@@ -2729,16 +2753,19 @@ export function AlignmentResultView({
                     >
                       {percent(variant.fitness)}
                     </span>
-                    <span className="variant-count">
+                    <span
+                      className="variant-count"
+                      title={alignmentDiagnosticItems(variant.diagnostics).map(([label, value]) => `${label}: ${numberFormat.format(value)}`).join("\n") || undefined}
+                    >
                       {numberFormat.format(variant.count)}{" "}
                       <small>
-                        {(share * 100).toFixed(1)}% · cost{" "}
+                        {variant.count === 1 ? "case" : "cases"} · {(share * 100).toFixed(1)}% · cost{" "}
                         {numberFormat.format(variant.cost)}
                       </small>
                     </span>
                   </div>
                   <div className="align-moves">
-                    {variant.moves.map((move, i) => {
+                    {visibleMoves(variant.moves).map((move, i) => {
                       const name = alignmentMoveLabel(move, data.activities);
                       return (
                         <span
@@ -2751,21 +2778,15 @@ export function AlignmentResultView({
                       );
                     })}
                   </div>
-                  {alignmentDiagnosticItems(variant.diagnostics).length > 0 && (
-                    <div className="align-variant-diagnostics">
-                      {alignmentDiagnosticItems(variant.diagnostics).map(([label, value]) => (
-                        <span key={label} title={label}>{label}: {numberFormat.format(value)}</span>
-                      ))}
-                    </div>
-                  )}
                   {(() => {
                     const alternatives = variant.alternatives ?? variant.optimal_alignments;
-                    return alternatives && alternatives.length > 0 ? (
+                    // One alternative is the alignment shown above: only further ones are worth a fold.
+                    return alternatives && alternatives.length > 1 ? (
                       <details className="align-alternatives">
                         <summary>{numberFormat.format(alternatives.length)} equal-optimal alignments (including primary)</summary>
                         {alternatives.map((moves, altIndex) => (
                           <div className="align-moves" key={altIndex}>
-                            {moves.map((move, i) => {
+                            {visibleMoves(moves).map((move, i) => {
                               const name = alignmentMoveLabel(move, data.activities);
                               const silent = alignmentMoveIsSilent(move);
                               return <span key={i} className={`align-move ${move.type}${silent ? " silent" : ""}`} title={silent ? "model (silent): τ" : `${move.type}: ${name}`}>{name}</span>;

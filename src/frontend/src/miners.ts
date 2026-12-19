@@ -47,8 +47,8 @@ export const MINER_GROUPS: MinerGroup[] = [
           "process tree that is always sound and perfectly fits the log.",
         artifact: "process-tree",
       },
-      {id:"imf",name:"IMf · infrequent",description:"Run infrequent Inductive discovery with its noise threshold, source selectors and native cut/fallthrough controls.",artifact:"process-tree"},
-      {id:"dfg",name:"IMd · DFG recursion",description:"Run the native graph-recursion variant and inspect its actual tree, converted net and model formats.",artifact:"process-tree"},
+      {id:"imf",name:"IMf · infrequent",description:"Like IM, but leaves out rare paths first (paths rarer than a fifth of the most frequent one, by default), so a few odd cases do not make the model a tangle. The model no longer fits every case.",artifact:"process-tree"},
+      {id:"dfg",name:"IMd · DFG recursion",description:"Cuts the directly-follows graph instead of the cases: fastest on very large logs, at the price of a looser model.",artifact:"process-tree"},
     ],
   },
   {
@@ -59,7 +59,7 @@ export const MINER_GROUPS: MinerGroup[] = [
     variants: [
       {
         id: "classic", name: "Classic",
-        description: "Run the native Classic Alpha algorithm over the active source and inspect its exact discovered workflow and exports.",
+        description: "The original Alpha algorithm: a Petri net from which activity follows which. Simple and fast, but it breaks on loops of one or two steps and on noise.",
         artifact: "petri-net",
       },
       {
@@ -85,7 +85,7 @@ export const MINER_GROUPS: MinerGroup[] = [
     variants: [
       {
         id: "plusplus", name: "Heuristics++",
-        description: "Run interval-aware discovery with native timing, concurrency, performance and resource/lifecycle selectors, then inspect the dependency and converted workflow models.",
+        description: "The newer Heuristic Miner: also reads start and end times, so overlapping steps show as parallel, and can show durations on the graph.",
         artifact: "dependency-graph",
       },
       {
@@ -113,13 +113,13 @@ export const MINER_GROUPS: MinerGroup[] = [
         id: "configured",
         name: "Maximal",
         description:
-          "Run native Maximal POWL discovery with independent source, filtering and order settings.",
+          "Groups the activities into the largest blocks it can order, so steps that happen in any order stay side by side. The usual choice.",
         artifact: "powl",
       },
-      {id:"tree",name:"Tree",description:"Discover the native POWL tree variant and retain its exact ordered structure and same-model exports.",artifact:"powl"},
-      {id:"brute_force",name:"Brute force",description:"Discover POWL through native partition search with an optional activity cap.",artifact:"powl"},
-      {id:"dynamic_clustering",name:"Dynamic clustering (frequency)",description:"Run native frequency-based dynamic clustering with filtering and order controls.",artifact:"powl"},
-      {id:"dynamic_clustering_plain",name:"Dynamic clustering (unweighted)",description:"Run the independent native unweighted dynamic-clustering implementation.",artifact:"powl"},
+      {id:"tree",name:"Tree",description:"A POWL model built like the Inductive Miner's process tree: sequences, choices, loops and parallel blocks only.",artifact:"powl"},
+      {id:"brute_force",name:"Brute force",description:"Tries every way of grouping the activities. Only for logs with a handful of activities: beyond about ten it has too many to try.",artifact:"powl"},
+      {id:"dynamic_clustering",name:"Dynamic clustering (frequency)",description:"Groups activities that usually happen together, weighing each path by how often it occurs.",artifact:"powl"},
+      {id:"dynamic_clustering_plain",name:"Dynamic clustering (unweighted)",description:"Groups activities that happen together, counting every distinct path once however often it occurs.",artifact:"powl"},
     ],
   },
   {
@@ -176,8 +176,8 @@ MINER_GROUPS.push({
 });
 
 MINER_GROUPS.push(
-  {id:"ilp",name:"ILP Miner",tagline:"Discover a workflow net with configurable integer region search.",variants:[{id:"classic",name:"Classic",description:"Configure activity and boundary labels, causal relations, filtering and search limits, then inspect and export the discovered net.",artifact:"petri-net"}]},
-  {id:"genetic",name:"Genetic Miner",tagline:"Evolve a causal matrix and inspect its converted workflow net.",variants:[{id:"classic",name:"Classic",description:"Configure population, generations, seed, evolutionary rates and input fields, then inspect the causal matrix and export its Petri net.",artifact:"petri-net"}]},
+  {id:"ilp",name:"ILP Miner",tagline:"Finds the places a Petri net needs by solving a linear program per pair of steps: precise, but dense on big logs.",variants:[{id:"classic",name:"Classic",description:"Mines a Petri net from the order in which the log's steps follow each other. Most cases run in it without deviation; its settings (noise, start and end names) fold below the model.",artifact:"petri-net"}]},
+  {id:"genetic",name:"Genetic Miner",tagline:"Evolves many candidate models and keeps the one that replays the log best. Slow; best on small logs.",variants:[{id:"classic",name:"Classic",description:"Runs a seeded evolution (population and generations adjustable) and shows the winning model as a Petri net.",artifact:"petri-net"}]},
 );
 
 export const DEFAULT_GROUP = MINER_GROUPS.find((group) => group.id === "inductive")!;

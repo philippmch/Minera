@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -185,6 +186,187 @@ LpResult solve_dense(const std::vector<double>& c, const std::vector<LpRow>& inp
   return result;
 }
 
+
+// The same LP through its dual, for problems with many rows and few
+// variables (a region LP has two variables per activity but a row per
+// distinct prefix of the log: Sepsis 36 variables, thousands of rows). The
+// primal tableau above is one row per constraint, so each of its pivots
+// touches rows x columns, both in the thousands; the dual's tableau has one
+// row per primal variable. Every constraint is written as a.x >= b (an
+// equality as two, the bounds as unit rows) with x free; the dual
+// min -b.y s.t. sum y_r a_r = c, y >= 0 is solved by a two-phase tableau
+// simplex (largest reduced cost first, Bland's rule after many pivots), and x
+// is read from the final reduced costs of its artificial columns. The result
+// is checked against every primal row and the optimal value; nullopt sends the
+// caller back to the primal method.
+std::optional<LpResult> solve_through_dual(const std::vector<double>& c,
+                                           const std::vector<LpRow>& input_rows,
+                                           const std::vector<double>& lo,
+                                           const std::vector<double>& hi,
+                                           const std::function<bool()>* cancelled) {
+  const std::size_t n = c.size();
+  for (std::size_t j = 0; j < n; ++j)
+    if (lo[j] > hi[j] + kEps) return LpResult{};
+  // Constraints a.x >= b, kept as sparse columns of the dual.
+  struct Column {
+    std::vector<std::pair<std::size_t, double>> entries;
+    double b = 0;
+  };
+  std::vector<Column> columns;
+  columns.reserve(2 * input_rows.size() + 2 * n);
+  auto add = [&](const std::vector<double>& a, double sign, double b) {
+    Column column;
+    for (std::size_t j = 0; j < n; ++j)
+      if (a[j] != 0) column.entries.emplace_back(j, sign * a[j]);
+    column.b = sign * b;
+    columns.push_back(std::move(column));
+  };
+  for (const auto& row : input_rows) {
+    if (row.sense != Sense::kLe) add(row.a, 1, row.b);
+    if (row.sense != Sense::kGe) add(row.a, -1, row.b);
+  }
+  for (std::size_t j = 0; j < n; ++j) {
+    if (lo[j] > -kInf) columns.push_back({{{j, 1.0}}, lo[j]});
+    if (hi[j] < kInf) columns.push_back({{{j, -1.0}}, -hi[j]});
+  }
+  const std::size_t m = columns.size();
+  const std::size_t width = m + n + 1;  // dual variables, artificials, right-hand side
+  const std::size_t rhs = m + n;
+  std::vector<double> tableau(n * width, 0.0);
+  std::vector<double> sign(n, 1.0);
+  for (std::size_t j = 0; j < n; ++j) sign[j] = c[j] < 0 ? -1.0 : 1.0;
+  for (std::size_t k = 0; k < m; ++k)
+    for (const auto& [j, value] : columns[k].entries) tableau[j * width + k] = sign[j] * value;
+  std::vector<std::size_t> basis(n);
+  for (std::size_t j = 0; j < n; ++j) {
+    tableau[j * width + m + j] = 1;
+    tableau[j * width + rhs] = sign[j] * c[j];
+    basis[j] = m + j;
+  }
+  std::vector<double> cost(width, 0.0);
+  auto price = [&](const std::vector<double>& objective) {
+    std::fill(cost.begin(), cost.end(), 0.0);
+    for (std::size_t k = 0; k < m + n; ++k) cost[k] = objective[k];
+    for (std::size_t i = 0; i < n; ++i) {
+      const double weight = objective[basis[i]];
+      if (weight == 0) continue;
+      const double* line = &tableau[i * width];
+      for (std::size_t k = 0; k < width; ++k) cost[k] -= weight * line[k];
+    }
+  };
+  auto pivot = [&](std::size_t row, std::size_t column) {
+    double* line = &tableau[row * width];
+    const double divisor = line[column];
+    for (std::size_t k = 0; k < width; ++k) line[k] /= divisor;
+    for (std::size_t i = 0; i < n; ++i) {
+      if (i == row) continue;
+      double* other = &tableau[i * width];
+      const double factor = other[column];
+      if (factor == 0) continue;
+      for (std::size_t k = 0; k < width; ++k) other[k] -= factor * line[k];
+      other[column] = 0;
+    }
+    const double factor = cost[column];
+    if (factor != 0) {
+      for (std::size_t k = 0; k < width; ++k) cost[k] -= factor * line[k];
+      cost[column] = 0;
+    }
+    basis[row] = column;
+  };
+  std::size_t pivots = 0;
+  const std::size_t bland_after = 50 * (n + 1) + 1000;
+  // Returns false when the objective is unbounded below.
+  auto run = [&](std::size_t allowed) -> bool {
+    for (;;) {
+      if (cancelled && (++pivots & 15u) == 0)
+        throw_if_cancelled(*cancelled, "ILP discovery was cancelled");
+      else if (!cancelled) ++pivots;
+      std::size_t entering = allowed;
+      if (pivots > bland_after) {
+        for (std::size_t k = 0; k < allowed; ++k)
+          if (cost[k] < -kEps) {
+            entering = k;
+            break;
+          }
+      } else {
+        double most = -kEps;
+        for (std::size_t k = 0; k < allowed; ++k)
+          if (cost[k] < most) {
+            most = cost[k];
+            entering = k;
+          }
+      }
+      if (entering == allowed) return true;
+      std::size_t leaving = n;
+      double best = kInf;
+      for (std::size_t i = 0; i < n; ++i) {
+        const double coefficient = tableau[i * width + entering];
+        if (coefficient <= kEps) continue;
+        const double ratio = tableau[i * width + rhs] / coefficient;
+        if (leaving == n || ratio < best - kEps ||
+            (ratio <= best + kEps && basis[i] < basis[leaving])) {
+          best = leaving == n ? ratio : std::min(best, ratio);
+          leaving = i;
+        }
+      }
+      if (leaving == n) return false;
+      pivot(leaving, entering);
+    }
+  };
+  std::vector<double> phase_one(m + n, 0.0);
+  for (std::size_t j = 0; j < n; ++j) phase_one[m + j] = 1;
+  price(phase_one);
+  run(m);
+  double infeasibility = 0;
+  for (std::size_t i = 0; i < n; ++i)
+    if (basis[i] >= m) infeasibility += tableau[i * width + rhs];
+  // An infeasible dual leaves the primal infeasible or unbounded: the primal
+  // method tells which.
+  if (infeasibility > 1e-7) return std::nullopt;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (basis[i] < m) continue;
+    for (std::size_t k = 0; k < m; ++k)
+      if (std::abs(tableau[i * width + k]) > kEps) {
+        pivot(i, k);
+        break;
+      }
+  }
+  std::vector<double> phase_two(m + n, 0.0);
+  for (std::size_t k = 0; k < m; ++k) phase_two[k] = -columns[k].b;
+  price(phase_two);
+  // An unbounded dual means an infeasible primal.
+  if (!run(m)) return LpResult{};
+  LpResult result;
+  result.status = LpStatus::kOptimal;
+  result.x.assign(n, 0.0);
+  for (std::size_t j = 0; j < n; ++j) result.x[j] = sign[j] * cost[m + j];
+  // Check the point: within its bounds, every row kept, and the dual's value.
+  const double scale = 1e-6;
+  for (std::size_t j = 0; j < n; ++j) {
+    if (result.x[j] < lo[j] - scale || result.x[j] > hi[j] + scale) return std::nullopt;
+    result.x[j] = std::clamp(result.x[j], lo[j], hi[j]);
+  }
+  for (const auto& row : input_rows) {
+    double lhs = 0, magnitude = 1;
+    for (std::size_t j = 0; j < n; ++j) {
+      lhs += row.a[j] * result.x[j];
+      magnitude += std::abs(row.a[j]);
+    }
+    const double tolerance = scale * magnitude;
+    if ((row.sense != Sense::kLe && lhs < row.b - tolerance) ||
+        (row.sense != Sense::kGe && lhs > row.b + tolerance))
+      return std::nullopt;
+  }
+  double dual_value = 0;
+  for (std::size_t i = 0; i < n; ++i)
+    if (basis[i] < m) dual_value += columns[basis[i]].b * tableau[i * width + rhs];
+  for (std::size_t j = 0; j < n; ++j) result.value += c[j] * result.x[j];
+  double magnitude = 1;
+  for (std::size_t j = 0; j < n; ++j) magnitude += std::abs(c[j]);
+  if (std::abs(result.value - dual_value) > scale * magnitude) return std::nullopt;
+  return result;
+}
+
 // Solves with the equality rows and lazily added inequality rows: the
 // relaxation is re-solved with every violated row until none is left.
 LpResult solve_generated(const std::vector<double>& c, const std::vector<LpRow>& fixed_rows,
@@ -304,6 +486,21 @@ RegionModel build_model(const std::vector<std::vector<std::string>>& wrapped, do
     if (seen_final.insert(row).second) model.final_rows.push_back({row, Sense::kEq, 0});
   }
   return model;
+}
+
+
+// One causal pair's region LP, solved whole through its dual. Any optimal
+// point is the reference's contract (its LP solver picks among tied optima,
+// see the parity tests); the primal method with lazily added prefix rows is
+// the fallback when the dual's answer does not check out. On Sepsis the
+// primal tableau (a row per distinct prefix) took over ten minutes, the dual
+// a third of a second.
+LpResult solve_pair(const RegionModel& model, const std::vector<double>& lo,
+                    const std::vector<double>& hi, const std::function<bool()>* cancelled) {
+  std::vector<LpRow> rows = model.final_rows;
+  rows.insert(rows.end(), model.prefix_rows.begin(), model.prefix_rows.end());
+  if (auto solved = solve_through_dual(model.objective, rows, lo, hi, cancelled)) return *solved;
+  return solve_generated(model.objective, model.final_rows, model.prefix_rows, lo, hi, cancelled);
 }
 
 std::pair<std::vector<double>, std::vector<double>> pair_bounds(const RegionModel& model,
@@ -519,8 +716,7 @@ ReferenceIlpNet reference_ilp_net(const std::vector<std::vector<std::string>>& t
     const std::size_t b = activity_index(model, consumer);
     const auto [lo, hi] = pair_bounds(model, a, b);
     throw_if_cancelled(options.cancelled, "ILP discovery was cancelled");
-    const auto result = solve_generated(model.objective, model.final_rows,
-                                        model.prefix_rows, lo, hi, &options.cancelled);
+    const auto result = solve_pair(model, lo, hi, &options.cancelled);
     if (result.status != LpStatus::kOptimal) continue;
     auto place = round_place(model, result.x);
     if (!found.insert(place).second) continue;

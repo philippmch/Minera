@@ -146,6 +146,22 @@ struct ReferenceGeneticPetriNet {
     const ReferenceGeneticMatrix& matrix, const EventLog& log,
     const ReferenceGeneticReplayOrder* order = nullptr);
 
+// A log prepared once for many fitness evaluations (a genetic run scores tens of
+// thousands of individuals against one log): its distinct activity sequences,
+// each with its first trace, and the sequence of every trace. When some event
+// carries more than its activity (by_variant false) the whole log is kept and
+// replayed as it is. The fitness is the same as reference_genetic_fitness on
+// the log.
+struct ReferenceGeneticFitnessLog {
+  bool by_variant = false;
+  EventLog log;                            // the variants, or the whole log
+  std::vector<std::size_t> trace_variant;  // per trace of the original log
+};
+[[nodiscard]] ReferenceGeneticFitnessLog reference_genetic_fitness_log(const EventLog& log);
+[[nodiscard]] double reference_genetic_fitness(
+    const ReferenceGeneticMatrix& matrix, const ReferenceGeneticFitnessLog& log,
+    const ReferenceGeneticReplayOrder* order = nullptr);
+
 // tournament(population, log, T, sort): fitness of every individual and,
 // when sorted, the population order by descending fitness (stable).
 struct ReferenceGeneticTournament {

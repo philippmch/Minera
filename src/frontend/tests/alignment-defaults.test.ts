@@ -2,15 +2,13 @@ import { describe, expect, it } from "vitest";
 import { defaultAlignmentOptionsFor } from "../src/components/Conformance";
 import { DEFAULT_ALIGNMENT_OPTIONS } from "../src/types";
 
-// Round AI: a supplied model's alignment view starts from the reference's
-// public default variant (state-equation A*), which the backend uses when the
-// request names none; the UI used to send less-memory Dijkstra for it.
+// Round AI started a supplied model on the reference's public default
+// (state-equation A*); round LM-B moved it back to the less-memory search,
+// which aligns fitting cases along their token replay (receipt against its own
+// BPMN model: 54 s -> under a second).
 describe("defaultAlignmentOptionsFor", () => {
-  it("starts an imported model on state-equation A*", () => {
-    expect(defaultAlignmentOptionsFor("imported")).toEqual({
-      ...DEFAULT_ALIGNMENT_OPTIONS,
-      variant: "state_equation_a_star",
-    });
+  it("starts an imported model on the less-memory search too", () => {
+    expect(defaultAlignmentOptionsFor("imported")).toEqual(DEFAULT_ALIGNMENT_OPTIONS);
   });
 
   it("keeps the less-memory default for discovered models", () => {

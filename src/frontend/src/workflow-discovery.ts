@@ -17,6 +17,20 @@ export interface WorkflowForm {
   caseId:string;conversion:"standard"|"transition_bordered";disableStrict:boolean;disableFallthroughs:boolean;multiprocessing:boolean;sortTime:boolean;
   filtering:"decreasing_factor"|"dynamic";filteringThreshold:string;orderRatio:string;bruteLimit:string;
 }
+/** The noise threshold the app starts IMf with. pm4py's default is 0, which mines exactly IM's model, so picking
+ * "IMf · infrequent" changed nothing; 0.2 (ProM's default) leaves out paths rarer than a fifth of the most frequent
+ * one at each cut. The field shows it and can be cleared. */
+export const APP_IMF_NOISE = "0.2";
+/** The discovery form the app opens a variant with: the request defaults, with IMf's noise threshold filled in. */
+export function appWorkflowForm(variant:WorkflowVariant="classic"):WorkflowForm {const form=defaultWorkflowForm(variant);return variant==="imf"?{...form,noise:APP_IMF_NOISE}:form;}
+/** A plain name for a run: the variant's label, and IMf's noise threshold when one was sent. */
+export function workflowRunLabel(family:WorkflowFamily,form:WorkflowForm):string {const label=WORKFLOW_VARIANTS[family].find(([value])=>value===form.variant)?.[1]??form.variant;const noise=form.noise.trim();return family==="inductive"&&form.variant==="imf"&&noise!==""?`${label} · noise ${noise}`:label;}
+/** A discovery error in the user's words where the engine's names a request parameter. */
+export function plainDiscoveryError(message:string):string {
+ const brute=/POWL brute force would enumerate (\d+) partitions of (\d+) activities/.exec(message);
+ if(brute){const ways=Number(brute[1]).toLocaleString('en-US');return `Brute force would have to try ${ways} ways of grouping this log's ${brute[2]} activities, too many to search. Choose Maximal or Dynamic clustering instead, or filter the log to fewer activities first.`;}
+ return message;
+}
 export function defaultWorkflowForm(variant:WorkflowVariant="classic"):WorkflowForm {return {variant,activity:"",timestamp:"",start:"",lifecycle:"",remove:false,maximumRows:"",dependency:"",and:"",frequency:"",minimumActivity:"",decoration:"frequency",aggregation:"mean",businessHours:false,slots:"",noise:"",loop:"",once:false,paths:"",connect:"native",decorationSelector:"",decorationValue:"",playoutTraces:"",playoutSteps:"",playoutSeed:"",caseId:"",conversion:"standard",disableStrict:false,disableFallthroughs:false,multiprocessing:false,sortTime:false,filtering:"decreasing_factor",filteringThreshold:"",orderRatio:"",bruteLimit:""};}
 const numeric=(value:string,name:string,integer=false):number|undefined=>{if(!value.trim())return undefined;const n=Number(value);if(!Number.isFinite(n)||(integer&&(n<0||!Number.isSafeInteger(n))))throw new Error(name+" must be a finite "+(integer?"non-negative integer":"number")+".");return n;};
 export function workflowQuery(family:WorkflowFamily,form:WorkflowForm,sourceId:string):URLSearchParams {
