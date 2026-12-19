@@ -217,6 +217,126 @@ void bind_imported_csv_source_selectors(const minera::CsvEventData& data,
       {"lifecycle", "lifecycle:transition"});
 }
 
+// Typed filter values matched as the app shows the cells (round LM-C; Philipp
+// on the friendly filters: "do as best"). pm4py compares a typed text with
+// the cell text, so "2" never finds a float cell "2.0", "true" never finds
+// "True" and "2011-10-11" never finds "2011-10-11 00:00:00". With
+// match_shown_values=true (the Filters panel sends it) a value the cells do
+// not hold verbatim becomes the cell text it equals as a number, a boolean
+// or a date and time; the expert and reference call forms stay strict.
+namespace shown_values {
+
+std::optional<double> number(std::string_view text) {
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+  if (text.empty() || text.size() > 64) return std::nullopt;
+  for (const char c : text)
+    if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '+' && c != 'e' && c != 'E') return std::nullopt;
+  const std::string copy(text);
+  char* end = nullptr;
+  const double value = std::strtod(copy.c_str(), &end);
+  if (end != copy.c_str() + copy.size() || !std::isfinite(value)) return std::nullopt;
+  return value;
+}
+
+std::optional<bool> boolean(std::string_view text) {
+  std::string lower;
+  for (const char c : text) if (!std::isspace(static_cast<unsigned char>(c))) lower += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  if (lower == "true") return true;
+  if (lower == "false") return false;
+  return std::nullopt;
+}
+
+// "YYYY-MM-DD[( |T)HH:MM[:SS[.fff]]][Z|+HH:MM]" as its wall time
+// "YYYY-MM-DD HH:MM:SS.fffffffff" and its offset ("" when none).
+std::optional<std::pair<std::string, std::string>> instant(std::string_view text) {
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+  while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+  const auto digits = [&](std::size_t at, std::size_t n) {
+    if (at + n > text.size()) return false;
+    for (std::size_t i = 0; i < n; ++i) if (!std::isdigit(static_cast<unsigned char>(text[at + i]))) return false;
+    return true;
+  };
+  if (!digits(0, 4) || text.size() < 10 || text[4] != '-' || !digits(5, 2) || text[7] != '-' || !digits(8, 2)) return std::nullopt;
+  std::string wall(text.substr(0, 10));
+  std::string clock = "00:00:00", fraction;
+  std::size_t at = 10;
+  if (at < text.size() && (text[at] == ' ' || text[at] == 'T')) {
+    if (!digits(at + 1, 2) || at + 3 >= text.size() || text[at + 3] != ':' || !digits(at + 4, 2)) return std::nullopt;
+    clock = std::string(text.substr(at + 1, 5)) + ":00";
+    at += 6;
+    if (at < text.size() && text[at] == ':') {
+      if (!digits(at + 1, 2)) return std::nullopt;
+      clock.replace(6, 2, text.substr(at + 1, 2));
+      at += 3;
+      if (at < text.size() && text[at] == '.') {
+        ++at;
+        while (at < text.size() && std::isdigit(static_cast<unsigned char>(text[at]))) fraction += text[at++];
+      }
+    }
+  }
+  while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+  std::string offset(text.substr(at));
+  if (offset == "Z" || offset == "+00:00" || offset == "-00:00" || offset == "+0000") offset = "+00:00";
+  else if (!offset.empty() && !((offset.size() == 6 && (offset[0] == '+' || offset[0] == '-') && offset[3] == ':') ||
+                                (offset.size() == 5 && (offset[0] == '+' || offset[0] == '-'))))
+    return std::nullopt;
+  if (offset.size() == 5) offset.insert(3, ":");
+  return std::pair{wall + " " + clock + (fraction.empty() ? "" : "." + fraction), offset};
+}
+
+bool equal_as_shown(std::string_view typed, std::string_view cell) {
+  if (const auto left = number(typed)) {
+    const auto right = number(cell);
+    return right && *left == *right;
+  }
+  if (const auto left = boolean(typed)) {
+    const auto right = boolean(cell);
+    return right && *left == *right;
+  }
+  if (const auto left = instant(typed)) {
+    const auto right = instant(cell);
+    // A value typed without an offset matches the shown wall time whatever the cell's offset.
+    return right && left->first == right->first && (left->second.empty() || left->second == right->second);
+  }
+  return false;
+}
+
+// The texts of `key`'s cells in the log: an event attribute of that key, else
+// the first-class field read under it (activity, resource, timestamp,
+// lifecycle) as the filters read them.
+std::set<std::string> cell_texts(const minera::EventLog& log, std::string_view key) {
+  std::set<std::string> texts;
+  const auto first_class = [&](const minera::Event& event) -> const std::string* {
+    const auto is = [&](std::string_view canonical, const std::string& source) {return (source.empty() ? canonical : std::string_view(source)) == key;};
+    if ((key.empty() || is("concept:name", event.activity_source_key)) && event.has_activity()) return &event.activity;
+    if (is("org:resource", event.resource_source_key) && event.has_resource()) return &event.resource;
+    if (is("time:timestamp", event.timestamp_source_key) && event.has_timestamp()) return &event.timestamp;
+    if (is("lifecycle:transition", event.lifecycle_source_key) && event.has_lifecycle()) return &event.lifecycle;
+    return nullptr;
+  };
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) {
+      bool found = false;
+      for (const auto& entry : event.attributes)
+        if (entry.key == key) {if (!entry.is_null) texts.insert(entry.value); found = true; break;}
+      if (!found)
+        if (const auto* value = first_class(event)) texts.insert(*value);
+    }
+  return texts;
+}
+
+// `typed` as the cell text it equals as shown; itself when the cells hold it
+// verbatim or none equals it.
+std::string as_cell_text(const std::string& typed, const std::set<std::string>& texts) {
+  if (texts.contains(typed)) return typed;
+  for (const auto& text : texts)
+    if (equal_as_shown(typed, text)) return text;
+  return typed;
+}
+
+}  // namespace shown_values
+
 minera::ActiveEventSource prepare_active_event_source(
     const httplib::Request& request, const std::string& bytes,
     const std::string& dataset, minera::MineParams& params,
@@ -337,10 +457,25 @@ minera::ActiveEventSource prepare_active_event_source(
     source = source.with_filters([&](const minera::EventLog& original) {
       // The log filters read the tagged log directly (a copy first cost a
       // copy of the whole log on every filtered re-mine).
-      auto log = params.filter.any() ? minera::filter_event_log(original, params.filter) : original;
+      const bool shown = active_source_field(request, "match_shown_values") == "true";
+      auto filter = params.filter;
+      if (shown && filter.attribute_value_repetition && !filter.attribute_value_repetition->value.empty()) {
+        auto& repetition = *filter.attribute_value_repetition;
+        const auto& named = repetition.attribute_key;
+        const std::string key = named == "activity" || named == "concept:name" ? std::string() : named;
+        repetition.value = shown_values::as_cell_text(repetition.value, shown_values::cell_texts(original, key));
+      }
+      auto log = filter.any() ? minera::filter_event_log(original, filter) : original;
       if (params.segment_enabled && params.segment) log = minera::filter_segments(log, *params.segment);
       if (params.path_enabled && params.path) log = minera::filter_adjacent_path(log, *params.path);
-      if (params.ltl_enabled && params.ltl) log = minera::filter_ltl_event_log(log, *params.ltl);
+      if (params.ltl_enabled && params.ltl) {
+        auto ltl = *params.ltl;
+        if (shown) {
+          const auto texts = shown_values::cell_texts(log, ltl.attribute_key);
+          for (auto& value : ltl.attribute_values) value = shown_values::as_cell_text(value, texts);
+        }
+        log = minera::filter_ltl_event_log(log, ltl);
+      }
       return log;
     }, referenced);
   }
@@ -489,7 +624,9 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
       ",\"checked_table\":" + same_as(checked, input, "input_before") +
       ",\"original_log\":" + original_log +
       ",\"checked_log\":" + same_as(log(source.checked_log_if_available()), original_log, "original_log") +
-      ",\"prepared_stream\":" + stream(source.checked_stream_if_available()) +
+      // A summary never writes the stream, so it does not build it either: the
+      // stream is built on first use and kept (2.4 GB on Road Traffic Fines).
+      ",\"prepared_stream\":" + stream(complete ? source.checked_stream_if_available() : nullptr) +
       ",\"prepared_lazy_table\":" + (source.checked_lazy_if_available() ? same_as(checked, checked, "checked_table") : "null") +
       (complete ? preview : ",\"detail\":\"summary\"") +
       ",\"original_table_origin\":" + active_source_quote(source.original_table_origin()) +

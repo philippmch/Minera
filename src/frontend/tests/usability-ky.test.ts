@@ -113,7 +113,7 @@ describe("the open log as CSV", () => {
     expect(csvField("a\nb")).toBe('"a\nb"');
     expect(exportBaseName("receipt.xes", true)).toBe("receipt - filtered");
     expect(exportBaseName("bpic2012.xes.gz", false)).toBe("bpic2012");
-    expect(exportBaseName("orders.xlsx.csv", true)).toBe("orders.xlsx - filtered");
+    expect(exportBaseName("orders.xlsx.csv", true)).toBe("orders - filtered");
   });
 });
 

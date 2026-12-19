@@ -376,6 +376,8 @@ export interface FilterOptions extends LtlFilterOptions {
   activitySplit?: string[];
   activitySplitSeparator?: string;
   activitySplitCutMode?: "this" | "next";
+  /** Typed LTL and repetition values also find number, boolean and date cells as shown ("2" finds 2.0); the Filters panel sets it. */
+  matchShownValues?: boolean;
   /** Keep whole cases whose target attribute/value count is in a range. */
   repetitionValue?: string;
   repetitionAttributeKey?: string;
@@ -843,6 +845,8 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     if (options.activitySplitCutMode)
       add("activity_split_cut_mode", options.activitySplitCutMode);
   }
+  if (options.matchShownValues && (options.repetitionValue !== undefined || options.ltlAttributeValues?.length) && !exactValues)
+    add("match_shown_values", "true");
   if (options.repetitionValue !== undefined) {
     add("repetition_value", options.repetitionValue);
     if (options.repetitionAttributeKey)

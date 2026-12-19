@@ -561,7 +561,9 @@ export default function App() {
       // through the local backend, and other files are mined as event logs.
       // CSV and TSV uploads take their delimiter from the header line (comma, semicolon, tab or pipe).
       // The first data rows confirm a delimiter other than the name's default when the header alone is ambiguous.
-      const sample = isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : null;
+      // A .txt export (Excel's "Unicode Text", database dumps) is a table too, unless it holds XML.
+      const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
+      const sample = isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : textSample !== null && !/^\s*</.test(textSample) ? textSample : null;
       csvHeader = sample === null ? null : csvHeaderLine(sample);
       if (!accepts()) return;
       let options: MineOptions = {...xesOptions, delimiter: sample === null || csvHeader === null ? delimiterForFile(file.name) : delimiterForHeader(file.name, csvHeader, csvDataRows(sample, file.size > 1 << 16)), xesActivityAttribute, ...miningOptions};

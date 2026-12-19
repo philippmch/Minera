@@ -50,6 +50,11 @@ constexpr std::uint64_t kMineSequentialBytesPerEvent = 7 * 1024;
 // Round KJ: measured about 0.7 KB per extra column at the peak of a 15-column
 // CSV (326k events); 2 KB refused logs that load in half the budget.
 constexpr std::uint64_t kMineBytesPerExtraColumn = 1024;
+// A CSV cell left empty costs far less than a filled one (round LM-C: Road
+// Traffic Fines, 16 columns of which 8.8 are filled a row, peaked at 11.6 KB
+// an event; BPIC 2017 offers, 10 filled columns, at 13.3 KB). A CSV is
+// planned by its filled cells a row, its empty ones at a quarter.
+constexpr std::uint64_t kMineBytesPerEmptyCell = 256;
 // Columns the per-event figure already includes.
 constexpr std::uint64_t kMineBaseColumns = 4;
 
@@ -115,21 +120,40 @@ struct MineSizeEstimate {
   bool known = false;  // false: the input was not pre-scanned (no check)
   std::uint64_t events = 0;
   std::uint64_t columns = 0;
-  std::uint64_t extra_columns() const {return columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;}
+  // CSV only: the filled cells of the data rows (cells_counted), so a sparse
+  // table is not planned as if every cell were filled.
+  bool cells_counted = false;
+  std::uint64_t filled_cells = 0;
+  // Further columns a row fills on average (rounded up); every column without counted cells.
+  std::uint64_t extra_columns() const {
+    if (cells_counted && events != 0) {
+      const auto filled = (filled_cells + events - 1) / events;
+      return filled > kMineBaseColumns ? filled - kMineBaseColumns : 0;
+    }
+    return columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
+  }
+  // What the further columns add to an event: a KB a filled column, a quarter
+  // KB an empty cell.
+  std::uint64_t column_bytes_per_event() const {
+    std::uint64_t bytes = kMineBytesPerExtraColumn * extra_columns();
+    if (cells_counted && events != 0 && columns * events > filled_cells)
+      bytes += (kMineBytesPerEmptyCell * (columns * events - filled_cells) + events - 1) / events;
+    return bytes;
+  }
   // The planned size of a mine with its model checks side by side.
   std::uint64_t side_by_side_bytes_for(std::uint64_t events) const {
-    const auto per_event = kMineBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
+    const auto per_event = kMineBytesPerEvent + column_bytes_per_event();
     if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
     return events * per_event;
   }
   // The planned size of a mine with its model checks two at a time.
   std::uint64_t two_at_a_time_bytes_for(std::uint64_t events) const {
-    const auto per_event = kMineTwoAtATimeBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
+    const auto per_event = kMineTwoAtATimeBytesPerEvent + column_bytes_per_event();
     if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
     return events * per_event;
   }
   std::uint64_t bytes_for(std::uint64_t retained_events) const {
-    const auto per_event = kMineSequentialBytesPerEvent + kMineBytesPerExtraColumn * extra_columns();
+    const auto per_event = kMineSequentialBytesPerEvent + column_bytes_per_event();
     if (retained_events != 0 && per_event > UINT64_MAX / retained_events) return UINT64_MAX;
     return retained_events * per_event;
   }
@@ -154,21 +178,25 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
   if (bytes.size() >= 3 && bytes.substr(0, 3) == "\xEF\xBB\xBF") i = 3;
   enum class Quote { kFieldStart, kUnquoted, kQuoted, kQuoteInQuoted };
   auto state = Quote::kFieldStart;
-  bool header_done = false, row_has_text = false, row_open = false;
-  std::size_t field = 0;
+  bool header_done = false, row_has_text = false, row_open = false, field_filled = false;
+  std::size_t field = 0, row_filled = 0;
+  estimate.cells_counted = true;
+  const auto end_field = [&] {if (field_filled) ++row_filled; field_filled = false;};
   const auto end_row = [&] {
+    end_field();
     ++field;
     if (row_has_text) {
       if (!header_done) {estimate.columns = field; header_done = true;}
-      else ++estimate.events;
+      else {++estimate.events; estimate.filled_cells += std::min<std::uint64_t>(row_filled, estimate.columns);}
     }
-    field = 0; row_has_text = false; row_open = false;
+    field = 0; row_filled = 0; row_has_text = false; row_open = false;
     state = Quote::kFieldStart;
   };
   for (; i < bytes.size(); ++i) {
     const char c = bytes[i];
     if (state == Quote::kQuoted) {
       if (c == '"') state = Quote::kQuoteInQuoted;
+      else field_filled = true;
       continue;
     }
     if (state == Quote::kQuoteInQuoted && c == '"') {state = Quote::kQuoted; continue;}
@@ -183,10 +211,10 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
       continue;
     }
     row_open = true;
-    if (c == delimiter) {++field; row_has_text = true; state = Quote::kFieldStart; continue;}
+    if (c == delimiter) {end_field(); ++field; row_has_text = true; state = Quote::kFieldStart; continue;}
     if (state == Quote::kFieldStart && c == '"') {state = Quote::kQuoted; row_has_text = true; continue;}
     state = Quote::kUnquoted;
-    if (c != ' ' && c != '\t') row_has_text = true;
+    if (c != ' ' && c != '\t') row_has_text = field_filled = true;
   }
   if (row_open || state != Quote::kFieldStart) end_row();
   return estimate;

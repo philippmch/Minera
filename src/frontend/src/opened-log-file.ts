@@ -6,6 +6,7 @@
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
+import { parquetCsv } from "./parquet-table";
 import { xlsxCsv } from "./xlsx-table";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "as_is";
@@ -109,6 +110,14 @@ export function unsupportedLogFileMessage(name: string): string | null {
  */
 export async function utf8TableFile(file: File): Promise<File> {
   const head = new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer());
+  // Excel's "Unicode Text" and some database exports write UTF-16: every
+  // character takes two bytes, half of them zero, which reads as valid UTF-8
+  // (columns not found). Its byte order mark, or zeros in every other byte, tells it apart.
+  const utf16 = utf16Order(head);
+  if (utf16) {
+    const text = new TextDecoder(utf16).decode(await file.arrayBuffer());
+    return new File([text.replace(/^\uFEFF/, "")], file.name, {type: file.type || "text/csv"});
+  }
   try {
     // stream: a multi-byte character cut at the end of the slice is not an error.
     new TextDecoder("utf-8", {fatal: true}).decode(head, {stream: true});
@@ -117,6 +126,19 @@ export async function utf8TableFile(file: File): Promise<File> {
     const text = new TextDecoder("windows-1252").decode(await file.arrayBuffer());
     return new File([text], file.name, {type: file.type || "text/csv"});
   }
+}
+
+/** "utf-16le" or "utf-16be" when the bytes are UTF-16 text (by its byte order mark, or by zero bytes in every other place), else null. */
+export function utf16Order(head: Uint8Array): "utf-16le" | "utf-16be" | null {
+  if (head.length >= 2 && head[0] === 0xff && head[1] === 0xfe) return "utf-16le";
+  if (head.length >= 2 && head[0] === 0xfe && head[1] === 0xff) return "utf-16be";
+  const pairs = Math.min(head.length >> 1, 512);
+  if (pairs < 4) return null;
+  let evenZero = 0, oddZero = 0;
+  for (let i = 0; i < pairs; i++) { if (head[2 * i] === 0) evenZero++; if (head[2 * i + 1] === 0) oddZero++; }
+  if (oddZero > pairs * 0.9 && evenZero === 0) return "utf-16le";
+  if (evenZero > pairs * 0.9 && oddZero === 0) return "utf-16be";
+  return null;
 }
 
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
@@ -136,6 +158,12 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const csv = await xlsxCsv(await file.arrayBuffer());
     signal?.throwIfAborted();
     return new File([csv], `${file.name}.csv`, { type: "text/csv" });
+  }
+  if (/\.parquet$/i.test(file.name)) {
+    // The table as the CSV pandas would write, row group by row group.
+    const { parts } = await parquetCsv(await file.arrayBuffer());
+    signal?.throwIfAborted();
+    return new File(parts, `${file.name}.csv`, { type: "text/csv" });
   }
   if (route === "gzip_table") {
     const name = file.name.replace(/\.gz$/i, "");

@@ -743,6 +743,13 @@ export function Filters({
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
   const body = useRef<HTMLDivElement>(null);
+  // After Apply the panel folds; a reader who applied from its bottom (or deep
+  // in the case list) is brought back to the summary of what is shown.
+  const root = useRef<HTMLElement>(null);
+  const revealSummary = () => requestAnimationFrame(() => {
+    const element = root.current;
+    if (element && element.getBoundingClientRect().top < 0) element.scrollIntoView?.({ block: "start" });
+  });
   // The tooltip follows the placeholder as it changes (for example the heuristic start-timestamp default); a title set
   // by the input itself is left alone.
   useEffect(() => { body.current?.querySelectorAll<HTMLInputElement>("input[placeholder], input[data-placeholder-title]").forEach(syncPlaceholderTitle); });
@@ -1478,7 +1485,7 @@ export function Filters({
         : undefined;
     const declareAutoSelectionActive =
       declareMinSupportRatio.trim() === "" && declareMinConfidenceRatio.trim() === "";
-    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(withCarriedOptions(options, carried));setOpen(false);};
+    const emit = (options:FilterOptions & MinerOptions) => {if(heuristicFullExact)for(const key of Object.keys(options))if(key.startsWith("heuristic")&&!key.startsWith("heuristic_")||["dependencyThreshold","andThreshold","minEdgeFrequency"].includes(key))delete (options as Record<string,unknown>)[key];onApply(withCarriedOptions(options, carried));setOpen(false);revealSummary();};
     emit({
       ...exactOptions,
       topVariants: toInt(topVariants),
@@ -1567,6 +1574,7 @@ export function Filters({
       activitySplit: activitySplitActivity ? [activitySplitActivity] : undefined,
       activitySplitSeparator: activitySplitActivity ? activitySplitSeparator : undefined,
       activitySplitCutMode: activitySplitActivity ? activitySplitCutMode : undefined,
+      matchShownValues: repetitionValue || (!ltlExactActive && ltlVariant && ltlAttributeValues.trim()) ? true : undefined,
       repetitionValue: repetitionValue || undefined,
       repetitionAttributeKey: repetitionValue ? repetitionAttributeKey || undefined : undefined,
       repetitionMin: repetitionValue && repetitionMin.trim() ? Number(repetitionMin) : undefined,
@@ -2358,7 +2366,7 @@ export function Filters({
     declareDirty || footprintsDirty || dfgDirty || correlationDirty || temporalDirty || ltlDirty;
 
   return (
-    <section className="filters reveal" onChangeCapture={()=>{if(ltlExactActive||heuristicExact.mode!=="omitted")onExactEdit?.();}}>
+    <section ref={root} className="filters reveal" onChangeCapture={()=>{if(ltlExactActive||heuristicExact.mode!=="omitted")onExactEdit?.();}}>
       <div className="filters-bar">
         <button
           className={open ? "filters-toggle open" : "filters-toggle"}

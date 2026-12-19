@@ -201,7 +201,7 @@ export function dfgErrorText(message: string): string {
   return text;
 }
 
-function DfgButton({ dataset, available = true }: { dataset: string; available?: boolean }) {
+function DfgButton({ dataset, available = true, filtered = false }: { dataset: string; available?: boolean; filtered?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [options, setOptions] = useState<DfgExportOptions>({});
@@ -225,8 +225,7 @@ function DfgButton({ dataset, available = true }: { dataset: string; available?:
     fetchDfg(options)
       .then((text) => {
         const blob = new Blob([text], { type: "text/plain" });
-        const base = dataset.replace(/\.[^.]+$/, "") || "log";
-        downloadBlob(blob, `${base}.dfg`);
+        downloadBlob(blob, `${exportBaseName(dataset, filtered)}.dfg`);
       })
       .catch((cause: Error) => setError(dfgErrorText(cause.message)))
       .finally(() => setBusy(false));
@@ -394,7 +393,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
         <XesButton dataset={data.dataset} available={available} filtered={logFiltered} />
-        <DfgButton dataset={data.dataset} available={available} />
+        <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input
           className="case-search"

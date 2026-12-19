@@ -17,7 +17,7 @@ const KIND_LABEL: Record<Exclude<Kind, "unknown">, string> = {
 };
 
 export function sniffInputKind(name: string, head: string): Kind {
-  if (/\.(?:gz|zip|xlsx?)$/i.test(name)) return "unknown";
+  if (/\.(?:gz|zip|xlsx?|parquet)$/i.test(name)) return "unknown";
   const text = head.replace(/^﻿/, "").trimStart();
   if (text.startsWith("{") || text.startsWith("[")) return "json";
   if (text.startsWith("<")) {

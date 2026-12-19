@@ -45,8 +45,12 @@ export function logCsvText(traces: readonly Trace[], activityNames: readonly str
   return lines.join("\r\n") + "\r\n";
 }
 
-/** "receipt.xes" -> "receipt - filtered" when filters were applied, else "receipt". */
+/** "receipt.xes" -> "receipt - filtered" when filters were applied, else "receipt"; a converted
+ * upload loses both extensions ("receipt.parquet.csv" -> "receipt"). */
 export function exportBaseName(dataset: string, filtered: boolean): string {
-  const base = dataset.replace(/\.gz$/i, "").replace(/\.[^.]+$/, "") || "log";
+  const known = /\.(?:gz|csv|tsv|txt|xes|parquet|xlsx|xlsm|json|jsonocel|xmlocel|sqlite3?)$/i;
+  let base = dataset.replace(/\.gz$/i, "").replace(/\.[^.]+$/, "");
+  while (known.test(base)) base = base.replace(known, "");
+  base ||= "log";
   return filtered ? `${base} - filtered` : base;
 }

@@ -5879,7 +5879,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // source preparation and the steps below consult are consulted here
     // without effect first. (The audit after them stays.)
     if (audit_fields) {
-      for (const char* name : {"mining_input_format", "mining_input_shape", "mining_selectors_json"}) audit_form_field(name);
+      for (const char* name : {"mining_input_format", "mining_input_shape", "mining_selectors_json", "match_shown_values"}) audit_form_field(name);
       auto probe = params;
       overlay_active_source_selectors(probe, minera::ActiveSourceSelectors{},
           [&](std::string_view key) {return active_source_supplied(request, key);});

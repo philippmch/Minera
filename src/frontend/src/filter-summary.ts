@@ -12,6 +12,12 @@ export function plainDuration(seconds: number): string {
   for (const [size, name] of units) {
     if (seconds < size && size !== 1) continue;
     const value = Math.round((seconds / size) * 100) / 100;
+    // 30 days reads as typed, not as 4.29 weeks: a value needing two decimals
+    // gives way to a whole number of a smaller unit.
+    if (Math.round(value * 10) !== value * 10) {
+      const whole = units.find(([smaller]) => smaller < size && seconds % smaller === 0);
+      if (whole) return `${count(seconds / whole[0])} ${whole[1]}s`;
+    }
     return `${count(value)} ${name}${value === 1 ? "" : "s"}`;
   }
   return `${seconds} seconds`;

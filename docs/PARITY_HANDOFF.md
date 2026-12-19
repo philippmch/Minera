@@ -15711,6 +15711,65 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C, a usability round run beside LM and LM-B (Philipp 2026-12-19:
+"cant you do more parallel?"): log import, filtering, the overview and the
+exports, walked with Playwright on pm4py's test logs (receipt, BPIC 2012,
+Road Traffic Fines as Parquet and CSV) and the CSV exports of round LJ.
+
+- Parquet logs were refused ("not an event log"), though pandas, Polars,
+  DuckDB and Spark write logs that way and pm4py ships three
+  (`tests/input_data/*.parquet`). A `.parquet` upload is now read in the
+  browser (`parquet-table.ts`, like the Excel reader of round KX) and handed
+  on as the CSV pandas would write: Snappy, gzip and zstd pages (`zstd.ts`, a
+  small RFC 8878 decoder: Polars writes zstd by default and browsers cannot
+  decompress it), data pages v1 and v2, dictionary, plain, RLE and delta
+  encodings, INT96, dates, UTC instants ("+00:00"), decimals; nested columns
+  are left out, Brotli/LZ4 and cut-off files get a message. pm4py's three
+  Parquet logs give pandas' values cell for cell; Road Traffic Fines (561,470
+  events) converts in about 2 s.
+- Road Traffic Fines was then refused on a 16 GB machine ("would need about
+  10,418 MiB"). Two causes: the mining answer's summary snapshot built the
+  source's event stream only to write null in its place (2.4 GB, kept for the
+  session; `active_source_snapshot_json` now asks for the stream only when it
+  writes it): held memory 7.0 -> 4.7 GB, answer identical; and the size check
+  planned every column of a sparse CSV as filled (16 columns, 8.8 filled a
+  row). `scan_csv_mine_size` now counts the filled cells, planning a KB a
+  filled column and a quarter KB an empty cell (`kMineBytesPerEmptyCell`):
+  the log opens in 37 s under an 8 GB budget, peak 6.5 GB. The CSV reader
+  itself keeps three copies at its peak (rows, columns, log; `EventAttribute`
+  is about 270 bytes): the next memory step.
+- Filters (Philipp's "do as best" on the open question of rounds JW/JS):
+  typed LTL values and the repeated-value filter now find number, boolean and
+  date cells as the app shows them ("35" finds 35.0, "true" finds True,
+  "2024-01-02" finds that midnight) when the Filters panel sends
+  `match_shown_values=true` (`shown_values` in `active_source_route.hpp`);
+  the expert and reference call forms keep pm4py's exact texts. The attribute
+  value chips already list the cells' own texts.
+- A filtered re-mine started from the bottom of the Filters panel (or deep in
+  the case list) ran with its progress out of sight: the status bar is
+  sticky and Apply brings the reader back to the filter summary. "30 days"
+  read "duration at least 4.29 weeks"; whole days now read as typed.
+- The overview showed counts only; the median case duration (computed for
+  every log) is a KPI now, with mean, shortest and longest on hover.
+- Excel's "Unicode Text" (.txt, UTF-16, tab-separated) failed with "CSV
+  column not found"; UTF-16 is decoded and .txt tables get the delimiter and
+  column guess of CSV files. Exports of converted uploads are named after the
+  original ("receipt.csv", not "receipt.parquet.csv"); the DFG download
+  follows the other exports' names. Event log case rows wrapped "events"
+  and cut the end time on BPIC 2012; they keep to one line now.
+
+Checked, no change: time-frame filters give the same cases in UTC and
+Europe/Berlin browsers (96 of 1,434 receipt cases in January 2011, checked
+against the XES); CSV, XES and DFG exports of BPIC 2012 (25 MB CSV in 0.4 s,
+79 MB XES in 1.9 s); the attribute value chips on float columns.
+
+Ideas for LM-C2: the CSV reader's three copies at its peak (Road Traffic
+6.5 GB); Parquet nested columns (lists) as text; an XES export that keeps
+the timestamp offset; the overview KPIs for a filtered log against the
+unfiltered one. Tests: `minera_server_review_lmc_tests`,
+`usability-lmc.test.ts`; fixtures `src/frontend/tests/fixtures/parquet`.
+Harness: review-harness/round-lm-c/round-lm-c.tgz.
+
 Round LL, the thirty-second usability round: European CSV exports and
 object-centric logs. LK's CI run 49886739332: Linux, Windows,
 frontend, Python and parity green, macOS still running at this push.
