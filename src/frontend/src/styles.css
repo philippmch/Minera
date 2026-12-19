@@ -2803,3 +2803,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 }
 .conf-progress-bar { width: 160px; height: 6px; accent-color: currentColor; }
 .conf-more-variants { margin: 12px 0 0; font-size: 13px; color: var(--ink-70); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ocel-execution-workspace > .tabs { padding:0 24px; border-bottom:1px solid var(--line); margin-bottom:8px; }
+.ocel-execution-advanced { margin:12px 0; }.ocel-execution-advanced > summary { cursor:pointer;color:var(--ink-45); }
+.ocel-execution-summary { margin:12px 24px 16px; }.ocel-execution-summary h3 { font-size:14px;margin:14px 0 6px; }.ocel-execution-summary ul { margin:0;padding-left:18px; }.ocel-execution-summary li { margin:3px 0; }
+.ocel-execution-tables { margin:12px 24px; }.ocel-execution-tables > summary { cursor:pointer; }
+@media(max-width:600px){.ocel-execution-workspace > .tabs{padding-inline:12px;}.ocel-execution-summary,.ocel-execution-tables{margin-inline:12px;}}
+.ocel-quick-export { margin:8px 0 12px; }.ocel-quick-export .query-actions { justify-content:flex-start;flex-wrap:wrap; }.ocel-quick-export-note { color:var(--ink-45);font-size:13px; }
+.ocel-io-advanced { margin:12px 0; }.ocel-io-advanced > summary { cursor:pointer;color:var(--ink-45); }
+.ocel-type-choice { border:none;padding:0;margin:8px 0;display:flex;flex-wrap:wrap;gap:6px 18px; }.ocel-type-choice legend { font-family:var(--font-mono);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-45);margin-bottom:6px; }.ocel-type-choice label { display:flex;gap:6px;align-items:center; }

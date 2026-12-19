@@ -28,7 +28,7 @@ export interface OcelGraphModelProps {
 const DIRECTIONS: readonly OcelGraphRankDirection[] = ["TB", "BT", "LR", "RL"];
 
 /** The object-type relations in plain words, as edge labels (the native name stays in the edge's tooltip). */
-const RELATION_WORDS: Record<string, string> = {
+export const RELATION_WORDS: Record<string, string> = {
   object_interaction: "interact",
   object_descendants: "descendant",
   object_inheritance: "hands over",
@@ -61,7 +61,9 @@ export function OcelGraphModel({
   actions,
 }: OcelGraphModelProps) {
   const [rankDirection, setRankDirection] = useState<OcelGraphRankDirection>(
-    initialDirection ?? "TB",
+    // Activities and object types are two ranks: side by side as columns a
+    // dozen activities stay legible, as rows they become one long line.
+    initialDirection ?? (kind === "etot" ? "LR" : "TB"),
   );
   const [frequencyThreshold, setFrequencyThreshold] = useState(
     options?.frequencyThreshold ?? 0,

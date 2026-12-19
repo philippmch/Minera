@@ -24,6 +24,19 @@ export function ocelXmlFormat(head: string): "xml_standard" | "xml" {
   return /<(object-types|event-types)\b/.test(head) ? "xml_standard" : "xml";
 }
 
+/**
+ * An OCEL XML saved as plain ".xml" (as the OCEL 2.0 downloads are named): it declares object or event types
+ * (2.0), or object globals and ocel: keys (1.0), and has no XES traces.
+ */
+export function isOcelXmlHead(head: string): boolean {
+  return !/<trace\b/.test(head) && /<(object-types|event-types)\b|<global\s+scope="object"|key="(ocel:|object-types")/.test(head);
+}
+
+/** SQLite's file header: an OCEL 2.0 database saved under another extension (".db"). */
+export function isSqliteHead(bytes: Uint8Array): boolean {
+  return new TextDecoder("latin1").decode(bytes.subarray(0, 16)) === "SQLite format 3\0";
+}
+
 /** Whether a failure while decompressing means the browser ran out of memory. */
 function outOfMemory(cause: unknown): boolean {
   return cause instanceof RangeError ||
@@ -113,6 +126,11 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   let route: OpenedFileRoute | "ocel_csv" = openedFileRoute(file.name);
   // An OCEL CSV would otherwise be mined as a case log and fail on its missing case column.
   if (route === "as_is" && /\.csv$/i.test(file.name) && isOcelCsvHeader(await file.slice(0, 1 << 16).text())) route = "ocel_csv";
+  // OCEL files under the extensions other tools give them: a classic log would open empty (".xml") or fail
+  // on a missing case column (".db" read as CSV).
+  if (route === "as_is" && /\.xml$/i.test(file.name) && isOcelXmlHead(await file.slice(0, 1 << 16).text())) route = "ocel_xml";
+  if (route === "as_is" && !/\.(csv|tsv|txt|xes|json|xlsx|xlsm|gz)$/i.test(file.name) &&
+      isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
   if (/\.(xlsx|xlsm)$/i.test(file.name)) {
     // The first sheet with data, as the CSV it would be saved as.
     const csv = await xlsxCsv(await file.arrayBuffer());

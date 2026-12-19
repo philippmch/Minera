@@ -95,7 +95,7 @@ export function OcelExplorer({ result, busy, onDiscover }: OcelExplorerProps) {
       ) : selected === "ocpn" || selected === "saw" ? (
         <OcelNetModel key={selected} result={result} />
       ) : (
-        <OcelGraphModel result={result} kind={selected} />
+        <OcelGraphModel key={selected} result={result} kind={selected} />
       )}
       {selected === "ocdfg" && result.edge_metrics && <OcdfgEdgeMetrics report={result.edge_metrics}/>}
     </>

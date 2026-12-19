@@ -184,7 +184,7 @@ function cubicPoint(p0: Point, p1: Point, p2: Point, p3: Point, t: number): Poin
 }
 
 function edgeGeometry(source: Box, target: Box, back: boolean,
-                     direction: OcelGraphRankDirection): {
+                     direction: OcelGraphRankDirection, labelAt = 0.5): {
   path: string;
   headPoints: string;
   label: Point;
@@ -223,12 +223,60 @@ function edgeGeometry(source: Box, target: Box, back: boolean,
   const p2 = horizontal
     ? { x: p3.x - (p3.x >= p0.x ? bend : -bend), y: p3.y }
     : { x: p3.x, y: p3.y - (p3.y >= p0.y ? bend : -bend) };
-  const mid = cubicPoint(p0, p1, p2, p3, 0.5);
+  const mid = cubicPoint(p0, p1, p2, p3, labelAt);
   return {
     path: `M ${p0.x} ${p0.y} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${p3.x} ${p3.y}`,
     headPoints: arrowPoints(p3, p2),
     label: { x: mid.x + (horizontal ? 0 : 7), y: mid.y + (horizontal ? -6 : 0) },
   };
+}
+
+// Orders each rank's nodes by the mean position of their neighbours in the
+// rank before (then after), weighted by edge frequency, so the edges between
+// two ranks cross less than in name order (an activity mostly about items
+// sits next to "items"). Deterministic: ties keep the current order.
+function orderRowsByBarycenter(
+  rows: Map<number, number[]>,
+  orderedRanks: number[],
+  nodes: CandidateNode[],
+  edges: CandidateEdge[],
+): void {
+  if (orderedRanks.length < 2) return;
+  const ids = new Map(nodes.map((node, index) => [node.key, index]));
+  const neighbours = nodes.map(() => [] as Array<[number, number]>);
+  for (const edge of edges) {
+    const source = ids.get(edge.source);
+    const target = ids.get(edge.target);
+    if (source === undefined || target === undefined || source === target) continue;
+    const weight = Math.max(edge.frequency, 1e-9);
+    neighbours[source].push([target, weight]);
+    neighbours[target].push([source, weight]);
+  }
+  const position = new Map<number, number>();
+  const place = (row: number[]) => row.forEach((id, index) => position.set(id, index));
+  for (const rank of orderedRanks) place(rows.get(rank)!);
+  const reorder = (rank: number, reference: number) => {
+    const row = rows.get(rank)!;
+    const inReference = new Set(rows.get(reference)!);
+    const keyed = row.map((id, index) => {
+      let sum = 0;
+      let weight = 0;
+      for (const [other, w] of neighbours[id]) {
+        if (!inReference.has(other)) continue;
+        sum += position.get(other)! * w;
+        weight += w;
+      }
+      return { id, index, key: weight > 0 ? sum / weight : index * (rows.get(reference)!.length / Math.max(1, row.length)) };
+    });
+    keyed.sort((a, b) => a.key - b.key || a.index - b.index);
+    const ordered = keyed.map((entry) => entry.id);
+    rows.set(rank, ordered);
+    place(ordered);
+  };
+  for (let sweep = 0; sweep < 3; ++sweep) {
+    for (let i = 1; i < orderedRanks.length; ++i) reorder(orderedRanks[i], orderedRanks[i - 1]);
+    for (let i = orderedRanks.length - 2; i >= 0; --i) reorder(orderedRanks[i], orderedRanks[i + 1]);
+  }
 }
 
 function rankNodes(nodes: CandidateNode[], edges: CandidateEdge[]): {
@@ -415,10 +463,13 @@ export function computeOcelGraphLayout(
       `frequency: ${numberText(node.metric)}`.length * 6.4);
     return Math.max(96, Math.min(260, Math.ceil(labelWidth + 30)));
   });
-  const rowGap = 44;
-  const rowHeight = 46;
-  const rankGap = 72;
   const horizontal = rankDirection === "LR" || rankDirection === "RL";
+  // Side by side in a row the boxes need room for their labels; stacked in a
+  // column (left to right) they only need a little air, and the gap between
+  // the columns holds the edges' count labels.
+  const rowGap = horizontal ? 18 : 44;
+  const rowHeight = 46;
+  const rankGap = horizontal ? (kind === "etot" ? 220 : 140) : 72;
   const rows = new Map<number, number[]>();
   for (let id = 0; id < selectedNodes.length; ++id) {
     const row = rows.get(rawRanks[id]);
@@ -426,6 +477,7 @@ export function computeOcelGraphLayout(
     else rows.set(rawRanks[id], [id]);
   }
   const orderedRanks = [...rows.keys()].sort((a, b) => a - b);
+  orderRowsByBarycenter(rows, orderedRanks, selectedNodes, selectedEdges);
   const rankOffsets = new Map<number, number>();
   let rankCursor = 0;
   for (const rank of orderedRanks) {
@@ -479,7 +531,10 @@ export function computeOcelGraphLayout(
     const source = nodeIndex.get(edge.source)!;
     const target = nodeIndex.get(edge.target)!;
     const back = backKeys.has(`${source}\u0000${target}`);
-    const geometry = edgeGeometry(boxes.get(source)!, boxes.get(target)!, back, rankDirection);
+    // Many activities share few object types, so the edges meet at the types:
+    // their counts sit near the activity end, where the edges are apart.
+    const geometry = edgeGeometry(boxes.get(source)!, boxes.get(target)!, back, rankDirection,
+      kind === "etot" ? 0.2 : 0.5);
     return {
       key: edge.key,
       source,
@@ -497,6 +552,27 @@ export function computeOcelGraphLayout(
       back,
     };
   });
+  // Counts of edges leaving one activity start at the same point: stack them
+  // in the order of their targets so none prints over another.
+  if (kind === "etot") {
+    const bySource = new Map<number, OcelGraphEdgeLayout[]>();
+    for (const edge of edges) {
+      if (edge.source === edge.target) continue;
+      const group = bySource.get(edge.source);
+      if (group) group.push(edge);
+      else bySource.set(edge.source, [edge]);
+    }
+    const across = horizontal ? "y" : "x";
+    const gap = horizontal ? 13 : 26;
+    for (const group of bySource.values()) {
+      if (group.length < 2) continue;
+      group.sort((a, b) => a.label[across] - b.label[across] || a.target - b.target);
+      for (let i = 1; i < group.length; ++i) {
+        const before = group[i - 1].label[across];
+        if (group[i].label[across] < before + gap) group[i].label = { ...group[i].label, [across]: before + gap };
+      }
+    }
+  }
   const nodes: OcelGraphNodeLayout[] = selectedNodes.map((node, id) => {
     const box = boxes.get(id) ?? { x: 0, y: 0, w: 96, h: rowHeight };
     return {

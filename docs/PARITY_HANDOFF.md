@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LL (2026-11-05 to 2026-12-16, cloud container)
+## Review-fix loop, rounds T–LM (2026-11-05 to 2026-12-19, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,69 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LM, the thirty-third usability round: object-centric logs past their
+first view. LL's CI run 49906520348: all six jobs green. Frontend only.
+
+- The event-to-object-type graph of the order simulation (eleven
+  activities, three object types) opened as one row cut off at both sides,
+  its counts printed over each other where the edges met. It now opens
+  left to right (`OcelGraphModel`, the rank select still offers the
+  others): activities in a column, each next to the object type it mostly
+  involves (`orderRowsByBarycenter` in `ocel-graph-layout.ts`, frequency
+  weighted, ties keep name order; it orders the object-type relations graph
+  too), tighter rows, and the counts near the activity end, stacked when
+  one activity has several edges.
+- "Compare & simulate OCEL" opened on a wall of reference controls (alpha
+  to delta weights, thresholds, "real-side input"); a comparison answered
+  with a table of native fields where fitness was a row. It now offers two
+  tabs, "Compare with another log" (the other log and what to compare by)
+  and "Simulate a log" (which model), with every other setting under
+  "Advanced". The result leads with a summary (`ocel-execution-summary.ts`):
+  fitness, then what only the other log has and what only this one has
+  (activities, object types, flows, relations in words). The tables and
+  downloads fold under "All result tables and downloads".
+- Simulating the OCEL 2.0 example with the defaults generated no events (the
+  reference binding's search stops at 200,000 states first) and the open
+  button stayed disabled without a word. The result now says so and offers
+  "Search further" (a million states: 988 events). The API is unchanged.
+- "Import & export OCEL" asked for an operation, a format and "Run OCEL file
+  exchange", then a second download button. With a log open it now offers
+  one button per format (OCEL 2.0 JSON, XML, SQLite, OCEL 1.0 JSON, XML,
+  the CSV pair) that saves "<log> (OCEL 2.0).xml" and so on; OCEL 1.0 XML
+  and CSV leave out what they cannot hold instead of refusing (said under
+  the buttons). The form stays under "Import a file, or export with your
+  own options", and in front on the start-page tool without a log. Each
+  saved file opens again.
+- An OCEL 2.0 XML named ".xml" (as the official downloads are) opened as an
+  empty classic log, and an OCEL SQLite named ".db" failed with "CSV column
+  not found: case_id". Opening now looks at the content
+  (`isOcelXmlHead`, `isSqliteHead` in `opened-log-file.ts`): object or event
+  types, object globals or ocel: keys and no XES traces, or SQLite's header.
+  An XES named ".xml" opens as before.
+- Prepare: filtering by object types asked for a JSON list; the log's types
+  are now boxes to tick, and the type fields of the other filters and the
+  split are lists of the log's types (free text for a name not in it).
+  Filtered the order simulation to orders: 6,514 events, opened.
+- The workspace's five section buttons became tabs (the selected one no
+  longer grows and wraps the row).
+- Looked at, not changed: the BPIC 2017 application open (35 s here). The
+  temporal profile stage (5.9 s) is mostly framing each chunk's typed copy
+  (`frame_event_log_in_place`, 2 s CPU, already four threads); "Model
+  footprints" (3.1 s) spends 1.1 s copying the log for
+  `prepare_footprints_activity_log` on canonical keys (the LK Inductive copy
+  audit applies). The log skeleton's per-case list is 1.9 MB of the 18.2 MB
+  answer (Declare 5.2, variants 4.8, replay 3.1): writing its deviations by
+  reference saves about 1.2 MB. Mining a second big log on one server held
+  both sessions (11 GB, OOM-killed beside a build).
+
+Checks: vitest incl. `tests/usability-lm.test.ts`; tsc clean. No C++
+change, so no native build or fixture replay. Harness:
+`review-harness/round-lm/round-lm.tgz`.
+
+Next round (LN): the footprints copy on canonical keys (with the Inductive
+copy audit), the second-session memory peak, the Prepare result panel
+(native wording), OCEL "Objects & events overview" extras.
 
 Round LL, the thirty-second usability round: European CSV exports and
 object-centric logs. LK's CI run 49886739332: Linux, Windows,
