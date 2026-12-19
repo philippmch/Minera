@@ -130,6 +130,7 @@
 #include "../heuristics_petri_names.hpp"
 #include "../powl_petri_names.hpp"
 #include "../model_decoration_internal.hpp"
+#include "../mine_shared_logs_internal.hpp"
 #include "minera/pandas_read_csv.hpp"
 #include "minera/upload_case_relations.hpp"
 #include "minera/data_petri_net.hpp"
@@ -5928,7 +5929,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       ticket->ended = true;
     }
   } ticket_end{running_ticket};
+  // The error of the footprints running beside the stages after them (see
+  // below): it is the one answered when a later stage fails as well, as when
+  // they ran in turn.
+  std::exception_ptr footprints_error;
   try {
+    try {
     // include_traces=false leaves the "traces" array out of the analysis (a
     // "trace_summary" takes its place) and GET /api/traces serves it on
     // demand; absent or true keeps the complete response.
@@ -6158,7 +6164,11 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       // disconnect stops it.
       auto inductive_discovery = params.inductive;
       inductive_discovery.cancelled = cancelled;
-      mined.tree = minera::discover_process_tree(log, inductive_discovery);
+      // The discovery reads the log prepared above instead of preparing a
+      // second copy (round LQ: a second copy of every event, 1 s of CPU and
+      // a log's worth of memory on BPIC 2017's applications).
+      mined.tree = minera::detail::discover_process_tree_prepared(
+          log, mined.is_log ? log : mined.prepared, inductive_discovery);
       return mined;
     });
     // The transition system reads the checked log alone as well: it is built
@@ -6277,10 +6287,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         minera::discover_directly_follows_graph(inductive_log);
     const auto net = minera::discover_petri_net(log, params.alpha);
     checkpoint("Heuristics miner");
-    auto alpha_prepared =
-        minera::normalize_alpha_event_log(log, params.alpha);
-    const bool alpha_is_log = prepared_log_is_identity(alpha_prepared, log);
-    if (alpha_is_log) alpha_prepared = minera::EventLog{};
+    // The Alpha projection of a log on its own activities is the log: it is
+    // read in place, not copied and compared (round LQ: 0.9 s of BPIC 2017's
+    // open).
+    bool alpha_is_log = minera::detail::alpha_event_log_is_normalized(log, params.alpha);
+    minera::EventLog alpha_prepared;
+    if (!alpha_is_log) {
+      alpha_prepared = minera::normalize_alpha_event_log(log, params.alpha);
+      alpha_is_log = prepared_log_is_identity(alpha_prepared, log);
+      if (alpha_is_log) alpha_prepared = minera::EventLog{};
+    }
     const minera::EventLog& alpha_log = alpha_is_log ? log : alpha_prepared;
     register_activity_selector_values(graph, log,
                                       params.alpha.activity_attribute);
@@ -6350,11 +6366,63 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     if (xes_input && params.footprints.activity_attribute == "activity")
       if (const auto keyed = legacy_keyed_family(log, "activity", true))
         check_legacy_footprints_keys(*keyed, "activity");
-    const auto footprints =
-        analyze_footprints(log, graph, alpha_log, tree, powl,
-                           inductive_net, net,
-                           heuristic_net, powl_net, params.footprints, nullptr,
-                           footprint_frame ? &*footprint_frame : nullptr);
+    // The footprints read the logs and nets alone, so under the side-by-side
+    // budget they run beside the performance, log skeleton and Declare
+    // stages and are taken after them (round LQ: 2 s of BPIC 2017's open).
+    // Should a later stage fail too, the footprints' error still comes first
+    // (handle_mine's catch takes footprints_pending).
+    std::optional<minera::FootprintsAnalysis> footprints_ready;
+    const auto run_footprints = [&, footprint_frame = std::move(footprint_frame)] {
+      return analyze_footprints(log, graph, alpha_log, tree, powl,
+                                inductive_net, net,
+                                heuristic_net, powl_net, params.footprints, nullptr,
+                                footprint_frame ? &*footprint_frame : nullptr);
+    };
+    // Declared after everything the job reads, so a failing later stage
+    // waits for the job (the future's destructor) before those go.
+    std::future<minera::FootprintsAnalysis> footprints_pending;
+    if (powl_beside)
+      footprints_pending = std::async(std::launch::async,
+                                      [&run_footprints, &footprints_error,
+                                       literal = minera::literal_activity_key_flag()] {
+        const minera::LiteralActivityKeyScope scope(literal);
+        try {
+          return run_footprints();
+        } catch (...) {
+          footprints_error = std::current_exception();
+          throw;
+        }
+      });
+    else
+      footprints_ready.emplace(run_footprints());
+    // The Alpha, Inductive and POWL nets' decorations read the logs and nets
+    // above alone: side by side they start here, beside the stages up to
+    // Declare, which leave cores idle (round LQ: 1 s of BPIC 2017's open).
+    // The heuristics net's waits for its keyed log below. Their errors come
+    // after every stage's, as before: they are taken at the end.
+    std::future<minera::ModelDecoration> petri_decoration_early, inductive_decoration_early,
+        powl_decoration_early;
+    if (powl_beside) {
+      const auto early = [&, literal = minera::literal_activity_key_flag()](auto work) {
+        return std::async(std::launch::async, [literal, work = std::move(work)] {
+          const minera::LiteralActivityKeyScope scope(literal);
+          return work();
+        });
+      };
+      petri_decoration_early = early([&] {
+        return minera::decorate_model(alpha_log, net, "concept:name", "time:timestamp", cancelled);
+      });
+      inductive_decoration_early = early([&] {
+        return minera::decorate_model(inductive_log, inductive_net, "concept:name", "time:timestamp", cancelled);
+      });
+      powl_decoration_early = early([&] {
+        return minera::detail::decorate_model(
+            powl_log, powl_replay ? powl_replay->net : powl_net,
+            minera::powl_keyed_by_log_objects(log, params.powl) ? std::string("concept:name") : params.powl.activity_key,
+            params.powl.timestamp_key, cancelled,
+            powl_replay ? powl_replay->place_outgoing : std::nullopt);
+      });
+    }
     checkpoint("Performance and resources");
     // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
     // the process map's edges and their timings take its order.
@@ -6503,6 +6571,8 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       }
     }
 
+    if (!footprints_ready) footprints_ready.emplace(footprints_pending.get());
+    const auto& footprints = *footprints_ready;
     checkpoint("Overlap analysis");
     std::optional<minera::IntervalEventOverlapCounts> overlap_interval_events;
     std::optional<minera::CaseOverlapCounts> overlap_cases;
@@ -6606,10 +6676,10 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         return work();
       });
     };
-    auto petri_decoration_job = run_async([&] {
+    auto petri_decoration_job = petri_decoration_early.valid() ? std::move(petri_decoration_early) : run_async([&] {
       return minera::decorate_model(alpha_log, net, "concept:name", "time:timestamp", cancelled);
     });
-    auto inductive_decoration_job = run_async([&] {
+    auto inductive_decoration_job = inductive_decoration_early.valid() ? std::move(inductive_decoration_early) : run_async([&] {
       return minera::decorate_model(inductive_log, inductive_net, "concept:name", "time:timestamp", cancelled);
     });
     // The heuristics and POWL nets replay under pm4py's names (round GF).
@@ -6620,7 +6690,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
           params.heuristic.timestamp_attribute, cancelled,
           heuristic_replay ? heuristic_replay->place_outgoing : std::nullopt);
     });
-    auto powl_decoration_job = run_async([&] {
+    auto powl_decoration_job = powl_decoration_early.valid() ? std::move(powl_decoration_early) : run_async([&] {
       return minera::detail::decorate_model(
           powl_log, powl_replay ? powl_replay->net : powl_net,
           minera::powl_keyed_by_log_objects(log, params.powl) ? std::string("concept:name") : params.powl.activity_key,
@@ -6982,6 +7052,13 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     publish_active_mining(ticket, session);
 
     response.set_content(std::move(body), "application/json");
+    } catch (...) {
+      // An earlier stage's error comes first: the footprints ran before the
+      // stage that failed. (Their job has ended: its future waited for it
+      // while the stages' locals were let go.)
+      if (footprints_error) std::rethrow_exception(footprints_error);
+      throw;
+    }
   } catch (const MineLimitError& error) {
     response.status = 413;
     response.set_content(error.body, "application/json");

@@ -2654,6 +2654,15 @@ CsvEventData import_csv_event_data_impl(
                                   : FirstClassAttributeState::kPresent;
       event.lifecycle_source_key = header[*lifecycle_index];
     }
+    // The list is sized to its cells first: grown one cell at a time it moved
+    // each attribute up to four times and kept room for up to twice as many
+    // (264 bytes each; round LQ: Road Traffic Fines' extra columns).
+    {
+      std::size_t cells = 0;
+      for (const auto index : attribute_indices)
+        if (index < fields.size() && !fields[index].empty() && !na_attribute_cell(index, fields[index])) ++cells;
+      event.attributes.reserve(cells);
+    }
     for (const auto index : attribute_indices) {
       // A blank cell means the event simply has no such attribute; a short row
       // reads the same way rather than erroring, since these columns are extra.

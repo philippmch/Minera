@@ -1,4 +1,5 @@
 #include "minera/alpha_miner.hpp"
+#include "mine_shared_logs_internal.hpp"
 #include "minera/activity_alias.hpp"
 #include "alpha_python_nan.hpp"
 
@@ -558,6 +559,25 @@ EventLog normalize_alpha_event_log(const EventLog& event_log,
     }
   }
   return normalized;
+}
+
+bool detail::alpha_event_log_is_normalized(const EventLog& event_log,
+                                           const AlphaMinerOptions& options) {
+  if (alpha_frame_keyed_log(event_log, options, !options.short_loops)) return false;
+  check_alpha_row_limit(event_log, options);
+  const std::string selector = options.activity_attribute.empty()
+                                   ? "concept:name"
+                                   : options.activity_attribute;
+  // normalize_alpha_event_log writes each event's selected activity over its
+  // own and marks it present: the log is its own projection when that
+  // changes nothing. An event the projection rejects raises here as there
+  // (a false answer sends the caller to the projection, which raises).
+  for (const auto& trace : event_log.traces)
+    for (const auto& event : trace.events)
+      if (event.activity_state != FirstClassAttributeState::kPresent ||
+          selected_activity(event, selector) != event.activity)
+        return false;
+  return true;
 }
 
 PetriNet discover_alpha_classic(const EventLog& log,

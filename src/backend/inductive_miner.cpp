@@ -1,5 +1,6 @@
 #include "minera/inductive_miner.hpp"
 #include "minera/cancellation.hpp"
+#include "mine_shared_logs_internal.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -3109,6 +3110,20 @@ ProcessTree discover_process_tree(const EventLog& event_log,
   if (legacy && legacy->tau) return ProcessTree({}, ProcessTreeNode::tau());
   return discover_from_event_log(prepare_inductive_event_log(event_log, options),
                                  options);
+}
+
+ProcessTree detail::discover_process_tree_prepared(const EventLog& event_log,
+                                                   const EventLog& prepared,
+                                                   const InductiveMinerOptions& options) {
+  validate_options(options);
+  std::optional<LegacyInductiveOutcome> legacy;
+  try {
+    legacy = legacy_inductive_outcome(event_log, options);
+  } catch (const std::invalid_argument& error) {
+    throw std::invalid_argument("inductive miner: " + std::string(error.what()));
+  }
+  if (legacy && legacy->tau) return ProcessTree({}, ProcessTreeNode::tau());
+  return discover_from_event_log(prepared, options);
 }
 
 ProcessTree discover_process_tree(const DirectlyFollowsGraph& graph,

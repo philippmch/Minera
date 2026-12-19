@@ -183,9 +183,12 @@ int main(int argc, char** argv) {
                                              {"include_traces", "false", "", ""}};
     const auto mine_started = std::chrono::steady_clock::now();
     const auto mined = client.Post("/api/mine", items);
-    // The decorations run from about a sixth of a mine's time to its end.
-    const auto mine_seconds_to_decorations = static_cast<int>(
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - mine_started).count() / 2.0);
+    // The decorations run from about half a mine's time to its end (round
+    // LQ: they start beside the log skeleton and Declare, and the whole mine
+    // of this log takes under a second, so the waits below are in
+    // milliseconds of the measured mine).
+    const auto mine_ms = static_cast<int>(
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mine_started).count());
     check(mined && mined->status == 200, "mine the 50,000-event log: " + describe(mined));
     if (mined && mined->status == 200) {
       // A short request still answers in full.
@@ -207,9 +210,10 @@ int main(int argc, char** argv) {
           "--" + boundary + "\r\nContent-Disposition: form-data; name=\"include_traces\"\r\n\r\nfalse\r\n"
           "--" + boundary + "\r\nContent-Disposition: form-data; name=\"log\"; filename=\"noisy.csv\"\r\n"
           "Content-Type: text/csv\r\n\r\n" + log + "\r\n--" + boundary + "--\r\n";
-      disconnect_stops(server, port, "mining, early", "/api/mine", mine_body, multipart_type, 1000);
+      disconnect_stops(server, port, "mining, early", "/api/mine", mine_body, multipart_type,
+                       std::max(200, mine_ms / 5));
       disconnect_stops(server, port, "mining, decorations", "/api/mine", mine_body, multipart_type,
-                       std::max(1, mine_seconds_to_decorations) * 1000);
+                       std::max(300, mine_ms / 2));
       r = client.Get("/api/version");
       check(r && r->status == 200, "the server answers after the disconnects: " + describe(r));
       // The first mine's session still serves.

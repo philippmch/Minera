@@ -1245,9 +1245,19 @@ struct TokenPrefixScore {
   std::set<std::string> observed;
 };
 
+// A proper prefix's score: the labels observed after it as ids into
+// TokenPrefixes::texts, sorted and distinct (round LQ: a set of strings per
+// prefix cost a second of BPIC 2017's open, its log having a prefix per
+// event almost).
+struct TokenProperPrefixScore {
+  std::uint64_t frequency = 0;
+  std::vector<std::uint32_t> observed;
+};
+
 struct TokenPrefixes {
   TokenPrefixScore initial;
-  std::vector<TokenPrefixScore> proper;  // aligned with trie.scored
+  std::vector<TokenProperPrefixScore> proper;  // aligned with trie.scored
+  std::vector<std::string_view> texts;         // observed label ids -> text (the coded steps')
   detail::TokenPrefixTrie trie;
 };
 
@@ -1329,6 +1339,19 @@ TokenPrefixes collect_token_prefixes(const detail::TokenPrecisionCodedSequences&
     for (const auto label : tokens_of(code)) node = child(node, label);
     return node;
   };
+  // Each coded step's text as an id into result.texts (equal texts one id),
+  // or none for a step without text.
+  constexpr std::uint32_t kNoText = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::uint32_t> text_id(coded.steps.size(), kNoText);
+  {
+    std::unordered_map<std::string_view, std::uint32_t> ids;
+    for (std::size_t code = 0; code < coded.steps.size(); ++code)
+      if (const auto& text = coded.steps[code].text) {
+        const auto [it, added] = ids.try_emplace(*text, static_cast<std::uint32_t>(result.texts.size()));
+        if (added) result.texts.push_back(*text);
+        text_id[code] = it->second;
+      }
+  }
   for (std::size_t s = 0; s < coded.sequences.size(); ++s) {
     const auto& steps = coded.sequences[s];
     const auto count = coded.counts[s];
@@ -1345,7 +1368,11 @@ TokenPrefixes collect_token_prefixes(const detail::TokenPrecisionCodedSequences&
       }
       auto& prefix = result.proper[scored_index[node]];
       prefix.frequency += count;
-      if (const auto& next = coded.steps[steps[i + 1]].text) prefix.observed.insert(*next);
+      if (const auto next = text_id[steps[i + 1]]; next != kNoText) {
+        auto& observed = prefix.observed;
+        const auto at = std::lower_bound(observed.begin(), observed.end(), next);
+        if (at == observed.end() || *at != next) observed.insert(at, next);
+      }
     }
   }
   return result;
@@ -1757,14 +1784,18 @@ double token_etconformance_precision(const TokenPrecisionCodedSequences& coded,
     for (const auto& label : labels)
       if (!prefix.observed.contains(label)) escaping_total += prefix.frequency;
   };
-  const auto score_enabled = [&](const TokenPrefixScore& prefix,
+  const auto score_enabled = [&](const TokenProperPrefixScore& prefix,
                                  const std::vector<std::size_t>& enabled) {
     std::set<std::string> labels;
     for (const auto transition : enabled) {
       const auto& node = net.transitions().at(transition);
       if (node.activity) labels.insert(net.activities().at(*node.activity));
     }
-    score(prefix, labels);
+    enabled_total += TokenInteger(prefix.frequency) * labels.size();
+    for (const auto& label : labels)
+      if (std::none_of(prefix.observed.begin(), prefix.observed.end(),
+                       [&](std::uint32_t id) { return prefixes.texts[id] == label; }))
+        escaping_total += prefix.frequency;
   };
   if (replay_options.variant == TokenReplayVariant::kForward) {
     // Forward replay is incremental: each prefix continues from the state its
@@ -1784,6 +1815,12 @@ double token_etconformance_precision(const TokenPrecisionCodedSequences& coded,
     std::vector<std::size_t> activity_index(net.activities().size());
     for (std::size_t activity = 0; activity < activity_index.size(); ++activity)
       activity_index[activity] = name_index.at(net.activities()[activity]);
+    // Each observed text's index among the model's names, or kNoName.
+    constexpr std::size_t kNoName = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> text_names(prefixes.texts.size(), kNoName);
+    for (std::size_t id = 0; id < prefixes.texts.size(); ++id)
+      if (const auto found = name_index.find(prefixes.texts[id]); found != name_index.end())
+        text_names[id] = found->second;
     std::unordered_map<const std::vector<std::size_t>*, std::vector<std::size_t>> label_sets;
     detail::forward_token_prefix_walk(
         net, replay_options, prefixes.trie,
@@ -1801,10 +1838,9 @@ double token_etconformance_precision(const TokenPrecisionCodedSequences& coded,
           }
           const auto& prefix = prefixes.proper[index];
           std::size_t observed = 0;
-          for (const auto& label : prefix.observed) {
-            const auto found = name_index.find(label);
-            if (found != name_index.end() &&
-                std::binary_search(labels.begin(), labels.end(), found->second))
+          for (const auto id : prefix.observed) {
+            const auto name = text_names[id];
+            if (name != kNoName && std::binary_search(labels.begin(), labels.end(), name))
               ++observed;
           }
           enabled_total += TokenInteger(prefix.frequency) * labels.size();

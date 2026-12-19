@@ -1,4 +1,5 @@
 #include "minera/conformance.hpp"
+#include "minera/activity_alias.hpp"
 #include "minera/cancellation.hpp"
 #include "minera/token_replay_error.hpp"
 #include "alignment_variant_search.hpp"
@@ -21,6 +22,7 @@
 #include <deque>
 #include <exception>
 #include <functional>
+#include <future>
 #include <numeric>
 #include <chrono>
 #include <limits>
@@ -45,6 +47,29 @@
 
 namespace minera {
 namespace {
+
+// Two key vectors equal bit for bit. libstdc++ compares std::vector<bool> a
+// bit at a time (170 ns for 150 places), and the replay asks its routing
+// cache millions of times on a large log (round LQ: 1.3 CPU-s of BPIC 2017's
+// open); its words are compared whole there.
+bool same_place_keys(const std::vector<bool>& a, const std::vector<bool>& b) noexcept {
+  if (a.size() != b.size()) return false;
+#if defined(__GLIBCXX__)
+  using Word = std::remove_cv_t<std::remove_pointer_t<decltype(a.begin()._M_p)>>;
+  constexpr std::size_t kBits = sizeof(Word) * 8;
+  const Word* left = a.begin()._M_p;
+  const Word* right = b.begin()._M_p;
+  const std::size_t words = a.size() / kBits;
+  for (std::size_t word = 0; word < words; ++word)
+    if (left[word] != right[word]) return false;
+  const std::size_t tail = a.size() % kBits;
+  if (tail == 0) return true;
+  const Word mask = (Word(1) << tail) - 1;
+  return ((left[words] ^ right[words]) & mask) == 0;
+#else
+  return a == b;
+#endif
+}
 
 char32_t replay_key_codepoint(std::string_view text, std::size_t& position) {
   const auto first = static_cast<unsigned char>(text[position++]);
@@ -3049,9 +3074,11 @@ class Replayer {
   };
   struct PlaceKeysPairEqual {
     using is_transparent = void;
-    bool operator()(const PlaceKeysPair& a, const PlaceKeysPair& b) const noexcept { return a == b; }
+    bool operator()(const PlaceKeysPair& a, const PlaceKeysPair& b) const noexcept {
+      return same_place_keys(a.first, b.first) && same_place_keys(a.second, b.second);
+    }
     bool operator()(const PlaceKeysView& a, const PlaceKeysPair& b) const noexcept {
-      return *a.source == b.first && *a.target == b.second;
+      return same_place_keys(*a.source, b.first) && same_place_keys(*a.target, b.second);
     }
     bool operator()(const PlaceKeysPair& a, const PlaceKeysView& b) const noexcept { return (*this)(b, a); }
   };
@@ -6540,6 +6567,32 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
   // Per variant: fitting as the variant itself replays, and whether it met an
   // activity missing from the model (round JP, below).
   std::vector<std::pair<bool, bool>> variant_fit_unknown;
+  // ETConformance precision (below) reads the variants' coded steps alone.
+  // On many distinct steps it runs on a thread of its own beside the fitness
+  // replay (round LQ: BPIC 2017's Inductive net, 1.2 s of precision and
+  // 0.6 s of replay one after the other, the longest job of the open), with
+  // the calling thread's activity-key and search-budget settings.
+  detail::TokenPrecisionCodedSequences sequences;
+  sequences.steps.reserve(steps.size());
+  for (const auto& step : steps) sequences.steps.push_back({step.model_label, step.identity});
+  sequences.sequences.reserve(variants.size());
+  sequences.counts.reserve(variants.size());
+  std::size_t coded_steps = 0;
+  for (const auto& variant : variants) {
+    sequences.sequences.push_back(variant.steps);
+    sequences.counts.push_back(variant.count);
+    coded_steps += variant.steps.size();
+  }
+  constexpr std::size_t kPrecisionBesideSteps = 100'000;
+  std::future<double> precision_job;
+  if (coded_steps >= kPrecisionBesideSteps && std::thread::hardware_concurrency() > 1)
+    precision_job = std::async(std::launch::async,
+                               [&sequences, &net, options, literal = literal_activity_key_flag(),
+                                budget = detail::enabled_search_budget()] {
+      const LiteralActivityKeyScope literal_scope(literal);
+      const detail::ScopedEnabledSearchBudget budget_scope(budget);
+      return detail::token_etconformance_precision(sequences, net, options);
+    });
   CancellationCheck cancelled(options.cancelled, "token replay was cancelled", 16);
   for (const auto& variant : variants) {
     cancelled();
@@ -6618,16 +6671,8 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
   // whatever the fitness replay was asked to do, and scores the labels the
   // reference's eventually-enabled worklist reports at the reached marking.
   try {
-    detail::TokenPrecisionCodedSequences sequences;
-    sequences.steps.reserve(steps.size());
-    for (const auto& step : steps) sequences.steps.push_back({step.model_label, step.identity});
-    sequences.sequences.reserve(variants.size());
-    sequences.counts.reserve(variants.size());
-    for (auto& variant : variants) {
-      sequences.sequences.push_back(std::move(variant.steps));
-      sequences.counts.push_back(variant.count);
-    }
-    result.precision = detail::token_etconformance_precision(sequences, net, options);
+    result.precision = precision_job.valid() ? precision_job.get()
+                                             : detail::token_etconformance_precision(sequences, net, options);
   } catch (const OperationCancelled&) {
     throw;
   } catch (const std::runtime_error&) {

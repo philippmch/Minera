@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LO (2026-11-05 to 2026-12-19, cloud container)
+## Review-fix loop, rounds T–LQ (2026-11-05 to 2026-12-19, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15824,6 +15824,73 @@ prefix walk could hand them its firings); reading Road Traffic Fines
 (9.4 s, the CSV reader keeps rows, columns and the log at its peak); the
 XES frame's first column typing (1 s) and Declare's frame order (1 s);
 the kept session's size (plan 3.5 KB an event) not yet measured again.
+
+Round LQ, the thirty-seventh usability round: a large log's opening without
+copies of the log, its model checks on idle cores (OCEL/performance line).
+LP's CI run 50530018143: macOS failed to compile LP's
+`static_assert(sizeof(Event) == 440)` (libc++'s strings are smaller); the
+guard now holds on libstdc++'s 64-bit layout only (b7df542, pushed first).
+
+- The Alpha miner's projection copied every event to write each one's own
+  activity back, then compared the copy with the log and dropped it (0.9 s
+  of BPIC 2017's open). `alpha_event_log_is_normalized`
+  (`mine_shared_logs_internal.hpp`) answers whether the projection would
+  change anything; the opening reads the log in place when it would not.
+- The Inductive miner prepared its log twice: once for the session and once
+  inside `discover_process_tree`. The discovery now reads the prepared log
+  (or the log itself where preparing changes nothing;
+  `discover_process_tree_prepared`).
+- The footprints (2 s) run beside the performance, log skeleton and Declare
+  stages, under the side-by-side budget, and are taken after Declare. When
+  a later stage fails as well, the footprints' error is answered, as when
+  they ran in turn (`footprints_error` in handle_mine).
+- The Alpha, Inductive and POWL nets' decorations start beside those stages
+  too, which left two cores idle; the heuristics net's still waits for its
+  keyed log. Their errors come last, as before.
+- Token replay: the routing cache compared its marking keys
+  (`std::vector<bool>`) a bit at a time in libstdc++ (170 ns for 150
+  places, 1.3 CPU-s of the open); `same_place_keys` compares whole words
+  there. ETConformance precision keeps the labels seen after each prefix as
+  sorted ids instead of a set of strings per prefix, and on 100,000 distinct
+  steps or more runs on its own thread beside the fitness replay (with the
+  caller's activity-key and search-budget settings).
+- The CSV reader sizes each event's attribute list to its cells (grown a
+  cell at a time it moved each 264-byte attribute up to four times and kept
+  room for up to twice as many).
+
+Measured one fresh server at a time with the build paused, same answers
+byte for byte on 30 logs (the 19 compressed pm4py test logs, BPIC 2017
+applications as CSV and XES, Road Traffic Fines CSV, receipt, reviewing,
+running example and interval logs as CSV and XES): BPIC 2017 CSV
+18.7 -> 13.5 s, peak 4.44 -> 3.46 GB; its XES 25.8 -> 19.1 s, 4.89 ->
+4.17 GB; BPIC 2019 11.0 -> 8.9 s; BPIC 2012 6.8 -> 5.1 s; Road Traffic
+Fines CSV 17.9 -> 16.9 s, 5.16 -> 5.00 GB (reading 7.4 -> 6.7 s).
+
+Kept session, measured: after opening, Road Traffic Fines keeps 3.97 GB
+(was 4.12), BPIC 2017's applications 1.7 GB. Of Road Traffic's, 2.44 GB is
+the CSV's table (`OriginalSource::table`, one row of 16 cells of 272 bytes
+for each of 561,470 rows; heaptrack) and 0.84 GB the events' attribute
+lists. `EventAttribute` is 264 bytes, 96 of them `NativeAttributeValue`
+(`NativeDate` holds a string and an optional string).
+
+Checks: `minera_review_lq_tests` (the in-place Alpha answer against the
+projection, a null activity sent to the projection; the tree from the
+prepared log equals `discover_process_tree`'s; precision beside the replay
+equals the precision alone on 120,000 steps and on a small log; CSV
+attribute lists hold their cells only); `minera_server_cancellation_tests`
+now waits a fifth and a half of its measured mine before giving up (the
+50,000-event mine takes under a second now, so a fixed second found it
+done); fixture replay 2,673 unchanged; full build clean, ctest 805/806
+with that test failing before its fix and passing after it (three runs).
+
+Next round (LR): the CSV table kept beside the log (2.44 GB of Road
+Traffic's 3.97: a smaller cell, or the table rebuilt from the kept upload
+when a frame route asks); the XES frame stages on BPIC 2017 (performance
+stage 4.4 s: `session_frame_dfg_order` 2.7 s, mostly the first column
+typing in `check_xes_frame_columns` and the start order's ranks;
+`frame_eventually_follows` 1 s; `declare_np_unique_order` 1 s); reading
+(BPIC 2017 CSV 4 s, Road Traffic 6.7 s, allocation-bound); the Inductive
+check is still the longest model job (1.6 s).
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
