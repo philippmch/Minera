@@ -7033,6 +7033,12 @@ export interface TraceSummary {
   has_lifecycles: boolean;
   /** Distinct lifecycle transitions, in first-seen order. */
   lifecycles: string[];
+  /**
+   * Round LM-C3: the offsets the log's times are written in, as change points
+   * ([start epoch seconds or null for "from the beginning", minutes east of
+   * UTC]); absent when every time is UTC or has no offset.
+   */
+  clock?: [number | null, number][];
   /** The server run holding the traces; GET /api/traces requires it back. */
   run_id?: string;
 }

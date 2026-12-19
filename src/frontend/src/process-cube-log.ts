@@ -50,9 +50,13 @@ export function cubeLogSql(columns: readonly string[], roles: CubeLogRoles, inde
   if (roles.timestampColumn) {
     const ts = quote(roles.timestampColumn);
     parts.push(`(julianday(MAX(${ts})) - julianday(MIN(${ts}))) AS ${quote(CUBE_MEASURES.duration)}`);
-    parts.push(`strftime('%Y-%m', MIN(${ts})) AS ${quote(CUBE_MEASURES.month)}`);
-    parts.push(`CASE CAST(strftime('%w', MIN(${ts})) AS INTEGER) ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, i) => `WHEN ${i} THEN ${literal(i + " " + day)}`).join(" ")} END AS ${quote(CUBE_MEASURES.weekday)}`);
-    parts.push(`CAST(strftime('%H', MIN(${ts})) AS INTEGER) AS ${quote(CUBE_MEASURES.hour)}`);
+    // Month, weekday and hour on the log's own clock (round LM-C3): the
+    // written date and time without the offset, which SQLite would apply and
+    // so read "10:06+01:00" as hour 9. Durations keep the offsets.
+    const wall = `substr(MIN(${ts}), 1, 19)`;
+    parts.push(`strftime('%Y-%m', ${wall}) AS ${quote(CUBE_MEASURES.month)}`);
+    parts.push(`CASE CAST(strftime('%w', ${wall}) AS INTEGER) ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day, i) => `WHEN ${i} THEN ${literal(i + " " + day)}`).join(" ")} END AS ${quote(CUBE_MEASURES.weekday)}`);
+    parts.push(`CAST(strftime('%H', ${wall}) AS INTEGER) AS ${quote(CUBE_MEASURES.hour)}`);
   }
   if (roles.resourceColumn) parts.push(`COUNT(DISTINCT ${quote(roles.resourceColumn)}) AS ${quote(CUBE_MEASURES.resources)}`);
   const used = new Set([roles.caseColumn, indexColumn, "case_id"]);

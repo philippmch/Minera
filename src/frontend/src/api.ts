@@ -3630,6 +3630,8 @@ export async function fetchPtml(miner?: string): Promise<string> {
  */
 export interface XesExportOptions {
   preserveNulls?: boolean;
+  /** Round LM-C3: write each time in the log's own offset instead of UTC (same instant). */
+  keepOffsets?: boolean;
   variant?: "line_by_line" | "etree";
   compress?: boolean;
   inferMetadata?: boolean;
@@ -3706,6 +3708,7 @@ export function xesExportQuery(options: XesExportOptions = {}): string {
       throw new Error("XES preserveNulls must be boolean");
     query.set("xes_preserve_nulls", String(options.preserveNulls));
   }
+  if (options.keepOffsets) query.set("xes_keep_offsets", "true");
   return query.toString();
 }
 

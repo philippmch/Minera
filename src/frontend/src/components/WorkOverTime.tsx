@@ -4,13 +4,14 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
 import { periodLabel, workOverTime, type WorkOverTime } from "../work-over-time";
+import { clockCaption, dataClock, UTC_CLOCK, type LogClock } from "../log-clock";
 
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 const WIDTH = 1000, LEFT = 56, RIGHT = 10, TOP = 8, HEIGHT = 100, AXIS = 22;
 
-export function workOverTimeCsv(work: WorkOverTime): string {
+export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK): string {
   const day = (time: number) => new Date(time).toISOString().slice(0, 10);
-  return `${work.period} starting (UTC),events,cases in progress,cases started\n` +
+  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started\n` +
     work.buckets.map((bucket) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started}`).join("\n") + "\n";
 }
 
@@ -61,7 +62,8 @@ function Strip({ work, value, kind, label, hover, onHover }: {
 export function WorkOverTimeView({ data }: { data: MineraExport }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
-  const work = useMemo(() => workOverTime(traces), [traces]);
+  const clock = useMemo(() => dataClock(data, traces), [data, traces]);
+  const work = useMemo(() => workOverTime(traces, undefined, clock), [traces, clock]);
   const [hover, setHover] = useState<number | null>(null);
   if (load.status !== "ready" || !work) return null;
   const { buckets, period } = work;
@@ -72,7 +74,7 @@ export function WorkOverTimeView({ data }: { data: MineraExport }) {
     <section className="panel reveal work-over-time" aria-label="Work over time">
       <div className="panel-head">
         <h2>Work over time</h2>
-        <span className="panel-meta">{numberFormat.format(buckets.length)} {per}s · UTC</span>
+        <span className="panel-meta">{numberFormat.format(buckets.length)} {per}s · {clockCaption(clock)}</span>
       </div>
       <p className="query-intro">
         Busiest {per}: <strong>{periodLabel(busiest.start, period)}</strong> with {counted(busiest.events, "event")}.
@@ -88,7 +90,7 @@ export function WorkOverTimeView({ data }: { data: MineraExport }) {
           : <>Point at a {per} to read its figures.</>}
       </p>
       <div className="query-actions">
-        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work)], { type: "text/csv" }), `${exportBaseName(data.dataset, false)} - work per ${per}.csv`)}>Download as CSV</button>
+        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock)], { type: "text/csv" }), `${exportBaseName(data.dataset, false)} - work per ${per}.csv`)}>Download as CSV</button>
       </div>
     </section>
   );

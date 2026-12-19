@@ -18749,7 +18749,12 @@ void handle_xes(const httplib::Request& request, httplib::Response& response) {
     // case:concept:name, concept:name and time:timestamp. An XES source
     // keeps its keys.
     options.standard_keys = standard_keys_for_session(*session);
-    options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
+    // Round LM-C3: xes_keep_offsets=true (the app's download) writes each
+    // time in the offset the log gave it ("10:06+01:00" stays so), the same
+    // instant pandas' UTC clock writes ("09:06+00:00", the default) on the
+    // clock the app shows; a reopened download then reads as the source did.
+    const bool keep_offsets = ocel_query_bool(request, "xes_keep_offsets", false);
+    options.utc_timestamps = options.standard_keys && !keep_offsets;
     const bool compressed = options.compress.value_or(false);
     response.set_content(minera::serialize_xes(require_prepared_log(*session), options),
                          compressed ? "application/gzip" : "application/xml");

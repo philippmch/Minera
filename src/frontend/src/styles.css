@@ -1614,6 +1614,21 @@ main p, main li, main summary { overflow-wrap: break-word; }
   align-items: center;
   gap: 6px;
 }
+.dotted-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.dotted-key:hover { background: var(--line-soft); }
+.dotted-key.on { background: var(--line-soft); color: var(--ink); font-weight: 600; }
 .dotted-legend i {
   width: 9px;
   height: 9px;

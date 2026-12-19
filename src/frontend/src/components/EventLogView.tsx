@@ -133,7 +133,8 @@ export function XesButton({ dataset, available = true, filtered = false }: { dat
   const download = () => {
     setBusy(true);
     setError(null);
-    fetchXes(buildXesExportOptions(variant, compress, inferMetadata, preserveNulls))
+    // The log's own offsets, as the app shows its times (round LM-C3).
+    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true })
       .then((blob) => {
         downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
       })

@@ -20,11 +20,9 @@ export interface DottedChart {
   rowCount: number;
 }
 
-/** Parses an event timestamp to epoch milliseconds, or null when it isn't a date. */
-export function parseInstant(timestamp: string): number | null {
-  const time = Date.parse(timestamp);
-  return Number.isNaN(time) ? null : time;
-}
+/** Parses an event timestamp to epoch milliseconds, or null when it isn't a date (a time without an offset is UTC). */
+import { parseInstant } from "./log-clock";
+export { parseInstant };
 
 /**
  * Lays out a dotted chart from raw traces: one row per case, cases ordered by

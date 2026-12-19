@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { type BatchDiscoveryExport, type BatchGroup, type BatchInstance, type MineraExport, numberFormat } from "../types";
+import { clockText, clockZone, dataClock, UTC_CLOCK, type LogClock } from "../log-clock";
 
 const LABELS: Record<BatchInstance["type"], string> = {
   simultaneous: "Simultaneous",
@@ -19,24 +20,42 @@ const TYPE_HINTS: Record<BatchInstance["type"], string> = {
   concurrent: "The events follow or overlap each other within the merge distance, without a shared start or end.",
 };
 
+/**
+ * Round LM-C3: a "Concurrent" batch of events that take no time (a log with
+ * one timestamp per event, the common case) is events done shortly after one
+ * another; pm4py's name for it read as if they ran in parallel.
+ */
+export function batchKind(batch: BatchInstance): { label: string; hint: string } {
+  const events = batch.events ?? [];
+  if (batch.type === "concurrent" && events.length > 0 && events.every((event) => event.start === event.complete))
+    return { label: "One after another", hint: "Moments within the merge distance of each other, done in one go (pm4py calls this a concurrent batch)." };
+  return { label: LABELS[batch.type] ?? batch.type, hint: TYPE_HINTS[batch.type] ?? "" };
+}
+
 function toDate(value: number): Date | null {
   if (!Number.isFinite(value)) return null;
   const date = new Date(Math.abs(value) < 1e12 ? value * 1000 : value);
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-/** An instant as the rest of the app writes it: "2011-04-21 12:49:47" (UTC). */
-function instant(value: number): string {
+/** An instant on the log's clock: "2011-04-21 12:49:47" (round LM-C3: it was always UTC). */
+function instant(value: number, clock: LogClock): string {
   const date = toDate(value);
-  return date ? date.toISOString().slice(0, 19).replace("T", " ") : Number.isFinite(value) ? String(value) : "unknown time";
+  return date ? clockText(clock, date.getTime()) : Number.isFinite(value) ? String(value) : "unknown time";
 }
 
-/** A span, with the date written once when both ends fall on the same day (round LM-C2). */
-export function batchSpan(start: number, complete: number): string {
-  const from = instant(start), to = instant(complete);
-  if (from === to) return `${from} UTC`;
-  if (from.length === 19 && to.length === 19 && from.slice(0, 10) === to.slice(0, 10)) return `${from} – ${to.slice(11)} UTC`;
-  return `${from} – ${to} UTC`;
+/**
+ * A span, with the date written once when both ends fall on the same day
+ * (round LM-C2), in the log's own time with its offset (" UTC" for UTC logs).
+ */
+export function batchSpan(start: number, complete: number, clock: LogClock = UTC_CLOCK): string {
+  const from = instant(start, clock), to = instant(complete, clock);
+  const end = toDate(complete), zone = end ? clockZone(clock, end.getTime()) : clock.utc ? " UTC" : "";
+  const startDate = toDate(start), startZone = startDate ? clockZone(clock, startDate.getTime()) : zone;
+  if (from === to) return `${from}${zone}`;
+  if (startZone !== zone) return `${from}${startZone} – ${to}${zone}`;
+  if (from.length === 19 && to.length === 19 && from.slice(0, 10) === to.slice(0, 10)) return `${from} – ${to.slice(11)}${zone}`;
+  return `${from} – ${to}${zone}`;
 }
 
 const groupEvents = (group: BatchGroup) => Number.isFinite(group.event_count) ? group.event_count : (group.batches ?? []).reduce((sum, batch) => sum + (batch.events ?? []).length, 0);
@@ -46,7 +65,7 @@ const activityName = (group: BatchGroup, data: MineraExport) => group.activity_l
 /** Batches listed per pair before "Show all". */
 export const BATCHES_SHOWN = 20;
 
-function Group({ group, data }: { group: BatchGroup; data: MineraExport }) {
+function Group({ group, data, clock }: { group: BatchGroup; data: MineraExport; clock: LogClock }) {
   const [all, setAll] = useState(false);
   const activity = activityName(group, data);
   const resource = group.resource?.trim() || "(missing resource)";
@@ -70,16 +89,16 @@ function Group({ group, data }: { group: BatchGroup; data: MineraExport }) {
             return (
               <details className="batch-card" key={`${batch.type}-${index}`}>
                 <summary className="batch-card-head">
-                  <strong title={TYPE_HINTS[batch.type]}>{LABELS[batch.type] ?? batch.type}</strong>
+                  <strong title={batchKind(batch).hint}>{batchKind(batch).label}</strong>
                   <span className="batch-card-meta">{events.length} event{events.length === 1 ? "" : "s"} of {cases} case{cases === 1 ? "" : "s"}</span>
-                  <span>{batchSpan(batch.start, batch.complete)}</span>
+                  <span>{batchSpan(batch.start, batch.complete, clock)}</span>
                 </summary>
                 {events.length > 0 && (
                   <ul className="batch-evidence">
                     {events.map((event, eventIndex) => (
                       <li key={`${event.case_id}-${event.trace_index}-${event.event_index}-${eventIndex}`}>
                         <span>case {event.case_id || "(missing case)"}</span>
-                        <span>{batchSpan(event.start, event.complete)}</span>
+                        <span>{batchSpan(event.start, event.complete, clock)}</span>
                       </li>
                     ))}
                   </ul>
@@ -104,7 +123,7 @@ export const BATCH_GROUPS_SHOWN = 10;
  * line that says how much work runs in batches (round LM-C2: every category
  * was listed in the order found, with every event of every batch).
  */
-function BatchGroups({ analysis, data }: { analysis: BatchDiscoveryExport; data: MineraExport }) {
+function BatchGroups({ analysis, data, clock }: { analysis: BatchDiscoveryExport; data: MineraExport; clock: LogClock }) {
   const [all, setAll] = useState(false);
   const ordered = useMemo(() => analysis.groups.map((group, index) => ({ group, index }))
     .sort((a, b) => groupEvents(b.group) - groupEvents(a.group) || a.index - b.index), [analysis]);
@@ -119,7 +138,7 @@ function BatchGroups({ analysis, data }: { analysis: BatchDiscoveryExport; data:
         {" "}Most batched: <strong>{activityName(top, data)}</strong> by {top.resource?.trim() || "(missing resource)"} ({numberFormat.format(groupEvents(top))} events).
       </p>
       <div className="batch-groups">
-        {shown.map(({ group, index }) => <Group key={`${group.activity}-${group.resource}-${index}`} group={group} data={data} />)}
+        {shown.map(({ group, index }) => <Group key={`${group.activity}-${group.resource}-${index}`} group={group} data={data} clock={clock} />)}
       </div>
       {ordered.length > shown.length && (
         <div className="query-actions"><button className="btn-ghost" onClick={() => setAll(true)}>Show all {numberFormat.format(ordered.length)} pairs</button></div>
@@ -130,6 +149,8 @@ function BatchGroups({ analysis, data }: { analysis: BatchDiscoveryExport; data:
 
 export function Batches({ data, onFind, busy }: { data: MineraExport; onFind?: () => void; busy?: boolean }) {
   const analysis: BatchDiscoveryExport | undefined = data.batch_discovery;
+  // The log's own clock, from its times' offsets (round LM-C3).
+  const clock = useMemo(() => dataClock(data), [data]);
   return (
     <section className="panel reveal batches-panel">
       <div className="panel-head">
@@ -148,7 +169,7 @@ export function Batches({ data, onFind, busy }: { data: MineraExport; onFind?: (
       ) : analysis.groups.length === 0 ? (
         <p className="empty-note">No batches found in this analysis.</p>
       ) : (
-        <BatchGroups analysis={analysis} data={data} />
+        <BatchGroups analysis={analysis} data={data} clock={clock} />
       )}
     </section>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { type IntervalTreeResult } from "../types";
+import { clockCaption, clockZone, UTC_CLOCK, type LogClock } from "../log-clock";
 import { downloadQueryBlob } from "../log-query";
 import { casePathTree, initiallyOpen, casePathSummary, casePathCsv, sharePercent, waitingAt, waitingHandOffs, waitingOverTime, waitText, momentText, momentInput, momentFromInput, type PathNode } from "../case-paths";
 
@@ -44,7 +45,7 @@ export function CasePathsView({ data }: { data: { dataset: string; trace_count: 
 }
 
 /** Round KS: which cases were waiting between two steps at a moment, and how that changed over time. */
-export function WaitingWork({ result }: { result: IntervalTreeResult }) {
+export function WaitingWork({ result, clock = UTC_CLOCK }: { result: IntervalTreeResult; clock?: LogClock }) {
   const curve = useMemo(() => waitingOverTime(result), [result]);
   const [moment, setMoment] = useState(curve.peak.time);
   const [page, setPage] = useState(0);
@@ -61,19 +62,19 @@ export function WaitingWork({ result }: { result: IntervalTreeResult }) {
   const pick = (clientX: number, svg: SVGSVGElement) => { const box = svg.getBoundingClientRect(); const ratio = (clientX - box.left) / box.width * width; const time = curve.min + ((ratio - left) / (width - left - right)) * (curve.max - curve.min); setMoment(Math.min(curve.max, Math.max(curve.min, time))); setPage(0); };
   const shown = waiting.slice(page * 25, page * 25 + 25);
   return <section className="panel waiting-work" aria-label="Waiting work">
-    <div className="panel-head"><h2>Cases waiting between two steps</h2><span className="panel-meta">{momentText(curve.min)} — {momentText(curve.max)} UTC</span></div>
-    <p className="query-intro">Most cases waited at once: <strong>{curve.peak.open.toLocaleString("en-US")}</strong> on {momentText(curve.peak.time)} UTC. Click the chart or pick a moment to see which cases were waiting then.</p>
+    <div className="panel-head"><h2>Cases waiting between two steps</h2><span className="panel-meta">{momentText(curve.min, clock)} — {momentText(curve.max, clock)} · {clockCaption(clock)}</span></div>
+    <p className="query-intro">Most cases waited at once: <strong>{curve.peak.open.toLocaleString("en-US")}</strong> on {momentText(curve.peak.time, clock)}{clockZone(clock, curve.peak.time * 1000)}. Click the chart or pick a moment to see which cases were waiting then.</p>
     <svg className="waiting-chart" role="img" aria-label="Cases waiting over time" viewBox={`0 0 ${width} ${height}`} onClick={(event) => pick(event.clientX, event.currentTarget)}>
       <path d={area} className="waiting-area" /><path d={line} className="waiting-line" />
       <line x1={left} x2={width - right} y1={y(0)} y2={y(0)} className="waiting-axis" />
       <text x={left - 6} y={y(most) + 4} textAnchor="end" className="waiting-tick">{most.toLocaleString("en-US")}</text><text x={left - 6} y={y(0) + 4} textAnchor="end" className="waiting-tick">0</text>
-      <text x={left} y={height - 8} className="waiting-tick">{momentText(curve.min).slice(0, 10)}</text><text x={width - right} y={height - 8} textAnchor="end" className="waiting-tick">{momentText(curve.max).slice(0, 10)}</text>
+      <text x={left} y={height - 8} className="waiting-tick">{momentText(curve.min, clock).slice(0, 10)}</text><text x={width - right} y={height - 8} textAnchor="end" className="waiting-tick">{momentText(curve.max, clock).slice(0, 10)}</text>
       <line x1={x(moment)} x2={x(moment)} y1={top} y2={y(0)} className="waiting-moment" />
     </svg>
-    <div className="query-options"><label className="filters-field"><span>Moment (UTC)</span><input type="datetime-local" value={momentInput(moment)} min={momentInput(curve.min)} max={momentInput(curve.max)} onChange={(event) => { const next = momentFromInput(event.target.value); if (next !== null) { setMoment(next); setPage(0); } }} /></label></div>
-    <p role="status"><strong>{waiting.length.toLocaleString("en-US")}</strong> {waiting.length === 1 ? "case was" : "cases were"} waiting on {momentText(moment)} UTC{handOffs.length ? `, most of them for ${handOffs[0].to} after ${handOffs[0].from} (${handOffs[0].cases.toLocaleString("en-US")})` : ""}.</p>
+    <div className="query-options"><label className="filters-field"><span>Moment ({clockCaption(clock)})</span><input type="datetime-local" value={momentInput(moment, clock)} min={momentInput(curve.min, clock)} max={momentInput(curve.max, clock)} onChange={(event) => { const next = momentFromInput(event.target.value, clock); if (next !== null) { setMoment(next); setPage(0); } }} /></label></div>
+    <p role="status"><strong>{waiting.length.toLocaleString("en-US")}</strong> {waiting.length === 1 ? "case was" : "cases were"} waiting on {momentText(moment, clock)}{clockZone(clock, moment * 1000)}{handOffs.length ? `, most of them for ${handOffs[0].to} after ${handOffs[0].from} (${handOffs[0].cases.toLocaleString("en-US")})` : ""}.</p>
     {handOffs.length > 1 && <ul className="waiting-handoffs">{handOffs.slice(0, 6).map((group) => <li key={group.from + "\u0000" + group.to}>{group.from} → {group.to}: {group.cases.toLocaleString("en-US")}</li>)}{handOffs.length > 6 && <li>{handOffs.length - 6} other hand-offs</li>}</ul>}
-    {waiting.length > 0 && <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Finished</th><th>Waiting for</th><th>Waiting since</th><th>Waited so far</th><th>Whole wait</th></tr></thead><tbody>{shown.map((item) => <tr key={item.index}><td>{item.interval.case_id}</td><td>{item.interval.source_activity}</td><td>{item.interval.target_activity}</td><td>{momentText(item.interval.start)}</td><td>{waitText(item.waitedSoFar)}</td><td>{waitText(item.totalWait)}</td></tr>)}</tbody></table></div>}
+    {waiting.length > 0 && <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Finished</th><th>Waiting for</th><th>Waiting since</th><th>Waited so far</th><th>Whole wait</th></tr></thead><tbody>{shown.map((item) => <tr key={item.index}><td>{item.interval.case_id}</td><td>{item.interval.source_activity}</td><td>{item.interval.target_activity}</td><td>{momentText(item.interval.start, clock)}</td><td>{waitText(item.waitedSoFar)}</td><td>{waitText(item.totalWait)}</td></tr>)}</tbody></table></div>}
     {waiting.length > 25 && <div className="query-actions"><button className="btn-ghost" disabled={!page} onClick={() => setPage((p) => p - 1)}>Previous cases</button><span>{page * 25 + 1}–{Math.min(waiting.length, page * 25 + 25)} of {waiting.length.toLocaleString("en-US")}</span><button className="btn-ghost" disabled={(page + 1) * 25 >= waiting.length} onClick={() => setPage((p) => p + 1)}>Next cases</button></div>}
   </section>;
 }

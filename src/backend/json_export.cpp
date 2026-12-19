@@ -4739,6 +4739,70 @@ void write_analysis_traces(std::ostream& out, const EventLog& log,
   out << "  ]";
 }
 
+// Round LM-C3: the offsets a log's times are written in, as change points
+// ("clock": [[null, 120], [1288486800, 60], ...], seconds and minutes east of
+// UTC), so the client shows every derived time (the Timeline, batches, the
+// Process cube's hours, the time filter) on the log's own clock without
+// loading its cases. Written only when some time carries a non-zero offset:
+// UTC logs, logs without offsets and XES (read as wall clock) leave it out.
+bool has_nonzero_offset(std::string_view text) {
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+  if (text.size() < 16) return false;  // "YYYY-MM-DDTHH:MM" at least
+  // "+HH:MM", "+HHMM" or "+HH" at the end, after the time.
+  for (const std::size_t width : {std::size_t{6}, std::size_t{5}, std::size_t{3}}) {
+    if (text.size() < width + 16) continue;
+    const auto tail = text.substr(text.size() - width);
+    if (tail[0] != '+' && tail[0] != '-') continue;
+    if (width == 6 && tail[3] != ':') continue;
+    bool digits = true, zero = true;
+    for (std::size_t i = 1; i < tail.size(); ++i) {
+      if (width == 6 && i == 3) continue;
+      if (tail[i] < '0' || tail[i] > '9') { digits = false; break; }
+      if (tail[i] != '0') zero = false;
+    }
+    if (digits) return !zero;
+  }
+  return false;
+}
+
+void write_trace_summary_clock(std::ostream& out, const EventLog& log) {
+  bool any = false;
+  for (const auto& trace : log.traces) {
+    for (const auto& event : trace.events)
+      if (has_nonzero_offset(event.timestamp)) { any = true; break; }
+    if (any) break;
+  }
+  if (!any) return;
+  std::vector<std::pair<std::int64_t, std::int32_t>> samples;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) {
+      if (event.timestamp.empty()) continue;
+      const auto parsed = parse_timestamp_exact(event.timestamp);
+      if (parsed && parsed->timezone_aware) samples.emplace_back(parsed->seconds, parsed->offset_minutes);
+    }
+  std::sort(samples.begin(), samples.end());
+  std::vector<std::pair<std::int64_t, std::int32_t>> runs;
+  for (const auto& sample : samples)
+    if (runs.empty() || runs.back().second != sample.second) runs.push_back(sample);
+  // Times from many places at once have no one clock: keep the most common offset.
+  constexpr std::size_t kMaxClockRuns = 4096;
+  if (runs.size() > kMaxClockRuns) {
+    std::unordered_map<std::int32_t, std::size_t> counts;
+    std::int32_t common = samples.front().second;
+    for (const auto& sample : samples)
+      if (++counts[sample.second] > counts[common]) common = sample.second;
+    runs.assign(1, {samples.front().first, common});
+  }
+  out << ", \"clock\": [";
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    if (i) out << ", ";
+    out << '[';
+    if (i) out << runs[i].first; else out << "null";
+    out << ", " << runs[i].second << ']';
+  }
+  out << ']';
+}
+
 // What a client needs from the traces without loading them: their count,
 // the longest case, how many cases have a timestamped event (the dotted
 // chart rows) and the distinct lifecycle transitions in first-seen order.
@@ -4775,6 +4839,7 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
     write_json_string(out, lifecycles[i]);
   }
   out << ']';
+  write_trace_summary_clock(out, log);
   // The server run these traces live in: GET /api/traces refuses another.
   if (!g_analysis_trace_run_id.empty()) {
     out << ", \"run_id\": ";

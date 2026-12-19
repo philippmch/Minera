@@ -15890,6 +15890,67 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C3, the import/filter/statistics/export line after LM-C2 (run
+beside LP and LM-B2), walked with Playwright on pm4py's receipt as XES, as
+a CSV with its "+01:00"/"+02:00" offsets and as a CSV without offsets,
+in browsers set to UTC, Europe/Berlin and America/New_York.
+
+- Times on the log's own clock. A CSV or Parquet log written with offsets
+  listed its events in them ("2010-11-16 10:06:20 +01:00"), but every time
+  the app derived read UTC: the batches said "09:06:20 – 09:29:07 UTC" for
+  the same events, the Timeline's days and weeks, the waiting curve and
+  the Process cube's start hour, month and weekday were one or two hours
+  early, and a time frame typed in the Filters panel was read as UTC.
+  `log-clock.ts` learns the log's clock from its events' own offsets (each
+  stretch of time keeps the offset its events were written in, so summer
+  and winter time both read as written) and those views show it ("log
+  time, +01:00/+02:00", each time with its offset); the time frame is sent
+  with the offset of the typed time ("2010-11-16T10:06:00+01:00") and the
+  summary reads it as typed. The mining answer's trace summary carries the
+  offsets as change points (`"clock": [[null, 120], [1288488600, 60]]`,
+  `write_trace_summary_clock` in `json_export.cpp`, only when some time has
+  a non-zero offset), so views that don't load the cases get it too. UTC
+  logs, logs without offsets and XES logs (read as written wall clock, as
+  pm4py does) keep "UTC".
+- Logs without offsets moved by the reader's own zone: `Date.parse` reads
+  "2011-10-11T00:30:40" as browser-local time, so in Berlin the Timeline,
+  Work over time and the case order's durations sat an hour or two off
+  the server's UTC (and a case across a DST change lost an hour).
+  `parseInstant` now reads such a time as UTC, as the backend does, and
+  also reads the spellings Firefox and Safari refuse (space separator,
+  more than three fraction digits, "+0200").
+- XES download: a CSV log with offsets went out in pandas' UTC clock
+  ("09:06:20+00:00"), so the reopened file (XES times are read as written)
+  showed every time one or two hours early. The app's download sends
+  `xes_keep_offsets=true` and keeps each time's own offset (the same
+  instant); the default and the reference forms keep the UTC clock.
+- Dotted chart: 27 activities got golden-angle hues with several
+  near-identical greens and reds, so no colour named a step. The eight most
+  frequent steps now get the fixed colour-blind-safe set of the object-type
+  graphs, the rest one grey ("19 other steps"), the legend lists steps by
+  event count, a click on a step shows it alone in colour, and the axis has
+  five dated ticks on the log's clock.
+- Batches of events that take no time (one timestamp per event, most logs)
+  were labelled pm4py's "Concurrent", which reads as parallel work; they
+  read "One after another" with pm4py's name in the hint.
+
+Checked, no change: the event list (already wrote each event's own
+offset), CSV downloads (source text), Parquet UTC instants ("+00:00", no
+clock). Left for later: XES logs are read as wall clock and labelled UTC
+(the offsets are dropped at import, as pm4py does; an honest label needs
+the importer to keep them), Parquet maps, the exported XES global default
+timestamp.
+
+Checks: vitest 11,060/11,060 (279 files) incl. `tests/usability-lmc3.test.ts`;
+tsc clean; full build + ctest 804/804 incl. `minera_review_lmc3_tests`;
+fixture replay 2,673 unchanged (the clock is written only for logs with
+offsets). Harness: `review-harness/round-lm-c3/round-lm-c3.tgz`.
+
+Ideas for LM-C4: keep XES offsets at import for the app (a label that says
+the log's own time instead of "UTC", the clock for XES logs), a time frame
+picker that opens on the log's dates (datetime-local opens on today), the
+Event log's time span by instant rather than text, Parquet maps as text.
+
 Round LM-C2, the import/filter/statistics/export line after LM-C (run
 beside LO and LM-B2), walked with Playwright on pm4py's receipt, BPIC 2012,
 Road Traffic Fines (CSV, 10,000-case XES) and running example.

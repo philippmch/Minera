@@ -179,6 +179,7 @@ import {
   ocelResultHasNoObjects,
   type Tab,
 } from "./app-logic";
+import { dataClock } from "./log-clock";
 
 export default function App() {
   const [exactInspection,setExactInspection] = useState<ExactFilterRun|null>(null);
@@ -1289,6 +1290,7 @@ export default function App() {
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters)} : undefined}
           variantRequest={variantRequest}
           mapFilterRequest={mapFilterRequest}
+          clock={dataClock(data)}
         />
       )}
     </>,

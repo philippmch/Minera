@@ -1,13 +1,11 @@
 // How long cases take and where the waiting happens, read from the opened
 // log, so the Timing view answers before any setting is touched (round KP).
 import type { MineraExport, Trace } from "./types";
+import { parseInstant } from "./log-clock";
 
 /** Milliseconds since the epoch, or NaN; tolerates more than three fraction digits. */
 export function parseTime(text: string): number {
-  const direct = Date.parse(text);
-  if (Number.isFinite(direct)) return direct;
-  const trimmed = text.replace(/(\.\d{3})\d+/, "$1").replace(" ", "T");
-  return Date.parse(trimmed);
+  return parseInstant(text) ?? NaN;
 }
 
 export interface CaseDuration { caseId: string; seconds: number; events: number; }

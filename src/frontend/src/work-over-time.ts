@@ -1,11 +1,12 @@
 import type { Trace } from "./types";
 import { parseInstant } from "./dotted-chart";
+import { clockOffset, type LogClock } from "./log-clock";
 
 /** The length of one period of the work-over-time charts. */
 export type WorkPeriod = "day" | "week" | "month";
 
 export interface WorkBucket {
-  /** The period's first instant (epoch ms, UTC). */
+  /** The period's first moment on the log's clock (epoch ms of those wall-clock fields read as UTC). */
   start: number;
   /** Events that happened in the period. */
   events: number;
@@ -52,15 +53,18 @@ function nextPeriod(start: number, period: WorkPeriod): number {
  * Events per period and cases in progress per period (round LM-C2), the
  * overview analysts read first: how busy the process was and how much work
  * was open at once. Events without a date are left out, as in the dotted chart.
+ * With the log's clock the periods are its own days (round LM-C3).
  */
-export function workOverTime(traces: readonly Trace[], period?: WorkPeriod): WorkOverTime | null {
+export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock): WorkOverTime | null {
   const spans: [number, number][] = [];
   const times: number[] = [];
   for (const trace of traces) {
     let first = Infinity, last = -Infinity;
     for (const event of trace.events) {
-      const time = parseInstant(event.timestamp);
-      if (time === null) continue;
+      const instant = parseInstant(event.timestamp);
+      if (instant === null) continue;
+      // Days, weeks and months on the log's own clock (round LM-C3).
+      const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
       times.push(time);
       if (time < first) first = time;
       if (time > last) last = time;

@@ -2,6 +2,7 @@
 // under the Filters bar once a filter is applied ("Showing 546 of 1,434 cases
 // · duration at least 1 day"), so a smaller log never looks like the whole one.
 
+import { wallInputText } from "./log-clock";
 import { type FilterOptions } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -26,7 +27,8 @@ export function plainDuration(seconds: number): string {
 const names = (values: readonly string[], noun: string) =>
   values.length <= 2 ? values.map((value) => `“${value}”`).join(" and ") : `${count(values.length)} ${noun}`;
 
-const date = (value: string) => value.replace("T", " ");
+// A time sent with the log's offset reads as typed ("2011-03-15 10:04").
+const date = (value: string) => wallInputText(value).replace("T", " ");
 
 /**
  * Phrases for the applied log filters, most common first; filters without a

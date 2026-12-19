@@ -26,6 +26,7 @@ import {
 import { type CaseAttributeStat, type EventAttributeStat } from "../types";
 import { type MapFilterRequest } from "./ProcessMap";
 import { parsePythonFloat } from "../app-logic";
+import { clockCaption, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "../log-clock";
 
 export const TOKEN_REPLAY_POLICY_DEFAULTS = {
   tokenReplayConsiderRemainingInFitness: true,
@@ -158,6 +159,8 @@ export function TokenReplayRootCauseControls({ enabled, strings, numerics, multi
 }
 
 interface FiltersProps {
+  /** The log's own clock (round LM-C3): the time frame is typed on it. */
+  clock?: LogClock;
   /** Activity names from the original, unfiltered log. */
   activities: string[];
   /** Resource names from the original log; empty when the log has no resources. */
@@ -739,6 +742,7 @@ export function Filters({
   summary,
   variantRequest,
   mapFilterRequest,
+  clock = UTC_CLOCK,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -1544,8 +1548,9 @@ export function Filters({
       removeLifecycles:
         removeLifecycleList.length > 0 ? removeLifecycleList : undefined,
       activityWithLifecycle: activityWithLifecycle || undefined,
-      timeFrom: timeFrom || undefined,
-      timeTo: timeTo || undefined,
+      // Typed on the log's clock; sent with its offset there (round LM-C3).
+      timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
+      timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
       timeMode: timeFrom || timeTo ? timeMode : undefined,
       caseDurationMin: caseDurationMin.trim() ? durationSeconds(caseDurationMin, caseDurationUnit) : undefined,
       caseDurationMax: caseDurationMax.trim() ? durationSeconds(caseDurationMax, caseDurationUnit) : undefined,
@@ -2008,7 +2013,7 @@ export function Filters({
     if (seed.removedResources) setRemovedResources(new Set(seed.removedResources));
     if (seed.removedLifecycles) setRemovedLifecycles(new Set(seed.removedLifecycles));
     if (seed.activityWithLifecycle !== undefined) setActivityWithLifecycle(seed.activityWithLifecycle);
-    if (seed.timeFrom !== undefined) { setTimeFrom(seed.timeFrom); setTimeTo(seed.timeTo ?? ""); setTimeMode(seed.timeMode ?? "events"); }
+    if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     if (seed.maxCases !== undefined) setMaxCases(seed.maxCases);
     if (seed.minLength !== undefined) setMinLength(seed.minLength);
@@ -2450,7 +2455,7 @@ export function Filters({
             </label>
           </div>
 
-          <div className="filters-subhead">Time frame</div>
+          <div className="filters-subhead">Time frame{clock.utc ? "" : ` (${clockCaption(clock)})`}</div>
           <div className="filters-row">
             <label className="filters-field">
               <span>From</span>

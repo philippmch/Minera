@@ -1,6 +1,7 @@
 // The Event log's case order: the log's own, or by how long cases take, how
 // many events they have or when they start, so the slowest or longest cases
 // (the ones people look for first) are a click away instead of a scroll.
+import { parseInstant } from "./log-clock";
 
 export type CaseOrder = "log" | "longest" | "shortest" | "most-events" | "earliest" | "latest";
 
@@ -17,7 +18,7 @@ interface TimedTrace { events: ReadonlyArray<{timestamp: string}> }
 
 /** Milliseconds of an event time, or NaN when it is missing or no date. */
 function instant(text: string | undefined): number {
-  return text ? Date.parse(text) : NaN;
+  return text ? parseInstant(text) ?? NaN : NaN;
 }
 
 /** First event to last, in seconds; undefined when either time is missing or unreadable. */

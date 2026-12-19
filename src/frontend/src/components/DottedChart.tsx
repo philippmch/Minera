@@ -3,6 +3,8 @@ import { type MineraExport, numberFormat } from "../types";
 import { buildDottedChart, type DottedChart } from "../dotted-chart";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { clockCaption, clockDay, dataClock } from "../log-clock";
+import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 
 const WIDTH = 880;
 const ROW_STEP = 3; // vertical pixels per case at the natural size
@@ -10,11 +12,43 @@ const MIN_PLOT_HEIGHT = 140;
 const MAX_PLOT_HEIGHT = 560;
 const PAD = 10;
 
-// Golden-angle hue rotation gives adjacent activity ids visually distinct,
-// stable colors without a hand-tuned palette.
-function activityColor(id: number): string {
-  const hue = (id * 137.508) % 360;
-  return `hsl(${hue.toFixed(1)}, 55%, 48%)`;
+// Round LM-C3: the eight most frequent steps get a fixed colour-blind-safe
+// set (the object-type colours) and every other step one grey, "Other
+// steps". Golden-angle hues gave 27 activities several near-identical greens
+// and reds, so no colour named one step. A legend entry picked by click
+// shows that step alone in colour.
+export const DOTTED_COLORED_STEPS = OBJECT_TYPE_COLORS.length;
+const OTHER_COLOR = "#9a9a9a";
+const MUTED_COLOR = "#d0d0d0";
+/** Legend key of the "Other steps" entry. */
+export const OTHER_STEPS = -1;
+
+export interface DottedPalette {
+  /** Activity id -> colour, for the most frequent steps. */
+  colors: Map<number, string>;
+  /** Steps in the legend, most events first: [activity id, events]. */
+  legend: [number, number][];
+  /** Events of the grey steps and how many steps they are. */
+  other: { events: number; steps: number };
+}
+
+/** Colours by event count: the most frequent steps first, ties by first appearance. */
+export function dottedPalette(chart: DottedChart): DottedPalette {
+  const counts = new Map<number, number>();
+  for (const event of chart.events) counts.set(event.activity, (counts.get(event.activity) ?? 0) + 1);
+  const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const legend = ranked.slice(0, DOTTED_COLORED_STEPS);
+  const colors = new Map(legend.map(([id], i) => [id, OBJECT_TYPE_COLORS[i]] as [number, string]));
+  const rest = ranked.slice(DOTTED_COLORED_STEPS);
+  return { colors, legend, other: { events: rest.reduce((sum, [, n]) => sum + n, 0), steps: rest.length } };
+}
+
+/** A dot's colour; with a focused step (or OTHER_STEPS) everything else is muted. */
+export function dotColor(palette: DottedPalette, activity: number, focus: number | null): string {
+  const own = palette.colors.get(activity);
+  if (focus === null) return own ?? OTHER_COLOR;
+  const focused = focus === OTHER_STEPS ? own === undefined : focus === activity;
+  return focused ? own ?? "#D55E00" : MUTED_COLOR;
 }
 
 /**
@@ -46,27 +80,30 @@ function dottedGeometry(chart: DottedChart) {
  * The dots of a large chart as a PNG data URL: undefined while it is drawn,
  * null when this browser could not draw it.
  */
-function useDottedRaster(chart: DottedChart | null): string | null | undefined {
-  const [image, setImage] = useState<{ chart: DottedChart; url: string | null } | null>(null);
+function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | null, focus: number | null): string | null | undefined {
+  const [image, setImage] = useState<{ chart: DottedChart; focus: number | null; url: string | null } | null>(null);
   useEffect(() => {
-    if (!chart || typeof document === "undefined") return;
+    if (!chart || !palette || typeof document === "undefined") return;
     const { height, x, y } = dottedGeometry(chart);
     const scale = 2;
     const canvas = document.createElement("canvas");
     canvas.width = WIDTH * scale;
     canvas.height = Math.ceil(height * scale);
     const context = canvas.getContext("2d");
-    if (!context) { setImage({ chart, url: null }); return; }
+    if (!context) { setImage({ chart, focus, url: null }); return; }
     context.scale(scale, scale);
     context.globalAlpha = DOT_OPACITY;
-    // One path per activity colour: hundreds of thousands of separate fills are slow.
-    const byActivity = new Map<number, number[]>();
+    // One path per colour: hundreds of thousands of separate fills are slow.
+    // Muted dots first, so the focused step draws on top.
+    const byColor = new Map<string, number[]>();
     chart.events.forEach((event, index) => {
-      const list = byActivity.get(event.activity);
-      if (list) list.push(index); else byActivity.set(event.activity, [index]);
+      const color = dotColor(palette, event.activity, focus);
+      const list = byColor.get(color);
+      if (list) list.push(index); else byColor.set(color, [index]);
     });
-    for (const [activity, indices] of byActivity) {
-      context.fillStyle = activityColor(activity);
+    const order = [...byColor].sort((a, b) => Number(b[0] === MUTED_COLOR) - Number(a[0] === MUTED_COLOR) || Number(b[0] === OTHER_COLOR) - Number(a[0] === OTHER_COLOR));
+    for (const [color, indices] of order) {
+      context.fillStyle = color;
       context.beginPath();
       for (const index of indices) {
         const event = chart.events[index];
@@ -78,9 +115,9 @@ function useDottedRaster(chart: DottedChart | null): string | null | undefined {
     }
     let url: string | null;
     try { url = canvas.toDataURL("image/png"); } catch { url = null; }
-    setImage({ chart, url });
-  }, [chart]);
-  return chart && image?.chart === chart ? image.url : undefined;
+    setImage({ chart, focus, url });
+  }, [chart, palette, focus]);
+  return chart && image?.chart === chart && image.focus === focus ? image.url : undefined;
 }
 
 interface DottedChartViewProps {
@@ -91,8 +128,12 @@ export function DottedChartView({ data }: DottedChartViewProps) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   const chart = useMemo(() => buildDottedChart(traces), [traces]);
+  const clock = useMemo(() => dataClock(data, traces), [data, traces]);
+  const palette = useMemo(() => dottedPalette(chart), [chart]);
+  const [focus, setFocus] = useState<number | null>(null);
+  useEffect(() => setFocus(null), [chart]);
   const raster = chart.events.length > DOTTED_SVG_LIMIT;
-  const image = useDottedRaster(raster ? chart : null);
+  const image = useDottedRaster(raster ? chart : null, palette, focus);
 
   if (load.status === "loading" || load.status === "error" || (load.status === "unavailable" && !!data.trace_summary)) {
     return (
@@ -120,7 +161,7 @@ export function DottedChartView({ data }: DottedChartViewProps) {
   }
 
   const { height, x, y } = dottedGeometry(chart);
-  const day = (time: number) => new Date(time).toISOString().slice(0, 10);
+  const day = (time: number) => clockDay(clock, time);
 
   return (
     <section className="panel reveal dotted-panel">
@@ -128,7 +169,7 @@ export function DottedChartView({ data }: DottedChartViewProps) {
         <h2>Dotted Chart</h2>
         <span className="panel-meta">
           {numberFormat.format(chart.rowCount)} cases ·{" "}
-          {numberFormat.format(chart.events.length)} events · sorted by start
+          {numberFormat.format(chart.events.length)} events · sorted by start · {clockCaption(clock)}
         </span>
       </div>
       <svg
@@ -145,14 +186,15 @@ export function DottedChartView({ data }: DottedChartViewProps) {
                 cx={x(event.time).toFixed(1)}
                 cy={y(event.row).toFixed(1)}
                 r={DOT_RADIUS}
-                fill={activityColor(event.activity)}
+                fill={dotColor(palette, event.activity, focus)}
                 fillOpacity={DOT_OPACITY}
               />
             ))}
       </svg>
       <div className="dotted-axis">
-        <span>{day(chart.minTime)}</span>
-        <span>{day(chart.maxTime)}</span>
+        {[0, 0.25, 0.5, 0.75, 1].map((share) => day(chart.minTime + share * (chart.maxTime - chart.minTime)))
+          .filter((label, i, all) => i === 0 || label !== all[i - 1])
+          .map((label, i) => <span key={i}>{label}</span>)}
       </div>
       {raster && (
         <p className="empty-note dotted-raster-note" role="status">
@@ -163,13 +205,25 @@ export function DottedChartView({ data }: DottedChartViewProps) {
               : `Drawing ${numberFormat.format(chart.events.length)} events…`}
         </p>
       )}
-      <ul className="dotted-legend">
-        {data.activities.map((activity, id) => (
+      <ul className="dotted-legend" aria-label="Steps by colour; click one to show it alone">
+        {palette.legend.map(([id, events]) => (
           <li key={id}>
-            <i style={{ background: activityColor(id) }} />
-            {activity.name}
+            <button type="button" className={focus === id ? "dotted-key on" : "dotted-key"} aria-pressed={focus === id}
+              onClick={() => setFocus(focus === id ? null : id)} title={`${numberFormat.format(events)} events; click to show only this step`}>
+              <i style={{ background: palette.colors.get(id) }} />
+              {data.activities[id]?.name ?? `Activity ${id}`}
+            </button>
           </li>
         ))}
+        {palette.other.steps > 0 && (
+          <li>
+            <button type="button" className={focus === OTHER_STEPS ? "dotted-key on" : "dotted-key"} aria-pressed={focus === OTHER_STEPS}
+              onClick={() => setFocus(focus === OTHER_STEPS ? null : OTHER_STEPS)} title={`${numberFormat.format(palette.other.events)} events; click to show only these steps`}>
+              <i style={{ background: OTHER_COLOR }} />
+              {numberFormat.format(palette.other.steps)} other {palette.other.steps === 1 ? "step" : "steps"}
+            </button>
+          </li>
+        )}
       </ul>
     </section>
   );

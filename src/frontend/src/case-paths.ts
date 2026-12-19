@@ -3,6 +3,7 @@
 // read from the log's variants), and which cases were waiting between two
 // steps at a moment (the native open-path intervals, matched here so the
 // moment can move without a new request).
+import { clockText, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { type IntervalTreeResult, type OpenPathInterval } from "./types";
 
 export interface PathNode {
@@ -173,11 +174,11 @@ export function waitText(seconds: number): string {
   return `${s} s`;
 }
 
-/** Epoch seconds as "2011-03-15 10:04" (UTC). */
-export function momentText(seconds: number): string {
-  const date = new Date(seconds * 1000);
-  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 16).replace("T", " ") : String(seconds);
+/** Epoch seconds as "2011-03-15 10:04" on the log's clock (UTC by default; round LM-C3). */
+export function momentText(seconds: number, clock: LogClock = UTC_CLOCK): string {
+  const time = seconds * 1000;
+  return Number.isFinite(new Date(time).getTime()) ? clockText(clock, time, "minute") : String(seconds);
 }
-/** Epoch seconds as a datetime-local value (UTC) and back. */
-export function momentInput(seconds: number): string { const date = new Date(seconds * 1000); return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 16) : ""; }
-export function momentFromInput(value: string): number | null { const time = Date.parse(value + (value.length === 16 ? ":00Z" : "Z")); return Number.isFinite(time) ? time / 1000 : null; }
+/** Epoch seconds as a datetime-local value on the log's clock, and back. */
+export function momentInput(seconds: number, clock: LogClock = UTC_CLOCK): string { const time = seconds * 1000; return Number.isFinite(new Date(time).getTime()) ? clockText(clock, time, "minute").replace(" ", "T") : ""; }
+export function momentFromInput(value: string, clock: LogClock = UTC_CLOCK): number | null { const wall = Date.parse(value + (value.length === 16 ? ":00Z" : "Z")); return Number.isFinite(wall) ? wallToInstant(clock, wall) / 1000 : null; }

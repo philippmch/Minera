@@ -1,0 +1,203 @@
+// The log's own clock (round LM-C3). A log whose timestamps carry offsets
+// ("2010-11-16T10:06:20+01:00", as CSV and Parquet exports of European logs
+// do) was listed in those offsets, but the Timeline, the batches, the waiting
+// curve and the Process cube read the same instants in UTC, so an event
+// listed at 10:06 sat at 09:06 on the Timeline and every hour of day was one
+// or two hours early. The clock below is learned from the events' own offsets
+// (each instant keeps the offset its events were written in, so summer and
+// winter time both read as written) and every derived time is shown in it.
+// Logs written in UTC or without offsets keep UTC.
+import type { MineraExport, Trace } from "./types";
+
+export interface LogClock {
+  /** From starts[i] (epoch ms) on, the offset offsets[i] (minutes east of UTC). Empty for UTC. */
+  readonly starts: readonly number[];
+  readonly offsets: readonly number[];
+  /** "UTC", "+01:00", or "+01:00/+02:00" (several offsets, least first). */
+  readonly label: string;
+  readonly utc: boolean;
+}
+
+export const UTC_CLOCK: LogClock = { starts: [], offsets: [], label: "UTC", utc: true };
+
+const STAMP = /^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d(?::\d\d(?:\.\d+)?)?))?\s*(Z|[+-]\d\d:?\d\d)?$/i;
+
+/**
+ * Epoch ms of a timestamp text. A text without an offset is read as UTC, as
+ * the backend reads it (Date.parse would read it in the browser's own zone,
+ * so a naive log moved by the reader's offset).
+ */
+export function parseInstant(timestamp: string): number | null {
+  if (!timestamp) return null;
+  const match = STAMP.exec(timestamp.trim());
+  if (match && !match[3]) {
+    const time = Date.parse(`${match[1]}T${match[2] ?? "00:00"}Z`);
+    return Number.isNaN(time) ? null : time;
+  }
+  const time = Date.parse(timestamp);
+  if (!Number.isNaN(time)) return time;
+  // Firefox and Safari refuse a space separator, more than three fraction
+  // digits or "+0200"; the ISO form they all read.
+  const iso = Date.parse(timestamp.trim().replace(" ", "T").replace(/(\.\d{3})\d+/, "$1").replace(/([+-]\d\d)(\d\d)$/, "$1:$2"));
+  return Number.isNaN(iso) ? null : iso;
+}
+
+/** The offset a timestamp text is written in, in minutes ("Z" is 0); null without one. */
+export function timestampOffset(timestamp: string): number | null {
+  const match = /(Z|[+-]\d\d:?\d\d)$/i.exec(timestamp.trim());
+  if (!match || !/\d\d:\d\d/.test(timestamp)) return null;
+  if (match[1].toUpperCase() === "Z") return 0;
+  const digits = match[1].replace(":", "");
+  const minutes = Number(digits.slice(1, 3)) * 60 + Number(digits.slice(3, 5));
+  return digits[0] === "-" ? -minutes : minutes;
+}
+
+/** "+01:00", "-05:30", "+00:00". */
+export function offsetText(minutes: number): string {
+  const sign = minutes < 0 ? "-" : "+", whole = Math.abs(minutes);
+  return `${sign}${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** A clock from (instant, offset) pairs: each stretch of time keeps the offset of the events in it. */
+export function clockFromSamples(samples: Iterable<readonly [number, number]>): LogClock {
+  const distinct: number[] = [], times: number[] = [], kinds: number[] = [];
+  for (const [time, offset] of samples) {
+    if (!Number.isFinite(time)) continue;
+    let kind = distinct.indexOf(offset);
+    if (kind < 0) { if (distinct.length >= 64) continue; kind = distinct.push(offset) - 1; }
+    times.push(time); kinds.push(kind);
+  }
+  if (!distinct.some((offset) => offset !== 0)) return UTC_CLOCK;
+  const sorted = [...distinct].sort((a, b) => a - b);
+  const label = sorted.length <= 3 ? sorted.map(offsetText).join("/") : `${offsetText(sorted[0])} to ${offsetText(sorted[sorted.length - 1])}`;
+  if (distinct.length === 1) return { starts: [-Infinity], offsets: [distinct[0]], label, utc: false };
+  // Whole seconds times 64 plus the offset's index: one numeric sort, no objects.
+  const keys = new Float64Array(times.length);
+  for (let i = 0; i < times.length; i++) keys[i] = Math.floor(times[i] / 1000) * 64 + kinds[i];
+  keys.sort();
+  const starts: number[] = [], offsets: number[] = [];
+  for (const key of keys) {
+    const kind = ((key % 64) + 64) % 64, offset = distinct[kind];
+    if (offsets.length && offsets[offsets.length - 1] === offset) continue;
+    starts.push(starts.length ? ((key - kind) / 64) * 1000 : -Infinity);
+    offsets.push(offset);
+  }
+  return { starts, offsets, label, utc: false };
+}
+
+/** A clock from the server's change points (the trace summary's "clock"). */
+export function clockFromRuns(runs: readonly (readonly [number | null, number])[] | undefined): LogClock {
+  if (!Array.isArray(runs) || !runs.length) return UTC_CLOCK;
+  const starts: number[] = [], offsets: number[] = [];
+  for (const run of runs) {
+    if (!Array.isArray(run) || !Number.isFinite(run[1])) return UTC_CLOCK;
+    const start = starts.length ? Number(run[0]) * 1000 : -Infinity;
+    if (!Number.isFinite(start) && starts.length) return UTC_CLOCK;
+    starts.push(start); offsets.push(run[1]);
+  }
+  if (!offsets.some((offset) => offset !== 0)) return UTC_CLOCK;
+  const sorted = [...new Set(offsets)].sort((a, b) => a - b);
+  const label = sorted.length <= 3 ? sorted.map(offsetText).join("/") : `${offsetText(sorted[0])} to ${offsetText(sorted[sorted.length - 1])}`;
+  return { starts, offsets, label, utc: false };
+}
+
+const summaryClocks = new WeakMap<object, LogClock>();
+
+/**
+ * The clock of an analysis: the server's change points when it sent them
+ * (no need to load the cases), else the cases at hand, else UTC.
+ */
+export function dataClock(data: Pick<MineraExport, "trace_summary" | "traces"> | null | undefined, traces?: readonly Trace[] | null): LogClock {
+  const summary = data?.trace_summary;
+  if (summary && typeof summary === "object") {
+    let clock = summaryClocks.get(summary);
+    if (!clock) { clock = clockFromRuns(summary.clock); summaryClocks.set(summary, clock); }
+    if (!clock.utc || !traces?.length) return clock;
+  }
+  return logClock(traces?.length ? traces : data?.traces);
+}
+
+const clocks = new WeakMap<readonly Trace[], LogClock>();
+
+/** The clock of a log's cases (cached per traces array). */
+export function logClock(traces: readonly Trace[] | null | undefined): LogClock {
+  if (!traces || !traces.length) return UTC_CLOCK;
+  const known = clocks.get(traces);
+  if (known) return known;
+  function* samples(): Generator<[number, number]> {
+    for (const trace of traces!) for (const event of trace.events) {
+      const offset = timestampOffset(event.timestamp ?? "");
+      if (offset === null) continue;
+      const time = parseInstant(event.timestamp);
+      if (time !== null) yield [time, offset];
+    }
+  }
+  const clock = clockFromSamples(samples());
+  clocks.set(traces, clock);
+  return clock;
+}
+
+/** The offset (minutes) the log was written in at an instant. */
+export function clockOffset(clock: LogClock, time: number): number {
+  const { starts, offsets } = clock;
+  if (!offsets.length) return 0;
+  let low = 0, high = starts.length - 1;
+  while (low < high) { const mid = (low + high + 1) >> 1; if (starts[mid] <= time) low = mid; else high = mid - 1; }
+  return offsets[low];
+}
+
+/** The instant's wall-clock fields, as a Date to read with getUTC… methods. */
+export function clockWall(clock: LogClock, time: number): Date {
+  return new Date(time + clockOffset(clock, time) * 60_000);
+}
+
+/** The instant written on the log's clock: "2010-11-16 10:06:20" ("minute": "2010-11-16 10:06"). */
+export function clockText(clock: LogClock, time: number, unit: "second" | "minute" = "second"): string {
+  const wall = clockWall(clock, time);
+  if (!Number.isFinite(wall.getTime())) return String(time);
+  return wall.toISOString().slice(0, unit === "minute" ? 16 : 19).replace("T", " ");
+}
+
+/** The zone after a time: " UTC" or " +01:00" (the offset at that instant). */
+export function clockZone(clock: LogClock, time: number): string {
+  return clock.utc ? " UTC" : ` ${offsetText(clockOffset(clock, time))}`;
+}
+
+/** The calendar day an instant falls on in the log's clock: "2010-11-16". */
+export function clockDay(clock: LogClock, time: number): string {
+  return clockText(clock, time).slice(0, 10);
+}
+
+/** A wall-clock time on the log's clock (epoch ms of those fields read as UTC) back to its instant. */
+export function wallToInstant(clock: LogClock, wall: number): number {
+  if (clock.utc) return wall;
+  // The offset in force at the instant the wall time names (twice: DST edges).
+  let time = wall - clockOffset(clock, wall) * 60_000;
+  time = wall - clockOffset(clock, time) * 60_000;
+  return time;
+}
+
+/** "UTC" or "log time, +01:00/+02:00", for panel captions and column headers. */
+export function clockCaption(clock: LogClock): string {
+  return clock.utc ? "UTC" : `log time, ${clock.label}`;
+}
+
+/**
+ * A datetime-local value ("2011-03-15T10:04") typed on the log's clock, for a
+ * backend that reads naive times as UTC: the value with the log's offset at
+ * that time ("2011-03-15T10:04:00+01:00"). UTC logs keep the value as typed.
+ */
+export function wallInputWithOffset(clock: LogClock, value: string): string {
+  if (clock.utc || !value) return value;
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d)(:\d\d(?:\.\d+)?)?$/.exec(value);
+  if (!match) return value;
+  const wall = Date.parse(`${match[1]}${match[2] ?? ":00"}Z`);
+  if (Number.isNaN(wall)) return value;
+  const offset = clockOffset(clock, wallToInstant(clock, wall));
+  return `${match[1]}${match[2] ?? ":00"}${offsetText(offset)}`;
+}
+
+/** A time the filters sent with an offset ("2011-03-15T10:04:00+01:00") back to its datetime-local value. */
+export function wallInputText(value: string): string {
+  return value.replace(/(Z|[+-]\d\d:?\d\d)$/i, "").replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d):00$/, "$1");
+}
