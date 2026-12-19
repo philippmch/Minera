@@ -1751,6 +1751,21 @@ std::optional<ReferenceReplayNet> heuristics_reference_replay_net(
   return result;
 }
 
+// A prepared log built on first use (MinedSession::inductive_log_lazy).
+class LazyPreparedLog {
+ public:
+  explicit LazyPreparedLog(std::function<minera::EventLog()> build) : build_(std::move(build)) {}
+  const minera::EventLog& get() const {
+    std::call_once(once_, [this] { log_.emplace(build_()); });
+    return *log_;
+  }
+
+ private:
+  std::function<minera::EventLog()> build_;
+  mutable std::once_flag once_;
+  mutable std::optional<minera::EventLog> log_;
+};
+
 struct MinedSession {
   std::uint64_t query_source_id=++g_query_source_sequence;
   // Round KD: whether the mine request named the key `activity` (the
@@ -1815,6 +1830,12 @@ struct MinedSession {
   const minera::EventLog* log_view = nullptr;
   const minera::EventLog* inductive_log_view = nullptr;
   const minera::EventLog* alpha_log_view = nullptr;
+  // Round LN: a prepared Inductive log that differs from the checked log is
+  // dropped once the mine has answered and built again on first use (BPIC
+  // 2017's applications kept a 1.15 GB copy, which only the activity's
+  // source key told apart, for the few routes that read it). Shared by
+  // copies of the session.
+  std::shared_ptr<LazyPreparedLog> inductive_log_lazy;
   std::shared_ptr<CsvFrameCache> csv_frame = std::make_shared<CsvFrameCache>();
 };
 
@@ -1822,7 +1843,9 @@ const minera::EventLog& session_log(const MinedSession& session) {
   return session.log_view ? *session.log_view : session.log;
 }
 const minera::EventLog& session_inductive_log(const MinedSession& session) {
-  return session.inductive_log_view ? *session.inductive_log_view : session.inductive_log;
+  if (session.inductive_log_view) return *session.inductive_log_view;
+  if (session.inductive_log_lazy) return session.inductive_log_lazy->get();
+  return session.inductive_log;
 }
 const minera::EventLog& session_alpha_log(const MinedSession& session) {
   return session.alpha_log_view ? *session.alpha_log_view : session.alpha_log;
@@ -5788,6 +5811,54 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 #include "active_source_mining.hpp"
 #include "traces_route.hpp"
 
+// Round LN: what a mined session keeps, measured on BPIC 2017's
+// applications (771k events, 4 columns: 2.6 GB, 3.4 KB an event, once the
+// opening answer's stream and the Inductive copy were no longer kept), and
+// half the mine's figure more for every further column.
+constexpr std::uint64_t kHeldSessionBytesPerEvent = 3584;
+std::uint64_t held_session_bytes(const MinedSession& session) {
+  const auto& log = session_log(session);
+  std::uint64_t events = 0, columns = 0;
+  for (const auto& trace : log.traces) {
+    events += trace.events.size();
+    if (!columns && !trace.events.empty()) columns = trace.events.front().attributes.size();
+  }
+  const auto extra = columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
+  return events * (kHeldSessionBytesPerEvent + kMineBytesPerExtraColumn / 2 * extra);
+}
+
+// The bytes the session a mine replaces still holds, after letting it go when
+// the new log, planned with its checks one after another, does not fit the
+// budget beside it (see handle_mine). 0 when nothing is held.
+std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>& ticket,
+                                       const MineSizeEstimate& estimate) {
+  std::shared_ptr<const MinedSession> held;
+  {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    held = ticket->previous;
+  }
+  if (!held) return 0;
+  const auto bytes = held_session_bytes(*held);
+  const auto budget = mine_memory_budget();
+  if (!estimate.known || estimate.bytes_for(estimate.events) <= (budget > bytes ? budget - bytes : 0)) return bytes;
+  std::shared_ptr<const ClusteringAnalysis> held_clustering;
+  {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    if (g_session != held) return bytes;  // replaced meanwhile (a model import): kept as it is
+    g_session.reset();
+    held_clustering = std::move(g_clustering_analysis);
+    g_clustering_analysis.reset();
+    ticket->previous.reset();
+    ticket->previous_clustering.reset();
+  }
+  held.reset();
+  held_clustering.reset();
+  minera_release_free_memory();
+  if (std::getenv("MINERA_STAGE_LOG"))
+    std::fprintf(stderr, "[mine] released the previous log (%.1f GB) to make room\n", static_cast<double>(bytes) / 1e9);
+  return 0;
+}
+
 void handle_mine(const httplib::Request& request, httplib::Response& response) {
   // A multipart mine reads its controls from form fields only, so a query
   // string next to the upload would be silently ignored; reject it. (The
@@ -5888,6 +5959,18 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         throw std::invalid_argument("unknown or inapplicable /api/mine form field: " + *unknown);
     }
     const auto size_estimate = check_mine_size_limit(request, *csv, dataset, params);
+    // Round LN: the log this one replaces stays held while it opens, so a
+    // cancel or a failed open can hand it back (opening BPIC 2017's
+    // applications a second time peaked at 12.4 GB with it). Its size counts
+    // against the budget below, and when the new log would not fit beside it
+    // even with its checks one after another, it is let go before the new
+    // log is read: a cancel then answers active_source_id null and the app
+    // returns to the start page, which offers the log again.
+    const auto held_bytes = release_held_session_for(ticket, size_estimate);
+    const auto room = [&] {
+      const auto budget = mine_memory_budget();
+      return budget > held_bytes ? budget - held_bytes : std::uint64_t{0};
+    };
     // Whether the model checks and POWL run side by side: when the log's
     // planned size with them so fits the mine memory budget (its further
     // columns counted as the admission counts them; round LC: BPIC 2012's
@@ -5895,12 +5978,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const auto fits_side_by_side = [&](std::uint64_t events) {
       const auto planned = size_estimate.known ? size_estimate.side_by_side_bytes_for(events)
                                                : events * kMineBytesPerEvent;
-      return planned <= mine_memory_budget();
+      return planned <= room();
     };
     const auto fits_two_at_a_time = [&](std::uint64_t events) {
       const auto planned = size_estimate.known ? size_estimate.two_at_a_time_bytes_for(events)
                                                : events * kMineTwoAtATimeBytesPerEvent;
-      return planned <= mine_memory_budget();
+      return planned <= room();
     };
     // A cancel-mine (or a newer source request, or a disconnect) stops the
     // read of the upload part-way (source_read_cancel.hpp).
@@ -6756,8 +6839,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // and the session points at it; a prepared log that differs from it
     // moves into the session.
     session->log_view = &log;
-    if (inductive_is_log) session->inductive_log_view = &log;
-    else session->inductive_log = std::move(inductive_prepared);
+    if (inductive_is_log) {
+      session->inductive_log_view = &log;
+    } else {
+      // Built again from the checked log, which the source keeps, on the
+      // first route that reads it (the same call and options as above).
+      inductive_prepared = minera::EventLog{};
+      auto options = params.inductive;
+      options.cancelled = nullptr;
+      session->inductive_log_lazy = std::make_shared<LazyPreparedLog>(
+          [source = active_source, options] { return minera::prepare_inductive_event_log(source->checked_log(), options); });
+    }
     if (alpha_is_log) session->alpha_log_view = &log;
     else session->alpha_log = std::move(alpha_prepared);
     session->graph = graph;

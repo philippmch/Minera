@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LM (2026-11-05 to 2026-12-19, cloud container)
+## Review-fix loop, rounds T–LN (2026-11-05 to 2026-12-19, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15647,6 +15647,76 @@ XES log, discover, check conformance, filter, analyse performance,
 export), clear errors, the frontend flows, and speed on larger logs. A
 pm4py difference is worth a fix when a normal user on a normal log would
 meet it.
+
+Round LN, the thirty-fourth usability round: memory of large logs and
+object-centric preparation. LM's CI run 50478373610: Linux, macOS,
+frontend, Python and parity green, Windows still running at this push. Ran
+beside LM-B and LM-C (discovery/conformance, import/filter/stats/export).
+
+- BPIC 2017's applications (771k events, CSV with a resource column) kept
+  4.7 GB once open and peaked at 7.8 GB; opening a second log peaked at
+  12.4 GB (the first stays held so a cancel can hand it back) and was
+  OOM-killed beside a build. Measured with heaptrack: the opening answer's
+  summary built the source's event stream only to write "null"
+  (`active_source_snapshot_json` evaluated `checked_stream_if_available()`
+  even for a summary: 0.8 GB, kept for good), and the Inductive miner's
+  prepared log was a second copy (1.15 GB) that differs from the checked log
+  only in each event's activity source key ("concept:name" against the CSV
+  header "Activity"), so `prepared_log_is_identity` kept it. The summary no
+  longer builds the stream (LM-C found and fixed the same on Road Traffic
+  Fines the same day; its version is kept), and the session drops the
+  Inductive copy once
+  the mine has answered and builds it again on the first route that reads
+  it (`LazyPreparedLog`, shared by the model-import copy of the session).
+  Kept: 4.7 GB -> 2.6 GB. The opening answer and Inductive alignments are
+  byte for byte the same.
+- The log a new mine replaces now counts against the mine budget (3.5 KB an
+  event, `held_session_bytes`): the side-by-side and two-at-a-time choices
+  leave room for it, and when the new log planned one check after another
+  does not fit beside it, it is let go before the new log is read
+  (`release_held_session_for`; MINERA_STAGE_LOG says so). A cancel then
+  answers active_source_id null, and the app returns to the start page,
+  which offers the previous log again, with "The log that was open before
+  was closed to make room for the new one" (`LiveSourceHandback` gone
+  callback). With room for both nothing changes.
+- Object-centric Prepare: the result read "OBJECT_TYPES · 1 OCEL
+  projections · Projection 0 · Download native preparation data". It now
+  leads with what happened ("Kept 6,514 of 22,367 events and 2,000 of 11,484
+  objects.", "83 separate parts: groups of objects that never share an
+  event.", "2,000 cases, one for each orders object, with 6,514 events.",
+  `ocelPreparationSummary`), the open and save buttons, parts named "Part 1"
+  or by their object; tables, the server answer and the run report fold
+  under "All result tables and downloads". Saved and opened results are
+  named "order (filtered).json", "order (part 2).json", "order (around
+  o1).json", "order (orders).xes". The form: plain method and choice names,
+  the exact typed-JSON filters in their own group, the button named for the
+  step ("Filter the log").
+- Splitting around each object of a type (ancestors and descendants) rebuilt
+  the reverse edge map once per object of the type and walked every object
+  even when a few parts were asked for: five parts around the orders of the
+  order simulation took 29-50 s, two around its items 272 s. The reverse
+  map is built once and only the parts returned are walked (the candidate
+  count is the type's objects, as each part holds its own): under 1 s, the
+  same answer byte for byte (orders, packages, items; recruiting-red, the
+  OCEL 2.0 example); all 2,000 order parts 5 s.
+- Looked at, not changed: the BPIC 2017 open (40-50 s here beside a build):
+  reading 7.8 s, temporal profile 8 s, Inductive 5.4 s, footprints 4 s,
+  Inductive token replay 11-13 s, which replays the log three times (fitness,
+  precision, decorations: `decorate_model` 8.7 s CPU of firing sequences)
+  and collects its variants with four strings an event (3.7 s CPU,
+  `collect_replay_variants`). The single open's peak (7.8 GB) is unchanged.
+
+Checks: vitest incl. `tests/usability-ln.test.ts`; tsc clean; full build +
+ctest incl. `minera_review_ln_tests` (capped splits are the uncapped split's
+first parts) and `minera_server_review_ln_tests` (Inductive alignments the
+same twice and after a model import; a second mine without room lets the
+first go, with room hands it back); fixture replay. Harness:
+`review-harness/round-ln/round-ln.tgz`.
+
+Next round (LO): the Inductive token replay at open (one replay for fitness,
+precision and decorations; variants without per-event strings), the single
+open's peak, the temporal profile stage, OCEL "Objects & events overview"
+extras.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

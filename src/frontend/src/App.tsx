@@ -299,7 +299,7 @@ export default function App() {
   const cancelBarrier = useRef<Promise<void>>(Promise.resolve());
   const sendCancel = (requestId: string) => {const rollback = cancelMiningRequest(requestId); cancelBarrier.current = Promise.all([cancelBarrier.current, rollback]).then(() => undefined); return rollback;};
   const abortSourceLoad = () => {sourceGate.current.invalidate(); const previous = sourceRequest.current; sourceRequest.current = null; previous?.controller.abort(); const rollback: Promise<LiveSourceRollback> = previous?.posted ? sendCancel(previous.request_id) : Promise.resolve(undefined); ocelRequest.current?.abort(); ocelRequest.current = null; setMining(false); return {previous, rollback};};
-  const handBackLiveSource = (previousSource: string | null | undefined, rollback: Promise<LiveSourceRollback>) => void liveSourceHandback.current.handback(previousSource, rollback, sourceId => {if (sourceRequest.current) return; liveSource.current = sourceId; setLiveSourceId(sourceId);});
+  const handBackLiveSource = (previousSource: string | null | undefined, rollback: Promise<LiveSourceRollback>) => void liveSourceHandback.current.handback(previousSource, rollback, sourceId => {if (sourceRequest.current) return; liveSource.current = sourceId; setLiveSourceId(sourceId);}, () => {if (!sourceRequest.current) previousLogClosed.current();});
   // A cancelled load leaves the previous analysis on screen; the backend restores its session, so it is live again.
   // That holds even once the response was written: the backend keeps the previous session until this page
   // acknowledges the applied response (acknowledgeMiningRequest), sends a request on the new source, or its
@@ -928,6 +928,14 @@ export default function App() {
   }, [shortcut, mining, data, sourceAvailable]);
   useEffect(() => { if (error) setShortcut(null); }, [error]);
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
+  // The backend let the log that was open go to make room for the one that
+  // failed or was canceled: back to the start page, which offers it again.
+  const previousLogClosed = useRef(() => {});
+  previousLogClosed.current = () => {
+    const shown = error;
+    goHome();
+    setError(`${shown ? `${shown} ` : ""}The log that was open before was closed to make room for the new one; open it again from here.`);
+  };
   const goHome = () => {
     setTool(null);
     setSidebarOpen(false);

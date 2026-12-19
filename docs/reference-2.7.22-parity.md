@@ -39739,3 +39739,20 @@ and "2,5" or holding text keeps its text, and so does every column of a
 comma-separated file (a quoted "1,5" may list two numbers).
 `minera_review_ll_tests` covers it; no reference bank holds such a file
 (every CSV bank is comma-separated), so the banks are unchanged.
+
+## Review LN1: the replaced log under memory pressure (2026-12-19)
+
+`POST /api/mine` keeps the session it replaces until the app acknowledges
+the new answer, so a cancel (`POST /api/cancel-mine`) or a failed load hands
+the previous log back. That session now counts against the mine memory
+budget (about 3.5 KB an event, half the mine's 1 KiB more per further
+column): the choice to run the model checks side by side or two at a time
+leaves room for it, and when the new log, planned with its checks one after
+another, does not fit beside it, the previous session is released before
+the new log is read. A cancel of that mine then answers
+`"active_source_id": null` (there is nothing to roll back to), and the app
+returns to the start page, which offers the previous log again. When both
+fit nothing changes. The mine's answers are unchanged; the Inductive
+miner's prepared log, when it differs from the checked log, is built again
+on first use after the mine instead of being kept (same alignments).
+`minera_server_review_ln_tests` covers both.

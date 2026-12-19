@@ -393,6 +393,17 @@ std::vector<std::pair<std::string, ObjectIds>> ancestors_descendants(
     }
   }
 
+  // Round LN: the reverse edges once, not once per central object (the
+  // order simulation's 2,000 orders took 29 s for five parts).
+  std::map<std::string, std::set<std::string>> reverse;
+  for (const auto& [source, targets] : directed)
+    for (const auto& target : targets) reverse[target].insert(source);
+  const std::set<std::string> none;
+  const auto neighbours = [&none](const std::map<std::string, std::set<std::string>>& graph,
+                                  const std::string& object) -> const std::set<std::string>& {
+    const auto found = graph.find(object);
+    return found == graph.end() ? none : found->second;
+  };
   std::vector<std::pair<std::string, ObjectIds>> result;
   for (const auto& center : center_order) {
     if (result.size() >= options.max_objects) break;
@@ -401,18 +412,15 @@ std::vector<std::pair<std::string, ObjectIds>> ancestors_descendants(
     while (!forward.empty()) {
       const auto current = forward.back();
       forward.pop_back();
-      for (const auto& next : directed[current]) {
+      for (const auto& next : neighbours(directed, current)) {
         if (selected.insert(next).second) forward.push_back(next);
       }
     }
-    std::map<std::string, std::set<std::string>> reverse;
-    for (const auto& [source, targets] : directed)
-      for (const auto& target : targets) reverse[target].insert(source);
     std::vector<std::string> backward{center};
     while (!backward.empty()) {
       const auto current = backward.back();
       backward.pop_back();
-      for (const auto& previous : reverse[current]) {
+      for (const auto& previous : neighbours(reverse, current)) {
         if (selected.insert(previous).second) backward.push_back(previous);
       }
     }
@@ -1384,10 +1392,12 @@ OcelSplitResult split_ocel(const Ocel& log, const OcelSplitOptions& options) {
     // Round FD: it groups the relations' times (a temporary column may drop
     // them).
     require_ocel_relation_column_kept(log, "ocel:timestamp", true);
-    auto unbounded = options;
-    unbounded.max_objects = std::numeric_limits<std::size_t>::max();
-    const auto candidates = ancestors_descendants(log, unbounded);
-    result.candidate_count = candidates.size();
+    // Every object of the type is a candidate (each part holds at least its
+    // own object); only the parts returned are walked (round LN).
+    const auto candidates = ancestors_descendants(log, options);
+    result.candidate_count = static_cast<std::size_t>(std::count_if(
+        log.objects.begin(), log.objects.end(),
+        [&](const OcelObject& object) { return object.type == options.object_type; }));
     for (const auto& [center, component] : candidates) {
       if (result.logs.size() >= options.max_objects) break;
       if (component.empty()) continue;

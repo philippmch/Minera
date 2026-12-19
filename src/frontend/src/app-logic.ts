@@ -500,11 +500,13 @@ export class LiveSourceHandback {
   private epoch = 0;
   /** A new load or going home: any pending handback must not apply. */
   supersede(): void { this.epoch += 1; }
-  async handback(previous: string | null | undefined, rollback: Promise<LiveSourceRollback>, restore: (sourceId: string) => void): Promise<boolean> {
+  /** `gone` runs when the backend confirms it holds no log at all, so the previous one cannot come back (round LN: it lets the previous log go when the new one would not fit in memory beside it). */
+  async handback(previous: string | null | undefined, rollback: Promise<LiveSourceRollback>, restore: (sourceId: string) => void, gone?: () => void): Promise<boolean> {
     if (!previous) return false;
     const epoch = ++this.epoch;
     const outcome: LiveSourceRollback = await rollback.catch(() => ({confirmed: false}));
     if (epoch !== this.epoch) return false;
+    if (outcome?.confirmed && outcome.activeSourceId === null) {gone?.(); return false;}
     // A cancel that changed nothing (the request had failed, or its result was applied for good) restores only when the
     // backend reports still holding the previous source.
     if (outcome && (!outcome.confirmed || (outcome.activeSourceId !== undefined && outcome.activeSourceId !== previous) ||

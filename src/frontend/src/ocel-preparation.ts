@@ -5,7 +5,7 @@ import { parseNativeJson,nativeJson,nativeCell } from "./native-json";
 import { cellText } from "./transformation-workspace";
 import { isOcelJsonDocument } from "./app-logic";
 
-export const OCEL_PREPARATION_METHODS=[['filter','Filter OCEL'],['split','Split OCEL'],['enrich','Enrich relationships'],['flatten','Flatten to a classic log']] as const;
+export const OCEL_PREPARATION_METHODS=[['filter','Filter events and objects'],['split','Split into parts'],['enrich','Add relations between objects'],['flatten','Flatten to a classic log']] as const;
 export type OcelPreparationMethod=typeof OCEL_PREPARATION_METHODS[number][0];
 export const OCEL_FILTERS=[['event_attribute','Event attribute'],['event_attribute_exact','Event attribute membership (exact)'],['object_attribute','Object attribute'],['object_attribute_exact','Object attribute membership (exact)'],['object_types','Object types'],['objects','Object IDs'],['events','Event IDs'],['timestamp','Event timestamp window'],['timestamp_exact','Timestamp window (exact bounds)'],['activity_type_matching','Activity/type matching'],['activity_type_matching_exact','Activity/type matching (exact)'],['object_count','Object counts per event'],['object_count_exact','Object counts per event (exact thresholds)'],['start_events','Lifecycle starts by type'],['end_events','Lifecycle ends by type'],['activities_object_type','Activities connected to a type'],['cc_object','Component containing an object'],['cc_length','Component size'],['cc_object_type','Components with an object type'],['cc_activity','Components with an activity']] as const;
 export const PREPARATION_GRAPHS=[['object_interaction_graph','Interaction'],['object_descendants_graph','Descendants'],['object_inheritance_graph','Inheritance'],['object_cobirth_graph','Co-birth'],['object_codeath_graph','Co-death']] as const;
@@ -86,7 +86,9 @@ export function flattenedXesTables(raw:string):Record<string,OcelPreparedTable> 
 }
 export function ocelPreparedCsv(selected:OcelPreparedTable):Blob {const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[selected.columns.map(quote).join(',')];for(let i=0;i<selected.count;i++)lines.push(selected.rowAt(i).map(quote).join(','));return new Blob([lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});}
 export interface OcelPreparedOutput {position:number;central_object?:string;log:Record<string,unknown>;open_log:Record<string,unknown>;tables:Record<string,OcelPreparedTable>;}
-export interface OcelPreparationRun {method:OcelPreparationMethod;variant:string;source:{name:string;size:number;sha256:string};raw:string;report_json:string;result?:OcelFilterResult|OcelSplitResult|OcelEnrichmentResult;outputs:OcelPreparedOutput[];flattened?:Record<string,OcelPreparedTable>;}
+export interface OcelPreparationRun {method:OcelPreparationMethod;variant:string;source:{name:string;size:number;sha256:string};raw:string;report_json:string;result?:OcelFilterResult|OcelSplitResult|OcelEnrichmentResult;outputs:OcelPreparedOutput[];flattened?:Record<string,OcelPreparedTable>;
+ /** The request's query, for the result's wording and file names. */
+ query?:string;}
 export async function requestOcelPreparation(method:OcelPreparationMethod,file:File,query:string,signal?:AbortSignal):Promise<OcelPreparationRun> {
  if(method!=='flatten'){const parameters=new URLSearchParams(query);parameters.set('include_open_source','true');query=parameters.toString();}
  const hash=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());if(signal?.aborted)throw new DOMException('Preparation cancelled','AbortError');const source={name:file.name,size:file.size,sha256:Array.from(new Uint8Array(hash)).map(v=>v.toString(16).padStart(2,'0')).join('')};const form=new FormData();form.append('log',file,file.name);const response=await backendFetch('/api/ocel/'+method+(query?'?'+query:''),{method:'POST',body:form,...(signal?{signal}:{})});const raw=await response.text();
@@ -97,6 +99,23 @@ export async function requestOcelPreparation(method:OcelPreparationMethod,file:F
   if(result.family==='OCEL_SPLIT'){if(!Array.isArray(result.open_logs)||result.open_logs.length!==result.logs.length)throw new Error('Prepared OCEL opening sources do not match the returned projections.');const splitResult=result;splitResult.logs.forEach((entry,position)=>{const log=splitResult.variant==='ANCESTORS_DESCENDANTS'?obj(entry.log):entry;outputs.push({position,...(splitResult.variant==='ANCESTORS_DESCENDANTS'?{central_object:String(entry.central_object)}:{}),log,open_log:openSource(splitResult.open_logs![position]),tables:preparedOcelTables(log)});});}else outputs.push({position:0,log:result.log,open_log:openSource(result.open_log),tables:preparedOcelTables(result.log)});
  }
  const report_json=`{"family":"OCEL_PREPARATION_REPORT","request":${JSON.stringify({method,source,parameters:Object.fromEntries(new URLSearchParams(query)),query})},"response":${method==='flatten'?JSON.stringify({format:'xes',data:raw}):raw}}`;
- return {method,variant,source,raw,report_json,result,outputs,flattened};
+ return {method,variant,source,raw,report_json,result,outputs,flattened,query};
 }
-export function preparedOcelFile(run:OcelPreparationRun,position=0):File {if(run.method==='flatten')return new File([run.raw],`flattened-${run.source.name.replace(/\.[^.]+$/,'')}.xes`,{type:'application/xml'});const output=run.outputs[position];if(!output)throw new Error('Select a returned OCEL projection.');return new File([nativeJson(output.open_log)],`prepared-${run.method}-${position}-${run.source.name.replace(/\.[^.]+$/,'')}.json`,{type:'application/json'});}
+// Round LN: the result panel says what the run did in words before its tables.
+export interface OcelPreparationSummary {headline:string;openLabel:string;saveLabel:string;}
+const count=(value:number,one:string,many:string)=>`${value.toLocaleString('en-US')} ${value===1?one:many}`;
+export function ocelPreparationSummary(run:OcelPreparationRun,totals?:{events:number;objects:number}|null):OcelPreparationSummary {
+ const type=new URLSearchParams(run.query??'').get('object_type');
+ if(run.method==='flatten'){const cases=run.flattened?.cases.count??0,events=run.flattened?.events.count??0;return {headline:events?`${count(cases,'case','cases')}${type?`, one for each ${type} object,`:''} with ${count(events,'event','events')}.`:`No events${type?`: no ${type} object takes part in an event`:''}.`,openLabel:'Open as an event log',saveLabel:'Save as XES'};}
+ const save='Save as OCEL 2.0 JSON';
+ if(run.method==='split'){const result=run.result?.family==='OCEL_SPLIT'?run.result:null,parts=run.outputs.length;const more=result?.truncated?` Showing the first ${result.returned_count.toLocaleString('en-US')} of ${result.candidate_count.toLocaleString('en-US')}.`:'';
+  if(!parts)return {headline:'No parts: nothing to split by these settings.',openLabel:'Open this part',saveLabel:save};
+  return {headline:(run.variant==='ANCESTORS_DESCENDANTS'?`${count(parts,'part','parts')}, one around each ${type??'chosen'} object with the objects before and after it.`:`${count(parts,'separate part','separate parts')}: groups of objects that never share an event.`)+more+' Pick one to open.',openLabel:'Open this part',saveLabel:save};}
+ const out=run.outputs[0];const events=out?.tables.events?.count??0,objects=out?.tables.objects?.count??0;
+ if(run.method==='enrich'){const links=out?.tables.object_links?.count??0;return {headline:`Added the relations between objects: the log now has ${count(links,'relation','relations')} between its ${count(objects,'object','objects')}.`,openLabel:'Open the enriched log',saveLabel:save};}
+ if(!events&&!objects)return {headline:'Nothing matches this filter: the result is empty. Change the filter and run it again.',openLabel:'Open the filtered log',saveLabel:save};
+ const of=(value:number,total:number|undefined,one:string,many:string)=>total!==undefined&&total>=value?`${value.toLocaleString('en-US')} of ${count(total,one,many)}`:count(value,one,many);
+ return {headline:`Kept ${of(events,totals?.events,'event','events')} and ${of(objects,totals?.objects,'object','objects')}.`,openLabel:'Open the filtered log',saveLabel:save};
+}
+// Named after the source and what was done ("orders (filtered).json", "orders (Order).xes" as an object type's log is).
+export function preparedOcelFile(run:OcelPreparationRun,position=0):File {const base=run.source.name.replace(/\.[^.]+$/,'');if(run.method==='flatten'){const type=new URLSearchParams(run.query??'').get('object_type');return new File([run.raw],type?`${base} (${type}).xes`:`flattened-${base}.xes`,{type:'application/xml'});}const output=run.outputs[position];if(!output)throw new Error('Select a returned OCEL projection.');const what=run.method==='filter'?'filtered':run.method==='enrich'?'with object relations':output.central_object!==undefined?`around ${output.central_object}`:`part ${position+1}`;return new File([nativeJson(output.open_log)],`${base} (${what}).json`,{type:'application/json'});}
