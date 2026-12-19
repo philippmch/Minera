@@ -2386,7 +2386,11 @@ std::optional<TemporalProfile> frame_temporal_profile(const frame_times::Frame& 
 // An event's copy without its attribute list, which a narrowed chunk below
 // fills with the cells it reads only.
 Event event_without_attributes(const Event& event) {
+  // The field list's guard, on libstdc++'s 64-bit layout (libc++'s and
+  // MSVC's strings differ in size).
+#if defined(__GLIBCXX__) && defined(__x86_64__)
   static_assert(sizeof(Event) == 440, "copy every new Event field below");
+#endif
   Event copy;
   copy.case_id = event.case_id;
   copy.activity = event.activity;
