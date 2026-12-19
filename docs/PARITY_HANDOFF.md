@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LN (2026-11-05 to 2026-12-19, cloud container)
+## Review-fix loop, rounds T–LO (2026-11-05 to 2026-12-19, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15717,6 +15717,60 @@ Next round (LO): the Inductive token replay at open (one replay for fitness,
 precision and decorations; variants without per-event strings), the single
 open's peak, the temporal profile stage, OCEL "Objects & events overview"
 extras.
+
+Round LO, the thirty-fifth usability round: the opening of a large log.
+LN's CI run 50493205189: all six jobs green. Ran beside the
+discovery/conformance and import/filter/stats/export rounds.
+
+- BPIC 2017's applications (771k events, CSV with a resource column)
+  opened in 35 s at a 7.7 GB peak. heaptrack: the CSV import's log held
+  2 GB, the Inductive miner's copy 1.15 GB, the token replay 0.8 GB of
+  strings. An Event was 1,496 bytes, 1,088 of them its four selected
+  first-class cells (`std::optional<EventAttribute>` activity, timestamp,
+  resource and lifecycle), which a CSV log never sets; every copy of a log
+  paid for them. They are now `HeapOptional<EventAttribute>` (event_log.hpp):
+  a pointer when unset, read and written like std::optional and bound to
+  `const std::optional<EventAttribute>&` without a copy (the cell lives in
+  a heap optional whose address stays fixed once allocated). An Event is
+  440 bytes. Five call sites took a non-const optional or a pointer to one
+  (they take `auto&` or `.as_optional()` now).
+- The token replay (`check_conformance`) kept each event's activity as its
+  name, model label, identity and a map key, and built the precision
+  sequences from two more copies. It now keeps each distinct activity once
+  (`ReplayVariants`, conformance.cpp) and hands precision the variants as
+  indices (`TokenPrecisionCodedSequences`, evaluation_internal.hpp), whose
+  prefix trie names a distinct step's tokens once. A plain string activity
+  no longer builds an EventAttribute to name itself.
+- The Inductive miner and the transition system run on threads of their
+  own beside the temporal profile, under the same budget as the POWL miner
+  beside them (round KV), and are taken where they were, so the graph's
+  activity order and every answer stay the same.
+- The mine memory plan follows (mine_limits.hpp): 8 KiB an event side by
+  side, 7 two at a time, 6 one after another (10, 9 and 7 before). On a
+  16 GB machine a CSV of 1.4M events is admitted (1.2M before) and BPIC
+  2017's applications run side by side.
+
+Measured (4-core container, one mine at a time, same answers byte for byte
+on BPIC 2017 CSV, receipt CSV and XES, running example, road traffic 100,
+teleclaims, repair; run ids and source ids aside): BPIC 2017 CSV 35-40 s ->
+27-28 s and 7.7 -> 5.0 GB peak side by side (4.4 GB without the two new
+threads); one after another 91 -> 52 s, 5.4 -> 3.6 GB; two at a time 56 ->
+46 s, 6.5 -> 3.8 GB. BPIC 2017 XES 6.4 -> 5.3 GB. BPIC 2012 XES unchanged
+(1.5 GB, 13 s).
+
+Checks: `minera_review_lo_tests` (the cell slot: size, assignment, reset,
+emplace, references, copies; the coded replay against the per-event
+precision); the server tests whose budgets assumed the old plan
+(parameter contract, whose stream ceiling follows the smaller budget too,
+LK, LM-C, LN) follow it; fixture replay 2,673 unchanged; full build clean,
+ctest 802/802.
+
+Next round (LP): the opening's remaining stages on BPIC 2017 (reading 6 s:
+`import_csv_event_data_impl` and `frame_event_log_in_place`; the temporal
+profile 4-5 s; footprints 3.4 s, whose activity log is another copy;
+token replay 4 s, whose decorations replay the log once more); XES opens
+are slower than CSV (40 s for the same log); the kept session (3.5 KB an
+event planned) could be measured again and lowered.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

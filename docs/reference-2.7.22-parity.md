@@ -39756,3 +39756,17 @@ fit nothing changes. The mine's answers are unchanged; the Inductive
 miner's prepared log, when it differs from the checked log, is built again
 on first use after the mine instead of being kept (same alignments).
 `minera_server_review_ln_tests` covers both.
+
+## Review LO1: the mine memory plan (2026-12-19)
+
+The planned size of a `POST /api/mine` follows the smaller events of round
+LO (an event's unset first-class cells take a pointer each instead of 1.1
+KB): 8 KiB an event when the model checks run side by side (10 before), 7
+KiB two at a time (9) and 6 KiB one after another (7), plus 1 KiB for every
+further column as before. The `413 MINE_LIMIT` answer's `estimated_bytes`
+uses the one-after-another figure, so a budget admits about a sixth more
+events than before (BPIC 2017's applications measured 6.5-6.9 KiB side by
+side, 4.9 two at a time and 4.7 one after another). The answers of every
+mode are unchanged. `minera_server_parameter_contract_tests`,
+`minera_server_review_lk_tests`, `minera_server_review_lmc_tests` and
+`minera_server_review_ln_tests` follow the new figures.

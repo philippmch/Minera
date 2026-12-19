@@ -49,8 +49,8 @@ struct Selected {
 };
 
 std::array<Selected, 2> optional_fields(const Event& event) {
-  return {Selected{&event.resource_attribute, event.resource_state},
-          Selected{&event.lifecycle_attribute, event.lifecycle_state}};
+  return {Selected{&event.resource_attribute.as_optional(), event.resource_state},
+          Selected{&event.lifecycle_attribute.as_optional(), event.lifecycle_state}};
 }
 
 // The value an event holds for `key` in the frame: its last attribute of

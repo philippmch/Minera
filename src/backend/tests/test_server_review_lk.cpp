@@ -362,14 +362,14 @@ int main(int argc, char** argv) {
     stop(server);
   }
   {
-    // 960 events: 4 columns, so 10 KiB an event side by side, 9 two at a
-    // time and 7 one after another.
+    // 960 events: 4 columns, so 8 KiB an event side by side, 7 two at a
+    // time and 6 one after another (round LO).
     const auto log = csv();
     std::size_t events = 0;
     for (const char c : log) events += c == '\n';
     --events;
     std::vector<std::string> answers;
-    for (const std::uint64_t per_event : {std::uint64_t{20} * 1024, std::uint64_t{19} * 512, std::uint64_t{15} * 512}) {
+    for (const std::uint64_t per_event : {std::uint64_t{20} * 1024, std::uint64_t{15} * 512, std::uint64_t{13} * 512}) {
       const auto server = start(binary, {"--mine-memory-budget", std::to_string(per_event * events)});
       httplib::Client client("127.0.0.1", server.port);
       client.set_read_timeout(120, 0);

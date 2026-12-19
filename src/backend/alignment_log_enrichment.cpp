@@ -10,7 +10,7 @@ void set_target(Event& event, const std::string& key, const std::string& value) 
   if (key == "time:timestamp" || key == "timestamp")
     throw std::invalid_argument("alignment enrichment cannot store a transition name as the timestamp");
   const auto first_class = [&](std::string& field, FirstClassAttributeState& state,
-                               std::optional<EventAttribute>& selected) {
+                               auto& selected) {
     field = value;
     state = FirstClassAttributeState::kPresent;
     selected.reset();

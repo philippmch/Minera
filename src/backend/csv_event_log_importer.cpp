@@ -3757,16 +3757,16 @@ EventTable project_csv_event_table(const EventTable& source,
         return {event.case_id, event.case_id_state, &trace.case_id_attribute};
       case FirstClassAttributeRole::kActivity:
         return {event.activity, event.activity_state,
-                &event.activity_attribute};
+                &event.activity_attribute.as_optional()};
       case FirstClassAttributeRole::kTimestamp:
         return {event.timestamp, event.timestamp_state,
-                &event.timestamp_attribute};
+                &event.timestamp_attribute.as_optional()};
       case FirstClassAttributeRole::kResource:
         return {event.resource, event.resource_state,
-                &event.resource_attribute};
+                &event.resource_attribute.as_optional()};
       case FirstClassAttributeRole::kLifecycle:
         return {event.lifecycle, event.lifecycle_state,
-                &event.lifecycle_attribute};
+                &event.lifecycle_attribute.as_optional()};
       case FirstClassAttributeRole::kNone:
         break;
     }

@@ -59,6 +59,21 @@ double token_etconformance_precision(const std::vector<TokenPrecisionSequence>& 
                                      const PetriNet& net,
                                      TokenReplayOptions replay_options,
                                      const std::vector<std::string>& extra_start_activities = {});
+// The same sequences with each distinct step stored once (round LO: a log's
+// steps repeat a few dozen labels, and a copy of each step's strings per
+// event cost check_conformance half a gigabyte on BPIC 2017): `sequences[i]`
+// names its steps by index into `steps` and occurs `counts[i]` times. Two
+// steps with the same text, or without text and with the same identity,
+// score alike, so one entry may stand for both.
+struct TokenPrecisionCodedSequences {
+  std::vector<TokenPrecisionStep> steps;
+  std::vector<std::vector<std::uint32_t>> sequences;
+  std::vector<std::uint64_t> counts;
+};
+double token_etconformance_precision(const TokenPrecisionCodedSequences& coded,
+                                     const PetriNet& net,
+                                     TokenReplayOptions replay_options,
+                                     const std::vector<std::string>& extra_start_activities = {});
 
 // The distinct proper prefixes of token precision as a trie. Node 0 is the
 // empty prefix; node n > 0 extends parent[n] by one replayed event whose

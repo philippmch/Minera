@@ -36,17 +36,20 @@
 
 // Planned size of a mine whose model checks run side by side (see the
 // decorations in minera_server.cpp); a larger log runs them one after another.
-constexpr std::uint64_t kMineBytesPerEvent = 10 * 1024;
+// Round LO: an event's unset first-class cells no longer take 1.1 KB in each
+// copy of the log, so BPIC 2017's applications (771k events, 4 columns) peak
+// at 6.5 KiB an event side by side from CSV and 6.9 KiB from XES (10.1 KiB
+// before), 4.9 KiB two at a time and 4.7 KiB one after another (8.8 and 7.2
+// before). The plans keep about a fifth in hand.
+constexpr std::uint64_t kMineBytesPerEvent = 8 * 1024;
 // Round LK: planned size of a mine whose checks and decorations run two at a
-// time, for a log too large for kMineBytesPerEvent (BPIC 2017's
-// applications, 771k events and 5 columns: 6.9 GB peak, 8.8 KiB an event,
-// against 7.2 KiB one after another and 10.1 KiB side by side).
-constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 9 * 1024;
+// time, for a log too large for kMineBytesPerEvent.
+constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 7 * 1024;
 // Round LC: the admission check plans for the one-after-another mine, the
-// smallest a log can be mined with: measured 5.8-6.8 KB an event (BPIC 2017
-// applications, BPIC 2012). Planned at 10 KB, a log that loads in the budget
-// one after another was refused (BPIC 2017's 1.2M events on a 16 GB machine).
-constexpr std::uint64_t kMineSequentialBytesPerEvent = 7 * 1024;
+// smallest a log can be mined with. Planned at 10 KB, a log that loads in the
+// budget one after another was refused (BPIC 2017's 1.2M events on a 16 GB
+// machine); at 6 KB (round LO) the same machine admits 1.4M events.
+constexpr std::uint64_t kMineSequentialBytesPerEvent = 6 * 1024;
 // Round KJ: measured about 0.7 KB per extra column at the peak of a 15-column
 // CSV (326k events); 2 KB refused logs that load in half the budget.
 constexpr std::uint64_t kMineBytesPerExtraColumn = 1024;

@@ -423,6 +423,136 @@ class CaseRowCells {
   std::shared_ptr<const std::vector<EventAttribute>> cells_;
 };
 
+// An optional cell kept behind one pointer: an event without the cell holds
+// eight bytes instead of the cell's 272. The four selected first-class cells
+// of an Event are seldom all set (a CSV log sets none), and each copy of a log
+// paid for them per event (round LO: 1.1 GB of empty cells per copy of BPIC
+// 2017's 771k events). Reads and writes like std::optional, and binds to
+// `const std::optional<T>&` without a copy: the cell lives in a heap
+// std::optional whose address stays fixed once allocated (assigning, emplacing
+// or resetting reuses it), so such references stay valid as long as the event.
+template <class T>
+class HeapOptional {
+ public:
+  using value_type = T;
+  HeapOptional() noexcept = default;
+  HeapOptional(std::nullopt_t) noexcept {}  // NOLINT: implicit like std::optional
+  HeapOptional(const T& value) : cell_(std::make_unique<std::optional<T>>(value)) {}  // NOLINT
+  HeapOptional(T&& value) : cell_(std::make_unique<std::optional<T>>(std::move(value))) {}  // NOLINT
+  HeapOptional(const std::optional<T>& value) {  // NOLINT
+    if (value) cell_ = std::make_unique<std::optional<T>>(value);
+  }
+  HeapOptional(std::optional<T>&& value) {  // NOLINT
+    if (value) cell_ = std::make_unique<std::optional<T>>(std::move(value));
+  }
+  HeapOptional(const HeapOptional& other) {
+    if (other.has_value()) cell_ = std::make_unique<std::optional<T>>(*other.cell_);
+  }
+  HeapOptional(HeapOptional&& other) noexcept = default;
+  ~HeapOptional() = default;
+
+  HeapOptional& operator=(const HeapOptional& other) {
+    if (this != &other) assign(other.as_optional());
+    return *this;
+  }
+  HeapOptional& operator=(HeapOptional&& other) noexcept {
+    if (this == &other) return *this;
+    if (!cell_ || !other.has_value()) {
+      if (!other.has_value()) reset();
+      else cell_ = std::move(other.cell_);
+    } else {
+      **this = std::move(*other);
+    }
+    return *this;
+  }
+  HeapOptional& operator=(std::nullopt_t) noexcept {
+    reset();
+    return *this;
+  }
+  HeapOptional& operator=(const std::optional<T>& value) {
+    assign(value);
+    return *this;
+  }
+  HeapOptional& operator=(std::optional<T>&& value) {
+    if (!value) reset();
+    else if (cell_) *cell_ = std::move(value);
+    else cell_ = std::make_unique<std::optional<T>>(std::move(value));
+    return *this;
+  }
+  HeapOptional& operator=(const T& value) {
+    if (cell_) *cell_ = value;
+    else cell_ = std::make_unique<std::optional<T>>(value);
+    return *this;
+  }
+  HeapOptional& operator=(T&& value) {
+    if (cell_) *cell_ = std::move(value);
+    else cell_ = std::make_unique<std::optional<T>>(std::move(value));
+    return *this;
+  }
+
+  template <class... Args>
+  T& emplace(Args&&... args) {
+    if (!cell_) cell_ = std::make_unique<std::optional<T>>();
+    return cell_->emplace(std::forward<Args>(args)...);
+  }
+  void reset() noexcept {
+    if (cell_) cell_->reset();
+  }
+  void swap(HeapOptional& other) noexcept { cell_.swap(other.cell_); }
+
+  [[nodiscard]] bool has_value() const noexcept { return cell_ && cell_->has_value(); }
+  explicit operator bool() const noexcept { return has_value(); }
+
+  T& operator*() & noexcept { return **cell_; }
+  const T& operator*() const& noexcept { return **cell_; }
+  T&& operator*() && noexcept { return std::move(**cell_); }
+  T* operator->() noexcept { return &**cell_; }
+  const T* operator->() const noexcept { return &**cell_; }
+  T& value() & {
+    if (!has_value()) throw std::bad_optional_access();
+    return **cell_;
+  }
+  const T& value() const& {
+    if (!has_value()) throw std::bad_optional_access();
+    return **cell_;
+  }
+  T&& value() && {
+    if (!has_value()) throw std::bad_optional_access();
+    return std::move(**cell_);
+  }
+  template <class U>
+  T value_or(U&& fallback) const& {
+    return has_value() ? **cell_ : static_cast<T>(std::forward<U>(fallback));
+  }
+
+  [[nodiscard]] const std::optional<T>& as_optional() const noexcept {
+    return cell_ ? *cell_ : none();
+  }
+  operator const std::optional<T>&() const noexcept { return as_optional(); }  // NOLINT
+
+  friend bool operator==(const HeapOptional& left, const HeapOptional& right) {
+    return left.as_optional() == right.as_optional();
+  }
+  friend bool operator==(const HeapOptional& left, const std::optional<T>& right) {
+    return left.as_optional() == right;
+  }
+  friend bool operator==(const HeapOptional& left, std::nullopt_t) noexcept {
+    return !left.has_value();
+  }
+
+ private:
+  void assign(const std::optional<T>& value) {
+    if (!value) reset();
+    else if (cell_) *cell_ = value;
+    else cell_ = std::make_unique<std::optional<T>>(value);
+  }
+  static const std::optional<T>& none() noexcept {
+    static const std::optional<T> empty;
+    return empty;
+  }
+  std::unique_ptr<std::optional<T>> cell_;
+};
+
 struct Event {
   std::string case_id;
   std::string activity;
@@ -454,10 +584,10 @@ struct Event {
   // date, id, or boolean attribute, and this metadata is what lets flat
   // adapters and XES export preserve that parent type and its nested
   // children without changing the long-standing string fields.
-  std::optional<EventAttribute> activity_attribute;
-  std::optional<EventAttribute> timestamp_attribute;
-  std::optional<EventAttribute> resource_attribute;
-  std::optional<EventAttribute> lifecycle_attribute;
+  HeapOptional<EventAttribute> activity_attribute;
+  HeapOptional<EventAttribute> timestamp_attribute;
+  HeapOptional<EventAttribute> resource_attribute;
+  HeapOptional<EventAttribute> lifecycle_attribute;
 
   // Source document positions of the selected activity, timestamp, resource
   // and lifecycle cells (in that order) among the event's attributes before

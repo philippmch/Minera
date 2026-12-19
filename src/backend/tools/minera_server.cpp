@@ -6094,6 +6094,54 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       // logs with hundreds of activities), so a disconnect stops it.
       return minera::discover_powl(log, params.powl, cancelled);
     });
+    // The Inductive miner reads only the checked log and its own settings too,
+    // so under the same budget it mines beside the temporal profile and the
+    // transition system and is taken at its own stage (round LO: BPIC 2017's
+    // 3.7 s of 28). An earlier stage's error still comes first.
+    struct InductiveMined {
+      minera::EventLog prepared;
+      bool is_log = false;
+      std::optional<minera::ProcessTree> tree;
+    };
+    auto inductive_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+                                    [&, literal = minera::literal_activity_key_flag()] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      InductiveMined mined;
+      // A preparation that changed nothing is dropped and the checked log
+      // shared, so the session keeps one copy instead of three.
+      mined.prepared = minera::prepare_inductive_event_log(log, params.inductive);
+      mined.is_log = prepared_log_is_identity(mined.prepared, log);
+      if (mined.is_log) mined.prepared = minera::EventLog{};
+      // Its activity-concurrency fall-through tries every activity of a
+      // sublog in turn (minutes on logs with hundreds of activities), so a
+      // disconnect stops it.
+      auto inductive_discovery = params.inductive;
+      inductive_discovery.cancelled = cancelled;
+      mined.tree = minera::discover_process_tree(log, inductive_discovery);
+      return mined;
+    });
+    // The transition system reads the checked log alone as well: it is built
+    // beside the temporal profile, under the same budget, and taken where it
+    // was (round LO: 2 s of BPIC 2017's open).
+    auto transition_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+                                     [&, literal = minera::literal_activity_key_flag()] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      // pm4py's transition system compares labels with ==: a NaN or NaT one
+      // equals none (each step its own transition), while a state's list
+      // matches it by the object (round GR, as round GQ on XES frames).
+      const auto& transition_key = params.transition_system.activity_attribute.empty()
+                                       ? params.transition_system.activity_key
+                                       : params.transition_system.activity_attribute;
+      const auto transition_keyed = transition_keyed_log(log, transition_key, xes_input);
+      auto transition_options = params.transition_system;
+      if (transition_keyed) transition_options.activity_attribute = transition_options.activity_key = "concept:name";
+      // Each event's own object names its windows and steps (round HO).
+      const auto transition_objects =
+          transition_keyed ? transition_event_objects(log, *transition_keyed, xes_input, transition_key) : std::nullopt;
+      return transition_objects
+          ? minera::discover_transition_system(*transition_keyed, transition_options, *transition_objects)
+          : minera::discover_transition_system(transition_keyed ? *transition_keyed : log, transition_options);
+    });
     checkpoint("Temporal profile and transition system");
     // Quadratic in the trace length: one long case can keep it busy for
     // minutes, so a disconnect (or a cancel) stops it.
@@ -6166,22 +6214,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       graph.ensure_activity(entry.source);
       graph.ensure_activity(entry.target);
     }
-    // pm4py's transition system compares labels with ==: a NaN or NaT one
-    // equals none (each step its own transition), while a state's list
-    // matches it by the object (round GR, as round GQ on XES frames).
-    const auto& transition_key = params.transition_system.activity_attribute.empty()
-                                     ? params.transition_system.activity_key
-                                     : params.transition_system.activity_attribute;
-    const auto transition_keyed = transition_keyed_log(log, transition_key, xes_input);
-    auto transition_options = params.transition_system;
-    if (transition_keyed) transition_options.activity_attribute = transition_options.activity_key = "concept:name";
-    // Each event's own object names its windows and steps (round HO).
-    const auto transition_objects =
-        transition_keyed ? transition_event_objects(log, *transition_keyed, xes_input, transition_key) : std::nullopt;
-    const auto transition_system =
-        transition_objects
-            ? minera::discover_transition_system(*transition_keyed, transition_options, *transition_objects)
-            : minera::discover_transition_system(transition_keyed ? *transition_keyed : log, transition_options);
+    const auto transition_system = transition_job.get();
     for (const auto& transition : transition_system.transitions()) {
       if (const auto shown = minera::transition_activity_shown(transition.label)) graph.ensure_activity(*shown);
     }
@@ -6190,19 +6223,11 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       for (const auto& activity : state.payload)
         if (const auto shown = minera::transition_activity_shown(activity)) graph.ensure_activity(*shown);
     checkpoint("Inductive miner");
-    // A preparation that changed nothing is dropped and the checked log
-    // shared, so the session keeps one copy instead of three.
-    auto inductive_prepared =
-        minera::prepare_inductive_event_log(log, params.inductive);
-    const bool inductive_is_log = prepared_log_is_identity(inductive_prepared, log);
-    if (inductive_is_log) inductive_prepared = minera::EventLog{};
+    auto inductive_mined = inductive_job.get();
+    auto inductive_prepared = std::move(inductive_mined.prepared);
+    const bool inductive_is_log = inductive_mined.is_log;
     const minera::EventLog& inductive_log = inductive_is_log ? log : inductive_prepared;
-    // Its activity-concurrency fall-through tries every activity of a sublog
-    // in turn (minutes on logs with hundreds of activities), so a disconnect
-    // stops it.
-    auto inductive_discovery = params.inductive;
-    inductive_discovery.cancelled = cancelled;
-    const auto tree = minera::discover_process_tree(log, inductive_discovery);
+    const auto tree = std::move(*inductive_mined.tree);
     checkpoint("Alpha miner");
     for (const auto& activity : tree.activities()) {
       graph.ensure_activity(activity);

@@ -667,7 +667,7 @@ Event record_to_event(const LogConversionRecord& record,
                                       FirstClassAttributeState& state,
                                       std::string& source_key,
                                       std::string& selected_key,
-                                      std::optional<EventAttribute>& metadata) {
+                                      auto& metadata) {
     target = field.value;
     state = field.first_class_role == FirstClassAttributeRole::kNone
                 ? (field.is_null ? FirstClassAttributeState::kNull
@@ -723,7 +723,7 @@ Event record_to_event(const LogConversionRecord& record,
                                 FirstClassAttributeState& state,
                                 std::string& source_key,
                                 std::string& selected_key,
-                                std::optional<EventAttribute>& metadata) {
+                                auto& metadata) {
     if (key.empty() || metadata) return;
     const auto found = std::find_if(
         record.fields.begin(), record.fields.end(), [&](const auto& field) {

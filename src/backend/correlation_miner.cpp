@@ -282,8 +282,8 @@ std::string selected_event_value(const Event& event, std::string_view selector,
   // Retained first-class metadata represents the requested projection even
   // when a transformation no longer carries its source spelling separately.
   const std::optional<EventAttribute>* metadata = nullptr;
-  if (role == SelectorRole::kActivity) metadata = &event.activity_attribute;
-  if (role == SelectorRole::kTimestamp) metadata = &event.timestamp_attribute;
+  if (role == SelectorRole::kActivity) metadata = &event.activity_attribute.as_optional();
+  if (role == SelectorRole::kTimestamp) metadata = &event.timestamp_attribute.as_optional();
   if (metadata && *metadata &&
       ((*metadata)->key == selector ||
        (*metadata)->first_class_source_key == selector))

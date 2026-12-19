@@ -1418,15 +1418,15 @@ int main(int argc, char** argv) {
   // Mining admission, on a third server: MINERA_MINE_STAGE_PAUSE_MS slows
   // every stage boundary (250 ms) so the checks can act while a 4-event mine
 // runs;
-  // --mine-memory-budget 2000000 admits about 279 events of a three-column
-  // CSV (7 KiB each) and --max-mine-events 60 fewer.
+  // --mine-memory-budget 1700000 admits about 276 events of a three-column
+  // CSV (6 KiB each, round LO) and --max-mine-events 60 fewer.
   {
     ::setenv("MINERA_MINE_STAGE_PAUSE_MS", "250", 1);
     const int limit_port = free_port();
     const std::string limit_port_text = std::to_string(limit_port);
     std::vector<std::string> limit_args = {argv[1], "--port", limit_port_text, "--frontend",
                                            "/nonexistent-minera-frontend", "--mine-memory-budget",
-                                           "2000000", "--max-mine-events", "60"};
+                                           "1700000", "--max-mine-events", "60"};
     std::vector<char*> limit_raw;
     for (auto& arg : limit_args) limit_raw.push_back(arg.data());
     limit_raw.push_back(nullptr);
@@ -1464,8 +1464,8 @@ int main(int argc, char** argv) {
       check(r && r->status == 413 && contains(r, "\"family\":\"MINE_LIMIT\"") &&
                 contains(r, "\"limit\":\"mine_memory_budget\"") &&
                 contains(r, "\"estimated_events\":300,") &&
-                contains(r, "\"estimated_bytes\":2150400,") &&
-                contains(r, "\"memory_budget_bytes\":2000000,") &&
+                contains(r, "\"estimated_bytes\":1843200,") &&
+                contains(r, "\"memory_budget_bytes\":1700000,") &&
                 contains(r, "\"max_mine_events\":60,") &&
                 contains(r, "--mine-memory-budget") && valid_json(r->body),
             "an over-budget log gets 413 MINE_LIMIT with the estimate: " + describe(r));
@@ -1495,7 +1495,7 @@ int main(int argc, char** argv) {
           const auto x = limits.Post("/api/mine", items);
           check(x && x->status == 413 && contains(x, "\"limit\":\"mine_memory_budget\"") &&
                     contains(x, "\"estimated_events\":300,") && contains(x, "\"extra_columns\":0,") &&
-                    contains(x, "\"estimated_bytes\":2150400,"),
+                    contains(x, "\"estimated_bytes\":1843200,"),
                 name + " over the budget gets 413 MINE_LIMIT: " + describe(x));
           // xes_max_traces stops the import after that many traces, so the
           // estimate counts only their events (10 traces: 40 events, admitted).
@@ -1603,15 +1603,15 @@ int main(int argc, char** argv) {
       r = mine_on(limits, log, {});
       check(r && r->status == 200 && contains(r, "\"source_id\":"),
             "once the slot is free a mine runs to completion: " + describe(r));
-      // The stream event ceiling is the budget at 2 KiB an event (976 here):
+      // The stream event ceiling is the budget at 2 KiB an event (830 here):
       // a reader whose source holds more events is refused with 429.
       r = limits.Get("/api/live-stream/list");
-      check(r && r->status == 200 && contains(r, "\"max_events\":976}"),
+      check(r && r->status == 200 && contains(r, "\"max_events\":830}"),
             "the stream event ceiling follows --mine-memory-budget: " + describe(r));
       {
         httplib::MultipartFormDataItems source = {{"log", generated(250, 4), "big.csv", "text/csv"}};
         r = limits.Post("/api/stream-reader/create?session_id=budget1&kind=csv_events", source);
-        check(r && r->status == 429 && contains(r, "event budget (976)"),
+        check(r && r->status == 429 && contains(r, "event budget (830)"),
               "a reader past the stream event ceiling gets 429: " + describe(r));
         httplib::MultipartFormDataItems small = {{"log", generated(10, 4), "small.csv", "text/csv"}};
         r = limits.Post("/api/stream-reader/create?session_id=budget2&kind=csv_events", small);
@@ -1773,7 +1773,7 @@ int main(int argc, char** argv) {
             "under a 2 GiB address-space limit the stream event ceiling is at most 524288: " + describe(list));
     }
     std::string csv = "case_id,activity,timestamp\n";
-    for (int e = 0; e < (raised ? 400000 : 160000); ++e)
+    for (int e = 0; e < (raised ? 400000 : 200000); ++e)
       csv += "c" + std::to_string(e / 10) + ",A" + std::to_string(e % 10) + ",2024-01-01T00:00:00Z\n";
     httplib::MultipartFormDataItems big = {{"log", csv, "big.csv", "text/csv"}};
     const auto r = limited.Post("/api/mine", big);

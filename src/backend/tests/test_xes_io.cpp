@@ -1363,12 +1363,12 @@ void boolean_export_spelling_matches_variant_and_scalar_shape() {
                                           &event.resource, &event.lifecycle};
             FirstClassAttributeState* states[] = {&trace.case_id_state, &event.activity_state,
                 &event.timestamp_state, &event.resource_state, &event.lifecycle_state};
-            std::optional<EventAttribute>* metadata[] = {&trace.case_id_attribute,
-                &event.activity_attribute, &event.timestamp_attribute, &event.resource_attribute,
-                &event.lifecycle_attribute};
+            HeapOptional<EventAttribute>* metadata[] = {&event.activity_attribute,
+                &event.timestamp_attribute, &event.resource_attribute, &event.lifecycle_attribute};
             *projections[scope - 4] = value.value;
             *states[scope - 4] = FirstClassAttributeState::kPresent;
-            *metadata[scope - 4] = selected;
+            if (scope == 4) trace.case_id_attribute = selected;
+            else *metadata[scope - 5] = selected;
           }
           for (const auto variant : {XesExportVariant::LINE_BY_LINE, XesExportVariant::ETREE}) {
             for (const bool compressed : {false, true}) {
@@ -2474,8 +2474,10 @@ int main() {
         const auto selected_log = import_xes_event_log(input, options);
         const auto& selected_trace = selected_log.traces[0];
         const auto& event = selected_trace.events[0];
-        const auto& metadata = selector == 0 ? selected_trace.case_id_attribute : selector == 1 ? event.activity_attribute :
-            selector == 2 ? event.timestamp_attribute : selector == 3 ? event.resource_attribute : event.lifecycle_attribute;
+        const std::optional<EventAttribute>& metadata = selector == 0 ? selected_trace.case_id_attribute
+            : selector == 1 ? event.activity_attribute.as_optional()
+            : selector == 2 ? event.timestamp_attribute.as_optional()
+            : selector == 3 ? event.resource_attribute.as_optional() : event.lifecycle_attribute.as_optional();
         const auto state = selector == 0 ? selected_trace.case_id_state : selector == 1 ? event.activity_state :
             selector == 2 ? event.timestamp_state : selector == 3 ? event.resource_state : event.lifecycle_state;
         assert(metadata);

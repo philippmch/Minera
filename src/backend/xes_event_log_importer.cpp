@@ -1389,7 +1389,7 @@ static EventLog import_xes_impl(
                                      std::string& target,
                                      FirstClassAttributeState& state,
                                      std::string& source_key,
-                                     std::optional<EventAttribute>& metadata) {
+                                     auto& metadata) {
       if (rank == 0 || rank < current_rank ||
           (rank == current_rank && options.variant == XesImportVariant::kRustXes)) return;
       current_rank = rank;
@@ -1433,7 +1433,7 @@ static EventLog import_xes_impl(
       const auto drop_selection = [&](int& current_rank, std::string& target,
                                       FirstClassAttributeState& state,
                                       std::string& source_key,
-                                      std::optional<EventAttribute>& metadata) {
+                                      auto& metadata) {
         if (source_key != key) return;
         current_rank = 0;
         target.clear();

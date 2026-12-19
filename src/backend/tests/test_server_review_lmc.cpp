@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
     const auto refused = mine(sparse, {});
     expect("a sparse CSV is planned by its filled cells, an empty cell at a quarter KB",
            refused && refused->status == 413 && int_field(refused->body, "extra_columns") == 0 &&
-               int_field(refused->body, "estimated_bytes") == 300LL * (7 * 1024 + 9 * 256),
+               int_field(refused->body, "estimated_bytes") == 300LL * (6 * 1024 + 9 * 256),
            describe(refused));
     std::string dense = "case_id,activity,timestamp,e1,e2\n";
     for (int c = 0; c < 100; ++c)
@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
     const auto planned = mine(dense, {});
     expect("filled columns still count a KB each",
            planned && planned->status == 413 && int_field(planned->body, "extra_columns") == 1 &&
-               int_field(planned->body, "estimated_bytes") == 300LL * (7 * 1024 + 1024),
+               int_field(planned->body, "estimated_bytes") == 300LL * (6 * 1024 + 1024),
            describe(planned));
   }
 

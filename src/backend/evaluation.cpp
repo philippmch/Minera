@@ -1258,7 +1258,7 @@ struct TokenPrefixes {
 // activities) keep their own identity and replay as labels absent from the
 // model. The prefixes form a trie over the split tokens, so storage is linear
 // in the distinct prefix steps rather than in their total length.
-TokenPrefixes collect_token_prefixes(const std::vector<detail::TokenPrecisionSequence>& sequences,
+TokenPrefixes collect_token_prefixes(const detail::TokenPrecisionCodedSequences& coded,
                                     const PetriNet& net,
                                     const std::string& activity_attribute) {
   TokenPrefixes result;
@@ -1303,21 +1303,38 @@ TokenPrefixes collect_token_prefixes(const std::vector<detail::TokenPrecisionSeq
     }
     return it->second;
   };
-  const auto advance = [&](const detail::TokenPrecisionStep& step, std::size_t node) {
-    if (!step.text) return child(node, token_label("x" + step.identity));
+  // Each distinct step's tokens, named on the step's first use (the order
+  // the labels were named in when every event named its own).
+  std::vector<std::vector<std::size_t>> step_tokens(coded.steps.size());
+  std::vector<bool> step_named(coded.steps.size(), false);
+  const auto tokens_of = [&](std::uint32_t code) -> const std::vector<std::size_t>& {
+    auto& labels = step_tokens[code];
+    if (step_named[code]) return labels;
+    step_named[code] = true;
+    const auto& step = coded.steps[code];
+    if (!step.text) {
+      labels.push_back(token_label("x" + step.identity));
+      return labels;
+    }
     std::size_t begin = 0;
     while (true) {
       const auto end = step.text->find(',', begin);
-      node = child(node, token_label(
+      labels.push_back(token_label(
           "s" + step.text->substr(begin, end == std::string::npos ? end : end - begin)));
-      if (end == std::string::npos) return node;
+      if (end == std::string::npos) return labels;
       begin = end + 1;
     }
   };
-  for (const auto& sequence : sequences) {
-    const auto& steps = sequence.steps;
-    result.initial.frequency += sequence.count;
-    if (!steps.empty() && steps.front().text) result.initial.observed.insert(*steps.front().text);
+  const auto advance = [&](std::uint32_t code, std::size_t node) {
+    for (const auto label : tokens_of(code)) node = child(node, label);
+    return node;
+  };
+  for (std::size_t s = 0; s < coded.sequences.size(); ++s) {
+    const auto& steps = coded.sequences[s];
+    const auto count = coded.counts[s];
+    result.initial.frequency += count;
+    if (!steps.empty() && coded.steps[steps.front()].text)
+      result.initial.observed.insert(*coded.steps[steps.front()].text);
     std::size_t node = 0;
     for (std::size_t i = 0; i + 1 < steps.size(); ++i) {
       node = advance(steps[i], node);
@@ -1327,8 +1344,8 @@ TokenPrefixes collect_token_prefixes(const std::vector<detail::TokenPrecisionSeq
         trie.scored.push_back(node);
       }
       auto& prefix = result.proper[scored_index[node]];
-      prefix.frequency += sequence.count;
-      if (steps[i + 1].text) prefix.observed.insert(*steps[i + 1].text);
+      prefix.frequency += count;
+      if (const auto& next = coded.steps[steps[i + 1]].text) prefix.observed.insert(*next);
     }
   }
   return result;
@@ -1700,6 +1717,28 @@ double token_etconformance_precision(const std::vector<TokenPrecisionSequence>& 
                                      const PetriNet& net,
                                      TokenReplayOptions replay_options,
                                      const std::vector<std::string>& extra_start_activities) {
+  TokenPrecisionCodedSequences coded;
+  std::unordered_map<std::string, std::uint32_t> codes;
+  coded.sequences.reserve(sequences.size());
+  coded.counts.reserve(sequences.size());
+  for (const auto& sequence : sequences) {
+    auto& steps = coded.sequences.emplace_back();
+    steps.reserve(sequence.steps.size());
+    coded.counts.push_back(sequence.count);
+    for (const auto& step : sequence.steps) {
+      auto key = step.text ? "s" + *step.text : "x" + step.identity;
+      const auto [it, added] = codes.try_emplace(std::move(key), static_cast<std::uint32_t>(coded.steps.size()));
+      if (added) coded.steps.push_back(step);
+      steps.push_back(it->second);
+    }
+  }
+  return token_etconformance_precision(coded, net, std::move(replay_options), extra_start_activities);
+}
+
+double token_etconformance_precision(const TokenPrecisionCodedSequences& coded,
+                                     const PetriNet& net,
+                                     TokenReplayOptions replay_options,
+                                     const std::vector<std::string>& extra_start_activities) {
   // The reference evaluator replays every distinct proper prefix as its own
   // trace, stopping at the first missing token and never routing to the final
   // marking, then scores the labels eventually enabled at the reached marking.
@@ -1710,7 +1749,7 @@ double token_etconformance_precision(const std::vector<TokenPrecisionSequence>& 
   const std::string activity_attribute = replay_options.activity_attribute.empty()
       ? "concept:name" : replay_options.activity_attribute;
   replay_options.activity_attribute = activity_attribute;
-  auto prefixes = collect_token_prefixes(sequences, net, activity_attribute);
+  auto prefixes = collect_token_prefixes(coded, net, activity_attribute);
   prefixes.initial.observed.insert(extra_start_activities.begin(), extra_start_activities.end());
   TokenInteger enabled_total = 0, escaping_total = 0;
   const auto score = [&](const TokenPrefixScore& prefix, const std::set<std::string>& labels) {

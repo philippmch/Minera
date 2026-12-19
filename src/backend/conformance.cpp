@@ -3204,10 +3204,15 @@ ReplayActivity replay_activity_from_attribute(
   return result;
 }
 
+// A plain string attribute's activity (replay_activity_from_attribute's
+// string branch), without building the attribute.
 ReplayActivity replay_activity_from_legacy_string(std::string_view activity) {
-  EventAttribute attribute;
-  attribute.value = std::string(activity);
-  return replay_activity_from_attribute(attribute);
+  ReplayActivity result;
+  result.display_name = std::string(activity);
+  result.model_label = result.display_name;
+  result.variant_key = "string";
+  append_identity_field(result.variant_key, 's', activity);
+  return result;
 }
 
 std::string selected_activity(const Event& event,
@@ -3278,34 +3283,65 @@ ReplayActivity selected_replay_activity(
   throw TokenReplayKeyError(std::string(selector));
 }
 
-std::vector<Variant> collect_replay_variants(
+// The replay's distinct steps and variants (round LO): each distinct
+// activity once, each variant as indices into them. Variants are keyed by
+// their steps' identities and listed by first occurrence, as before; storing
+// a step's three strings per event cost BPIC 2017 (771k events, every case
+// its own variant) half a gigabyte.
+struct ReplayStep {
+  std::optional<std::string> display_name;
+  std::optional<std::string> model_label;
+  std::string identity;
+  std::optional<std::size_t> id;
+};
+struct ReplayVariant {
+  std::vector<std::uint32_t> steps;
+  std::uint64_t count = 0;
+  std::vector<std::size_t> null_activity_indices;
+};
+struct ReplayVariants {
+  std::vector<ReplayStep> steps;
+  std::vector<ReplayVariant> variants;
+};
+struct StepCodesHash {
+  std::size_t operator()(const std::vector<std::uint32_t>& codes) const noexcept {
+    std::uint64_t hash = 0xcbf29ce484222325ULL ^ codes.size();
+    for (const auto code : codes) hash = (hash ^ code) * 0x100000001b3ULL;
+    return static_cast<std::size_t>(hash ^ (hash >> 29));
+  }
+};
+
+ReplayVariants collect_replay_variants(
     const EventLog& log, const Replayer& resolver, std::string_view selector) {
-  std::vector<Variant> variants;
-  std::map<std::vector<std::string>, std::size_t> index;
+  ReplayVariants result;
+  std::unordered_map<std::string, std::uint32_t> step_codes;
+  std::unordered_map<std::vector<std::uint32_t>, std::size_t, StepCodesHash> index;
+  std::vector<std::uint32_t> key;
+  std::vector<std::size_t> nulls;
   for (const auto& trace : log.traces) {
-    std::vector<std::string> key;
-    Variant variant;
+    key.clear();
+    nulls.clear();
     for (const auto& event : trace.events) {
       auto activity = selected_replay_activity(event, selector);
-      if (!activity.display_name)
-        variant.null_activity_indices.push_back(variant.names.size());
-      variant.ids.push_back(activity.model_label
-                                ? resolver.activity_id(*activity.model_label)
-                                : std::nullopt);
-      variant.names.push_back(activity.display_name.value_or(""));
-      variant.labels.push_back(activity.model_label);
-      variant.identities.push_back(activity.variant_key);
-      key.push_back(std::move(activity.variant_key));
+      if (!activity.display_name) nulls.push_back(key.size());
+      const auto [it, added] = step_codes.try_emplace(
+          activity.variant_key, static_cast<std::uint32_t>(result.steps.size()));
+      if (added) {
+        const auto id = activity.model_label ? resolver.activity_id(*activity.model_label)
+                                             : std::nullopt;
+        result.steps.push_back({std::move(activity.display_name), std::move(activity.model_label),
+                                std::move(activity.variant_key), id});
+      }
+      key.push_back(it->second);
     }
-    const auto [it, inserted] = index.emplace(std::move(key), variants.size());
+    const auto [it, inserted] = index.try_emplace(key, result.variants.size());
     if (inserted) {
-      variant.count = 1;
-      variants.push_back(std::move(variant));
+      result.variants.push_back({key, 1, nulls});
     } else {
-      ++variants[it->second].count;
+      ++result.variants[it->second].count;
     }
   }
-  return variants;
+  return result;
 }
 
 // `resolver.activity_id(name)` maps an activity name to its model id (or
@@ -6482,13 +6518,16 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
   const Replayer replayer(net, options.initial_marking, options.final_marking, &options,
                           match_null_activity);
   const auto& activity_attribute = options.activity_attribute;
-  auto variants = collect_replay_variants(event_log, replayer,
-                                          activity_attribute);
-  // A null activity fires a silent transition, as the full replay's does.
-  if (match_null_activity)
-    for (auto& variant : variants)
-      for (const auto index : variant.null_activity_indices)
-        variant.ids[index] = replayer.null_activity_id();
+  auto replay_variants = collect_replay_variants(event_log, replayer,
+                                                 activity_attribute);
+  auto& variants = replay_variants.variants;
+  const auto& steps = replay_variants.steps;
+  static const std::string kNoName;
+  const auto name_of = [&](std::uint32_t code) -> const std::string& {
+    const auto& name = steps[code].display_name;
+    return name ? *name : kNoName;
+  };
+  std::vector<std::optional<std::size_t>> variant_ids;
 
   ConformanceResult result;
   result.trace_count = event_log.trace_count();
@@ -6504,17 +6543,23 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
   CancellationCheck cancelled(options.cancelled, "token replay was cancelled", 16);
   for (const auto& variant : variants) {
     cancelled();
+    variant_ids.clear();
+    for (const auto code : variant.steps) variant_ids.push_back(steps[code].id);
+    // A null activity fires a silent transition, as the full replay's does.
+    if (match_null_activity)
+      for (const auto index : variant.null_activity_indices)
+        variant_ids[index] = replayer.null_activity_id();
     variant_executions.assign(net.transitions().size(), 0);
     const bool backwards = options.variant == TokenReplayVariant::kBackwards;
     const auto backwards_outcome =
         backwards ? std::optional<Replayer::BackwardsOutcome>(
-                        replayer.replay_backwards(variant.ids, &variant_executions,
+                        replayer.replay_backwards(variant_ids, &variant_executions,
                                                   options.stop_immediately_unfit,
                                                   options.walk_through_hidden_transitions))
                   : std::nullopt;
     const auto counts = backwards
                             ? backwards_outcome->counts
-                            : replayer.replay(variant.ids, &variant_executions,
+                            : replayer.replay(variant_ids, &variant_executions,
                                               options);
     for (std::size_t t = 0; t < executions.size(); ++t) {
       executions[t] += variant_executions[t] * variant.count;
@@ -6530,8 +6575,11 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
       result.fitting_traces += variant.count;
     }
     variant_fit_unknown.emplace_back(fitting, counts.has_unknown_activity);
+    std::vector<std::string> names;
+    names.reserve(variant.steps.size());
+    for (const auto code : variant.steps) names.push_back(name_of(code));
     result.variants.push_back(
-        VariantConformance{variant.names, variant.count, counts.fitness(),
+        VariantConformance{std::move(names), variant.count, counts.fitness(),
                            variant.null_activity_indices});
   }
   // Round JP (observed black-box): pm4py keeps one map of the activities
@@ -6544,7 +6592,11 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
     for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
     std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
       if (variants[a].count != variants[b].count) return variants[a].count > variants[b].count;
-      return variants[b].names < variants[a].names;
+      const auto& left = variants[b].steps;
+      const auto& right = variants[a].steps;
+      return std::lexicographical_compare(
+          left.begin(), left.end(), right.begin(), right.end(),
+          [&](std::uint32_t x, std::uint32_t y) { return name_of(x) < name_of(y); });
     });
     bool seen = false;
     for (const auto index : order) {
@@ -6566,13 +6618,14 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
   // whatever the fitness replay was asked to do, and scores the labels the
   // reference's eventually-enabled worklist reports at the reached marking.
   try {
-    std::vector<detail::TokenPrecisionSequence> sequences;
-    sequences.reserve(variants.size());
-    for (const auto& variant : variants) {
-      auto& sequence = sequences.emplace_back();
-      sequence.count = variant.count;
-      for (std::size_t step = 0; step < variant.labels.size(); ++step)
-        sequence.steps.push_back({variant.labels[step], variant.identities[step]});
+    detail::TokenPrecisionCodedSequences sequences;
+    sequences.steps.reserve(steps.size());
+    for (const auto& step : steps) sequences.steps.push_back({step.model_label, step.identity});
+    sequences.sequences.reserve(variants.size());
+    sequences.counts.reserve(variants.size());
+    for (auto& variant : variants) {
+      sequences.sequences.push_back(std::move(variant.steps));
+      sequences.counts.push_back(variant.count);
     }
     result.precision = detail::token_etconformance_precision(sequences, net, options);
   } catch (const OperationCancelled&) {
