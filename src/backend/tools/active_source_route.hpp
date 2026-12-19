@@ -337,10 +337,77 @@ std::string as_cell_text(const std::string& typed, const std::set<std::string>& 
 
 }  // namespace shown_values
 
+// An upload's unfiltered source as one read built it, and the controls that
+// read depended on (see import_reuse_key). Round LR: every filter the app
+// applies re-sends the upload, which was read again from scratch (9 of a
+// filtered re-mine's 31 s on Road Traffic Fines); a read of the same bytes
+// under the same controls reuses the source the open read instead.
+struct ReusableImport {
+  std::shared_ptr<const minera::ActiveEventSource> source;
+  std::string key;
+};
+
+// The read controls of an upload mined as a grouped log (format auto, the
+// EventLog shape, no literal selectors); empty where reading may depend on
+// more (a table, another shape, literal selectors), which never reuse.
+std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legacy_log,
+                             const minera::MineParams& params) {
+#if defined(__GLIBCXX__) && defined(__x86_64__)
+  // Every read control is part of the key: a field added to either options
+  // struct changes its size here, and belongs in the key below.
+  static_assert(sizeof(minera::XesImportOptions) == 376, "add the new XES read control to import_reuse_key");
+  static_assert(sizeof(minera::CsvImportOptions) == 200, "add the new CSV read control to import_reuse_key");
+#endif
+  std::string key;
+  const auto add = [&](std::string_view part) {
+    key += std::to_string(part.size());
+    key += ':';
+    key += part;
+  };
+  const auto flag = [&](bool value) { key += value ? '1' : '0'; };
+  flag(xes); flag(allow_legacy_csv_log); flag(xes_legacy_log);
+  if (xes) {
+    const auto& x = params.xes;
+    key += std::to_string(static_cast<int>(x.variant));
+    add(x.case_attribute); add(x.activity_attribute); add(x.timestamp_attribute);
+    add(x.resource_attribute); add(x.lifecycle_attribute);
+    flag(x.require_timestamp); flag(x.timestamp_sort); flag(x.reverse_sort); flag(x.keep_offsets);
+    add(std::to_string(x.max_traces));
+    add(std::to_string(x.attributes_to_read.size()));
+    for (const auto& name : x.attributes_to_read) add(name);
+    add(std::to_string(x.max_decompressed_bytes));
+    flag(x.return_legacy_log_object); flag(x.return_pl_lazyframe);
+    flag(x.conversion_case_id_key.has_value()); add(x.conversion_case_id_key.value_or(""));
+    flag(x.conversion_case_attribute_prefix.has_value()); add(x.conversion_case_attribute_prefix.value_or(""));
+    flag(x.conversion_stream_postprocessing); flag(x.conversion_deepcopy);
+    flag(x.conversion_include_case_attributes); flag(x.conversion_compress);
+    flag(x.conversion_extensions.has_value());
+    if (x.conversion_extensions)
+      for (const auto& extension : *x.conversion_extensions) {
+        add(extension.name); add(extension.prefix); add(extension.uri);
+      }
+  } else {
+    const auto& c = params.csv;
+    add(c.case_id_column); add(c.activity_column); add(c.timestamp_column);
+    add(c.resource_column); add(c.lifecycle_column);
+    flag(c.require_timestamp_column); flag(c.has_header); flag(c.trim_fields);
+    key += c.delimiter;
+    flag(c.allow_case_id_aliases); flag(c.keep_na_first_class_values);
+    // The legacy-log fallback reads this; a reused source never fell back.
+    flag(params.correlation_variants.empty());
+  }
+  return key;
+}
+
+// `reuse` offers a source an earlier read built (see ReusableImport): taken
+// when it holds the same bytes under the same name and read controls.
+// `imported` receives the unfiltered source this call read or reused, with
+// its key, where a later read may reuse it.
 minera::ActiveEventSource prepare_active_event_source(
     const httplib::Request& request, const std::string& bytes,
     const std::string& dataset, minera::MineParams& params,
-    std::string* paired_csv_error = nullptr, bool allow_legacy_csv_log = false, bool xes_legacy_log = false) {
+    std::string* paired_csv_error = nullptr, bool allow_legacy_csv_log = false, bool xes_legacy_log = false,
+    const ReusableImport* reuse = nullptr, ReusableImport* imported = nullptr) {
   auto format = active_source_field(request, "mining_input_format");
   if (format.empty()) format = "auto";
   if (format != "auto" && format != "table")
@@ -386,6 +453,7 @@ minera::ActiveEventSource prepare_active_event_source(
   if (format == "table" || kind != minera::EventDataKind::kEventLog || !literal.empty())
     overlay_active_source_selectors(params, selectors,
         [&](std::string_view key) {return active_source_supplied(request, key);});
+  bool fell_back = false;
   const auto import = [&] {
     minera::ActiveSourceFile file{dataset, format == "table" ? "table" : xes ? "xes" : "csv", bytes};
     if (format == "table")
@@ -425,6 +493,7 @@ minera::ActiveEventSource prepare_active_event_source(
     } catch (const std::exception& error) {
       if (!allow_legacy_csv_log || kind != minera::EventDataKind::kEventLog || !params.correlation_variants.empty()) throw;
       if (paired_csv_error) *paired_csv_error = error.what();
+      fell_back = true;
       SourceReadStream legacy(bytes);
       // A valid grouped-log input can have an invalid flat-table schema.
       // Preserve its actual native log instead of silently repairing headers.
@@ -432,7 +501,16 @@ minera::ActiveEventSource prepare_active_event_source(
           minera::ActiveSourceFile{dataset, "csv", bytes}, selectors, kind);
     }
   };
-  auto source = import();
+  // The fallback to a legacy grouped log (a CSV whose table is refused) is
+  // never offered for reuse: its paired-import error belongs to the read.
+  const auto reuse_key = format == "auto" && kind == minera::EventDataKind::kEventLog && literal.empty()
+      ? import_reuse_key(xes, allow_legacy_csv_log, xes_legacy_log, params) : std::string();
+  const bool reusable = !reuse_key.empty() && reuse && reuse->source && reuse->key == reuse_key &&
+                        reuse->source->file().name == dataset && reuse->source->file().bytes == bytes;
+  auto source = reusable ? *reuse->source : import();
+  if (reusable) selectors = source.selectors();
+  if (imported && !reuse_key.empty() && !fell_back)
+    *imported = ReusableImport{std::make_shared<const minera::ActiveEventSource>(source), reuse_key};
   if (params.filter.any() || (params.segment_enabled && params.segment) ||
       (params.path_enabled && params.path) || (params.ltl_enabled && params.ltl)) {
     std::vector<std::string> referenced{selectors.case_id_key, selectors.activity_key,

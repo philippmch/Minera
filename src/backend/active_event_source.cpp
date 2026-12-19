@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <exception>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -18,6 +19,7 @@
 #include <string_view>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -48,6 +50,12 @@ struct OriginalSource {
   // construction still builds it once to report the same errors.
   mutable std::once_flag native_rows_once;
   mutable std::vector<std::optional<EventRecord>> native_rows;
+  // The provenance-prefixed keys the table and log hold, collected on the
+  // first filter (round LR: every filtered re-mine walked each key of the
+  // table and the log, twice for an unfiltered source, a second on Road
+  // Traffic Fines). The table and log never change once built.
+  mutable std::once_flag marker_keys_once;
+  mutable std::set<std::string> marker_keys;
 };
 
 // The keys a provenance marker must avoid. Only a key that starts with the
@@ -65,6 +73,8 @@ class MarkerKeySet {
     for (; first != last; ++first) insert(*first);
   }
   [[nodiscard]] bool contains(const std::string& key) const { return keys_.contains(key); }
+  [[nodiscard]] std::set<std::string> take() && { return std::move(keys_); }
+  void merge(const std::set<std::string>& keys) { keys_.insert(keys.begin(), keys.end()); }
 
  private:
   std::set<std::string> keys_;
@@ -101,10 +111,37 @@ void collect_index(const EventTableIndexLabel& label,
       collect_index(child, keys);
 }
 
+// The keys of the source's selectors, table and log (see marker_key).
+void collect_source_keys(const OriginalSource& source, MarkerKeySet& keys);
+void collect_log_keys(const EventLog& log, MarkerKeySet& keys);
+
+// A provenance key outside every key of the source and `current`. With
+// `cached`, the source's own keys are collected once and kept on it (only
+// once its table and log are final: a filter's source).
 std::string marker_key(const OriginalSource& source, const EventLog* current,
-                       const std::vector<std::string>& referenced_keys) {
+                       const std::vector<std::string>& referenced_keys, bool cached = false) {
   MarkerKeySet keys;
   keys.insert(referenced_keys.begin(), referenced_keys.end());
+  if (cached) {
+    std::call_once(source.marker_keys_once, [&] {
+      MarkerKeySet own;
+      collect_source_keys(source, own);
+      source.marker_keys = std::move(own).take();
+    });
+    keys.merge(source.marker_keys);
+  } else {
+    collect_source_keys(source, keys);
+  }
+  if (current) collect_log_keys(*current, keys);
+  for (std::size_t suffix = 0;; ++suffix) {
+    const auto candidate = std::string(kMarkerPrefix) + std::to_string(suffix);
+    if (!keys.contains(candidate)) return candidate;
+    if (suffix == std::numeric_limits<std::size_t>::max())
+      throw std::length_error("active source: no provenance attribute key available");
+  }
+}
+
+void collect_source_keys(const OriginalSource& source, MarkerKeySet& keys) {
   for (const auto* key : {&source.selectors.case_id_key,
                           &source.selectors.activity_key,
                           &source.selectors.timestamp_key,
@@ -124,38 +161,61 @@ std::string marker_key(const OriginalSource& source, const EventLog* current,
     for (const auto& category : table.categorical_dtypes)
       if (category) collect_attributes(category->categories, keys);
   }
-  const auto collect_log = [&](const EventLog& log) {
-    collect_attributes(log.attributes, keys);
-    collect_metadata(log.metadata, keys);
-    for (const auto& trace : log.traces) {
-      keys.insert(trace.case_id_source_key);
-      if (trace.case_id_attribute) collect_keys(*trace.case_id_attribute, keys);
-      collect_attributes(trace.attributes, keys);
-      collect_attributes(trace.properties, keys);
-      for (const auto& event : trace.events) {
-        for (const auto* key : {&event.case_id_source_key,
-                                &event.activity_source_key,
-                                &event.timestamp_source_key,
-                                &event.resource_source_key,
-                                &event.lifecycle_source_key})
-          keys.insert(*key);
-        for (const auto* selected : {&event.activity_attribute,
-                                     &event.timestamp_attribute,
-                                     &event.resource_attribute,
-                                     &event.lifecycle_attribute})
-          if (*selected) collect_keys(**selected, keys);
-        collect_attributes(event.attributes, keys);
-      }
+  if (source.log) collect_log_keys(*source.log, keys);
+}
+
+void collect_log_keys(const EventLog& log, MarkerKeySet& keys) {
+  collect_attributes(log.attributes, keys);
+  collect_metadata(log.metadata, keys);
+  for (const auto& trace : log.traces) {
+    keys.insert(trace.case_id_source_key);
+    if (trace.case_id_attribute) collect_keys(*trace.case_id_attribute, keys);
+    collect_attributes(trace.attributes, keys);
+    collect_attributes(trace.properties, keys);
+    for (const auto& event : trace.events) {
+      for (const auto* key : {&event.case_id_source_key,
+                              &event.activity_source_key,
+                              &event.timestamp_source_key,
+                              &event.resource_source_key,
+                              &event.lifecycle_source_key})
+        keys.insert(*key);
+      for (const auto* selected : {&event.activity_attribute,
+                                   &event.timestamp_attribute,
+                                   &event.resource_attribute,
+                                   &event.lifecycle_attribute})
+        if (*selected) collect_keys(**selected, keys);
+      collect_attributes(event.attributes, keys);
+    }
+  }
+}
+
+// Calls part(begin, end) over [0, count) in contiguous parts, on up to four
+// threads when there are many items; the first part's error (in item order)
+// is thrown once every part is done.
+template <typename Part>
+void in_parallel_parts(std::size_t count, const Part& part) {
+  constexpr std::size_t kItemsPerThread = 16384;
+  const std::size_t hardware = std::max(1U, std::thread::hardware_concurrency());
+  const std::size_t threads = std::min<std::size_t>({4, hardware, std::max<std::size_t>(1, count / kItemsPerThread)});
+  if (threads <= 1) {
+    part(0, count);
+    return;
+  }
+  const std::size_t size = (count + threads - 1) / threads;
+  std::vector<std::exception_ptr> failures(threads);
+  const auto run = [&](std::size_t t) {
+    try {
+      part(std::min(count, t * size), std::min(count, (t + 1) * size));
+    } catch (...) {
+      failures[t] = std::current_exception();
     }
   };
-  if (source.log) collect_log(*source.log);
-  if (current) collect_log(*current);
-  for (std::size_t suffix = 0;; ++suffix) {
-    const auto candidate = std::string(kMarkerPrefix) + std::to_string(suffix);
-    if (!keys.contains(candidate)) return candidate;
-    if (suffix == std::numeric_limits<std::size_t>::max())
-      throw std::length_error("active source: no provenance attribute key available");
-  }
+  std::vector<std::thread> workers;
+  for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
+  run(0);
+  for (auto& worker : workers) worker.join();
+  for (const auto& failure : failures)
+    if (failure) std::rethrow_exception(failure);
 }
 
 EventAttribute ordinal_attribute(const std::string& key, std::size_t ordinal) {
@@ -503,9 +563,18 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
     copy.categorical_dtypes = table.categorical_dtypes;
     return copy;
   };
-  EventTable result = source.origin == SourceOrigin::kCsv
-                          ? project_csv_event_table(*source.table, log)
-                          : without_rows(*source.table);
+  // A CSV source's rows are its table's (project_csv_event_table's cells
+  // were cleared here anyway: round LR, it copied the whole table first, 2.4
+  // GB and 5 s of every filtered re-mine of Road Traffic Fines); only its
+  // provenance check stays.
+  if (source.origin == SourceOrigin::kCsv)
+    for (const auto& trace : log.traces)
+      for (const auto& event : trace.events)
+        if (event.input_order >= source.table->rows.size())
+          throw std::invalid_argument(
+              "CSV table projection event provenance is outside the source "
+              "table");
+  EventTable result = without_rows(*source.table);
   result.rows.clear();
   result.columns = source.table->columns;
   result.dtypes = source.table->dtypes;
@@ -529,27 +598,38 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
     if (!identity && result.index->kind == "RangeIndex") result.index->kind = "Index";
     result.index->labels.clear();
   }
-  for (const auto& occurrence : occurrences) {
-    auto row = source.table->rows[occurrence.source_row];
-    row.resize(result.columns.size());
-    const auto checked_row = result.rows.size();
-    for (const auto& [key, value] : occurrence.changes) {
-      const auto found = std::find(result.columns.begin(), result.columns.end(), key);
-      if (found == result.columns.end()) continue;
-      const auto column = static_cast<std::size_t>(found - result.columns.begin());
-      row[column] = value;
-      changes.push_back({checked_row, occurrence.source_row, key, !value});
-    }
-    result.rows.push_back(std::move(row));
+  // The rows (and index labels) are copied a part per thread (round LR: 2.5
+  // s of a filtered re-mine of Road Traffic Fines on one core); the changes
+  // and ordinals are listed in row order.
+  for (std::size_t checked_row = 0; checked_row < occurrences.size(); ++checked_row) {
+    const auto& occurrence = occurrences[checked_row];
+    for (const auto& [key, value] : occurrence.changes)
+      if (std::find(result.columns.begin(), result.columns.end(), key) != result.columns.end())
+        changes.push_back({checked_row, occurrence.source_row, key, !value});
     ordinals.push_back(occurrence.source_row);
-    if (result.index && source.table->index)
-      result.index->labels.push_back(source.table->index->labels[occurrence.source_row]);
-    else if (result.index) {
-      EventAttribute label{"", std::to_string(occurrence.source_row), AttributeKind::kInt};
-      label.typed_value = static_cast<std::int64_t>(occurrence.source_row);
-      result.index->labels.push_back({std::move(label)});
-    }
   }
+  result.rows.resize(occurrences.size());
+  if (result.index) result.index->labels.resize(occurrences.size());
+  in_parallel_parts(occurrences.size(), [&](std::size_t begin, std::size_t end) {
+    for (std::size_t checked_row = begin; checked_row < end; ++checked_row) {
+      const auto& occurrence = occurrences[checked_row];
+      auto& row = result.rows[checked_row];
+      row = source.table->rows[occurrence.source_row];
+      row.resize(result.columns.size());
+      for (const auto& [key, value] : occurrence.changes) {
+        const auto found = std::find(result.columns.begin(), result.columns.end(), key);
+        if (found == result.columns.end()) continue;
+        row[static_cast<std::size_t>(found - result.columns.begin())] = value;
+      }
+      if (result.index && source.table->index) {
+        result.index->labels[checked_row] = source.table->index->labels[occurrence.source_row];
+      } else if (result.index) {
+        EventAttribute label{"", std::to_string(occurrence.source_row), AttributeKind::kInt};
+        label.typed_value = static_cast<std::int64_t>(occurrence.source_row);
+        result.index->labels[checked_row] = {std::move(label)};
+      }
+    }
+  });
   result.validate();
   return result;
 }
@@ -1505,31 +1585,62 @@ ActiveEventSource ActiveEventSource::with_filters(
     const NativeFilterPipeline& pipeline,
     const std::vector<std::string>& referenced_attribute_keys) const {
   if (!pipeline) throw std::invalid_argument("active source: native filter pipeline is empty");
-  auto tagged = checked_log();
-  const auto marker = marker_key(*state_->original, &tagged, referenced_attribute_keys);
-  std::vector<std::optional<std::size_t>> rows;
-  for (std::size_t trace = 0; trace < tagged.traces.size(); ++trace) {
-    for (std::size_t event = 0; event < tagged.traces[trace].events.size(); ++event) {
-      const auto row = trace < state_->representatives.size() &&
-                               event < state_->representatives[trace].size()
-                           ? state_->representatives[trace][event] : std::nullopt;
-      tagged.traces[trace].events[event].attributes.push_back(ordinal_attribute(marker, rows.size()));
-      rows.push_back(row);
+  const auto& checked = checked_log();
+  // An unfiltered source's log is the original's, whose keys the cached set
+  // already holds.
+  const bool original_log = state_->original->log && state_->log.get() == &*state_->original->log;
+  const auto marker = marker_key(*state_->original, original_log ? nullptr : &checked, referenced_attribute_keys, true);
+  // The log tagged with each event's ordinal, copied a part of the cases per
+  // thread (round LR: copying, tagging and dropping the copy took 2.5 s of a
+  // filtered re-mine of Road Traffic Fines on one core).
+  std::vector<std::size_t> first_ordinal(checked.traces.size() + 1, 0);
+  for (std::size_t trace = 0; trace < checked.traces.size(); ++trace)
+    first_ordinal[trace + 1] = first_ordinal[trace] + checked.traces[trace].events.size();
+  std::vector<std::optional<std::size_t>> rows(first_ordinal.back());
+#if defined(__GLIBCXX__) && defined(__x86_64__)
+  static_assert(sizeof(EventLog) == 288, "copy the new EventLog field into the tagged log below");
+#endif
+  EventLog tagged;
+  tagged.attributes = checked.attributes;
+  tagged.metadata = checked.metadata;
+  tagged.dataframe_columns = checked.dataframe_columns;
+  tagged.traces.resize(checked.traces.size());
+  in_parallel_parts(checked.traces.size(), [&](std::size_t begin, std::size_t end) {
+    for (std::size_t trace = begin; trace < end; ++trace) {
+      tagged.traces[trace] = checked.traces[trace];
+      auto& events = tagged.traces[trace].events;
+      for (std::size_t event = 0; event < events.size(); ++event) {
+        const auto ordinal = first_ordinal[trace] + event;
+        events[event].attributes.push_back(ordinal_attribute(marker, ordinal));
+        rows[ordinal] = trace < state_->representatives.size() &&
+                                event < state_->representatives[trace].size()
+                            ? state_->representatives[trace][event] : std::nullopt;
+      }
     }
-  }
+  });
   auto filtered = pipeline(tagged);
+  // The tagged copy is done with: let it go before the filtered table is
+  // built beside the filtered log (round LR: 1.5 GB of Road Traffic Fines'
+  // filtered re-mine peak).
+  in_parallel_parts(tagged.traces.size(), [&](std::size_t begin, std::size_t end) {
+    for (std::size_t trace = begin; trace < end; ++trace) tagged.traces[trace] = Trace{};
+  });
+  tagged = EventLog{};
   auto output = std::make_shared<State>();
   output->original = state_->original;
   output->selected = state_->selected;
   output->table_origin = "source_rows_with_native_filtered_field_overlays";
-  for (auto& trace : filtered.traces) {
-    std::vector<std::optional<std::size_t>> representatives;
-    for (auto& event : trace.events) {
-      const auto ordinal = remove_marker(event, marker, rows.size());
-      representatives.push_back(ordinal ? rows[*ordinal] : std::nullopt);
+  output->representatives.resize(filtered.traces.size());
+  in_parallel_parts(filtered.traces.size(), [&](std::size_t begin, std::size_t end) {
+    for (std::size_t trace = begin; trace < end; ++trace) {
+      auto& representatives = output->representatives[trace];
+      representatives.reserve(filtered.traces[trace].events.size());
+      for (auto& event : filtered.traces[trace].events) {
+        const auto ordinal = remove_marker(event, marker, rows.size());
+        representatives.push_back(ordinal ? rows[*ordinal] : std::nullopt);
+      }
     }
-    output->representatives.push_back(std::move(representatives));
-  }
+  });
   output->log = std::make_shared<const EventLog>(std::move(filtered));
   try {
     output->table = std::make_shared<const EventTable>(

@@ -25,6 +25,7 @@
 #include <map>
 #include <unordered_map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -154,6 +155,80 @@ inline bool frame_key_numeric(FrameKeyDtype dtype) {
 // gaps after them; raises the TypeError Categorical raises when they do not
 // order (a date beside a number).
 inline std::vector<std::size_t> frame_key_pandas_ranks(const FrameKeyColumn& column) {
+  // Dates of one awareness (an XES frame's timestamps) order by their
+  // instant, which tells distinct values apart: ranked from the instants
+  // alone (round LR: numbering a million dates as Python values took 1.4 s
+  // of BPIC 2017's XES open).
+  {
+    bool dates = true, seen = false, aware = false;
+    for (const auto& cell : column.cells) {
+      if (frame_key_missing(cell)) continue;
+      if (cell.kind != python::Scalar::Kind::kDate || (seen && cell.date.timezone_aware != aware)) {
+        dates = false;
+        break;
+      }
+      seen = true;
+      aware = cell.date.timezone_aware;
+    }
+    if (dates) {
+      struct Instant {
+        std::int64_t seconds;
+        std::uint64_t nanoseconds;
+        std::size_t row;
+      };
+      std::vector<Instant> instants;
+      instants.reserve(column.cells.size());
+      for (std::size_t row = 0; row < column.cells.size(); ++row)
+        if (!frame_key_missing(column.cells[row]))
+          instants.push_back({column.cells[row].date.seconds,
+                              static_cast<std::uint64_t>(column.cells[row].date.nanoseconds), row});
+      std::sort(instants.begin(), instants.end(), [](const Instant& a, const Instant& b) {
+        return std::tie(a.seconds, a.nanoseconds) < std::tie(b.seconds, b.nanoseconds);
+      });
+      std::vector<std::size_t> ranks(column.cells.size(), 0);
+      std::size_t distinct = 0;
+      for (std::size_t at = 0; at < instants.size(); ++at) {
+        if (at > 0 && (instants[at].seconds != instants[at - 1].seconds ||
+                       instants[at].nanoseconds != instants[at - 1].nanoseconds))
+          ++distinct;
+        ranks[instants[at].row] = distinct;
+      }
+      const std::size_t count = instants.empty() ? 0 : distinct + 1;
+      for (std::size_t row = 0; row < column.cells.size(); ++row)
+        if (frame_key_missing(column.cells[row])) ranks[row] = count;
+      return ranks;
+    }
+  }
+  // Texts alone (a case column) likewise rank by their bytes, without a
+  // Python value per distinct text.
+  {
+    bool texts = true;
+    for (const auto& cell : column.cells)
+      if (!frame_key_missing(cell) && cell.kind != python::Scalar::Kind::kText) {
+        texts = false;
+        break;
+      }
+    if (texts) {
+      std::unordered_map<std::string_view, std::size_t> slot;
+      std::vector<std::string_view> uniques;
+      std::vector<std::size_t> code(column.cells.size(), 0);
+      for (std::size_t row = 0; row < column.cells.size(); ++row) {
+        if (frame_key_missing(column.cells[row])) continue;
+        const auto [it, inserted] = slot.try_emplace(std::string_view(column.cells[row].text), uniques.size());
+        if (inserted) uniques.push_back(it->first);
+        code[row] = it->second;
+      }
+      std::vector<std::size_t> order(uniques.size());
+      for (std::size_t at = 0; at < order.size(); ++at) order[at] = at;
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return uniques[a] < uniques[b]; });
+      std::vector<std::size_t> rank_of(uniques.size());
+      for (std::size_t at = 0; at < order.size(); ++at) rank_of[order[at]] = at;
+      std::vector<std::size_t> ranks(column.cells.size());
+      for (std::size_t row = 0; row < ranks.size(); ++row)
+        ranks[row] = frame_key_missing(column.cells[row]) ? uniques.size() : rank_of[code[row]];
+      return ranks;
+    }
+  }
   std::vector<python::Scalar> uniques;
   // The slots only number the values in their first order. Text cells, a
   // case column's, are looked up by their own text (round LP: spelling

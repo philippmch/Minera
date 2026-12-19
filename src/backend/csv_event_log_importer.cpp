@@ -7,6 +7,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <exception>
+#include <thread>
 #include <cctype>
 #include <charconv>
 #include <chrono>
@@ -2362,6 +2365,70 @@ std::optional<std::string> decimal_comma_number(std::string_view text, bool& com
   return out;
 }
 
+// Calls build(i) for every i in [0, count), on up to four threads for a large
+// count (contiguous parts, so each part's rows are built in order). The
+// error of the first i that fails is thrown, as if they had run in turn.
+// `poll` (the cancel hook's check) runs on the calling thread only; once it
+// throws the other parts stop and its error is thrown.
+// How many threads read `items` items of `per_thread` each at least: up to
+// four, one per core. MINERA_READ_THREADS=n sets the count regardless of
+// size (the tests compare one thread with several on small files).
+std::size_t read_threads(std::size_t items, std::size_t per_thread) {
+  if (const char* forced = std::getenv("MINERA_READ_THREADS"); forced && *forced) {
+    const auto wanted = std::strtoul(forced, nullptr, 10);
+    if (wanted >= 1) return std::max<std::size_t>(1, std::min<std::size_t>({wanted, 16, std::max<std::size_t>(items, 1)}));
+  }
+  const std::size_t hardware = std::max(1U, std::thread::hardware_concurrency());
+  return std::min<std::size_t>({4, hardware, std::max<std::size_t>(1, items / per_thread)});
+}
+
+template <typename Build, typename Poll>
+void run_rows_in_order(std::size_t count, const Build& build, Poll& poll) {
+  const std::size_t threads = read_threads(count, 32768);
+  if (threads <= 1) {
+    for (std::size_t i = 0; i < count; ++i) {
+      poll();
+      build(i);
+    }
+    return;
+  }
+  constexpr auto kNone = std::numeric_limits<std::size_t>::max();
+  std::atomic<std::size_t> first_failure{kNone};
+  std::vector<std::exception_ptr> failures(threads);
+  std::vector<std::size_t> failed_at(threads, kNone);
+  const std::size_t part = (count + threads - 1) / threads;
+  const auto run = [&](std::size_t t) {
+    const std::size_t begin = t * part, end = std::min(count, begin + part);
+    for (std::size_t i = begin; i < end; ++i) {
+      // A row before this one failed (or the cancel hook fired): its error
+      // is the one thrown, so the rest of this part is not needed.
+      if (first_failure.load(std::memory_order_relaxed) < i) return;
+      try {
+        if (t == 0) poll();
+        build(i);
+      } catch (...) {
+        failures[t] = std::current_exception();
+        failed_at[t] = i;
+        auto seen = first_failure.load();
+        while (i < seen && !first_failure.compare_exchange_weak(seen, i)) {}
+        return;
+      }
+    }
+  };
+  std::vector<std::thread> workers;
+  workers.reserve(threads - 1);
+  for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
+  run(0);
+  for (auto& worker : workers) worker.join();
+  std::size_t first = kNone, which = 0;
+  for (std::size_t t = 0; t < threads; ++t)
+    if (failed_at[t] < first) {
+      first = failed_at[t];
+      which = t;
+    }
+  if (first != kNone) std::rethrow_exception(failures[which]);
+}
+
 CsvEventData import_csv_event_data_impl(
     std::istream& input,
     const CsvImportOptions& options,
@@ -2530,12 +2597,26 @@ CsvEventData import_csv_event_data_impl(
   // hold the first-class columns.
   std::optional<std::size_t> expected_fields;
   std::size_t index_fields = 0;
-  const auto cell_at = [&](const std::vector<std::string>& fields,
-                           std::size_t index) {
-    if (reference_batch) return index < fields.size() ? fields[index] : std::string{};
-    return field_at(fields, index, line_number);
-  };
 
+  // to_datetime cannot convert a whitespace-only timestamp (it is text to
+  // the reference), so the batch import tells it apart from an empty cell
+  // before trim_fields blanks it.
+  const bool untrimmed_timestamp =
+      reference_batch && options.trim_fields && timestamp_index.has_value();
+  // The batch import trims after reading the row, so that a cell which is
+  // an NA spelling only once trimmed (" NA", "None ") stays a value, as the
+  // untrimmed text is for read_csv (review Z1-4).
+  const bool trim_after_read = reference_batch && options.trim_fields;
+
+  // Round LR: the records are read in turn (a quoted field may span lines,
+  // and the blank-line quirks read the record before), then turned into rows
+  // on several threads: building each row's event and table cells was half
+  // of Road Traffic Fines' reading, most of it the first touch of fresh
+  // memory. The rows keep file order, and the first row in that order that
+  // fails is the one whose error is thrown, as when they were built in turn.
+  std::string record_text;
+  std::vector<std::pair<std::size_t, std::size_t>> record_spans;
+  std::vector<std::size_t> record_lines;
   while (read_record()) {
     ++line_number;
     poll();
@@ -2544,23 +2625,38 @@ CsvEventData import_csv_event_data_impl(
       skipped_blank();
       continue;
     }
+    record_spans.emplace_back(record_text.size(), line.size());
+    record_text += line;
+    record_lines.push_back(line_number);
+  }
+  const std::size_t record_count = record_lines.size();
+  const auto record_view = [&](std::size_t record) {
+    return std::string_view(record_text).substr(record_spans[record].first, record_spans[record].second);
+  };
+  // The first data row fixes the expected field count (see above).
+  if (reference_batch && record_count > 0) {
+    const auto first = parse_csv_row(record_view(0), options.delimiter,
+                                     options.trim_fields && !trim_after_read);
+    index_fields = first.size() > header.size() ? first.size() - header.size() : 0;
+    expected_fields = header.size() + index_fields;
+  }
+  pending.resize(record_count);
+  case_tokens.resize(record_count);
+  activity_tokens.resize(record_count);
+  case_padded_na.resize(record_count);
+  activity_padded_na.resize(record_count);
 
-    // to_datetime cannot convert a whitespace-only timestamp (it is text to
-    // the reference), so the batch import tells it apart from an empty cell
-    // before trim_fields blanks it.
-    const bool untrimmed_timestamp =
-        reference_batch && options.trim_fields && timestamp_index.has_value();
-    // The batch import trims after reading the row, so that a cell which is
-    // an NA spelling only once trimmed (" NA", "None ") stays a value, as the
-    // untrimmed text is for read_csv (review Z1-4).
-    const bool trim_after_read = reference_batch && options.trim_fields;
+  const auto build_row = [&](std::size_t record) {
+    const std::size_t line_number = record_lines[record];
+    const auto line = record_view(record);
+    const auto cell_at = [&](const std::vector<std::string>& fields,
+                             std::size_t index) {
+      if (reference_batch) return index < fields.size() ? fields[index] : std::string{};
+      return field_at(fields, index, line_number);
+    };
     auto fields = parse_csv_row(line, options.delimiter,
                                 options.trim_fields && !trim_after_read);
     if (reference_batch) {
-      if (!expected_fields) {
-        index_fields = fields.size() > header.size() ? fields.size() - header.size() : 0;
-        expected_fields = header.size() + index_fields;
-      }
       if (fields.size() > *expected_fields) {
         const auto count = [](std::size_t n) {
           return std::to_string(n) + (n == 1 ? " field" : " fields");
@@ -2618,11 +2714,11 @@ CsvEventData import_csv_event_data_impl(
     };
     if (resource_index && na_attribute_cell(*resource_index, resource)) resource.clear();
 
-    const std::size_t token = case_tokens.size();
-    case_tokens.push_back(case_id);
-    activity_tokens.push_back(activity);
-    case_padded_na.push_back(padded_na_at(case_index) ? 1 : 0);
-    activity_padded_na.push_back(padded_na_at(activity_index) ? 1 : 0);
+    const std::size_t token = record;
+    case_tokens[record] = case_id;
+    activity_tokens[record] = activity;
+    case_padded_na[record] = padded_na_at(case_index) ? 1 : 0;
+    activity_padded_na[record] = padded_na_at(activity_index) ? 1 : 0;
     // Whether an NA case id or activity is missing (the reference drops the
     // row) depends on the inferred column type, decided below. Whitespace-only
     // text is a value there, but the default trim_fields option has already
@@ -2736,8 +2832,12 @@ CsvEventData import_csv_event_data_impl(
       }
     }
     row.event = std::move(event);
-    pending.push_back(std::move(row));
-  }
+    pending[record] = std::move(row);
+  };
+  run_rows_in_order(record_count, build_row, poll);
+  record_text = std::string();
+  record_spans = {};
+  record_lines = {};
 
   // The case id each cell carries after read_csv's dtype inference and
   // format_dataframe's string conversion; nullopt marks a missing case id.
@@ -2908,26 +3008,16 @@ CsvEventData import_csv_event_data_impl(
     // It copies the activity into concept:name likewise, so a concept:name
     // column beside another activity column is replaced by the copy.
     const bool activity_copy = header[activity_index] != "concept:name";
-    const auto add_column = [&](std::size_t index, FirstClassAttributeRole role) {
-      if (role == FirstClassAttributeRole::kNone &&
-          ((timestamp_copy && header[index] == "time:timestamp") ||
-           (activity_copy && header[index] == "concept:name")))
-        return;
-      if (role == FirstClassAttributeRole::kCaseId || role == FirstClassAttributeRole::kTimestamp) {
-        DataFrameColumn column;
-        column.key = header[index];
-        column.role = role;
-        column.type = role == FirstClassAttributeRole::kTimestamp
-                          ? DataFrameColumnType::kDate
-                          : column_type(case_kind, case_ints);
-        // Round IV (observed black-box): a case column read_csv keeps as
-        // written holds its blank and NA texts as case ids in the frame.
-        column.literal_text = role == FirstClassAttributeRole::kCaseId && case_kept_literal &&
-                              column.type == DataFrameColumnType::kString;
-        unique = keys.insert(column.key).second && unique;
-        columns->columns.push_back(std::move(column));
-        return;
-      }
+    // A column's frame type read off every row (the event columns other
+    // than the case and timestamp ones), apart from what reading it as text
+    // changes on the rows: pure, so the columns are typed on several threads
+    // (round LR: a second and a half of Road Traffic Fines' reading).
+    struct TypedColumn {
+      DataFrameColumn column;
+      bool literal = false;
+    };
+    const auto type_column = [&](std::size_t index, FirstClassAttributeRole role) {
+      TypedColumn result;
       std::vector<std::string> cells;
       std::vector<char> padded;
       cells.reserve(pending.size());
@@ -2951,7 +3041,8 @@ CsvEventData import_csv_event_data_impl(
       }
       bool literal = false;
       const auto typed = infer_reference_column(cells, &padded, &literal);
-      DataFrameColumn column;
+      result.literal = literal;
+      auto& column = result.column;
       column.key = header[index];
       column.role = role;
       bool ints = !literal;
@@ -2971,6 +3062,33 @@ CsvEventData import_csv_event_data_impl(
           column.day_first = day_first;
         }
       }
+      return result;
+    };
+    std::vector<std::optional<TypedColumn>> typed_columns(header.size());
+    const auto add_column = [&](std::size_t index, FirstClassAttributeRole role) {
+      if (role == FirstClassAttributeRole::kNone &&
+          ((timestamp_copy && header[index] == "time:timestamp") ||
+           (activity_copy && header[index] == "concept:name")))
+        return;
+      if (role == FirstClassAttributeRole::kCaseId || role == FirstClassAttributeRole::kTimestamp) {
+        DataFrameColumn column;
+        column.key = header[index];
+        column.role = role;
+        column.type = role == FirstClassAttributeRole::kTimestamp
+                          ? DataFrameColumnType::kDate
+                          : column_type(case_kind, case_ints);
+        // Round IV (observed black-box): a case column read_csv keeps as
+        // written holds its blank and NA texts as case ids in the frame.
+        column.literal_text = role == FirstClassAttributeRole::kCaseId && case_kept_literal &&
+                              column.type == DataFrameColumnType::kString;
+        unique = keys.insert(column.key).second && unique;
+        columns->columns.push_back(std::move(column));
+        return;
+      }
+      // Typed beforehand on several threads (see typed_columns below).
+      auto& typed_column = *typed_columns.at(index);
+      DataFrameColumn column = std::move(typed_column.column);
+      const bool literal = typed_column.literal;
       if (literal && column.type == DataFrameColumnType::kString && role == FirstClassAttributeRole::kNone) {
         // Round IU (observed black-box): read_csv keeps such a column's
         // cells as written (ints past int64 beside a gap or a negative
@@ -2999,6 +3117,57 @@ CsvEventData import_csv_event_data_impl(
       unique = keys.insert(column.key).second && unique;
       columns->columns.push_back(std::move(column));
     };
+    // The role add_column gives each header index (nullopt: not added), and
+    // the typed columns of those it reads off the rows.
+    std::vector<std::optional<FirstClassAttributeRole>> column_roles(header.size());
+    for (std::size_t index = 0; index < header.size(); ++index) {
+      if (index == case_index) {
+        if (!header[index].starts_with("case:")) column_roles[index] = FirstClassAttributeRole::kCaseId;
+      } else if (timestamp_index && index == *timestamp_index) {
+        column_roles[index] = FirstClassAttributeRole::kTimestamp;
+      } else if (resource_index && index == *resource_index) {
+        column_roles[index] = FirstClassAttributeRole::kResource;
+      } else if (lifecycle_index && index == *lifecycle_index) {
+        column_roles[index] = FirstClassAttributeRole::kLifecycle;
+      } else if (std::find(attribute_indices.begin(), attribute_indices.end(), index) !=
+                 attribute_indices.end()) {
+        column_roles[index] = FirstClassAttributeRole::kNone;
+      }
+    }
+    std::vector<std::size_t> typed_indices;
+    for (std::size_t index = 0; index < header.size(); ++index) {
+      const auto role = column_roles[index];
+      if (!role || *role == FirstClassAttributeRole::kCaseId || *role == FirstClassAttributeRole::kTimestamp) continue;
+      if (*role == FirstClassAttributeRole::kNone &&
+          ((timestamp_copy && header[index] == "time:timestamp") ||
+           (activity_copy && header[index] == "concept:name")))
+        continue;
+      typed_indices.push_back(index);
+    }
+    {
+      // One column per task, taken in turn by up to four threads.
+      std::atomic<std::size_t> next{0};
+      const std::size_t threads = std::min(read_threads(pending.size(), 32768 / 4),
+                                           std::max<std::size_t>(typed_indices.size(), 1));
+      // A column that fails is thrown in header order, as typed in turn.
+      std::vector<std::exception_ptr> failures(header.size());
+      const auto guarded = [&] {
+        for (std::size_t at = next++; at < typed_indices.size(); at = next++) {
+          const auto index = typed_indices[at];
+          try {
+            typed_columns[index] = type_column(index, *column_roles[index]);
+          } catch (...) {
+            failures[index] = std::current_exception();
+          }
+        }
+      };
+      std::vector<std::thread> workers;
+      for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(guarded);
+      guarded();
+      for (auto& worker : workers) worker.join();
+      for (const auto& failure : failures)
+        if (failure) std::rethrow_exception(failure);
+    }
     for (std::size_t index = 0; index < header.size(); ++index) {
       poll();
       // A case column without the `case:` prefix stays an event column

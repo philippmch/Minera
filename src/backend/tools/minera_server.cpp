@@ -1775,6 +1775,12 @@ struct MinedSession {
   bool mine_named_activity_key = false;
   std::uint64_t imported_model_id = 0;
   std::shared_ptr<const minera::ActiveEventSource> active_source;
+  // The upload's unfiltered source as read, and the read controls it was
+  // read under (ReusableImport): a re-mine of the same upload (a filter, a
+  // miner setting) reuses it instead of reading the file again. Unset where
+  // the mine may not reuse it.
+  std::shared_ptr<const minera::ActiveEventSource> import_source;
+  std::string import_key;
   // Literal/typed/native-flat mining binds defaults to the retained source;
   // legacy grouped-log mining keeps its existing native selector defaults.
   bool active_source_native_dispatch = false;
@@ -6026,6 +6032,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // even with its checks one after another, it is let go before the new
     // log is read: a cancel then answers active_source_id null and the app
     // returns to the start page, which offers the log again.
+    // Round LR: a re-mine of the upload the held log was read from (the app
+    // re-sends it with each filter) reuses that read. Taken before the held
+    // log may be let go; dropped at once when the bytes differ, so letting
+    // it go still frees its memory.
+    ReusableImport reuse;
+    {
+      std::lock_guard<std::mutex> lock(g_session_mutex);
+      if (ticket->previous && ticket->previous->import_source)
+        reuse = {ticket->previous->import_source, ticket->previous->import_key};
+    }
+    if (reuse.source && (reuse.source->file().name != dataset || reuse.source->file().bytes != *csv)) reuse = {};
     const auto held_bytes = release_held_session_for(ticket, size_estimate);
     const auto room = [&] {
       const auto budget = mine_memory_budget();
@@ -6049,8 +6066,11 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // read of the upload part-way (source_read_cancel.hpp).
     const auto read_cancelled = mining_cancel_hook(ticket, connection_cancel_hook(request));
     const SourceReadCancelScope read_cancel(read_cancelled);
+    ReusableImport imported;
     auto active_source = std::make_shared<const minera::ActiveEventSource>(
-        prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true));
+        prepare_active_event_source(request, *csv, dataset, params, &paired_csv_import_error, true, false,
+                                    &reuse, &imported));
+    reuse = {};
     // A canceled or superseded request stops between stages with the same
     // answer publish_active_mining gives; the stages themselves are unchanged.
     // A client that disconnected stops there too, and inside the decorations.
@@ -6982,6 +7002,8 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // the user actually opens, rather than computed for all models up front.
     auto session = std::make_shared<MinedSession>();
     session->active_source = active_source;
+    session->import_source = std::move(imported.source);
+    session->import_key = std::move(imported.key);
     session->paired_csv_import_error = paired_csv_import_error;
     session->mine_named_activity_key = request_names_activity_key(request);
     // The response body is complete. The checked log stays in active_source

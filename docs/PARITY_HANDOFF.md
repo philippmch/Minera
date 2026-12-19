@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LQ (2026-11-05 to 2026-12-19, cloud container)
+## Review-fix loop, rounds T–LR (2026-11-05 to 2026-12-19, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15891,6 +15891,62 @@ typing in `check_xes_frame_columns` and the start order's ranks;
 `frame_eventually_follows` 1 s; `declare_np_unique_order` 1 s); reading
 (BPIC 2017 CSV 4 s, Road Traffic 6.7 s, allocation-bound); the Inductive
 check is still the longest model job (1.6 s).
+
+Round LR, the thirty-eighth usability round: filtering an open log without
+reading its file again, CSV reading on several cores (OCEL/performance
+line). LQ's CI run 50540118474 was green on all six jobs.
+
+- Applying a filter in the app sends the uploaded file again with the
+  filter fields, so every filter re-read and re-typed the whole file (Road
+  Traffic Fines: 28.5 s and 10.6 GB for "Most common variants = 5"). The
+  session now keeps the imported source with a key of every read option
+  (`import_reuse_key` in `active_source_route.hpp`: format, columns,
+  delimiter, XES variant and conversion options, `keep_offsets`; guarded
+  `static_assert`s on the option structs' sizes catch a new field), and a
+  mine of the same file name and bytes with the same key reuses it. A legacy
+  CSV fallback or a literal source is never reused.
+- The filtered source projected its CSV table by copying the whole table
+  and then dropping the rows (`project_csv_event_table`); it now copies the
+  kept rows only, on up to four threads. The provenance marker's key set of
+  the original source is computed once (`OriginalSource::marker_keys`), and
+  the tagged copy of the log, the marker removal and the representatives are
+  built per trace on up to four threads.
+- The CSV reader splits records sequentially, then builds each row's event
+  and cells on up to four threads (`run_rows_in_order`; the error of the
+  first bad row in file order is thrown, as a one-thread read does), and
+  types the event columns in parallel (`type_column`). `MINERA_READ_THREADS`
+  forces a thread count (tests).
+- The frame start order's pandas ranks: a column of dates of one awareness
+  ranks by instant, a column of texts by bytes, without a Python value per
+  distinct value (`frame_key_pandas_ranks`; on BPIC 2017's XES the ranks
+  take 0.1 CPU-s instead of 1.0, `session_frame_dfg_order` 1.6 instead of
+  2.6; it runs beside other stages, so the open's wall time barely moves).
+
+Measured one fresh server at a time with the build paused, same answers:
+Road Traffic Fines CSV open 21 -> 17.3 s (reading 8.8 -> 5.6 s, peak
+5.0 GB unchanged); BPIC 2017 CSV reading 5.1 -> 3.3 s. The filter re-mine
+after an open (top_variants=5): Road Traffic 28.5 -> 11.3 s, 10.6 ->
+8.7 GB; BPIC 2017 CSV 10.1 -> 3.9 s, 5.1 -> 3.6 GB; its XES 9.6 -> 5.4 s,
+6.8 -> 4.9 GB. In the app (Playwright, Road Traffic): open 26 -> 19 s,
+applying the variant filter 31 -> 14.6 s.
+
+Checks: `minera_review_lr_tests` (1, 3, 4 and 16 reading threads give the
+same log, table and frame columns on varied files, semicolons and decimal
+commas included; the first bad row in file order is reported; a filtered
+table's rows equal the source rows; date and text ranks equal ranks of the
+sorted distinct values); `minera_server_review_lr_tests` (13 mines on one
+server, filters, other read options, another file of the same name, XES
+with and without offsets, each equal to a fresh server's answer);
+byte-identical answers on 28 logs and on 14 unfiltered+filtered pairs;
+fixture replay 2,673 unchanged.
+
+Next round (LS): a filtered session keeps about 8 GB on Road Traffic (the
+original and the filtered table and log; the filtered table is a near-copy
+of the kept rows: a row view over the original would halve it);
+`filter_event_log` 2.5 s on Road Traffic; XES frame column typing
+(`check_xes_frame_columns`, `xes_typed_column`) and Declare's
+`frame_case_np_unique_groups` (1 s each on BPIC 2017 XES); Road Traffic's
+open spends 2 s grouping and sorting cases after reading.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
