@@ -4,6 +4,7 @@ import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { parseInstant } from "../log-clock";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { exportBaseName, logCsvText } from "../log-csv";
 import {
@@ -20,7 +21,8 @@ const PAGE_SIZE = 50;
 export function formatTimestamp(value: string): string {
   if (!value) return "—";
   const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$/.exec(value);
-  if (!match) return value.replace("T", " ");
+  // Only the date-time separator: "... CET" kept its T and lost its zone (round LM-C4).
+  if (!match) return value.replace(/^(\d{4}-\d\d-\d\d)T/, "$1 ");
   const [, date, time, fraction = "", zone = ""] = match;
   const keptFraction = /^\.0+$/.test(fraction) ? "" : fraction.replace(/0+$/, "");
   const zoneLabel = zone === "Z" ? " UTC" : zone ? ` ${zone}` : "";
@@ -369,14 +371,19 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const found = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
   const filtered = useMemo(() => orderCases(found, order), [found, order]);
 
+  // Round LM-C4: the first and last time by instant, each shown as written
+  // (as text, times written in different offsets or spellings, such as
+  // "2011-01-01 09:00 -05:00" beside "2011-01-01T12:00Z", sorted apart from
+  // their instants).
   const timeSpan = useMemo(() => {
-    let min = "";
-    let max = "";
+    let min = "", max = "", first = Infinity, last = -Infinity;
     for (const trace of traces) {
       for (const event of trace.events) {
         if (!event.timestamp) continue;
-        if (!min || event.timestamp < min) min = event.timestamp;
-        if (!max || event.timestamp > max) max = event.timestamp;
+        const time = parseInstant(event.timestamp);
+        if (time === null) continue;
+        if (time < first) { first = time; min = event.timestamp; }
+        if (time > last) { last = time; max = event.timestamp; }
       }
     }
     return min ? { min, max } : null;

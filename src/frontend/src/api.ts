@@ -1864,6 +1864,11 @@ export async function mineActiveDataset(
   }
 }
 
+/** Whether the app's open of this file asks the server to keep XES offsets (round LM-C4). */
+export function keepsXesOffsets(fileName: string, options: MineOptions & MineResponseOptions): boolean {
+  return /\.xes(\.gz)?$/i.test(fileName) && !hasExactFilters(options) && options.miningInputFormat !== "table";
+}
+
 async function mineActiveDatasetOnce(
   file: File,
   options: MineOptions & MineResponseOptions = {},
@@ -1878,6 +1883,10 @@ async function mineActiveDatasetOnce(
   // native-control mine sends only the controls the user supplied, as its
   // provenance records them, so it keeps the traces inline.
   if (options.includeTraces !== true && !hasExactFilters(options)) fields.push(["include_traces", "false"]);
+  // Round LM-C4: an XES log keeps each time's own offset, so a log written in
+  // +01:00/+02:00 reads on its own clock (the reference reads the wall clock
+  // and labels it UTC; exact native-control mines keep that).
+  if (keepsXesOffsets(file.name, options)) fields.push(["xes_keep_offsets", "true"]);
   for (const [name, value] of fields) {if (hasExactFilters(options)) appendNativeMultipartField(form, name, value); else form.append(name, value);}
   appendExactFilterFiles(form, options);
 

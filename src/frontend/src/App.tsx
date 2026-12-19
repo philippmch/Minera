@@ -47,7 +47,7 @@ import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
-import { openableLogFile, sourceDisplayName } from "./opened-log-file";
+import { leftOutColumns, openableLogFile, sourceDisplayName } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -179,7 +179,7 @@ import {
   ocelResultHasNoObjects,
   type Tab,
 } from "./app-logic";
-import { dataClock } from "./log-clock";
+import { dataClock, logSpan } from "./log-clock";
 
 export default function App() {
   const [exactInspection,setExactInspection] = useState<ExactFilterRun|null>(null);
@@ -258,6 +258,8 @@ export default function App() {
     totalCases?: number;
     /** The unfiltered log's overview figures, which a filtered view's KPIs are read against. */
     baseline?: KpiBaseline;
+    /** Round LM-C4: the unfiltered log's first and last instant (epoch ms), for the time frame inputs. */
+    span?: readonly [number, number] | null;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -657,6 +659,7 @@ export default function App() {
           caseAttributes: analysis?.case_attributes ?? [],
           totalCases: analysis?.trace_count,
           baseline: analysis ? kpiBaseline(analysis) : undefined,
+          span: analysis ? logSpan(analysis) : null,
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
@@ -1269,6 +1272,14 @@ export default function App() {
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source && appliedFilters ? source.baseline : undefined} />}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
+      {source && !mining && shownTab === "log" && leftOutColumns(source.file).length > 0 && (
+        <div className="lifecycle-steps-notice" role="status">
+          <p>
+            Left out of this Parquet file: {leftOutColumns(source.file).join(", ")}. These columns hold records or lists inside
+            lists or maps, which have no one value per event; save them as text columns to keep them.
+          </p>
+        </div>
+      )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
@@ -1291,6 +1302,7 @@ export default function App() {
           variantRequest={variantRequest}
           mapFilterRequest={mapFilterRequest}
           clock={dataClock(data)}
+          span={source.span ?? logSpan(data)}
         />
       )}
     </>,

@@ -6,7 +6,9 @@
 // or two hours early. The clock below is learned from the events' own offsets
 // (each instant keeps the offset its events were written in, so summer and
 // winter time both read as written) and every derived time is shown in it.
-// Logs written in UTC or without offsets keep UTC.
+// Logs written in UTC or without offsets keep UTC. XES logs opened in the app
+// keep their offsets too since round LM-C4 (xes_keep_offsets; the reference
+// reads their wall clock and labels it UTC).
 import type { MineraExport, Trace } from "./types";
 
 export interface LogClock {
@@ -200,4 +202,38 @@ export function wallInputWithOffset(clock: LogClock, value: string): string {
 /** A time the filters sent with an offset ("2011-03-15T10:04:00+01:00") back to its datetime-local value. */
 export function wallInputText(value: string): string {
   return value.replace(/(Z|[+-]\d\d:?\d\d)$/i, "").replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d):00$/, "$1");
+}
+
+const spans = new WeakMap<readonly Trace[], readonly [number, number] | null>();
+
+/**
+ * Round LM-C4: the first and last instant of a log (epoch ms), from the
+ * server's summary when it sent one, else from the cases at hand; null
+ * without times. By instant, not text: "+01:00" and "+02:00" times (or a
+ * naive and a "Z" one) sort apart from their instants as text.
+ */
+export function logSpan(data: Pick<MineraExport, "trace_summary" | "traces"> | null | undefined, traces?: readonly Trace[] | null): readonly [number, number] | null {
+  const summarized = data?.trace_summary?.span_ms;
+  if (Array.isArray(summarized) && summarized.length === 2 && summarized.every(Number.isFinite) && summarized[0] <= summarized[1])
+    return [summarized[0], summarized[1]];
+  const cases = traces?.length ? traces : data?.traces;
+  if (!cases || !cases.length) return null;
+  const known = spans.get(cases);
+  if (known !== undefined) return known;
+  let first = Infinity, last = -Infinity;
+  for (const trace of cases) for (const event of trace.events) {
+    const time = event.timestamp ? parseInstant(event.timestamp) : null;
+    if (time === null) continue;
+    if (time < first) first = time;
+    if (time > last) last = time;
+  }
+  const span = first <= last ? [first, last] as const : null;
+  spans.set(cases, span);
+  return span;
+}
+
+/** The instant as a datetime-local value on the log's clock ("2010-11-16T10:06"); rounded down or up to the minute. */
+export function clockInputValue(clock: LogClock, time: number, round: "down" | "up" = "down"): string {
+  const minute = round === "up" ? Math.ceil(time / 60_000) * 60_000 : Math.floor(time / 60_000) * 60_000;
+  return clockText(clock, minute, "minute").replace(" ", "T");
 }

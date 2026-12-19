@@ -455,7 +455,8 @@ int main(int argc, char** argv) {
           "include_traces=false leaves the log attribute details out; the complete answer keeps them");
     check(lazy_body.find("  \"trace_summary\": {\"traces\": \"on_demand\", \"trace_count\": 2, \"event_count\": 7, "
                          "\"max_trace_length\": 4, \"timestamped_trace_count\": 2, \"has_timestamps\": true, "
-                         "\"has_lifecycles\": true, \"lifecycles\": [\"start\", \"complete\"], \"run_id\": \"" + run + "\"},\n") != std::string::npos,
+                         "\"has_lifecycles\": true, \"lifecycles\": [\"start\", \"complete\"], "
+                         "\"span_ms\": [1704096000000, 1704193200000], \"run_id\": \"" + run + "\"},\n") != std::string::npos,
           "include_traces=false writes the trace summary: " + lazy_body.substr(0, 400));
     check(expanded_analysis(analysis_part(without_line(lazy_body, kSummaryLine))) ==
               expanded_analysis(analysis_part(without_replay_names(without_attribute_details(without_line(full_body, kTracesLine))))),

@@ -36,13 +36,15 @@ describe("Parquet nested columns (round LM-C2)", () => {
   it("writes lists as bracketed text and a record's fields as their own columns", async () => {
     for (const name of ["nested-snappy-v1.parquet", "nested-zstd-v2.parquet", "nested-polars.parquet"]) {
       const result = await parquetCsv(fixture(name));
-      expect(result.parts.join(""), name).toBe(expected);
+      // Round LM-C4 reads the map the pyarrow files have as a last column ("m").
+      const text = name !== "nested-polars.parquet" ? result.parts.join("").replace(/,[^,\n]*\n/g, "\n") : result.parts.join("");
+      expect(text, name).toBe(expected);
       expect(result.rows).toBe(4);
     }
   });
 
-  it("still leaves out maps", async () => {
-    expect((await parquetCsv(fixture("nested-snappy-v1.parquet"))).skipped).toEqual(["m"]);
+  it("leaves nothing out (maps open since round LM-C4)", async () => {
+    expect((await parquetCsv(fixture("nested-snappy-v1.parquet"))).skipped).toEqual([]);
     expect((await parquetCsv(fixture("nested-polars.parquet"))).skipped).toEqual([]);
   });
 });

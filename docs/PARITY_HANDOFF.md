@@ -16010,6 +16010,76 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C4, the import/filter/statistics/export line after LM-C3 (run
+beside LQ and LM-B3), walked with Playwright on pm4py's receipt and running
+example as XES (browsers in UTC, Europe/Berlin and America/New_York) and on
+pyarrow Parquet files with maps.
+
+- XES logs on their own clock. The reference reads an XES date's wall clock
+  and labels it UTC ("2010-12-30T14:32:00.000+01:00" becomes "...14:32Z"),
+  so the app said "UTC" on receipt's and the running example's times and a
+  case across a DST change gained or lost an hour. The app's open (and every
+  re-mine) now sends `xes_keep_offsets=true` (`XesImportOptions::keep_offsets`,
+  a deliberate divergence like `match_shown_values`): each date keeps its own
+  offset, the same wall clock and the same instant ("...14:32:00.000+01:00";
+  "Z" stays "Z", a naive time stays UTC, an offset with seconds becomes its
+  UTC instant). Trace and global dates keep theirs too, so the XES download
+  writes the global default as "+02:00" again. Everything LM-C3 built for
+  CSV logs with offsets now applies: receipt's Timeline, dotted chart, batches,
+  waiting curve and time filter read "log time, +01:00/+02:00", the event
+  list shows each time's offset. The default and the reference forms keep
+  pm4py's dates, so the fixture replay is unchanged. Business hours on such a
+  session read UTC hours, as they already did for CSV logs with offsets.
+- The log's time span: the event list's "first — last" compared the time
+  texts, so times in different offsets or spellings could pick the wrong
+  ends; it now goes by instant (`parseInstant`), and the trace summary names
+  the first and last instant (`"span_ms": [first, last]`, written whenever a
+  time parses; only with include_traces=false, so the fixture replay is
+  unchanged).
+- Time frame: the From/To inputs opened their pickers on today, years from
+  most logs. The Filters panel now says "The log runs from 2010-10-02 09:20
+  to 2012-01-23 15:43." (on the log's clock; a click on either date puts it in
+  its input), the inputs are bounded by the span (min/max), and a click into
+  an empty input starts it at the log's first or last minute, so the picker
+  opens on the log's own months (`TimeFrameSpan`, `logSpan`, `clockInputValue`).
+- Parquet maps: a map of plain keys and values (pyarrow's `key_value.key` /
+  `key_value.value`) opens as one column of "{prio: high, team: B}" text
+  ("{}" for an empty map, a null value as "null"); only deeper nesting (a map
+  of records, lists of records, lists in lists) is left out, and the event
+  list now names what was left out instead of dropping it silently.
+- Column guess: a Parquet map or list column (long, varied "{...}" / "[...]"
+  texts) won the activity guess over a short "act" column, so the maps
+  fixture opened with 2 of 3 cases; such columns are never guessed as the
+  case or the activity.
+
+- Times that name their zone ("2024-01-15 10:00:00 CET", "...CEST", Java's
+  "Mon Jan 15 10:00:00 CET 2024", "... Europe/Berlin") are text to the backend
+  (as to pandas) and to Chrome, so such a CSV opened without a single
+  duration and without the "Read the times as dates" offer, and the event list
+  wrote "10:00:00 CE" (`formatTimestamp` replaced the first "T" it found).
+  `zoned-times.ts` reads common abbreviations (CET/CEST/MEZ/MESZ, US, UK,
+  Asia/Pacific; CST/IST/BST as their most common zone) and IANA names
+  (through Intl, DST-aware); the offer now appears and re-opens the log with
+  each time written with its offset (receipt-like case across the March DST
+  change: 2.9d, the event list "+01:00 → +02:00"). The event list keeps the
+  zone name whole.
+
+Checked, no change: every app tab on receipt.xes with offsets (Timing,
+Behavior, Process map, Models, Conformance, Resources, Clustering,
+Transform/Process cube, Query) answers without an error; a filtered re-mine
+keeps the offsets.
+
+Checks: vitest 11,069/11,069 (280 files) incl. `tests/usability-lmc4.test.ts` (the later zone-name,
+event-list and guess tests re-run with their neighbours, 104 + 339 + 92 tests); tsc clean;
+full build + ctest 806/806 incl. `minera_review_lmc4_tests`; fixture replay 2,673 unchanged. Harness: `review-harness/round-lm-c4/round-lm-c4.tgz`.
+
+Ideas for LM-C5: business hours on the log's clock for offset logs (they
+read UTC hours now, pm4py's CSV behaviour), the time frame as a range on the
+Work over time chart (drag to filter), zone-named times read at the first
+open instead of through the offer (needs the CSV reader to accept them, a
+divergence from pandas), a column guess that weighs date columns named
+start/end for interval logs.
+
 Round LM-C3, the import/filter/statistics/export line after LM-C2 (run
 beside LP and LM-B2), walked with Playwright on pm4py's receipt as XES, as
 a CSV with its "+01:00"/"+02:00" offsets and as a CSV without offsets,

@@ -60,6 +60,13 @@ struct XesImportOptions {
   // sorted within each trace and traces by their first selected timestamp.
   bool timestamp_sort = false;
   bool reverse_sort = false;
+  // Round LM-C4: keep each date's own offset ("2010-11-16T10:06:20.000+01:00",
+  // the same instant) instead of the reference's wall clock labelled UTC
+  // ("2010-11-16T10:06:20.000Z"), so the app reads a log written in
+  // +01:00/+02:00 on its own clock and durations across a DST change are
+  // real. A deliberate divergence the app asks for (xes_keep_offsets=true);
+  // the default keeps the reference's dates.
+  bool keep_offsets = false;
   // Import at most this many traces in XML order. Zero imports no traces.
   std::size_t max_traces = std::numeric_limits<std::size_t>::max();
   // Empty means all scalar attributes. First-class selectors are always read

@@ -2452,6 +2452,12 @@ main p, main li, main summary { overflow-wrap: break-word; }
   text-transform: uppercase;
 }
 .filters-validation { margin: .5rem 0 0; color: var(--danger); font-size: .82rem; }
+/* Round LM-C4: the log's first and last time above the time frame inputs. */
+.time-frame-span { margin: 0 0 .35rem; color: var(--ink-muted); font-size: .82rem; }
+.time-frame-span .link-button {
+  padding: 0; border: 0; background: none; color: var(--accent, inherit);
+  font: inherit; text-decoration: underline dotted; cursor: pointer;
+}
 
 .spectrum-server-note { margin: 0 0 .65rem; }
 .batch-groups { display: grid; gap: 1rem; }

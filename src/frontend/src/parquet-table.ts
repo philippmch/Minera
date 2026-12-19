@@ -1,9 +1,10 @@
 // Parquet files (.parquet) open as logs: the table is read in the browser and
 // handed on as a CSV, like Excel workbooks (round LM-C). pandas, Polars,
 // DuckDB, Spark and pm4py's own test data write event logs as Parquet; before
-// this the file was refused as "not an event log". Only flat tables are read
-// (one value per cell); a nested column (lists, maps, structs) is left out and
-// named. Snappy, gzip, zstd and uncompressed pages are read; dictionary, plain,
+// this the file was refused as "not an event log". Plain columns are read as
+// they are, a record's fields as columns of their own, a list as "[a, b]" and
+// a map as "{k: v}" text (rounds LM-C2, LM-C4); deeper nesting (lists of
+// records, lists in lists) is left out and named. Snappy, gzip, zstd and uncompressed pages are read; dictionary, plain,
 // RLE and delta encodings are decoded. Timestamps become
 // "YYYY-MM-DD HH:MM:SS[.fff]" (with "+00:00" when stored as UTC instants, as
 // pandas writes them to CSV), dates "YYYY-MM-DD".
@@ -456,13 +457,15 @@ function byteArraysCells(arrays: readonly Uint8Array[], column: LeafColumn): str
 const ENCODINGS = ["plain", "", "dictionary", "RLE", "bit-packed", "delta", "delta length", "delta strings", "dictionary", "byte stream split"];
 
 /** One column of a row group: a cell text per row, null for a missing value. */
-async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number): Promise<(string | null)[]> {
+async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number): Promise<(string | null)[]>;
+async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, lists: true): Promise<(string[] | null)[]>;
+async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: LeafColumn, rows: number, lists = false): Promise<(string | string[] | null)[]> {
   const codec = num(meta, 4) ?? 0;
   const total = num(meta, 5) ?? 0;
   const dataOffset = num(meta, 9) ?? 0;
   const dictionaryOffset = num(meta, 11);
   let at = dictionaryOffset !== undefined && dictionaryOffset > 0 && dictionaryOffset < dataOffset ? dictionaryOffset : dataOffset;
-  const cells: (string | null)[] = [];
+  const cells: (string | string[] | null)[] = [];
   let dictionary: string[] = [];
   let seen = 0;
   const bitWidth = bitWidthOf(column.maxDefinition);
@@ -471,7 +474,7 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
   let open: string[] | null = null;
   let openNull = false;
   const closeList = () => {
-    if (open || openNull) cells.push(openNull ? null : listCell(open!));
+    if (open || openNull) cells.push(openNull ? null : lists ? open! : listCell(open!));
     open = null; openNull = false;
   };
   while (seen < total) {
@@ -605,6 +608,11 @@ function listCell(values: readonly string[]): string {
   return `[${values.join(", ")}]`;
 }
 
+/** A map's cell: its entries in braces, as "{a: 1, b: null}" ("{}" for an empty map). */
+function mapCell(keys: readonly string[], values: readonly string[]): string {
+  return `{${keys.map((key, index) => `${key}: ${values[index] ?? "null"}`).join(", ")}}`;
+}
+
 const csvCell = (value: string) => (/[",\r\n]/.test(value) || value !== value.trim() ? `"${value.replace(/"/g, '""')}"` : value);
 
 /** Whether the bytes are a Parquet file (they start and end with "PAR1"). */
@@ -618,9 +626,10 @@ export interface ParquetCsv {
   parts: string[];
   rows: number;
   /**
-   * Nested columns that were left out: maps, lists of lists or of records.
-   * A record (struct) column gives a column per field ("address.city") and a
-   * list of plain values one cell of them ("[a, b]").
+   * Nested columns that were left out: lists of lists or of records, maps
+   * of records. A record (struct) column gives a column per field
+   * ("address.city"), a list of plain values one cell of them ("[a, b]") and
+   * a map of plain values one cell ("{a: 1, b: 2}").
    */
   skipped: string[];
 }
@@ -647,14 +656,24 @@ export async function parquetCsv(data: ArrayBuffer): Promise<ParquetCsv> {
   const leaves = leafColumns(schema);
   // Plain columns and the fields of records (structs) give a column each,
   // named by their path; a list of plain values gives one column of lists
-  // (round LM-C2: they were left out). A top-level column with more than one
-  // leaf under a list (a map, a list of records) or lists in lists is left out.
+  // (round LM-C2: they were left out). Any other top-level column with more
+  // than one leaf under a list (a list of records) or lists in lists is left out.
   const top = (leaf: LeafColumn) => leaf.path.split(".")[0];
   const leavesOf = new Map<string, number>();
   for (const leaf of leaves) leavesOf.set(top(leaf), (leavesOf.get(top(leaf)) ?? 0) + 1);
-  const flat = leaves.filter((leaf) => leaf.maxRepetition === 0 || (leaf.maxRepetition === 1 && leavesOf.get(top(leaf)) === 1));
-  const skipped = [...new Set(leaves.filter((leaf) => !flat.includes(leaf)).map(top))];
-  if (!flat.length) throw new Error("the Parquet file has only nested columns (maps or lists of records); an event log needs one value per cell.");
+  // Round LM-C4: a map of plain keys and values (key_value.key and
+  // key_value.value under one top-level column) is one column of
+  // "{key: value, ...}" text, read from its two leaves.
+  const mapParts = (leaf: LeafColumn) => /^([^.]+)\.[^.]+\.(key|value)$/.exec(leaf.path);
+  const isMapLeaf = (leaf: LeafColumn) => leaf.maxRepetition === 1 && leavesOf.get(top(leaf)) === 2 && !!mapParts(leaf) &&
+    leaves.filter((other) => top(other) === top(leaf)).map((other) => mapParts(other)?.[2]).sort().join() === "key,value";
+  const flat = leaves.filter((leaf) => leaf.maxRepetition === 0 || (leaf.maxRepetition === 1 && leavesOf.get(top(leaf)) === 1) ||
+    (isMapLeaf(leaf) && mapParts(leaf)![2] === "key"));
+  const mapValueOf = new Map<LeafColumn, LeafColumn>();
+  for (const leaf of flat) if (leaf.maxRepetition === 1 && leavesOf.get(top(leaf)) === 2)
+    mapValueOf.set(leaf, leaves.find((other) => top(other) === top(leaf) && mapParts(other)?.[2] === "value")!);
+  const skipped = [...new Set(leaves.filter((leaf) => !flat.includes(leaf) && !(isMapLeaf(leaf))).map(top))];
+  if (!flat.length) throw new Error("the Parquet file has only nested columns (lists of records or of lists); an event log needs one value per cell.");
   // A list column is named by its top-level name ("items", not "items.list.element").
   const columnName = (leaf: LeafColumn) => (leaf.maxRepetition > 0 ? top(leaf) : leaf.path);
   const parts = [flat.map((leaf) => csvCell(columnName(leaf))).join(",") + "\n"];
@@ -675,6 +694,15 @@ export async function parquetCsv(data: ArrayBuffer): Promise<ParquetCsv> {
     for (const leaf of flat) {
       const chunkMeta = byPath.get(leaf.path);
       if (!chunkMeta) throw new Error(`the Parquet file is damaged (column "${leaf.path}" is missing in a row group).`);
+      const valueLeaf = mapValueOf.get(leaf);
+      if (valueLeaf) {
+        const valueMeta = byPath.get(valueLeaf.path);
+        if (!valueMeta) throw new Error(`the Parquet file is damaged (column "${valueLeaf.path}" is missing in a row group).`);
+        const keys = await readColumnChunk(bytes, chunkMeta, leaf, groupRows, true);
+        const values = await readColumnChunk(bytes, valueMeta, valueLeaf, groupRows, true);
+        columns.push(keys.map((row, index) => (row === null ? null : mapCell(row, values[index] ?? []))));
+        continue;
+      }
       columns.push(await readColumnChunk(bytes, chunkMeta, leaf, groupRows));
     }
     // Rows in pieces of 20,000, so no single string grows past what the browser allows.

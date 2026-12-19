@@ -27,6 +27,10 @@ struct PythonIsoDateTime {
   std::int64_t wall_microseconds = 0;
   // Lexical digits of the seconds fraction (0 when there is none).
   std::size_t fraction_digits = 0;
+  // The written UTC offset in seconds east of UTC ("Z" is 0); offset_written
+  // is false for a text without one.
+  std::int32_t offset_seconds = 0;
+  bool offset_written = false;
 };
 
 namespace python_iso {
@@ -148,6 +152,8 @@ inline std::optional<PythonIsoDateTime> parse_python_isoformat(std::string_view 
   int fields[3] = {0, 0, 0};
   std::int64_t micro = 0;
   std::size_t fraction_digits = 0;
+  std::int32_t written_offset = 0;
+  bool offset_present = false, written_offset_whole = true;
   if (date_end < text.size()) {
     const auto time = text.substr(date_end + 1);  // any one separator character
     const auto zone = time.find_first_of("Z+-");
@@ -161,7 +167,11 @@ inline std::optional<PythonIsoDateTime> parse_python_isoformat(std::string_view 
         std::int64_t offset_micro = 0;
         if (clock(time.substr(zone + 1), offset, offset_micro) != 0) return std::nullopt;
         if (offset[0] * 3600 + offset[1] * 60 + offset[2] >= 86400) return std::nullopt;
+        written_offset = (time[zone] == '-' ? -1 : 1) * (offset[0] * 3600 + offset[1] * 60 + offset[2]);
+        // A fraction of a second in the offset has no clock to keep.
+        if (offset_micro != 0) written_offset_whole = false;
       }
+      offset_present = true;
     }
   }
   if (year < 1) return std::nullopt;
@@ -181,7 +191,7 @@ inline std::optional<PythonIsoDateTime> parse_python_isoformat(std::string_view 
   if (fields[0] > 23 || fields[1] > 59 || fields[2] > 59) return std::nullopt;
   return PythonIsoDateTime{
       (days * 86400 + fields[0] * 3600 + fields[1] * 60 + fields[2]) * 1000000 + micro,
-      fraction_digits};
+      fraction_digits, written_offset, offset_present && written_offset_whole};
 }
 
 }  // namespace minera::detail

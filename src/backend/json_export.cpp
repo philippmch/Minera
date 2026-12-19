@@ -4810,6 +4810,9 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
   std::size_t max_length = 0, timestamped = 0, events = 0;
   std::vector<std::string> lifecycles;
   std::unordered_set<std::string> seen;
+  // Round LM-C4: the first and last instant (not the least and greatest
+  // text: "+01:00" and "+02:00" times sort apart from their instants).
+  double first = std::numeric_limits<double>::infinity(), last = -first;
   for (const auto& trace : log.traces) {
     max_length = std::max(max_length, trace.events.size());
     events += trace.events.size();
@@ -4818,7 +4821,13 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
       // A case counts when one of its timestamps parses by the server's
       // rules (parse_timestamp); the client plots what Date.parse reads and
       // hides the dotted chart when nothing parses once the cases load.
-      if (!timed && !event.timestamp.empty() && parse_timestamp(event.timestamp)) timed = true;
+      if (!event.timestamp.empty()) {
+        if (const auto instant = parse_timestamp(event.timestamp)) {
+          timed = true;
+          first = std::min(first, *instant);
+          last = std::max(last, *instant);
+        }
+      }
       if (!event.lifecycle.empty() &&
           effective_first_class_state(event.lifecycle_state, event.lifecycle) !=
               FirstClassAttributeState::kMissing &&
@@ -4839,6 +4848,10 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
     write_json_string(out, lifecycles[i]);
   }
   out << ']';
+  if (first <= last && std::isfinite(first) && std::isfinite(last)) {
+    const auto milliseconds = [](double seconds) { return std::llround(seconds * 1000.0); };
+    out << ", \"span_ms\": [" << milliseconds(first) << ", " << milliseconds(last) << ']';
+  }
   write_trace_summary_clock(out, log);
   // The server run these traces live in: GET /api/traces refuses another.
   if (!g_analysis_trace_run_id.empty()) {

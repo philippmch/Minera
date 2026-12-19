@@ -5,6 +5,7 @@
 // reader parses dates (round KX).
 import type { MineraExport, Trace } from "./types";
 import { parseTime } from "./timing-overview";
+import { zonedTimeText } from "./zoned-times";
 
 /**
  * The first time text of the log when the backend found no times but the
@@ -16,7 +17,8 @@ export function textTimeExample(data: Pick<MineraExport, "performance" | "event_
   for (const trace of traces) for (const event of trace.events) {
     const text = event.timestamp?.trim();
     if (!text) continue;
-    if (!Number.isFinite(parseTime(text))) return null;
+    // Round LM-C4: also a time that names its zone ("2024-01-15 10:00:00 CET").
+    if (!Number.isFinite(parseTime(text)) && zonedTimeText(text) === null) return null;
     example ??= text;
     if (++checked >= 200) return example;
   }
@@ -50,7 +52,7 @@ export function tracesCsv(data: Pick<MineraExport, "activities">, traces: readon
     ...cases.map((key) => `case:${key}`), ...extra];
   const lines = [header.map(cell).join(",")];
   for (const trace of traces) for (const event of trace.events) {
-    lines.push([trace.case_id, data.activities[event.activity]?.name ?? "", event.timestamp,
+    lines.push([trace.case_id, data.activities[event.activity]?.name ?? "", (event.timestamp && zonedTimeText(event.timestamp)) ?? event.timestamp,
       ...(hasResource ? [event.resource] : []), ...(hasLifecycle ? [event.lifecycle] : []),
       ...cases.map((key) => trace.attributes?.[key]), ...extra.map((key) => event.attributes?.[key])].map(cell).join(","));
   }

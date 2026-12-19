@@ -7039,6 +7039,8 @@ export interface TraceSummary {
    * UTC]); absent when every time is UTC or has no offset.
    */
   clock?: [number | null, number][];
+  /** Round LM-C4: the first and last instant of the log (epoch ms); absent without times. */
+  span_ms?: [number, number];
   /** The server run holding the traces; GET /api/traces requires it back. */
   run_id?: string;
 }

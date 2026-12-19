@@ -161,9 +161,11 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   }
   if (/\.parquet$/i.test(file.name)) {
     // The table as the CSV pandas would write, row group by row group.
-    const { parts } = await parquetCsv(await file.arrayBuffer());
+    const { parts, skipped } = await parquetCsv(await file.arrayBuffer());
     signal?.throwIfAborted();
-    return new File(parts, `${file.name}.csv`, { type: "text/csv" });
+    const table = new File(parts, `${file.name}.csv`, { type: "text/csv" });
+    if (skipped.length) leftOut.set(table, skipped);
+    return table;
   }
   if (route === "gzip_table") {
     const name = file.name.replace(/\.gz$/i, "");
@@ -178,6 +180,17 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     return converted;
   }
   return /\.(csv|tsv|txt)$/i.test(file.name) ? utf8TableFile(file) : file;
+}
+
+const leftOut = new WeakMap<File, string[]>();
+
+/**
+ * Round LM-C4: the columns a Parquet file had that its table leaves out
+ * (lists of records, lists in lists, maps of records); they were dropped
+ * without a word.
+ */
+export function leftOutColumns(file: File | null | undefined): string[] {
+  return (file && leftOut.get(file)) ?? [];
 }
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */

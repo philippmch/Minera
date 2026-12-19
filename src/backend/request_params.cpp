@@ -2297,6 +2297,12 @@ MineParams parse_mine_params(const FieldLookup& field,
     params.xes.timestamp_sort =
         parse_boolean(field("xes_timestamp_sort"), "xes_timestamp_sort");
   }
+  // Round LM-C4: the app's open keeps each XES date's own offset (a
+  // deliberate divergence from the reference's wall clock labelled UTC).
+  if (supplied("xes_keep_offsets")) {
+    params.xes.keep_offsets =
+        parse_boolean(field("xes_keep_offsets"), "xes_keep_offsets");
+  }
   if (supplied("xes_reverse_sort")) {
     params.xes.reverse_sort =
         parse_boolean(field("xes_reverse_sort"), "xes_reverse_sort");

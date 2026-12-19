@@ -12,7 +12,10 @@ export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern 
 
 const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
 
-type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number};
+type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; nested: number};
+
+// A list or map written as text ("[a, b]", "{k: v}", as Parquet and JSON columns open): never a case or an activity.
+const NESTED = /^(\[.*\]|\{.*\})$/s;
 
 function profile(names: readonly string[], rows: readonly string[][]): ColumnProfile[] {
   return names.map((name, index) => {
@@ -26,6 +29,7 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
       distinct: new Set(values).size,
       meanLength: values.length ? values.reduce((sum, value) => sum + value.length, 0) / values.length : 0,
       runs,
+      nested: values.filter(value => NESTED.test(value)).length,
     };
   });
 }
@@ -61,7 +65,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     guess.timestampColumn = ordered[0]?.name;
   }
-  const notDates = () => free().filter(column => column.dates < column.filled * 0.5);
+  // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
+  const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
     const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1);

@@ -26,7 +26,7 @@ import {
 import { type CaseAttributeStat, type EventAttributeStat } from "../types";
 import { type MapFilterRequest } from "./ProcessMap";
 import { parsePythonFloat } from "../app-logic";
-import { clockCaption, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "../log-clock";
+import { clockCaption, clockInputValue, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "../log-clock";
 
 export const TOKEN_REPLAY_POLICY_DEFAULTS = {
   tokenReplayConsiderRemainingInFitness: true,
@@ -161,6 +161,8 @@ export function TokenReplayRootCauseControls({ enabled, strings, numerics, multi
 interface FiltersProps {
   /** The log's own clock (round LM-C3): the time frame is typed on it. */
   clock?: LogClock;
+  /** Round LM-C4: the unfiltered log's first and last instant (epoch ms); the time frame opens on them. */
+  span?: readonly [number, number] | null;
   /** Activity names from the original, unfiltered log. */
   activities: string[];
   /** Resource names from the original log; empty when the log has no resources. */
@@ -188,6 +190,25 @@ interface FiltersProps {
   variantRequest?: { serial: number; activities: string[]; keep: boolean };
   /** An activity or path clicked on the Process map to keep or remove its cases; each new serial applies it. */
   mapFilterRequest?: { serial: number; request: MapFilterRequest };
+}
+
+/**
+ * Round LM-C4: the log's first and last minute above the time frame (the
+ * inputs opened on today, years away from most logs); a click on either
+ * puts it in the matching input.
+ */
+export function TimeFrameSpan({ start, end, utc, onFrom, onTo }: {
+  start: string; end: string; utc: boolean; onFrom: (value: string) => void; onTo: (value: string) => void;
+}) {
+  return (
+    <p className="filters-hint time-frame-span">
+      The log runs from{" "}
+      <button type="button" className="link-button" title="Start the time frame here" onClick={() => onFrom(start)}>{start.replace("T", " ")}</button>
+      {" "}to{" "}
+      <button type="button" className="link-button" title="End the time frame here" onClick={() => onTo(end)}>{end.replace("T", " ")}</button>
+      {utc ? " UTC" : ""}.
+    </p>
+  );
 }
 
 /** Validation for temporal controls that are only relevant once enabled. */
@@ -743,6 +764,7 @@ export function Filters({
   variantRequest,
   mapFilterRequest,
   clock = UTC_CLOCK,
+  span = null,
 }: FiltersProps) {
   const [open, setOpen] = useState(false);
   // Long defaults ("Automatic (imported activity field)", business-hour slots) stay readable as a tooltip.
@@ -771,6 +793,9 @@ export function Filters({
   const [timeFrom, setTimeFrom] = useState("");
   const [timeTo, setTimeTo] = useState("");
   const [timeMode, setTimeMode] = useState<TimeFilterMode>("events");
+  // Round LM-C4: the log's first and last minute on its own clock, as datetime-local values.
+  const logStart = span ? clockInputValue(clock, span[0], "down") : undefined;
+  const logEnd = span ? clockInputValue(clock, span[1], "up") : undefined;
   const [caseDurationMin, setCaseDurationMin] = useState("");
   const [caseDurationMax, setCaseDurationMax] = useState("");
   const [caseDurationUnit, setCaseDurationUnit] = useState<DurationUnit>("days");
@@ -2456,12 +2481,17 @@ export function Filters({
           </div>
 
           <div className="filters-subhead">Time frame{clock.utc ? "" : ` (${clockCaption(clock)})`}</div>
+          {logStart && logEnd && <TimeFrameSpan start={logStart} end={logEnd} utc={clock.utc} onFrom={setTimeFrom} onTo={setTimeTo} />}
           <div className="filters-row">
             <label className="filters-field">
               <span>From</span>
               <input
                 type="datetime-local"
                 value={timeFrom}
+                min={logStart}
+                max={logEnd}
+                // An empty picker opens on today; it opens on the log's first day instead.
+                onPointerDown={() => { if (!timeFrom && logStart) setTimeFrom(logStart); }}
                 onChange={(e) => setTimeFrom(e.target.value)}
               />
             </label>
@@ -2470,6 +2500,9 @@ export function Filters({
               <input
                 type="datetime-local"
                 value={timeTo}
+                min={timeFrom || logStart}
+                max={logEnd}
+                onPointerDown={() => { if (!timeTo && logEnd) setTimeTo(logEnd); }}
                 onChange={(e) => setTimeTo(e.target.value)}
               />
             </label>

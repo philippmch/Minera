@@ -12,6 +12,8 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -292,12 +294,31 @@ double python_float_value(std::string_view text, std::string* canonical) {
   return parsed;
 }
 
+// Round LM-C4: set while an import asked for XesImportOptions::keep_offsets.
+thread_local bool g_keep_date_offsets = false;
+
+struct KeepDateOffsetsScope {
+  bool saved = g_keep_date_offsets;
+  explicit KeepDateOffsetsScope(bool keep) { g_keep_date_offsets = keep; }
+  ~KeepDateOffsetsScope() { g_keep_date_offsets = saved; }
+  KeepDateOffsetsScope(const KeepDateOffsetsScope&) = delete;
+  KeepDateOffsetsScope& operator=(const KeepDateOffsetsScope&) = delete;
+};
+
 // The text Minera keeps for a date: the wall clock with UTC attached, in
 // milliseconds unless the source wrote more fraction digits (up to six).
+// With keep_offsets a date written with a non-zero offset keeps it (the
+// same wall clock and the same instant); an offset with seconds is kept as
+// its UTC instant.
 std::string python_wall_date_text(const detail::PythonIsoDateTime& value) {
   constexpr std::int64_t kMicro = 1000000;
-  auto seconds = value.wall_microseconds / kMicro;
-  auto fraction = value.wall_microseconds % kMicro;
+  const bool keep = g_keep_date_offsets && value.offset_written && value.offset_seconds != 0;
+  const bool keep_clock = keep && value.offset_seconds % 60 == 0;
+  const auto wall = keep && !keep_clock
+      ? value.wall_microseconds - static_cast<std::int64_t>(value.offset_seconds) * kMicro
+      : value.wall_microseconds;
+  auto seconds = wall / kMicro;
+  auto fraction = wall % kMicro;
   if (fraction < 0) {
     fraction += kMicro;
     --seconds;
@@ -311,8 +332,14 @@ std::string python_wall_date_text(const detail::PythonIsoDateTime& value) {
     fraction /= 10;
   }
   digits[6] = '\0';
-  const std::size_t keep = value.fraction_digits > 3 ? std::min<std::size_t>(6, value.fraction_digits) : 3;
-  return text.substr(0, dot + 1) + std::string(digits, keep) + 'Z';
+  const std::size_t kept_digits = value.fraction_digits > 3 ? std::min<std::size_t>(6, value.fraction_digits) : 3;
+  auto result = text.substr(0, dot + 1) + std::string(digits, kept_digits);
+  if (!keep_clock) return result + 'Z';
+  const auto minutes = std::abs(value.offset_seconds) / 60;
+  char zone[8];
+  std::snprintf(zone, sizeof zone, "%c%02d:%02d", value.offset_seconds < 0 ? '-' : '+',
+                static_cast<int>(minutes / 60), static_cast<int>(minutes % 60));
+  return result + zone;
 }
 
 NativeAttributeValue parse_native_value(AttributeKind kind,
@@ -1285,6 +1312,7 @@ static EventLog import_xes_impl(
     std::istream& input,
     const XesImportOptions& options, XesImportResult* raw_result = nullptr) {
   validate_variant(options.variant);
+  const KeepDateOffsetsScope keep_offsets(options.keep_offsets);
   const auto apply_extension_override = [&](EventLog& output) {
     if (!options.conversion_extensions) return;
     output.metadata.extensions.clear();
