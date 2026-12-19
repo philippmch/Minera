@@ -97,8 +97,21 @@ bool read_csv_record(std::istream& input, std::string& record, char delimiter,
   if (lone_cr) *lone_cr = false;
   auto state = CsvQuoteState::kFieldStart;
   bool read_any = false;
+  // Straight from the stream's buffer: istream::get builds a sentry for each
+  // character (round LP: a tenth of reading BPIC 2017's 59 MB). The end of
+  // the input leaves the stream as get would (eof and fail).
+  const std::istream::sentry ready(input, true);
+  if (!ready) return false;
+  auto* buffer = input.rdbuf();
+  using traits = std::char_traits<char>;
   char ch;
-  while (input.get(ch)) {
+  for (;;) {
+    const auto next = buffer->sbumpc();
+    if (traits::eq_int_type(next, traits::eof())) {
+      input.setstate(std::ios::eofbit | std::ios::failbit);
+      break;
+    }
+    ch = traits::to_char_type(next);
     read_any = true;
     if (state == CsvQuoteState::kQuoted) {
       record.push_back(ch);
@@ -107,8 +120,12 @@ bool read_csv_record(std::istream& input, std::string& record, char delimiter,
       record.push_back(ch);
       state = CsvQuoteState::kQuoted;
     } else if (ch == '\r' || ch == '\n') {
-      if (ch == '\r' && input.peek() == '\n') input.get(ch);
-      else if (ch == '\r' && lone_cr) *lone_cr = true;
+      if (ch == '\r') {
+        const auto after = buffer->sgetc();
+        if (traits::eq_int_type(after, traits::eof())) input.setstate(std::ios::eofbit);
+        if (after == traits::to_int_type('\n')) buffer->sbumpc();
+        else if (lone_cr) *lone_cr = true;
+      }
       return true;
     } else {
       record.push_back(ch);

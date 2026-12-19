@@ -348,6 +348,10 @@ EventLog project_footprints_event_log(const EventLog& log, const FootprintsDisco
     result.attributes = log.attributes;
     result.metadata = log.metadata;
     result.dataframe_columns = log.dataframe_columns;
+    // Each event starts empty: the loop below sets its activity and case,
+    // all that footprints and the DFG read (round LP: copying the events and
+    // then dropping their attributes was half of BPIC 2017's 4 s stage and
+    // Road Traffic Fines' open peak).
     result.traces.reserve(log.traces.size());
     for (const auto& source : log.traces) {
       Trace trace;
@@ -356,11 +360,7 @@ EventLog project_footprints_event_log(const EventLog& log, const FootprintsDisco
       trace.case_id_source_key = source.case_id_source_key;
       trace.case_id_attribute = source.case_id_attribute;
       trace.case_id_source_position = source.case_id_source_position;
-      trace.events.reserve(source.events.size());
-      for (const auto& event : source.events) {
-        auto& copy = trace.events.emplace_back(event);
-        copy.attributes = {};
-      }
+      trace.events.resize(source.events.size());
       result.traces.push_back(std::move(trace));
     }
   }
@@ -396,9 +396,13 @@ EventLog project_footprints_event_log(const EventLog& log, const FootprintsDisco
       if (!selected_activity || selected_activity->is_null)
         throw std::invalid_argument("KeyError: '" + options.activity_attribute + "'");
       auto& event = trace.events[event_index];
-      event.activity = selected_activity->value;
+      event.activity = std::move(selected_activity->value);
       event.activity_state = FirstClassAttributeState::kPresent;
       event.activity_source_key = options.activity_attribute;
+      // The activity log's readers take the activity text alone (its null
+      // cells raised above), so its events keep no cell or case of their own.
+      if (!keep_attributes) continue;
+      selected_activity->value = event.activity;
       selected_activity->key = options.activity_attribute;
       event.activity_attribute = plain_attribute(
           std::move(*selected_activity), options.activity_attribute);

@@ -18,10 +18,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <string_view>
+#include <functional>
 #include <map>
+#include <unordered_map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace minera::detail {
@@ -151,13 +155,41 @@ inline bool frame_key_numeric(FrameKeyDtype dtype) {
 // order (a date beside a number).
 inline std::vector<std::size_t> frame_key_pandas_ranks(const FrameKeyColumn& column) {
   std::vector<python::Scalar> uniques;
+  // The slots only number the values in their first order. Text cells, a
+  // case column's, are looked up by their own text (round LP: spelling
+  // every cell's identity into an ordered map was a second of BPIC 2017's
+  // XES open); the identity of a text is its text, distinct from any other
+  // kind's.
   std::map<std::string, std::size_t> slot;
+  std::unordered_map<std::string_view, std::size_t> text_slot;
+  // Dates likewise by their instant and awareness, as identity spells them
+  // (a start column copied from the timestamps).
+  struct DateKeyHash {
+    std::size_t operator()(const std::pair<std::int64_t, std::uint64_t>& key) const noexcept {
+      return std::hash<std::int64_t>{}(key.first) ^ (std::hash<std::uint64_t>{}(key.second) * 0x9e3779b97f4a7c15ULL);
+    }
+  };
+  std::unordered_map<std::pair<std::int64_t, std::uint64_t>, std::size_t, DateKeyHash> date_slot;
   std::vector<std::size_t> code(column.cells.size(), 0);
   std::vector<bool> gap(column.cells.size(), false);
   for (std::size_t row = 0; row < column.cells.size(); ++row) {
     const auto& cell = column.cells[row];
     if (frame_key_missing(cell)) {
       gap[row] = true;
+      continue;
+    }
+    if (cell.kind == python::Scalar::Kind::kText) {
+      const auto [it, inserted] = text_slot.try_emplace(std::string_view(cell.text), uniques.size());
+      if (inserted) uniques.push_back(cell);
+      code[row] = it->second;
+      continue;
+    }
+    if (cell.kind == python::Scalar::Kind::kDate) {
+      const std::pair<std::int64_t, std::uint64_t> key{
+          cell.date.seconds, (static_cast<std::uint64_t>(cell.date.nanoseconds) << 1) | (cell.date.timezone_aware ? 1U : 0U)};
+      const auto [it, inserted] = date_slot.try_emplace(key, uniques.size());
+      if (inserted) uniques.push_back(cell);
+      code[row] = it->second;
       continue;
     }
     const auto [it, inserted] = slot.try_emplace(python::identity(cell), uniques.size());

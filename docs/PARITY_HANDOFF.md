@@ -15772,6 +15772,59 @@ token replay 4 s, whose decorations replay the log once more); XES opens
 are slower than CSV (40 s for the same log); the kept session (3.5 KB an
 event planned) could be measured again and lowered.
 
+Round LP, the thirty-sixth usability round: the rest of a large log's
+opening (OCEL/performance line, beside the discovery/conformance and
+import/filter/statistics/export rounds). LO's CI run 50514622641: checked at
+the start (macOS, frontend, Python and the parity verifier green; Linux and
+Windows still running).
+
+- The temporal profile framed each 512-trace chunk of a CSV log on every
+  column and copied each event's whole attribute list, to read three cells
+  (case, activity, timestamp). A CSV chunk is now framed on those three
+  columns only (`chunked_frame_temporal_profile`, temporal_profile.cpp:
+  events copied without attributes, then given back the cells of those
+  keys; a cell of these columns reads the event's own fields or its
+  attributes of the column's key, so the rows are the same). XES logs keep
+  the old path.
+- Model footprints copied every event (and its attributes) for its activity
+  log, then dropped the attributes (half of the 4 s stage on BPIC 2017, and
+  the open peak LM-C2 found on Road Traffic Fines). The activity log's events
+  now start empty and take the activity text alone
+  (`project_footprints_event_log`, keep_attributes false); its readers
+  (footprints by log and trace) read nothing else. The DFG of that log is
+  built only when the DFG footprint is asked for (the mine never does).
+- CSV records are read from the stream's buffer (`read_csv_record`), not a
+  character at a time through istream::get and its sentry.
+- XES: the frame's column types were worked out twice per mine (the process
+  map's frame order and the eventually-follows graph, about a second each on
+  BPIC 2017); `check_xes_frame_columns` keeps them for the rest of the mine
+  on its thread (`XesFrameDtypeMemoScope` in handle_mine). pandas' sort
+  ranks (`frame_key_pandas_ranks`) number text and date cells by their text
+  or instant instead of spelling each cell's identity into an ordered map.
+
+Measured with the background build paused, one fresh server each, same
+answers byte for byte (run and source ids aside) on 27 logs (BPIC 2017
+application CSV and XES, BPIC 2017 offers, Road Traffic Fines CSV and the
+10,000-case XES, BPIC 2012/2013/2019/2020, receipt, Sepsis, billing,
+teleclaims, repair, reviewing, running example): BPIC 2017 CSV 27 -> 24.5 s,
+peak 4.85 -> 4.44 GB; BPIC 2017 XES 37 -> 33 s, 5.55 -> 4.91 GB; Road
+Traffic Fines CSV 28.3 -> 26 s, 5.52 -> 5.20 GB. Stages on BPIC 2017 CSV:
+footprints 4.1 -> 2.4 s, temporal profile stage 3.5 -> 2.7 s.
+
+Checks: `minera_review_lp_tests` (the activity log's footprints equal the
+whole projected log's; ranks equal the identity-map numbering on text,
+dates, ints and an unorderable mix; CSV records with CRLF, a lone CR, a
+quoted line break and no final break; a CSV's temporal profile ignores
+other columns); fixture replay 2,673 unchanged; full build and ctest 804/804.
+
+Next round (LQ): the Inductive token replay stage is now the longest
+(4-6 s wall: the four nets' checks and decorations, 7.6 + 7.1 s CPU on BPIC
+2017; the decorations replay every variant again, where the check's
+prefix walk could hand them its firings); reading Road Traffic Fines
+(9.4 s, the CSV reader keeps rows, columns and the log at its peak); the
+XES frame's first column typing (1 s) and Declare's frame order (1 s);
+the kept session's size (plan 3.5 KB an event) not yet measured again.
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

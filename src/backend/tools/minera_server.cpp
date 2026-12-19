@@ -4238,8 +4238,6 @@ minera::FootprintsAnalysis analyze_footprints_models(
   // nothing else (round KT; the whole copy was 0.6 GB on a 194k-event log).
   const auto projected_log =
       minera::prepare_footprints_activity_log(selected_log, discovery_options);
-  const auto projected_graph =
-      minera::discover_directly_follows_graph(projected_log);
   std::optional<minera::Footprint> log_footprint;
   std::optional<std::vector<minera::Footprint>> trace_footprints;
   std::optional<minera::Footprint> dfg_footprint;
@@ -4262,7 +4260,8 @@ minera::FootprintsAnalysis analyze_footprints_models(
   };
   const auto dfg_fp = [&]() -> const minera::Footprint& {
     if (!dfg_footprint) {
-      dfg_footprint = minera::discover_dfg_footprints(projected_graph);
+      // Built only when asked: the mine's footprints never read it.
+      dfg_footprint = minera::discover_dfg_footprints(minera::discover_directly_follows_graph(projected_log));
     }
     return *dfg_footprint;
   };
@@ -4702,6 +4701,29 @@ std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bo
   return {};
 }
 
+// The frame dtypes check_xes_frame_columns reads off every column, kept for
+// the rest of one mine on its thread (round LP: the mine's process map and
+// eventually-follows graph each typed every column of BPIC 2017's XES
+// frame, a second apiece). The source's table stays put while the mine
+// holds it.
+struct XesFrameDtypeMemo {
+  const minera::EventTable* table = nullptr;
+  std::size_t rows = 0;
+  bool polars = false;
+  bool in_model = false;
+  std::vector<std::string> dtypes;
+};
+thread_local XesFrameDtypeMemo* xes_frame_dtype_memo = nullptr;
+
+struct XesFrameDtypeMemoScope {
+  XesFrameDtypeMemo memo;
+  XesFrameDtypeMemo* previous = xes_frame_dtype_memo;
+  XesFrameDtypeMemoScope() { xes_frame_dtype_memo = &memo; }
+  ~XesFrameDtypeMemoScope() { xes_frame_dtype_memo = previous; }
+  XesFrameDtypeMemoScope(const XesFrameDtypeMemoScope&) = delete;
+  XesFrameDtypeMemoScope& operator=(const XesFrameDtypeMemoScope&) = delete;
+};
+
 bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                              const std::optional<std::string>& timestamp_key,
                              const minera::EventTable** checked, std::optional<minera::EventTable>* keep,
@@ -4719,10 +4741,27 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
   const auto& present = minera::detail::xes_frame_present_columns(*table, storage, polars);
   // The frame's dtypes stand for the table's own (no copy of the table:
   // round KS, a 900 MB copy on a 194k-event XES during every mine).
+  // A materialized Polars copy is the call's own, so only the table the
+  // source keeps is remembered.
+  auto* memo = materialized ? nullptr : xes_frame_dtype_memo;
+  const bool remembered = memo && memo->table == table && memo->rows == table->rows.size() && memo->polars == polars;
+  if (remembered && !memo->in_model) return false;
   std::vector<std::string> dtypes;
-  for (std::size_t column = 0; column < present.columns.size(); ++column) {
+  if (remembered) dtypes = memo->dtypes;
+  const auto remember = [&](bool in_model) {
+    if (!memo || remembered) return;
+    memo->table = table;
+    memo->rows = table->rows.size();
+    memo->polars = polars;
+    memo->in_model = in_model;
+    memo->dtypes = in_model ? dtypes : std::vector<std::string>{};
+  };
+  for (std::size_t column = remembered ? present.columns.size() : 0; column < present.columns.size(); ++column) {
     minera::detail::XesFrameDtype dtype{};
-    if (!minera::detail::xes_frame_cells(present, column, polars, &dtype, true)) return false;  // outside the model
+    if (!minera::detail::xes_frame_cells(present, column, polars, &dtype, true)) {
+      remember(false);
+      return false;  // outside the model
+    }
     using D = minera::detail::XesFrameDtype;
     switch (dtype) {
       case D::kDatetime: dtypes.emplace_back(polars ? "Datetime(time_unit='us', time_zone='UTC')" : "datetime64[us, UTC]"); break;
@@ -4735,6 +4774,7 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
       case D::kNoneObject: dtypes.emplace_back(polars ? "String" : "object"); break;
     }
   }
+  remember(true);
   minera::check_dataframe_columns(present, dtypes, minera::DataFrameColumnOptions{activity_key,
                                                                        case_key,
                                                                        timestamp_key, start_key,
@@ -5860,6 +5900,7 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
 }
 
 void handle_mine(const httplib::Request& request, httplib::Response& response) {
+  const XesFrameDtypeMemoScope xes_dtype_memo;
   // A multipart mine reads its controls from form fields only, so a query
   // string next to the upload would be silently ignored; reject it. (The
   // exact-control route moves its query controls into fields itself.)

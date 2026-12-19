@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <exception>
 #include <mutex>
 #include <thread>
@@ -2382,6 +2383,36 @@ std::optional<TemporalProfile> frame_temporal_profile(const frame_times::Frame& 
   return frame_arithmetic_profile(ordered, cancelled, slots);
 }
 
+// An event's copy without its attribute list, which a narrowed chunk below
+// fills with the cells it reads only.
+Event event_without_attributes(const Event& event) {
+  static_assert(sizeof(Event) == 440, "copy every new Event field below");
+  Event copy;
+  copy.case_id = event.case_id;
+  copy.activity = event.activity;
+  copy.timestamp = event.timestamp;
+  copy.resource = event.resource;
+  copy.input_order = event.input_order;
+  copy.lifecycle = event.lifecycle;
+  copy.case_id_state = event.case_id_state;
+  copy.activity_state = event.activity_state;
+  copy.timestamp_state = event.timestamp_state;
+  copy.resource_state = event.resource_state;
+  copy.lifecycle_state = event.lifecycle_state;
+  copy.case_id_source_key = event.case_id_source_key;
+  copy.activity_source_key = event.activity_source_key;
+  copy.timestamp_source_key = event.timestamp_source_key;
+  copy.resource_source_key = event.resource_source_key;
+  copy.lifecycle_source_key = event.lifecycle_source_key;
+  copy.activity_attribute = event.activity_attribute;
+  copy.timestamp_attribute = event.timestamp_attribute;
+  copy.resource_attribute = event.resource_attribute;
+  copy.lifecycle_attribute = event.lifecycle_attribute;
+  copy.first_class_source_positions = event.first_class_source_positions;
+  copy.case_row_attributes = event.case_row_attributes;
+  return copy;
+}
+
 // The same on the log itself, framed a few hundred traces at a time: each
 // chunk's typed copy is built and dropped in turn, so mining a big upload
 // never holds a second copy of the whole log (round KT: ~0.9 GB on BPIC
@@ -2427,6 +2458,40 @@ std::optional<TemporalProfile> chunked_frame_temporal_profile(const EventLog& lo
     bool undated = false;
   };
   std::vector<ChunkRows> framed_chunks(chunks);
+  // A CSV frame's chunks are framed on the three columns read below only
+  // (round LP: framing every column of each event and copying its whole
+  // attribute list was most of BPIC 2017's 4.8 s stage; Road Traffic Fines
+  // has sixteen columns). A cell of these columns reads the event's own
+  // fields or its attributes of the column's key, and the other columns'
+  // cells never reach the rows, so the rows are the same.
+  const bool narrow = log.dataframe_columns && log.dataframe_columns->csv_text;
+  const auto needed = [](const std::string& key) { return key == kCase || key == kActivity || key == kTime; };
+  std::shared_ptr<const DataFrameColumns> chunk_columns = log.dataframe_columns;
+  if (narrow) {
+    auto narrowed = std::make_shared<DataFrameColumns>(*log.dataframe_columns);
+    std::erase_if(narrowed->columns, [&](const DataFrameColumn& column) { return !needed(column.key); });
+    chunk_columns = std::move(narrowed);
+  }
+  const auto copy_chunk = [&](EventLog& chunk, std::size_t first, std::size_t last) {
+    if (!narrow) {
+      chunk.traces.assign(log.traces.begin() + static_cast<std::ptrdiff_t>(first),
+                          log.traces.begin() + static_cast<std::ptrdiff_t>(last));
+      return;
+    }
+    chunk.traces.resize(last - first);
+    for (std::size_t t = first; t < last; ++t) {
+      const auto& source = log.traces[t];
+      auto& trace = chunk.traces[t - first];
+      copy_trace_context(source, trace);
+      trace.events.clear();
+      trace.events.reserve(source.events.size());
+      for (const auto& event : source.events) {
+        auto& copy = trace.events.emplace_back(event_without_attributes(event));
+        for (const auto& attribute : event.attributes)
+          if (needed(attribute.key)) copy.attributes.push_back(attribute);
+      }
+    }
+  };
   std::atomic<std::size_t> next{0};
   std::atomic<bool> stop{false};
   std::exception_ptr failure;
@@ -2442,9 +2507,8 @@ std::optional<TemporalProfile> chunked_frame_temporal_profile(const EventLog& lo
         if (caller) throw_if_cancelled(cancelled, "temporal profile discovery was cancelled");
         const std::size_t first = index * kChunk, last = std::min(log.traces.size(), first + kChunk);
         auto& out = framed_chunks[index];
-        chunk.dataframe_columns = log.dataframe_columns;
-        chunk.traces.assign(log.traces.begin() + static_cast<std::ptrdiff_t>(first),
-                            log.traces.begin() + static_cast<std::ptrdiff_t>(last));
+        chunk.dataframe_columns = chunk_columns;
+        copy_chunk(chunk, first, last);
         frame_event_log_in_place(chunk);
         for (std::size_t t = 0; t < chunk.traces.size() && !out.undated; ++t) {
           const auto& framed = chunk.traces[t];
