@@ -15836,6 +15836,71 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C2, the import/filter/statistics/export line after LM-C (run
+beside LO and LM-B2), walked with Playwright on pm4py's receipt, BPIC 2012,
+Road Traffic Fines (CSV, 10,000-case XES) and running example.
+
+- A filtered log's overview showed bare counts, so "142 cases" said nothing
+  about what the filter kept. With filters applied each KPI now reads
+  against the unfiltered log ("142 cases, of 1,434", "6.1d median case
+  duration, unfiltered 47.8m"; shares on hover; `KpiBaseline` in
+  `Kpis.tsx`, taken at the first open).
+- The Timeline had no plain picture of how busy the process was. A "Work
+  over time" panel (`WorkOverTime.tsx`, `work-over-time.ts`) shows events per
+  day, week or month (chosen by the log's span) and the cases in progress
+  in each, with the busiest period and the most cases open at once in words,
+  a hover readout and a CSV download. BPIC 2012: 25 weeks, busiest week of
+  13 Feb 2012 (14,634 events), 1,644 cases open at once.
+- Batches: the panel said "Enable batch discovery in Filters & miner
+  settings". It now has a "Find batches" button (re-mines with the applied
+  filters plus batches; the Filters form shows the setting ticked,
+  `filterFormSeed` seeds it), a summary line, the pairs with the most batched
+  events first (ten, then "Show all"), one line per batch with its events
+  folded, UTC times like the rest of the app (they were browser-local
+  "4/21/2011, 12:49:47 PM"), and 20 batches per pair before "Show all".
+- pm4py's batch merge scans its intervals in heap order (heapify, then
+  adjacent pairs of the unsorted heap, then heappush), so on receipt one
+  "batch" of T05 by admin1 held 332 events over 14 months, and 208 of the
+  292 batches spanned more than a day. `batch_time_order=true` (a deliberate
+  divergence, like `match_shown_values`; `BatchDiscoveryOptions::time_ordered`,
+  `merge_in_time_order` in `batches.cpp`) merges in time order: a batch joins
+  events that overlap or start within the merge distance of its end. Receipt:
+  551 batches of 1,753 events, T05 by admin1 as 59 batches (16 events in 23
+  minutes, 12 in 50, ...); a Python model of the same rule gives the same
+  551. The Timeline button and the
+  Filters form ("Batches in time order", ticked by default) send it; the
+  default and the reference forms keep pm4py's merge.
+- Parquet: a list of plain values is one column of bracketed text ("[x, y]",
+  "[]" for an empty list, empty for a null one) and a record's fields are
+  columns of their own ("addr.city", "addr.zip"); maps, lists of records and
+  lists in lists are still left out. pyarrow (pages v1 and v2) and Polars
+  files give the same table; a 50,000-row list column across 2 KB pages
+  reads row for row.
+
+Checked, no change: the CSV reader's memory. Heaptrack on Road Traffic
+Fines (561,470 events) puts the open's peak (6.5 GB) after the import, in
+the footprints step's copy of the log (`project_footprints_event_log`, 1.6
+GB) on top of the held log and table (the table's `EventAttribute` cells,
+2.4 GB, are the biggest held part); a deque for the reader's pending rows
+left the peak unchanged and was dropped. That is the open-peak item of the
+OCEL/performance line. XES exports write UTC (pandas'), which matches every
+time the app shows; keeping the source offset would make the file disagree
+with the screen. Split date and time columns, Windows-1252 CSV, interval
+logs (start_timestamp) and the filtered CSV/XES/DFG downloads ("receipt -
+filtered.csv") were fine.
+
+Checks: vitest 11,048/11,048 (278 files) incl. `tests/usability-lmc2.test.ts`;
+tsc clean; full build + ctest 802/802 incl. `minera_review_lmc2_tests`;
+fixture replay 2,673 unchanged. Harness:
+`review-harness/round-lm-c2/round-lm-c2.tgz`.
+
+Ideas for LM-C3: show times in the log's own offset (receipt is +01:00 and
++02:00, the app shows UTC everywhere, so hour-of-day reads one or two hours
+off); dotted chart colors (24 activities get several near-identical greens);
+"Concurrent" for batches of instant events (pm4py's name) reads oddly; the
+exported XES writes the global default timestamp without its offset
+("1970-01-01T00:00:00+00:00" for "+01:00"); Parquet maps as text.
+
 Round LM-C, a usability round run beside LM and LM-B (Philipp 2026-12-19:
 "cant you do more parallel?"): log import, filtering, the overview and the
 exports, walked with Playwright on pm4py's test logs (receipt, BPIC 2012,

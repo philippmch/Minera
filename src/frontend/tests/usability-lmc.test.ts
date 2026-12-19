@@ -36,18 +36,18 @@ describe("Parquet logs open as tables (round LM-C)", () => {
     expect(await csvOf("running-example-int96.parquet")).toBe(reference.replace(/\+00:00/g, ""));
   });
 
-  it("writes nulls, numbers, booleans, dates, UTC instants and decimals as pandas' CSV does, and leaves nested columns out", async () => {
+  it("writes nulls, numbers, booleans, dates, UTC instants and decimals as pandas' CSV does, lists as bracketed text (LM-C2)", async () => {
     const expected = [
-      "case,i,f,b,d,ts,tz,dec,quote",
-      "c1,1,1.5,True,2024-01-02,2024-01-02 03:04:05.123,2024-01-02 02:04:05+00:00,1.23,\"a\"\"b\"",
-      "c2,,,False,,2024-01-02 03:04:05,2024-01-02 02:04:05+00:00,,\" lead\"",
-      ",3,,,1969-12-31,,,-0.05,\"x\ny\"",
-      "\"c,4\",-4,2,True,2000-02-29,1969-12-31 23:59:59.500,2024-01-02 02:04:05+00:00,100.00,plain",
+      "case,i,f,b,d,ts,tz,dec,lst,quote",
+      "c1,1,1.5,True,2024-01-02,2024-01-02 03:04:05.123,2024-01-02 02:04:05+00:00,1.23,[1],\"a\"\"b\"",
+      "c2,,,False,,2024-01-02 03:04:05,2024-01-02 02:04:05+00:00,,\"[2, 3]\",\" lead\"",
+      ",3,,,1969-12-31,,,-0.05,,\"x\ny\"",
+      "\"c,4\",-4,2,True,2000-02-29,1969-12-31 23:59:59.500,2024-01-02 02:04:05+00:00,100.00,[],plain",
     ].join("\n") + "\n";
     for (const name of ["types-snappy.parquet", "types-zstd.parquet", "types-v2.parquet"]) {
       const result = await parquetCsv(fixture(name));
       expect(result.parts.join(""), name).toBe(expected);
-      expect(result.skipped).toEqual(["lst"]);
+      expect(result.skipped).toEqual([]);
       expect(result.rows).toBe(4);
     }
   });

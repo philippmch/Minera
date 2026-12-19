@@ -43,7 +43,7 @@ import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "
 import { fileSizeText, forgetLastLog, indexedDbStore, markTabLog, readLastLog, saveLastLog, saveLastLogState, savedAgo, tabLogId, type LastLog } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { Kpis } from "./components/Kpis";
+import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
@@ -52,6 +52,7 @@ import { Conformance } from "./components/Conformance";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
 import { DottedChartView } from "./components/DottedChart";
+import { WorkOverTimeView } from "./components/WorkOverTime";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
@@ -254,6 +255,8 @@ export default function App() {
     caseAttributes: CaseAttributeStat[];
     /** Cases of the unfiltered log (the first open), for "Showing 546 of 1,434 cases". */
     totalCases?: number;
+    /** The unfiltered log's overview figures, which a filtered view's KPIs are read against. */
+    baseline?: KpiBaseline;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -652,6 +655,7 @@ export default function App() {
           attributes: analysis?.event_attributes ?? [],
           caseAttributes: analysis?.case_attributes ?? [],
           totalCases: analysis?.trace_count,
+          baseline: analysis ? kpiBaseline(analysis) : undefined,
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
@@ -738,6 +742,15 @@ export default function App() {
     if (!source) return;
     const filters = merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {};
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
+    applyFilters(filters);
+  };
+  // Round LM-C2: the Timeline's Batches panel looks for batches itself
+  // instead of sending the reader to a checkbox in the Filters panel; the
+  // applied filters stay and the Filters form shows the setting ticked.
+  const findBatches = () => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), batches: true, batchTimeOrder: true};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // A log whose transitions are statuses (BPIC 2013) offers steps named by
@@ -1252,7 +1265,7 @@ export default function App() {
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {data.dataset}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
-      {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} />}
+      {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source && appliedFilters ? source.baseline : undefined} />}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
@@ -1303,9 +1316,10 @@ export default function App() {
       )}
       {shownTab === "dotted" && (
         <main className="layout-log">
+          <WorkOverTimeView data={data} />
           <DottedChartView data={data} />
           <PerformanceSpectrumView data={data} />
-          <Batches data={data} />
+          <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}

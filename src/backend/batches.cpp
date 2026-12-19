@@ -721,6 +721,35 @@ void merge_near(IntervalList& intervals, double distance,
   }
 }
 
+// Time-ordered merge (BatchDiscoveryOptions::time_ordered): the intervals
+// sorted by their bounds, then one sweep joins each to the batch before it
+// when it overlaps it or starts at most `distance` after its end. A NaN bound
+// sorts last and joins nothing.
+void merge_in_time_order(IntervalList& intervals, double distance,
+                         const std::vector<std::uint32_t>& identities) {
+  const auto key = [](double value) { return std::make_pair(std::isnan(value), std::isnan(value) ? 0.0 : value); };
+  std::stable_sort(intervals.order.begin(), intervals.order.end(), [&](std::uint32_t left, std::uint32_t right) {
+    const auto& a = intervals.pool[left];
+    const auto& b = intervals.pool[right];
+    return std::make_pair(key(a.start), key(a.end)) < std::make_pair(key(b.start), key(b.end));
+  });
+  std::vector<std::uint32_t> merged;
+  merged.reserve(intervals.order.size());
+  for (const auto handle : intervals.order) {
+    if (!merged.empty()) {
+      auto& last = intervals.pool[merged.back()];
+      const auto& next = intervals.pool[handle];
+      if (next.start < last.end || next.start - last.end <= distance) {
+        last = merged_interval(std::move(last), next, identities);
+        intervals.pool[handle] = Interval{};
+        continue;
+      }
+    }
+    merged.push_back(handle);
+  }
+  intervals.order = std::move(merged);
+}
+
 // The reference's min() and max() of the sorted events' starts and ends,
 // compared with ==: Python's min keeps its first item unless a later one is
 // smaller (max: larger), so a NaN bound is kept when it comes first and
@@ -886,8 +915,12 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
   std::vector<KeyedGroup> result;
   for (const auto& group : groups) {
     auto intervals = heapified_intervals(values, group.rows, identities);
-    merge_overlapping(intervals, identities);
-    merge_near(intervals, options.merge_distance_seconds, identities);
+    if (options.time_ordered) {
+      merge_in_time_order(intervals, options.merge_distance_seconds, identities);
+    } else {
+      merge_overlapping(intervals, identities);
+      merge_near(intervals, options.merge_distance_seconds, identities);
+    }
 
     std::vector<Batch> batches;
     for (const auto handle : intervals.order) {

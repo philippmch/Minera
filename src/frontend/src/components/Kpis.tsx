@@ -1,25 +1,70 @@
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 
-export function Kpis({ data }: { data: MineraExport }) {
-  const items: [string, string, string?][] = [
-    ["cases", numberFormat.format(data.trace_count)],
-    ["events", numberFormat.format(data.event_count)],
-    ["activities", numberFormat.format(data.activities.length)],
-    ["variants", numberFormat.format(data.variants.length)],
-    ["transitions", numberFormat.format(data.edges.length)],
-  ];
+/** The overview figures of the unfiltered log, kept so a filtered view can be read against them. */
+export type KpiBaseline = {
+  cases: number;
+  events: number;
+  activities: number;
+  variants: number;
+  transitions: number;
+  /** Median case duration in seconds, when the log has one. */
+  medianDuration?: number;
+};
+
+export function kpiBaseline(data: MineraExport): KpiBaseline {
+  const duration = data.performance?.case_duration;
+  return {
+    cases: data.trace_count,
+    events: data.event_count,
+    activities: data.activities.length,
+    variants: data.variants.length,
+    transitions: data.edges.length,
+    medianDuration: duration && duration.count > 0 ? duration.median : undefined,
+  };
+}
+
+function share(part: number, whole: number) {
+  if (whole <= 0) return "";
+  const percent = (100 * part) / whole;
+  const shown = percent > 0 && percent < 1 ? "<1" : percent > 99 && percent < 100 ? ">99" : String(Math.round(percent));
+  return ` (${shown}%)`;
+}
+
+/**
+ * The overview figures. With `baseline` (the log is filtered) each count
+ * also says what the whole log had, and the median case duration what it was
+ * before filtering, so a filter's effect reads at a glance (round LM-C2).
+ */
+export function Kpis({ data, baseline }: { data: MineraExport; baseline?: KpiBaseline }) {
+  const items: [string, string, string?, string?][] = [];
+  const count = (label: string, value: number, whole?: number) => {
+    const compared = whole !== undefined && whole !== value;
+    items.push([label, numberFormat.format(value),
+      compared ? `of ${numberFormat.format(whole)}` : undefined,
+      compared ? `${numberFormat.format(value)} of the unfiltered log's ${numberFormat.format(whole)} ${label}${share(value, whole)}` : undefined]);
+  };
+  count("cases", data.trace_count, baseline?.cases);
+  count("events", data.event_count, baseline?.events);
+  count("activities", data.activities.length, baseline?.activities);
+  count("variants", data.variants.length, baseline?.variants);
+  count("transitions", data.edges.length, baseline?.transitions);
   // How long a case takes, the figure most questions about a process start
   // from (round LM-C: it was computed with every log but shown nowhere).
   const duration = data.performance?.case_duration;
-  if (duration && duration.count > 0)
+  if (duration && duration.count > 0) {
+    const before = baseline?.medianDuration;
+    const compared = before !== undefined && formatDuration(before) !== formatDuration(duration.median);
     items.push(["median case duration", formatDuration(duration.median),
-      `Mean ${formatDuration(duration.mean)} · shortest ${formatDuration(duration.min)} · longest ${formatDuration(duration.max)}, over ${numberFormat.format(duration.count)} cases with two or more timestamps`]);
+      compared ? `unfiltered ${formatDuration(before)}` : undefined,
+      `Mean ${formatDuration(duration.mean)} · shortest ${formatDuration(duration.min)} · longest ${formatDuration(duration.max)}, over ${numberFormat.format(duration.count)} cases with two or more timestamps${compared ? ` · the unfiltered log's median is ${formatDuration(before)}` : ""}`]);
+  }
   return (
-    <section className="kpis reveal" aria-label="Log statistics">
-      {items.map(([label, value, title]) => (
+    <section className="kpis reveal" aria-label={baseline ? "Log statistics, filtered" : "Log statistics"}>
+      {items.map(([label, value, compare, title]) => (
         <div className="kpi" key={label} title={title}>
           <div className="kpi-value">{value}</div>
           <div className="kpi-label">{label}</div>
+          {compare && <div className="kpi-compare">{compare}</div>}
         </div>
       ))}
     </section>

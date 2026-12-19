@@ -1114,6 +1114,9 @@ export function Filters({
   const [batchVariant, setBatchVariant] = useState<"log" | "pandas" | "polars">("log");
   const [batchMergeDistanceSeconds, setBatchMergeDistanceSeconds] = useState("900");
   const [batchMinSize, setBatchMinSize] = useState("2");
+  // Round LM-C2: batches merged in time order (pm4py's own merge, in heap
+  // order, can join events months apart); untick for pm4py's batches.
+  const [batchTimeOrder, setBatchTimeOrder] = useState(true);
   const [batchActivityAttribute, setBatchActivityAttribute] = useState("");
   const [batchResourceAttribute, setBatchResourceAttribute] = useState("");
   const [batchTimestampAttribute, setBatchTimestampAttribute] = useState("");
@@ -1855,6 +1858,7 @@ export function Filters({
       batchMinSize: batches
         ? (() => { const n = Number(batchMinSize); return Number.isInteger(n) && n >= 0 ? n : undefined; })()
         : undefined,
+      batchTimeOrder: batches && batchTimeOrder ? true : undefined,
       batchActivityAttribute: batches ? batchActivityAttribute.trim() || undefined : undefined,
       batchResourceAttribute: batches ? batchResourceAttribute.trim() || undefined : undefined,
       batchTimestampAttribute: batches ? batchTimestampAttribute.trim() || undefined : undefined,
@@ -2012,6 +2016,12 @@ export function Filters({
     if (seed.reworkActivity !== undefined) { setReworkActivity(seed.reworkActivity); setReworkMin(seed.reworkMin ?? ""); }
     if (seed.betweenStart !== undefined) { setBetweenStart(seed.betweenStart); setBetweenEnd(seed.betweenEnd ?? ""); }
     if (seed.noiseThreshold !== undefined) setNoiseThreshold(seed.noiseThreshold);
+    if (seed.batches) {
+      setBatches(true);
+      if (seed.batchMergeDistanceSeconds !== undefined) setBatchMergeDistanceSeconds(seed.batchMergeDistanceSeconds);
+      if (seed.batchMinSize !== undefined) setBatchMinSize(seed.batchMinSize);
+      setBatchTimeOrder(seed.batchTimeOrder ?? false);
+    }
     setCarried(rest);
     // Once, as the bar mounts (it is keyed per seed).
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4556,6 +4566,10 @@ export function Filters({
             <label className="filters-field filters-check">
               <input type="checkbox" checked={batches} onChange={(e) => setBatches(e.target.checked)} />
               <span>Discover batches</span>
+            </label>
+            <label className="filters-field filters-check" title="Join a step's events into a batch only when each starts within the merge distance of the one before. Untick for pm4py's own merge, which scans in heap order and can join events months apart.">
+              <input type="checkbox" checked={batchTimeOrder} disabled={!batches} onChange={(e) => setBatchTimeOrder(e.target.checked)} />
+              <span>Batches in time order</span>
             </label>
             <label className="filters-field">
               <span>Batch variant</span>

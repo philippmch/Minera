@@ -4035,6 +4035,10 @@ MineParams parse_mine_params(const FieldLookup& field,
     params.batch_options.min_batch_size =
         parse_nonnegative_size(value, "batch_min_size");
   }
+  if (const auto value = field("batch_time_order");
+      present ? present("batch_time_order") : !value.empty()) {
+    params.batch_options.time_ordered = parse_boolean(value, "batch_time_order");
+  }
   if (const auto value = field("batch_start_timestamp_attribute");
       present ? present("batch_start_timestamp_attribute") : !value.empty()) {
     // An explicit empty value intentionally selects the completion-time
@@ -4095,6 +4099,7 @@ MineParams parse_mine_params(const FieldLookup& field,
   for (const auto name : {std::string_view{"batch_variant"},
                           std::string_view{"batch_merge_distance_seconds"},
                           std::string_view{"batch_min_size"},
+                          std::string_view{"batch_time_order"},
                           std::string_view{"batch_start_timestamp_attribute"},
                           std::string_view{"batch_activity_attribute"},
                           std::string_view{"batch_resource_attribute"},

@@ -81,6 +81,12 @@ struct BatchDiscoveryOptions {
   // Empty disables the optional table event-id projection.  When selected,
   // the value participates in event identity and is retained in BatchEvent.
   std::string event_id_attribute;
+  // Merge each activity-resource group's events in time order (round LM-C2,
+  // a deliberate divergence the app's Timeline asks for): a batch then holds
+  // events that overlap or follow each other within merge_distance_seconds.
+  // Off, the merge follows pm4py, which scans its intervals in heap order and
+  // can join events months apart into one "batch".
+  bool time_ordered = false;
 };
 
 struct BatchDiscovery {

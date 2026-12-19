@@ -650,6 +650,8 @@ export interface MinerOptions extends ExactFilterControls {
   batchVariant?: "log" | "pandas" | "polars";
   batchMergeDistanceSeconds?: number;
   batchMinSize?: number;
+  /** Merge batches in time order (round LM-C2) rather than pm4py's heap order. */
+  batchTimeOrder?: boolean;
   batchActivityAttribute?: string;
   batchResourceAttribute?: string;
   batchTimestampAttribute?: string;
@@ -1710,6 +1712,8 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
       add("batch_merge_distance_seconds", String(options.batchMergeDistanceSeconds));
     if (options.batchMinSize !== undefined && Number.isInteger(options.batchMinSize) && options.batchMinSize >= 2 && options.batchMinSize !== 2)
       add("batch_min_size", String(options.batchMinSize));
+    if (options.batchTimeOrder)
+      add("batch_time_order", "true");
     if (options.batchActivityAttribute?.trim())
       add("batch_activity_attribute", options.batchActivityAttribute.trim());
     if (options.batchResourceAttribute?.trim())

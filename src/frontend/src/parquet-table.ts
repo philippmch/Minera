@@ -125,6 +125,10 @@ interface LeafColumn {
   typeLength: number;
   maxDefinition: number;
   maxRepetition: number;
+  /** For a list column: the definition level of its repeated node (an element is there at or above it). */
+  repeatedDefinition: number;
+  /** For a list column: below this definition level the list itself is null (at or above it, empty or filled). */
+  listDefinition: number;
   cell: CellKind;
 }
 
@@ -169,24 +173,30 @@ function cellKind(element: ThriftStruct): CellKind {
 function leafColumns(schema: ThriftStruct[]): LeafColumn[] {
   const leaves: LeafColumn[] = [];
   let at = 1;
-  const walk = (prefix: string[], definition: number, repetition: number) => {
+  // `list` is the definition level below which a list is null, `repeated`
+  // the level of its (first) repeated node; both -1 until one is seen.
+  const walk = (prefix: string[], definition: number, repetition: number, list: number, repeated: number) => {
     const element = schema[at++];
     if (!element) throw new Error("the schema is damaged");
     const name = text(element, 4);
     const kind = num(element, 3) ?? 0;
     const def = definition + (kind === 0 ? 0 : 1), rep = repetition + (kind === 2 ? 1 : 0);
+    // The top-level node holds the list: a null list is below its level (a
+    // repeated top-level field cannot be null, so an empty one is level 0).
+    const listDef = prefix.length === 0 ? (kind === 2 ? def - 1 : def) : list;
+    const repeatedDef = kind === 2 && repeated < 0 ? def : repeated;
     const children = num(element, 5) ?? 0;
     if (children > 0) {
-      for (let i = 0; i < children; i++) walk([...prefix, name], def, rep);
+      for (let i = 0; i < children; i++) walk([...prefix, name], def, rep, listDef, repeatedDef);
       return;
     }
     leaves.push({
       name, path: [...prefix, name].join("."), physical: num(element, 1) ?? -1, typeLength: num(element, 2) ?? 0,
-      maxDefinition: def, maxRepetition: rep, cell: cellKind(element),
+      maxDefinition: def, maxRepetition: rep, repeatedDefinition: repeatedDef, listDefinition: listDef, cell: cellKind(element),
     });
   };
   const rootChildren = num(schema[0], 5) ?? 0;
-  for (let i = 0; i < rootChildren; i++) walk([], 0, 0);
+  for (let i = 0; i < rootChildren; i++) walk([], 0, 0, -1, -1);
   return leaves;
 }
 
@@ -456,6 +466,14 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
   let dictionary: string[] = [];
   let seen = 0;
   const bitWidth = bitWidthOf(column.maxDefinition);
+  const repetitionWidth = bitWidthOf(column.maxRepetition);
+  // A list column's cell under construction (its row continues on the next page when it spans pages).
+  let open: string[] | null = null;
+  let openNull = false;
+  const closeList = () => {
+    if (open || openNull) cells.push(openNull ? null : listCell(open!));
+    open = null; openNull = false;
+  };
   while (seen < total) {
     const reader = new ThriftReader(bytes, at);
     const header = reader.struct();
@@ -475,13 +493,19 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
     if (pageType !== 0 && pageType !== 3) continue;
     let page: Uint8Array, valuesStart: number, count: number, encoding: number;
     const definitions = new Int32Array(0);
-    let levels: Int32Array = definitions;
+    let levels: Int32Array = definitions, repetitions: Int32Array = definitions;
     if (pageType === 0) {
       const dataHeader = sub(header, 5);
       count = num(dataHeader, 1) ?? 0;
       encoding = num(dataHeader, 2) ?? 0;
       page = await decompress(raw, codec, uncompressedSize);
       let pos = 0;
+      if (column.maxRepetition > 0) {
+        const length = new DataView(page.buffer, page.byteOffset).getUint32(pos, true);
+        repetitions = new Int32Array(count);
+        readHybrid(page, pos + 4, pos + 4 + length, repetitionWidth, count, repetitions);
+        pos += 4 + length;
+      }
       if (column.maxDefinition > 0) {
         const length = new DataView(page.buffer, page.byteOffset).getUint32(pos, true);
         levels = new Int32Array(count);
@@ -495,6 +519,10 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
       encoding = num(v2, 4) ?? 0;
       const definitionBytes = num(v2, 5) ?? 0, repetitionBytes = num(v2, 6) ?? 0;
       const compressed = v2?.get(7) !== false;
+      if (column.maxRepetition > 0) {
+        repetitions = new Int32Array(count);
+        readHybrid(raw, 0, repetitionBytes, repetitionWidth, count, repetitions);
+      }
       if (column.maxDefinition > 0) {
         levels = new Int32Array(count);
         readHybrid(raw, repetitionBytes, repetitionBytes + definitionBytes, bitWidth, count, levels);
@@ -546,7 +574,18 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
     } else {
       throw new Error(`column "${column.path}" uses the ${ENCODINGS[encoding] || `#${encoding}`} encoding, which Minera cannot read. Save the table as CSV and open that file.`);
     }
-    if (column.maxDefinition > 0) {
+    if (column.maxRepetition > 0) {
+      // A list column: a repetition level of 0 starts the next row's list.
+      let v = 0;
+      for (let i = 0; i < count; i++) {
+        if (repetitions[i] === 0) closeList();
+        const level = column.maxDefinition > 0 ? levels[i] : 0;
+        if (level < column.listDefinition) { openNull = true; continue; }
+        open ??= [];
+        if (level < column.repeatedDefinition) continue;
+        open.push(level === column.maxDefinition ? values[v++] : "null");
+      }
+    } else if (column.maxDefinition > 0) {
       let v = 0;
       for (let i = 0; i < count; i++) cells.push(levels[i] === column.maxDefinition ? values[v++] : null);
     } else {
@@ -554,11 +593,17 @@ async function readColumnChunk(bytes: Uint8Array, meta: ThriftStruct, column: Le
     }
     seen += count;
   }
+  if (column.maxRepetition > 0) closeList();
   if (cells.length < rows) throw new Error(`column "${column.path}" has fewer values than the table has rows`);
   return cells;
 }
 
 // ---------------------------------------------------------------- Table
+
+/** A list's cell: its values in brackets, as "[a, b]" ("[]" for an empty list). */
+function listCell(values: readonly string[]): string {
+  return `[${values.join(", ")}]`;
+}
 
 const csvCell = (value: string) => (/[",\r\n]/.test(value) || value !== value.trim() ? `"${value.replace(/"/g, '""')}"` : value);
 
@@ -572,7 +617,11 @@ export interface ParquetCsv {
   /** The table as CSV text pieces (a header row, then rows), to join or wrap in a Blob. */
   parts: string[];
   rows: number;
-  /** Nested columns (lists, maps, structs) that were left out. */
+  /**
+   * Nested columns that were left out: maps, lists of lists or of records.
+   * A record (struct) column gives a column per field ("address.city") and a
+   * list of plain values one cell of them ("[a, b]").
+   */
   skipped: string[];
 }
 
@@ -596,10 +645,19 @@ export async function parquetCsv(data: ArrayBuffer): Promise<ParquetCsv> {
   const schema = list(meta, 2).filter((entry): entry is ThriftStruct => entry instanceof Map);
   if (!schema.length) throw new Error("the Parquet file has no columns.");
   const leaves = leafColumns(schema);
-  const flat = leaves.filter((leaf) => leaf.maxRepetition === 0 && !leaf.path.includes("."));
-  const skipped = [...new Set(leaves.filter((leaf) => !flat.includes(leaf)).map((leaf) => leaf.path.split(".")[0]))];
-  if (!flat.length) throw new Error("the Parquet file has only nested columns (lists, maps or structs); an event log needs one value per cell.");
-  const parts = [flat.map((leaf) => csvCell(leaf.name)).join(",") + "\n"];
+  // Plain columns and the fields of records (structs) give a column each,
+  // named by their path; a list of plain values gives one column of lists
+  // (round LM-C2: they were left out). A top-level column with more than one
+  // leaf under a list (a map, a list of records) or lists in lists is left out.
+  const top = (leaf: LeafColumn) => leaf.path.split(".")[0];
+  const leavesOf = new Map<string, number>();
+  for (const leaf of leaves) leavesOf.set(top(leaf), (leavesOf.get(top(leaf)) ?? 0) + 1);
+  const flat = leaves.filter((leaf) => leaf.maxRepetition === 0 || (leaf.maxRepetition === 1 && leavesOf.get(top(leaf)) === 1));
+  const skipped = [...new Set(leaves.filter((leaf) => !flat.includes(leaf)).map(top))];
+  if (!flat.length) throw new Error("the Parquet file has only nested columns (maps or lists of records); an event log needs one value per cell.");
+  // A list column is named by its top-level name ("items", not "items.list.element").
+  const columnName = (leaf: LeafColumn) => (leaf.maxRepetition > 0 ? top(leaf) : leaf.path);
+  const parts = [flat.map((leaf) => csvCell(columnName(leaf))).join(",") + "\n"];
   let rows = 0;
   for (const group of list(meta, 4)) {
     if (!(group instanceof Map)) continue;

@@ -43,6 +43,11 @@ export interface FilterFormSeed {
   betweenStart?: string;
   betweenEnd?: string;
   noiseThreshold?: string;
+  /** Batch discovery with the form's own settings (round LM-C2: the Timeline's "Find batches"). */
+  batches?: boolean;
+  batchMergeDistanceSeconds?: string;
+  batchMinSize?: string;
+  batchTimeOrder?: boolean;
 }
 
 const UNIT_SECONDS: Record<DurationUnit, number> = {
@@ -174,6 +179,16 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
     seed.betweenEnd = take("betweenEnd");
   }
   if (applied.noiseThreshold !== undefined) seed.noiseThreshold = formNumber(take("noiseThreshold") as number);
+  // Plain batch discovery (the log variant on the selected columns) fits the
+  // form; a table variant or other columns stay carried.
+  if (applied.batches && (applied.batchVariant ?? "log") === "log" && !applied.batchActivityAttribute && !applied.batchResourceAttribute &&
+      !applied.batchTimestampAttribute && !applied.batchCaseIdAttribute && !applied.batchStartTimestampAttribute && !applied.batchEventIdAttribute) {
+    take("batches"); take("batchVariant");
+    seed.batches = true;
+    seed.batchMergeDistanceSeconds = count(take("batchMergeDistanceSeconds"));
+    seed.batchMinSize = count(take("batchMinSize"));
+    seed.batchTimeOrder = take("batchTimeOrder") === true;
+  }
   return { seed, carried: rest as Options };
 }
 
