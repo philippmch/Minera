@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { carriedFiltersOffer } from "../carry-filters";
+import { downloadText } from "../download";
 import {
-  findSavedFilters, readSavedFilters, savableFilters, savedFiltersOrigin, storeSavedFilters, suggestedFilterName,
-  withSavedFilters, withoutSavedFilters, SAVED_FILTER_NAME_LIMIT, SAVED_FILTERS_KEY, type SavedFilterOptions, type SavedFilterSet,
+  canonicalFilters as canonical, findSavedFilters, mergeSavedFilters, readSavedFilters, readSavedFiltersFile, savableFilters, savedFiltersFile,
+  savedFiltersFileName, savedFiltersOrigin, storeSavedFilters, suggestedFilterName,
+  withSavedFilters, withoutSavedFilters, SAVED_FILTER_NAME_LIMIT, SAVED_FILTERS_KEY, SAVED_FILTERS_LIMIT, type SavedFilterOptions, type SavedFilterSet,
 } from "../saved-filters";
 
-// Filters compared as kept: keys in order, so the same filters read the same.
-const canonical = (filters: SavedFilterOptions) => JSON.stringify(filters, (_key, value: unknown) =>
-  value && typeof value === "object" && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([, inner]) => inner !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-    : value);
+const quoted = (names: readonly string[]) => names.length <= 3 ? names.map((name) => `“${name}”`).join(", ") : `${names.length} sets`;
 
 /**
  * Round LM-C15: "Saved filters" in the Filters bar. Keeps the filters applied
@@ -57,6 +55,34 @@ export function SavedFilters({ dataset, applied, activities, resources, span, mi
       setName("");
   };
   const replacing = name.trim() ? findSavedFilters(sets, name) : undefined;
+  // Round LM-C16: sets to and from a file, to share with a colleague or another browser.
+  const fileInput = useRef<HTMLInputElement>(null);
+  const share = (chosen: readonly SavedFilterSet[]) => {
+    downloadText(savedFiltersFile(chosen), savedFiltersFileName(chosen), "application/json");
+    setNote(chosen.length === 1
+      ? `Downloaded “${chosen[0].name}” as a file. Whoever opens it here under Saved filters → Open a file gets the same filters.`
+      : `Downloaded the ${chosen.length} sets as one file. Open it here under Saved filters → Open a file, in any browser, to get them all.`);
+  };
+  const openFile = async (file: File) => {
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      setNote(`${file.name} could not be read.`);
+      return;
+    }
+    const read = readSavedFiltersFile(text);
+    if ("error" in read) { setNote(`${file.name}: ${read.error}`); return; }
+    const merged = mergeSavedFilters(sets, read.sets);
+    const parts: string[] = [];
+    if (merged.added.length) parts.push(`added ${quoted(merged.added)}`);
+    if (merged.replaced.length) parts.push(`replaced ${quoted(merged.replaced)} with the file's filters`);
+    if (merged.same.length) parts.push(`${quoted(merged.same)} ${merged.same.length === 1 ? "was" : "were"} kept already`);
+    if (merged.dropped.length) parts.push(`the oldest ${merged.dropped.length === 1 ? "set" : `${merged.dropped.length} sets`} (${quoted(merged.dropped)}) gave way, ${SAVED_FILTERS_LIMIT} at most are kept`);
+    const said = `From ${file.name}: ${parts.join("; ")}.`;
+    if (!merged.added.length && !merged.replaced.length) { setNote(said); return; }
+    keep(merged.sets, `${said} Pick one below to apply it.`);
+  };
 
   return (
     <div className="saved-filters">
@@ -103,6 +129,8 @@ export function SavedFilters({ dataset, applied, activities, resources, span, mi
                           {offer.withoutTimeFrame ? "Apply without the time frame" : "Apply"}
                         </button>
                       )}
+                      <button type="button" className="btn-ghost" title={`Download “${entry.name}” as a file to give a colleague (they open it under Saved filters)`}
+                        onClick={() => share([entry])}>Download</button>
                       <button type="button" className="btn-ghost" title={`Forget “${entry.name}” in this browser`}
                         onClick={() => keep(withoutSavedFilters(sets, entry.name), `Deleted “${entry.name}”.`)}>Delete</button>
                     </span>
@@ -111,6 +139,16 @@ export function SavedFilters({ dataset, applied, activities, resources, span, mi
               })}
             </ul>
           ) : <p className="filters-hint">No filters are saved in this browser yet.</p>}
+          <div className="saved-filters-files">
+            <button type="button" className="btn-ghost" onClick={() => fileInput.current?.click()}
+              title="Add the filters of a file someone downloaded here (Saved filters → Download)">Open a file…</button>
+            {sets.length > 1 && (
+              <button type="button" className="btn-ghost" onClick={() => share(sets)}
+                title="Download every set kept here as one file (for a colleague, or to keep them when this browser's data is cleared)">Download all {sets.length}</button>
+            )}
+            <input ref={fileInput} type="file" accept=".json,application/json" hidden aria-label="Filters file"
+              onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void openFile(file); }} />
+          </div>
         </div>
       )}
     </div>

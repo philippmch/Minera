@@ -445,6 +445,11 @@ export interface FilterOptions extends LtlFilterOptions {
   keepAttributeValues?: string[];
   removeAttributeValues?: string[];
   attributeMode?: AttributeFilterMode;
+  /**
+   * Round LM-C16: the kept or left-out values in words when they are the dates
+   * of a period ("March 2024 or April 2024"); not sent.
+   */
+  attributeValuesText?: string;
   /** Inclusive numeric range over one generic event attribute. */
   numericAttributeKey?: string;
   numericAttributeMin?: number;
@@ -466,6 +471,8 @@ export interface FilterOptions extends LtlFilterOptions {
   caseAttributeKey?: string;
   keepCaseAttributeValues?: string[];
   removeCaseAttributeValues?: string[];
+  /** Round LM-C16: as attributeValuesText, for the case attribute (not sent). */
+  caseAttributeValuesText?: string;
 }
 
 /** Discovery options for the miners themselves, applied at mine time. */

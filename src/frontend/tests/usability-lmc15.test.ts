@@ -97,7 +97,7 @@ describe("Cases by attribute (round LM-C15)", () => {
     const sheet = breakdownTable(amount, 100);
     expect([...sheet.rows][0]).toEqual(["0.5 – 190.5", 20, 0.2, 40, 10.5, 10.5]);
   });
-  it("gives a value most cases hold a band of its own and shares the rest, and leaves dates unbroken", () => {
+  it("gives a value most cases hold a band of its own and shares the rest, and puts dates by month (LM-C16)", () => {
     const paid = Array.from({ length: 100 }, (_, i) => tr(`p${i}`, 1, { Paid: i < 60 ? "0" : String(10 + i), Deadline: `2011-${String(1 + (i % 12)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}T01:06:40.000+01:00` }));
     const all = attributeBreakdowns(paid);
     expect(all.find((entry) => entry.key === "Paid")!.values.map((row) => [row.label, row.cases])).toEqual([
@@ -105,7 +105,9 @@ describe("Cases by attribute (round LM-C15)", () => {
     ]);
     const deadline = all.find((entry) => entry.key === "Deadline")!;
     expect(deadline.dates).toBe(true);
-    expect(deadline.values).toEqual([]);
+    // Round LM-C16: the dates are counted per month they fall in.
+    expect(deadline.datePeriod).toBe("month");
+    expect(deadline.values.map((row) => row.label)).toEqual(["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map((month) => `${month} 2011`));
   });
   it("keeps or leaves out a value's cases on top of the filters applied, and says so", () => {
     const region = attributeBreakdowns(traces).find((entry) => entry.key === "Region")!;

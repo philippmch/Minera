@@ -39,11 +39,11 @@ describe("Work over time per day, week, month or quarter (round LM-C14)", () => 
   it("copies and downloads the figures per period with the period's name and first day", async () => {
     const months = workOverTime(traces, "month")!;
     const table = workOverTimeTable(months);
-    expect(table.columns.map((c) => c.header)).toEqual(["Month", "First day (UTC)", "Events", "Cases in progress", "Cases started", "Cases finished"]);
-    expect(tableTsv(table, "de-DE").split("\r\n").slice(1, 3)).toEqual(["Jan 2024\t2024-01-01 00:00:00\t1\t1\t1\t0", "Feb 2024\t2024-02-01 00:00:00\t3\t2\t1\t2"]);
+    expect(table.columns.map((c) => c.header)).toEqual(["Month", "First day (UTC)", "Events", "Cases in progress", "Cases started", "Cases finished", "Cases open at the end"]);
+    expect(tableTsv(table, "de-DE").split("\r\n").slice(1, 3)).toEqual(["Jan 2024\t2024-01-01 00:00:00\t1\t1\t1\t0\t1", "Feb 2024\t2024-02-01 00:00:00\t3\t2\t1\t2\t0"]);
     const back = await xlsxTable(await bytes(await xlsxBlob([table])));
-    expect(back.csv.split("\n")[2]).toBe("Feb 2024,2024-02-01 00:00:00,3,2,1,2");
-    expect(workOverTimeCsv(months).split("\n")[0]).toBe("month starting (UTC),events,cases in progress,cases started,cases finished");
+    expect(back.csv.split("\n")[2]).toBe("Feb 2024,2024-02-01 00:00:00,3,2,1,2,0");
+    expect(workOverTimeCsv(months).split("\n")[0]).toBe("month starting (UTC),events,cases in progress,cases started,cases finished,cases open at the end");
   });
 });
 

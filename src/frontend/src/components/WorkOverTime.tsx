@@ -14,8 +14,8 @@ const WIDTH = 1000, LEFT = 56, RIGHT = 10, TOP = 8, HEIGHT = 100, AXIS = 22;
 
 export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK): string {
   const day = (time: number) => new Date(time).toISOString().slice(0, 10);
-  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished\n` +
-    work.buckets.map((bucket) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished}`).join("\n") + "\n";
+  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished,cases open at the end\n` +
+    work.buckets.map((bucket) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished},${bucket.open - bucket.finished}`).join("\n") + "\n";
 }
 
 /**
@@ -31,8 +31,10 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
       { header: per }, { header: `First day (${clockCaption(clock)})`, kind: "date" },
       { header: "Events", kind: "count" }, { header: "Cases in progress", kind: "count" },
       { header: "Cases started", kind: "count" }, { header: "Cases finished", kind: "count" },
+      // Round LM-C16: the backlog a monthly report quotes: cases still open when the period ends.
+      { header: "Cases open at the end", kind: "count" },
     ],
-    rows: work.buckets.map((bucket) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished]),
+    rows: work.buckets.map((bucket) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished, bucket.open - bucket.finished]),
   };
 }
 
@@ -192,7 +194,7 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
       <Strip work={work} value={(i) => buckets[i].open} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} />
       <p className="work-readout" role="status">
         {shown
-          ? <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished.</>
+          ? <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</>
           : <>Point at a {per} to read its figures{onKeep ? <>; press and drag across {per}s to keep only that time</> : null}.</>}
       </p>
       {selected && onKeep && <PeriodPick work={work} selected={selected} clock={clock} per={per} busy={busy} onKeep={onKeep} onClear={() => setSelected(null)} />}

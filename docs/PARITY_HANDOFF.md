@@ -16283,6 +16283,67 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C16, the import/filter/statistics/export line after LM-C15 (run
+beside LV), walked with Playwright (Berlin time zone, German locale) against
+a server with a 3 GB mining budget on LM-C15's orders_attr.csv with a
+"Due date" column per case written as German dates (dd.mm.yyyy, 14 days
+after the case's start: orders_due.csv, 3,000 cases).
+
+- Dates in Cases by attribute. LM-C15 named date columns (a deadline, a
+  contract start, a due date) but did not break the cases down by them, as
+  each case has its own date. They are now counted per month they fall in
+  (per quarter past three years, per year past ten; `datePeriods`,
+  `dateMonth`, `datePeriodLabel`), in time order, on the date's own clock as
+  written (ISO with or without offset, German dotted dates, slashed dates day
+  first when any first number is past 12); twelve rows before "Show all";
+  values that are not dates are counted on one line. **Keep** / **Leave out**
+  on a month send the dates written in it (`AttributeValueRow.period.members`,
+  at most 2,000, else greyed with the reason) and the filter summary says the
+  month: "only cases with Due date in March 2024", "or April 2024" for a
+  second one, "cases with ... in ... left out" (`attributeValuesText` /
+  `caseAttributeValuesText` on FilterOptions, not sent). The sheet's first
+  header names the period ("Due date (month)").
+- A column read for one step. A column that changes within cases (the team,
+  the channel or the system of each step) could only be read over every step,
+  so "which team does Approve" meant a query. **On [every step / Approve
+  (99 events) / ...]** (`columnSteps`, `attributeBreakdowns(traces, {key,
+  activity})`) counts the values of that step only: each row the cases where
+  the step had the value, its events, and the whole case's duration. Keep /
+  Leave out are hidden there (they work on whole cases with the value on any
+  step) and the note says to pick "every step" for them. Copy / Excel name
+  the step ("Team on Approve").
+- Saved filters to and from a file. LM-C15 kept filter sets in one browser;
+  a colleague, another browser or cleared site data lost them. Each set has
+  **Download** ("Minera filters - Due in March.json", `savedFiltersFile`:
+  `{kind: "minera-saved-filters", version: 1, sets}`), **Download all N**
+  gives every set in one file, and **Open a file…** reads one back
+  (`readSavedFiltersFile`: also a bare list or one set, a byte-order mark;
+  another file is named in words: "orders_due.csv: This file is not a Minera
+  filters file (it is not JSON)."), adding its sets first
+  (`mergeSavedFilters`: the same name with other filters is replaced, with the
+  same filters skipped, the oldest beyond 40 give way, each said in the note).
+- Work over time names the backlog. Each period now also counts the cases
+  still open at its end (in progress and not finished in it): in the readout
+  ("Feb 2024: 243 events, 45 cases in progress, 45 started, 37 finished, 8
+  still open at its end."), as "Cases open at the end" in Copy / Excel and as
+  "cases open at the end" in the CSV.
+
+Walk: Due date chip (518 values) -> 25 months Jan 2023 .. Jan 2025 -> Keep
+March 2024 -> 99 of 3,000 cases, "only cases with Due date in March 2024" ->
+Team on Approve -> saved as "Due in March", downloaded -> a fresh browser
+context opens the file ("added “Due in March”") and applies it -> 99 cases,
+same summary; a CSV opened as a filters file is refused in words.
+
+Checks: vitest 11,216/11,216 (incl. `tests/usability-lmc16.test.ts`, 9; the
+LM-C15 date test and the LM-C2/C3/C14 Work over time CSV/table tests updated
+for the new column and the date breakdown); tsc clean. No C++ change.
+Harness: `review-harness/round-lm-c16/round-lm-c16.tgz`.
+
+Ideas for LM-C17: Keep on one step's value (needs a server filter: cases
+where activity A carries value v); a date column against the case's own
+times (due date met or missed); the log workbook could keep each time's
+offset for DST logs; saved sets could carry a note of what they are for.
+
 Round LM-C15, the import/filter/statistics/export line after LM-C14 (run
 beside LU), walked with Playwright (Berlin time zone, German locale) against
 a server with a 3 GB mining budget (8 GB for the large log) on LM-C8's order

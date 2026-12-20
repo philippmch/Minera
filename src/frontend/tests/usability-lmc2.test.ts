@@ -99,7 +99,7 @@ describe("work over time (round LM-C2)", () => {
     ]);
     expect(work.busiest).toBe(1);
     expect(work.mostOpen).toBe(1);
-    expect(workOverTimeCsv(work).split("\n")[0]).toBe("day starting (UTC),events,cases in progress,cases started,cases finished");
+    expect(workOverTimeCsv(work).split("\n")[0]).toBe("day starting (UTC),events,cases in progress,cases started,cases finished,cases open at the end");
   });
   it("picks weeks (from Monday) and months for longer logs", () => {
     expect(workPeriod(30 * 86_400_000)).toBe("day");

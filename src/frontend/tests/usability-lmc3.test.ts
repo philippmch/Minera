@@ -126,7 +126,7 @@ describe("the log's own clock (round LM-C3)", () => {
     expect(local.buckets.map((bucket) => new Date(bucket.start).toISOString().slice(0, 10))).toEqual(["2010-11-01"]);
     const utc = workOverTime(traces, "day")!;
     expect(utc.buckets.length).toBe(2);
-    expect(workOverTimeCsv(local, clock).split("\n")[0]).toBe("day starting (log time, +01:00),events,cases in progress,cases started,cases finished");
+    expect(workOverTimeCsv(local, clock).split("\n")[0]).toBe("day starting (log time, +01:00),events,cases in progress,cases started,cases finished,cases open at the end");
   });
 
   it("shows waiting moments and reads picked moments on the log's clock", () => {

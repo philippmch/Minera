@@ -2951,3 +2951,7 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .table-export .btn-ghost { padding: 3px 8px; }
 .table-export-note { font-size: 12px; color: var(--ink-70); }
 .timing-table-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
+.saved-filters-files { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+.saved-filters-files .btn-ghost { font-size: 12px; }
+.attribute-breakdown-step { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-70); margin: 0 0 6px; }
+.attribute-breakdown-step select { font-size: 13px; }

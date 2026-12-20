@@ -71,8 +71,12 @@ export function describeFilters(filters: FilterOptions): string[] {
   } else if (f.attributeKey) {
     const dropped = f.removeAttributeValues?.length ?? 0, kept = f.keepAttributeValues?.length ?? 0;
     // Round LM-C15: values kept from the Attributes breakdown read as what is kept.
-    if (kept) phrases.push(`only ${f.attributeMode === "traces" ? "cases" : "events"} with ${f.attributeKey} ${kept === 1 ? names(f.keepAttributeValues!, "") : `any of ${names(f.keepAttributeValues!, "values")}`}`);
-    if (dropped) phrases.push(`${f.attributeKey}: ${names(f.removeAttributeValues!, "values")} ${f.attributeMode === "traces" ? "cases" : "events"} removed`);
+    // Round LM-C16: the dates of a period read as the period ("only cases with deadline in March 2024").
+    const unit = f.attributeMode === "traces" ? "cases" : "events";
+    if (kept) phrases.push(f.attributeValuesText ? `only ${unit} with ${f.attributeKey} in ${f.attributeValuesText}`
+      : `only ${unit} with ${f.attributeKey} ${kept === 1 ? names(f.keepAttributeValues!, "") : `any of ${names(f.keepAttributeValues!, "values")}`}`);
+    if (dropped) phrases.push(f.attributeValuesText && !kept ? `${unit} with ${f.attributeKey} in ${f.attributeValuesText} left out`
+      : `${f.attributeKey}: ${names(f.removeAttributeValues!, "values")} ${unit} removed`);
     if (!kept && !dropped) phrases.push(`${f.attributeKey} filtered`);
   }
   if (f.admittedVariantLists?.length) {
@@ -86,9 +90,11 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.removeLifecycles?.length) phrases.push(`${names(f.removeLifecycles, "transitions")} events dropped`);
   if (f.activityWithLifecycle) phrases.push("steps named by status");
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
-    phrases.push(`only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);
+    phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} in ${f.caseAttributeValuesText}`
+      : `only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);
   if (f.caseAttributeKey && f.removeCaseAttributeValues?.length)
-    phrases.push(`${f.caseAttributeKey}: ${names(f.removeCaseAttributeValues, "values")} removed`);
+    phrases.push(f.caseAttributeValuesText && !f.keepCaseAttributeValues?.length ? `cases with ${f.caseAttributeKey} in ${f.caseAttributeValuesText} left out`
+      : `${f.caseAttributeKey}: ${names(f.removeCaseAttributeValues, "values")} removed`);
   if (f.numericAttributeKey && (f.numericAttributeMin !== undefined || f.numericAttributeMax !== undefined)) {
     const range = f.numericAttributeMin !== undefined && f.numericAttributeMax !== undefined
       ? `between ${f.numericAttributeMin} and ${f.numericAttributeMax}`

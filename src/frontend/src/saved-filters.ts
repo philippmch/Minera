@@ -110,3 +110,80 @@ export function savedFiltersOrigin(entry: SavedFilterSet, locale?: string): stri
     parts.push(`on ${when.toLocaleDateString(locale ?? "en-GB", { day: "numeric", month: "short", year: "numeric" })}`);
   return parts.length ? `saved ${parts.join(" ")}` : "saved";
 }
+
+// Round LM-C16: saved sets go to a file and come back from one, so a colleague
+// (or another browser, or the same browser after its storage was cleared)
+// filters their export of the process the same way.
+
+/** What a filters file says it is, so another JSON file is not read as one. */
+export const SAVED_FILTERS_FILE_KIND = "minera-saved-filters";
+
+/** The sets as a file's text: a small JSON document naming what it is. */
+export function savedFiltersFile(sets: readonly SavedFilterSet[]): string {
+  return `${JSON.stringify({ kind: SAVED_FILTERS_FILE_KIND, version: 1, sets }, null, 2)}\n`;
+}
+
+/** A file name for one set or several: "Minera filters - North only.json". */
+export function savedFiltersFileName(sets: readonly SavedFilterSet[]): string {
+  const base = sets.length === 1 ? sets[0].name : `${sets.length} sets`;
+  const safe = base.replace(/[\\/:*?"<>|\u0000-\u001f]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60).replace(/[ .]+$/u, "");
+  return `Minera filters - ${safe || "filters"}.json`;
+}
+
+/**
+ * The sets in a filters file, or what is wrong with it in words. A bare list
+ * of sets (as kept in the browser) or one set is read too.
+ */
+export function readSavedFiltersFile(text: string): { sets: SavedFilterSet[] } | { error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.replace(/^\uFEFF/u, ""));
+  } catch {
+    return { error: "This file is not a Minera filters file (it is not JSON)." };
+  }
+  let list: unknown;
+  if (Array.isArray(parsed)) list = parsed;
+  else if (parsed && typeof parsed === "object") {
+    const entry = parsed as Record<string, unknown>;
+    if (Array.isArray(entry.sets)) list = entry.sets;
+    else if (isSet(parsed)) list = [parsed];
+  }
+  if (!Array.isArray(list)) return { error: "This file holds no saved filters (it is JSON, but not a Minera filters file)." };
+  const sets = readSavedFilters(JSON.stringify(list));
+  if (sets.length === 0) return { error: "This file holds no saved filters a log could use." };
+  return { sets };
+}
+
+/**
+ * The kept sets with those of a file first: a set of the same name and the
+ * same filters is skipped, one of the same name and other filters is
+ * replaced (named in `replaced`).
+ */
+export function mergeSavedFilters(sets: readonly SavedFilterSet[], incoming: readonly SavedFilterSet[]): { sets: SavedFilterSet[]; added: string[]; replaced: string[]; same: string[]; dropped: string[] } {
+  let next = [...sets];
+  const added: string[] = [], replaced: string[] = [], same: string[] = [];
+  const seen = new Set<string>();
+  // The file's first set ends up first, as it was listed there.
+  for (const entry of [...incoming].reverse()) {
+    const key = entry.name.trim().toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const before = findSavedFilters(next, entry.name);
+    if (before && sameFilters(before.filters, entry.filters)) { same.unshift(entry.name); continue; }
+    (before ? replaced : added).unshift(entry.name);
+    next = withSavedFilters(next, entry);
+  }
+  // The oldest sets give way beyond the limit.
+  const dropped = sets.filter((entry) => !findSavedFilters(next, entry.name)).map((entry) => entry.name);
+  return { sets: next, added, replaced, same, dropped };
+}
+
+/** Filters compared as kept: keys in order, so the same filters read the same. */
+export function canonicalFilters(filters: SavedFilterOptions): string {
+  return JSON.stringify(filters, (_key, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([, inner]) => inner !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : value);
+}
+
+const sameFilters = (a: SavedFilterOptions, b: SavedFilterOptions) => canonicalFilters(a) === canonicalFilters(b);

@@ -16,6 +16,8 @@ export interface AttributeValueRow {
   /** The value itself; for a band, its smallest and largest value. */
   value: string;
   band?: { min: number; max: number };
+  /** Round LM-C16: a month, quarter or year of a date column, and the values written in it (what Keep sends). */
+  period?: { members: string[] };
   /** Cases with the value at least once. */
   cases: number;
   events: number;
@@ -36,12 +38,23 @@ export interface AttributeBreakdown {
   distinct: number;
   /** Every value is a number. */
   numeric: boolean;
-  /** The values are dates (not broken down). */
+  /** The values are dates (round LM-C16: broken down by month, quarter or year). */
   dates: boolean;
+  /** Round LM-C16: the period of a date column's rows. */
+  datePeriod?: DatePeriod;
   /** Values (or bands), most cases first; empty when there are too many to break down. */
   values: AttributeValueRow[];
   /** Values beyond those listed, and the cases they hold. */
   more: { values: number; cases: number } | null;
+}
+
+export type DatePeriod = "month" | "quarter" | "year";
+
+export interface BreakdownOptions {
+  /** Round LM-C16: only this column. */
+  key?: string;
+  /** Round LM-C16: event columns count only the events of this activity (index into the log's activities). */
+  activity?: number;
 }
 
 /** Values listed per column; the rest are counted in one line. */
@@ -60,7 +73,8 @@ const numberText = (value: number) => value.toLocaleString("en-US", { maximumFra
  * Each column of the log's events and cases by value. `traces` are the cases
  * shown (after filters), so the figures follow them.
  */
-export function attributeBreakdowns(traces: readonly Trace[]): AttributeBreakdown[] {
+export function attributeBreakdowns(traces: readonly Trace[], options: BreakdownOptions = {}): AttributeBreakdown[] {
+  const { key: only, activity } = options;
   const durations = traces.map((trace) => {
     let first = Infinity, last = -Infinity;
     for (const event of trace.events) {
@@ -90,16 +104,17 @@ export function attributeBreakdowns(traces: readonly Trace[]): AttributeBreakdow
     }
   };
   traces.forEach((trace, index) => {
-    for (const [key, value] of Object.entries(trace.attributes ?? {})) {
-      if (value === null || value === "" || key === "concept:name") continue;
+    if (activity === undefined) for (const [key, value] of Object.entries(trace.attributes ?? {})) {
+      if (value === null || value === "" || key === "concept:name" || (only !== undefined && key !== only)) continue;
       const target = column(key, "case");
       target.cases += 1; target.events += trace.events.length;
       count(target, value, index, trace.events.length);
     }
     const seen = new Map<string, string>();
     for (const event of trace.events) {
+      if (activity !== undefined && event.activity !== activity) continue;
       for (const [key, value] of Object.entries(event.attributes ?? {})) {
-        if (value === null || value === "") continue;
+        if (value === null || value === "" || (only !== undefined && key !== only)) continue;
         const target = column(key, "event");
         target.events += 1;
         const before = seen.get(key);
@@ -116,7 +131,7 @@ export function attributeBreakdowns(traces: readonly Trace[]): AttributeBreakdow
     const tallies = [...entry.values];
     const numeric = tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
     const many = tallies.length > Math.max(50, entry.cases / 2);
-    // Dates (a deadline, a planned end) differ in most cases: no breakdown by value.
+    // Dates (a deadline, a planned end) differ in most cases: broken down by month instead (round LM-C16).
     const dates = tallies.length > 12 && tallies.filter(([value]) => DATE.test(value.trim())).length >= 0.9 * tallies.length;
     // Whole numbers different in (nearly) every case are numbers of orders or tickets, not amounts.
     const perCase = entry.level === "case" || !entry.varies;
@@ -128,18 +143,19 @@ export function attributeBreakdowns(traces: readonly Trace[]): AttributeBreakdow
         mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
       };
     };
-    let values: AttributeValueRow[] = [], more: AttributeBreakdown["more"] = null;
-    if (numeric && !idLike && tallies.length > 12) values = numberBands(key, entry.level, tallies.map(([value, tally]) => [Number(value), tally]), traces, durations);
-    else if (!many && !dates) {
+    let values: AttributeValueRow[] = [], more: AttributeBreakdown["more"] = null, datePeriod: DatePeriod | undefined;
+    if (numeric && !idLike && tallies.length > 12) values = numberBands(key, entry.level, tallies.map(([value, tally]) => [Number(value), tally]), traces, durations, activity);
+    else if (dates) ({ values, more, period: datePeriod } = datePeriods(key, entry.level, tallies.map(([value]) => value), traces, durations, activity));
+    else if (!many) {
       const rows = tallies.map(row).sort((a, b) => b.cases - a.cases || b.events - a.events || (a.label < b.label ? -1 : 1));
       values = rows.slice(0, BREAKDOWN_VALUES);
       if (rows.length > BREAKDOWN_VALUES) more = { values: rows.length - BREAKDOWN_VALUES, cases: rows.slice(BREAKDOWN_VALUES).reduce((sum, item) => sum + item.cases, 0) };
     }
-    result.push({ key, level: entry.level, perCase, dates, cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more });
+    result.push({ key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more });
   }
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
-  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 3 : entry.values[0].band ? 1 : entry.perCase ? 0 : 2;
+  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
@@ -149,7 +165,7 @@ export function attributeBreakdowns(traces: readonly Trace[]): AttributeBreakdow
  * A case with values in two bands (a column that changes within cases)
  * counts in each.
  */
-function numberBands(key: string, level: "case" | "event", values: Array<[number, Tally]>, traces: readonly Trace[], durations: ReadonlyArray<number | null>): AttributeValueRow[] {
+function numberBands(key: string, level: "case" | "event", values: Array<[number, Tally]>, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number): AttributeValueRow[] {
   values.sort((a, b) => a[0] - b[0]);
   const total = values.reduce((sum, [, tally]) => sum + tally.cases, 0);
   const bounds: Array<[number, number]> = [];
@@ -168,31 +184,130 @@ function numberBands(key: string, level: "case" | "event", values: Array<[number
     for (let index = 0; index < bounds.length; index++) if (value <= bounds[index][1]) return index;
     return bounds.length - 1;
   };
-  const tallies = bounds.map(() => ({ cases: 0, events: 0, durations: [] as number[] }));
+  const groups = groupTallies(key, level, bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null, traces, durations, activity);
+  return bounds.map(([min, max], index) => ({
+    label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
+    value: `${min}..${max}`, band: { min, max }, ...groups[index],
+  }));
+}
+
+/**
+ * Cases, events and durations per group of a column's values (`groupOf` names
+ * a value's group, or null for none): a case with values in two groups
+ * counts in each, once.
+ */
+function groupTallies(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number) {
+  const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[] }));
   traces.forEach((trace, index) => {
     const hit = new Set<number>();
     const take = (text: string | null | undefined, events: number) => {
-      if (text === null || text === undefined || text === "" || !NUMBER.test(text.trim())) return;
-      const band = bandOf(Number(text));
-      tallies[band].events += events;
-      hit.add(band);
+      if (text === null || text === undefined || text === "") return;
+      const group = groupOf(text);
+      if (group === null) return;
+      tallies[group].events += events;
+      hit.add(group);
     };
     if (level === "case") take(trace.attributes?.[key], trace.events.length);
-    else for (const event of trace.events) take(event.attributes?.[key], 1);
-    for (const band of hit) {
-      tallies[band].cases += 1;
+    else for (const event of trace.events) if (activity === undefined || event.activity === activity) take(event.attributes?.[key], 1);
+    for (const group of hit) {
+      tallies[group].cases += 1;
       const duration = durations[index];
-      if (duration !== null) tallies[band].durations.push(duration);
+      if (duration !== null) tallies[group].durations.push(duration);
     }
   });
-  return bounds.map(([min, max], index) => {
-    const sorted = tallies[index].durations.sort((a, b) => a - b);
+  return tallies.map((tally) => {
+    const sorted = tally.durations.sort((a, b) => a - b);
     return {
-      label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
-      value: `${min}..${max}`, band: { min, max }, cases: tallies[index].cases, events: tallies[index].events,
-      median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
+      cases: tally.cases, events: tally.events, median: median(sorted),
+      mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
     };
   });
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * Round LM-C16: the year and month a date is written in, on its own clock
+ * (no offset applied): "2024-03-05T23:30:00-05:00" is March 2024. Dotted dates
+ * are day first; slashed ones day first when `dayFirst`.
+ */
+export function dateMonth(text: string, dayFirst = false): { year: number; month: number } | null {
+  const value = text.trim();
+  let match = /^(\d{4})-(\d{1,2})-\d{1,2}/u.exec(value);
+  if (match) {
+    const month = Number(match[2]);
+    return month >= 1 && month <= 12 ? { year: Number(match[1]), month } : null;
+  }
+  match = /^(\d{1,2})([./])(\d{1,2})\2(\d{2,4})\b/u.exec(value);
+  if (!match) return null;
+  const first = Number(match[1]), second = Number(match[3]);
+  const month = match[2] === "." || dayFirst ? second : first;
+  let year = Number(match[4]);
+  if (match[4].length === 2) year += year < 70 ? 2000 : 1900;
+  return month >= 1 && month <= 12 ? { year, month } : null;
+}
+
+/** "March 2024", "Q1 2024" or "2024". */
+export function datePeriodLabel(year: number, month: number, period: DatePeriod): string {
+  if (period === "year") return String(year);
+  if (period === "quarter") return `Q${Math.floor((month - 1) / 3) + 1} ${year}`;
+  return `${MONTHS[month - 1]} ${year}`;
+}
+
+/** Values Keep sends at most for one period (beyond, the period is only counted). */
+export const PERIOD_KEEP_VALUES = 2_000;
+
+/**
+ * Round LM-C16: a date column (a deadline, a contract start, a planned end)
+ * by month, or by quarter past three years, or by year past ten, in time
+ * order: how many cases were due each month, and how long they took.
+ */
+function datePeriods(key: string, level: "case" | "event", texts: readonly string[], traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number): { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period: DatePeriod | undefined } {
+  // Slashed dates are day first when any first number is past 12 (31/12/2024).
+  const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
+  const months = new Map<string, number>();
+  let low = Infinity, high = -Infinity;
+  for (const text of texts) {
+    const at = dateMonth(text, dayFirst);
+    if (!at) continue;
+    const index = at.year * 12 + at.month - 1;
+    months.set(text, index);
+    if (index < low) low = index;
+    if (index > high) high = index;
+  }
+  if (months.size === 0) return { values: [], more: null, period: undefined };
+  const span = high - low + 1;
+  const period: DatePeriod = span <= 36 ? "month" : span <= 120 ? "quarter" : "year";
+  const size = period === "month" ? 1 : period === "quarter" ? 3 : 12;
+  const startOf = (index: number) => index - (index % size);
+  // The periods that hold a value, in time order.
+  const groups: number[] = [];
+  const slot = new Map<number, number>();
+  for (const [, index] of months) {
+    const start = startOf(index);
+    if (!slot.has(start)) slot.set(start, -1);
+  }
+  for (const start of [...slot.keys()].sort((a, b) => a - b)) { slot.set(start, groups.length); groups.push(start); }
+  const members = groups.map(() => [] as string[]);
+  for (const [text, index] of months) members[slot.get(startOf(index))!].push(text);
+  const tallies = groupTallies(key, level, groups.length, (text) => {
+    const index = months.get(text);
+    return index === undefined ? null : slot.get(startOf(index))!;
+  }, traces, durations, activity);
+  const values = groups.map((start, group) => ({
+    label: datePeriodLabel(Math.floor(start / 12), (start % 12) + 1, period),
+    value: `${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, "0")}/${period}`,
+    period: { members: members[group].sort() }, ...tallies[group],
+  }));
+  // Values that are not dates (a "n/a" among the deadlines) are counted on one line.
+  const others = texts.filter((text) => !months.has(text));
+  let more: AttributeBreakdown["more"] = null;
+  if (others.length) {
+    const other = new Set(others);
+    const [tally] = groupTallies(key, level, 1, (text) => other.has(text) ? 0 : null, traces, durations, activity);
+    more = { values: others.length, cases: tally.cases };
+  }
+  return { values, more, period };
 }
 
 export type BreakdownFilterRequest = { key: string; level: "case" | "event"; keep: boolean; row: AttributeValueRow };
@@ -213,14 +328,22 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
       replaces,
     };
   }
+  // Round LM-C16: a period of a date column sends the values written in it, and says the period in words.
+  const values = row.period ? row.period.members : [row.value];
+  const phrase = (before: string | undefined, same: boolean) => row.period ? (same && before ? `${before} or ${row.label}` : row.label) : undefined;
   if (request.level === "case") {
     const same = base.caseAttributeKey === key;
     const replaces = base.caseAttributeKey && !same ? base.caseAttributeKey : null;
     const kept = same && keep ? base.keepCaseAttributeValues ?? [] : [];
     const removed = same && !keep ? base.removeCaseAttributeValues ?? [] : [];
-    const { keepCaseAttributeValues: _keep, removeCaseAttributeValues: _remove, ...rest } = base;
+    const joins = same && (keep ? kept.length > 0 : removed.length > 0);
+    const text = phrase(base.caseAttributeValuesText, joins);
+    const { keepCaseAttributeValues: _keep, removeCaseAttributeValues: _remove, caseAttributeValuesText: _text, ...rest } = base;
     return {
-      filters: { ...rest, caseAttributeKey: key, ...(keep ? { keepCaseAttributeValues: [...new Set([...kept, row.value])] } : { removeCaseAttributeValues: [...new Set([...removed, row.value])] }) },
+      filters: {
+        ...rest, caseAttributeKey: key, ...(keep ? { keepCaseAttributeValues: [...new Set([...kept, ...values])] } : { removeCaseAttributeValues: [...new Set([...removed, ...values])] }),
+        ...(text && (!joins || base.caseAttributeValuesText) ? { caseAttributeValuesText: text } : {}),
+      },
       replaces,
     };
   }
@@ -228,21 +351,41 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
   const replaces = base.attributeKey && !same ? (base.attributeKey === "concept:name" ? "activities" : base.attributeKey) : null;
   const kept = same && keep ? base.keepAttributeValues ?? [] : [];
   const removed = same && !keep ? base.removeAttributeValues ?? [] : [];
-  const { keepAttributeValues: _keep, removeAttributeValues: _remove, ...rest } = base;
+  const joins = same && (keep ? kept.length > 0 : removed.length > 0);
+  const text = phrase(base.attributeValuesText, joins);
+  const { keepAttributeValues: _keep, removeAttributeValues: _remove, attributeValuesText: _text, ...rest } = base;
   return {
-    filters: { ...rest, attributeKey: key, attributeMode: "traces", ...(keep ? { keepAttributeValues: [...new Set([...kept, row.value])] } : { removeAttributeValues: [...new Set([...removed, row.value])] }) },
+    filters: {
+      ...rest, attributeKey: key, attributeMode: "traces", ...(keep ? { keepAttributeValues: [...new Set([...kept, ...values])] } : { removeAttributeValues: [...new Set([...removed, ...values])] }),
+      ...(text && (!joins || base.attributeValuesText) ? { attributeValuesText: text } : {}),
+    },
     replaces,
   };
 }
 
+/**
+ * Round LM-C16: the steps (activity indices) an event column is written on,
+ * most events first, to read the column for one step ("which team does
+ * Approve").
+ */
+export function columnSteps(traces: readonly Trace[], key: string): Array<{ activity: number; events: number }> {
+  const counts = new Map<number, number>();
+  for (const trace of traces) for (const event of trace.events) {
+    const value = event.attributes?.[key];
+    if (value !== undefined && value !== null && value !== "") counts.set(event.activity, (counts.get(event.activity) ?? 0) + 1);
+  }
+  return [...counts].map(([activity, events]) => ({ activity, events })).sort((a, b) => b.events - a.events || a.activity - b.activity);
+}
+
 const hoursOf = (seconds: number | null) => seconds === null ? null : seconds / 3600;
 
-/** One column's breakdown as a sheet (every listed value, durations in hours). */
-export function breakdownTable(entry: AttributeBreakdown, totalCases: number): SheetTable {
+/** One column's breakdown as a sheet (every listed value, durations in hours); `step` names the step it was read on. */
+export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null): SheetTable {
+  const header = step !== null ? `${entry.key} on ${step}` : entry.datePeriod ? `${entry.key} (${entry.datePeriod})` : entry.key;
   return {
-    name: entry.key,
+    name: step !== null ? `${entry.key} on ${step}` : entry.key,
     columns: [
-      { header: entry.key }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" }, { header: "Events", kind: "count" },
+      { header }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" }, { header: "Events", kind: "count" },
       { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
     ],
     rows: entry.values.map((row) => [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null, row.events, hoursOf(row.median), hoursOf(row.mean)]),
