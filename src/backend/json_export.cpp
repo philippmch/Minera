@@ -43,6 +43,8 @@ namespace {
 thread_local bool t_omit_analysis_traces = false;
 // Set while the long lists are written by reference (CompactAnalysisLists).
 thread_local bool t_compact_analysis_lists = false;
+// Set while the per-case conformance lists are too (CaseResultsByReference).
+thread_local bool t_case_results_by_reference = false;
 // While the models' conformance is written compactly: each top-level
 // variant's activity ids and its position in the answer's "variants".
 thread_local const std::map<std::vector<std::size_t>, std::size_t>* t_variant_positions = nullptr;
@@ -324,53 +326,107 @@ void write_log_skeleton_model(std::ostream& out,
   out << "}}";
 }
 
+// One case's log skeleton result without its case id: from "deviations"
+// to "is_fit", as the list's entry writes it after "case_id".
+void write_log_skeleton_result(std::ostream& out, const LogSkeletonConformance& result,
+                               const DirectlyFollowsGraph& graph) {
+  out << "\"deviations\": [";
+  for (std::size_t j = 0; j < result.deviations.size(); ++j) {
+    const auto& deviation = result.deviations[j];
+    out << "{\"constraint\": ";
+    write_json_string(out, deviation.constraint);
+    if (deviation.constraint == "activ_freq") {
+      const auto id = graph.activity_id(deviation.activity);
+      if (!id) {
+        throw std::invalid_argument(
+            "log skeleton activity is not registered: " +
+            deviation.activity);
+      }
+      out << ", \"activity\": " << *id
+          << ", \"observed_frequency\": "
+          << deviation.observed_frequency << ", \"allowed_frequencies\": [";
+      for (std::size_t k = 0; k < deviation.allowed_frequencies.size(); ++k) {
+        out << deviation.allowed_frequencies[k]
+            << (k + 1 < deviation.allowed_frequencies.size() ? ", " : "");
+      }
+      out << ']';
+    } else {
+      const auto source = graph.activity_id(deviation.relation.source);
+      const auto target = graph.activity_id(deviation.relation.target);
+      if (!source || !target) {
+        throw std::invalid_argument("log skeleton activity is not registered");
+      }
+      out << ", \"source\": " << *source << ", \"target\": "
+          << *target;
+    }
+    out << '}' << (j + 1 < result.deviations.size() ? ", " : "");
+  }
+  out << "], \"no_dev_total\": " << result.no_dev_total
+      << ", \"no_constr_total\": " << result.no_constr_total
+      << ", \"dev_fitness\": ";
+  write_round_trip_double(out, result.dev_fitness);
+  out << ", \"is_fit\": " << (result.is_fit ? "true" : "false");
+}
+
+// A per-case conformance list written by reference (CaseResultsByReference,
+// round LZ): most cases share their result (Road Traffic Fines' 150,370
+// cases hold 27 distinct log skeleton and 72 Declare results, 40 MB of its
+// 41 MB opening answer), so each distinct result is written once and each
+// entry names its own by position:
+//   {"order": [trace, ...], "results": [{...}, ...], "of_case": [k, ...]}
+// where entry n is the case log.traces[order[n]] ("order" left out when it
+// is n itself) with results[of_case[n]]; the case ids are the answer's
+// "conformance_case_ids" (by trace). `result(out, trace)` writes a trace's
+// result as the full list's entry writes it after its case id.
+template <class WriteResult>
+void write_case_results_by_reference(std::ostream& out, std::size_t count, bool declare,
+                                     WriteResult&& result) {
+  std::unordered_map<std::string, std::size_t> positions;
+  std::vector<const std::string*> results;
+  std::vector<std::size_t> traces(count), of_case(count);
+  bool in_order = true;
+  std::ostringstream text;
+  for (std::size_t n = 0; n < count; ++n) {
+    const auto i = constraint_list_trace(n, count, declare);
+    traces[n] = i;
+    in_order = in_order && i == n;
+    text.str({});
+    result(text, i);
+    const auto [it, inserted] = positions.emplace(std::move(text).str(), results.size());
+    if (inserted) results.push_back(&it->first);
+    of_case[n] = it->second;
+  }
+  out << '{';
+  if (!in_order) {
+    out << "\"order\": [";
+    for (std::size_t n = 0; n < count; ++n) out << (n != 0 ? ", " : "") << traces[n];
+    out << "], ";
+  }
+  out << "\"results\": [";
+  for (std::size_t k = 0; k < results.size(); ++k) out << (k != 0 ? ", {" : "{") << *results[k] << '}';
+  out << "], \"of_case\": [";
+  for (std::size_t n = 0; n < count; ++n) out << (n != 0 ? ", " : "") << of_case[n];
+  out << "]}";
+}
+
 void write_log_skeleton_conformance(
     std::ostream& out, const EventLog& log,
     const std::vector<LogSkeletonConformance>& conformance,
-    const DirectlyFollowsGraph& graph) {
+    const DirectlyFollowsGraph& graph, bool by_reference = false) {
+  if (by_reference) {
+    write_case_results_by_reference(out, conformance.size(), false, [&](std::ostream& text, std::size_t i) {
+      write_log_skeleton_result(text, conformance[i], graph);
+    });
+    return;
+  }
   out << '[';
   for (std::size_t n = 0; n < conformance.size(); ++n) {
     const auto i = constraint_list_trace(n, conformance.size());
-    const auto& result = conformance[i];
     out << "{\"case_id\": ";
     write_json_string(out, log.traces[i].case_id);
-    out << ", \"deviations\": [";
-    for (std::size_t j = 0; j < result.deviations.size(); ++j) {
-      const auto& deviation = result.deviations[j];
-      out << "{\"constraint\": ";
-      write_json_string(out, deviation.constraint);
-      if (deviation.constraint == "activ_freq") {
-        const auto id = graph.activity_id(deviation.activity);
-        if (!id) {
-          throw std::invalid_argument(
-              "log skeleton activity is not registered: " +
-              deviation.activity);
-        }
-        out << ", \"activity\": " << *id
-            << ", \"observed_frequency\": "
-            << deviation.observed_frequency << ", \"allowed_frequencies\": [";
-        for (std::size_t k = 0; k < deviation.allowed_frequencies.size(); ++k) {
-          out << deviation.allowed_frequencies[k]
-              << (k + 1 < deviation.allowed_frequencies.size() ? ", " : "");
-        }
-        out << ']';
-      } else {
-        const auto source = graph.activity_id(deviation.relation.source);
-        const auto target = graph.activity_id(deviation.relation.target);
-        if (!source || !target) {
-          throw std::invalid_argument("log skeleton activity is not registered");
-        }
-        out << ", \"source\": " << *source << ", \"target\": "
-            << *target;
-      }
-      out << '}' << (j + 1 < result.deviations.size() ? ", " : "");
-    }
-    out << "], \"no_dev_total\": " << result.no_dev_total
-        << ", \"no_constr_total\": " << result.no_constr_total
-        << ", \"dev_fitness\": ";
-    write_round_trip_double(out, result.dev_fitness);
-    out << ", \"is_fit\": " << (result.is_fit ? "true" : "false") << '}'
-        << (n + 1 < conformance.size() ? ", " : "");
+    out << ", ";
+    write_log_skeleton_result(out, conformance[i], graph);
+    out << '}' << (n + 1 < conformance.size() ? ", " : "");
   }
   out << ']';
 }
@@ -597,41 +653,57 @@ void write_declare_deviation_rules(std::ostream& out,
   out << ']';
 }
 
+// One case's Declare result without its trace index and case id: from
+// "deviations" to "is_fit", as the list's entry writes it after "case_id".
+void write_declare_result(std::ostream& out, const DeclareConformance& result,
+                          const DirectlyFollowsGraph& graph,
+                          const std::map<DeclareRuleKey, std::size_t>* rule_positions) {
+  out << "\"deviations\": [";
+  for (std::size_t j = 0; j < result.deviations.size(); ++j) {
+    const auto& deviation = result.deviations[j];
+    if (j != 0) out << ", ";
+    if (rule_positions != nullptr) {
+      out << rule_positions->at(declare_rule_key(deviation));
+      continue;
+    }
+    out << "{\"template\": ";
+    write_json_string(out, deviation.template_name);
+    if (deviation.binary) {
+      out << ", \"source\": " << *graph.activity_id(deviation.first)
+          << ", \"target\": " << *graph.activity_id(deviation.second);
+    } else {
+      out << ", \"activity\": " << *graph.activity_id(deviation.first);
+    }
+    out << '}';
+  }
+  out << "], \"no_constr_total\": " << result.no_constr_total
+      << ", \"no_dev_total\": " << result.no_dev_total
+      << ", \"dev_fitness\": ";
+  write_round_trip_double(out, result.dev_fitness);
+  out << ", \"is_fit\": " << (result.is_fit ? "true" : "false");
+}
+
 void write_declare_conformance(
     std::ostream& out, const EventLog& log,
     const std::vector<DeclareConformance>& conformance,
     const DirectlyFollowsGraph& graph,
-    const std::map<DeclareRuleKey, std::size_t>* rule_positions = nullptr) {
+    const std::map<DeclareRuleKey, std::size_t>* rule_positions = nullptr,
+    bool by_reference = false) {
+  if (by_reference) {
+    write_case_results_by_reference(out, conformance.size(), true, [&](std::ostream& text, std::size_t i) {
+      write_declare_result(text, conformance[i], graph, rule_positions);
+    });
+    return;
+  }
   out << '[';
   for (std::size_t n = 0; n < conformance.size(); ++n) {
     const auto i = constraint_list_trace(n, conformance.size(), true);
-    const auto& result = conformance[i];
     if (n != 0) out << ", ";
     out << "{\"trace_index\": " << i << ", \"case_id\": ";
     write_json_string(out, log.traces[i].case_id);
-    out << ", \"deviations\": [";
-    for (std::size_t j = 0; j < result.deviations.size(); ++j) {
-      const auto& deviation = result.deviations[j];
-      if (j != 0) out << ", ";
-      if (rule_positions != nullptr) {
-        out << rule_positions->at(declare_rule_key(deviation));
-        continue;
-      }
-      out << "{\"template\": ";
-      write_json_string(out, deviation.template_name);
-      if (deviation.binary) {
-        out << ", \"source\": " << *graph.activity_id(deviation.first)
-            << ", \"target\": " << *graph.activity_id(deviation.second);
-      } else {
-        out << ", \"activity\": " << *graph.activity_id(deviation.first);
-      }
-      out << '}';
-    }
-    out << "], \"no_constr_total\": " << result.no_constr_total
-        << ", \"no_dev_total\": " << result.no_dev_total
-        << ", \"dev_fitness\": ";
-    write_round_trip_double(out, result.dev_fitness);
-    out << ", \"is_fit\": " << (result.is_fit ? "true" : "false") << '}';
+    out << ", ";
+    write_declare_result(out, conformance[i], graph, rule_positions);
+    out << '}';
   }
   out << ']';
 }
@@ -4605,6 +4677,15 @@ CompactAnalysisLists::~CompactAnalysisLists() {
   t_compact_analysis_lists = previous_;
 }
 
+CaseResultsByReference::CaseResultsByReference(bool by_reference)
+    : previous_(t_case_results_by_reference) {
+  t_case_results_by_reference = previous_ || by_reference;
+}
+
+CaseResultsByReference::~CaseResultsByReference() {
+  t_case_results_by_reference = previous_;
+}
+
 AnalysisBatchFrameReferences::AnalysisBatchFrameReferences(bool frame)
     : previous_(t_batch_frame_references) {
   t_batch_frame_references = previous_ || frame;
@@ -5222,9 +5303,25 @@ void write_analysis_json(std::ostream& out,
     out << ",\n  \"log_skeleton\": ";
     write_log_skeleton_model(out, *log_skeleton, graph);
   }
+  // Asked for (CaseResultsByReference), the compact per-case lists name
+  // each case's result by position among the distinct ones, and the case
+  // ids are written once (round LZ).
+  const bool by_reference = t_compact_analysis_lists && t_case_results_by_reference;
+  const bool skeleton_by_reference = by_reference && log_skeleton_conformance != nullptr &&
+                                     log_skeleton_conformance->size() == log.traces.size();
+  const bool declare_by_reference = by_reference && declare_conformance != nullptr &&
+                                    declare_conformance->size() == log.traces.size();
+  if (skeleton_by_reference || declare_by_reference) {
+    out << ",\n  \"conformance_case_ids\": [";
+    for (std::size_t i = 0; i < log.traces.size(); ++i) {
+      if (i != 0) out << ", ";
+      write_json_string(out, log.traces[i].case_id);
+    }
+    out << ']';
+  }
   if (log_skeleton_conformance != nullptr) {
     out << ",\n  \"log_skeleton_conformance\": ";
-    write_log_skeleton_conformance(out, log, *log_skeleton_conformance, graph);
+    write_log_skeleton_conformance(out, log, *log_skeleton_conformance, graph, skeleton_by_reference);
   }
   if (declare != nullptr) {
     out << ",\n  \"declare\": ";
@@ -5240,7 +5337,7 @@ void write_analysis_json(std::ostream& out,
     }
     out << ",\n  \"declare_conformance\": ";
     write_declare_conformance(out, log, *declare_conformance, graph,
-                              t_compact_analysis_lists ? &rule_positions : nullptr);
+                              t_compact_analysis_lists ? &rule_positions : nullptr, declare_by_reference);
   }
   if (footprints != nullptr) {
     out << ",\n  \"footprints\": ";

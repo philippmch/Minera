@@ -7332,6 +7332,9 @@ export function isMineraExport(value: unknown): value is MineraExport {
       !Number.isSafeInteger(data.event_count) || data.event_count < 0) {
     return false;
   }
+  // A per-case list still named by reference (compact-analysis.ts) is no list.
+  if ((data.log_skeleton_conformance !== undefined && !Array.isArray(data.log_skeleton_conformance)) ||
+      (data.declare_conformance !== undefined && !Array.isArray(data.declare_conformance))) return false;
   const activityCount = data.activities.length;
   const traceCount = data.trace_count;
   const validPetriProjection = (net: unknown, decoration: unknown): boolean => {

@@ -545,8 +545,9 @@ EventTable xes_frame_typed_dtypes(const EventTable& table, bool polars) {
   EventTable typed = table;
   std::vector<std::string> dtypes;
   for (std::size_t column = 0; column < table.columns.size(); ++column) {
-    detail::XesFrameDtype dtype{};
-    if (!detail::xes_frame_cells(table, column, polars, &dtype, true)) return typed;
+    const auto scanned = detail::xes_frame_dtype(table, column, true);
+    if (!scanned) return typed;
+    const auto dtype = *scanned;
     using D = detail::XesFrameDtype;
     switch (dtype) {
       case D::kDatetime: dtypes.emplace_back(polars ? "Datetime(time_unit='us', time_zone='UTC')" : "datetime64[us, UTC]"); break;

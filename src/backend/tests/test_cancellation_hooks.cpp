@@ -23,6 +23,7 @@
 #include "minera/xes_event_log_importer.hpp"
 #include "minera/xes_export.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -85,9 +86,20 @@ void check_hook(const char* name, Options options, Call call, std::size_t fire_a
 
 // A client that disconnects `after` into a long run: the call must still be
 // running then (it throws, so it had not finished) and stop within a second.
+// `within_run` (the loads, which later rounds keep making faster): the
+// disconnect comes at most a third into a run without a callback, timed
+// first (round LZ: LY's CSV reader read the 400,000 rows in 0.85 s on macOS
+// CI, so a disconnect at 0.8 s found it finishing).
 template <class Options, class Call>
 void check_disconnect(const char* name, Options options, Call call,
-                      std::chrono::milliseconds after = std::chrono::milliseconds(150)) {
+                      std::chrono::milliseconds after = std::chrono::milliseconds(150),
+                      bool within_run = false) {
+  if (within_run) {
+    const auto begun = Clock::now();
+    (void)call(options);
+    const auto run = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - begun);
+    after = std::min(after, run / 3);
+  }
   const auto started = Clock::now();
   const auto disconnected = started + after;
   options.cancelled = [disconnected] { return Clock::now() >= disconnected; };
@@ -213,12 +225,12 @@ int main() {
     check_disconnect("CSV import (400,000 rows)", minera::CsvImportOptions{}, [&](const minera::CsvImportOptions& o) {
       std::istringstream input(big_csv);
       return minera::import_csv_event_data(input, o).log.traces.size();
-    }, std::chrono::milliseconds(800));
+    }, std::chrono::milliseconds(800), true);
     const auto big_xes = random_xes(200000, 14);
     check_disconnect("XES import (200,000 events)", minera::XesImportOptions{}, [&](const minera::XesImportOptions& o) {
       std::istringstream input(big_xes);
       return minera::import_xes_event_log(input, o).traces.size();
-    }, std::chrono::milliseconds(300));
+    }, std::chrono::milliseconds(300), true);
     std::istringstream big_xes_input(big_xes);
     // Moved in, as the server moves its import: copying 200,000 events in
     // this -O0 test took most of a second before the first poll (CI flake).

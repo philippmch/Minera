@@ -16476,6 +16476,90 @@ profile and transition system 2.1 s and Declare 1.1 s of Road Traffic's
 open; label split / link analysis answers; DuckDB copy; XES frame column
 typing; Declare's `frame_case_np_unique_groups`.
 
+Round LZ, the forty-sixth usability round: a big log's opening answer
+shrinks, and XES opens skip work they did not need (OCEL/performance line,
+beside LM-C28). LY's CI run 50679935654: parity verifier, frontend and
+Python jobs green, the three native builds still running when LZ started.
+
+- The opening answer (POST /api/mine with include_traces=false) of Road
+  Traffic Fines was 41 MB, 40 MB of it the per-case log skeleton (17.6 MB)
+  and Declare (22.2 MB) lists: 150,370 cases holding 27 and 72 distinct
+  results. With `case_results_by_reference=true` (the app sends it beside
+  include_traces=false) each list is written as
+  `{"order"?: [trace...], "results": [{...}], "of_case": [k...]}`: each
+  distinct result once (its fields after the case id, as the full list
+  writes them; Declare's deviations as LK's rule positions), each entry
+  naming its own by position, "order" only where the list's own order is
+  not the traces' (an XES frame's case-id order), and the case ids once in
+  "conformance_case_ids" (by trace). `expandCompactAnalysis`
+  (compact-analysis.ts) puts the lists back as the complete answer writes
+  them, key for key, each case with its own deviations list (rules shared);
+  a reference that names nothing leaves the list an object, which
+  `isMineraExport` now refuses. Road Traffic's answer 41 -> 2.7 MB (read +
+  expanded in the app 163 -> 61 ms); BPIC 2017 applications XES 18.2 ->
+  11.4 MB; the 150,000-case log with five further columns 38.7 -> 2.5 MB.
+  Without the field (other API callers, the replayed fixtures,
+  the server tests that read these lists) and with include_traces=true the
+  lists are as before; another value is refused (400).
+  - json_export.cpp: `write_log_skeleton_result` / `write_declare_result`
+    write one case's result, `write_case_results_by_reference` dedupes
+    their text; `CaseResultsByReference` (analysis_json_traces.hpp) beside
+    `CompactAnalysisLists`.
+- XES opens: the frame column checks (`check_xes_frame_columns`, Declare's
+  `xes_frame_typed_dtypes`, `frame_default_columns_check`) read only each
+  column's dtype, but built every cell (a copied string per text cell)
+  through `xes_frame_cells`. `xes_frame_dtype` runs its first pass alone
+  (`xes_frame_scan`, xes_frame_typed.hpp). `check_xes_frame_dfg_source`
+  keeps its verdict per table and keys for the rest of the mine
+  (`XesFrameDtypeMemo::dfg_checks`): the process map and the eventually-
+  follows graph each built the case column's Python cells. pandas' default
+  eventually-follows graph without a start_timestamp column returns before
+  typing the time and case columns (it always gave the log graph there).
+  BPIC 2017's "Performance and resources" stage 3.2 -> 2.4 s; the open as a
+  whole moves less (16.1 -> 15.9 s): the decorations and Declare that run
+  beside it take the freed cores.
+- Model decorations (model_decoration.cpp): each transition's arcs are
+  built once (were a vector per firing), each event's time read once per
+  case (was up to three times), only the places a case used are emptied
+  before the next (was every place's queue), small arc weights move in
+  machine integers. Road Traffic's Inductive net decoration 0.44 -> 0.27 s
+  (driver on the log, same counts and waits to the last bit on Road
+  Traffic and BPIC 2017); BPIC 2017's are the replay itself (one variant a
+  case) and stay ~1.1 s.
+
+- LY's macOS CI run failed `minera_cancellation_hooks_tests`: LY's CSV
+  reader read the 400,000 rows in 0.85 s there, so the disconnect at 0.8 s
+  found the import finishing ("finished first"). The two import checks
+  now time a run without a callback first and disconnect at most a third
+  into it (`check_disconnect(..., within_run = true)`); the XES source
+  build moves its log in and keeps its fixed 0.2 s.
+
+Measuring: this container's wall times swung +-1 s between identical runs
+of a 7-8 s open (CPU time too), so each change was timed on its own call in
+a driver (round-lz harness) and the whole opens only checked for answers.
+
+Full build, ctest 829/829, fixture replay 2,673 unchanged, vitest
+11,327/11,327, tsc clean.
+
+Checks: `minera_review_lz_tests` (xes_frame_dtype gives xes_frame_cells'
+dtype or nullopt on 20 column kinds, with and without big ints, pandas and
+Polars, short rows); `minera_server_review_lz_tests` (CSV and XES: without
+the field the lists are as before, with it the case ids once and both
+lists by reference with fewer results than cases, expanded they read as
+the complete answer's, "order" only on the XES frame, include_traces=true
+keeps the lists, another value 400); usability-lz.test.ts (expansion key
+for key, own deviations lists, broken references refused, file and
+envelope, download as the complete answer).
+
+Next round (MA): Declare's `frame_case_np_unique_groups` (0.8 s of BPIC
+2017's open, a fast path for all-text case ids), the decorations' replay
+on logs of one case a variant (the conformance stage replays the same
+variants again), CSV row building (glibc grows thread heaps with an
+mprotect per 128 KiB: 1.4 s of CPU in this sandbox's syscalls, likely far
+less on macOS), Temporal profile + transition system ~1-2 s of both opens,
+label split / link analysis answers, DuckDB copy.
+
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

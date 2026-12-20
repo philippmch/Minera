@@ -143,16 +143,16 @@ inline std::optional<std::string> xes_frame_value_repr(const EventAttribute& val
 // How pandas types the column (round GM: `dtype`, when given).
 enum class XesFrameDtype { kDatetime, kString, kInt, kFloat, kBool, kObject, kNoneObject, kNaNFloat };
 
-//
-// `big_ints` (round GX): ints past INT64_MAX (an XES uint64 cell) are typed
-// as pandas types them: a column of such ints alone is uint64 (each an int),
-// beside floats or gaps float64, beside a negative int an object column of
-// ints; the cells keep the decimal text of each such int.
-inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& table, std::size_t column, bool polars,
-                                                           XesFrameDtype* dtype_out = nullptr, bool big_ints = false) {
-  enum class Cell { kGap, kNone, kDict, kDate, kText, kInt, kFloat, kBool };
-  std::vector<Cell> kinds;
-  kinds.reserve(table.rows.size());
+
+// Each cell's kind as xes_frame_scan reads it.
+enum class XesFrameCellKind { kGap, kNone, kDict, kDate, kText, kInt, kFloat, kBool };
+
+// xes_frame_cells' first pass: each cell's kind (into `kinds_out` when
+// given) and the column's dtype; nullopt for kinds outside the model.
+inline std::optional<XesFrameDtype> xes_frame_scan(const EventTable& table, std::size_t column, bool big_ints,
+                                                   std::vector<XesFrameCellKind>* kinds_out) {
+  using Cell = XesFrameCellKind;
+  if (kinds_out) kinds_out->reserve(table.rows.size());
   bool gap = false, none = false, dict = false, date = false, text = false, integer = false, real = false,
        boolean = false, above_int64 = false, negative_int = false, beyond_64 = false;
   // pandas' inference stops checking the ints' range once it met a None
@@ -229,7 +229,7 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
       case Cell::kFloat: real = true; break;
       case Cell::kBool: boolean = true; break;
     }
-    kinds.push_back(kind);
+    if (kinds_out) kinds_out->push_back(kind);
   }
   using Dtype = XesFrameDtype;
   const int families = int(dict) + int(date) + int(text) + int(integer || real) + int(boolean);
@@ -241,6 +241,30 @@ inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& ta
   else if (beyond_64 || (above_int64 && negative_int && (range_conflict || !none))) dtype = Dtype::kObject;
   else if (integer || real) dtype = real || gap || none ? Dtype::kFloat : Dtype::kInt;
   else dtype = gap || none ? Dtype::kObject : Dtype::kBool;
+  return dtype;
+}
+
+// How pandas types an XES frame column (xes_frame_cells' `dtype` alone,
+// without building its cells: round LZ, the column checks of BPIC 2017's
+// open built every cell of each column only to read its type); nullopt
+// where xes_frame_cells gives nullopt.
+inline std::optional<XesFrameDtype> xes_frame_dtype(const EventTable& table, std::size_t column,
+                                                    bool big_ints = false) {
+  return xes_frame_scan(table, column, big_ints, nullptr);
+}
+
+// `big_ints` (round GX): ints past INT64_MAX (an XES uint64 cell) are typed
+// as pandas types them: a column of such ints alone is uint64 (each an int),
+// beside floats or gaps float64, beside a negative int an object column of
+// ints; the cells keep the decimal text of each such int.
+inline std::optional<std::vector<PlusCell>> xes_frame_cells(const EventTable& table, std::size_t column, bool polars,
+                                                           XesFrameDtype* dtype_out = nullptr, bool big_ints = false) {
+  using Cell = XesFrameCellKind;
+  using Dtype = XesFrameDtype;
+  std::vector<Cell> kinds;
+  const auto scanned = xes_frame_scan(table, column, big_ints, &kinds);
+  if (!scanned) return std::nullopt;
+  const Dtype dtype = *scanned;
   if (dtype_out) *dtype_out = dtype;
   std::vector<PlusCell> cells;
   cells.reserve(table.rows.size());

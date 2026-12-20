@@ -4707,10 +4707,73 @@ std::optional<minera::FrameDfgStartOrder> session_frame_dfg_order(const minera::
 // Polars copy) with the default case and activity keys and `timestamp_key`;
 // false when the frame is outside the model (no check run).
 
+// The frame dtypes check_xes_frame_columns reads off every column, kept for
+// the rest of one mine on its thread (round LP: the mine's process map and
+// eventually-follows graph each typed every column of BPIC 2017's XES
+// frame, a second apiece). The source's table stays put while the mine
+// holds it.
+// check_xes_frame_dfg_source's verdict on a table and keys: the error it
+// raised, nullopt when it passed.
+struct XesFrameDfgCheck {
+  const minera::EventTable* table = nullptr;
+  std::size_t rows = 0;
+  std::optional<std::string> activity_key, timestamp_key;
+  std::optional<std::string> error;
+};
+struct XesFrameDtypeMemo {
+  const minera::EventTable* table = nullptr;
+  std::size_t rows = 0;
+  bool polars = false;
+  bool in_model = false;
+  std::vector<std::string> dtypes;
+  std::vector<XesFrameDfgCheck> dfg_checks;
+};
+thread_local XesFrameDtypeMemo* xes_frame_dtype_memo = nullptr;
+
+struct XesFrameDtypeMemoScope {
+  XesFrameDtypeMemo memo;
+  XesFrameDtypeMemo* previous = xes_frame_dtype_memo;
+  XesFrameDtypeMemoScope() { xes_frame_dtype_memo = &memo; }
+  ~XesFrameDtypeMemoScope() { xes_frame_dtype_memo = previous; }
+  XesFrameDtypeMemoScope(const XesFrameDtypeMemoScope&) = delete;
+  XesFrameDtypeMemoScope& operator=(const XesFrameDtypeMemoScope&) = delete;
+};
+
 // get_dfg_graph's sort of read_xes' frame after the column checks: an object
 // case column pandas cannot order raises Categorical's TypeError.
+void check_xes_frame_dfg_source_once(const minera::ActiveEventSource* source,
+                                     const std::optional<std::string>& activity_key,
+                                     const std::optional<std::string>& timestamp_key);
+
 void check_xes_frame_dfg_source(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                                 const std::optional<std::string>& timestamp_key) {
+  // Within one mine (XesFrameDtypeMemoScope) a check of the same table and
+  // keys gives its first verdict again (round LZ: the process map and the
+  // eventually-follows graph each read BPIC 2017's case column, 0.3 s
+  // apiece).
+  auto* memo = xes_frame_dtype_memo;
+  const auto* table = source && memo ? source->checked_table_if_available() : nullptr;
+  if (!table) return check_xes_frame_dfg_source_once(source, activity_key, timestamp_key);
+  for (const auto& verdict : memo->dfg_checks)
+    if (verdict.table == table && verdict.rows == table->rows.size() && verdict.activity_key == activity_key &&
+        verdict.timestamp_key == timestamp_key) {
+      if (verdict.error) throw std::invalid_argument(*verdict.error);
+      return;
+    }
+  XesFrameDfgCheck verdict{table, table->rows.size(), activity_key, timestamp_key, std::nullopt};
+  try {
+    check_xes_frame_dfg_source_once(source, activity_key, timestamp_key);
+  } catch (const std::invalid_argument& error) {
+    verdict.error = error.what();
+    memo->dfg_checks.push_back(std::move(verdict));
+    throw;
+  }
+  memo->dfg_checks.push_back(std::move(verdict));
+}
+
+void check_xes_frame_dfg_source_once(const minera::ActiveEventSource* source,
+                                     const std::optional<std::string>& activity_key,
+                                     const std::optional<std::string>& timestamp_key) {
   std::optional<minera::EventTable> keep;
   const minera::EventTable* checked = nullptr;
   if (!check_xes_frame_columns(source, activity_key, timestamp_key, &checked, &keep) || !checked) return;
@@ -4745,29 +4808,6 @@ std::string xes_frame_dfg_case_error(const minera::ActiveEventSource* source, bo
   return {};
 }
 
-// The frame dtypes check_xes_frame_columns reads off every column, kept for
-// the rest of one mine on its thread (round LP: the mine's process map and
-// eventually-follows graph each typed every column of BPIC 2017's XES
-// frame, a second apiece). The source's table stays put while the mine
-// holds it.
-struct XesFrameDtypeMemo {
-  const minera::EventTable* table = nullptr;
-  std::size_t rows = 0;
-  bool polars = false;
-  bool in_model = false;
-  std::vector<std::string> dtypes;
-};
-thread_local XesFrameDtypeMemo* xes_frame_dtype_memo = nullptr;
-
-struct XesFrameDtypeMemoScope {
-  XesFrameDtypeMemo memo;
-  XesFrameDtypeMemo* previous = xes_frame_dtype_memo;
-  XesFrameDtypeMemoScope() { xes_frame_dtype_memo = &memo; }
-  ~XesFrameDtypeMemoScope() { xes_frame_dtype_memo = previous; }
-  XesFrameDtypeMemoScope(const XesFrameDtypeMemoScope&) = delete;
-  XesFrameDtypeMemoScope& operator=(const XesFrameDtypeMemoScope&) = delete;
-};
-
 bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std::optional<std::string>& activity_key,
                              const std::optional<std::string>& timestamp_key,
                              const minera::EventTable** checked, std::optional<minera::EventTable>* keep,
@@ -4801,11 +4841,12 @@ bool check_xes_frame_columns(const minera::ActiveEventSource* source, const std:
     memo->dtypes = in_model ? dtypes : std::vector<std::string>{};
   };
   for (std::size_t column = remembered ? present.columns.size() : 0; column < present.columns.size(); ++column) {
-    minera::detail::XesFrameDtype dtype{};
-    if (!minera::detail::xes_frame_cells(present, column, polars, &dtype, true)) {
+    const auto scanned = minera::detail::xes_frame_dtype(present, column, true);
+    if (!scanned) {
       remember(false);
       return false;  // outside the model
     }
+    const auto dtype = *scanned;
     using D = minera::detail::XesFrameDtype;
     switch (dtype) {
       case D::kDatetime: dtypes.emplace_back(polars ? "Datetime(time_unit='us', time_zone='UTC')" : "datetime64[us, UTC]"); break;
@@ -5337,6 +5378,10 @@ std::optional<FrameEventuallyFollows> frame_eventually_follows(const minera::Act
     const auto has = [&](const std::string& name) {
       return std::find(table.columns.begin(), table.columns.end(), name) != table.columns.end();
     };
+    // pandas' default graph reads a start_timestamp column: without one
+    // the log graph stands, so its columns are not typed (round LZ: 0.4 s
+    // of BPIC 2017's open).
+    if (!keyed && !polars && !has("start_timestamp")) return std::nullopt;
     const std::string time_key = keyed ? key : std::string("time:timestamp");
     std::optional<minera::detail::XesTypedColumn> times;
     if (has(time_key)) {
@@ -5991,8 +6036,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       return value == "true";
     }();
     const minera::OmitAnalysisTraces omit_traces(!include_traces);
-    // The app's answer also names its long lists by reference (round LK).
+    // The app's answer also names its long lists by reference (round LK),
+    // and on its request its per-case conformance lists too (round LZ).
     const minera::CompactAnalysisLists compact_lists(!include_traces);
+    const bool case_results_by_reference = active_source_supplied(request, "case_results_by_reference") && [&] {
+      const auto value = active_source_field(request, "case_results_by_reference");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("case_results_by_reference expects true or false");
+      return value == "true";
+    }();
+    const minera::CaseResultsByReference case_results(case_results_by_reference);
     // Round LM-C5: the app's open leaves out a CSV row whose time cannot be
     // read instead of refusing the file, and its answer names the rows left
     // out for their time (a deliberate divergence like xes_keep_offsets; the

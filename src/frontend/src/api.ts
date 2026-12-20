@@ -1946,7 +1946,9 @@ async function mineActiveDatasetOnce(
   // loaded on demand by the views that read them (mine-traces.ts). An exact
   // native-control mine sends only the controls the user supplied, as its
   // provenance records them, so it keeps the traces inline.
-  if (options.includeTraces !== true && !hasExactFilters(options)) fields.push(["include_traces", "false"]);
+  // Round LZ: so are the per-case Declare and log skeleton results, each
+  // distinct one sent once (compact-analysis.ts puts them back).
+  if (options.includeTraces !== true && !hasExactFilters(options)) fields.push(["include_traces", "false"], ["case_results_by_reference", "true"]);
   // Round LM-C4: an XES log keeps each time's own offset, so a log written in
   // +01:00/+02:00 reads on its own clock (the reference reads the wall clock
   // and labels it UTC; exact native-control mines keep that).

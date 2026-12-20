@@ -253,6 +253,47 @@ ModelDecoration detail::decorate_model(const EventLog& log, const PetriNet& net,
   // produced by an untimed event; it moves like any other but yields no wait.
   std::vector<std::deque<std::pair<std::optional<ParsedExactTimestamp>, std::uint64_t>>> tokens(
       net.place_count());
+  // The places holding tokens since the case began, emptied before the next
+  // case (round LZ: clearing every place's queue per case, rebuilding each
+  // transition's arcs per firing and reading each event's time up to three
+  // times took most of Road Traffic Fines' 1.3 s of decorations).
+  std::vector<std::size_t> touched;
+  const auto produce = [&](std::size_t place, const std::optional<ParsedExactTimestamp>& instant, std::uint64_t count) {
+    if (tokens[place].empty()) touched.push_back(place);
+    tokens[place].emplace_back(instant, count);
+  };
+  // Each transition's ordinary arcs as the replay fires them: the consumed
+  // ones (weights as TokenInteger) and the produced ones (token counts).
+  struct Produced {
+    std::size_t place;
+    std::uint64_t count;
+  };
+  std::vector<std::vector<PetriReferenceArc>> consumed_arcs(net.transitions().size());
+  std::vector<std::vector<Produced>> produced_arcs(net.transitions().size());
+  for (std::size_t t = 0; t < net.transitions().size(); ++t) {
+    for (auto& arc : petri_reference_arcs(net.transitions()[t], true))
+      if (!arc.negative) consumed_arcs[t].push_back(std::move(arc));
+    for (const auto& arc : petri_reference_arcs(net.transitions()[t], false)) {
+      if (arc.negative || arc.weight == 0) continue;
+      produced_arcs[t].push_back({arc.place, exceeds(arc.weight, std::numeric_limits<std::uint64_t>::max())
+                                                 ? std::numeric_limits<std::uint64_t>::max()
+                                                 : static_cast<std::uint64_t>(arc.weight)});
+    }
+  }
+  // One wait sample per token; samples that would not fit one by one are
+  // kept as a run instead. The wait is the exact gap (timedelta seconds), not
+  // a difference of epoch doubles.
+  const auto sample = [&](std::size_t place, const std::optional<ParsedExactTimestamp>& produced,
+                          const std::optional<ParsedExactTimestamp>& now, std::uint64_t taken) {
+    const auto measured = produced && now ? wait_seconds(*produced, *now) : std::optional<double>{};
+    if (!measured) return;
+    const double wait = *measured;
+    if (wait_runs[place].empty() && taken <= kExpandedWaitSamples - waits[place].size())
+      waits[place].insert(waits[place].end(), taken, wait);
+    else
+      wait_runs[place].emplace_back(wait, taken);
+  };
+  std::vector<std::optional<ParsedExactTimestamp>> instants;
 
   for (std::size_t i = 0; i < log.traces.size(); ++i) {
     const auto& sequence = firing[variant_of[i]];
@@ -260,78 +301,75 @@ ModelDecoration detail::decorate_model(const EventLog& log, const PetriNet& net,
     ++result.decorated_traces;
     const auto& trace = log.traces[i];
 
-    for (auto& queue : tokens) queue.clear();
+    for (const auto place : touched) tokens[place].clear();
+    touched.clear();
 
+    // Each event's instant, read once.
+    instants.clear();
+    for (const auto& event : trace.events)
+      instants.push_back(exact_instant(selected_timestamp(event, timestamp_attribute)));
     // The initial token carries the case's first instant, so its wait in the
     // source measures delay before the process starts moving, not the span
     // back to some epoch.
     std::optional<ParsedExactTimestamp> first_instant;
-    for (const auto& event : trace.events) {
-      first_instant = exact_instant(
-          selected_timestamp(event, timestamp_attribute));
-      if (first_instant) break;
-    }
+    for (const auto& instant : instants)
+      if (instant) {
+        first_instant = instant;
+        break;
+      }
     std::optional<ParsedExactTimestamp> last_instant;
-    for (auto it = trace.events.rbegin(); it != trace.events.rend(); ++it) {
-      last_instant = exact_instant(
-          selected_timestamp(*it, timestamp_attribute));
-      if (last_instant) break;
-    }
-    tokens[net.source()].emplace_back(first_instant, 1);
+    for (auto it = instants.rbegin(); it != instants.rend(); ++it)
+      if (*it) {
+        last_instant = *it;
+        break;
+      }
+    produce(net.source(), first_instant, 1);
 
     // One firing list per consumed event — fired at that event's instant, or
     // untimed (yielding no wait samples) when the event has none — then one
     // for the routing to the sink, at the case's last instant.
     for (std::size_t step = 0; step < sequence->size(); ++step) {
-      const auto now = step < trace.events.size()
-                           ? exact_instant(selected_timestamp(
-                                 trace.events[step], timestamp_attribute))
-                           : last_instant;
+      const auto& now = step < instants.size() ? instants[step] : last_instant;
       for (const auto transition_id : (*sequence)[step]) {
         ++result.transition_counts[transition_id];
-        const auto& transition = net.transitions()[transition_id];
         // Each ordinary arc moves its own weight in tokens, as the replay
         // fired it (repeated unit endpoints fold into one arc of that weight).
         // Tokens are kept as runs of equal instants, so a large weight costs
         // one entry, not one per token.
-        for (const auto& arc : petri_reference_arcs(transition, true)) {
-          if (arc.negative) continue;
+        for (const auto& arc : consumed_arcs[transition_id]) {
           const auto place = arc.place;
-          auto remaining = arc.weight;
-          result.place_counts[place] = exceeds(remaining, std::numeric_limits<std::uint64_t>::max() - result.place_counts[place])
+          result.place_counts[place] = exceeds(arc.weight, std::numeric_limits<std::uint64_t>::max() - result.place_counts[place])
               ? std::numeric_limits<std::uint64_t>::max()
-              : result.place_counts[place] + static_cast<std::uint64_t>(remaining);
+              : result.place_counts[place] + static_cast<std::uint64_t>(arc.weight);
           // A clean replay never fires without its tokens; the guard is
           // belt-and-braces against an inconsistent sequence.
+          if (arc.weight.is_small()) {
+            // The usual weight, in machine integers.
+            const auto weight = arc.weight.small_value();
+            std::uint64_t remaining = weight > 0 ? static_cast<std::uint64_t>(weight) : 0;
+            while (remaining > 0 && !tokens[place].empty()) {
+              auto& [produced, count] = tokens[place].front();
+              const std::uint64_t taken = std::min(remaining, count);
+              sample(place, produced, now, taken);
+              remaining -= taken;
+              count -= taken;
+              if (count == 0) tokens[place].pop_front();
+            }
+            continue;
+          }
+          auto remaining = arc.weight;
           while (remaining > 0 && !tokens[place].empty()) {
             auto& [produced, count] = tokens[place].front();
             const std::uint64_t taken = remaining < TokenInteger(count)
                                             ? static_cast<std::uint64_t>(remaining)
                                             : count;
-            const auto measured = produced && now ? wait_seconds(*produced, *now)
-                                                  : std::optional<double>{};
-            if (measured) {
-              // One wait sample per token; samples that would not fit one by
-              // one are kept as a run instead. The wait is the exact gap
-              // (timedelta seconds), not a difference of epoch doubles.
-              const double wait = *measured;
-              if (wait_runs[place].empty() && taken <= kExpandedWaitSamples - waits[place].size())
-                waits[place].insert(waits[place].end(), taken, wait);
-              else
-                wait_runs[place].emplace_back(wait, taken);
-            }
+            sample(place, produced, now, taken);
             remaining = remaining - TokenInteger(taken);
             count -= taken;
             if (count == 0) tokens[place].pop_front();
           }
         }
-        for (const auto& arc : petri_reference_arcs(transition, false)) {
-          if (arc.negative || arc.weight == 0) continue;
-          const auto count = exceeds(arc.weight, std::numeric_limits<std::uint64_t>::max())
-                                 ? std::numeric_limits<std::uint64_t>::max()
-                                 : static_cast<std::uint64_t>(arc.weight);
-          tokens[arc.place].emplace_back(now, count);
-        }
+        for (const auto& arc : produced_arcs[transition_id]) produce(arc.place, now, arc.count);
       }
     }
   }

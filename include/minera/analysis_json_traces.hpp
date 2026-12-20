@@ -43,6 +43,24 @@ class CompactAnalysisLists {
   bool previous_;
 };
 
+// While an instance lives on a thread beside CompactAnalysisLists,
+// analysis_json also writes the per-case log skeleton and Declare lists by
+// reference (round LZ): each distinct result once, each case naming its
+// own by position, the case ids once in "conformance_case_ids". Most cases
+// share their result: Road Traffic Fines' 150,370 cases hold 99 distinct
+// ones, 40 MB of its 41 MB opening answer. The app asks for it
+// (case_results_by_reference=true) and puts the lists back in place.
+class CaseResultsByReference {
+ public:
+  explicit CaseResultsByReference(bool by_reference = true);
+  ~CaseResultsByReference();
+  CaseResultsByReference(const CaseResultsByReference&) = delete;
+  CaseResultsByReference& operator=(const CaseResultsByReference&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // While an instance lives on a thread, analysis_json takes the batches as
 // they are: batches read from a CSV upload's frame (case: trace attributes,
 // @@ columns, typed cells) name the log's trace and event but group by

@@ -192,11 +192,12 @@ inline void frame_default_columns_check(const minera::EventTable& table) {
   minera::EventTable typed = present;
   std::vector<std::string> dtypes;
   for (std::size_t column = 0; column < present.columns.size(); ++column) {
-    minera::detail::XesFrameDtype dtype{};
-    if (!minera::detail::xes_frame_cells(present, column, false, &dtype, true)) {
+    const auto scanned = minera::detail::xes_frame_dtype(present, column, true);
+    if (!scanned) {
       dtypes.clear();
       break;
     }
+    const auto dtype = *scanned;
     using D = minera::detail::XesFrameDtype;
     switch (dtype) {
       case D::kDatetime: dtypes.emplace_back("datetime64[us, UTC]"); break;
