@@ -8,7 +8,8 @@
 // peak, 0.88 GB retained) when its model checks run side by side, and at
 // 6-7 KiB one after another; the estimate uses 7 KiB per event (the server
 // runs the checks one after another when 10 KiB an event passes the budget),
-// and 1 KiB more per event for every further column. The cap
+// and 1 KiB more per event for every further column (more for rows of long
+// text, round LM-C7). The cap
 // refuses a mine whose estimate passes the memory budget (half the physical
 // memory, or the cgroup, address-space (RLIMIT_AS/RLIMIT_DATA) or Windows
 // job-object limit when lower, unless
@@ -60,6 +61,17 @@ constexpr std::uint64_t kMineBytesPerExtraColumn = 1024;
 constexpr std::uint64_t kMineBytesPerEmptyCell = 256;
 // Columns the per-event figure already includes.
 constexpr std::uint64_t kMineBaseColumns = 4;
+// Round LM-C7: long text cells cost more than the KB a column is planned at.
+// Measured on 300,000 events side by side: three further columns of 8
+// characters cost 0.8 KB an event each, of 130 characters 1.5 KB, of 490
+// characters 3.5 KB (a comment column held in the table, the event and its
+// frame copies): about 0.75 KB and 5.6 bytes a character. A CSV row longer
+// than the text its columns are planned for (kMineRowBytesCovered for the
+// four base columns, kMineCellBytesCovered for each further filled one) is
+// planned at kMineBytesPerLongTextByte for every byte beyond.
+constexpr std::uint64_t kMineBytesPerLongTextByte = 6;
+constexpr std::uint64_t kMineRowBytesCovered = 96;
+constexpr std::uint64_t kMineCellBytesCovered = 48;
 
 // 0 means "half of the physical memory" (resolved once, on first use).
 std::uint64_t g_mine_memory_budget = 0;
@@ -127,6 +139,8 @@ struct MineSizeEstimate {
   // table is not planned as if every cell were filled.
   bool cells_counted = false;
   std::uint64_t filled_cells = 0;
+  // CSV only: the bytes of the data rows (round LM-C7), for long text cells.
+  std::uint64_t text_bytes = 0;
   // Further columns a row fills on average (rounded up); every column without counted cells.
   std::uint64_t extra_columns() const {
     if (cells_counted && events != 0) {
@@ -141,6 +155,10 @@ struct MineSizeEstimate {
     std::uint64_t bytes = kMineBytesPerExtraColumn * extra_columns();
     if (cells_counted && events != 0 && columns * events > filled_cells)
       bytes += (kMineBytesPerEmptyCell * (columns * events - filled_cells) + events - 1) / events;
+    if (cells_counted && events != 0) {
+      const auto row = text_bytes / events, covered = kMineRowBytesCovered + kMineCellBytesCovered * extra_columns();
+      if (row > covered) bytes += kMineBytesPerLongTextByte * (row - covered);
+    }
     return bytes;
   }
   // The planned size of a mine with its model checks side by side.
@@ -182,14 +200,14 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
   enum class Quote { kFieldStart, kUnquoted, kQuoted, kQuoteInQuoted };
   auto state = Quote::kFieldStart;
   bool header_done = false, row_has_text = false, row_open = false, field_filled = false;
-  std::size_t field = 0, row_filled = 0;
+  std::size_t field = 0, row_filled = 0, header_end = bytes.size();
   estimate.cells_counted = true;
   const auto end_field = [&] {if (field_filled) ++row_filled; field_filled = false;};
   const auto end_row = [&] {
     end_field();
     ++field;
     if (row_has_text) {
-      if (!header_done) {estimate.columns = field; header_done = true;}
+      if (!header_done) {estimate.columns = field; header_done = true; header_end = i;}
       else {++estimate.events; estimate.filled_cells += std::min<std::uint64_t>(row_filled, estimate.columns);}
     }
     field = 0; row_filled = 0; row_has_text = false; row_open = false;
@@ -220,6 +238,7 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
     if (c != ' ' && c != '\t') row_has_text = field_filled = true;
   }
   if (row_open || state != Quote::kFieldStart) end_row();
+  estimate.text_bytes = bytes.size() > header_end ? bytes.size() - header_end : 0;
   return estimate;
 }
 

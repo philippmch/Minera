@@ -41,12 +41,17 @@ const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|do
 const ACTIVITY_HINT = /activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
 const END_HINT = /end|complete|finish|stop|ende|abschluss/;
+// Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
+// happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
+const PLANNED_HINT = /plan|schedul|target|(^|[^a-z])due([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
+/** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
+export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
 const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
  * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
- * (an end or completion column first); the case a column whose values repeat in runs, with the most different values;
+ * (an end or completion column first, a planned or due one last); the case a column whose values repeat in runs, with the most different values;
  * the activity the text column with few different values and the longest labels. A guess may be wrong; the person
  * confirms it.
  */
@@ -63,7 +68,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   const free = () => columns.filter(column => !taken().has(column.name) && column.filled > 0);
   if (!guess.timestampColumn) {
     const dates = free().filter(column => column.dates >= column.filled * 0.8);
-    const ordered = [...dates].sort((a, b) => Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
+    const ordered = [...dates].sort((a, b) => Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
+      Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     guess.timestampColumn = ordered[0]?.name;
     // Round LM-C5: Unix times ("1293715920") under a time-like name ("created_at", "event_time"); a number column

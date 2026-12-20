@@ -185,8 +185,9 @@ export async function fileWithReadableTimes(file: File, delimiter: string, colum
  * The file (read as UTF-8, or as Windows-1252 when it is not UTF-8) written
  * through `rewrite` a few megabytes at a time: each piece of whole records goes
  * through it behind the header line, and the header it writes is kept once.
+ * The new file is named `name` (the file's own name by default).
  */
-async function fileRewrittenInPieces(file: File, rewrite: (text: string) => string): Promise<File> {
+export async function fileRewrittenInPieces(file: File, rewrite: (text: string) => string, name = file.name): Promise<File> {
   const reader = (await utf8TableFile(file)).stream().pipeThrough(new TextDecoderStream()).getReader();
   const parts: string[] = [];
   let carry = "", header: string | null = null;
@@ -211,7 +212,7 @@ async function fileRewrittenInPieces(file: File, rewrite: (text: string) => stri
     carry = carry.slice(end);
   }
   take(carry);
-  return new File(parts, file.name, {type: file.type || "text/csv", lastModified: file.lastModified});
+  return new File(parts, name, {type: file.type || "text/csv", lastModified: file.lastModified});
 }
 
 /** The file with its zone-named times written with offsets. */

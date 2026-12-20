@@ -3,6 +3,7 @@ import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { untimedRowsText } from "./untimed-rows";
+import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
@@ -154,6 +155,7 @@ import {
   checkModel,
   decideModel,
   mineActiveDataset,
+  MineLimitError,
   requestOcelDiscovery,
   type FilterOptions,
   type TimeFilterMode,
@@ -213,6 +215,9 @@ export default function App() {
   const [objectTypeParent, setObjectTypeParent] = useState<{ file: File; name: string; type: string } | null>(null);
   const [ocelDataset, setOcelDataset] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Round LM-C7: a log the backend refused for its size offers a sample of its cases (shown with that error only).
+  const [sampleOffer, setSampleOffer] = useState<{error: string; label: string; open: () => void} | null>(null);
+  const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions} | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
@@ -273,6 +278,8 @@ export default function App() {
     clock?: LogClock;
     /** Round LM-C5: the CSV rows the first open left out for their time. */
     untimedRows?: UntimedRows;
+    /** Round LM-C7: the sample of the cases opened in place of a log too large for the backend. */
+    sample?: LogSample;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -554,6 +561,10 @@ export default function App() {
 
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
     reopenTab.current = null;
+    // Round LM-C7: "Open 40% of the cases" passes the whole log here once more, to be sampled before the open.
+    const sampling = pendingSample.current?.whole === picked ? pendingSample.current : null;
+    pendingSample.current = null;
+    setSampleOffer(null);
     const fromObjectType = objectTypeOpen.current?.log === picked ? objectTypeOpen.current : null;
     objectTypeOpen.current = null;
     setObjectTypeParent(fromObjectType ? { file: fromObjectType.parent, name: fromObjectType.parentName, type: fromObjectType.type } : null);
@@ -564,17 +575,21 @@ export default function App() {
     setTool(null);
     setColumnChoice(null);
     setPendingSourceFile(picked);
-    setMiningLabel(`Opening ${picked.name}…`);
+    setMiningLabel(sampling ? `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
     const {ticket, controller, cancelsSettled} = beginSourceLoad();
     const accepts = () => sourceRequest.current?.controller === controller && sourceGate.current.accepts(ticket, controller.signal);
     let csvHeader: string | null = null, usedDelimiter: string | undefined;
     // The file as opened (decompressed, re-encoded as UTF-8): Source inspector gets this one after a column error.
     let opened: File = picked;
+    // The file and options of the upload, for a sample of its cases should the backend refuse it for its size.
+    let posted: {file: File; options: MineOptions} | null = null, sampled: File | null = null;
     setInspectableFile(null);
     (async () => {
       // pm4py's OCEL XML/SQLite files become OCEL JSON and gzip CSV is
       // decompressed first, so neither reaches the CSV/XES path.
-      let file = opened = await openableLogFile(picked, controller.signal);
+      let file = opened = sampling
+        ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate)
+        : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
       // through the local backend, and other files are mined as event logs.
@@ -673,6 +688,7 @@ export default function App() {
         const sha256 = await miningSourceHash(file);
         await cancelsSettled;
         if (!accepts()) return;
+        posted = {file, options};
         // Posted (so a cancel names it) only once the upload leaves, after any wait for a canceled mine.
         const result = await mineActiveDataset(file, {...options, waitForCanceledMine: true, onPosting: () => {if (sourceRequest.current?.controller === controller) sourceRequest.current.posted = true;}}, controller.signal);
         if (!accepts()) return;
@@ -697,18 +713,32 @@ export default function App() {
           span: analysis ? logSpan(analysis) : null,
           clock: analysis ? dataClock(analysis) : undefined,
           untimedRows: analysis?.trace_summary?.untimed_rows,
+          sample: logSampleOf(sampled),
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
         setFiltersActive(false); setAppliedFilters(null);
         setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}
-        if (analysis) rememberLastLog(restored, picked, xesActivityAttribute, xesOptions, miningOptions); else forgetTabLog();
+        // A sample is kept as itself: the whole log would be refused again on a reload.
+        if (analysis) rememberLastLog(restored, sampled ?? picked, xesActivityAttribute, xesOptions, miningOptions); else forgetTabLog();
         // Applied: the backend may now release the previous session it kept for a cancel.
         void acknowledgeMiningRequest(ticket.request_id);
     })()
       .catch((cause: Error) => {
-        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); setError(`Could not load ${picked.name}: ${message}`); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name)) setTool("active-source");}
+        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name)) setTool("active-source");
+          // Round LM-C7: too large for the backend: offer the share of the cases that fits.
+          const upload = posted;
+          if (cause instanceof MineLimitError && upload && upload.options.miningInputFormat !== "table" && samplesLog(upload.file.name)) {
+            const estimate: MineLimitEstimate = {events: cause.estimatedEvents, bytes: cause.estimatedBytes, budgetBytes: cause.memoryBudgetBytes, maxEvents: cause.maxMineEvents, limit: cause.limit};
+            const share = sampleShare(estimate);
+            const {miningRequestId: _request, ...options} = upload.options;
+            if (share !== null) setSampleOffer({error: shown, label: sampleOfferLabel(estimate, share), open: () => {
+              pendingSample.current = {whole: upload.file, share, estimate, options};
+              setError(null);
+              loadFile(upload.file, xesActivityAttribute, xesOptions, options);
+            }});
+          }}
       })
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; ocelRequest.current = null; setMining(false);}});
   };
@@ -1272,6 +1302,7 @@ export default function App() {
       ocelWorkspace,
     );
   }
+  const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <> <button className="btn-ghost landing-inspect" onClick={sampleOffer.open}>{sampleOffer.label}</button></> : null;
   const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} /> : null;
   if (!data || !layouts) {
     return (
@@ -1285,6 +1316,7 @@ export default function App() {
           onOpenPalette={() => setPaletteOpen(true)}
           error={error}
           onOpenInInspector={inspectableFile && error?.endsWith("Choose the columns in Source inspector.") ? () => {const file = inspectableFile; setInspectableFile(null); setError(null); setPendingSourceFile(file); setTool("active-source");} : undefined}
+          errorAction={sampleButton}
           mining={mining}
           onCancel={cancelSourceLoad}
           progress={miningProgress}
@@ -1309,7 +1341,7 @@ export default function App() {
         summary={view.summary}
         actions={exportable ? exportToggle : undefined}
       />
-      {error && <div className="error-banner" role="alert">{error}</div>}
+      {error && <div className="error-banner" role="alert">{error}{sampleButton}</div>}
       {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {data.dataset}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
@@ -1324,6 +1356,9 @@ export default function App() {
             lists or maps, which have no one value per event; save them as text columns to keep them.
           </p>
         </div>
+      )}
+      {source && !mining && shownTab === "log" && source.sample && (
+        <div className="lifecycle-steps-notice" role="status"><p>{sampleNotice(source.sample)}</p></div>
       )}
       {source && !mining && shownTab === "log" && untimedRowsText(source.untimedRows) && (
         <div className="lifecycle-steps-notice" role="status"><p>{untimedRowsText(source.untimedRows)} The other events opened; correct those times in the file to include them.</p></div>

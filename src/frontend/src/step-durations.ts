@@ -6,6 +6,7 @@
 // which mixes the work of the next step into the wait before it.
 import type { MineraExport, Trace } from "./types";
 import { parseTime, type CaseDuration } from "./timing-overview";
+import { plannedColumnName } from "./csv-column-guess";
 
 /** Where a log's step start times come from. */
 export type StartSource =
@@ -91,8 +92,9 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     const dayFirst = dayFirstColumn(cells);
     const readable = cells.filter(cell => Number.isFinite(parseStartTime(cell, dayFirst))).length;
     if (readable < cells.length * 0.8) continue;
-    // Prefer the name that says start most plainly.
-    const score = readable + (/start/i.test(key) ? 1e9 : 0);
+    // Prefer the name that says start most plainly; a planned start ("Planned Start" beside "Actual Start") last
+    // (round LM-C7: steps measured from the plan took two hours instead of thirty minutes).
+    const score = readable + (/start/i.test(key) ? 1e9 : 0) - (plannedColumnName(key) ? 2e9 : 0);
     if (!best || score > best.score) best = { key, dayFirst, score };
   }
   if (!best) return null;

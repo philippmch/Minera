@@ -13,6 +13,8 @@ interface LandingProps {
   error: string | null;
   /** Offered with a column-not-found error: opens the same file in Source inspector to choose its columns. */
   onOpenInInspector?: () => void;
+  /** Round LM-C7: another way on from the error (a sample of a log too large for the backend). */
+  errorAction?: ReactNode;
   mining: boolean;
   /** Stops the load in progress; shown as a Cancel button while mining. */
   onCancel?: () => void;
@@ -32,7 +34,7 @@ const SAMPLES = [
   { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
 ] as const;
 
-export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, mining, onCancel, progress, stopping, columnPicker, reopen }: LandingProps) {
+export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, onCancel, progress, stopping, columnPicker, reopen }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
@@ -99,7 +101,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
           ? <div className="landing-error landing-status" role="status">Mining the event log… <MiningProgress progress={progress} /><button className="btn-ghost landing-cancel" onClick={onCancel}>Cancel</button></div>
           : stopping && !error ? <div className="landing-error landing-status" role="status">{STOPPING_TEXT}</div>
           : columnPicker ? <div className="landing-error">{columnPicker}</div>
-          : error && <div className="error-banner landing-error" role="alert">{error}{onOpenInInspector && <> <button className="btn-ghost landing-inspect" onClick={onOpenInInspector}>Open in Source inspector</button></>}</div>}
+          : error && <div className="error-banner landing-error" role="alert">{error}{onOpenInInspector && <> <button className="btn-ghost landing-inspect" onClick={onOpenInInspector}>Open in Source inspector</button></>}{errorAction}</div>}
 
         {reopen && !mining && (
           <div className="landing-reopen reveal" aria-label="Last log">

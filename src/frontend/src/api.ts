@@ -1793,14 +1793,14 @@ export const MINE_BUSY_WAIT_MS = 120_000;
 /** A mine the backend refused before parsing it: 413 MINE_LIMIT, with its estimate. */
 export class MineLimitError extends Error {
   constructor(message: string, readonly estimatedEvents?: number, readonly estimatedBytes?: number,
-              readonly limit?: string) {
+              readonly limit?: string, readonly memoryBudgetBytes?: number, readonly maxMineEvents?: number) {
     super(message);
     this.name = "MineLimitError";
   }
 }
 
 type MineAdmission = {family?: unknown; error?: unknown; canceling?: unknown; retry_after_seconds?: unknown;
-  estimated_events?: unknown; estimated_bytes?: unknown; limit?: unknown};
+  estimated_events?: unknown; estimated_bytes?: unknown; limit?: unknown; memory_budget_bytes?: unknown; max_mine_events?: unknown};
 
 async function mineAdmission(response: Response): Promise<MineAdmission | undefined> {
   if (response.status !== 503 && response.status !== 413) return undefined;
@@ -1930,7 +1930,8 @@ async function mineActiveDatasetOnce(
     if (admission.family === "MINE_LIMIT") {
       throw new MineLimitError(typeof admission.error === "string" ? admission.error : "the log is too large for this Minera backend",
         finiteNumber(admission.estimated_events), finiteNumber(admission.estimated_bytes),
-        typeof admission.limit === "string" ? admission.limit : undefined);
+        typeof admission.limit === "string" ? admission.limit : undefined,
+        finiteNumber(admission.memory_budget_bytes), finiteNumber(admission.max_mine_events));
     }
     const retryHeader = Number(response.headers.get("Retry-After"));
     const retrySeconds = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : finiteNumber(admission.retry_after_seconds) ?? 1;

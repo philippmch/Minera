@@ -2697,6 +2697,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc6_tests minera_server)
     add_test(NAME minera_server_review_lmc6_tests
              COMMAND minera_server_review_lmc6_tests $<TARGET_FILE:minera_server>)
+    # Round LM-C7: long text cells in the mine size plan.
+    add_executable(minera_server_review_lmc7_tests
+      src/backend/tests/test_server_review_lmc7.cpp)
+    target_include_directories(minera_server_review_lmc7_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc7_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_lmc7_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc7_tests minera_server)
+    add_test(NAME minera_server_review_lmc7_tests
+             COMMAND minera_server_review_lmc7_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_mine_xes_frames_fz_tests
       src/backend/tests/test_server_mine_xes_frames_fz.cpp)
     target_include_directories(minera_server_mine_xes_frames_fz_tests PRIVATE third_party)

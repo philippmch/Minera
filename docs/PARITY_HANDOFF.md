@@ -16069,6 +16069,66 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C7, the import/filter/statistics/export line after LM-C6 (run
+beside LS), walked with Playwright against a server with a 3.8 GB mining
+budget on LM-C6's 2.1 M-row CSV with separate date and time columns, a
+1,048,575-row Excel file (the sheet's row limit; 54 MB, a 160-character
+comment column), a 1.8 M-event XES (.xes.gz, 25 MB) and LM-C6's sheet with
+"Planned" and "Actual" start and end columns.
+
+- A log too large for the server was a dead end: the refusal (413
+  MINE_LIMIT) told the user to "filter or split the log before uploading
+  it", which the app cannot do for a log it never opened, so BPI Challenge
+  2018 (2.5 M events) or a two-million-row export could not be looked at on
+  an ordinary laptop at all. The refusal now offers "Open 17% of the cases
+  (about 357,000 of the 2,100,000 events)": whole cases, chosen by a hash of
+  their case id (the same cases from a log's CSV and its XES, and on every
+  try), as many as 85% of the budget leaves room for (95% of
+  --max-mine-events when that was the limit). The sample is drawn in the
+  browser a few megabytes at a time (CSV rows under the header, or XES
+  traces between the log's head and end, also from .xes.gz), keeps the
+  columns the person chose, opens as "big_split (17% of cases).csv", is
+  kept for a reload as itself, and the Event log says what it is ("This is a
+  sample: 51,141 of the 300,000 cases (357,987 of 2,100,000 events), each
+  case with all its events, because mining the whole log would need about
+  18.0 GB and this server mines up to 3.7 GB ..."). A sample still refused
+  offers a smaller one, drawn from the whole log again (`log-sample.ts`;
+  the 413 body's `memory_budget_bytes`/`max_mine_events` now reach
+  `MineLimitError`). Walk: the CSV opens as a 17% sample in 10 s, the Excel
+  file (converted in 18 s) as 31% in 20 s, the XES as 26% in 13 s; the
+  sample's CSV download takes 0.5 s and its XES 2 s.
+- The mining plan undercounted long text. Measured on 300,000 events (side
+  by side, fresh server each): case/activity/time/resource 1.13 GB; three
+  further columns of 8 characters 1.85 GB (0.8 KB a column an event), of
+  130 characters 2.48 GB (1.5 KB), of 490 characters (150,000 events) 2.16
+  GB (3.5 KB). The plan counted 1 KiB a column whatever its text, so a log
+  of comments, notes or descriptions could pass the plan and run the server
+  out of memory. A CSV row longer than the text its columns are planned for
+  (96 bytes for the four base columns, 48 for each further filled one) now
+  adds 6 bytes for each byte beyond (`kMineBytesPerLongTextByte` in
+  `mine_limits.hpp`); short rows plan as before (all existing plan tests
+  unchanged).
+- Planned beside actual times: on "Planned Start, Planned End, Actual
+  Start, Actual End" the column guess took Planned End as the timestamp and
+  the Timing view measured steps from Planned Start (two hours where the
+  work took thirty minutes). A planned, scheduled, target or due column is
+  now taken only when no other column reads as dates, for the timestamp
+  (`csv-column-guess.ts`) and for the step start (`step-durations.ts`).
+
+Checked, no change: a 1,048,575-row Excel sheet converts in the browser
+(295 MB of sheet XML, 11.7 s in Node, 18 s in the walk) and goes up
+compressed when its CSV passes the upload limit.
+
+Checks: vitest 11,115/11,115 (283 files) incl. `tests/usability-lmc7.test.ts`;
+tsc clean; full build + ctest 812/812 incl. `minera_server_review_lmc7_tests`;
+fixture replay 2,673 unchanged. Harness:
+`review-harness/round-lm-c7/round-lm-c7.tgz`.
+
+Ideas for LM-C8: business hours on the log's clock for offset logs (still
+UTC hours; LM-C6 idea, not reached), the sample offer for JSON tables (not
+offered: no pre-scan), XES text size in the plan (only CSV rows are
+measured), a "most recent period" choice beside the random sample.
+
 Round LM-C6, the import/filter/statistics/export line after LM-C5 (run
 beside LR), walked with Playwright on exports made the way spreadsheets and
 reporting tools write them: a sheet with group titles over the column names
