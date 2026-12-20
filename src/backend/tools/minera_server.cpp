@@ -1781,6 +1781,7 @@ struct MinedSession {
   // the mine may not reuse it.
   std::shared_ptr<const minera::ActiveEventSource> import_source;
   std::string import_key;
+  minera::CsvUntimedRows import_untimed;
   // Literal/typed/native-flat mining binds defaults to the retained source;
   // legacy grouped-log mining keeps its existing native selector defaults.
   bool active_source_native_dispatch = false;
@@ -6040,7 +6041,8 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     {
       std::lock_guard<std::mutex> lock(g_session_mutex);
       if (ticket->previous && ticket->previous->import_source)
-        reuse = {ticket->previous->import_source, ticket->previous->import_key};
+        reuse = {ticket->previous->import_source, ticket->previous->import_key,
+                 ticket->previous->import_untimed};
     }
     if (reuse.source && (reuse.source->file().name != dataset || reuse.source->file().bytes != *csv)) reuse = {};
     const auto held_bytes = release_held_session_for(ticket, size_estimate);
@@ -7004,6 +7006,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     session->active_source = active_source;
     session->import_source = std::move(imported.source);
     session->import_key = std::move(imported.key);
+    session->import_untimed = std::move(imported.untimed);
     session->paired_csv_import_error = paired_csv_import_error;
     session->mine_named_activity_key = request_names_activity_key(request);
     // The response body is complete. The checked log stays in active_source

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "source_read_cancel.hpp"
+#include "minera/csv_untimed_rows.hpp"
 
 // Included in the server implementation namespace. The source owns every
 // native view; publication is guarded independently of client cancellation.
@@ -345,6 +346,9 @@ std::string as_cell_text(const std::string& typed, const std::set<std::string>& 
 struct ReusableImport {
   std::shared_ptr<const minera::ActiveEventSource> source;
   std::string key;
+  // The rows the read left out for their time (round LM-C5), named again in
+  // the reusing mine's answer.
+  minera::CsvUntimedRows untimed;
 };
 
 // The read controls of an upload mined as a grouped log (format auto, the
@@ -393,6 +397,8 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
     flag(c.require_timestamp_column); flag(c.has_header); flag(c.trim_fields);
     key += c.delimiter;
     flag(c.allow_case_id_aliases); flag(c.keep_na_first_class_values);
+    // The app's open leaves out rows of unreadable times (round LM-C5).
+    flag(minera::csv_drop_unreadable_times());
     // The legacy-log fallback reads this; a reused source never fell back.
     flag(params.correlation_variants.empty());
   }
@@ -508,9 +514,15 @@ minera::ActiveEventSource prepare_active_event_source(
   const bool reusable = !reuse_key.empty() && reuse && reuse->source && reuse->key == reuse_key &&
                         reuse->source->file().name == dataset && reuse->source->file().bytes == bytes;
   auto source = reusable ? *reuse->source : import();
-  if (reusable) selectors = source.selectors();
-  if (imported && !reuse_key.empty() && !fell_back)
-    *imported = ReusableImport{std::make_shared<const minera::ActiveEventSource>(source), reuse_key};
+  if (reusable) {
+    selectors = source.selectors();
+    if (auto* record = minera::csv_untimed_rows_record()) *record = reuse->untimed;
+  }
+  if (imported && !reuse_key.empty() && !fell_back) {
+    const auto* record = minera::csv_untimed_rows_record();
+    *imported = ReusableImport{std::make_shared<const minera::ActiveEventSource>(source), reuse_key,
+                               record ? *record : minera::CsvUntimedRows{}};
+  }
   if (params.filter.any() || (params.segment_enabled && params.segment) ||
       (params.path_enabled && params.path) || (params.ltl_enabled && params.ltl)) {
     std::vector<std::string> referenced{selectors.case_id_key, selectors.activity_key,

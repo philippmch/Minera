@@ -15904,7 +15904,10 @@ line). LQ's CI run 50540118474 was green on all six jobs.
   delimiter, XES variant and conversion options, `keep_offsets`; guarded
   `static_assert`s on the option structs' sizes catch a new field), and a
   mine of the same file name and bytes with the same key reuses it. A legacy
-  CSV fallback or a literal source is never reused.
+  CSV fallback or a literal source is never reused. LM-C5's
+  `csv_drop_unreadable_times` (landed beside LR) is part of the key, and a
+  reused read names the rows it left out for their time again
+  (`ReusableImport::untimed`; pushed as a follow-up to the LR commit).
 - The filtered source projected its CSV table by copying the whole table
   and then dropping the rows (`project_csv_event_table`); it now copies the
   kept rows only, on up to four threads. The provenance marker's key set of

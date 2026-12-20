@@ -8,7 +8,8 @@
 // answer here must equal a fresh server's answer to the same request alone:
 // the same log filtered, the same log under other read controls (another
 // activity column, another CSV delimiter, XES offsets kept), a different file
-// under the same name, and the unfiltered log again after a filter.
+// under the same name, the unfiltered log again after a filter, and a log
+// whose unreadable times the app's open leaves out (and names) filtered.
 //
 // Usage: minera_server_review_lr_tests <minera_server>
 #include <netinet/in.h>
@@ -182,6 +183,12 @@ int main(int argc, char** argv) {
   const std::string binary = argv[1];
   const auto log = csv();
   const auto opened = csv_upload(log);
+  // Round LM-C5's open leaves out rows whose time is unreadable or empty and
+  // names them; a reused read names them again.
+  auto untimed = log;
+  for (const auto& [time, with] : std::vector<std::pair<std::string, std::string>>{
+           {"2024-02-01 05:00:00", "unknown"}, {"2024-02-02 07:00:00", ""}})
+    untimed.replace(untimed.find(time), time.size(), with);
   // The steps an app session takes on one server, each against its own fresh answer.
   const std::vector<std::pair<std::string, Upload>> steps = {
       {"the open", opened},
@@ -197,6 +204,8 @@ int main(int argc, char** argv) {
       {"the XES log filtered", {"lr.xes", xes(), {{"top_variants", "1"}}}},
       {"the XES log on its own clock", {"lr.xes", xes(), {{"xes_keep_offsets", "true"}}}},
       {"the XES log on the reference clock again", {"lr.xes", xes(), {}}},
+      {"a log with unreadable times left out", csv_upload(untimed, {{"csv_drop_unreadable_times", "true"}})},
+      {"that log filtered", csv_upload(untimed, {{"csv_drop_unreadable_times", "true"}, {"top_variants", "2"}})},
   };
   std::vector<std::string> expected;
   for (const auto& [label, upload] : steps) expected.push_back(fresh(binary, upload));
@@ -213,6 +222,9 @@ int main(int argc, char** argv) {
   expect("another activity column changes the answer", expected[5] != expected[0], "same answer");
   expect("another file changes the answer", expected[7] != expected[0], "same answer");
   expect("XES offsets change the answer", expected[11] != expected[9], "same answer");
+  for (const std::size_t at : {13, 14})
+    expect(steps[at].first + " names the rows left out", expected[at].find("\"untimed_rows\"") != std::string::npos,
+           expected[at].substr(0, 200));
   stop(server);
   if (g_failures) {
     std::cerr << g_failures << " failure(s)\n";
