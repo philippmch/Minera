@@ -9,6 +9,7 @@ import {
   type ActiveMiningSourceSnapshot, type ActiveSourceMining,
 } from "../src/active-mining-source";
 import {mineActiveDataset, mineCsv, mineFormEntries} from "../src/api";
+import {uploadableFile} from "../src/upload-compression";
 import {nativeCell, nativeJson, parseNativeJson} from "../src/native-json";
 import {nativeResponseJson, nativeResponseRequest} from "../src/native-response";
 import {diagnosticCsv} from "../src/model-diagnostics";
@@ -99,6 +100,14 @@ describe("active original native source transport", () => {
   });
   it("rejects an aborted mining response even when a transport completes after cancellation", async () => {
     const abort = new AbortController(), file = new File(["original"], "typed.json"); vi.stubGlobal("fetch", vi.fn(async () => {abort.abort(); return new Response(nativeJson(outcome(file.size)));})); await expect(mineActiveDataset(file, options, abort.signal)).rejects.toThrow();
+  });
+  it("accepts the source of a plain XES that went up gzip-compressed, and inflates its cached original (round LV)", async () => {
+    const file = new File(["<log>" + "<trace/>".repeat(200) + "</log>"], "big.xes"), packed = await uploadableFile(file, 16), value = outcome(packed.size);
+    expect(packed.name).toBe("big.xes.gz"); expect(packed.size).toBeLessThan(file.size); (value.active_source as {original_dataset: string}).original_dataset = packed.name;
+    const hash = await miningSourceHash(file), descriptor = miningSourceDescriptor(file, hash, options, value); expect(descriptor.file).toBe(file);
+    const copy = new File([await file.arrayBuffer()], "big.xes"); expect(() => miningSourceDescriptor(copy, hash, options, value)).toThrow(/does not match/);
+    const gz = await packed.arrayBuffer(); vi.stubGlobal("fetch", vi.fn(async () => new Response(gz)));
+    const original = await requestActiveMiningSourceFile(descriptor); expect(original.size).toBe(file.size); expect(await original.text()).toBe(await file.text());
   });
   it("binds descriptors to original byte sizes and keeps the parsed snapshot numeric sidecars on re-mining", async () => {
     const file = new File([activeMiningSourceBytes("raw \ud800")], "typed.json"), hash = await miningSourceHash(file), value = outcome(file.size), descriptor = miningSourceDescriptor(file, hash, {...options, dependencyThreshold: 0.6}, value);

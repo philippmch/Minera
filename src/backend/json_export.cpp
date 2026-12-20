@@ -7060,9 +7060,15 @@ std::string log_to_features_json(const LogToFeaturesResult& result) {
         if (!valid_row(row))
           throw std::invalid_argument("log_to_features: invalid event result row");
   } else if (result.variant == LogToFeaturesVariant::TRACE_BASED) {
+    // Rows as plain numbers (numbers_only) are written as the same
+    // trace_rows (round LV).
+    const auto row_count = result.trace_rows.empty() ? result.trace_numbers.size() : result.trace_rows.size();
     if (!result.event_rows.empty() || !result.temporal_rows.empty() ||
-        (!result.case_ids.empty() && result.case_ids.size() != result.trace_rows.size()))
+        (!result.trace_rows.empty() && !result.trace_numbers.empty()) ||
+        (!result.case_ids.empty() && result.case_ids.size() != row_count))
       throw std::invalid_argument("log_to_features: inconsistent trace result");
+    for (const auto& row : result.trace_numbers)
+      if (!valid_row(row)) throw std::invalid_argument("log_to_features: invalid trace result row");
     for (const auto& row : result.trace_rows) {
       if (!valid_row(row))
         throw std::invalid_argument("log_to_features: invalid trace result row");
@@ -7094,10 +7100,23 @@ std::string log_to_features_json(const LogToFeaturesResult& result) {
   }
   std::ostringstream out;
   out << std::setprecision(std::numeric_limits<double>::max_digits10);
+  // As `out << value` at 17 digits (printf's %.17g) writes it, without the
+  // stream's per-number formatting: a whole number below 1e15 is its
+  // digits, any other number std::to_chars' %.17g (round LV: Road Traffic
+  // Fines' 12.7 million cells took 4 s).
   const auto write_number = [&](double value) {
     if (std::isnan(value)) write_json_string(out, "NaN");
     else if (std::isinf(value)) write_json_string(out, value < 0 ? "-Infinity" : "Infinity");
-    else out << value;
+    else {
+      char buffer[40];
+      std::to_chars_result written;
+      if (value == std::trunc(value) && std::fabs(value) < 1e15 && !(value == 0.0 && std::signbit(value)))
+        written = std::to_chars(buffer, buffer + sizeof buffer, static_cast<std::int64_t>(value));
+      else
+        written = std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::general,
+                                std::numeric_limits<double>::max_digits10);
+      out.write(buffer, written.ptr - buffer);
+    }
   };
   const auto safe_integer_text = [](std::string_view canonical) {
     const auto magnitude = canonical.front() == '-' ? canonical.substr(1) : canonical;
@@ -7243,6 +7262,15 @@ std::string log_to_features_json(const LogToFeaturesResult& result) {
           write_number(*value);
         else
           write_identifier(std::get<EventAttribute>(result.trace_rows[i][j]));
+      }
+      out << ']';
+    }
+    for (std::size_t i = 0; i < result.trace_numbers.size(); ++i) {
+      if (i) out << ',';
+      out << '[';
+      for (std::size_t j = 0; j < result.trace_numbers[i].size(); ++j) {
+        if (j) out << ',';
+        write_number(result.trace_numbers[i][j]);
       }
       out << ']';
     }

@@ -19,6 +19,13 @@ export function compressesForUpload(name: string, size: number, limit: number): 
 const compressed = new WeakMap<Blob, File>();
 
 /**
+ * The compressed file `file` was uploaded as, if it was (round LV). The
+ * backend inflates a ".csv.gz" upload and names it as the original, but reads
+ * a ".xes.gz" as it is, so its source names the compressed upload.
+ */
+export function uploadedAs(file: Blob): File | undefined {return compressed.get(file);}
+
+/**
  * The file gzip-compressed under its name with ".gz" ("orders.csv" becomes
  * "orders.csv.gz") when it is over `limit` and the backend reads it
  * compressed, else the file itself.

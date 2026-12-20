@@ -594,8 +594,10 @@ std::optional<FrameKeyedActivities> frame_keyed_activities(const EventLog& log, 
   if (key.empty() || key == "concept:name" ||
       (activity_alias_key(key) && log.dataframe_columns->csv_text && !csv_typed_activity_header(log)))
     return std::nullopt;
-  const auto frame = dataframe_frame_event_log(log);
-  if (!frame_keys(frame, scope).contains(key)) return std::nullopt;
+  // Only the key's column is framed (round LV); frame_keys names every
+  // column.
+  if (!frame_keys(log, scope).contains(key)) return std::nullopt;
+  const auto frame = dataframe_frame_event_log(log, std::set<std::string>{key});
   if (frame.traces.size() != log.traces.size()) return std::nullopt;
   const auto column = frame_column_type(frame, key);
   const bool dates = column && *column == DataFrameColumnType::kDate;

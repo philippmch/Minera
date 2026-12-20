@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LU (2026-11-05 to 2026-12-20, cloud container)
+## Review-fix loop, rounds T–LV (2026-11-05 to 2026-12-20, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16164,6 +16164,94 @@ trie, rework, variant statistics, attribute KDE/distribution, chaotic
 activities, temporal profile) and `dataframe_frame_event_log(log)` callers
 could pass their columns too; untouched: XES frame column typing, Declare's
 `frame_case_np_unique_groups`, Road Traffic's open (17-20 s).
+
+Round LV, the forty-second usability round: big results of the data
+preparation tools, and the views that framed every column (OCEL/performance
+line, beside LM-C15/C16). LU's CI run 50610959218: Linux, macOS, frontend,
+parity and Python green (Windows still running at the start). Measured on
+Road Traffic Fines (561,470 rows, 16 columns), one fresh server at a time.
+
+- Splitting a big log into training and test logs (and every other
+  preparation tool that hands back logs: prefixes, cut at an activity,
+  converted logs) and relabelling activities by context (label splitting)
+  could not be used on Road Traffic: the app's answer embedded every output
+  log as JSON and as XES, 767 MB for the split and 995 MB for the label
+  split, past what the browser reads as one string ("The backend returned
+  invalid preparation JSON"). When the output logs hold more than 100,000
+  events (`kInlineOutputEvents`), the answer now shows the first 200 cases
+  of each (`preview_case_count`, `xes_deferred` /
+  `transformed_xes_deferred`), and the whole log's XES is written when it
+  is asked for: the same request with `output=<name>` (training, testing,
+  log, ...) answers `application/xml` (`respond_output_xes`); `output`
+  needs `include_source`, an unknown name is refused in words. The label
+  rows stay whole. The app says "This log is too big to show whole here:
+  the table shows its first 200 of 120,157 cases. Open it or download it as
+  XES for all of them", and Open / Download XES fetch it ("Writing the
+  log…"). Road Traffic: split 10.7 s / 767 MB -> 1.5 s (the training XES
+  3.7 s when asked), label split 16.5 s / 995 MB -> 3.7 s (XES 5.7 s);
+  the split shows in the browser 2.1 s after Run and opens as a log.
+  Smaller results are unchanged.
+- Opening any plain XES over 128 MiB from the app failed after the upload
+  with "The active native source does not match the uploaded file and
+  analysis" (LM-C6 gzips such a file in the browser; the backend inflates
+  a ".csv.gz" under its own name but reads a ".xes.gz" as it is, so the
+  source named the compressed file). The check now accepts the compressed
+  upload's name and size (`uploadedAs` in `upload-compression.ts`), and the
+  source inspector's "download the original" inflates it again. Found
+  opening the 120,157-case training log above (a 204 MB XES).
+- The views that framed every column of the log frame only the ones they
+  read: the features table (`/api/log-to-features`), label splitting, link
+  analysis, local diagnostics (which framed the whole log before saying a
+  column is missing), the keyed activities of `frame_keys`, and the
+  `frame_times::Frame` users boundary activities, variant statistics,
+  rework, trie, chaotic activities, attribute KDE and distribution and the
+  temporal profile. The features table also names each event's attributes
+  once per inferred key (`infer_event_keys` looked each one up with a
+  linear scan and a copy), keeps a row's numbers as doubles when the case
+  identifier column is not asked for (`numbers_only`, 3.6 GB of variant
+  cells before), and writes numbers with `to_chars`.
+
+Road Traffic Fines, old -> new, byte-identical answers: features table
+13.2 -> 6.5 s, +6.9 -> +3.1 GB; label splitting (reference route) 10.9 ->
+9.5 s, +5.2 -> +2.8 GB (writing its 643 MB answer is most of the rest);
+link analysis 12.5 -> 9.1 s, +4.0 -> +2.0 GB (360 MB answer); local
+diagnostics' missing-column answer 3.6 -> 1.6 s, +3.0 -> +1.1 GB; the 15
+LU routes unchanged.
+
+On LM-C15's lead (a 150,000-case CSV with five extra columns refused under
+8 GB as needing 9,668 MiB): the plan is 6 KiB an event plus 1 KiB a further
+column, one after another. Measured side by side on 20,000 cases of the
+same logs: 3.9 KiB an event without the columns (0.47 GB peak, 0.25 GB
+held), 7.9 KiB with them (0.95 GB peak, 0.60 GB held), so a further short
+text column costs about 0.8 KiB at the peak and 0.6 KiB held, close to the
+plan; the plan's base is generous for a six-step log but is set by BPIC
+2017's. Each extra cell is an `EventAttribute` of 264 bytes (a 96-byte
+typed value, a children vector, a source key, a typed key, flags) beside
+the table's cell: slimming it (as LO slimmed `Event`) is the way to admit
+such logs.
+
+Checks: `minera_server_review_lv_tests` (a 40-case log's split, label
+split and features table answer as before, `output=` returns the embedded
+XES byte for byte, `output` without `include_source` and an unknown name
+are refused; a 25,001-case log past the limit answers previews of 200
+cases with deferred XES under 2 MB, the fetched training and testing logs
+hold all cases, a cut below the limit stays whole, the converted log and
+the label split are previewed with every label row, the reference route
+stays whole; the features table writes `trace_rows` with and without the
+case identifier); vitest `tests/usability-lv.test.ts` (previews accepted
+only when consistent, fetch URLs, errors in words) and
+`tests/active-mining-source.test.ts` (a compressed XES upload's source
+accepted, a same-named uncompressed copy refused, the cached original
+inflated). Harness: `review-harness/round-lv/round-lv.tgz`.
+
+Next round (LW): slim `EventAttribute` (264 bytes a cell: move children,
+source key, typed key and the wrapper flags behind one pointer) to admit
+logs with several extra columns; the label split and link analysis
+answers are still hundreds of MB on Road Traffic (page or preview them as
+the preparation tools now do); DuckDB queries still send a copied table;
+the features table's `value_for` string compares; untouched: XES frame
+column typing, Declare's `frame_case_np_unique_groups`, Road Traffic's
+open (17-20 s).
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

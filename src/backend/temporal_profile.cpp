@@ -2441,7 +2441,10 @@ std::optional<TemporalProfile> chunked_frame_temporal_profile(const EventLog& lo
       if (!in_file_order) break;
     }
   }
-  if (!in_file_order) return frame_temporal_profile(frame_times::Frame(log), cancelled, slots);
+  // Only the three columns read are framed (round LV).
+  if (!in_file_order)
+    return frame_temporal_profile(frame_times::Frame(log, {"time:timestamp", "concept:name", "case:concept:name"}),
+                                  cancelled, slots);
   const auto cell = [](const EventLog& frame, const Trace& trace, const Event& event,
                        const std::string& key) -> std::optional<python::Scalar> {
     auto value = frame_row_scalar(frame, trace, event, key);
@@ -2792,7 +2795,8 @@ TemporalProfile discover_temporal_profile_frame(const EventLog& log,
 std::optional<TemporalProfile> discover_temporal_profile_frame(const EventLog& log, const std::string& activity_key,
                                                                const std::string& timestamp_key,
                                                                const std::function<bool()>& cancelled) {
-  return frame_temporal_profile(frame_times::Frame(log), activity_key, timestamp_key, timestamp_key, cancelled);
+  return frame_temporal_profile(frame_times::Frame(log, {activity_key, timestamp_key, "@@index", "case:concept:name"}),
+                                activity_key, timestamp_key, timestamp_key, cancelled);
 }
 
 TemporalProfile discover_temporal_profile_as_uploaded(const EventLog& log,
@@ -2822,10 +2826,12 @@ TemporalProfile discover_temporal_profile_as_uploaded(const EventLog& log,
       const auto& configured = primary.empty() ? alias : primary;
       return configured.empty() ? std::string("time:timestamp") : configured;
     };
+    const auto source = key(options.source_timestamp_attribute, options.source_completion_timestamp_attribute);
+    const auto target = key(options.target_timestamp_attribute, options.target_start_timestamp_attribute);
+    // Only the columns read are framed (round LV).
     if (auto profile = frame_temporal_profile(
-            frame_times::Frame(log), options.activity_attribute,
-            key(options.source_timestamp_attribute, options.source_completion_timestamp_attribute),
-            key(options.target_timestamp_attribute, options.target_start_timestamp_attribute), cancelled, business))
+            frame_times::Frame(log, {options.activity_attribute, source, target, "@@index", "case:concept:name"}),
+            options.activity_attribute, source, target, cancelled, business))
       return std::move(*profile);
   }
   return discover_temporal_profile(log, options, cancelled);

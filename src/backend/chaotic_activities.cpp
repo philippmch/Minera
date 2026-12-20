@@ -304,7 +304,8 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   // each NaN cell is an activity of its own (NaN keys never equal), a NaT
   // cell the one NaT.
   if (!frame_keys(log, FrameKeyScope::kDataFrame).contains(key)) throw std::invalid_argument("KeyError: '" + key + "'");
-  const auto frame = dataframe_frame_event_log(log);
+  // Only the key's column is framed (round LV).
+  const auto frame = dataframe_frame_event_log(log, std::set<std::string>{key});
   const auto dtype = frame_column_type(frame, key);
   bool dates = dtype == DataFrameColumnType::kDate;
   struct Activity {
@@ -359,7 +360,7 @@ ChaoticActivitiesResult discover_chaotic_activities_as_uploaded(
   // object sort raises for ids Python cannot order), the activities the
   // key column's typed cells (ints rounded in a float64 column).
   if (xes) {
-    const frame_times::Frame typed(log);
+    const frame_times::Frame typed(log, {key, "case:concept:name"});
     const auto cases = detail::xes_frame_route_column(typed, "case:concept:name");
     const auto column = detail::xes_frame_route_column(typed, key);
     dates = column.dtype == detail::FrameKeyDtype::kDatetime;

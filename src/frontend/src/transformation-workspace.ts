@@ -67,7 +67,9 @@ export function labelOptions(form:LabelForm):LabelSplittingOptions {
 }
 export interface TransformationCase {index:number;case_id:string;event_count:number;}
 export interface LabelRow {case_index:number;event_index:number;input:string;previous:string;output:string;}
-export interface TransformationRun {family:"LOG_TRANSFORMATION";source_id:string;cases:TransformationCase[];result:LogToFeaturesResult|LogToTargetResult|LabelSplittingResult;transformed_xes:string|null;transformed_xes_error?:string|null;activity_attribute?:string;complete_activity_field?:boolean;label_rows?:LabelRow[];data_json:string;report_json:string;}
+/** A big label split (over 100,000 events) comes as a preview: the result's log holds its first `preview_case_count` cases, and its XES
+ * (`transformed_xes_deferred`) is asked for again by `request_url` with `output=log` when it is opened or downloaded (round LV). */
+export interface TransformationRun {family:"LOG_TRANSFORMATION";source_id:string;cases:TransformationCase[];result:LogToFeaturesResult|LogToTargetResult|LabelSplittingResult;transformed_xes:string|null;transformed_xes_error?:string|null;transformed_xes_deferred?:boolean;preview_case_count?:number;activity_attribute?:string;complete_activity_field?:boolean;label_rows?:LabelRow[];data_json:string;report_json:string;request_url?:string;}
 export function isTransformationRun(value:unknown):value is Omit<TransformationRun,"data_json"|"report_json"> {
   if(!value||typeof value!=="object")return false;const run=value as Partial<TransformationRun>;
   if(run.family!=="LOG_TRANSFORMATION"||typeof run.source_id!=="string"||!run.source_id||!Array.isArray(run.cases)||!run.cases.every((trace,index)=>!!trace&&trace.index===index&&typeof trace.case_id==="string"&&Number.isSafeInteger(trace.event_count)&&trace.event_count>=0))return false;
@@ -84,19 +86,21 @@ export function isTransformationRun(value:unknown):value is Omit<TransformationR
     const pad=r.rows.reduce((size,rows,i)=>rows.length>(cases[i]?.event_count??0)?Math.max(size,rows.length):size,0);
     return r.rows.every((rows,i)=>rows.length===(r.padded?Math.max(cases[i].event_count,pad):cases[i].event_count)&&rows.every(row=>row.length===r.target_width));
   }
-  if(!isLabelSplittingResult(run.result)||!(typeof run.transformed_xes==="string"&&(run.transformed_xes_error===undefined||run.transformed_xes_error===null)||run.transformed_xes===null&&typeof run.transformed_xes_error==="string")||typeof run.activity_attribute!=="string"||!run.activity_attribute||typeof run.complete_activity_field!=="boolean"||!Array.isArray(run.label_rows)||run.result.log.traces.length!==cases.length||!run.result.log.traces.every((trace,i)=>trace.case_id===cases[i].case_id&&trace.events.length===cases[i].event_count))return false;
+  const deferred=run.transformed_xes===null&&run.transformed_xes_deferred===true&&(run.transformed_xes_error===undefined||run.transformed_xes_error===null);
+  const shown=run.preview_case_count===undefined?cases.length:run.preview_case_count;
+  if(!isLabelSplittingResult(run.result)||!(typeof run.transformed_xes==="string"&&(run.transformed_xes_error===undefined||run.transformed_xes_error===null)||run.transformed_xes===null&&typeof run.transformed_xes_error==="string"||deferred)||(run.preview_case_count!==undefined)!==deferred||!Number.isSafeInteger(shown)||shown!==Math.min(cases.length,run.result.log.traces.length)||typeof run.activity_attribute!=="string"||!run.activity_attribute||typeof run.complete_activity_field!=="boolean"||!Array.isArray(run.label_rows)||run.result.log.traces.length!==shown||!run.result.log.traces.every((trace,i)=>trace.case_id===cases[i].case_id&&trace.events.length===cases[i].event_count))return false;
   let position=0;for(const trace of cases)for(let event=0;event<trace.event_count;event++){const row=run.label_rows[position++];if(!row||row.case_index!==trace.index||row.event_index!==event||![row.input,row.previous,row.output].every(value=>typeof value==="string"))return false;}return position===run.label_rows.length&&run.complete_activity_field===run.label_rows.every(row=>!!row.output);
 }
 export async function requestTransformation(method:TransformationMethod,sourceId:string,options:LogToFeaturesOptions|LogToTargetOptions|LabelSplittingOptions,signal?:AbortSignal):Promise<TransformationRun> {
   if(!sourceId)throw new Error("Refresh the transformation source first.");
   const query=method==="features"?logToFeaturesQuery(options as LogToFeaturesOptions):method==="targets"?logToTargetQuery(options as LogToTargetOptions):labelSplittingQuery(options as LabelSplittingOptions);
   const route=method==="features"?"log-to-features":method==="targets"?"transform-target":"label-splitting";const params=new URLSearchParams(query);params.set("source_id",sourceId);params.set("include_source","true");
-  const response=await backendFetch(`/api/${route}?${params}`,{method:"POST",...(signal?{signal}:{})});const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{throw new Error("The backend returned an invalid transformation response.");}
+  const request_url=`/api/${route}?${params}`;const response=await backendFetch(request_url,{method:"POST",...(signal?{signal}:{})});const raw=await response.text();let value:unknown;try{value=JSON.parse(raw);}catch{throw new Error("The backend returned an invalid transformation response.");}
   if(value&&typeof value==="object"&&"error"in value)throw new Error(String((value as {error:unknown}).error));if(!response.ok)throw new Error(`Transformation returned ${response.status}.`);if(!isTransformationRun(value))throw new Error("The backend returned an invalid transformation result.");if(value.source_id!==sourceId)throw new Error("The source log changed; refresh the transformation source.");
   if(value.result.family!==({features:"LOG_TO_FEATURES",targets:"LOG_TO_TARGET",labels:"LABEL_SPLITTING"} as const)[method])throw new Error("The backend returned a different transformation method.");
   const variant=method==="features"?(options as LogToFeaturesOptions).features_variant:method==="targets"?(options as LogToTargetOptions).target_variant:(options as LabelSplittingOptions).label_splitting_variant;
   if(variant!==undefined&&value.result.variant!==variant)throw new Error("The backend returned a different transformation variant.");
-  return {...value,data_json:raw,report_json:`{"family":"TRANSFORMATION_REPORT","request":${JSON.stringify({method,source_id:sourceId,options})},"response":${raw}}`};
+  return {...value,data_json:raw,report_json:`{"family":"TRANSFORMATION_REPORT","request":${JSON.stringify({method,source_id:sourceId,options})},"response":${raw}}`,request_url};
 }
 export function cellText(value:unknown):string {if(value===null)return "null";if(typeof value==="object"&&value!==null&&"value"in value)return String((value as {value:unknown}).value);return String(value);}
 export interface MatrixRow {metadata:unknown[];values:unknown[];}
@@ -114,3 +118,15 @@ export function transformationCsv(run:TransformationRun):Blob {
   for(let index=0;index<matrix.count;index++){const row=matrix.rowAt(index);lines.push([...row.metadata,...row.values].map(quote).join(","));}return new Blob([lines.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});
 }
 export function transformedXes(run:TransformationRun):Blob {if(run.transformed_xes===null)throw new Error(typeof run.transformed_xes_error==="string"?`XES export is unavailable: ${run.transformed_xes_error}`:"This transformation does not produce an XES log.");return new Blob([run.transformed_xes],{type:"application/xml"});}
+/** A deferred XES: the server's error in words, or the log. */
+export async function deferredXes(url:string,signal?:AbortSignal):Promise<Blob> {
+  const response=await backendFetch(url,{method:"POST",...(signal?{signal}:{})});
+  if(!response.ok){const text=await response.text();let message=`The log could not be written (HTTP ${response.status}).`;try{const value=JSON.parse(text) as {error?:unknown};if(typeof value.error==="string")message=value.error;}catch{/* not JSON */}throw new Error(message);}
+  const blob=await response.blob();return blob.type==="application/xml"?blob:new Blob([blob],{type:"application/xml"});
+}
+/** The relabelled log's XES: the one the run carries, or a big log's asked for again by the run's request. */
+export async function transformedXesBlob(run:TransformationRun,signal?:AbortSignal):Promise<Blob> {
+  if(run.transformed_xes!==null||!run.transformed_xes_deferred)return transformedXes(run);
+  if(!run.request_url)throw new Error("Run the transformation again to get this log.");
+  return deferredXes(`${run.request_url}&output=log`,signal);
+}

@@ -373,7 +373,12 @@ LinkAnalysisResult discover_link_analysis(const EventLog& log,
                                           const LinkAnalysisOptions& options) {
   std::optional<EventLog> frame;
   if (log.dataframe_columns) {
-    frame = dataframe_frame_event_log(log);
+    // Only the three columns read are framed (Road Traffic Fines' whole
+    // frame took 11 s and 4 GB; round LV). The key checks read the frame's
+    // columns, which name every column.
+    frame = dataframe_frame_event_log(
+        log, std::set<std::string>{frame_column_name(options.out_column), frame_column_name(options.in_column),
+                                   frame_column_name(options.sorting_column)});
     if (frame->traces.size() != log.traces.size()) frame.reset();
   }
   if (!frame) {

@@ -83,8 +83,9 @@ BoundaryActivitiesResult discover_boundary_activities_as_uploaded(
   // An XES upload's frame (round IH): the server ran pm4py's column checks;
   // each case's first and last activity follow read_xes' typed cells.
   if (detail::xes_upload_frame(log)) {
-    const frame_times::Frame frame(log);
     const auto key = frame_times::activity_column(options.activity_key);
+    // Only the two columns read are framed (round LV).
+    const frame_times::Frame frame(log, {key, "case:concept:name"});
     if (frame.has(key)) {
       auto typed = detail::xes_frame_boundary(frame, "case:concept:name", key,
                                               options.variant != BoundaryActivitiesVariant::kEnd,

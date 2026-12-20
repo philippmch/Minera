@@ -199,8 +199,9 @@ VariantStatisticsResult discover_variant_statistics_as_uploaded(
   // An XES upload's frame (round IH): the server ran pm4py's column checks;
   // the variants are np.unique's slices of read_xes' typed cells.
   if (detail::xes_upload_frame(log)) {
-    const frame_times::Frame frame(log);
     const auto key = frame_times::activity_column(options.activity_key);
+    // Only the two columns read are framed (round LV).
+    const frame_times::Frame frame(log, {key, "case:concept:name"});
     if (frame.has(key)) {
       std::map<std::vector<std::string>, std::uint64_t> counts;
       for (auto& [activities, count] : detail::xes_frame_variants(frame, "case:concept:name", key))

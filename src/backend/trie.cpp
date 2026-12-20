@@ -212,8 +212,9 @@ TrieModel walk_variants(const std::vector<WalkVariant>& cases, bool as_set, cons
 // An XES upload's read_xes frame: np.unique's case slices in frame order.
 std::optional<TrieModel> xes_frame_trie(const EventLog& log, const std::string& key, const TrieOptions& options) {
   if (!detail::xes_upload_frame(log)) return std::nullopt;
-  const frame_times::Frame frame(log);
   const auto column = frame_times::activity_column(key);
+  // Only the two columns read are framed (round LV).
+  const frame_times::Frame frame(log, {column, "case:concept:name"});
   if (!frame.has(column)) return std::nullopt;
   const auto cases = detail::xes_frame_route_column(frame, "case:concept:name");
   const auto activities = detail::xes_frame_route_column(frame, column);

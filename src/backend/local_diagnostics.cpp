@@ -169,12 +169,15 @@ std::string date_repr(const python::Scalar& date, bool object_column) {
 // - explicit groups read the resource column (KeyError) as before.
 LocalDiagnosticsResult frame_local_diagnostics(const EventLog& input,
                                                const LocalDiagnosticsOptions& o) {
-  const auto frame = dataframe_frame_event_log(input);
-  const auto scope = FrameKeyScope::kDataFrame;
-  const auto keys = frame_keys(frame, scope);
   const std::string resource_key = o.resource_attribute.empty() ? "org:resource" : o.resource_attribute;
   const std::string activity_key = o.activity_attribute.empty() ? "concept:name" : o.activity_attribute;
   const std::string& group_key = o.group_attribute;
+  // Only the three columns read are framed (Road Traffic Fines' whole frame
+  // took 3 s to answer a missing group column; round LV); frame_keys names
+  // every column.
+  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{resource_key, activity_key, group_key});
+  const auto scope = FrameKeyScope::kDataFrame;
+  const auto keys = frame_keys(frame, scope);
   const auto row_order = frame_rows(frame);
   const bool pair_labels = pandas_row_label_keys(row_order.size(), keys.contains(activity_key) && keys.contains(resource_key));
   // The activity and resource columns are read first, and their groupby

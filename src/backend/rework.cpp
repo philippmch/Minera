@@ -137,7 +137,8 @@ ReworkResult discover_rework_as_uploaded(const EventLog& log, const ReworkOption
   // (round IH): the server ran pm4py's column checks for the activities
   // variant; the groups follow the typed cells.
   if (detail::xes_upload_frame(log)) {
-    const frame_times::Frame frame(log);
+    // Only the two columns read are framed (round LV).
+    const frame_times::Frame frame(log, {case_key, activity_key});
     if (options.variant == ReworkVariant::kActivities) {
       result.activity_cases = detail::xes_frame_rework_activities(frame, case_key, activity_key);
       return result;

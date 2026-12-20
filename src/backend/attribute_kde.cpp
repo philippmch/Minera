@@ -262,8 +262,9 @@ AttributeKdeResult cells_attribute_kde(std::vector<python::Scalar> cells, std::o
 }
 
 AttributeKdeResult frame_attribute_kde(const EventLog& input, const AttributeKdeOptions& options) {
-  const auto frame = dataframe_frame_event_log(input);
   const auto& key = options.attribute_key;
+  // Only the key's column is framed (round LV).
+  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{key});
   auto type = frame_column_type(frame, key);
   if (!type) throw std::invalid_argument("KeyError: [" + ocel_frame::python_str_repr(key) + "]");
   std::vector<python::Scalar> cells;
@@ -272,7 +273,7 @@ AttributeKdeResult frame_attribute_kde(const EventLog& input, const AttributeKde
     // black-box): ints beside a gap are floats, dates beside valueless keys
     // a datetime64 column's Timestamps; an object column's dates are
     // datetime.datetime.
-    const frame_times::Frame view(input);
+    const frame_times::Frame view(input, {key});
     auto column = detail::xes_frame_route_column(view, key);
     type = column.dtype == detail::FrameKeyDtype::kObject ? DataFrameColumnType::kObject : DataFrameColumnType::kDate;
     for (std::size_t at = 0; at < column.cells.size(); ++at)

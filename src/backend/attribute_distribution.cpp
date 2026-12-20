@@ -127,14 +127,15 @@ int iso_week(const UtcParts& value) {
 // float range raises), and the labels sort as text (round BD, observed
 // black-box and modelled against pm4py on 2,400 requests).
 AttributeDistributionResult frame_event_distribution(const EventLog& input, const AttributeDistributionOptions& options) {
-  const auto frame = dataframe_frame_event_log(input);
   const auto& key = options.timestamp_key;
+  // Only the key's column is framed (round LV).
+  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{key});
   auto type = frame_column_type(frame, key);
   if (!type) throw std::invalid_argument("KeyError: '" + key + "'");
   // An XES upload's column as read_xes types it: a valueless key beside dates
   // is a NaT gap of a datetime64 column (round IJ, observed black-box).
   if (type != DataFrameColumnType::kDate && detail::xes_upload_frame(input)) {
-    const frame_times::Frame view(input);
+    const frame_times::Frame view(input, {key});
     if (view.has(key) && detail::xes_frame_route_column(view, key).dtype == detail::FrameKeyDtype::kDatetime)
       type = DataFrameColumnType::kDate;
   }

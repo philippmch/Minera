@@ -329,9 +329,11 @@ void set_label(Event& event, const std::string& key, const Token& label, bool mi
 std::optional<std::vector<std::vector<Token>>> frame_labels(const EventLog& log, const std::string& requested,
                                                             std::vector<std::vector<bool>>& missing) {
   if (!log.dataframe_columns) return std::nullopt;
-  const auto frame = dataframe_frame_event_log(log);
-  if (frame.traces.size() != log.traces.size()) return std::nullopt;
   const std::string key = requested.empty() || activity_alias_key(requested) ? std::string("concept:name") : requested;
+  // Only the label column is framed (Road Traffic Fines' whole frame took
+  // 12 s and 5 GB; round LV); frame_keys names every column.
+  const auto frame = dataframe_frame_event_log(log, std::set<std::string>{key});
+  if (frame.traces.size() != log.traces.size()) return std::nullopt;
   if (!frame_keys(frame, FrameKeyScope::kDataFrame).contains(key))
     throw std::invalid_argument("KeyError: \"Columns not found: '" + key + "'\"");
   const auto column = frame_column_type(frame, key);

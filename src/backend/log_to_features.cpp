@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 
 #include "minera/dataframe_columns.hpp"
@@ -441,6 +442,8 @@ EventKeyInference infer_event_keys(const EventLog& log, bool standard_keys, bool
   EventKeyInference out;
   out.keys = event_feature_keys(log, standard_keys);
   const auto key_count = out.keys.size();
+  std::unordered_map<std::string_view, std::size_t> key_index;
+  for (std::size_t k = 0; k < key_count; ++k) key_index.emplace(out.keys[k], k);
   struct Part {
     std::vector<std::size_t> numeric_traces, any_traces;
     std::vector<char> has_string;
@@ -459,15 +462,32 @@ EventKeyInference infer_event_keys(const EventLog& log, bool standard_keys, bool
       part.has_string.assign(key_count, 0);
       part.string_values.resize(key_count);
       std::vector<char> numeric_seen(key_count), any_seen(key_count);
+      std::vector<const EventAttribute*> named(key_count);
+      std::vector<std::size_t> hits(key_count);
       const auto end = std::min(trace_count, (p + 1) * part_size);
       for (std::size_t t = std::min(trace_count, p * part_size); t < end; ++t) {
         const auto& trace = log.traces[t];
         std::fill(numeric_seen.begin(), numeric_seen.end(), 0);
         std::fill(any_seen.begin(), any_seen.end(), 0);
         for (const auto& event : trace.events) {
+          // Each attribute is named once: a key held by exactly one plain
+          // attribute (no first-class role, not null) is that attribute, as
+          // event_feature_cell reads it, without a search per key and a
+          // copy (round LV: 3.2 of Road Traffic Fines' 12 s). Any other key
+          // takes event_feature_cell's whole rule.
+          std::fill(hits.begin(), hits.end(), 0);
+          for (const auto& attribute : event.attributes)
+            if (const auto found = key_index.find(attribute.key); found != key_index.end())
+              if (hits[found->second]++ == 0) named[found->second] = &attribute;
           for (std::size_t k = 0; k < key_count; ++k) {
             const auto& key = out.keys[k];
-            const auto attribute = event_feature_cell(event, key);
+            std::optional<EventAttribute> general;
+            const EventAttribute* sole = hits[k] == 1 && named[k]->first_class_role == FirstClassAttributeRole::kNone &&
+                                                 named[k]->first_class_state != FirstClassAttributeState::kNull
+                                             ? named[k]
+                                             : nullptr;
+            if (!sole) general = event_feature_cell(event, key);
+            const EventAttribute* attribute = sole ? sole : general ? &*general : nullptr;
             if (attribute && !trace_inference_hashable(*attribute))
               throw std::invalid_argument("log_to_features: unhashable inferred event attribute: " + key);
             if (!attribute) continue;

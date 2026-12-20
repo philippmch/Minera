@@ -11427,6 +11427,47 @@ struct PreparationLogView {
   const minera::EventLog* log;
 };
 
+// An app response (include_source) carries each output log twice, as JSON
+// for its table and as XES to open or download it: Road Traffic Fines'
+// training/test split came to 767 MB and its label split to 1 GB, more text
+// than a browser reads ("The backend returned invalid preparation JSON").
+// Outputs past kInlineOutputEvents events in all go as a preview of their
+// first kPreviewOutputCases cases, without XES; each output's XES is asked
+// for when it is opened or downloaded, by the same request with
+// `output=<id>` (round LV).
+constexpr std::size_t kInlineOutputEvents = 100000;
+constexpr std::size_t kPreviewOutputCases = 200;
+
+bool outputs_previewed(const std::vector<PreparationLogView>& outputs) {
+  std::size_t events = 0;
+  for (const auto& output : outputs) events += output.log->event_count();
+  return events > kInlineOutputEvents;
+}
+
+// The log with its first kPreviewOutputCases traces only.
+minera::EventLog output_preview(const minera::EventLog& log) {
+  minera::EventLog preview;
+  minera::copy_event_log_context(log, preview);
+  preview.traces.assign(log.traces.begin(),
+                        log.traces.begin() + static_cast<std::ptrdiff_t>(std::min(kPreviewOutputCases, log.traces.size())));
+  return preview;
+}
+
+// `output=<id>`: that output's XES as the whole response. False when the
+// request names no output.
+bool respond_output_xes(const httplib::Request& request, httplib::Response& response,
+                        const std::vector<PreparationLogView>& outputs) {
+  if (!request.has_param("output")) return false;
+  const auto id = request.get_param_value("output");
+  for (const auto& output : outputs) {
+    if (output.id != id) continue;
+    minera::XesExportOptions options;  // nulls omitted, as pm4py writes None/NaN
+    response.set_content(minera::serialize_xes(*output.log, options), "application/xml");
+    return true;
+  }
+  throw std::invalid_argument("this result has no output log named " + id);
+}
+
 // An XES export embedded in a larger response, as `"<field>":<xes>,
 // "<field>_error":null`. When the writer refuses the log (text XML cannot
 // carry, a native NA attribute) the XES is null and the error field holds the
@@ -11445,7 +11486,7 @@ std::string embedded_xes_fields(const std::string& field, Write&& write) {
 }
 
 std::string preparation_json(const MinedSession& session, std::string result,
-                             const std::vector<PreparationLogView>& outputs = {}) {
+                             const std::vector<PreparationLogView>& outputs = {}, bool previewed = false) {
   const auto quote = minera::embedding_runtime::detail::escape_json;
   std::string body = "{\"family\":\"LOG_PREPARATION\",\"source_id\":" +
       quote(std::to_string(session.query_source_id)) + ",\"result\":" + result +
@@ -11466,7 +11507,11 @@ std::string preparation_json(const MinedSession& session, std::string result,
         ",\"event_count\":" + std::to_string(output.log->event_count()) +
         ",\"activity_attribute\":" + quote(activity_attribute) +
         ",\"complete_activity_field\":" + std::string(complete ? "true" : "false") + ',' +
-        embedded_xes_fields("xes", [&] { return minera::serialize_xes(*output.log, options); }) + '}';
+        (previewed ? "\"preview_case_count\":" +
+                         std::to_string(std::min(kPreviewOutputCases, output.log->trace_count())) +
+                         ",\"xes\":null,\"xes_error\":null,\"xes_deferred\":true"
+                   : embedded_xes_fields("xes", [&] { return minera::serialize_xes(*output.log, options); })) +
+        '}';
   }
   body += "]}";
   std::lock_guard<std::mutex> lock(g_session_mutex);
@@ -11507,7 +11552,7 @@ void handle_log_conversion(const httplib::Request& request,
         "log_conversion_return_variants",
         "log_conversion_max_variants_to_return",
         "log_conversion_max_graph_nodes",
-        "log_conversion_max_graph_edges", "source_id", "include_source"};
+        "log_conversion_max_graph_edges", "source_id", "include_source", "output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -11532,6 +11577,8 @@ void handle_log_conversion(const httplib::Request& request,
       return request.has_param(key) || request.has_file(key);
     };
     const bool include_source = transformation_source_requested(request, *session);
+    if (request.has_param("output") && !include_source)
+      throw std::invalid_argument("output requires include_source");
     auto options = minera::parse_log_conversion_params(lookup, present);
     if (!options.max_rows_to_materialize) {
       options.max_rows_to_materialize = kServerLogConversionMaxRows;
@@ -11575,18 +11622,25 @@ void handle_log_conversion(const httplib::Request& request,
       }
       return converted;
     }();
-    auto body = minera::log_conversion_json(result);
+    const bool log_output = result.variant == minera::LogConversionVariant::kToEventLog ||
+        result.variant == minera::LogConversionVariant::kOneTracePerVariant ||
+        result.variant == minera::LogConversionVariant::kAllTracesPerVariant;
+    const auto outputs = log_output ? std::vector<PreparationLogView>{{"log", "Converted log", &result.log}}
+                                    : std::vector<PreparationLogView>{};
+    if (include_source && respond_output_xes(request, response, outputs)) return;
+    // A big converted log goes as its preview (round LV, as preparation_json).
+    const bool previewed = include_source && outputs_previewed(outputs);
+    auto body = [&] {
+      if (!previewed) return minera::log_conversion_json(result);
+      minera::LogConversionResult preview;
+      preview.variant = result.variant;
+      preview.log = output_preview(result.log);
+      return minera::log_conversion_json(preview);
+    }();
     if (session->active_source && result.variant == minera::LogConversionVariant::kToDataFrame) {
       body.pop_back(); body += ",\"native_table\":" + minera::serialize_event_table_input_json(result.table) + '}';
     }
-    if (include_source) {
-      const bool log_output = result.variant == minera::LogConversionVariant::kToEventLog ||
-          result.variant == minera::LogConversionVariant::kOneTracePerVariant ||
-          result.variant == minera::LogConversionVariant::kAllTracesPerVariant;
-      body = preparation_json(*session, std::move(body), log_output
-          ? std::vector<PreparationLogView>{{"log", "Converted log", &result.log}}
-          : std::vector<PreparationLogView>{});
-    }
+    if (include_source) body = preparation_json(*session, std::move(body), outputs, previewed);
     response.set_content(body, "application/json");
   } catch (const std::exception& error) {
     response.status = 400;
@@ -15279,7 +15333,7 @@ bool transformation_source_requested(const httplib::Request& request,
 std::string transformation_json(const MinedSession& session,
                                 std::string result_json,
                                 const minera::LabelSplittingResult* split = nullptr,
-                                const minera::LabelSplittingOptions* options = nullptr) {
+                                const minera::LabelSplittingOptions* options = nullptr, bool previewed = false) {
   const auto quote = minera::embedding_runtime::detail::escape_json;
   std::string body = "{\"family\":\"LOG_TRANSFORMATION\",\"source_id\":" +
       quote(std::to_string(session.query_source_id)) + ",\"cases\":[";
@@ -15292,8 +15346,13 @@ std::string transformation_json(const MinedSession& session,
   body += "],\"result\":" + result_json + ',';
   if (split && options) {
     minera::XesExportOptions export_options;  // nulls omitted, as pm4py writes None/NaN
-    body += embedded_xes_fields("transformed_xes",
-        [&] { return minera::serialize_xes(split->log, export_options); });
+    // A big log's XES is asked for on its own (round LV, as preparation_json).
+    if (previewed)
+      body += "\"preview_case_count\":" + std::to_string(std::min(kPreviewOutputCases, split->log.trace_count())) +
+              ",\"transformed_xes\":null,\"transformed_xes_error\":null,\"transformed_xes_deferred\":true";
+    else
+      body += embedded_xes_fields("transformed_xes",
+          [&] { return minera::serialize_xes(split->log, export_options); });
     const bool projected = minera::activity_alias_key(options->target_key) || options->target_key == "concept:name";
     std::string activity_attribute = projected ? "concept:name" : options->target_key;
     if (projected) for (const auto& trace : split->log.traces) if (!trace.events.empty()) {
@@ -15427,6 +15486,10 @@ void handle_log_to_features(const httplib::Request& request,
     const bool include_source = transformation_source_requested(request, *session);
     auto options = minera::parse_log_to_features_params(lookup, present);
     options.standard_keys = standard_keys_for_session(*session);
+    // Case rows as plain numbers unless a case identifier column holds the
+    // ids: a typed cell per number held 3.6 GB on Road Traffic Fines (the
+    // JSON is the same; round LV).
+    options.numbers_only = !options.add_case_identifier_column;
     auto body = minera::log_to_features_json(minera::log_to_features(require_prepared_log(*session), options));
     if (include_source) body = transformation_json(*session, std::move(body));
     response.set_content(body, "application/json");
@@ -15448,15 +15511,22 @@ void handle_log_util(const httplib::Request& request,
         "variant", "train_percentage", "seed", "split_input", "prefix_length",
         "activity", "activity_key", "timestamp_key", "activities",
         "feature_min_different_values", "feature_max_different_values",
-        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source"};
+        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
         throw std::invalid_argument("unknown log utility parameter: " + key);
     }
     const bool include_source = transformation_source_requested(request, *session);
-    const auto publish = [&](std::string result, const std::vector<PreparationLogView>& outputs = {}) {
-      if (include_source) result = preparation_json(*session, std::move(result), outputs);
+    if (request.has_param("output") && !include_source)
+      throw std::invalid_argument("output requires include_source");
+    // `json(previewed)` writes the result, with its logs cut to their
+    // previews when the outputs are too big to send whole (round LV).
+    const auto publish = [&](const auto& json, const std::vector<PreparationLogView>& outputs) {
+      if (include_source && respond_output_xes(request, response, outputs)) return;
+      const bool previewed = include_source && outputs_previewed(outputs);
+      std::string result = json(previewed);
+      if (include_source) result = preparation_json(*session, std::move(result), outputs, previewed);
       response.set_content(result, "application/json");
     };
     const auto value = [&](std::string_view name) {
@@ -15532,21 +15602,30 @@ void handle_log_util(const httplib::Request& request,
       }
       const auto result = minera::split_log_train_test(
           require_prepared_log(*session), options.train_percentage, options.seed, split_input);
-      publish(minera::log_train_test_json(result), {{"training", "Training log", &result.training},
-                                                  {"testing", "Testing log", &result.testing}});
+      publish([&](bool previewed) {
+                return previewed ? minera::log_train_test_json({output_preview(result.training), output_preview(result.testing)})
+                                 : minera::log_train_test_json(result);
+              },
+              {{"training", "Training log", &result.training}, {"testing", "Testing log", &result.testing}});
     } else if (variant_text == "fixed_prefixes") {
       options.variant = minera::LogUtilityVariant::kFixedPrefixes;
       options.prefix_length = parse_size("prefix_length", 100000);
       const auto result = minera::get_log_prefixes(require_prepared_log(*session), options.prefix_length);
-      publish(minera::log_prefix_json(result, options.variant), {{"log", "Fixed prefixes", &result}});
+      publish([&](bool previewed) {
+                return minera::log_prefix_json(previewed ? output_preview(result) : result, options.variant);
+              },
+              {{"log", "Fixed prefixes", &result}});
     } else if (variant_text == "all_prefixes") {
       if (require_prepared_log(*session).event_count() > 50000)
         throw std::invalid_argument("all_prefixes input exceeds the safety limit");
       const auto result = minera::get_log_with_prefixes(require_prepared_log(*session));
       if (result.log.traces.size() > 100000)
         throw std::invalid_argument("all_prefixes output exceeds the safety limit");
-      publish(minera::log_prefix_json(result.log, minera::LogUtilityVariant::kAllPrefixes,
-                                     result.change_indexes), {{"log", "All prefixes", &result.log}});
+      // At most 100,000 prefixes of 50,000 events: always sent whole.
+      publish([&](bool) {
+                return minera::log_prefix_json(result.log, minera::LogUtilityVariant::kAllPrefixes, result.change_indexes);
+              },
+              {{"log", "All prefixes", &result.log}});
     } else if (variant_text == "until_activity") {
       options.variant = minera::LogUtilityVariant::kUntilActivity;
       options.activity = value("activity");
@@ -15558,7 +15637,20 @@ void handle_log_util(const httplib::Request& request,
                                   : "timestamp";
       const auto result = minera::get_log_traces_until_activity(
           require_prepared_log(*session), options.activity, options);
-      publish(minera::log_until_activity_json(result), {{"log", "Cases before activity", &result.log}});
+      publish([&](bool previewed) {
+                if (!previewed) return minera::log_until_activity_json(result);
+                minera::LogUntilActivityResult preview;
+                preview.log = output_preview(result.log);
+                const auto kept = preview.log.traces.size();
+                if (!result.elapsed_seconds.empty())
+                  preview.elapsed_seconds.assign(result.elapsed_seconds.begin(),
+                                                 result.elapsed_seconds.begin() + static_cast<std::ptrdiff_t>(kept));
+                if (!result.elapsed_literals.empty())
+                  preview.elapsed_literals.assign(result.elapsed_literals.begin(),
+                                                  result.elapsed_literals.begin() + static_cast<std::ptrdiff_t>(kept));
+                return minera::log_until_activity_json(preview);
+              },
+              {{"log", "Cases before activity", &result.log}});
     } else if (variant_text == "to_activities") {
       if (!request.has_param("activities"))
         throw std::invalid_argument("activities is required for to_activities");
@@ -15574,7 +15666,14 @@ void handle_log_util(const httplib::Request& request,
       std::vector<PreparationLogView> outputs;
       for (std::size_t i = 0; i < result.logs.size(); ++i)
         outputs.push_back({"target/" + std::to_string(i), result.activities[i], &result.logs[i]});
-      publish(minera::log_activity_targets_json(result), outputs);
+      publish([&](bool previewed) {
+                if (!previewed) return minera::log_activity_targets_json(result);
+                minera::LogActivityTargetResult preview;
+                preview.activities = result.activities;
+                for (const auto& log : result.logs) preview.logs.push_back(output_preview(log));
+                return minera::log_activity_targets_json(preview);
+              },
+              outputs);
     } else if (variant_text == "feature_selection") {
       minera::LogFeatureSelectionOptions feature_options;
       if (request.has_param("feature_min_different_values"))
@@ -15600,8 +15699,9 @@ void handle_log_util(const httplib::Request& request,
         feature_options.mandatory_attributes =
             split_escaped(value("feature_mandatory_attributes"),
                           "feature_mandatory_attributes");
-      publish(minera::log_feature_selection_json(minera::select_log_features(require_prepared_log(*session),
-                                                                            feature_options)));
+      const auto selected = minera::log_feature_selection_json(
+          minera::select_log_features(require_prepared_log(*session), feature_options));
+      publish([&](bool) { return selected; }, {});
     } else {
       throw std::invalid_argument(
           "variant expects split_train_test, fixed_prefixes, all_prefixes, until_activity, to_activities, or feature_selection");
@@ -15685,15 +15785,22 @@ void handle_label_splitting(const httplib::Request& request,
         "label_splitting_variant", "label_splitting_activity_key",
         "label_splitting_target_key", "label_splitting_prefix_length",
         "label_splitting_suffix_length", "label_splitting_min_edge_weight",
-        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source"};
+        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown label_splitting parameter: " + key); }
     const auto lookup = [&](std::string_view name) { const auto key = std::string(name); return request.has_param(key) ? request.get_param_value(key) : std::string{}; };
     const auto present = [&](std::string_view name) { return request.has_param(std::string(name)); };
     const bool include_source = transformation_source_requested(request, *session);
+    if (request.has_param("output") && !include_source)
+      throw std::invalid_argument("output requires include_source");
     const auto options = minera::parse_label_splitting_params(lookup, present);
     const auto result = minera::split_activity_labels(require_prepared_log(*session), options);
-    auto body = minera::label_splitting_json(result);
-    if (include_source) body = transformation_json(*session, std::move(body), &result, &options);
+    const std::vector<PreparationLogView> outputs{{"log", "Transformed log", &result.log}};
+    if (include_source && respond_output_xes(request, response, outputs)) return;
+    // A big relabelled log goes as its preview (round LV).
+    const bool previewed = include_source && outputs_previewed(outputs);
+    auto body = previewed ? minera::label_splitting_json({result.variant, output_preview(result.log)})
+                          : minera::label_splitting_json(result);
+    if (include_source) body = transformation_json(*session, std::move(body), &result, &options, previewed);
     response.set_content(body, "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
 }
