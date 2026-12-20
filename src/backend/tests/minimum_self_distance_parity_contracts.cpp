@@ -75,25 +75,18 @@ EventLog make_first_class_log() {
     event.activity_state = FirstClassAttributeState::kPresent;
     event.activity_source_key = "activity_col";
     event.activity_attribute = EventAttribute{
-        "activity_col", activity, AttributeKind::kString, false, {},
-        AttributeContainerKind::kScalar, {}, FirstClassAttributeRole::kActivity,
-        FirstClassAttributeState::kPresent, "activity_col"};
+        "activity_col", activity, AttributeKind::kString, false, AttributeContainerKind::kScalar, FirstClassAttributeRole::kActivity, FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "activity_col"};
     const std::string projected = index == 1 ? "middle" : "outer";
     event.resource = projected;
     event.resource_state = FirstClassAttributeState::kPresent;
     event.resource_source_key = "resource_col";
     event.resource_attribute = EventAttribute{
-        "resource_col", projected, AttributeKind::kString, false, {},
-        AttributeContainerKind::kScalar, {}, FirstClassAttributeRole::kResource,
-        FirstClassAttributeState::kPresent, "resource_col"};
+        "resource_col", projected, AttributeKind::kString, false, AttributeContainerKind::kScalar, FirstClassAttributeRole::kResource, FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "resource_col"};
     event.lifecycle = projected;
     event.lifecycle_state = FirstClassAttributeState::kPresent;
     event.lifecycle_source_key = "lifecycle_col";
     event.lifecycle_attribute = EventAttribute{
-        "lifecycle_col", projected, AttributeKind::kString, false, {},
-        AttributeContainerKind::kScalar, {},
-        FirstClassAttributeRole::kLifecycle,
-        FirstClassAttributeState::kPresent, "lifecycle_col"};
+        "lifecycle_col", projected, AttributeKind::kString, false, AttributeContainerKind::kScalar, FirstClassAttributeRole::kLifecycle, FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "lifecycle_col"};
     event.input_order = index;
     trace.events.push_back(std::move(event));
   }

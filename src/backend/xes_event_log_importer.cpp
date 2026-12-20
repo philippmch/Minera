@@ -1489,7 +1489,7 @@ static EventLog import_xes_impl(
     const auto set_first_class = [&](int rank, int& current_rank,
                                      std::string& target,
                                      FirstClassAttributeState& state,
-                                     std::string& source_key,
+                                     CompactString& source_key,
                                      auto& metadata) {
       if (rank == 0 || rank < current_rank ||
           (rank == current_rank && options.variant == XesImportVariant::kRustXes)) return;
@@ -1533,7 +1533,7 @@ static EventLog import_xes_impl(
       // the list stays an ordinary attribute.
       const auto drop_selection = [&](int& current_rank, std::string& target,
                                       FirstClassAttributeState& state,
-                                      std::string& source_key,
+                                      CompactString& source_key,
                                       auto& metadata) {
         if (source_key != key) return;
         current_rank = 0;
@@ -1565,7 +1565,7 @@ static EventLog import_xes_impl(
   const auto finish_event = [&]() {
     // Erase in descending source order so each recorded index refers to the
     // complete attribute list.
-    const std::string* keys[4] = {&current_event.activity_source_key,
+    const CompactString* keys[4] = {&current_event.activity_source_key,
                                   &current_event.timestamp_source_key,
                                   &current_event.resource_source_key,
                                   &current_event.lifecycle_source_key};

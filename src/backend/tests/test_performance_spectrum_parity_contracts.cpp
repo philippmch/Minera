@@ -81,18 +81,12 @@ EventLog first_class_log() {
     event.activity_state = minera::FirstClassAttributeState::kPresent;
     event.activity_source_key = "phase_col";
     event.activity_attribute = EventAttribute{
-        "phase_col", activity, minera::AttributeKind::kString, false, {},
-        minera::AttributeContainerKind::kScalar, {},
-        minera::FirstClassAttributeRole::kActivity,
-        minera::FirstClassAttributeState::kPresent, "phase_col"};
+        "phase_col", activity, minera::AttributeKind::kString, false, minera::AttributeContainerKind::kScalar, minera::FirstClassAttributeRole::kActivity, minera::FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "phase_col"};
     event.timestamp = timestamp;
     event.timestamp_state = minera::FirstClassAttributeState::kPresent;
     event.timestamp_source_key = "occurred_col";
     event.timestamp_attribute = EventAttribute{
-        "occurred_col", timestamp, minera::AttributeKind::kDate, false, {},
-        minera::AttributeContainerKind::kScalar, {},
-        minera::FirstClassAttributeRole::kTimestamp,
-        minera::FirstClassAttributeState::kPresent, "occurred_col"};
+        "occurred_col", timestamp, minera::AttributeKind::kDate, false, minera::AttributeContainerKind::kScalar, minera::FirstClassAttributeRole::kTimestamp, minera::FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "occurred_col"};
     event.input_order = index;
     trace.events.push_back(std::move(event));
   }

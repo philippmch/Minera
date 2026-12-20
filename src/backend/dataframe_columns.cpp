@@ -392,7 +392,7 @@ namespace {
 Event copy_event_without_attributes(const Event& event) {
 #if defined(__GLIBCXX__) && defined(__x86_64__)
   // A field added to Event must be copied here too.
-  static_assert(sizeof(Event) == 440, "copy every Event field below");
+  static_assert(sizeof(Event) == 320, "copy every Event field below");
 #endif
   Event copy;
   copy.case_id = event.case_id;

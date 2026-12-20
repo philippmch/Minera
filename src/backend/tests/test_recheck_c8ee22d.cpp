@@ -335,11 +335,11 @@ EventAttribute org_cell(const std::string& key, const std::string& token) {
   const std::string body = token.empty() ? "" : token.substr(1);
   switch (type) {
     case 'X': return EventAttribute{key, "", AttributeKind::kString, true};
-    case 'A': return EventAttribute{key, "", AttributeKind::kString, false, NativeNA{}};
+    case 'A': return typed_event_attribute(key, "", AttributeKind::kString, false, NativeNA{});
     case 'I': return EventAttribute{key, body, AttributeKind::kInt};
-    case 'F': return EventAttribute{key, body, AttributeKind::kFloat, false, detail::stod(body)};
-    case 'B': return EventAttribute{key, body == "1" ? "true" : "false", AttributeKind::kBoolean, false, body == "1"};
-    case 'D': return EventAttribute{key, body, AttributeKind::kDate, false, NativeDate{body}};
+    case 'F': return typed_event_attribute(key, body, AttributeKind::kFloat, false, detail::stod(body));
+    case 'B': return typed_event_attribute(key, body == "1" ? "true" : "false", AttributeKind::kBoolean, false, body == "1");
+    case 'D': return typed_event_attribute(key, body, AttributeKind::kDate, false, NativeDate{body});
     case 'T': return EventAttribute{key, body, AttributeKind::kDate};
     default: return EventAttribute{key, body, AttributeKind::kString};
   }

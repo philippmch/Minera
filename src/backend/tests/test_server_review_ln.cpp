@@ -196,9 +196,9 @@ int main(int argc, char** argv) {
            answer + " (first " + first + ")");
   }
   {
-    // 960 events: 5.9 MB planned one after another (6.9 MB before round LO),
-    // 3.4 MB held; 8 MiB leaves too little beside the held log, which is let go.
-    const auto [answer, first] = second_mine_canceled(binary, {"--mine-memory-budget", "8M"});
+    // 960 events: 4.4 MB planned one after another (round LW; 5.9 MB before),
+    // 3.4 MB held; 6 MiB leaves too little beside the held log, which is let go.
+    const auto [answer, first] = second_mine_canceled(binary, {"--mine-memory-budget", "6M"});
     expect("without room, the previous log was let go",
            answer.find("\"active_source_id\":null") != std::string::npos && answer.find("\"canceled\":true") != std::string::npos,
            answer);

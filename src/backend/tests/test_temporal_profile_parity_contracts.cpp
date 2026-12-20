@@ -75,18 +75,12 @@ minera::EventLog first_class_log() {
     event.activity_state = minera::FirstClassAttributeState::kPresent;
     event.activity_source_key = "activity_col";
     event.activity_attribute = minera::EventAttribute{
-        "activity_col", activity, minera::AttributeKind::kString, false, {},
-        minera::AttributeContainerKind::kScalar, {},
-        minera::FirstClassAttributeRole::kActivity,
-        minera::FirstClassAttributeState::kPresent, "activity_col"};
+        "activity_col", activity, minera::AttributeKind::kString, false, minera::AttributeContainerKind::kScalar, minera::FirstClassAttributeRole::kActivity, minera::FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "activity_col"};
     event.timestamp = timestamp;
     event.timestamp_state = minera::FirstClassAttributeState::kPresent;
     event.timestamp_source_key = "timestamp_col";
     event.timestamp_attribute = minera::EventAttribute{
-        "timestamp_col", timestamp, minera::AttributeKind::kDate, false, {},
-        minera::AttributeContainerKind::kScalar, {},
-        minera::FirstClassAttributeRole::kTimestamp,
-        minera::FirstClassAttributeState::kPresent, "timestamp_col"};
+        "timestamp_col", timestamp, minera::AttributeKind::kDate, false, minera::AttributeContainerKind::kScalar, minera::FirstClassAttributeRole::kTimestamp, minera::FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "timestamp_col"};
     trace.events.push_back(std::move(event));
   };
   add_event("A", "1970-01-01T00:00:00Z");

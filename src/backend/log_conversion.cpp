@@ -665,7 +665,7 @@ Event record_to_event(const LogConversionRecord& record,
   const auto assign_first_class = [&](const EventAttribute& field,
                                       std::string& target,
                                       FirstClassAttributeState& state,
-                                      std::string& source_key,
+                                      CompactString& source_key,
                                       std::string& selected_key,
                                       auto& metadata) {
     target = field.value;
@@ -721,7 +721,7 @@ Event record_to_event(const LogConversionRecord& record,
 
   const auto select_exact = [&](std::string_view key, std::string& target,
                                 FirstClassAttributeState& state,
-                                std::string& source_key,
+                                CompactString& source_key,
                                 std::string& selected_key,
                                 auto& metadata) {
     if (key.empty() || metadata) return;

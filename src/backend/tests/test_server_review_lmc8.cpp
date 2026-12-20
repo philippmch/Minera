@@ -124,11 +124,11 @@ int main(int argc, char** argv) {
     }
     return std::pair{log + "</log>\n", values};
   };
-  // Short values: a KB a further attribute, as before.
+  // Short values: 768 bytes a further attribute (round LW; a KB before).
   const auto [short_log, short_values] = xes({{"amount", "123.45"}});
   (void)short_values;
   const auto short_plan = mine(client, short_log, "short.xes", {{"xes_keep_offsets", "true"}});
-  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * 6 * 1024,
+  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * 4608,
         "short values plan as before: " + short_plan.substr(0, 400));
   // Two comments of 400 characters: about 821 bytes of values an event, 144 planned for (96 for the four base
   // columns, of which the case, activity and time are filled, and 48 for the one further).
@@ -138,7 +138,7 @@ int main(int argc, char** argv) {
   const long long per_event = long_values / 300, covered = 96 + 48 * 1;
   check(per_event > 815 && per_event < 830, "value bytes " + std::to_string(per_event));
   check(number_after(long_plan, "extra_columns") == 1 &&
-            number_after(long_plan, "estimated_bytes") == 300LL * (6 * 1024 + 1024 + 6 * (per_event - covered)),
+            number_after(long_plan, "estimated_bytes") == 300LL * (4608 + 768 + 6 * (per_event - covered)),
         "long values plan 6 bytes for every byte beyond: " + long_plan.substr(0, 400));
   check(long_plan.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_plan.substr(0, 200));
 

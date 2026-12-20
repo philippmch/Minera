@@ -5900,6 +5900,9 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 // opening answer's stream and the Inductive copy were no longer kept), and
 // half the mine's figure more for every further column.
 constexpr std::uint64_t kHeldSessionBytesPerEvent = 3584;
+// Round LW: held apart from kMineBytesPerExtraColumn (which went from 1024 to
+// 768): a further column's cells hold about 0.4 KiB an event.
+constexpr std::uint64_t kHeldSessionBytesPerExtraColumn = 512;
 std::uint64_t held_session_bytes(const MinedSession& session) {
   const auto& log = session_log(session);
   std::uint64_t events = 0, columns = 0;
@@ -5908,7 +5911,7 @@ std::uint64_t held_session_bytes(const MinedSession& session) {
     if (!columns && !trace.events.empty()) columns = trace.events.front().attributes.size();
   }
   const auto extra = columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
-  return events * (kHeldSessionBytesPerEvent + kMineBytesPerExtraColumn / 2 * extra);
+  return events * (kHeldSessionBytesPerEvent + kHeldSessionBytesPerExtraColumn * extra);
 }
 
 // The bytes the session a mine replaces still holds, after letting it go when

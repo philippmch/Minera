@@ -287,6 +287,8 @@ template<class T>void write(std::ostream& out,const T& value){
  else if constexpr(std::is_same_v<T,EventTableIndexLabel>)write(out,value.value);
  else if constexpr(std::is_same_v<T,PetriNet>)out<<serialize_oc_playout_workbench_petri_net_json(value);
  else if constexpr(std::is_same_v<T,ProcessTree>){out<<"{\"activities\":";write(out,value.activities());out<<",\"root\":";write(out,value.root());out<<'}';}
+ else if constexpr(std::is_same_v<T,HeapOptional<std::string>>)write(out,value.as_optional());
+ else if constexpr(std::is_same_v<T,CompactString>)write(out,value.str());
  else if constexpr(Optional<T>::value){if(value)write(out,*value);else out<<"null";}
  else if constexpr(Vector<T>::value||Fixed<T>::value){out<<'[';bool first=true;for(std::size_t i=0;i<value.size();++i){if(!first)out<<',';first=false;if constexpr(std::is_same_v<T,std::vector<bool>>)write(out,static_cast<bool>(value[i]));else write(out,value[i]);}out<<']';}
  else if constexpr(Map<T>::value){std::map<typename Map<T>::Key,const typename Map<T>::Item*> ordered;for(const auto& [key,item]:value)ordered.emplace(key,&item);out<<'[';bool first=true;for(const auto& [key,item]:ordered){if(!first)out<<',';first=false;out<<"{\"key\":";write(out,key);out<<",\"value\":";write(out,*item);out<<'}';}out<<']';}

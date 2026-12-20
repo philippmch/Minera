@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <atomic>
 #include <cstdint>
@@ -9,9 +10,11 @@
 #include <stdexcept>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -50,6 +53,291 @@ enum class FirstClassAttributeRole {
   kLifecycle,
 };
 
+// An optional cell kept behind one pointer: an event without the cell holds
+// eight bytes instead of the cell's 272. The four selected first-class cells
+// of an Event are seldom all set (a CSV log sets none), and each copy of a log
+// paid for them per event (round LO: 1.1 GB of empty cells per copy of BPIC
+// 2017's 771k events). Reads and writes like std::optional, and binds to
+// `const std::optional<T>&` without a copy: the cell lives in a heap
+// std::optional whose address stays fixed once allocated (assigning, emplacing
+// or resetting reuses it), so such references stay valid as long as the event.
+template <class T>
+class HeapOptional {
+ public:
+  using value_type = T;
+  HeapOptional() noexcept = default;
+  HeapOptional(std::nullopt_t) noexcept {}  // NOLINT: implicit like std::optional
+  HeapOptional(const T& value) : cell_(std::make_unique<std::optional<T>>(value)) {}  // NOLINT
+  HeapOptional(T&& value) : cell_(std::make_unique<std::optional<T>>(std::move(value))) {}  // NOLINT
+  // Anything T converts from implicitly ("UTC" for a std::string).
+  template <class U>
+    requires(!std::is_same_v<std::remove_cvref_t<U>, T> &&
+             !std::is_same_v<std::remove_cvref_t<U>, HeapOptional> &&
+             !std::is_same_v<std::remove_cvref_t<U>, std::optional<T>> &&
+             !std::is_same_v<std::remove_cvref_t<U>, std::nullopt_t> &&
+             std::is_convertible_v<U&&, T>)
+  HeapOptional(U&& value) : cell_(std::make_unique<std::optional<T>>(T(std::forward<U>(value)))) {}  // NOLINT
+  HeapOptional(const std::optional<T>& value) {  // NOLINT
+    if (value) cell_ = std::make_unique<std::optional<T>>(value);
+  }
+  HeapOptional(std::optional<T>&& value) {  // NOLINT
+    if (value) cell_ = std::make_unique<std::optional<T>>(std::move(value));
+  }
+  HeapOptional(const HeapOptional& other) {
+    if (other.has_value()) cell_ = std::make_unique<std::optional<T>>(*other.cell_);
+  }
+  HeapOptional(HeapOptional&& other) noexcept = default;
+  ~HeapOptional() = default;
+
+  HeapOptional& operator=(const HeapOptional& other) {
+    if (this != &other) assign(other.as_optional());
+    return *this;
+  }
+  HeapOptional& operator=(HeapOptional&& other) noexcept {
+    if (this == &other) return *this;
+    if (!cell_ || !other.has_value()) {
+      if (!other.has_value()) reset();
+      else cell_ = std::move(other.cell_);
+    } else {
+      **this = std::move(*other);
+    }
+    return *this;
+  }
+  HeapOptional& operator=(std::nullopt_t) noexcept {
+    reset();
+    return *this;
+  }
+  HeapOptional& operator=(const std::optional<T>& value) {
+    assign(value);
+    return *this;
+  }
+  HeapOptional& operator=(std::optional<T>&& value) {
+    if (!value) reset();
+    else if (cell_) *cell_ = std::move(value);
+    else cell_ = std::make_unique<std::optional<T>>(std::move(value));
+    return *this;
+  }
+  HeapOptional& operator=(const T& value) {
+    if (cell_) *cell_ = value;
+    else cell_ = std::make_unique<std::optional<T>>(value);
+    return *this;
+  }
+  HeapOptional& operator=(T&& value) {
+    if (cell_) *cell_ = std::move(value);
+    else cell_ = std::make_unique<std::optional<T>>(std::move(value));
+    return *this;
+  }
+
+  template <class U>
+    requires(!std::is_same_v<std::remove_cvref_t<U>, T> &&
+             !std::is_same_v<std::remove_cvref_t<U>, HeapOptional> &&
+             !std::is_same_v<std::remove_cvref_t<U>, std::optional<T>> &&
+             !std::is_same_v<std::remove_cvref_t<U>, std::nullopt_t> &&
+             std::is_convertible_v<U&&, T>)
+  HeapOptional& operator=(U&& value) {
+    return *this = T(std::forward<U>(value));
+  }
+
+  template <class... Args>
+  T& emplace(Args&&... args) {
+    if (!cell_) cell_ = std::make_unique<std::optional<T>>();
+    return cell_->emplace(std::forward<Args>(args)...);
+  }
+  void reset() noexcept {
+    if (cell_) cell_->reset();
+  }
+  void swap(HeapOptional& other) noexcept { cell_.swap(other.cell_); }
+
+  [[nodiscard]] bool has_value() const noexcept { return cell_ && cell_->has_value(); }
+  explicit operator bool() const noexcept { return has_value(); }
+
+  T& operator*() & noexcept { return **cell_; }
+  const T& operator*() const& noexcept { return **cell_; }
+  T&& operator*() && noexcept { return std::move(**cell_); }
+  T* operator->() noexcept { return &**cell_; }
+  const T* operator->() const noexcept { return &**cell_; }
+  T& value() & {
+    if (!has_value()) throw std::bad_optional_access();
+    return **cell_;
+  }
+  const T& value() const& {
+    if (!has_value()) throw std::bad_optional_access();
+    return **cell_;
+  }
+  T&& value() && {
+    if (!has_value()) throw std::bad_optional_access();
+    return std::move(**cell_);
+  }
+  template <class U>
+  T value_or(U&& fallback) const& {
+    return has_value() ? **cell_ : static_cast<T>(std::forward<U>(fallback));
+  }
+
+  [[nodiscard]] const std::optional<T>& as_optional() const noexcept {
+    return cell_ ? *cell_ : none();
+  }
+  operator const std::optional<T>&() const noexcept { return as_optional(); }  // NOLINT
+
+  friend bool operator==(const HeapOptional& left, const HeapOptional& right) {
+    return left.as_optional() == right.as_optional();
+  }
+  friend bool operator==(const HeapOptional& left, const std::optional<T>& right) {
+    return left.as_optional() == right;
+  }
+  friend bool operator==(const HeapOptional& left, const T& right) {
+    return left.as_optional() == right;
+  }
+  // A value T compares with ("UTC" for a std::string), as std::optional does.
+  template <class U>
+    requires(!std::is_same_v<U, T> && !std::is_same_v<U, HeapOptional> &&
+             !std::is_same_v<U, std::optional<T>> && !std::is_same_v<U, std::nullopt_t> &&
+             requires(const T& held, const U& other) {
+               { held == other } -> std::convertible_to<bool>;
+             })
+  friend bool operator==(const HeapOptional& left, const U& right) {
+    return left.has_value() && *left == right;
+  }
+  friend bool operator==(const HeapOptional& left, std::nullopt_t) noexcept {
+    return !left.has_value();
+  }
+
+ private:
+  void assign(const std::optional<T>& value) {
+    if (!value) reset();
+    else if (cell_) *cell_ = value;
+    else cell_ = std::make_unique<std::optional<T>>(value);
+  }
+  static const std::optional<T>& none() noexcept {
+    static const std::optional<T> empty;
+    return empty;
+  }
+  std::unique_ptr<std::optional<T>> cell_;
+};
+
+// The one shared copy of a text for CompactString: texts are kept for the
+// life of the process (they are attribute names, a few per log), so a
+// CompactString is one pointer that copies without allocating. Each thread
+// remembers its last few texts, so a reader setting the same key on every
+// event takes no lock.
+inline const std::string* intern_compact_text(std::string_view text) {
+  constexpr std::size_t kRecent = 8;
+  thread_local std::array<const std::string*, kRecent> recent{};
+  thread_local std::size_t next = 0;
+  for (const auto* known : recent)
+    if (known != nullptr && std::string_view(*known) == text) return known;
+  static std::mutex* const mutex = new std::mutex;
+  static auto* const pool = new std::unordered_set<std::string>;
+  const std::string* found = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(*mutex);
+    found = &*pool->emplace(text).first;
+  }
+  recent[next++ % kRecent] = found;
+  return found;
+}
+
+// An attribute-name string kept as one pointer to its shared copy (see
+// intern_compact_text): 8 bytes instead of std::string's 32, and no
+// allocation when copied (round LW). The source-key spellings of first-class
+// cells sit on every event and every cell, in each copy of a log and each
+// table cell. Reads like a const std::string (binds to `const std::string&`
+// and std::string_view) and assigns from strings. Meant for names, not for
+// data: every distinct text it is given is kept until the process ends.
+class CompactString {
+ public:
+  CompactString() noexcept = default;
+  explicit CompactString(const std::string& text) { assign(text); }
+  explicit CompactString(std::string_view text) { assign(text); }
+  CompactString(const char* text) { assign(std::string_view(text)); }  // NOLINT: implicit like std::string
+  CompactString(const CompactString&) noexcept = default;
+  CompactString& operator=(const CompactString&) noexcept = default;
+  CompactString& operator=(const std::string& text) {
+    assign(text);
+    return *this;
+  }
+  CompactString& operator=(const char* text) {
+    assign(std::string_view(text));
+    return *this;
+  }
+  CompactString& operator=(std::string_view text) {
+    assign(text);
+    return *this;
+  }
+
+  [[nodiscard]] const std::string& str() const noexcept { return text_ ? *text_ : none(); }
+  operator const std::string&() const noexcept { return str(); }  // NOLINT
+  operator std::string_view() const noexcept { return str(); }    // NOLINT
+
+  [[nodiscard]] bool empty() const noexcept { return text_ == nullptr; }
+  [[nodiscard]] std::size_t size() const noexcept { return text_ ? text_->size() : 0; }
+  [[nodiscard]] std::size_t length() const noexcept { return size(); }
+  [[nodiscard]] const char* c_str() const noexcept { return str().c_str(); }
+  [[nodiscard]] const char* data() const noexcept { return str().data(); }
+  [[nodiscard]] auto begin() const noexcept { return str().begin(); }
+  [[nodiscard]] auto end() const noexcept { return str().end(); }
+  [[nodiscard]] char front() const { return str().front(); }
+  [[nodiscard]] char back() const { return str().back(); }
+  [[nodiscard]] char operator[](std::size_t index) const { return str()[index]; }
+  [[nodiscard]] std::size_t find(std::string_view text, std::size_t from = 0) const noexcept {
+    return str().find(text, from);
+  }
+  [[nodiscard]] std::size_t find(char c, std::size_t from = 0) const noexcept { return str().find(c, from); }
+  [[nodiscard]] std::string substr(std::size_t from = 0, std::size_t count = std::string::npos) const {
+    return str().substr(from, count);
+  }
+  [[nodiscard]] bool starts_with(std::string_view text) const noexcept { return str().starts_with(text); }
+  [[nodiscard]] bool ends_with(std::string_view text) const noexcept { return str().ends_with(text); }
+  [[nodiscard]] int compare(std::string_view text) const noexcept { return str().compare(text); }
+  void clear() noexcept { text_ = nullptr; }
+  // Rewrites the text through a callback taking std::string&.
+  template <class F>
+  void edit(F&& rewrite) {
+    std::string text = str();
+    rewrite(text);
+    assign(text);
+  }
+  void swap(CompactString& other) noexcept { std::swap(text_, other.text_); }
+  friend void swap(CompactString& left, CompactString& right) noexcept { left.swap(right); }
+
+  friend bool operator==(const CompactString& left, const CompactString& right) noexcept {
+    return left.text_ == right.text_;  // one shared copy per text
+  }
+  friend bool operator==(const CompactString& left, std::string_view right) noexcept {
+    return std::string_view(left.str()) == right;
+  }
+  friend bool operator==(const CompactString& left, const std::string& right) noexcept {
+    return left.str() == right;
+  }
+  friend bool operator==(const CompactString& left, const char* right) noexcept {
+    return std::string_view(left.str()) == right;
+  }
+  friend auto operator<=>(const CompactString& left, const CompactString& right) noexcept {
+    return left.str() <=> right.str();
+  }
+  friend auto operator<=>(const CompactString& left, std::string_view right) noexcept {
+    return std::string_view(left.str()) <=> right;
+  }
+  friend std::string operator+(const CompactString& left, std::string_view right) {
+    std::string out(left.str());
+    out.append(right);
+    return out;
+  }
+  friend std::string operator+(const std::string& left, const CompactString& right) {
+    return left + right.str();
+  }
+  friend std::string operator+(const char* left, const CompactString& right) {
+    return left + right.str();
+  }
+
+ private:
+  void assign(std::string_view text) { text_ = text.empty() ? nullptr : intern_compact_text(text); }
+  static const std::string& none() noexcept {
+    static const std::string empty;
+    return empty;
+  }
+  const std::string* text_ = nullptr;
+};
+
 // Dates are kept as a validated, normalized lexical instant.  Keeping a
 // distinct wrapper (rather than a bare string) means a date cannot be
 // confused with a regular string when an attribute is copied between
@@ -63,7 +351,9 @@ struct NativeDate {
   // Optional named timezone identity carried by dataframe datetime columns.
   // The lexical value remains authoritative for the resolved instant; this
   // metadata is used only when projecting a homogeneous datetime dtype.
-  std::optional<std::string> timezone = std::nullopt;
+  // Seldom set, so kept behind one pointer (round LW: 8 bytes, not 40, in
+  // every attribute's typed value).
+  HeapOptional<std::string> timezone = std::nullopt;
 
   bool operator==(const NativeDate& other) const { return value == other.value; }
 };
@@ -201,16 +491,11 @@ struct EventAttribute {
   // Text formats that cannot represent null values may omit such attributes;
   // the XES adapter uses an explicit null marker.
   bool is_null = false;
-
-  // Numeric, date, and boolean XES values are validated on import and retained
-  // here without changing the source-compatible text projection above.  A
-  // monostate means that a manually constructed attribute has not supplied a
-  // native value; exporters validate its lexical text before writing it.
-  NativeAttributeValue typed_value{};
+  // Round LW: the small fields sit together after is_null (a cell was 264
+  // bytes, 200 now; every event attribute and every table cell pays it). The
+  // enums keep their int width: the native raw-JSON routes keep any index
+  // they are given, also one outside the enum.
   AttributeContainerKind container = AttributeContainerKind::kScalar;
-  // Children are ordered.  Their keys are retained because container values
-  // may use either positional keys or meaningful nested names.
-  std::vector<EventAttribute> children;
 
   // Adapter-only role/state data. These fields travel with stream/table cells.
   // XES and analysis JSON omit them from semantic attribute payloads; the
@@ -218,7 +503,6 @@ struct EventAttribute {
   FirstClassAttributeRole first_class_role = FirstClassAttributeRole::kNone;
   FirstClassAttributeState first_class_state =
       FirstClassAttributeState::kMissing;
-  std::string first_class_source_key;
 
   // A scalar represented as a value/children wrapper retains its identity
   // even when the child mapping is empty. Nonempty children imply wrapping.
@@ -227,6 +511,18 @@ struct EventAttribute {
   bool scalar_children_list = false;
   // Set by the XES importer only; native containers keep their structure.
   XesPublicShape xes_public_shape = XesPublicShape::kNative;
+
+  // Numeric, date, and boolean XES values are validated on import and retained
+  // here without changing the source-compatible text projection above.  A
+  // monostate means that a manually constructed attribute has not supplied a
+  // native value; exporters validate its lexical text before writing it.
+  NativeAttributeValue typed_value{};
+  // Children are ordered.  Their keys are retained because container values
+  // may use either positional keys or meaningful nested names.
+  std::vector<EventAttribute> children;
+
+  CompactString first_class_source_key;
+
   // A dict entry's key when it is not a str (an int, float, bool, None or
   // tuple key of a Python dict argument): `key` keeps its text, this its
   // typed value. Null for a str key and outside dict arguments.
@@ -252,6 +548,16 @@ struct EventAttribute {
     return typed_value == other.typed_value;
   }
 };
+
+// A scalar cell with its native value: what `EventAttribute{key, value, kind,
+// is_null, typed_value}` built before round LW moved the one-byte fields
+// ahead of typed_value.
+inline EventAttribute typed_event_attribute(std::string key, std::string value, AttributeKind kind,
+                                            bool is_null, NativeAttributeValue typed_value) {
+  EventAttribute attribute{std::move(key), std::move(value), kind, is_null};
+  attribute.typed_value = std::move(typed_value);
+  return attribute;
+}
 
 // The Python key of a dict entry: its typed key when it has one, else the
 // str its key text names.
@@ -423,136 +729,6 @@ class CaseRowCells {
   std::shared_ptr<const std::vector<EventAttribute>> cells_;
 };
 
-// An optional cell kept behind one pointer: an event without the cell holds
-// eight bytes instead of the cell's 272. The four selected first-class cells
-// of an Event are seldom all set (a CSV log sets none), and each copy of a log
-// paid for them per event (round LO: 1.1 GB of empty cells per copy of BPIC
-// 2017's 771k events). Reads and writes like std::optional, and binds to
-// `const std::optional<T>&` without a copy: the cell lives in a heap
-// std::optional whose address stays fixed once allocated (assigning, emplacing
-// or resetting reuses it), so such references stay valid as long as the event.
-template <class T>
-class HeapOptional {
- public:
-  using value_type = T;
-  HeapOptional() noexcept = default;
-  HeapOptional(std::nullopt_t) noexcept {}  // NOLINT: implicit like std::optional
-  HeapOptional(const T& value) : cell_(std::make_unique<std::optional<T>>(value)) {}  // NOLINT
-  HeapOptional(T&& value) : cell_(std::make_unique<std::optional<T>>(std::move(value))) {}  // NOLINT
-  HeapOptional(const std::optional<T>& value) {  // NOLINT
-    if (value) cell_ = std::make_unique<std::optional<T>>(value);
-  }
-  HeapOptional(std::optional<T>&& value) {  // NOLINT
-    if (value) cell_ = std::make_unique<std::optional<T>>(std::move(value));
-  }
-  HeapOptional(const HeapOptional& other) {
-    if (other.has_value()) cell_ = std::make_unique<std::optional<T>>(*other.cell_);
-  }
-  HeapOptional(HeapOptional&& other) noexcept = default;
-  ~HeapOptional() = default;
-
-  HeapOptional& operator=(const HeapOptional& other) {
-    if (this != &other) assign(other.as_optional());
-    return *this;
-  }
-  HeapOptional& operator=(HeapOptional&& other) noexcept {
-    if (this == &other) return *this;
-    if (!cell_ || !other.has_value()) {
-      if (!other.has_value()) reset();
-      else cell_ = std::move(other.cell_);
-    } else {
-      **this = std::move(*other);
-    }
-    return *this;
-  }
-  HeapOptional& operator=(std::nullopt_t) noexcept {
-    reset();
-    return *this;
-  }
-  HeapOptional& operator=(const std::optional<T>& value) {
-    assign(value);
-    return *this;
-  }
-  HeapOptional& operator=(std::optional<T>&& value) {
-    if (!value) reset();
-    else if (cell_) *cell_ = std::move(value);
-    else cell_ = std::make_unique<std::optional<T>>(std::move(value));
-    return *this;
-  }
-  HeapOptional& operator=(const T& value) {
-    if (cell_) *cell_ = value;
-    else cell_ = std::make_unique<std::optional<T>>(value);
-    return *this;
-  }
-  HeapOptional& operator=(T&& value) {
-    if (cell_) *cell_ = std::move(value);
-    else cell_ = std::make_unique<std::optional<T>>(std::move(value));
-    return *this;
-  }
-
-  template <class... Args>
-  T& emplace(Args&&... args) {
-    if (!cell_) cell_ = std::make_unique<std::optional<T>>();
-    return cell_->emplace(std::forward<Args>(args)...);
-  }
-  void reset() noexcept {
-    if (cell_) cell_->reset();
-  }
-  void swap(HeapOptional& other) noexcept { cell_.swap(other.cell_); }
-
-  [[nodiscard]] bool has_value() const noexcept { return cell_ && cell_->has_value(); }
-  explicit operator bool() const noexcept { return has_value(); }
-
-  T& operator*() & noexcept { return **cell_; }
-  const T& operator*() const& noexcept { return **cell_; }
-  T&& operator*() && noexcept { return std::move(**cell_); }
-  T* operator->() noexcept { return &**cell_; }
-  const T* operator->() const noexcept { return &**cell_; }
-  T& value() & {
-    if (!has_value()) throw std::bad_optional_access();
-    return **cell_;
-  }
-  const T& value() const& {
-    if (!has_value()) throw std::bad_optional_access();
-    return **cell_;
-  }
-  T&& value() && {
-    if (!has_value()) throw std::bad_optional_access();
-    return std::move(**cell_);
-  }
-  template <class U>
-  T value_or(U&& fallback) const& {
-    return has_value() ? **cell_ : static_cast<T>(std::forward<U>(fallback));
-  }
-
-  [[nodiscard]] const std::optional<T>& as_optional() const noexcept {
-    return cell_ ? *cell_ : none();
-  }
-  operator const std::optional<T>&() const noexcept { return as_optional(); }  // NOLINT
-
-  friend bool operator==(const HeapOptional& left, const HeapOptional& right) {
-    return left.as_optional() == right.as_optional();
-  }
-  friend bool operator==(const HeapOptional& left, const std::optional<T>& right) {
-    return left.as_optional() == right;
-  }
-  friend bool operator==(const HeapOptional& left, std::nullopt_t) noexcept {
-    return !left.has_value();
-  }
-
- private:
-  void assign(const std::optional<T>& value) {
-    if (!value) reset();
-    else if (cell_) *cell_ = value;
-    else cell_ = std::make_unique<std::optional<T>>(value);
-  }
-  static const std::optional<T>& none() noexcept {
-    static const std::optional<T> empty;
-    return empty;
-  }
-  std::unique_ptr<std::optional<T>> cell_;
-};
-
 struct Event {
   std::string case_id;
   std::string activity;
@@ -573,11 +749,13 @@ struct Event {
   FirstClassAttributeState timestamp_state = FirstClassAttributeState::kMissing;
   FirstClassAttributeState resource_state = FirstClassAttributeState::kMissing;
   FirstClassAttributeState lifecycle_state = FirstClassAttributeState::kMissing;
-  std::string case_id_source_key;
-  std::string activity_source_key;
-  std::string timestamp_source_key;
-  std::string resource_source_key;
-  std::string lifecycle_source_key;
+  // Source spellings, set only when a first-class column had another name
+  // (round LW: 8 bytes each instead of 32).
+  CompactString case_id_source_key;
+  CompactString activity_source_key;
+  CompactString timestamp_source_key;
+  CompactString resource_source_key;
+  CompactString lifecycle_source_key;
 
   // The selected XES cells are retained separately from the convenient text
   // projections above.  A first-class selector may point at an int, float,
@@ -650,7 +828,7 @@ struct Trace {
   std::vector<EventAttribute> attributes;
   std::vector<EventAttribute> properties;
   FirstClassAttributeState case_id_state = FirstClassAttributeState::kMissing;
-  std::string case_id_source_key;
+  CompactString case_id_source_key;  // round LW: see Event
   // See Event's first-class attribute metadata. This is the selected trace
   // cell before it is projected into case_id.
   std::optional<EventAttribute> case_id_attribute;

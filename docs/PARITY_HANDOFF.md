@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LV (2026-11-05 to 2026-12-20, cloud container)
+## Review-fix loop, rounds T–LW (2026-11-05 to 2026-12-20, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16252,6 +16252,80 @@ the preparation tools now do); DuckDB queries still send a copied table;
 the features table's `value_for` string compares; untouched: XES frame
 column typing, Declare's `frame_case_np_unique_groups`, Road Traffic's
 open (17-20 s).
+
+Round LW, the forty-third usability round: smaller cells and events, so
+big logs and logs with several further columns open faster in less memory
+and a machine admits larger ones (OCEL/performance line, beside LM-C18).
+LV's CI run 50626959437: Linux, macOS, frontend, parity and Python green
+(Windows still running at the start).
+
+- Every further CSV column's cell, every XES attribute and every cell of
+  the table a CSV is read into is an `EventAttribute`: 264 bytes before its
+  text, 200 now. Its small fields (kind, null flag, container, role, state,
+  wrapper flags, XES shape) sit together after `is_null` instead of each
+  padding out a word; a date's seldom-set zone name
+  (`NativeDate::timezone`) is a `HeapOptional<std::string>` (8 bytes, not
+  40, in every typed value: `NativeAttributeValue` 96 -> 64 bytes); the
+  first-class source-key spelling is a `CompactString`, one pointer to a
+  shared copy of the name (`intern_compact_text`: names are kept for the
+  process's life; each thread remembers its last eight, so readers setting
+  the same key on every event take no lock). An `Event` is 320 bytes
+  instead of 440 (its five `*_source_key` are `CompactString`s);
+  `Trace::case_id_source_key` too. Copies of an event or a cell no longer
+  allocate for those names (a CSV's events carried "case:concept:name" and
+  the like on every event, past the 15 characters a std::string keeps
+  inline). `CompactString` reads like a const std::string (binds to
+  `const std::string&` and `std::string_view`, compares, concatenates; its
+  std::string constructor is explicit, so `cond ? key : source_key`
+  ternaries stay unambiguous); code that rewrote a key through a
+  `std::string&` callback uses `.edit(f)`. `HeapOptional` moved above
+  `NativeDate` and accepts and compares values its type converts from
+  ("UTC"). Positional initializers that gave `typed_value` fifth use
+  `typed_event_attribute(key, value, kind, is_null, typed_value)` (tests);
+  longer ones were reordered. Tried and dropped: one-byte enums (184-byte
+  cells): the native raw-JSON workbench routes keep any enum index they are
+  given (fixtures send -8, 2147483647 and INT_MIN), which a byte cannot.
+- The mine plans follow (`mine_limits.hpp`): side by side 8 -> 6 KiB an
+  event, two at a time 7 -> 5, one after another 6 -> 4.5, a further filled
+  column 1 KiB -> 768 bytes (the held-session figure keeps 512 bytes a
+  column, `kHeldSessionBytesPerExtraColumn`). A 16 GB machine (8 GiB
+  budget) admits about 1.9M four-column events instead of 1.4M, and
+  LM-C15's 150,000-case log with five further columns, refused as needing
+  9,668 MiB, opens whole.
+
+Old -> new, same answers (mine answers byte-identical but the run id; one
+fresh server each): Road Traffic Fines CSV open 12.2 -> 9.9 s, peak 5.67
+-> 4.07 GB, held 3.97 -> 3.11 GB; 150,000 cases x 6 steps with five
+further columns 14.7 -> 12.3 s, 6.98 -> 5.56 GB, held 4.06 -> 3.16 GB; the
+same without them 9.6 -> 8.6 s, 3.39 -> 2.81 GB, held 1.67 -> 1.33 GB;
+BPIC 2017 applications CSV side by side 3.45 -> 2.88 GB; its XES side by
+side 4.16 -> 3.46 GB, 3.4 KiB an event two at a time and 3.0 KiB one after
+another (2.38 GB).
+
+Checks: `minera_review_lw_tests` (sizes on libstdc++ x86-64: a cell 200
+bytes, an event 320, a typed value 64, a table cell 208; `CompactString`
+empty, assigned, compared with std::string / string_view / C strings both
+ways, ordered, concatenated, cleared, edited, used as a map key, one shared
+copy for equal texts and across eight threads; zone names set, compared
+with "UTC", bound as `const std::optional<std::string>&`, copied apart and
+reset; typed cells; a CSV's further columns read into the same cells); the
+server plan tests (review LK two at a time / one after another at 5.5 and
+4.75 KiB an event, LN's second mine under 6 MiB, LM-C / LM-C7 / LM-C8 plan
+figures, the parameter contract's admission server at 1.3 MB with a
+stream ceiling of 634 events and 300,000 events under a 2 GiB address
+space). Full build, ctest 825/825, fixture replay 2,673 unchanged. Harness:
+`review-harness/round-lw/round-lw.tgz` (mp.sh open + peak/held, plan.sh
+the MINE_LIMIT plan under a tiny budget, peak.sh from LO, the logs' recipes).
+
+Next round (LX): the CSV table's empty cells still take a whole cell
+(`std::optional<EventAttribute>`, 208 bytes: Road Traffic's 7.2 empty
+cells a row are about 0.8 GB of its table); each cell's `key` copies its
+column name (past 15 characters a heap block per cell); reading Road
+Traffic is still 4-5 s of its 10 s open; the label split and link
+analysis answers are still hundreds of MB; DuckDB queries still send a
+copied table; untouched: XES frame column typing, Declare's
+`frame_case_np_unique_groups`.
+
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

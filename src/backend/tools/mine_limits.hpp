@@ -3,13 +3,12 @@
 // Admission control for POST /api/mine: one mine at a time, and a size cap
 // checked on the upload's bytes before anything is parsed.
 //
-// A mine peaks at about 8 KiB per event for a log with case, activity,
-// timestamp and resource columns (measured on a 200,000-event CSV: 1.59 GB
-// peak, 0.88 GB retained) when its model checks run side by side, and at
-// 6-7 KiB one after another; the estimate uses 7 KiB per event (the server
-// runs the checks one after another when 10 KiB an event passes the budget),
-// and 1 KiB more per event for every further column (more for rows of long
-// text, round LM-C7). The cap
+// A mine peaks at about 3.5-4.5 KiB per event for a log with case,
+// activity, timestamp and resource columns when its model checks run side by
+// side, and at about 3.4 KiB one after another (round LW, BPIC 2017's
+// applications); the plans below keep about a third in hand, and add 768
+// bytes an event for every further column (more for rows of long text, round
+// LM-C7). The cap
 // refuses a mine whose estimate passes the memory budget (half the physical
 // memory, or the cgroup, address-space (RLIMIT_AS/RLIMIT_DATA) or Windows
 // job-object limit when lower, unless
@@ -42,22 +41,33 @@
 // at 6.5 KiB an event side by side from CSV and 6.9 KiB from XES (10.1 KiB
 // before), 4.9 KiB two at a time and 4.7 KiB one after another (8.8 and 7.2
 // before). The plans keep about a fifth in hand.
-constexpr std::uint64_t kMineBytesPerEvent = 8 * 1024;
+// Round LW: an event attribute 264 -> 200 bytes, an event 440 -> 320, and
+// the source-key spellings no longer allocated per event: BPIC 2017's
+// applications peak at 3.7 KiB an event side by side from CSV and 4.4 KiB
+// from XES, 3.4 KiB two at a time and 3.0 KiB one after another from XES
+// (rounds LP-LV had already taken them from 6.5 / 6.9 / 4.7 KiB). The plans
+// keep about a third in hand.
+constexpr std::uint64_t kMineBytesPerEvent = 6 * 1024;
 // Round LK: planned size of a mine whose checks and decorations run two at a
 // time, for a log too large for kMineBytesPerEvent.
-constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 7 * 1024;
+constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 5 * 1024;
 // Round LC: the admission check plans for the one-after-another mine, the
 // smallest a log can be mined with. Planned at 10 KB, a log that loads in the
 // budget one after another was refused (BPIC 2017's 1.2M events on a 16 GB
-// machine); at 6 KB (round LO) the same machine admits 1.4M events.
-constexpr std::uint64_t kMineSequentialBytesPerEvent = 6 * 1024;
+// machine); at 6 KB (round LO) the same machine admits 1.4M events, at
+// 4.5 KiB (round LW) 1.8M.
+constexpr std::uint64_t kMineSequentialBytesPerEvent = 4608;
 // Round KJ: measured about 0.7 KB per extra column at the peak of a 15-column
 // CSV (326k events); 2 KB refused logs that load in half the budget.
-constexpr std::uint64_t kMineBytesPerExtraColumn = 1024;
+// Round LW: 0.6 KiB a further filled column at the peak (150,000 cases of a
+// six-step log with five further short columns: 5.56 GB side by side against
+// 2.81 GB without them; 0.8 KiB before), planned at 768 bytes.
+constexpr std::uint64_t kMineBytesPerExtraColumn = 768;
 // A CSV cell left empty costs far less than a filled one (round LM-C: Road
 // Traffic Fines, 16 columns of which 8.8 are filled a row, peaked at 11.6 KB
 // an event; BPIC 2017 offers, 10 filled columns, at 13.3 KB). A CSV is
-// planned by its filled cells a row, its empty ones at a quarter.
+// planned by its filled cells a row, its empty ones at a quarter (an empty
+// table cell is 208 bytes since round LW).
 constexpr std::uint64_t kMineBytesPerEmptyCell = 256;
 // Columns the per-event figure already includes.
 constexpr std::uint64_t kMineBaseColumns = 4;

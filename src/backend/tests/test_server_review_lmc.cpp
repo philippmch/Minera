@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
   const int port = free_port();
   const std::string port_text = std::to_string(port);
   std::vector<std::string> args = {argv[1], "--port", port_text, "--frontend", "/nonexistent-minera-frontend",
-                                   "--mine-memory-budget", "2000000"};
+                                   "--mine-memory-budget", "1200000"};
   std::vector<char*> raw;
   for (auto& arg : args) raw.push_back(arg.data());
   raw.push_back(nullptr);
@@ -158,16 +158,16 @@ int main(int argc, char** argv) {
     const auto refused = mine(sparse, {});
     expect("a sparse CSV is planned by its filled cells, an empty cell at a quarter KB",
            refused && refused->status == 413 && int_field(refused->body, "extra_columns") == 0 &&
-               int_field(refused->body, "estimated_bytes") == 300LL * (6 * 1024 + 9 * 256),
+               int_field(refused->body, "estimated_bytes") == 300LL * (4608 + 9 * 256),
            describe(refused));
     std::string dense = "case_id,activity,timestamp,e1,e2\n";
     for (int c = 0; c < 100; ++c)
       for (int e = 0; e < 3; ++e)
         dense += "c" + std::to_string(c) + ",A" + std::to_string(e) + ",2024-01-01 0" + std::to_string(e) + ":00:00,x,\"y\"\n";
     const auto planned = mine(dense, {});
-    expect("filled columns still count a KB each",
+    expect("filled columns still count 768 bytes each",
            planned && planned->status == 413 && int_field(planned->body, "extra_columns") == 1 &&
-               int_field(planned->body, "estimated_bytes") == 300LL * (6 * 1024 + 1024),
+               int_field(planned->body, "estimated_bytes") == 300LL * (4608 + 768),
            describe(planned));
   }
 

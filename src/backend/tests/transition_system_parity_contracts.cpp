@@ -74,9 +74,7 @@ EventLog make_first_class_log() {
     event.activity_state = FirstClassAttributeState::kPresent;
     event.activity_source_key = "activity_col";
     event.activity_attribute = EventAttribute{
-        "activity_col", activity, AttributeKind::kString, false, {},
-        AttributeContainerKind::kScalar, {}, FirstClassAttributeRole::kActivity,
-        FirstClassAttributeState::kPresent, "activity_col"};
+        "activity_col", activity, AttributeKind::kString, false, AttributeContainerKind::kScalar, FirstClassAttributeRole::kActivity, FirstClassAttributeState::kPresent, false, false, minera::XesPublicShape::kNative, {}, {}, "activity_col"};
     event.input_order = index;
     trace.events.push_back(std::move(event));
   }

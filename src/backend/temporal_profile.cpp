@@ -2389,7 +2389,7 @@ Event event_without_attributes(const Event& event) {
   // The field list's guard, on libstdc++'s 64-bit layout (libc++'s and
   // MSVC's strings differ in size).
 #if defined(__GLIBCXX__) && defined(__x86_64__)
-  static_assert(sizeof(Event) == 440, "copy every new Event field below");
+  static_assert(sizeof(Event) == 320, "copy every new Event field below");
 #endif
   Event copy;
   copy.case_id = event.case_id;
