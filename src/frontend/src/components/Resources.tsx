@@ -4,6 +4,8 @@ import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { sessionResourceKey } from "../social-network-options";
 import { Advanced } from "./ui";
+import { TableExport } from "./TableExport";
+import { handoverTable, resourceTable } from "../stat-tables";
 
 // Role discovery, resource profiles, local diagnostics and the attribute
 // network: every option exposed, so it starts folded below the overview.
@@ -19,7 +21,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false }: { data: MineraExport; available?: boolean; mining?: boolean }) {
+export function Resources({ data, available = false, mining = false, fileBase }: { data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string }) {
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
   // 286 handovers): the first rows show, the rest on demand. Work a person
@@ -63,6 +65,7 @@ export function Resources({ data, available = false, mining = false }: { data: M
           <span className="panel-meta">
             {numberFormat.format(resources.length)} distinct
           </span>
+          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label="every resource with its events (the workbook also lists the handovers)" tables={() => [resourceTable(data), handoverTable(data, withSelf)]} />}
         </div>
         <table className="activity-table">
           <thead>
@@ -99,6 +102,7 @@ export function Resources({ data, available = false, mining = false }: { data: M
           <span className="panel-meta">
             {numberFormat.format(network.total_handovers - selfCount)} between people{selfCount > 0 ? ` · ${numberFormat.format(selfCount)} to themselves` : ""}
           </span>
+          {fileBase !== undefined && shownHandovers.length > 0 && <TableExport file={`${fileBase} - handovers`} label={`every handover${withSelf ? "" : " between people"}`} tables={() => [handoverTable(data, withSelf)]} />}
         </div>
         {selfCount > 0 && <label className="query-check"><input type="checkbox" checked={withSelf} onChange={(event) => setWithSelf(event.target.checked)} /> Include work a resource passes to itself</label>}
         {shownHandovers.length === 0 ? (

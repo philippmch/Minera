@@ -8,7 +8,8 @@ import { dataClock, parseInstant } from "../log-clock";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { exportBaseName, logCsvText } from "../log-csv";
+import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvText, logSheet } from "../log-csv";
+import { xlsxBlob } from "../sheet-export";
 import {
   type DfgExportOptions,
   type XesExportOptions,
@@ -192,6 +193,39 @@ function CsvButton({ dataset, traces, activities, ready, filtered }: {
     <button className="btn-ghost" onClick={download} disabled={!ready} title={ready ? "One row per event: case_id, activity, timestamp, resource and the other attributes" : "The cases are still loading"}>
       Download log as CSV
     </button>
+  );
+}
+
+// Round LM-C13: the open log as an Excel workbook. Opening the CSV in Excel
+// splits it on semicolons in German, French or Dutch settings (one column of
+// text) and reads ids like "00123" as numbers; the workbook has its columns,
+// dates and numbers already typed.
+function ExcelButton({ dataset, traces, activities, ready, filtered, events }: {
+  dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean; events: number;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const tooMany = events > EXCEL_EVENT_LIMIT;
+  const download = () => {
+    setBusy(true);
+    setError(null);
+    // Let the button show "Writing…" before the work starts.
+    setTimeout(() => {
+      xlsxBlob([logSheet(traces, activities)])
+        .then((blob) => downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`))
+        .catch((cause: Error) => setError(`Could not write the workbook: ${cause.message}`))
+        .finally(() => setBusy(false));
+    }, 30);
+  };
+  const title = tooMany ? `An Excel sheet holds ${EXCEL_EVENT_LIMIT.toLocaleString("en-US")} rows and this log has ${events.toLocaleString("en-US")} events: download it as CSV or XES instead.`
+    : ready ? "One row per event, as the CSV: times as dates on the log's own clock, amounts as numbers, ids as text" : "The cases are still loading";
+  return (
+    <span className="pnml-export">
+      <button className="btn-ghost" onClick={download} disabled={!ready || busy || tooMany} title={title}>
+        {busy ? "Writing…" : "Download log as Excel"}
+      </button>
+      {error && <span className="pnml-error" role="alert">{error}</span>}
+    </span>
   );
 }
 
@@ -418,6 +452,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
+        <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} />
         <XesButton dataset={data.dataset} available={available} filtered={logFiltered} />
         <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}

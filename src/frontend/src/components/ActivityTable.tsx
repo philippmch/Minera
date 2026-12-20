@@ -1,6 +1,9 @@
-import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { type DurationStats, type MineraExport, formatDuration, numberFormat } from "../types";
+import { TableExport } from "./TableExport";
+import { activityTable, pathTable } from "../stat-tables";
 
-export function ActivityTable({ data }: { data: MineraExport }) {
+/** `fileBase` names the workbook ("orders - filtered"); `workingWaits` adds the paths' working-hour waits when the map counts them. */
+export function ActivityTable({ data, fileBase, workingWaits }: { data: MineraExport; fileBase?: string; workingWaits?: ReadonlyMap<string, DurationStats> | null }) {
   const sorted = [...data.activities].sort((a, b) => b.count - a.count);
   const maxCount = sorted[0]?.count ?? 1;
   // Older exports don't carry the rework statistic; hide the column then.
@@ -21,6 +24,11 @@ export function ActivityTable({ data }: { data: MineraExport }) {
         <span className="panel-meta">
           {numberFormat.format(data.activities.length)} distinct
         </span>
+        {/* Round LM-C13: the activities (and, in the workbook, every path with its wait) out to a sheet. */}
+        {fileBase !== undefined && data.activities.length > 0 && (
+          <TableExport file={`${fileBase} - activities and paths`} label="the activities (the workbook also lists every path with its wait)"
+            tables={() => [activityTable(data), pathTable(data, workingWaits)]} />
+        )}
       </div>
       <div className="activity-table-scroll">
       <table className="activity-table">

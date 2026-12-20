@@ -19,6 +19,8 @@ export interface MapWorking {
   control: ReactNode;
   /** Waits by edge key while working hours are counted; null for calendar time (the server's figures). */
   waits: Map<string, DurationStats> | null;
+  /** Round LM-C13: the working waits of every path, hidden activities kept (for the paths table). */
+  allWaits?: Map<string, DurationStats> | null;
   caseDuration?: DurationStats;
   /** A short label of a working duration ("4.6 wh"). */
   label: (seconds: number) => string;

@@ -16201,6 +16201,67 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C13, the import/filter/statistics/export line after LM-C12 (run
+beside LU), walked with Playwright (Berlin time zone, German locale) against
+a server with a 3 GB mining budget (8 GB for the large log) on LM-C8's
+Berlin-time order log (3,000 cases), LM-C12's start/end, German semicolon and
+ticket exports, a 1,000-case XES copy and a 150,000-case log (900,000 events).
+
+- Statistics tables out of the app. The figures Minera shows (activities,
+  variants, resources, handovers, waits, case durations) could only be read
+  off the screen; a report or a follow-up in Excel meant typing them over.
+  Each table now has **Copy** and **Excel** (`TableExport`, `sheet-export.ts`,
+  `stat-tables.ts`): Copy puts every row (not only those shown) on the
+  clipboard tab-separated, numbers in the reader's decimal mark ("77,6379" in
+  a German browser, so a paste lands as numbers); Excel downloads an .xlsx
+  written in the browser (a zip of inline-string sheets, deflated with
+  CompressionStream, header frozen with filter buttons) where counts are
+  numbers, durations hours, shares percentages and times dates on the log's
+  own clock. Process map: Activities (workbook "activities and paths": every
+  path with its median, mean and longest wait, and the working-hour waits
+  when the map counts them, `MapWorking.allWaits` without hidden activities)
+  and Variants (share, cumulative share, steps, median/mean duration, path).
+  Resources: resources (+ handovers sheet) and handovers (with or without
+  work passed to oneself, as shown). Timing: one workbook of every case
+  (duration, in working hours beside the calendar when counted, events, first
+  and last event), every step (start column/lifecycle logs) and every wait
+  (the panel lists eight); Copy beside "Where cases wait longest". Files are
+  named after the log ("orders - filtered - variants.xlsx").
+- The event log as Excel. **Download log as Excel** beside CSV and XES: a
+  CSV opened in a German, French or Dutch Excel splits on semicolons (one
+  column of text) and turns ids like "00123" into numbers. The workbook has
+  the CSV download's columns (`logSheet`), times as dates on the log's own
+  clock, plain amounts as numbers (`attributeCell`: not ids with leading
+  zeros or 16+ digits), full date-times as dates, the rest as text; refused
+  in words above 1,048,575 events. 900,000 events: 24 MB in 11 s, 900,001
+  rows in openpyxl.
+- A case's date is not each step's start. The ticket export (LM-C12) opened
+  right but its "Created" date (one per ticket) was taken as every step's
+  start (`findStartSource`, a start-like name read before its end), so the
+  Timing view said "Close" took 3.3 days typically and showed no waits.
+  `caseLevelColumn` leaves out a start-like column that keeps one value
+  through each sampled case; Timing now lists the waits (Approve -> Ship 16
+  h typically). Start/end exports keep their starts.
+- The columns line names the start column: "... resource from “Resource”
+  and each step's start from “Start Time”" (`logColumnsText(roles,
+  startColumn)`, read from the loaded cases).
+
+Checked: every workbook opens in openpyxl and LibreOffice (converted to CSV);
+the paths' median/mean/longest waits and the variant durations equal an
+independent Python computation from orders.csv; each log workbook (CSV, start
+/end, German, ticket, XES) reopens in Minera with the same cases, events,
+activities, variants and median duration (times without offsets: the wall
+clock the app shows).
+
+Checks: vitest 11,189/11,189 (incl. `tests/usability-lmc13.test.ts`, 11);
+tsc clean. No C++ change. Harness: `review-harness/round-lm-c13/round-lm-c13.tgz`.
+
+Ideas for LM-C14: a workbook with two different logs (Orders and Deliveries)
+offered as related logs; the dotted chart and Work over time as tables; the
+log workbook could keep each time's offset in a column for logs that change
+offsets (DST); a progress line while a large workbook is written; several
+OCEL files as one (OCEL line).
+
 Round LM-C12, the import/filter/statistics/export line after LM-C11 (run
 beside LT), walked with Playwright against a server with a 3 GB mining budget
 on LM-C8's Berlin-time order log (3,000 cases), four workbooks made from it

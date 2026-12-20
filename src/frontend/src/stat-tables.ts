@@ -1,0 +1,175 @@
+// The app's statistics as tables to copy or save (round LM-C13): the same
+// figures the panels show, every row of them, with durations in hours and
+// shares as fractions (sheet-export.ts writes them as percentages).
+import type { DurationStats, MineraExport, Trace } from "./types";
+import { cumulativeCoverage } from "./variant-insights";
+import { hours, wallClockMs, type SheetTable } from "./sheet-export";
+import type { CaseDuration, WaitingStep } from "./timing-overview";
+import type { StepDuration } from "./step-durations";
+import { edgeKey } from "./layout";
+
+const name = (data: MineraExport, id: number) => data.activities[id]?.name ?? "?";
+
+/** Every activity, most frequent first, as the Activities panel lists them. */
+export function activityTable(data: MineraExport): SheetTable {
+  const sorted = [...data.activities].sort((a, b) => b.count - a.count);
+  const rework = sorted.some((activity) => activity.rework_cases !== undefined);
+  const service = new Map((data.performance?.activities ?? []).map(({ activity, stats }) => [name(data, activity), stats]));
+  return {
+    name: "Activities",
+    columns: [
+      { header: "Activity" }, { header: "Events", kind: "count" }, { header: "Share of events", kind: "percent" },
+      { header: "Cases starting with it", kind: "count" }, { header: "Cases ending with it", kind: "count" },
+      ...(rework ? [{ header: "Cases repeating it", kind: "count" as const }] : []),
+      ...(service.size ? [{ header: "Median service time (hours)", kind: "hours" as const }, { header: "Mean service time (hours)", kind: "hours" as const }] : []),
+    ],
+    rows: sorted.map((activity) => [
+      activity.name, activity.count, data.event_count > 0 ? activity.count / data.event_count : null,
+      activity.start_count, activity.end_count,
+      ...(rework ? [activity.rework_cases ?? 0] : []),
+      ...(service.size ? [hours(service.get(activity.name)?.median), hours(service.get(activity.name)?.mean)] : []),
+    ]),
+  };
+}
+
+/**
+ * Every path of the map (one step directly followed by another), most
+ * frequent first, with its wait; `working` adds the waits in working hours
+ * when the map counts them.
+ */
+export function pathTable(data: MineraExport, working?: ReadonlyMap<string, DurationStats> | null): SheetTable {
+  const waits = new Map((data.performance?.edges ?? []).map((edge) => [`${edge.source}->${edge.target}`, edge.stats]));
+  const timed = waits.size > 0;
+  const workingTimed = !!working && working.size > 0;
+  const edges = [...data.edges].sort((a, b) => b.count - a.count);
+  return {
+    name: "Paths",
+    columns: [
+      { header: "From" }, { header: "To" }, { header: "Times", kind: "count" },
+      ...(timed ? [{ header: "Median wait (hours)", kind: "hours" as const }, { header: "Mean wait (hours)", kind: "hours" as const }, { header: "Longest wait (hours)", kind: "hours" as const }] : []),
+      ...(workingTimed ? [{ header: "Median wait (working hours)", kind: "hours" as const }, { header: "Mean wait (working hours)", kind: "hours" as const }] : []),
+    ],
+    rows: edges.map((edge) => {
+      const stats = waits.get(`${edge.source}->${edge.target}`);
+      const counted = stats && stats.count > 0 ? stats : undefined;
+      const work = working?.get(edgeKey(edge.source, edge.target));
+      return [
+        name(data, edge.source), name(data, edge.target), edge.count,
+        ...(timed ? [hours(counted?.median), hours(counted?.mean), hours(counted?.max)] : []),
+        ...(workingTimed ? [hours(work && work.count > 0 ? work.median : null), hours(work && work.count > 0 ? work.mean : null)] : []),
+      ];
+    }),
+  };
+}
+
+/** Every variant, most frequent first, with its share, the running share and its case durations. */
+export function variantTable(data: MineraExport): SheetTable {
+  const coverage = cumulativeCoverage(data.variants, data.trace_count);
+  const timed = data.variants.some((variant) => (variant.duration?.count ?? 0) > 0);
+  return {
+    name: "Variants",
+    columns: [
+      { header: "Variant", kind: "count" }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
+      { header: "Cumulative share", kind: "percent" }, { header: "Steps", kind: "count" },
+      ...(timed ? [{ header: "Median duration (hours)", kind: "hours" as const }, { header: "Mean duration (hours)", kind: "hours" as const }] : []),
+      { header: "Path" },
+    ],
+    rows: data.variants.map((variant, index) => {
+      const duration = variant.duration && variant.duration.count > 0 ? variant.duration : undefined;
+      return [
+        index + 1, variant.count, data.trace_count > 0 ? variant.count / data.trace_count : null, coverage[index] ?? null,
+        variant.activities.length,
+        ...(timed ? [hours(duration?.median), hours(duration?.mean)] : []),
+        variant.activities.map((id) => name(data, id)).join(" → "),
+      ];
+    }),
+  };
+}
+
+/** Every resource, busiest first. */
+export function resourceTable(data: MineraExport): SheetTable {
+  const network = data.resources;
+  const total = network?.resources.reduce((sum, resource) => sum + resource.event_count, 0) ?? 0;
+  return {
+    name: "Resources",
+    columns: [{ header: "Resource" }, { header: "Events", kind: "count" }, { header: "Share of events", kind: "percent" }],
+    rows: [...(network?.resources ?? [])].sort((a, b) => b.event_count - a.event_count)
+      .map((resource) => [resource.name, resource.event_count, total > 0 ? resource.event_count / total : null]),
+  };
+}
+
+/** Every handover of work, most frequent first; work passed to oneself only when `withSelf`. */
+export function handoverTable(data: MineraExport, withSelf: boolean): SheetTable {
+  const network = data.resources;
+  const rows = (network?.handovers ?? [])
+    .filter((handover) => withSelf || handover.source !== handover.target)
+    .map((handover) => ({ from: network!.resources[handover.source]?.name ?? "?", to: network!.resources[handover.target]?.name ?? "?", count: handover.count }))
+    .sort((a, b) => b.count - a.count);
+  return {
+    name: "Handovers",
+    columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }],
+    rows: rows.map((row) => [row.from, row.to, row.count]),
+  };
+}
+
+/** Each case's first and last time on its own wall clock (epoch ms whose UTC fields are that clock). */
+function caseSpans(traces: readonly Trace[]): Map<string, [number, number]> {
+  const spans = new Map<string, [number, number]>();
+  for (const trace of traces) {
+    let first = Infinity, last = -Infinity;
+    for (const event of trace.events) {
+      const wall = wallClockMs(event.timestamp);
+      if (wall === null) continue;
+      if (wall < first) first = wall;
+      if (wall > last) last = wall;
+    }
+    if (Number.isFinite(first)) spans.set(trace.case_id, [first, last]);
+  }
+  return spans;
+}
+
+/**
+ * Every case with its duration as the Timing view measures it (in working
+ * hours too when it counts them), longest first, with its first and last time.
+ */
+export function caseDurationTable(traces: readonly Trace[], durations: readonly CaseDuration[], calendar: readonly CaseDuration[] | null): SheetTable {
+  const spans = caseSpans(traces);
+  const calendarSeconds = calendar ? new Map(calendar.map((entry) => [entry.caseId, entry.seconds])) : null;
+  return {
+    name: "Cases",
+    columns: [
+      { header: "Case" },
+      { header: calendarSeconds ? "Duration (working hours)" : "Duration (hours)", kind: "hours" },
+      ...(calendarSeconds ? [{ header: "Duration (calendar hours)", kind: "hours" as const }] : []),
+      { header: "Events", kind: "count" }, { header: "First event", kind: "date" }, { header: "Last event", kind: "date" },
+    ],
+    rows: [...durations].sort((a, b) => b.seconds - a.seconds).map((entry) => {
+      const span = spans.get(entry.caseId);
+      return [
+        entry.caseId, hours(entry.seconds),
+        ...(calendarSeconds ? [hours(calendarSeconds.get(entry.caseId))] : []),
+        entry.events, span?.[0] ?? null, span?.[1] ?? null,
+      ];
+    }),
+  };
+}
+
+/** The steps' own durations (start to end), as "How long each step takes" lists them. */
+export function stepDurationTable(steps: readonly StepDuration[], working: boolean): SheetTable {
+  const unit = working ? "working hours" : "hours";
+  return {
+    name: "Steps",
+    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: "Share of all work", kind: "percent" }],
+    rows: steps.map((step) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share]),
+  };
+}
+
+/** The waits between steps, as "Where cases wait longest" lists them (every pair, not only the first eight). */
+export function waitTable(waits: readonly WaitingStep[], working: boolean): SheetTable {
+  const unit = working ? "working hours" : "hours";
+  return {
+    name: "Waits",
+    columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: `Median wait (${unit})`, kind: "hours" }, { header: `Mean wait (${unit})`, kind: "hours" }, { header: "Share of all waiting", kind: "percent" }],
+    rows: waits.map((wait) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), wait.share]),
+  };
+}

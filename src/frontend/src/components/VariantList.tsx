@@ -1,6 +1,8 @@
 import { Fragment, useMemo, useState } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { cumulativeCoverage } from "../variant-insights";
+import { TableExport } from "./TableExport";
+import { variantTable } from "../stat-tables";
 
 interface VariantListProps {
   data: MineraExport;
@@ -10,6 +12,8 @@ interface VariantListProps {
   onFilter?: (activities: string[], keep: boolean) => void;
   /** A re-mine is running: the filter buttons wait. */
   busy?: boolean;
+  /** Round LM-C13: names the workbook of every variant ("orders - filtered"); no export without it. */
+  fileBase?: string;
 }
 
 /** Variants rendered at first, and added by each "Show more". */
@@ -22,7 +26,7 @@ export function maxVariantCount(variants: readonly { count: number }[]): number 
   return max;
 }
 
-export function VariantList({ data, selected, onSelect, onFilter, busy = false }: VariantListProps) {
+export function VariantList({ data, selected, onSelect, onFilter, busy = false, fileBase }: VariantListProps) {
   const maxCount = useMemo(() => maxVariantCount(data.variants), [data]);
   const coverage = useMemo(() => cumulativeCoverage(data.variants, data.trace_count), [data]);
   // A log with many distinct paths would otherwise render every one of them
@@ -39,6 +43,9 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false }
         <span className="panel-meta">
           {numberFormat.format(data.variants.length)} distinct paths
         </span>
+        {fileBase !== undefined && data.variants.length > 0 && (
+          <TableExport file={`${fileBase} - variants`} label="every variant with its cases, share and duration" tables={() => [variantTable(data)]} />
+        )}
       </div>
       <ol className="variant-list">
         {data.variants.slice(0, limit).map((variant, index) => {

@@ -5,6 +5,7 @@
 // (pm4py's spelling). Opens again in Minera, pm4py, Excel and other tools.
 
 import { type Trace } from "./types";
+import { wallClockMs, type SheetCell, type SheetTable } from "./sheet-export";
 
 const FIXED = ["case_id", "activity", "timestamp", "resource", "lifecycle"] as const;
 
@@ -14,8 +15,8 @@ export function csvField(value: string | null | undefined): string {
   return /[",\r\n]|^\s|\s$/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
-/** The cases as CSV text (with a header row and CRLF line ends, as spreadsheets write them). */
-export function logCsvText(traces: readonly Trace[], activityNames: readonly string[]): string {
+/** The columns of the log's table: the fixed ones the log has, then the event and the case attributes. */
+function logColumns(traces: readonly Trace[]) {
   let resource = false, lifecycle = false;
   const eventKeys: string[] = [], seenEvent = new Set<string>(FIXED);
   const caseKeys: string[] = [], seenCase = new Set<string>();
@@ -30,6 +31,12 @@ export function logCsvText(traces: readonly Trace[], activityNames: readonly str
   // A case attribute named like a fixed or event column keeps its "case:" prefix, so no two columns share a name.
   const header = ["case_id", "activity", "timestamp", ...(resource ? ["resource"] : []), ...(lifecycle ? ["lifecycle"] : []),
     ...eventKeys, ...caseKeys.map((key) => `case:${key}`)];
+  return { resource, lifecycle, eventKeys, caseKeys, header };
+}
+
+/** The cases as CSV text (with a header row and CRLF line ends, as spreadsheets write them). */
+export function logCsvText(traces: readonly Trace[], activityNames: readonly string[]): string {
+  const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces);
   const lines = [header.map(csvField).join(",")];
   for (const trace of traces) {
     const caseCells = caseKeys.map((key) => csvField(trace.attributes?.[key]));
@@ -53,4 +60,48 @@ export function exportBaseName(dataset: string, filtered: boolean): string {
   while (known.test(base)) base = base.replace(known, "");
   base ||= "log";
   return filtered ? `${base} - filtered` : base;
+}
+
+/** Events an Excel sheet holds (one row each, below the header). */
+export const EXCEL_EVENT_LIMIT = 1_048_575;
+
+const PLAIN_NUMBER = /^-?(?:0|[1-9]\d{0,14})(?:\.\d{1,10})?$/;
+const FULL_TIME = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?\s*(?:Z|[+-]\d\d:?\d\d)?$/i;
+/**
+ * An attribute as a sheet cell: amounts as numbers (not ids with leading
+ * zeros or 16 digits and more, which Excel would round), full date-times as
+ * dates on their own clock, the rest as text.
+ */
+export function attributeCell(value: string | null | undefined): SheetCell {
+  if (value === null || value === undefined || value === "") return null;
+  if (PLAIN_NUMBER.test(value)) return Number(value);
+  if (FULL_TIME.test(value.trim())) {
+    const wall = wallClockMs(value);
+    if (wall !== null) return { date: wall };
+  }
+  return value;
+}
+
+/**
+ * Round LM-C13: the open log as an Excel sheet, with the CSV download's
+ * columns: times as dates on the log's own clock (as the app lists them),
+ * amounts as numbers, ids and names as text.
+ */
+export function logSheet(traces: readonly Trace[], activityNames: readonly string[]): SheetTable {
+  const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces);
+  function* rows(): Generator<SheetCell[]> {
+    for (const trace of traces) {
+      const caseCells = caseKeys.map((key) => attributeCell(trace.attributes?.[key]));
+      for (const event of trace.events) {
+        const wall = wallClockMs(event.timestamp);
+        const row: SheetCell[] = [trace.case_id, activityNames[event.activity] ?? "", wall !== null ? { date: wall } : event.timestamp || null];
+        if (resource) row.push(event.resource ?? null);
+        if (lifecycle) row.push(event.lifecycle ?? null);
+        for (const key of eventKeys) row.push(attributeCell(event.attributes?.[key]));
+        row.push(...caseCells);
+        yield row;
+      }
+    }
+  }
+  return { name: "Events", columns: header.map((name, i) => ({ header: name, kind: i === 2 ? "date" as const : "text" as const })), rows: { [Symbol.iterator]: rows } };
 }

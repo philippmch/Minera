@@ -89,6 +89,9 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
   if (starts > 0 && completes > 0) return { kind: "lifecycle" };
   let best: { key: string; dayFirst: boolean; score: number } | null = null;
   for (const [key, cells] of candidates) {
+    // Round LM-C13: a date that stays the same through each case ("Created" of a ticket export) is the case's
+    // date, not each step's start: taken as one, every step ran from the ticket's creation ("Close" 3.3 days).
+    if (caseLevelColumn(traces, key, sampleEvents)) continue;
     const dayFirst = dayFirstColumn(cells);
     const readable = cells.filter(cell => Number.isFinite(parseStartTime(cell, dayFirst))).length;
     if (readable < cells.length * 0.8) continue;
@@ -111,6 +114,28 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     if (checked >= 2000) break outer2;
   }
   return checked > 0 && before >= checked * 0.9 ? source : null;
+}
+
+/**
+ * Whether `key` keeps one value through every sampled case with two or more
+ * events carrying it (at least two such cases, none with two values).
+ */
+export function caseLevelColumn(traces: readonly Trace[], key: string, sampleEvents = 5000): boolean {
+  let seen = 0, constant = 0;
+  for (const trace of traces) {
+    let first: string | null = null, count = 0;
+    for (const event of trace.events) {
+      seen++;
+      const value = event.attributes?.[key];
+      if (value === undefined || value === null || value === "") continue;
+      if (first === null) first = value;
+      else if (value !== first) return false;
+      count++;
+    }
+    if (count >= 2) constant++;
+    if (seen > sampleEvents) break;
+  }
+  return constant >= 2;
 }
 
 /** One performed step of a case: its activity, when it started and when it ended (ms). */

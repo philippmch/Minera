@@ -22,6 +22,8 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
   const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const counted = schedule && traces.length ? schedule : null;
   const waits = useMemo(() => counted ? pathWaits(traces, counted.measure, hidden) : null, [traces, counted, hidden]);
+  // Round LM-C13: every path's working wait for the paths table (the map's own leave out hidden activities).
+  const allWaits = useMemo(() => counted ? (hidden?.size ? pathWaits(traces, counted.measure) : waits) : null, [traces, counted, hidden, waits]);
   const caseDuration = useMemo(() => counted ? durationStats(caseDurations(traces, counted.measure).map(entry => entry.seconds)) ?? undefined : undefined, [traces, counted]);
   if (!data) return undefined;
   const dayHours = schedule?.dayHours ?? 8;
@@ -33,6 +35,7 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
   return {
     control: <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />,
     waits,
+    allWaits,
     caseDuration,
     label: seconds => shortWorking(seconds, dayHours),
     dayHours,

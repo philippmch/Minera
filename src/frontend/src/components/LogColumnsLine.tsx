@@ -1,5 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { MineOptions } from "../api";
+import type { MineraExport } from "../types";
+import { loadedTraces, useTraces } from "../mine-traces";
+import { findStartSource } from "../step-durations";
 import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } from "../app-logic";
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
 
@@ -19,13 +22,18 @@ export function logColumnRoles(names: readonly string[], options: Partial<MineOp
   return roles;
 }
 
-export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>): string {
+/** Round LM-C13: `startColumn` names the column each step's start was taken from (a start/end export's "Start"). */
+export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, startColumn?: string | null): string {
   const parts = CSV_PICKER_ROLES.filter(role => roles[role.key]).map(role => `${role.label.toLowerCase()} from “${roles[role.key]}”`);
+  if (parts.length && startColumn && !Object.values(roles).includes(startColumn)) parts.push(`each step's start from “${startColumn}”`);
   return parts.length ? `Read with ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";
 }
 
-export function LogColumnsLine({ file, options, onChange }: { file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void }) {
+export function LogColumnsLine({ file, options, onChange, data }: { file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport }) {
   const [names, setNames] = useState<string[] | null>(null);
+  // The Event log loads the cases anyway; their start column (the Timing view's step durations) is named too.
+  const traces = loadedTraces(useTraces(data ?? NO_DATA, Boolean(data)));
+  const start = useMemo(() => { const found = findStartSource(traces); return found?.kind === "column" ? found.key : null; }, [traces]);
   useEffect(() => {
     let live = true;
     setNames(null);
@@ -38,7 +46,7 @@ export function LogColumnsLine({ file, options, onChange }: { file: File; option
   }, [file, options?.delimiter]);
   if (!names || names.length < 2) return null;
   const roles = logColumnRoles(names, options);
-  const text = logColumnsText(roles);
+  const text = logColumnsText(roles, start);
   if (!text) return null;
   return (
     <p className="log-columns-line">
@@ -46,3 +54,5 @@ export function LogColumnsLine({ file, options, onChange }: { file: File; option
     </p>
   );
 }
+
+const NO_DATA = { activities: [], edges: [], variants: [], trace_count: 0, event_count: 0, dataset: "" } as unknown as MineraExport;

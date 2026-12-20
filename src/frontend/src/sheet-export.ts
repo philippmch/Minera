@@ -1,0 +1,293 @@
+// Tables out of the app (round LM-C13). The statistics Minera shows (the
+// activities, variants, resources, handovers, waits and case durations) could
+// only be read off the screen: a report or a follow-up in Excel meant typing
+// them over. Each table now copies to the clipboard (tab-separated, numbers in
+// the reader's own decimal style, so a paste into Excel or Google Sheets lands
+// in cells and columns of numbers) and downloads as an Excel workbook (.xlsx),
+// where counts are numbers, durations are hours, shares are percentages and
+// times are dates, whatever the reader's locale (a CSV opened in a German
+// Excel splits on semicolons, so a comma CSV lands in one column).
+//
+// The workbook is written here, without a library: an .xlsx is a zip of a few
+// XML parts. Text goes in inline strings, every part is deflated where the
+// browser offers CompressionStream (stored otherwise).
+
+/** How a column's values are written and shown. */
+export type SheetColumnKind = "text" | "count" | "number" | "hours" | "percent" | "date";
+
+export interface SheetColumn {
+  header: string;
+  kind?: SheetColumnKind;
+}
+
+/**
+ * A cell: text, a number (a share for "percent", 0.25 = 25 %; hours for
+ * "hours"), a wall-clock date as epoch ms (for "date"; `{ date }` in any
+ * column), or nothing.
+ */
+export type SheetCell = string | number | { date: number } | null | undefined;
+
+export interface SheetTable {
+  /** The sheet's name (shortened to Excel's 31 characters, without : \ / ? * [ ]). */
+  name: string;
+  columns: readonly SheetColumn[];
+  rows: Iterable<readonly SheetCell[]>;
+}
+
+/** Rows an Excel sheet holds below its header. */
+export const EXCEL_MAX_ROWS = 1_048_575;
+/** Characters an Excel cell holds. */
+export const EXCEL_MAX_CELL = 32_767;
+
+const STYLE: Record<SheetColumnKind, number> = { text: 0, count: 2, number: 3, hours: 3, percent: 4, date: 5 };
+const HEADER_STYLE = 1;
+
+const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="2"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="yyyy-mm-dd hh:mm:ss"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+
+/** Text as XML character data: markup escaped, characters XML cannot hold dropped, cut to what a cell holds. */
+export function xmlEscape(text: string): string {
+  const cut = text.length > EXCEL_MAX_CELL ? text.slice(0, EXCEL_MAX_CELL) : text;
+  // eslint-disable-next-line no-control-regex
+  return cut.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** "A", "B", ..., "Z", "AA", ... for a column index from 0. */
+export function columnLetters(index: number): string {
+  let letters = "";
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters;
+  return letters;
+}
+
+/** A sheet name Excel accepts, unique among `taken`. */
+export function sheetName(name: string, taken: ReadonlySet<string> = new Set()): string {
+  const base = (name.replace(/[:\\/?*[\]]/g, " ").replace(/^'+|'+$/g, "").trim() || "Sheet").slice(0, 31);
+  let candidate = base;
+  for (let n = 2; [...taken].some((other) => other.toLowerCase() === candidate.toLowerCase()); n++) candidate = `${base.slice(0, 31 - String(n).length - 1)} ${n}`;
+  return candidate;
+}
+
+/** Excel's serial day of a wall-clock time given as epoch ms (its UTC fields are the wall clock). */
+export function excelSerial(wallMs: number): number {
+  return (wallMs - Date.UTC(1899, 11, 30)) / 86_400_000;
+}
+
+/** Epoch ms whose UTC fields are a timestamp text's own wall clock ("2024-03-01T09:30:00+01:00" -> 09:30), or null. */
+export function wallClockMs(timestamp: string | null | undefined): number | null {
+  if (!timestamp) return null;
+  const match = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.(\d+))?)?)?/.exec(timestamp.trim());
+  if (!match) return null;
+  const ms = match[7] ? Math.round(Number(`0.${match[7]}`) * 1000) : 0;
+  const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), Number(match[4] ?? 0), Number(match[5] ?? 0), Number(match[6] ?? 0), ms);
+  return Number.isFinite(time) ? time : null;
+}
+
+function cellXml(reference: string, value: SheetCell, kind: SheetColumnKind): string {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "object") return Number.isFinite(value.date) ? `<c r="${reference}" s="${STYLE.date}"><v>${excelSerial(value.date)}</v></c>` : "";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "";
+    const number = kind === "date" ? excelSerial(value) : value;
+    return `<c r="${reference}" s="${STYLE[kind]}"><v>${number}</v></c>`;
+  }
+  return `<c r="${reference}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`;
+}
+
+const WIDTH: Record<SheetColumnKind, number> = { text: 12, count: 10, number: 12, hours: 12, percent: 10, date: 20 };
+
+/** The sheet's XML, in parts (a big log is millions of cells). */
+function* sheetXml(table: SheetTable): Generator<string> {
+  const kinds = table.columns.map((column) => column.kind ?? "text");
+  let widths = table.columns.map((column, i) => Math.max(WIDTH[kinds[i]], Math.min(60, column.header.length + 2)));
+  // Column widths from the first rows: text columns as wide as their longer values (up to 60).
+  const sample: (readonly SheetCell[])[] = [];
+  const iterator = table.rows[Symbol.iterator]();
+  for (let next = iterator.next(); !next.done; next = iterator.next()) {
+    sample.push(next.value);
+    if (sample.length >= 200) break;
+  }
+  widths = widths.map((width, i) => kinds[i] !== "text" ? width
+    : Math.max(width, Math.min(60, ...sample.map((row) => typeof row[i] === "string" ? (row[i] as string).length + 2 : 0))));
+  const last = columnLetters(Math.max(0, table.columns.length - 1));
+  yield `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`
+    + `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+    + `<sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join("")}</cols><sheetData>`;
+  const letters = table.columns.map((_, i) => columnLetters(i));
+  yield `<row r="1">${table.columns.map((column, i) => `<c r="${letters[i]}1" t="inlineStr" s="${HEADER_STYLE}"><is><t xml:space="preserve">${xmlEscape(column.header)}</t></is></c>`).join("")}</row>`;
+  let r = 1, chunk = "";
+  const write = (row: readonly SheetCell[]) => {
+    r++;
+    if (r - 1 > EXCEL_MAX_ROWS) throw new Error(`“${table.name}” has more than ${EXCEL_MAX_ROWS.toLocaleString("en-US")} rows, more than an Excel sheet holds. Download it as CSV instead.`);
+    let cells = "";
+    for (let i = 0; i < letters.length; i++) cells += cellXml(`${letters[i]}${r}`, row[i], kinds[i]);
+    chunk += `<row r="${r}">${cells}</row>`;
+  };
+  for (const row of sample) write(row);
+  for (let next = iterator.next(); !next.done; next = iterator.next()) {
+    write(next.value);
+    if (chunk.length > 1 << 20) { yield chunk; chunk = ""; }
+  }
+  yield chunk + `</sheetData>${r > 1 ? `<autoFilter ref="A1:${last}${r}"/>` : ""}</worksheet>`;
+}
+
+// --- zip ---------------------------------------------------------------------------------------
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32(parts: readonly Uint8Array[]): number {
+  let crc = 0xffffffff;
+  for (const bytes of parts) for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+interface ZipPart { name: string; data: Uint8Array[]; }
+
+async function deflate(parts: readonly Uint8Array[]): Promise<Uint8Array | null> {
+  if (typeof CompressionStream === "undefined") return null;
+  try {
+    const stream = new Blob(parts as Uint8Array<ArrayBuffer>[]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+/** A zip archive of the parts (deflated where the browser can, stored otherwise). */
+export async function zipBlob(parts: readonly ZipPart[], type = "application/zip"): Promise<Blob> {
+  const encoder = new TextEncoder();
+  const out: Uint8Array[] = [], central: Uint8Array[] = [];
+  let offset = 0;
+  for (const part of parts) {
+    const name = encoder.encode(part.name);
+    const size = part.data.reduce((sum, bytes) => sum + bytes.length, 0);
+    const crc = crc32(part.data);
+    const packed = await deflate(part.data);
+    const method = packed ? 8 : 0;
+    const body = packed ? [packed] : part.data;
+    const stored = packed ? packed.length : size;
+    if (size > 0xfffffffe || offset > 0xfffffffe) throw new Error("the workbook is too large for Excel. Download the log as CSV instead.");
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true); local.setUint16(8, method, true);
+    local.setUint16(10, 0, true); local.setUint16(12, 0x21, true); local.setUint32(14, crc, true); local.setUint32(18, stored, true);
+    local.setUint32(22, size, true); local.setUint16(26, name.length, true); local.setUint16(28, 0, true);
+    const entry = new DataView(new ArrayBuffer(46));
+    entry.setUint32(0, 0x02014b50, true); entry.setUint16(4, 20, true); entry.setUint16(6, 20, true); entry.setUint16(8, 0x0800, true);
+    entry.setUint16(10, method, true); entry.setUint16(12, 0, true); entry.setUint16(14, 0x21, true); entry.setUint32(16, crc, true);
+    entry.setUint32(20, stored, true); entry.setUint32(24, size, true); entry.setUint16(28, name.length, true);
+    entry.setUint32(42, offset, true);
+    out.push(new Uint8Array(local.buffer), name, ...body);
+    central.push(new Uint8Array(entry.buffer), name);
+    offset += 30 + name.length + stored;
+  }
+  const centralSize = central.reduce((sum, bytes) => sum + bytes.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, parts.length, true); end.setUint16(10, parts.length, true);
+  end.setUint32(12, centralSize, true); end.setUint32(16, offset, true);
+  return new Blob([...out, ...central, new Uint8Array(end.buffer)] as Uint8Array<ArrayBuffer>[], { type });
+}
+
+export const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** The tables as an Excel workbook, one sheet each, in order. */
+export async function xlsxBlob(tables: readonly SheetTable[]): Promise<Blob> {
+  if (!tables.length) throw new Error("there is no table to write.");
+  const encoder = new TextEncoder();
+  const taken = new Set<string>();
+  const names = tables.map((table) => { const name = sheetName(table.name, taken); taken.add(name); return name; });
+  const text = (xml: string) => [encoder.encode(xml)];
+  const sheets: ZipPart[] = tables.map((table, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: [...sheetXml(table)].map((xml) => encoder.encode(xml)) }));
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${tables.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
+  const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`;
+  const app = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Minera</Application></Properties>`;
+  const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${names.map((name, i) => `<sheet name="${xmlEscape(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets></workbook>`;
+  const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${tables.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${tables.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  return zipBlob([
+    { name: "[Content_Types].xml", data: text(contentTypes) },
+    { name: "_rels/.rels", data: text(rootRels) },
+    { name: "docProps/app.xml", data: text(app) },
+    { name: "xl/workbook.xml", data: text(workbook) },
+    { name: "xl/_rels/workbook.xml.rels", data: text(workbookRels) },
+    { name: "xl/styles.xml", data: text(STYLES_XML) },
+    ...sheets,
+  ], XLSX_TYPE);
+}
+
+// --- clipboard ---------------------------------------------------------------------------------
+
+/** The reader's decimal mark ("," in German, French, ... locales), which a spreadsheet reads a pasted number with. */
+export function decimalMark(locale?: string): string {
+  try {
+    return new Intl.NumberFormat(locale).formatToParts(1.5).find((part) => part.type === "decimal")?.value ?? ".";
+  } catch {
+    return ".";
+  }
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+/** A wall-clock date (epoch ms) as "2024-03-01 09:30:00", the form every spreadsheet locale reads. */
+export function wallText(wallMs: number): string {
+  const date = new Date(wallMs);
+  return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())} ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}`;
+}
+
+function pasteCell(value: SheetCell, kind: SheetColumnKind, mark: string): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "object") return Number.isFinite(value.date) ? wallText(value.date) : "";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return "";
+    if (kind === "date") return wallText(value);
+    const shown = kind === "percent" ? `${roundTo(value * 100, 2)}%` : kind === "count" ? String(Math.round(value)) : String(roundTo(value, 4));
+    return mark === "." ? shown : shown.replace(".", mark);
+  }
+  // A cell with a tab, line break or quote is quoted, as Excel itself copies it.
+  return /[\t\r\n"]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+const roundTo = (value: number, digits: number) => Math.round(value * 10 ** digits) / 10 ** digits;
+
+/** The table as tab-separated text for the clipboard, numbers written with the reader's decimal mark. */
+export function tableTsv(table: Pick<SheetTable, "columns" | "rows">, locale?: string): string {
+  const mark = decimalMark(locale);
+  const kinds = table.columns.map((column) => column.kind ?? "text");
+  const lines = [table.columns.map((column) => pasteCell(column.header, "text", mark)).join("\t")];
+  for (const row of table.rows) lines.push(kinds.map((kind, i) => pasteCell(row[i], kind, mark)).join("\t"));
+  return lines.join("\r\n") + "\r\n";
+}
+
+/** Copies text, with a fallback for pages the Clipboard API is closed to (plain http on another host). */
+export async function copyText(text: string): Promise<void> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // fall through to the selection copy
+    }
+  }
+  if (typeof document === "undefined") throw new Error("the clipboard is not available here.");
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    if (!document.execCommand("copy")) throw new Error("the browser refused to copy.");
+  } finally {
+    area.remove();
+  }
+}
+
+/** Seconds as hours, the unit the workbooks give durations in. */
+export const hours = (seconds: number | null | undefined): number | null =>
+  seconds === null || seconds === undefined || !Number.isFinite(seconds) ? null : seconds / 3600;

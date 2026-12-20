@@ -1,4 +1,5 @@
 import { describeFilters } from "./filter-summary";
+import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
@@ -1383,6 +1384,8 @@ export default function App() {
   // The body, header and sidebar all follow the view actually shown: a re-mine
   // (applyFilters keeps the tab) can remove the view that was selected.
   const view = viewById(shownTab);
+  // Round LM-C13: the statistics tables' workbooks are named after the log ("orders - filtered - variants.xlsx").
+  const tableFileBase = exportBaseName(data.dataset, filtersActive);
   const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization";
   return shell(
     <>
@@ -1431,7 +1434,7 @@ export default function App() {
       {source && !mining && shownTab === "log" && untimedRowsText(source.untimedRows) && (
         <div className="lifecycle-steps-notice" role="status"><p>{untimedRowsText(source.untimedRows)} The other events opened; correct those times in the file to include them.</p></div>
       )}
-      {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} options={source.options} onChange={chooseColumnsAgain} />}
+      {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} options={source.options} onChange={chooseColumnsAgain} data={data} />}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
@@ -1488,7 +1491,7 @@ export default function App() {
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
-      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined}/>}
+      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined} fileBase={tableFileBase}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">
@@ -1517,7 +1520,7 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} />
         </main>
       )}
       {shownTab === "embeddings" && (
@@ -1546,8 +1549,8 @@ export default function App() {
             working={mapWorking}
             onModeChange={mode => setMapPerformance(mode === "performance")}
           />
-          <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} onFilter={source ? filterVariant : undefined} busy={mining} />
-          <ActivityTable data={data} />
+          <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
+          <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits} />
           <DfgVariants data={data} />
           <CorrelationMining data={data} />
           <EventuallyFollows data={data} />

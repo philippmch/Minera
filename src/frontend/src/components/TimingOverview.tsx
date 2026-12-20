@@ -8,11 +8,13 @@ import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
+import { TableExport } from "./TableExport";
+import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** Case durations and the steps where cases wait longest, shown on open. */
-export function TimingOverview({ data, onFilter, busy }: { data: MineraExport; onFilter?: (request: MapFilterRequest) => void; busy?: boolean }) {
+export function TimingOverview({ data, onFilter, busy, fileBase }: { data: MineraExport; onFilter?: (request: MapFilterRequest) => void; busy?: boolean; fileBase?: string }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   // Round LM-C8: durations in working hours; LM-C9: the setting is shared with the Process map.
@@ -36,11 +38,21 @@ export function TimingOverview({ data, onFilter, busy }: { data: MineraExport; o
   const bandFilter = onFilter && startSource?.kind !== "column"
     ? (b: { from: number; to: number }) => onFilter({ kind: "duration", min: b.from > 0 ? b.from : undefined, max: Number.isFinite(b.to) ? b.to : undefined, working: Boolean(schedule) })
     : undefined;
+  // Round LM-C13: the whole of it to a workbook (every case, every step, every wait), not only the first eight rows.
+  const allWaits = () => steps ? stepTiming(data, traces, steps.source, Infinity, measure).waits : schedule ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
+  const timingTables = () => {
+    const calendar = schedule ? (startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, calendarSeconds) : caseDurations(traces, calendarSeconds)) : null;
+    return [
+      caseDurationTable(traces, durations, calendar),
+      ...(steps && steps.durations.length ? [stepDurationTable(stepTiming(data, traces, steps.source, Infinity, measure).durations, Boolean(schedule))] : []),
+      waitTable(allWaits(), Boolean(schedule)),
+    ];
+  };
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
   if (data.performance && data.performance.timed_traces === 0)
     return <section className="panel timing-overview"><div className="panel-head"><h2>How long cases take</h2></div><p className="model-empty">This log has no readable timestamps, so there are no durations to show.</p></section>;
   return <section className="panel timing-overview" aria-label="How long cases take">
-    <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span></div>
+    <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case's duration${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
     {workingControl}
     {!summary && <TraceLoadNote load={load} />}
     {summary && <>
@@ -60,7 +72,7 @@ export function TimingOverview({ data, onFilter, busy }: { data: MineraExport; o
         <tbody>{steps.durations.map(d => <tr key={d.activity}><td>{d.activity}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td></tr>)}</tbody></table></div>
     </>}
     {waits.length > 0 && <>
-      <h3>Where cases wait longest</h3>
+      <div className="timing-table-head"><h3>Where cases wait longest</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - waits`} label="every wait between two steps" tables={() => [waitTable(allWaits(), Boolean(schedule))]} />}</div>
       <p className="query-intro">{steps ? "Steps that follow each other, ranked by the time all cases together spend from the end of one to the start of the next." : "Steps that follow each other directly, ranked by the time all cases together spend between them."}</p>
       <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th></tr></thead>
         <tbody>{waits.map(w => <tr key={`${w.from}\u0000${w.to}`}><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td></tr>)}</tbody></table></div>

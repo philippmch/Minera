@@ -1,0 +1,70 @@
+import { useEffect, useRef, useState } from "react";
+import { downloadBlob } from "../download";
+import { copyText, tableTsv, xlsxBlob, type SheetTable } from "../sheet-export";
+
+/**
+ * Round LM-C13: "Copy" and "Excel" beside a statistics table. `tables` is
+ * called on click (the whole table, not only the rows shown): Copy puts the
+ * first one on the clipboard, Excel downloads every one as a sheet of one
+ * workbook.
+ */
+export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true }: {
+  tables: () => SheetTable[];
+  /** The workbook's file name, without ".xlsx". */
+  file: string;
+  /** What the buttons export, for their titles ("the activities"). */
+  label: string;
+  disabled?: boolean;
+  copy?: boolean;
+  excel?: boolean;
+}) {
+  const [state, setState] = useState<{ kind: "copied" | "error" | "busy"; text?: string } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  const settle = (next: typeof state, ms = 2500) => {
+    setState(next);
+    if (timer.current) clearTimeout(timer.current);
+    if (next && next.kind !== "busy") timer.current = setTimeout(() => setState(null), next.kind === "error" ? 8000 : ms);
+  };
+  const doCopy = async () => {
+    try {
+      const [first] = tables();
+      if (!first) return;
+      const text = tableTsv(first);
+      await copyText(text);
+      const rows = text.split("\r\n").length - 2;
+      settle({ kind: "copied", text: `Copied ${rows.toLocaleString("en-US")} row${rows === 1 ? "" : "s"} and the header: paste them into a sheet.` }, 4000);
+    } catch (cause) {
+      settle({ kind: "error", text: `Could not copy: ${cause instanceof Error ? cause.message : String(cause)}` });
+    }
+  };
+  const doExcel = async () => {
+    settle({ kind: "busy" });
+    try {
+      const blob = await xlsxBlob(tables());
+      downloadBlob(blob, `${file}.xlsx`);
+      settle(null);
+    } catch (cause) {
+      settle({ kind: "error", text: `Could not write the workbook: ${cause instanceof Error ? cause.message : String(cause)}` });
+    }
+  };
+  const busy = state?.kind === "busy";
+  return (
+    <span className="table-export">
+      {copy && (
+        <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doCopy()}
+          title={`Copy ${label} to paste into Excel, Google Sheets or a report (every row, not only those shown)`}>
+          Copy
+        </button>
+      )}
+      {excel && (
+        <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doExcel()}
+          title={`Download ${label} as an Excel workbook (.xlsx): numbers as numbers, durations in hours`}>
+          {busy ? "Writing…" : "Excel"}
+        </button>
+      )}
+      {state?.kind === "copied" && <span className="table-export-note" role="status">{state.text}</span>}
+      {state?.kind === "error" && <span className="pnml-error" role="alert">{state.text}</span>}
+    </span>
+  );
+}

@@ -2908,3 +2908,9 @@ details.batch-card[open] > summary::before { content: "▾"; }
   padding: 0; border: 0; background: none; color: var(--accent, inherit);
   font: inherit; text-decoration: underline dotted; cursor: pointer;
 }
+
+/* Round LM-C13: Copy / Excel beside a statistics table. */
+.table-export { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.table-export .btn-ghost { padding: 3px 8px; }
+.table-export-note { font-size: 12px; color: var(--ink-70); }
+.timing-table-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; }
