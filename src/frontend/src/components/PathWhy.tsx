@@ -2,7 +2,8 @@ import { useMemo } from "react";
 import type { SpanMeasure } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseEndings } from "../open-cases";
-import { pathWaitReasons, stepEnding } from "../path-reasons";
+import { pathWaitReasons, startWaitReasons, stepDurationReasons, stepEnding, type PathWaitReason } from "../path-reasons";
+import { findStartSource, type StartSource } from "../step-durations";
 import { formatDuration, numberFormat, type MineraExport } from "../types";
 import type { MapFilterRequest } from "./ProcessMap";
 
@@ -23,9 +24,11 @@ const percent = (part: number, whole: number) => {
  * Round LM-C25: in the details of a path, the earlier steps and the values
  * (who did its first step, a team, a channel) with which its wait is notably
  * longer or shorter ("After “T10 …”: typically 6.0h (302 times), otherwise
- * 23s"), each with Keep and Leave out.
+ * 23s"), each with Keep and Leave out. Round LM-C27: with `starts` the wait
+ * runs from the end of `from` to the start of `to`, as Timing measures it on
+ * a log with step starts.
  */
-export function PathWhy({ cases, from, to, format = formatDuration, measure, onFilter, busy, emptyText }: {
+export function PathWhy({ cases, from, to, format = formatDuration, measure, onFilter, busy, emptyText, starts }: {
   cases: MapCases; from: string; to: string;
   format?: (seconds: number) => string;
   measure?: SpanMeasure;
@@ -33,6 +36,7 @@ export function PathWhy({ cases, from, to, format = formatDuration, measure, onF
   busy?: boolean;
   /** Said when nothing stands out (round LM-C26: asked for on Timing, so an answer is due). */
   emptyText?: string;
+  starts?: StartSource | null;
 }) {
   const load = useTraces(cases.data);
   const traces = loadedTraces(load);
@@ -40,22 +44,64 @@ export function PathWhy({ cases, from, to, format = formatDuration, measure, onF
   const reasons = useMemo(() => {
     if (load.status !== "ready") return null;
     const source = names.indexOf(from), target = names.indexOf(to);
-    return source < 0 || target < 0 ? [] : pathWaitReasons(traces, names, source, target, measure);
-  }, [load.status, traces, names, from, to, measure]);
+    if (source < 0 || target < 0) return [];
+    return starts ? startWaitReasons(traces, names, source, target, starts, measure) : pathWaitReasons(traces, names, source, target, measure);
+  }, [load.status, traces, names, from, to, measure, starts]);
   if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what the wait depends on…</p>;
+  return <ReasonList reasons={reasons} lead="The wait depends on:" what={(reason) => `this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.label}`}`}
+    format={format} onFilter={onFilter} busy={busy} emptyText={emptyText} />;
+}
+
+/**
+ * Round LM-C27: under a step's own duration (a node of the Process map, a row
+ * of Timing's step table), on a log with step starts, what the step's time
+ * depends on: the steps the case finished before it, who did it and its
+ * columns, and the case's columns, each with Keep and Leave out.
+ */
+export function StepWhy({ cases, step, format = formatDuration, measure, onFilter, busy, emptyText }: {
+  cases: MapCases; step: string;
+  format?: (seconds: number) => string;
+  measure?: SpanMeasure;
+  onFilter?: (request: MapFilterRequest) => void;
+  busy?: boolean;
+  emptyText?: string;
+}) {
+  const load = useTraces(cases.data);
+  const traces = loadedTraces(load);
+  const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
+  const source = useMemo(() => load.status === "ready" ? findStartSource(traces) : null, [load.status, traces]);
+  const reasons = useMemo(() => {
+    if (load.status !== "ready") return null;
+    const index = names.indexOf(step);
+    return index < 0 || !source ? [] : stepDurationReasons(traces, names, index, source, measure);
+  }, [load.status, traces, names, step, source, measure]);
+  if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what its time depends on…</p>;
+  return <ReasonList reasons={reasons} lead="How long it takes depends on:" what={(reason) => `“${step}” took ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.short}`}`}
+    format={format} onFilter={onFilter} busy={busy} emptyText={emptyText} />;
+}
+
+function ReasonList({ reasons, lead, what, format, onFilter, busy, emptyText }: {
+  reasons: PathWaitReason[] | null; lead: string;
+  /** "this path was taken after “Escalate”": the times a line counts, for its tooltip. */
+  what: (reason: PathWaitReason) => string;
+  format: (seconds: number) => string;
+  onFilter?: (request: MapFilterRequest) => void;
+  busy?: boolean;
+  emptyText?: string;
+}) {
   if (!reasons || reasons.length === 0) return reasons && emptyText ? <p className="map-details-note">{emptyText}</p> : null;
   return (
-    <div className="map-details-why" aria-label="What the wait depends on">
-      <p className="map-details-note">The wait depends on:</p>
+    <div className="map-details-why" aria-label={lead.replace(/:$/u, "")}>
+      <p className="map-details-note">{lead}</p>
       <ul>
         {reasons.map((reason) => {
           const text = `cases with ${reason.kind === "step" ? `“${reason.name}”` : reason.label}`;
           const filter = (keep: boolean) => onFilter?.(reason.kind === "step" ? { kind: "activity", name: reason.name, keep } : { kind: "cases", ids: reason.ids, keep, text });
-          // The card names the path: a value of its first step is said without the step's name.
+          // The card names the path (the step): a value of its step is said without the step's name.
           const label = reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short;
           return (
             <li key={reason.label}>
-              <span title={`The ${numberFormat.format(reason.times)} times this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.label}`} against the ${numberFormat.format(reason.others)} other times`}>
+              <span title={`The ${numberFormat.format(reason.times)} times ${what(reason)} against the ${numberFormat.format(reason.others)} other times`}>
                 {label}{reason.also?.length ? <> (also {reason.also.join(", ")})</> : null}: typically <strong>{format(reason.median)}</strong> ({numberFormat.format(reason.times)} times), otherwise {format(reason.othersMedian)}
               </span>
               {onFilter && <span className="map-details-why-actions">

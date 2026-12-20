@@ -4,7 +4,7 @@
 // its subfolders) and the logs among them open: parts of one export as one
 // log, a single log as itself; a folder of different logs says which it holds.
 import { combinedStandIn } from "./combined-log";
-import { logEntries, partsOfOneLog } from "./zip-archive";
+import { joinableLogs, logChoice, LogChoiceError, logEntries, partsOfOneLog } from "./zip-archive";
 
 /** The part of the File System API a drop gives (webkitGetAsEntry). */
 export interface DroppedEntry {
@@ -61,15 +61,36 @@ export async function entryFiles(entries: readonly DroppedEntry[], limit = 5000)
  */
 export async function droppedLogFile(entries: readonly DroppedEntry[], files: readonly File[]): Promise<File | null> {
   if (!entries.some((entry) => entry.isDirectory)) return files.length > 1 ? combinedStandIn(files) : files[0] ?? null;
-  const found = await entryFiles(entries);
+  return folderLogFile(await entryFiles(entries), entries.find((entry) => entry.isDirectory)!.name, "Drop");
+}
+
+/**
+ * Round LM-C27: the files of a folder picked with the browser's folder picker
+ * (`webkitdirectory`, for browsers or desktops without drag and drop), by the
+ * same rules as a dropped folder. Each file carries its path in the folder
+ * ("exports/2024/orders_01.csv").
+ */
+export function pickedFolderLogFile(files: readonly File[]): File {
+  const found = files.map((file) => ({ path: (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name, file }));
+  const folder = found[0]?.path.split("/")[0] || "folder";
+  return folderLogFile(found.map(({ path, file }) => ({ path: path.includes("/") ? path.slice(path.indexOf("/") + 1) : path, file })), folder, "Pick");
+}
+
+/** The log of a folder's files: one log, parts of one export as one log, or the folder's only zip; else an error naming them. */
+export function folderLogFile(found: ReadonlyArray<{ path: string; file: File }>, folder: string, verb: "Drop" | "Pick" = "Drop"): File {
   const logs = logEntries(found.map(({ path, file }) => ({ path, name: file.name, size: file.size, file })));
-  const folder = entries.find((entry) => entry.isDirectory)!.name;
   // A folder holding one zip (a download kept beside its read-me): the zip's log.
   const zips = found.filter(({ file }) => /\.zip$/i.test(file.name));
   if (!logs.length && zips.length === 1) return zips[0].file;
   if (!logs.length) throw new Error(`the folder “${folder}” holds no event log (CSV, Excel, Parquet, XES, OCEL or zip file).`);
   if (logs.length === 1) return logs[0].file;
   if (partsOfOneLog(logs)) return combinedStandIn(logs.map((log) => log.file));
+  // Round LM-C27: a few different logs: which to open is asked, one click each.
+  if (logs.length <= 6) {
+    const byPath = new Map(logs.map((log) => [log.path, log.file]));
+    const choice = logChoice(`The folder “${folder}”`, logs, (paths) => paths.length > 1 ? combinedStandIn(paths.map((path) => byPath.get(path)!)) : byPath.get(paths[0])!, joinableLogs(logs));
+    throw new LogChoiceError(choice.message.replace(" of similar size", ""), choice.options);
+  }
   const named = logs.slice(0, 6).map((log) => `“${log.path}”`).join(", ");
-  throw new Error(`the folder “${folder}” holds ${logs.length} different logs: ${named}${logs.length > 6 ? ` and ${logs.length - 6} more` : ""}. Drop the one to open, or select several exports of one log together.`);
+  throw new Error(`the folder “${folder}” holds ${logs.length} different logs: ${named}${logs.length > 6 ? ` and ${logs.length - 6} more` : ""}. ${verb} the one to open, or select several exports of one log together.`);
 }

@@ -139,7 +139,13 @@ export function caseLevelColumn(traces: readonly Trace[], key: string, sampleEve
 }
 
 /** One performed step of a case: its activity, when it started and when it ended (ms). */
-export interface StepInstance { activity: number; start: number; end: number; }
+export interface StepInstance {
+  activity: number; start: number; end: number;
+  /** Round LM-C27: the event that ends the step (its position in the case's events). */
+  event: number;
+  /** The event (or, from a start column, the same event) that records its start; absent when none was recorded. */
+  startEvent?: number;
+}
 
 /**
  * The steps of one case in the order they ended. A start column gives each
@@ -151,27 +157,29 @@ export interface StepInstance { activity: number; start: number; end: number; }
 export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
   const steps: StepInstance[] = [];
   if (source.kind === "column") {
-    for (const event of trace.events) {
+    trace.events.forEach((event, index) => {
       const end = parseTime(event.timestamp);
-      if (!Number.isFinite(end)) continue;
+      if (!Number.isFinite(end)) return;
       const raw = event.attributes?.[source.key];
       const start = raw ? parseStartTime(raw, source.dayFirst) : NaN;
-      steps.push({ activity: event.activity, start: Number.isFinite(start) && start <= end ? start : end, end });
-    }
+      const started = Number.isFinite(start) && start <= end;
+      steps.push({ activity: event.activity, start: started ? start : end, end, event: index, ...(started ? { startEvent: index } : {}) });
+    });
   } else {
-    const open = new Map<number, number[]>();
-    for (const event of trace.events) {
+    const open = new Map<number, Array<[number, number]>>();
+    trace.events.forEach((event, index) => {
       const time = parseTime(event.timestamp);
-      if (!Number.isFinite(time)) continue;
+      if (!Number.isFinite(time)) return;
       const lifecycle = event.lifecycle ?? "complete";
       if (LIFECYCLE_START.test(lifecycle)) {
         const queue = open.get(event.activity);
-        if (queue) queue.push(time); else open.set(event.activity, [time]);
+        if (queue) queue.push([time, index]); else open.set(event.activity, [[time, index]]);
       } else if (LIFECYCLE_COMPLETE.test(lifecycle)) {
         const start = open.get(event.activity)?.shift();
-        steps.push({ activity: event.activity, start: start !== undefined && start <= time ? start : time, end: time });
+        const started = start !== undefined && start[0] <= time;
+        steps.push({ activity: event.activity, start: started ? start[0] : time, end: time, event: index, ...(started ? { startEvent: start[1] } : {}) });
       }
-    }
+    });
   }
   return steps.sort((a, b) => a.end - b.end || a.start - b.start);
 }

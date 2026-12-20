@@ -6,6 +6,8 @@ import { mineProgressText, mineWaitText, type MineProgress } from "../mine-progr
 
 interface LandingProps {
   onOpenFile: (file: File) => void;
+  /** Round LM-C27: the files of a folder picked with the folder picker (each with its webkitRelativePath). */
+  onOpenFolder?: (files: File[]) => void;
   onLoadSample: () => void;
   onLoadOcelSample: () => void;
   onLoadResourceSample: () => void;
@@ -35,7 +37,7 @@ const SAMPLES = [
   { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
 ] as const;
 
-export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, onCancel, progress, stopping, columnPicker, reopen }: LandingProps) {
+export function Landing({ onOpenFile, onOpenFolder, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, onCancel, progress, stopping, columnPicker, reopen }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
@@ -77,6 +79,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
           </p>
         </div>
 
+        <div className="landing-drop-area">
         <label className={mining ? "landing-drop mining reveal" : "landing-drop reveal"}>
           <input
             ref={dropInput}
@@ -100,6 +103,8 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
             or click to browse · .csv, .csv.gz, .xlsx, .parquet, .xes, .xes.gz, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite), Minera JSON or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>
         </label>
+        {onOpenFolder && !mining && <FolderPicker onFolder={onOpenFolder} />}
+        </div>
 
         {mining && onCancel
           ? <div className="landing-error landing-status" role="status">Mining the event log… <MiningProgress progress={progress} /><button className="btn-ghost landing-cancel" onClick={onCancel}>Cancel</button></div>
@@ -172,6 +177,24 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
         separators and European dates. JSON exports from <code>minera_export</code> open here too.
       </footer>
     </div>
+  );
+}
+
+/**
+ * Round LM-C27: a folder of exports (a file a month, an unpacked download)
+ * opened by picking the folder, for browsers and desktops where it cannot be
+ * dropped.
+ */
+function FolderPicker({ onFolder }: { onFolder: (files: File[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  // webkitdirectory is not a React prop: set on the element.
+  useEffect(() => { input.current?.setAttribute("webkitdirectory", ""); }, []);
+  return (
+    <label className="landing-folder reveal">
+      <input ref={input} type="file" multiple className="visually-hidden" aria-label="Open a folder of exports"
+        onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; onFolder(files); }} />
+      <span>or open a folder</span> <span className="landing-folder-hint">(its log, or the files of one export as one log)</span>
+    </label>
   );
 }
 

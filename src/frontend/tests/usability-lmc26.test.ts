@@ -89,7 +89,8 @@ describe("round LM-C26: event logs in zip archives", () => {
   });
 
   it("opens the largest of unrelated logs and offers the others, one at a time or all as one", async () => {
-    const archive = await zip("BPI_2020.zip", [["PermitLog.xes", xes(3)], ["DomesticDeclarations.xes", xes(12)], ["RequestForPayment.xes", xes(5)]]);
+    const archive = await zip("BPI_2020.zip", [["PermitLog.xes", xes(3)], ["DomesticDeclarations.xes", xes(40)], ["RequestForPayment.xes", xes(5)]]);
+    // Round LM-C27: the largest opens when it is clearly the log (three times the next); logs alike in size are asked for.
     const [file] = await archiveLogFiles(archive);
     expect(file.name).toBe("DomesticDeclarations.xes");
     const note = archiveNote(file)!;
@@ -104,7 +105,7 @@ describe("round LM-C26: event logs in zip archives", () => {
   });
 
   it("a table and an XES log are not offered as one log", async () => {
-    const [file] = await archiveLogFiles(await zip("mixed.zip", [["orders.csv", ORDERS_1], ["model-log.xes", xes(1)]]));
+    const [file] = await archiveLogFiles(await zip("mixed.zip", [["orders.csv", ORDERS_1.repeat(20)], ["model-log.xes", xes(1)]]));
     expect(archiveNote(file)?.joinable).toBe(false);
   });
 
@@ -187,8 +188,10 @@ describe("round LM-C26: a dropped folder of exports", () => {
     const { droppedLogFile } = await import("../src/folder-drop");
     expect((await droppedLogFile([folder("dl", [file("dl/readme.md", "x"), file("dl/log.xes", xes(2))])], []))?.name).toBe("log.xes");
     expect((await droppedLogFile([folder("dl", [file("dl/readme.txt", "x"), file("dl/BPI_2020.zip", "PK")])], []))?.name).toBe("BPI_2020.zip");
-    await expect(droppedLogFile([folder("BPI", [file("BPI/PermitLog.xes", xes(3)), file("BPI/DomesticDeclarations.xes", xes(9))])], [])).rejects.toThrow(
-      "the folder “BPI” holds 2 different logs: “BPI/DomesticDeclarations.xes”, “BPI/PermitLog.xes”. Drop the one to open, or select several exports of one log together.");
+    // Round LM-C27: a few different logs are offered one click each (usability-lmc27); more are named.
+    const many = Array.from({ length: 7 }, (_, index) => file(`BPI/log${"abcdefg"[index]}.xes`, xes(index + 1)));
+    await expect(droppedLogFile([folder("BPI", many)], [])).rejects.toThrow(
+      /^the folder “BPI” holds 7 different logs: “BPI\/logg\.xes”, .* and 1 more\. Drop the one to open, or select several exports of one log together\.$/);
     await expect(droppedLogFile([folder("pics", [file("pics/a.png", "x")])], [])).rejects.toThrow("the folder “pics” holds no event log");
     // Files without a folder: as before.
     const plain = new File([ORDERS_1], "orders.csv");

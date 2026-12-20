@@ -16516,6 +16516,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C27, the import/filter/statistics/export line after LM-C26 (run
+beside LY), walked with Playwright (Berlin time zone, German locale) on
+pm4py's compressed test logs 03_repairExample (start and complete events,
+resources), 04_reviewing and 09_a32f0n00, and the orders log of LM-C25 split
+a file a month. LM-C22..C26 CI at the start: parity, frontend, Python and
+macOS green (LM-C26's macOS running); Linux and Windows natives running.
+
+- What a step's own duration depends on. On a log with step starts (start
+  and complete events, or a start column) Timing's "How long each step
+  takes" and a click on an activity of the Process map ("Takes") said how
+  long a step takes, not why. Each row of the step table now has a Why?,
+  and the activity's card on the map says, once the cases are loaded, "How
+  long it takes depends on:" (`stepDurationReasons` in `path-reasons.ts`,
+  `StepWhy`): who did the step and the columns it carries, the steps the
+  case finished before it began, the case's columns, and (new for all
+  reasons) the columns an earlier step carried when the step itself does
+  not carry them ("Channel “Mail” on “Create”"), each against the other
+  times the step was done, with Keep / Leave out. repairExample: "Repair
+  (Complex)": Resource “SolverC3” 44 minutes (200 times) against 15 (92 ms);
+  "Repair (Simple)": SolverS3 15 minutes (240) against 7, SolverS1 6 minutes
+  (296) against 12; Keep leaves 224 complex repairs at 44 minutes. Steps
+  without a recorded start are not compared. `caseSteps` now gives each step
+  the positions of its end and start events. Timing's waits have a Why? on
+  such logs too, end of one step to start of the next (`startWaitReasons`),
+  which LM-C26 left out; `pathWaitReasons` and both new ones share one
+  collector (`reasonCollector`), the ranking unchanged.
+- Which log of an archive or folder. LM-C26 opened the largest log of a zip
+  and offered the others afterwards; with logs alike in size (BPI 2020's
+  five, a log beside its variant, two exports of one week) that is a guess,
+  and a folder of different logs ended in an error. Now, when the largest
+  is not at least three times the next (at most six logs), the archive asks
+  before anything opens ("exports.zip holds 2 different logs of similar
+  size. Which one should open?" with Open “exports/a32f0n00.xes” (3 MB) /
+  Open “exports/repairExample.xes” (3.2 MB) / Open all 2 as one log, the
+  last only when all are tables or all XES; `LogChoiceError`, `logChoice`),
+  and so does a folder of up to six different logs (larger folders still
+  name them). The question sits where the column picker does, as a notice
+  with a Cancel, not as a red error, on the landing page and over an open
+  log. A clearly largest log opens as before with its note.
+- Opening a folder by picking it. Beside the drop zone, "or open a folder"
+  opens the browser's folder picker (`webkitdirectory`) for desktops where
+  dropping is awkward; the folder's files (with subfolders, by their
+  `webkitRelativePath`) open by the rules of a dropped folder
+  (`pickedFolderLogFile`, `folderLogFile` shared with the drop): one log,
+  the parts of one export as one log (orders, 33 monthly files, 2.8 s), its
+  only zip, or the question above.
+
+Checks: vitest 11,322 incl. `tests/usability-lmc27.test.ts` (9), then the
+39 files touching the changed modules (1,863) after the last edits; tsc
+clean. No C++ change. Harness: `review-harness/round-lm-c27/round-lm-c27.tgz`
+(walk27.js; logs as above).
+
+Ideas for LM-C28: a step's own duration on the Event log's stand-outs
+("cases where SolverC3 repairs run 30 minutes longer"); the activity card's
+"Repeats in 484 cases" on a log with start and complete events counts the
+start and complete of one step as a repeat (every case with the step);
+reasons in the step and wait tables' Excel sheets.
+
 Round LM-C26, the import/filter/statistics/export line after LM-C25 (run
 beside LY), walked with Playwright (Berlin time zone, German locale) on
 pm4py's receipt.xes, running-example.csv and compressed test logs

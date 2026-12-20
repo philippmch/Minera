@@ -13,7 +13,8 @@
 // columns it carried and the case's own columns are compared the same way.
 
 import { apart, compareMedians, DURATION_CASES, eventTimes, type SpanMeasure } from "./attribute-breakdown";
-import type { Trace } from "./types";
+import { caseSteps, type StartSource } from "./step-durations";
+import type { Trace, TraceEvent } from "./types";
 
 export interface PathWaitReason {
   /** "step": the case went through `step` before; "value": the path's first step had the value (`level` "event"), or the case has it ("case"). */
@@ -66,7 +67,118 @@ interface Candidate {
   level?: "case" | "event";
   label: string;
   short: string;
+  /** The column's key in `columnValues` when not level + name (a value of an earlier step). */
+  column?: string;
   members: number[];
+}
+
+/**
+ * Round LM-C27: gathers the times of one thing (a path's wait, a step's own
+ * duration) with what each could depend on (the steps the case took before,
+ * the values of the step the time belongs to, the case's own columns), and
+ * then tells which of them go with notably longer or shorter times.
+ */
+function reasonCollector(activities: readonly string[], subject: string, exclude: ReadonlySet<number>) {
+  const waits: number[] = [];
+  /** The case (position in `traces`) of each time. */
+  const caseOf: number[] = [];
+  const candidates = new Map<string, Candidate>();
+  /** Distinct values per column, to pass over columns with one per event. */
+  const columnValues = new Map<string, Set<string>>();
+  const stepName = (step: number) => activities[step] ?? `step ${step + 1}`;
+  const add = (id: string, make: () => Omit<Candidate, "members">, position: number) => {
+    let found = candidates.get(id);
+    if (!found) candidates.set(id, found = { ...make(), members: [] });
+    found.members.push(position);
+  };
+  const addValue = (level: "case" | "event", key: string, value: string | null | undefined, position: number) => {
+    if (value === null || value === undefined || value === "" || NOT_COMPARED.has(key)) return;
+    const column = `${level}\u0000${key}`;
+    let values = columnValues.get(column);
+    if (!values) columnValues.set(column, values = new Set());
+    if (values.size > PATH_VALUES) return;
+    values.add(value);
+    add(`${column}\u0000${value}`, () => ({ kind: "value", step: -1, name: key, value, level, label: level === "case" ? `${columnWords(key)} “${value}”` : `${columnWords(key)} “${value}” on “${subject}”`, short: `${columnWords(key)} “${value}”` }), position);
+  };
+  /** Round LM-C27: a value an earlier step carried ("defectType “10” on “Analyze Defect”" before a repair). */
+  const addEarlierValue = (step: number, key: string, value: string | null | undefined, position: number) => {
+    if (value === null || value === undefined || value === "" || NOT_COMPARED.has(key)) return;
+    const column = `earlier\u0000${step}\u0000${key}`;
+    let values = columnValues.get(column);
+    if (!values) columnValues.set(column, values = new Set());
+    if (values.size > PATH_VALUES) return;
+    values.add(value);
+    const label = `${columnWords(key)} “${value}” on “${stepName(step)}”`;
+    add(`${column}\u0000${value}`, () => ({ kind: "value", step: -1, name: key, value, level: "event", label, short: label, column }), position);
+  };
+  /**
+   * One time: `seconds`, in case `caseIndex`, after the steps `earlier` (each with its last event before, whose
+   * columns are compared too when the step the time belongs to does not carry them), of the step `event` (with
+   * `fallback` for a resource it lacks).
+   */
+  const time = (seconds: number, caseIndex: number, trace: Trace, earlier: Iterable<[number, TraceEvent | undefined]>, event: TraceEvent, fallback?: TraceEvent) => {
+    if (!Number.isFinite(seconds)) return;
+    const position = waits.push(seconds) - 1;
+    caseOf.push(caseIndex);
+    for (const [step, before] of earlier) {
+      if (exclude.has(step)) continue;
+      add(`s${step}`, () => ({ kind: "step", step, name: stepName(step), value: "", label: `after “${stepName(step)}”`, short: `after “${stepName(step)}”` }), position);
+      if (before?.attributes) for (const key in before.attributes) if (!(event.attributes && key in event.attributes)) addEarlierValue(step, key, before.attributes[key], position);
+    }
+    // Who did the step and what it carried, and the case's own columns.
+    const resource = event.resource ?? fallback?.resource;
+    if (resource && !event.attributes?.["org:resource"]) addValue("event", "org:resource", resource, position);
+    if (event.attributes) for (const key in event.attributes) addValue("event", key, event.attributes[key], position);
+    if (trace.attributes) for (const key in trace.attributes) addValue("case", key, trace.attributes[key], position);
+  };
+  const finish = (traces: readonly Trace[], limit: number): PathWaitReason[] => {
+    if (waits.length < 2 * DURATION_CASES) return [];
+    const sorted = (positions: Iterable<number>) => Float64Array.from(positions, (position) => waits[position]).sort();
+    const all = sorted(waits.keys());
+    type Found = Omit<PathWaitReason, "ids"> & { members: number[] };
+    const found: Found[] = [];
+    for (const candidate of candidates.values()) {
+      const members = candidate.members;
+      if (candidate.kind === "value" && (columnValues.get(candidate.column ?? `${candidate.level}\u0000${candidate.name}`)?.size ?? 0) > PATH_VALUES) continue;
+      if (members.length < DURATION_CASES || waits.length - members.length < DURATION_CASES) continue;
+      const part = sorted(members);
+      const compared = apart(all, part) ? compareMedians(all, part, false) : null;
+      if (compared) found.push({ kind: candidate.kind, step: candidate.step, name: candidate.name, value: candidate.value, ...(candidate.level ? { level: candidate.level } : {}), label: candidate.label, short: candidate.short,
+        times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members });
+    }
+    const gap = (item: Found) => item.median - item.othersMedian;
+    // The time a finding accounts for: its gap over the smaller side (a resource on 42 of 17,228 times
+    // with a gap of four days tells less than a step on 929 with three); of two sides alike the rarer leads.
+    const weight = (item: Found) => Math.abs(gap(item)) * Math.min(item.times, item.others);
+    const byWeight = (a: Found, b: Found) => weight(b) - weight(a) || a.times - b.times || (a.label < b.label ? -1 : 1);
+    // The weightiest few are told apart widest gap first: the cause has the widest (Risk approvals at 2.2d, not
+    // Finance ones at 5.0h, which look quick only beside them), and its echoes are then left out.
+    const shortlist = found.sort(byWeight).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
+    const kept: Found[] = [];
+    const marks = new Uint8Array(waits.length);
+    for (const item of shortlist) {
+      let echo = false;
+      for (const lead of kept) {
+        marks.fill(0);
+        for (const position of lead.members) marks[position] = 1;
+        let shared = 0;
+        for (const position of item.members) shared += marks[position];
+        if (Math.sign(gap(item)) === Math.sign(gap(lead)) && shared >= SAME_TIMES * Math.max(item.members.length, lead.members.length)) {
+          (lead.also ??= []).push(item.short); echo = true; break;
+        }
+        // Still apart, the same way, once the lead's times are set aside?
+        const rest = sorted([...waits.keys()].filter((position) => !marks[position]));
+        const part = sorted(item.members.filter((position) => !marks[position]));
+        const again = apart(rest, part) ? compareMedians(rest, part, false) : null;
+        if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item))) { echo = true; break; }
+      }
+      if (!echo) kept.push(item);
+    }
+    return kept.sort(byWeight).slice(0, limit)
+      .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || weight(b) - weight(a))
+      .map(({ members, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(members.map((position) => traces[caseOf[position]].case_id))] : [] }));
+  };
+  return { time, finish };
 }
 
 /**
@@ -81,29 +193,12 @@ interface Candidate {
  * named in its line.
  */
 export function pathWaitReasons(traces: readonly Trace[], activities: readonly string[], from: number, to: number, measure: SpanMeasure = calendar, limit = 3): PathWaitReason[] {
-  const waits: number[] = [];
-  /** The case (position in `traces`) of each time. */
-  const caseOf: number[] = [];
-  const candidates = new Map<string, Candidate>();
-  /** Distinct values per column, to pass over columns with one per event. */
-  const columnValues = new Map<string, Set<string>>();
-  const fromName = activities[from] ?? `step ${from + 1}`;
-  const add = (id: string, make: () => Omit<Candidate, "members">, position: number) => {
-    let found = candidates.get(id);
-    if (!found) candidates.set(id, found = { ...make(), members: [] });
-    found.members.push(position);
-  };
-  const addValue = (level: "case" | "event", key: string, value: string | null | undefined, position: number) => {
-    if (value === null || value === undefined || value === "" || NOT_COMPARED.has(key)) return;
-    const column = `${level}\u0000${key}`;
-    let values = columnValues.get(column);
-    if (!values) columnValues.set(column, values = new Set());
-    if (values.size > PATH_VALUES) return;
-    values.add(value);
-    add(`${column}\u0000${value}`, () => ({ kind: "value", step: -1, name: key, value, level, label: level === "case" ? `${columnWords(key)} “${value}”` : `${columnWords(key)} “${value}” on “${fromName}”`, short: `${columnWords(key)} “${value}”` }), position);
-  };
+  const collector = reasonCollector(activities, activities[from] ?? `step ${from + 1}`, new Set([from, to]));
   const seen = new Map<number, number>();
+  /** The last event of each step taken before, in the current case. */
+  const last = new Map<number, TraceEvent>();
   let mark = 0;
+  const earlier = function* (): Generator<[number, TraceEvent | undefined]> { for (const [step, when] of seen) if (when === mark) yield [step, last.get(step)]; };
   traces.forEach((trace, caseIndex) => {
     const events = trace.events;
     if (events.length < 2) return;
@@ -114,71 +209,58 @@ export function pathWaitReasons(traces: readonly Trace[], activities: readonly s
       if (Number.isNaN(at[index])) continue;
       if (previous >= 0 && events[previous].activity === from && events[index].activity === to && at[index] >= at[previous]) {
         const wait = measure === calendar ? (at[index] - at[previous]) / 1000 : measure(at[previous], at[index]);
-        if (Number.isFinite(wait)) {
-          const position = waits.push(wait) - 1;
-          caseOf.push(caseIndex);
-          // The steps the case took before this path's first step (not the path's own two steps).
-          for (const [step, when] of seen) {
-            if (when !== mark || step === from || step === to) continue;
-            add(`s${step}`, () => ({ kind: "step", step, name: activities[step] ?? `step ${step + 1}`, value: "", label: `after “${activities[step] ?? `step ${step + 1}`}”`, short: `after “${activities[step] ?? `step ${step + 1}`}”` }), position);
-          }
-          // Who did the path's first step and what it carried, and the case's own columns.
-          const first = events[previous];
-          if (first.resource && !first.attributes?.["org:resource"]) addValue("event", "org:resource", first.resource, position);
-          if (first.attributes) for (const key in first.attributes) addValue("event", key, first.attributes[key], position);
-          if (trace.attributes) for (const key in trace.attributes) addValue("case", key, trace.attributes[key], position);
-        }
+        // The steps the case took before this path's first step (not the path's own two steps).
+        collector.time(wait, caseIndex, trace, earlier(), events[previous]);
       }
       // The step before `previous` is now behind the path's first step: count it as taken before.
-      if (previous >= 0) seen.set(events[previous].activity, mark);
+      if (previous >= 0) { seen.set(events[previous].activity, mark); last.set(events[previous].activity, events[previous]); }
       previous = index;
     }
   });
-  if (waits.length < 2 * DURATION_CASES) return [];
-  const sorted = (positions: Iterable<number>) => Float64Array.from(positions, (position) => waits[position]).sort();
-  const all = sorted(waits.keys());
-  type Found = Omit<PathWaitReason, "ids"> & { members: number[] };
-  const found: Found[] = [];
-  for (const candidate of candidates.values()) {
-    const members = candidate.members;
-    if (candidate.kind === "value" && (columnValues.get(`${candidate.level}\u0000${candidate.name}`)?.size ?? 0) > PATH_VALUES) continue;
-    if (members.length < DURATION_CASES || waits.length - members.length < DURATION_CASES) continue;
-    const part = sorted(members);
-    const compared = apart(all, part) ? compareMedians(all, part, false) : null;
-    if (compared) found.push({ kind: candidate.kind, step: candidate.step, name: candidate.name, value: candidate.value, ...(candidate.level ? { level: candidate.level } : {}), label: candidate.label, short: candidate.short,
-      times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members });
-  }
-  const gap = (item: Found) => item.median - item.othersMedian;
-  // The time a finding accounts for: its gap over the smaller side (a resource on 42 of 17,228 times
-  // with a gap of four days tells less than a step on 929 with three); of two sides alike the rarer leads.
-  const weight = (item: Found) => Math.abs(gap(item)) * Math.min(item.times, item.others);
-  const byWeight = (a: Found, b: Found) => weight(b) - weight(a) || a.times - b.times || (a.label < b.label ? -1 : 1);
-  // The weightiest few are told apart widest gap first: the cause has the widest (Risk approvals at 2.2d, not
-  // Finance ones at 5.0h, which look quick only beside them), and its echoes are then left out.
-  const shortlist = found.sort(byWeight).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
-  const kept: Found[] = [];
-  const marks = new Uint8Array(waits.length);
-  for (const item of shortlist) {
-    let echo = false;
-    for (const lead of kept) {
-      marks.fill(0);
-      for (const position of lead.members) marks[position] = 1;
-      let shared = 0;
-      for (const position of item.members) shared += marks[position];
-      if (Math.sign(gap(item)) === Math.sign(gap(lead)) && shared >= SAME_TIMES * Math.max(item.members.length, lead.members.length)) {
-        (lead.also ??= []).push(item.short); echo = true; break;
-      }
-      // Still apart, the same way, once the lead's times are set aside?
-      const rest = sorted([...waits.keys()].filter((position) => !marks[position]));
-      const part = sorted(item.members.filter((position) => !marks[position]));
-      const again = apart(rest, part) ? compareMedians(rest, part, false) : null;
-      if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item))) { echo = true; break; }
+  return collector.finish(traces, limit);
+}
+
+/**
+ * Round LM-C27: on a log with step starts (a start column, or start and
+ * complete events), what a step's own duration depends on: the steps the
+ * case finished before it began, who did it and what it carried, and the
+ * case's columns ("Resource “Clerk 4”: typically 2.0h (60 times), otherwise
+ * 25m"). Steps without a recorded start are not counted.
+ */
+export function stepDurationReasons(traces: readonly Trace[], activities: readonly string[], step: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): PathWaitReason[] {
+  const collector = reasonCollector(activities, activities[step] ?? `step ${step + 1}`, new Set([step]));
+  traces.forEach((trace, caseIndex) => {
+    if (!trace.events.some((event) => event.activity === step)) return;
+    const instances = caseSteps(trace, source);
+    for (const instance of instances) {
+      if (instance.activity !== step || instance.startEvent === undefined) continue;
+      const earlier = new Map<number, TraceEvent>();
+      for (const other of instances) if (other !== instance && other.end <= instance.start) earlier.set(other.activity, trace.events[other.event]);
+      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier, trace.events[instance.event], trace.events[instance.startEvent]);
     }
-    if (!echo) kept.push(item);
-  }
-  return kept.sort(byWeight).slice(0, limit)
-    .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || weight(b) - weight(a))
-    .map(({ members, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(members.map((position) => traces[caseOf[position]].case_id))] : [] }));
+  });
+  return collector.finish(traces, limit);
+}
+
+/**
+ * Round LM-C27: on a log with step starts, what the wait from the end of
+ * `from` to the start of the step after it, `to`, depends on (the Timing
+ * view's waits there run end to start): the steps before `from`, who did
+ * `from` and its columns, and the case's columns.
+ */
+export function startWaitReasons(traces: readonly Trace[], activities: readonly string[], from: number, to: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): PathWaitReason[] {
+  const collector = reasonCollector(activities, activities[from] ?? `step ${from + 1}`, new Set([from, to]));
+  traces.forEach((trace, caseIndex) => {
+    const instances = caseSteps(trace, source);
+    const earlier = new Map<number, TraceEvent>();
+    for (let index = 1; index < instances.length; index++) {
+      const previous = instances[index - 1], next = instances[index];
+      if (index >= 2) earlier.set(instances[index - 2].activity, trace.events[instances[index - 2].event]);
+      if (previous.activity !== from || next.activity !== to) continue;
+      collector.time(next.start > previous.end ? measure(previous.end, next.start) : 0, caseIndex, trace, earlier, trace.events[previous.event], previous.startEvent === undefined ? undefined : trace.events[previous.startEvent]);
+    }
+  });
+  return collector.finish(traces, limit);
 }
 
 /** How the cases ending (starting) at a step most cases go on from (come to from another) end. */

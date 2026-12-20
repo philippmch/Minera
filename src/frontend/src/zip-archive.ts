@@ -162,11 +162,41 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
 const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|parquet)$/i.test(name) ? "table" : /\.xes(\.gz)?$/i.test(name) ? "xes" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
 const partKey = (name: string) => name.toLowerCase().replace(/\d+/g, "#");
+/** Logs all of one kind (tables or XES), which open together as one log. */
+export function joinableLogs(logs: readonly Named[]): boolean {
+  const kinds = new Set(logs.map((entry) => kindOf(entry.name)));
+  return logs.length > 1 && kinds.size === 1 && !kinds.has("other");
+}
 /** Several logs of one kind (tables or XES) named alike apart from numbers: a file a month of one export. */
 export function partsOfOneLog(logs: readonly Named[]): boolean {
   if (logs.length < 2) return false;
   const key = partKey(logs[0].name), kind = kindOf(logs[0].name);
   return kind !== "other" && logs.every((entry) => kindOf(entry.name) === kind && partKey(entry.name) === key);
+}
+
+/**
+ * Round LM-C27: an archive or folder holding several logs none of which is
+ * clearly the log (sizes alike, or a folder of different logs): which to open
+ * is asked before anything opens, instead of opening one by size.
+ */
+export class LogChoiceError extends Error {
+  constructor(message: string, readonly options: ReadonlyArray<{ label: string; file: () => File }>) {
+    super(message);
+    this.name = "LogChoiceError";
+  }
+}
+
+/** The largest log is clearly the log when it is at least this many times the next one. */
+const CLEARLY_LARGEST = 3;
+/** Logs offered one by one at most; more are opened by size, with the note listing the others. */
+const CHOICES = 6;
+
+/** The logs to choose from, by name with their size, and "Open all N as one log" when they are of one kind. */
+export function logChoice(where: string, logs: ReadonlyArray<Named>, open: (paths: string[]) => File, joinable: boolean): LogChoiceError {
+  const ordered = [...logs].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
+  const options = ordered.map((log) => ({ label: `Open “${log.path}” (${sizeText(log.size)})`, file: () => open([log.path]) }));
+  if (joinable) options.push({ label: `Open all ${logs.length} as one log`, file: () => open(ordered.map((log) => log.path)) });
+  return new LogChoiceError(`${where} holds ${logs.length} different logs of similar size. Which one should open?`, options);
 }
 
 /**
@@ -191,14 +221,19 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
   if (picked) {
     chosen = picked.map((path) => logs.find((entry) => entry.path === path)).filter((entry): entry is ArchiveEntry => !!entry);
     if (!chosen.length) throw new Error(`${archive.name} no longer holds “${picked[0]}”.`);
-  } else chosen = partsOfOneLog(logs) ? logs : [logs[0]];
+  } else if (partsOfOneLog(logs)) chosen = logs;
+  else {
+    // Round LM-C27: no log clearly the largest (a log beside its variants, two exports of a week): asked first.
+    if (logs.length > 1 && logs.length <= CHOICES && logs[0].size < CLEARLY_LARGEST * logs[1].size)
+      throw logChoice(archive.name, logs, (paths) => archivePickFile(archive, paths), joinableLogs(logs));
+    chosen = [logs[0]];
+  }
   // In archive order, as the files of an export are named.
   chosen = [...chosen].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
   const files: File[] = [];
   for (const entry of chosen) files.push(await extractEntry(archive, entry, signal));
   const openedPaths = new Set(chosen.map((entry) => entry.path));
   const others = logs.filter((entry) => !openedPaths.has(entry.path));
-  const kinds = new Set(logs.map((entry) => kindOf(entry.name)));
   // Several files opened as one log are listed by the note on combined logs.
   if (chosen.length === 1 && (others.length || entries.length > 1 || picked))
     notes.set(files[0], {
@@ -206,7 +241,7 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
       opened: chosen[0].path,
       picked: !!picked,
       others: others.map((entry) => ({ path: entry.path, size: entry.size })),
-      joinable: logs.length > 1 && kinds.size === 1 && !kinds.has("other"),
+      joinable: joinableLogs(logs),
     });
   return files;
 }

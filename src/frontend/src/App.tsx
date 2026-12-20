@@ -58,8 +58,8 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { useMapWorking } from "./components/MapWorkingHours";
-import { droppedEntries, droppedLogFile } from "./folder-drop";
-import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName } from "./zip-archive";
+import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
+import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
@@ -228,6 +228,8 @@ export default function App() {
   const [ocelDataset, setOcelDataset] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Round LM-C7: a log the backend refused for its size offers a sample of its cases (shown with that error only).
+  // Round LM-C27: an archive or folder whose logs are asked for before one opens.
+  const [logChoice, setLogChoice] = useState<LogChoiceError | null>(null);
   const [sampleOffer, setSampleOffer] = useState<{error: string; offers: Array<{label: string; open: () => void}>} | null>(null);
   const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; kind: SampleKind; frame?: {from: string; to: string}} | null>(null);
   // Round LM-C10: the time frame a refused log's cases are picked by, while it is being chosen.
@@ -582,6 +584,14 @@ export default function App() {
       .finally(() => { if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; ocelRequest.current = null; setMining(false);} });
   }, [ocelFile]);
 
+  // Round LM-C27: an archive or folder of several logs, none clearly the log: one button per log, asked before anything opens.
+  const offerLogChoice = (choice: LogChoiceError) => {setError(null); setLogChoice(choice);};
+  // Round LM-C27: a folder picked with the folder picker opens by the rules of a dropped one.
+  const openFolder = (files: File[]) => {
+    if (!files.length) return;
+    try {loadFile(pickedFolderLogFile(files));}
+    catch (cause) {if (cause instanceof LogChoiceError) offerLogChoice(cause); else setError(`Could not open the folder: ${cause instanceof Error ? cause.message : String(cause)}`);}
+  };
   const loadFile = (picked: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
     reopenTab.current = null;
     // Round LM-C7: "Open 40% of the cases" passes the whole log here once more, to be sampled before the open.
@@ -597,6 +607,7 @@ export default function App() {
     const restored = restoring.current;
     setTool(null);
     setColumnChoice(null);
+    setLogChoice(null);
     setPendingSourceFile(picked);
     const several = standInFiles(picked);
     setMiningLabel(several ? `Opening ${several.length} files as one log…` : sampling ? sampling.kind === "recent" ? `Opening the most recent cases of ${picked.name}…` : `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
@@ -770,6 +781,7 @@ export default function App() {
         void acknowledgeMiningRequest(ticket.request_id);
     })()
       .catch((cause: Error) => {
+        if (accepts() && cause instanceof LogChoiceError) {failSourceLoad(sourceRequest.current); offerLogChoice(cause); return;}
         if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name)) setTool("active-source");
           // Round LM-C7: too large for the backend: offer the share of the cases that fits.
           const upload = posted;
@@ -991,7 +1003,7 @@ export default function App() {
       }
       const folder = entries.find(entry => entry.isDirectory)!.name;
       droppedLogFile(entries, files).then(file => { if (file) loadFile(file); },
-        cause => setError(`Could not open the folder ${folder}: ${cause instanceof Error ? cause.message : String(cause)}`));
+        cause => cause instanceof LogChoiceError ? offerLogChoice(cause) : setError(`Could not open the folder ${folder}: ${cause instanceof Error ? cause.message : String(cause)}`));
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragover", over);
@@ -1380,7 +1392,15 @@ export default function App() {
     {chosenFrame && <SampleFrameChooser key={chosenFrame.whole.name} file={logSampleOf(chosenFrame.whole)?.whole ?? chosenFrame.whole} options={chosenFrame.options} budgetEvents={Math.round((chosenFrame.estimate.events ?? 0) * chosenFrame.share)}
       onCancel={() => setFrameChoice(null)}
       onOpen={frame => { const chosen = chosenFrame; pendingSample.current = {whole: chosen.whole, share: chosen.share, estimate: chosen.estimate, options: chosen.options, kind: "frame", frame}; setFrameChoice(null); setError(null); loadFile(chosen.whole, chosen.xesActivityAttribute, chosen.xesOptions, chosen.options); }} />}</> : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} initial={columnChoice.initial} /> : null;
+  const logChoicePicker = logChoice && !mining ? (
+    <div className="lifecycle-steps-notice log-choice" role="group" aria-label="Which log to open">
+      <p>{logChoice.message}</p>
+      <div className="query-actions">{logChoice.options.map(option => (
+        <button key={option.label} type="button" className="lifecycle-steps-action" onClick={() => loadFile(option.file())}>{option.label}</button>
+      ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
+    </div>
+  ) : null;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} initial={columnChoice.initial} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {
@@ -1394,6 +1414,7 @@ export default function App() {
       <>
         <Landing
           onOpenFile={loadFile}
+          onOpenFolder={openFolder}
           onLoadSample={loadSample}
           onLoadOcelSample={loadOcelSample}
           onLoadResourceSample={loadResourceSample}

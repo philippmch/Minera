@@ -461,6 +461,12 @@ input[type="file"]::file-selector-button:hover { background: var(--ink); color: 
 .landing-drop-title { font-size: 17px; font-weight: 650; }
 .landing-drop.mining .landing-drop-title { color: var(--copper-deep); }
 .landing-drop-sub { font: 11.5px var(--font-mono); color: var(--ink-45); }
+.landing-drop-area { grid-area: drop; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.landing-folder { position: relative; align-self: center; font-size: 13px; color: var(--ink-70); cursor: pointer; }
+.landing-folder > span:first-of-type { color: var(--copper-deep); text-decoration: underline; text-underline-offset: 3px; }
+.landing-folder:hover > span:first-of-type { color: var(--copper); }
+.landing-folder:focus-within { outline: 2px solid var(--copper); outline-offset: 3px; border-radius: 4px; }
+.landing-folder-hint { color: var(--ink-45); }
 .landing-error { grid-area: error; margin: 0; }
 
 .landing-reopen { grid-area: reopen; display: flex; flex-direction: column; gap: 10px; }
