@@ -7,6 +7,8 @@
 // read whole. One log inside opens; parts of one log (a file a month) open as
 // one log; otherwise the largest opens and the others are one click away.
 
+import { LOOKUP_LIMIT, lookupOpen } from "./lookup-join";
+
 export interface ArchiveEntry {
   /** The path inside the archive. */
   path: string;
@@ -159,6 +161,8 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
   return copy;
 }
 
+/** Round LM-C29: a table log (CSV, TSV, Excel, Parquet), as opposed to XES or object-centric. */
+export const isTableLogName = (name: string): boolean => kindOf(name) === "table";
 const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|parquet)$/i.test(name) ? "table" : /\.xes(\.gz)?$/i.test(name) ? "xes" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
 const partKey = (name: string) => name.toLowerCase().replace(/\d+/g, "#");
@@ -217,33 +221,59 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
         : `${archive.name} holds no event log (CSV, Excel, Parquet, XES or OCEL file).`);
   }
   const picked = picks.get(archive);
-  let chosen: ArchiveEntry[];
+  const open = async (chosen: ArchiveEntry[]): Promise<File[]> => {
+    // In archive order, as the files of an export are named.
+    chosen = [...chosen].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
+    const files: File[] = [];
+    for (const entry of chosen) files.push(await extractEntry(archive, entry, signal));
+    const openedPaths = new Set(chosen.map((entry) => entry.path));
+    const others = logs.filter((entry) => !openedPaths.has(entry.path));
+    // Several files opened as one log are listed by the note on combined logs.
+    if (chosen.length === 1 && (others.length || entries.length > 1 || picked))
+      notes.set(files[0], {
+        archive,
+        opened: chosen[0].path,
+        picked: !!picked,
+        others: others.map((entry) => ({ path: entry.path, size: entry.size })),
+        joinable: joinableLogs(logs),
+      });
+    return files;
+  };
   if (picked) {
-    chosen = picked.map((path) => logs.find((entry) => entry.path === path)).filter((entry): entry is ArchiveEntry => !!entry);
+    const chosen = picked.map((path) => logs.find((entry) => entry.path === path)).filter((entry): entry is ArchiveEntry => !!entry);
     if (!chosen.length) throw new Error(`${archive.name} no longer holds “${picked[0]}”.`);
-  } else if (partsOfOneLog(logs)) chosen = logs;
-  else {
+    return open(chosen);
+  }
+  if (partsOfOneLog(logs)) return open(logs);
+  const single = (): Promise<File[]> => {
     // Round LM-C27: no log clearly the largest (a log beside its variants, two exports of a week): asked first.
     if (logs.length > 1 && logs.length <= CHOICES && logs[0].size < CLEARLY_LARGEST * logs[1].size)
       throw logChoice(archive.name, logs, (paths) => archivePickFile(archive, paths), joinableLogs(logs));
-    chosen = [logs[0]];
-  }
-  // In archive order, as the files of an export are named.
-  chosen = [...chosen].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
+    return open([logs[0]]);
+  };
+  // Round LM-C29: an export of an event table with the tables that describe it (cases.csv, customers.csv beside
+  // events.csv): the events (or their parts) open with the columns of each table that holds their ids.
+  const tables = logs.filter((entry) => kindOf(entry.name) === "table");
+  if (tables.length < 2) return single();
+  const byPart = new Map<string, ArchiveEntry[]>();
+  for (const entry of tables) byPart.set(partKey(entry.name), [...byPart.get(partKey(entry.name)) ?? [], entry]);
+  const size = (group: readonly ArchiveEntry[]) => group.reduce((sum, entry) => sum + entry.size, 0);
+  const events = [...byPart.values()].sort((a, b) => size(b) - size(a))[0];
+  const described = tables.filter((entry) => !events.includes(entry) && entry.size <= LOOKUP_LIMIT);
+  if (!described.length) return single();
+  const chosen = [...events, ...described].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
   const files: File[] = [];
-  for (const entry of chosen) files.push(await extractEntry(archive, entry, signal));
-  const openedPaths = new Set(chosen.map((entry) => entry.path));
-  const others = logs.filter((entry) => !openedPaths.has(entry.path));
-  // Several files opened as one log are listed by the note on combined logs.
-  if (chosen.length === 1 && (others.length || entries.length > 1 || picked))
-    notes.set(files[0], {
-      archive,
-      opened: chosen[0].path,
-      picked: !!picked,
-      others: others.map((entry) => ({ path: entry.path, size: entry.size })),
-      joinable: joinableLogs(logs),
-    });
-  return files;
+  const entryOf = new Map<File, ArchiveEntry>();
+  for (const entry of chosen) { const file = await extractEntry(archive, entry, signal); files.push(file); entryOf.set(file, entry); }
+  return lookupOpen(files, {
+    fallback: single,
+    annotate: (result, unused) => {
+      const usedPaths = new Set(chosen.filter((entry) => !unused.some((file) => entryOf.get(file) === entry)).map((entry) => entry.path));
+      const others = logs.filter((entry) => !usedPaths.has(entry.path));
+      if (others.length)
+        notes.set(result, { archive, opened: events.length > 1 ? `${events[0].path} and ${events.length - 1} more` : events[0].path, picked: false, others: others.map((entry) => ({ path: entry.path, size: entry.size })), joinable: false });
+    },
+  });
 }
 
 const sizeText = (bytes: number) => bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toLocaleString("en-US", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString("en-US")} KB`;

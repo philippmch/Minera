@@ -4,6 +4,8 @@
 // zip of XML parts; the cells, shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
+import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
+
 interface ZipEntry { name: string; method: number; compressed: number; offset: number; }
 
 const u16 = (bytes: Uint8Array, at: number) => bytes[at] | (bytes[at + 1] << 8);
@@ -158,6 +160,10 @@ export interface WorkbookTable {
   rows: number;
   /** The other visible sheets with a header and data, and their data rows. */
   others: { name: string; rows: number }[];
+  /** Round LM-C29: sheets whose columns were added to the events by an id (a "Cases" sheet beside "Events"). */
+  lookups?: LookupInfo;
+  /** The opened sheet's own columns (the added ones follow). */
+  own?: number;
 }
 
 const filled = (rows: readonly string[][]) => rows.filter((row) => row.some((text) => text !== ""));
@@ -242,13 +248,33 @@ export async function xlsxTable(data: ArrayBuffer, sheet?: string): Promise<Work
   const header = headerAndBody(chosen[0].rows).header;
   const body = chosen.flatMap((part) => headerAndBody(part.rows).body);
   const opened = new Set(chosen.map((part) => part.name));
+  let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
+  // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
+  // unless one sheet was asked for.
+  if (!named && others.length) {
+    const width = Math.max(header.length, ...body.slice(0, 200).map((row) => row.length));
+    const names = Array.from({ length: width }, (_, i) => header[i] ?? "");
+    const tables: ParsedTable[] = others.map((other) => { const { header: otherHeader, body: rows } = headerAndBody(other.rows); return { name: other.name, names: otherHeader.map((name) => name.trim()), rows }; });
+    const plan = planLookups(names, body.slice(0, 5000), tables, chosen.map((part) => `“${part.name}”`).join(", "));
+    if (plan.steps.length) {
+      const matched = plan.steps.map(() => 0);
+      const rows = joinedRows(plan, body, matched);
+      const used = new Set(plan.steps.map((step) => step.table.name));
+      others = others.filter((other) => !used.has(other.name));
+      const info = lookupInfo(plan, chosen.map((part) => part.name).join(", "), body.length, matched);
+      info.added = info.added.map((added) => ({ ...added, name: `the sheet “${added.name}”`, via: added.via && `the sheet “${added.via}”` }));
+      info.skipped = [];
+      return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length };
+    }
+  }
   return {
     csv: rowsCsv([header, ...body]),
     opened: chosen.map((part) => part.name),
     rows: body.length,
-    others: withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name)).map((candidate) => ({ name: candidate.name, rows: filled(candidate.rows).length - 1 })),
+    others: others.map(sheetRowsOf),
   };
 }
+const sheetRowsOf = (sheet: WorkbookSheet) => ({ name: sheet.name, rows: filled(sheet.rows).length - 1 });
 
 /** The sheet that holds the log (see `xlsxTable`), as CSV text. */
 export async function xlsxCsv(data: ArrayBuffer, sheet?: string): Promise<string> {

@@ -84,6 +84,16 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   return picked;
 }
 
+/**
+ * Round LM-C29: the roles of a log whose last columns were added from tables that describe its cases (a customer's
+ * name is no activity, a case's order date no event time): guessed from the event table's own `own` columns only,
+ * the roles none of them plays left empty.
+ */
+export function ownColumnRoles(names: readonly string[], rows: readonly string[][], own: number): Partial<Record<CsvPickerRole, string>> {
+  const guessed = guessedCsvRoles(names.slice(0, own), rows.map(row => row.slice(0, own)));
+  return Object.fromEntries(CSV_PICKER_ROLES.map(role => [role.key, guessed[role.key] ?? ""]));
+}
+
 /** Round LM-C12: the roles to start from: those named in `initial` as given ("" for none), the others guessed. */
 export function startingCsvRoles(guessed: Partial<Record<CsvPickerRole, string>>, initial?: Partial<Record<CsvPickerRole, string>>, names: readonly string[] = []): Partial<Record<CsvPickerRole, string>> {
   if (!initial) return guessed;

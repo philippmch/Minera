@@ -7,7 +7,9 @@
 import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows } from "./app-logic";
 import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
+import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
+import { headedTable, joinedTableFile, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { openableLogFile } from "./opened-log-file";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 
@@ -19,7 +21,10 @@ export interface CombinedLog {
   /** XES: cases found in more than one file, joined into one. */
   joinedCases: number;
   kind: "table" | "xes";
+  /** Round LM-C29: the tables whose columns were added to the events by an id. */
+  lookups?: LookupInfo;
 }
+
 
 const combined = new WeakMap<File, CombinedLog>();
 /** What a combined log was made of, for the Event log's note. */
@@ -31,8 +36,8 @@ const pending = new WeakMap<File, File[]>();
  * the open combines them before anything else, so a canceled or replaced open
  * never reads them all.
  */
-export function combinedStandIn(files: readonly File[]): File {
-  const ordered = orderedFiles(files);
+export function combinedStandIn(files: readonly File[], mode?: LookupOpen): File {
+  const ordered = orderedFiles(mode ? lookupOpen(files, mode) : files);
   const stand = new File([], combinedName(ordered), {type: ordered[0].type});
   pending.set(stand, ordered);
   return stand;
@@ -87,6 +92,7 @@ function columnsDiffer(first: {name: string; names: string[]}, other: {name: str
  * head (extensions, globals, classifiers) and gather every file's traces.
  */
 export async function combinedLogFile(files: readonly File[], signal?: AbortSignal): Promise<File> {
+  const mode = lookupModeOf(files);
   // Round LM-C26: a zip among them (a zip a month) gives its log.
   const unpacked: File[] = [];
   for (const file of files) { if (isZipName(file.name)) unpacked.push(...await archiveLogFiles(file, signal)); else unpacked.push(file); }
@@ -94,7 +100,20 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
   const opened: File[] = [];
   for (const file of ordered) { opened.push(await openableLogFile(file, signal)); signal?.throwIfAborted(); }
   const name = combinedName(ordered);
-  if (opened.every(file => isTable(file.name))) return combinedTables(ordered, opened, name, signal);
+  if (mode && !opened.every(file => isTable(file.name))) return fallbackLog(mode, signal);
+  if (opened.every(file => isTable(file.name))) {
+    // Round LM-C29: tables with different columns: an event table and the tables that describe its cases.
+    const heads: Array<{header: string; names: string[]}> = [];
+    for (const file of opened) {
+      const sample = await (await headedTable(file)).slice(0, 1 << 16).text();
+      const header = csvHeaderLine(sample).replace(/\s+$/, "");
+      heads.push({header, names: headerNames(file.name, header, sample)});
+    }
+    if (new Set(heads.map(head => head.header)).size > 1) return lookupTables(ordered, opened, heads, mode, signal);
+    // Gathered from a folder or archive under different names: what opens is as before (asked, or the largest).
+    if (mode) return fallbackLog(mode, signal);
+    return combinedTables(ordered, opened, name, signal);
+  }
   if (opened.every(file => isXes(file.name))) return combinedXes(ordered, opened, name, signal);
   const kinds = ordered.map((file, index) => `${file.name} (${isTable(opened[index].name) ? "a table" : isXes(opened[index].name) ? "an XES log" : "an object-centric or other log"})`);
   throw new Error(`these files cannot open as one log: ${kinds.join(", ")}. Several files open together when they are all tables (CSV, Excel, Parquet) or all XES logs.`);
@@ -146,6 +165,78 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
   const result = new File(parts, name, {type: name.endsWith(".tsv") ? "text/tab-separated-values" : "text/csv"});
   combined.set(result, info);
   return result;
+}
+
+async function fallbackLog(mode: LookupOpen, signal?: AbortSignal): Promise<File> {
+  const files = await mode.fallback();
+  return files.length > 1 ? combinedLogFile(files, signal) : files[0];
+}
+
+const total = (files: readonly File[], group: readonly number[]) => group.reduce((sum, index) => sum + files[index].size, 0);
+
+/**
+ * Round LM-C29: tables of different columns opened together. The largest
+ * table (with the files sharing its header: parts of one export) holds the
+ * events; every other table adds its columns to the events whose id it holds
+ * (`planLookups`). Picked together, a table that adds nothing is an error
+ * that says why; gathered from a folder or archive (`mode`), it is left out,
+ * and when none adds anything the fallback opens.
+ */
+async function lookupTables(given: readonly File[], opened: readonly File[], heads: ReadonlyArray<{header: string; names: string[]}>, mode: LookupOpen | undefined, signal?: AbortSignal): Promise<File> {
+  const groups = new Map<string, number[]>();
+  heads.forEach((head, index) => groups.set(head.header, [...groups.get(head.header) ?? [], index]));
+  // The events: a table whose case column repeats (several rows a case) before one with a row per case, then the largest.
+  const samples = new Map<number[], Awaited<ReturnType<typeof tableSample>>>();
+  for (const group of groups.values()) samples.set(group, await tableSample(opened[group[0]].name, await headedTable(opened[group[0]])));
+  const repeats = (group: number[]) => {
+    const {names, rows} = samples.get(group)!, column = guessCsvRoles(names, rows.slice(0, 200)).caseColumn, index = column ? names.indexOf(column) : -1;
+    if (index < 0) return 0;
+    const values = rows.map(row => row[index] ?? "").filter(Boolean);
+    return new Set(values).size < values.length ? 1 : 0;
+  };
+  const ranked = [...groups.values()].sort((a, b) => repeats(b) - repeats(a) || total(opened, b) - total(opened, a));
+  const read = new Map<number, ParsedTable | string>();
+  const eventsName = (group: readonly number[]) => group.length > 1 ? combinedName(group.map(index => given[index])) : given[group[0]].name;
+  let best: {group: number[]; plan: LookupPlan; delimiter: string} | null = null;
+  // The largest table first; the next when the largest is the one that describes the other (a wide case table).
+  for (const group of ranked.slice(0, 2)) {
+    const sample = samples.get(group)!;
+    const tables: ParsedTable[] = [], unread: Array<{name: string; reason: string}> = [];
+    for (let index = 0; index < opened.length; index += 1) {
+      if (group.includes(index)) continue;
+      if (!read.has(index)) read.set(index, await readTable(given[index].name, opened[index]));
+      signal?.throwIfAborted();
+      const table = read.get(index)!;
+      if (typeof table === "string") unread.push({name: given[index].name, reason: table}); else tables.push(table);
+    }
+    const plan = planLookups(sample.names, sample.rows, tables, eventsName(group));
+    plan.skipped.push(...unread);
+    if (!best || plan.steps.length > best.plan.steps.length) best = {group, plan, delimiter: sample.delimiter};
+    if (!plan.skipped.length) break;
+  }
+  const {group, plan, delimiter} = best!;
+  if (!mode && plan.skipped.length) {
+    const skipped = plan.skipped[0], at = given.findIndex(file => file.name === skipped.name);
+    if (skipped.part || at < 0) {
+      // Parts of one export whose headers differ: named against the first file, as before.
+      const other = heads.findIndex(head => head.header !== heads[0].header);
+      throw new Error(columnsDiffer({name: given[0].name, names: heads[0].names}, {name: given[other].name, names: heads[other].names}));
+    }
+    throw new Error(`${skipped.name} could not be added to ${eventsName(group)}: it ${skipped.reason}. Files with different columns open together when one holds the events and each other one has a row per case, customer or other id the events carry (cases.csv beside events.csv); parts of one export need the same header.`);
+  }
+  if (mode && !plan.steps.length) return fallbackLog(mode, signal);
+  const name = group.length > 1 ? eventsName(group) : opened[group[0]].name;
+  const events = group.length > 1 ? await combinedTables(group.map(index => given[index]), group.map(index => opened[index]), name, signal) : await headedTable(opened[group[0]]);
+  const joined = await joinedTableFile(events, delimiter, plan, name, signal);
+  const info: CombinedLog = combined.get(events) ?? {files: [{name: given[group[0]].name, rows: joined.rows}], duplicates: 0, joinedCases: 0, kind: "table"};
+  info.lookups = lookupInfo(plan, eventsName(group), joined.rows, joined.matched);
+  if (mode?.annotate) {
+    const used = new Set(plan.steps.map(step => step.table.name));
+    info.lookups.skipped = [];
+    mode.annotate(joined.file, given.filter((file, index) => !group.includes(index) && !used.has(file.name)));
+  }
+  combined.set(joined.file, info);
+  return joined.file;
 }
 
 const EVENT_BLOCK = /<event[\s>][\s\S]*?<\/event>|<event\b[^>]*\/>/g;
@@ -226,5 +317,7 @@ export function combinedNotice(log: CombinedLog): string {
     : log.files.map(listed).join(", ");
   const kept = log.duplicates ? ` ${one(log.duplicates, unit)} that an earlier file held as well ${log.duplicates === 1 ? "was" : "were"} kept once.` : "";
   const joined = log.joinedCases ? ` ${count(log.joinedCases)} ${log.joinedCases === 1 ? "case runs" : "cases run"} across files and ${log.joinedCases === 1 ? "is" : "are"} one case here.` : "";
-  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}`;
+  const added = log.lookups ? ` ${lookupNoticeText(log.lookups)}` : "";
+  if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
+  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}`;
 }

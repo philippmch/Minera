@@ -4,6 +4,8 @@ import {
   inWorkingHours, otherCases, stepStandOuts, stepStandOutTable, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
   type WholeLogCounts, type WholeShares,
 } from "../attribute-breakdown";
+import { stepDurationStandOuts, type PathWaitReason, type StepDurationStandOut } from "../path-reasons";
+import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
@@ -90,6 +92,19 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
     return () => window.clearTimeout(handle);
   }, [traces, breakdowns, activities, slower]); // eslint-disable-line react-hooks/exhaustive-deps
   const waits = waiting?.breakdowns === breakdowns ? waiting.items : null;
+  // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
+  // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
+  const [stepTimes, setStepTimes] = useState<{ traces: readonly Trace[]; measure: typeof measure; items: StepDurationStandOut[] } | null>(null);
+  useEffect(() => {
+    if ((stepTimes?.traces === traces && stepTimes.measure === measure) || waiting?.breakdowns !== breakdowns) return;
+    const handle = window.setTimeout(() => {
+      const source = findStartSource(traces);
+      const items = source ? stepDurationStandOuts(traces, activities, source, measure, 5) : [];
+      setStepTimes({ traces, measure, items });
+    }, 0);
+    return () => window.clearTimeout(handle);
+  }, [traces, breakdowns, activities, waiting, measure]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ownTimes = stepTimes?.traces === traces && stepTimes.measure === measure ? stepTimes.items : null;
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
@@ -131,6 +146,37 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the cases ${words}`} aria-label={`Leave out the cases ${words}`} onClick={() => send(false)}>Leave out</button></>
     );
   };
+  // Round LM-C29: a step-time stand-out's Keep / Leave out: the cases where the step had the value, by id.
+  const timeKeep = (step: number, reason: PathWaitReason) => {
+    if (!onFilter) return null;
+    const words = `with ${reason.label}`;
+    const send = (keep: boolean) => {
+      keepWhole();
+      const row: AttributeValueRow = { label: reason.short, value: reason.value, cases: reason.ids.length, events: 0, median: null, mean: null, picked: { ids: reason.ids, text: `cases ${words}` } };
+      onFilter({ key: reason.name, level: reason.level ?? "event", keep, row, shown: traces });
+    };
+    const blocked = reason.ids.length >= traces.length ? "Every case has it" : null;
+    return (
+      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Keep only the cases ${words}`} aria-label={`Keep the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null} title={blocked ?? `Leave out the cases ${words}`} aria-label={`Leave out the cases ${words} (“${stepOfName(step)}”)`} onClick={() => send(false)}>Leave out</button></>
+    );
+  };
+  const stepTimesBlock = ownTimes && ownTimes.length > 0 && (
+    <div className="attribute-breakdown-standout attribute-breakdown-step-times">
+      <p className="filters-hint">Steps take notably longer or shorter{filtered ? " (among these cases)" : ""} with:</p>
+      <ul>
+        {ownTimes.map(({ step, reason }) => (
+          <li key={`${step}:${reason.label}`}>
+            <span className="attribute-breakdown-step-label">{reason.short}</span>
+            {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.join(", ")})`}</span>}
+            {`: “${stepOfName(step)}” typically takes `}<strong>{duration(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {duration(reason.othersMedian)} ({count(reason.others)})
+            <span className={reason.median > reason.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{reason.median > reason.othersMedian ? " longer" : " shorter"}</span>
+            {timeKeep(step, reason)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
   // Round LM-C22: a log without other columns still says which steps go with longer or shorter cases.
   const stepsBlock = byStep && byStep.length > 0 && (
     <div className="attribute-breakdown-standout attribute-breakdown-steps">
@@ -148,7 +194,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
       </ul>
     </div>
   );
-  if (breakdowns.length === 0 || !whole) return stepsBlock ? (
+  if (breakdowns.length === 0 || !whole) return stepsBlock || stepTimesBlock ? (
     <section className="panel attribute-breakdown reveal" aria-label="Longer and shorter cases">
       <div className="panel-head">
         <h2>Longer and shorter cases</h2>
@@ -156,6 +202,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <TableExport label="the longer and shorter cases by step" file={`${fileBase ?? "log"} - by step`} tables={() => [stepStandOutTable(byStep!)].map((table) => working ? inWorkingHours(table) : table)} />
       </div>
       {stepsBlock}
+      {stepTimesBlock}
       {working && <p className="filters-hint">Durations count working hours only ({working.words}; “wh” working hours, “wd” working days of {Math.round(working.schedule.dayHours * 10) / 10} h), as Timing does.</p>}
     </section>
   ) : null;
@@ -263,6 +310,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
           </ul>
         </div>
       )}
+      {stepTimesBlock}
       <div className="filter-chips attribute-breakdown-keys" role="tablist" aria-label="Column">
         {breakdowns.map((item) => {
           const id = `${item.level}:${item.key}`;

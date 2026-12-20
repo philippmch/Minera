@@ -4,7 +4,7 @@
 // its subfolders) and the logs among them open: parts of one export as one
 // log, a single log as itself; a folder of different logs says which it holds.
 import { combinedStandIn } from "./combined-log";
-import { joinableLogs, logChoice, LogChoiceError, logEntries, partsOfOneLog } from "./zip-archive";
+import { isTableLogName, joinableLogs, logChoice, LogChoiceError, logEntries, partsOfOneLog } from "./zip-archive";
 
 /** The part of the File System API a drop gives (webkitGetAsEntry). */
 export interface DroppedEntry {
@@ -85,12 +85,19 @@ export function folderLogFile(found: ReadonlyArray<{ path: string; file: File }>
   if (!logs.length) throw new Error(`the folder “${folder}” holds no event log (CSV, Excel, Parquet, XES, OCEL or zip file).`);
   if (logs.length === 1) return logs[0].file;
   if (partsOfOneLog(logs)) return combinedStandIn(logs.map((log) => log.file));
-  // Round LM-C27: a few different logs: which to open is asked, one click each.
-  if (logs.length <= 6) {
-    const byPath = new Map(logs.map((log) => [log.path, log.file]));
-    const choice = logChoice(`The folder “${folder}”`, logs, (paths) => paths.length > 1 ? combinedStandIn(paths.map((path) => byPath.get(path)!)) : byPath.get(paths[0])!, joinableLogs(logs));
-    throw new LogChoiceError(choice.message.replace(" of similar size", ""), choice.options);
-  }
-  const named = logs.slice(0, 6).map((log) => `“${log.path}”`).join(", ");
-  throw new Error(`the folder “${folder}” holds ${logs.length} different logs: ${named}${logs.length > 6 ? ` and ${logs.length - 6} more` : ""}. ${verb} the one to open, or select several exports of one log together.`);
+  const ask = (): never => {
+    // Round LM-C27: a few different logs: which to open is asked, one click each.
+    if (logs.length <= 6) {
+      const byPath = new Map(logs.map((log) => [log.path, log.file]));
+      const choice = logChoice(`The folder “${folder}”`, logs, (paths) => paths.length > 1 ? combinedStandIn(paths.map((path) => byPath.get(path)!)) : byPath.get(paths[0])!, joinableLogs(logs));
+      throw new LogChoiceError(choice.message.replace(" of similar size", ""), choice.options);
+    }
+    const named = logs.slice(0, 6).map((log) => `“${log.path}”`).join(", ");
+    throw new Error(`the folder “${folder}” holds ${logs.length} different logs: ${named}${logs.length > 6 ? ` and ${logs.length - 6} more` : ""}. ${verb} the one to open, or select several exports of one log together.`);
+  };
+  // Round LM-C29: an event table with the tables that describe it (cases.csv, customers.csv beside events.csv)
+  // opens as one log with their columns; asked as before when none of the tables describes another.
+  const tables = logs.filter((log) => isTableLogName(log.name));
+  if (tables.length >= 2) return combinedStandIn(tables.map((log) => log.file), { fallback: ask });
+  return ask();
 }

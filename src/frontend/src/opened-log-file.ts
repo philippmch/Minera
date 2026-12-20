@@ -9,6 +9,7 @@ import { archiveLogFiles, isZipName } from "./zip-archive";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { xlsxTable } from "./xlsx-table";
+import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { isJsonRecordsName, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "as_is";
@@ -187,8 +188,9 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const table = await xlsxTable(await file.arrayBuffer(), sheetPicks.get(file));
     signal?.throwIfAborted();
     const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
-    if (table.others.length || table.opened.length > 1 || sheetPicks.has(file))
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file) });
+    if (table.own !== undefined) markOwnColumns(csv, table.own);
+    if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -236,6 +238,8 @@ export interface WorkbookNote {
   others: { name: string; rows: number }[];
   /** The sheet was chosen by the user (not by Minera). */
   picked: boolean;
+  /** Round LM-C29: sheets whose columns were added to the events. */
+  lookups?: LookupInfo;
 }
 const workbookNotes = new WeakMap<File, WorkbookNote>();
 const sheetPicks = new WeakMap<File, string>();
@@ -258,15 +262,17 @@ export function workbookNoteText(note: WorkbookNote): string {
   const opened = note.opened.length > 1
     ? `Opened the sheets ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
     : `Opened the sheet ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
-  if (!note.others.length) return opened;
+  const added = note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "";
+  if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
-  return `${opened} ${note.others.length === 1 ? "Its other sheet" : "Its other sheets"}: ${others}.`;
+  return `${opened}${added} ${note.others.length === 1 ? "Its other sheet" : "Its other sheets"}: ${others}.`;
 }
 
 /** Round LM-C5: a file rewritten from an opened one (its times made readable) names the same left-out columns. */
 export function keepLeftOutColumns(from: File, to: File): File {
   const skipped = leftOut.get(from);
   if (skipped) leftOut.set(to, skipped);
+  keepOwnColumns(from, to);
   // Round LM-C12: and the workbook sheets it came from.
   const sheets = workbookNotes.get(from);
   if (sheets) workbookNotes.set(to, sheets);

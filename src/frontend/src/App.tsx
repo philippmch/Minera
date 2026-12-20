@@ -12,7 +12,8 @@ import { untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
-import { CSV_PICKER_ROLES, CsvColumnPicker, type CsvPickerRole } from "./components/CsvColumnPicker";
+import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
+import { ownColumnCount } from "./lookup-join";
 import { LogColumnsLine } from "./components/LogColumnsLine";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
@@ -673,7 +674,10 @@ export default function App() {
           }
           setPendingSourceFile(null);
           setError(null);
-          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined});
+          // Round LM-C29: columns added from a case or customer table play no role unless picked.
+          const own = ownColumnCount(picked) ?? ownColumnCount(file);
+          const initial = own === undefined ? undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own);
+          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, initial});
           return;
         }
         const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
@@ -1474,7 +1478,7 @@ export default function App() {
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.
         const note = workbookNote(source.file)!;
-        const choices = [...(note.opened.length > 1 ? note.opened.map(name => ({name, label: `Open only “${name}”`})) : []),
+        const choices = [...(note.opened.length > 1 ? note.opened.map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
           ...note.others.slice(0, 6).map(other => ({name: other.name, label: `Open “${other.name}” instead`}))];
         return (
           <div className="lifecycle-steps-notice workbook-sheets-notice" role="status">

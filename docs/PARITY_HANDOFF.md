@@ -16594,6 +16594,78 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C29, the import/filter/statistics/export line after LM-C28 (run
+beside LZ), walked with Playwright (Berlin time zone, German locale) on an
+order-to-cash export written the ways systems write it (events.csv with
+orders.csv and customers.csv: 21,664 events and a 1,082,554-event copy with
+150,000 orders; the same as a zip, a folder, a German semicolon CSV beside
+an Excel orders list, Celonis-style _CASE_KEY tables, an Excel workbook with
+Events / Cases / Customers / Summary sheets and a JSON document with events
+and cases), pm4py's 03_repairExample and 05_bpic2017 (complete events only).
+CI at the start: LM-C25 all six green; LM-C26 and LM-C28 Windows natives
+running.
+
+- An event table opened with the tables that describe it. Systems export
+  events in one table and the rest beside it (an ERP's order lines and
+  orders, a ticket tool's events and tickets, a database dump's events.csv
+  with cases.csv and customers.csv), and picking them together was refused
+  ("orders.csv has no “activity” … Files open together when they share one
+  header"), so a case's customer, segment or amount never reached the log.
+  Now (`lookup-join.ts`, `planLookups`) a table with one row per id that the
+  events hold in a column adds its other columns to every event with that
+  id: by the case column, or by any column named for the table's key
+  ("customer_id" for "id" in customers.csv, "Customer" for "Customer"), and
+  through a table added before it (customers through the orders' customer
+  id). Plain numbers join only under such a name or a case table's name (a
+  product number is no case number); the activity and time columns never
+  join (a report's count per activity); a table with mostly the events'
+  columns is another part of the log (the old error, as before); a column
+  the events already carry with the same values is not added twice, one
+  with another value is named "orders.region". The events are the table
+  whose case column repeats, then the largest (a wide case table can be
+  larger), with the files sharing its header as its parts (a file a month
+  plus cases.csv). Picked one by one, a table that adds nothing says why
+  ("notes.csv could not be added to events.csv: it shares no ids with
+  events.csv …"); in a zip or folder it is left out and named, and when
+  nothing joins the archive or folder opens as before (`LookupOpen`
+  fallback: the question which log, or the largest). An Excel workbook's
+  other sheets join the same way (Events + Cases + Customers; "Open “Events”
+  without the added columns"), and so do a JSON document's other lists
+  (events + cases). The Event log says what was added ("This log's events
+  come from events.csv (21,664 rows). Added to each event the columns of
+  orders.csv (“customer_id”, “amount”, “channel”, “order_date”) by
+  “order_id”; of customers.csv (“name”, “country”, “segment”) by
+  “customer_id” from orders.csv (“id” there).", and how many events found no
+  row). The column picker guesses roles from the event table's own columns
+  only (`ownColumnCount`, `ownColumnRoles`). On the walk Cases by attribute
+  then found the planted slow approvals of the "Public" segment (20.7 h
+  against 5.3 h). 1,082,554 events with 150,000 orders and 7,499 customers
+  join in 5 s in the browser; with seven more columns the log needs a sample
+  on 8 GB (offered as before, opens in 15 s).
+- Steps that take longer or shorter with a value, on the Event log. LM-C27
+  said what one step's own duration depends on in Timing and on the map;
+  Cases by attribute now gathers it over every step ("Steps take notably
+  longer or shorter with:", `stepDurationStandOuts`): repairExample
+  "Resource “SolverC3”: “Repair (Complex)” typically takes 44.0m (200
+  times), its other times 15.0m (524)", SolverS3 and SolverS1 on "Repair
+  (Simple)", with Keep / Leave out by case. Logs with step starts only
+  (BPIC 2017 in pm4py's tests has complete events only: nothing shown).
+  Worked out after the waits; the reason collector's echo check now reads
+  the times left from one wait order instead of sorting them for every pair
+  (also for Timing's Why? and the map's path details): a million step times
+  6.8 s -> 2.0 s, same findings.
+
+Checks: vitest incl. `tests/usability-lmc29.test.ts` (12), tsc clean. No
+C++ change. Harness: `review-harness/round-lm-c29/round-lm-c29.tgz`
+(gen.py, open.js, bench.ts).
+
+Ideas for LM-C30: "Open events.csv without the added columns" for picked
+files and zips (the workbook has it); a lookup table larger than 64 MB
+(read it piece by piece, ids only); a case table with dates ("order_date")
+offered as the due date / case start in Cases by attribute; reasons in the
+Timing workbook's step and wait sheets (the first rows only); a JSON read
+without two passes (the 583 MB array takes 4x a CSV's time).
+
 Round LM-C28, the import/filter/statistics/export line after LM-C27 (run
 beside LY), walked with Playwright (Berlin time zone, German locale) on
 pm4py's receipt and running-example logs written as JSON the ways systems

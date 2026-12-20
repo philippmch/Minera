@@ -156,6 +156,16 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
     const shortlist = found.sort(byWeight).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
     const kept: Found[] = [];
     const marks = new Uint8Array(waits.length);
+    // Round LM-C29: every time's position in wait order, found once: the times left once a lead's are set aside
+    // are read off it in order instead of sorted again for each pair (6.8 s -> on a million step times).
+    let order: Uint32Array | null = null;
+    const restOf = () => {
+      order ??= Uint32Array.from(waits.keys()).sort((a, b) => waits[a] - waits[b]);
+      const rest = new Float64Array(waits.length);
+      let size = 0;
+      for (const position of order) if (!marks[position]) rest[size++] = waits[position];
+      return rest.subarray(0, size);
+    };
     for (const item of shortlist) {
       let echo = false;
       for (const lead of kept) {
@@ -167,7 +177,7 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
           (lead.also ??= []).push(item.short); echo = true; break;
         }
         // Still apart, the same way, once the lead's times are set aside?
-        const rest = sorted([...waits.keys()].filter((position) => !marks[position]));
+        const rest = restOf();
         const part = sorted(item.members.filter((position) => !marks[position]));
         const again = apart(rest, part) ? compareMedians(rest, part, false) : null;
         if (!again || Math.sign(again.median - again.othersMedian) !== Math.sign(gap(item))) { echo = true; break; }
@@ -240,6 +250,40 @@ export function stepDurationReasons(traces: readonly Trace[], activities: readon
     }
   });
   return collector.finish(traces, limit);
+}
+
+/** Round LM-C29: a value with which a step's own duration stands out, for the Event log's stand-outs. */
+export interface StepDurationStandOut { step: number; reason: PathWaitReason; }
+
+/**
+ * Round LM-C29: on a log with step starts, the values with which a step
+ * itself takes notably longer or shorter, over every step at once ("Repair
+ * (Complex)" with Resource “SolverC3” 44 minutes against 15): what Timing's
+ * Why? and the Process map's activity card say for one step, gathered for the
+ * Event log. Each case's steps are read once; the values that account for the
+ * most time come first (the gap over the smaller side's times), one per
+ * column and step. Steps after another step are left to the step's Why?: a
+ * case's history is no value to keep.
+ */
+export function stepDurationStandOuts(traces: readonly Trace[], activities: readonly string[], source: StartSource, measure: SpanMeasure = calendar, limit = 5): StepDurationStandOut[] {
+  const collectors = new Map<number, ReturnType<typeof reasonCollector>>();
+  traces.forEach((trace, caseIndex) => {
+    const instances = caseSteps(trace, source);
+    for (const instance of instances) {
+      if (instance.startEvent === undefined) continue;
+      let collector = collectors.get(instance.activity);
+      if (!collector) collectors.set(instance.activity, collector = reasonCollector(activities, activities[instance.activity] ?? `step ${instance.activity + 1}`, new Set([instance.activity])));
+      const earlier = new Map<number, TraceEvent>();
+      for (const other of instances) if (other !== instance && other.end <= instance.start) earlier.set(other.activity, trace.events[other.event]);
+      collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier, trace.events[instance.event], trace.events[instance.startEvent]);
+    }
+  });
+  const found: StepDurationStandOut[] = [];
+  for (const [step, collector] of collectors)
+    for (const reason of collector.finish(traces, 3)) if (reason.kind === "value" && reason.ids.length) found.push({ step, reason });
+  const weight = ({ reason }: StepDurationStandOut) => Math.abs(reason.median - reason.othersMedian) * Math.min(reason.times, reason.others);
+  return found.sort((a, b) => weight(b) - weight(a) || a.step - b.step).slice(0, limit)
+    .sort((a, b) => Number(b.reason.median > b.reason.othersMedian) - Number(a.reason.median > a.reason.othersMedian) || weight(b) - weight(a));
 }
 
 /**

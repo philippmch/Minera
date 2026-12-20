@@ -12,9 +12,12 @@
 // values "[a, b]" (as Parquet lists), anything deeper its JSON text. Minera
 // analyses, OCEL documents and native EventTables are left to their own path.
 
+import { joinedTableFile, lookupInfo, lookupNoticeText, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
+
 /** A plain JSON value as parsed. */
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
+
 
 /** What the Event log says about a JSON file that opened as a table; absent when the file is a plain list of records. */
 export interface JsonTableNote {
@@ -36,6 +39,8 @@ export interface JsonTableNote {
   nested?: { key: string; cases: number };
   /** JSON Lines that are not JSON records, left out: how many and the first one's line number. */
   badLines?: { count: number; first: number };
+  /** Round LM-C29: lists whose fields were added to the events by an id. */
+  lookups?: LookupInfo;
 }
 
 const notes = new WeakMap<File, JsonTableNote>();
@@ -65,6 +70,7 @@ export function jsonTableNoteText(note: JsonTableNote): string {
   if (note.nested) parts.push(`Opened the ${plural(note.records, "event")} nested under “${note.nested.key}” in the ${plural(note.nested.cases, "record")}${note.path ? ` under “${note.path}”` : ""} of ${note.name}, each event with its record's fields.`);
   else if (note.path) parts.push(`Opened the ${plural(note.records, "record")} under “${note.path}” of ${note.name} as the log's events.`);
   else if (layout) parts.push(`Opened ${note.name} (${layout}) as a table of ${plural(note.records, "row")}.`);
+  if (note.lookups) parts.push(lookupNoticeText(note.lookups));
   if (note.others.length) {
     const named = note.others.slice(0, 4).map(other => `“${other.path}” (${plural(other.records, "record")})`).join(", ");
     parts.push(`It also holds ${note.others.length === 1 ? "another list" : "other lists"} of records: ${named}${note.others.length > 4 ? ` and ${note.others.length - 4} more` : ""}.`);
@@ -439,7 +445,29 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   if (!rows) return null;
   const writer = new CsvWriter(columns.names);
   forEachRow(fields => writer.record(fields));
-  const csv = writer.file(name);
-  if (path || others.length || layout || nested) notes.set(csv, { name: file.name, source: file, records: rows, ...(path ? { path } : {}), ...(layout ? { layout: layout.layout } : {}), ...(nested ? { nested: { key: nested, cases: items.length } } : {}), others });
+  let csv = writer.file(name);
+  // Round LM-C29: the document's other lists that describe the events ("cases", "customers" by an id the events
+  // carry) add their columns to them, unless a list was asked for.
+  let lookups: LookupInfo | undefined;
+  if (others.length && picks.get(file) === undefined && !layout) {
+    const lists = recordLists(value).filter(list => others.some(other => other.path === list.path));
+    const tables: ParsedTable[] = lists.map(list => {
+      const listColumns = new Columns(), fields = list.items.map(item => { const record = recordOf(item); return record ? flattenRecord(record) : new Map<string, string>(); });
+      for (const field of fields) listColumns.add(field);
+      return { name: list.path, names: listColumns.names, rows: fields.map(field => listColumns.names.map(column => field.get(column) ?? "")) };
+    });
+    const sample = await tableSample(csv.name, csv);
+    const plan = planLookups(sample.names, sample.rows, tables, path ? `“${path}”` : file.name);
+    if (plan.steps.length) {
+      const joined = await joinedTableFile(csv, ",", plan, name, signal);
+      csv = joined.file;
+      lookups = lookupInfo(plan, path ?? file.name, joined.rows, joined.matched);
+      lookups.added = lookups.added.map(added => ({ ...added, name: `“${added.name}”`, via: added.via && `“${added.via}”` }));
+      lookups.skipped = [];
+      const used = new Set(plan.steps.map(step => step.table.name));
+      others = others.filter(other => !used.has(other.path));
+    }
+  }
+  if (path || others.length || layout || nested || lookups) notes.set(csv, { name: file.name, source: file, records: rows, ...(path ? { path } : {}), ...(layout ? { layout: layout.layout } : {}), ...(nested ? { nested: { key: nested, cases: items.length } } : {}), others, ...(lookups ? { lookups } : {}) });
   return csv;
 }
