@@ -2961,6 +2961,7 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .attribute-breakdown-standout p { margin: 0 0 4px; }
 .attribute-breakdown-standout ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
 .attribute-breakdown-more-common { color: var(--accent); }
+.attribute-breakdown-standout-keep { padding: 0 6px; margin-left: 4px; font-size: 12px; line-height: 1.4; }
 .attribute-breakdown-less-common { color: var(--ink-45); }
 td.attribute-breakdown-more-common { font-weight: 600; }
 /* Round LM-C18: what a saved set is for. */

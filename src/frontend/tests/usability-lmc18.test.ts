@@ -45,9 +45,10 @@ describe("a filtered view against the whole log (round LM-C18)", () => {
     expect(risk.wholeShare).toBeCloseTo(0.25);
     // Risk is written on Approve only: named once, with its step.
     expect(found.some((item) => item.label === "Team “Risk”")).toBe(false);
-    // More common first; Finance on Approve is the less common side.
+    // More common first. Round LM-C20: Finance on Approve is the other half of the same finding (Risk or
+    // Finance approves every case), so it is not named again.
     expect(found[0].share).toBeGreaterThan(found[0].wholeShare);
-    expect(found.some((item) => item.label === "Team “Finance” on “Approve”" && item.share < item.wholeShare)).toBe(true);
+    expect(found.some((item) => item.label === "Team “Finance” on “Approve”")).toBe(false);
     // Region is evenly spread: not named.
     expect(found.some((item) => item.key === "Region")).toBe(false);
     // Kept on Risk itself: every case shown has it, so it is not named.

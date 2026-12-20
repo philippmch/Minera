@@ -32,6 +32,13 @@ export interface AttributeValueRow {
   /** Median and mean duration of those cases (first to last event), seconds. */
   median: number | null;
   mean: number | null;
+  /**
+   * Round LM-C20: on one step's view, the typical (median) time from the
+   * case's step before to that step, and from it to the next step, in
+   * seconds (the step's first time in each case with the value).
+   */
+  before?: number | null;
+  after?: number | null;
 }
 
 export interface AttributeBreakdown {
@@ -89,15 +96,49 @@ export function caseSpan(trace: Trace): { first: number; last: number } | null {
   let span = spans.get(trace);
   if (span !== undefined) return span;
   let first = Infinity, last = -Infinity;
-  for (const event of trace.events) {
-    const time = parseInstant(event.timestamp);
-    if (time === null) continue;
+  for (const time of eventTimes(trace)) {
+    if (Number.isNaN(time)) continue;
     if (time < first) first = time;
     if (time > last) last = time;
   }
   span = Number.isFinite(first) ? { first, last } : null;
   spans.set(trace, span);
   return span;
+}
+
+/**
+ * Round LM-C20: each event's time (ms, NaN when unreadable), kept per case:
+ * the case's span and the waits between its steps read the same times.
+ */
+const times = new WeakMap<Trace, Float64Array>();
+
+export function eventTimes(trace: Trace): Float64Array {
+  let found = times.get(trace);
+  if (found) return found;
+  const events = trace.events;
+  found = new Float64Array(events.length);
+  for (let index = 0; index < events.length; index++) found[index] = parseInstant(events[index].timestamp) ?? NaN;
+  times.set(trace, found);
+  return found;
+}
+
+/**
+ * Round LM-C20: the position of the case's step before event `index` (or of
+ * its next step) with a readable time, or -1.
+ */
+function neighbourAt(at: Float64Array, index: number, after: boolean): number {
+  if (Number.isNaN(at[index])) return -1;
+  const step = after ? 1 : -1;
+  for (let other = index + step; other >= 0 && other < at.length; other += step) if (!Number.isNaN(at[other])) return other;
+  return -1;
+}
+
+/** Round LM-C20: the time from the case's step before to event `index` (or from it to the next step), in seconds; NaN when there is none or the times run backwards. */
+function waitAt(at: Float64Array, index: number, after: boolean): number {
+  const other = neighbourAt(at, index, after);
+  if (other < 0) return NaN;
+  const seconds = (after ? at[other] - at[index] : at[index] - at[other]) / 1000;
+  return seconds >= 0 ? seconds : NaN;
 }
 
 const caseDurations = (traces: readonly Trace[]) => traces.map((trace) => {
@@ -237,11 +278,11 @@ function withDurations(rows: AttributeValueRow[], sorted: readonly Float64Array[
  * counts in each, once.
  */
 function groupTallies(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number) {
-  const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1 }));
+  const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[] }));
   // Round LM-C19: each value's group read once (an amount is written on every event of its case).
   const known = new Map<string, number | null>();
   let lastText = "", lastGroup: number | null = null;
-  const take = (text: string | null | undefined, events: number, index: number) => {
+  const take = (text: string | null | undefined, events: number, index: number, trace?: Trace, position = -1) => {
     if (text === null || text === undefined || text === "") return;
     let group: number | null | undefined = text === lastText ? lastGroup : known.get(text);
     if (group === undefined) known.set(text, group = groupOf(text));
@@ -253,18 +294,30 @@ function groupTallies(key: string, level: "case" | "event", size: number, groupO
     tally.lastCase = index; tally.cases += 1;
     const duration = durations[index];
     if (duration !== null) tally.durations.push(duration);
+    // Round LM-C20: on one step's view, the waits around the step's first time in the case with the value.
+    if (trace && position >= 0) {
+      const at = eventTimes(trace);
+      const before = waitAt(at, position, false), after = waitAt(at, position, true);
+      if (!Number.isNaN(before)) tally.before.push(before);
+      if (!Number.isNaN(after)) tally.after.push(after);
+    }
   };
   traces.forEach((trace, index) => {
     if (level === "case") take(trace.attributes?.[key], trace.events.length, index);
-    else for (const event of trace.events) if (activity === undefined || event.activity === activity) take(event.attributes?.[key], 1, index);
+    else if (activity === undefined) for (const event of trace.events) take(event.attributes?.[key], 1, index);
+    else trace.events.forEach((event, position) => { if (event.activity === activity) take(event.attributes?.[key], 1, index, trace, position); });
   });
   // A typed array sorts numbers without a comparator (several times faster).
   const sorted = tallies.map((tally) => Float64Array.from(tally.durations).sort());
+  const typical = (values: number[]) => median(Float64Array.from(values).sort());
   return {
     tallies: tallies.map((tally, index) => {
       let sum = 0;
       for (const item of sorted[index]) sum += item;
-      return { cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null };
+      return {
+        cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null,
+        ...(activity !== undefined && level === "event" ? { before: typical(tally.before), after: typical(tally.after) } : {}),
+      };
     }),
     sorted,
   };
@@ -566,12 +619,15 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       ...(whole ? [{ header: "Cases in the whole log", kind: "count" as const }, { header: "Share of all cases", kind: "percent" as const }] : []),
       { header: "Events", kind: "count" },
       { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
+      // Round LM-C20: on one step, the waits around it.
+      ...(step !== null ? [{ header: `Median time before ${step} (hours)`, kind: "hours" as const }, { header: `Median time from ${step} to the next step (hours)`, kind: "hours" as const }] : []),
     ],
     rows: entry.values.map((row) => {
       const all = whole ? whole.count(row) : null;
       return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
         ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
-        row.events, hoursOf(row.median), hoursOf(row.mean)];
+        row.events, hoursOf(row.median), hoursOf(row.mean),
+        ...(step !== null ? [hoursOf(row.before ?? null), hoursOf(row.after ?? null)] : [])];
     }),
   };
 }
@@ -748,7 +804,12 @@ export interface StandOut {
   share: number;
   wholeCases: number;
   wholeShare: number;
+  /** Round LM-C20: the row a Keep in the stand-out's line sends. */
+  row: AttributeValueRow;
 }
+
+/** Round LM-C20: a value read on one step, as a row a Keep can send. */
+const stepRow = (value: string, cases: number): AttributeValueRow => ({ label: value, value, cases, events: 0, median: null, mean: null });
 
 /**
  * Round LM-C18: the values whose share of the cases shown differs most from
@@ -760,18 +821,18 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
   const total = traces.length;
   if (total === 0 || whole.cases <= total) return [];
   const found: StandOut[] = [];
-  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, cases: number, wholeCount: number | null) => {
+  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, cases: number, wholeCount: number | null, row: AttributeValueRow) => {
     if (wholeCount === null || cases === total || wholeCount <= 0) return;
     const share = cases / total, wholeShare = Math.min(1, wholeCount / whole.cases);
     const gap = share - wholeShare;
     if (Math.abs(gap) < 0.05 || (gap > 0 && cases < 5)) return;
     const error = Math.sqrt((wholeShare * (1 - wholeShare)) / total);
     if (error > 0 && Math.abs(gap) < 3 * error) return;
-    found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare });
+    found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare, row });
   };
   const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
   for (const entry of breakdowns) {
-    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, row.cases, wholeCases(whole, entry, row));
+    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, row.cases, wholeCases(whole, entry, row), row);
   }
   // Each step of a column that changes within cases (which team did Approve).
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && whole.steps.has(entry.key)).map((entry) => entry.key));
@@ -779,12 +840,16 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
     const name = activities[step] ?? `step ${step + 1}`;
     // Too many values on a step to be read (an id per event) are not compared.
     if (values.size > BREAKDOWN_VALUES * 4) continue;
-    for (const [value, cases] of values) consider(key, "event", step, `${key} “${value}” on “${name}”`, value, cases, whole.steps.get(key)?.get(step)?.get(value) ?? 0);
+    for (const [value, cases] of values) consider(key, "event", step, `${key} “${value}” on “${name}”`, value, cases, whole.steps.get(key)?.get(step)?.get(value) ?? 0, stepRow(value, cases));
   }
   // A value written on one step only ("Risk" approves, nothing else) is named once, with its step.
   const onStep = new Set(found.filter((item) => item.step !== null).map((item) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`));
+  // Round LM-C20: two values that split the cases between them (Risk or Finance approves every order)
+  // say one thing: the more common one is named, the other left out.
+  const complement = (item: StandOut) => item.share < item.wholeShare && found.some((other) => other !== item && other.key === item.key && other.level === item.level
+    && other.step === item.step && other.share > other.wholeShare && other.cases + item.cases === total && other.wholeCases + item.wholeCases === whole.cases);
   return found
-    .filter((item) => item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`))
+    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item))
     .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
     .sort((a, b) => Number(b.share > b.wholeShare) - Number(a.share > a.wholeShare) || Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare));
@@ -816,6 +881,8 @@ export interface DurationStandOut {
   /** The other cases with a duration, and their median duration. */
   others: number;
   othersMedian: number;
+  /** Round LM-C20: the row a Keep in the stand-out's line sends. */
+  row: AttributeValueRow;
 }
 
 /** The q-quantile of a sorted array (the median as `median` reads it). */
@@ -847,6 +914,67 @@ function othersQuartiles(all: Float64Array, part: Float64Array): [number, number
 const DURATION_CASES = 10;
 
 /**
+ * The typical times of `part` against those of the rest of `all` (both
+ * sorted; `part` a sub-multiset of `all`): their medians when 10 % or more
+ * apart, at least a minute, and beyond chance (three standard errors of the
+ * two medians, from their spreads); else null.
+ */
+function compareMedians(all: Float64Array, part: Float64Array | undefined): { cases: number; median: number; others: number; othersMedian: number } | null {
+  if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return null;
+  const others = othersQuartiles(all, part);
+  if (!others) return null;
+  const valueMedian = median(part)!, othersMedian = others[1];
+  const gap = valueMedian - othersMedian;
+  if (Math.abs(gap) < 60 || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
+  const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
+  const error = Math.hypot(spread(quantile(part, 0.25), quantile(part, 0.75), part.length), spread(others[0], others[2], all.length - part.length));
+  if (Math.abs(gap) < 3 * error) return null;
+  return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
+}
+
+/** Round LM-C20: the sorted values of `all` without those of `part` (a sorted sub-multiset of it). */
+function without(all: Float64Array, part: Float64Array): Float64Array {
+  const result = new Float64Array(all.length - part.length);
+  let j = 0, k = 0;
+  for (let i = 0; i < all.length; i++) {
+    if (j < part.length && all[i] === part[j]) { j++; continue; }
+    if (k < result.length) result[k++] = all[i];
+  }
+  return result;
+}
+
+type Compared = { key: string; level: "case" | "event"; step: number | null; median: number; othersMedian: number };
+
+/**
+ * Round LM-C20: the values that stand out only because another value of the
+ * same column (on the same step) does: when Risk holds the orders it
+ * approves, Finance and Back office approvals look quick beside them. Within
+ * each column (and step, and side of it), the value with the widest gap
+ * leads; one on the other side is kept only if it still differs, the same
+ * way, from the cases left once the leader's are set aside. Only for values no two of
+ * which a case can share (`disjoint`).
+ */
+function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => string, parts: ReadonlyMap<T, Float64Array>, allOf: (item: T) => Float64Array, disjoint: (item: T) => boolean): T[] {
+  const gap = (item: T) => item.median - item.othersMedian;
+  const leads = new Map<string, T>();
+  for (const item of found) {
+    if (!disjoint(item)) continue;
+    const lead = leads.get(group(item));
+    if (!lead || Math.abs(gap(item)) > Math.abs(gap(lead))) leads.set(group(item), item);
+  }
+  return found.filter((item) => {
+    const lead = disjoint(item) ? leads.get(group(item)) : undefined;
+    if (!lead || lead === item || Math.sign(gap(lead)) === Math.sign(gap(item))) return true;
+    const part = parts.get(item), leadPart = parts.get(lead);
+    if (!part || !leadPart) return true;
+    const rest = without(allOf(item), leadPart);
+    // Still apart from the rest, and on the same side of it.
+    const again = apart(rest, part) ? compareMedians(rest, part) : null;
+    return again !== null && Math.sign(again.median - again.othersMedian) === Math.sign(gap(item));
+  });
+}
+
+/**
  * Round LM-C19: the values whose cases typically take notably longer or
  * shorter than the other cases shown (median duration 10 % or more apart, at
  * least a minute, beyond chance: three standard errors of the two medians,
@@ -858,21 +986,17 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
   const all = Float64Array.from(caseDurations(traces).filter((value): value is number => value !== null)).sort();
   if (all.length < 2 * DURATION_CASES) return [];
   const found: DurationStandOut[] = [];
-  const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
-  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined) => {
-    if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return;
-    const others = othersQuartiles(all, part);
-    if (!others) return;
-    const valueMedian = median(part)!, othersMedian = others[1];
-    const gap = valueMedian - othersMedian;
-    if (Math.abs(gap) < 60 || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return;
-    const error = Math.hypot(spread(quantile(part, 0.25), quantile(part, 0.75), part.length), spread(others[0], others[2], all.length - part.length));
-    if (Math.abs(gap) < 3 * error) return;
-    found.push({ key, level, step, label, value, cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian });
+  const parts = new Map<DurationStandOut, Float64Array>();
+  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined, row: AttributeValueRow) => {
+    // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
+    const compared = part && apart(all, part) ? compareMedians(all, part) : null;
+    if (!compared) return;
+    const item = { key, level, step, label, value, ...compared, row };
+    found.push(item); parts.set(item, part!);
   };
   const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
   for (const entry of breakdowns) {
-    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row));
+    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
@@ -880,7 +1004,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
     if (values.size > BREAKDOWN_VALUES * 4) continue;
     const name = activities[step] ?? `step ${step + 1}`;
     for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length).slice(0, BREAKDOWN_VALUES)) {
-      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort());
+      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort(), stepRow(value, durations.length));
     }
   }
   // A value written on one step only is named once, with its step.
@@ -890,8 +1014,11 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
   // approves) say one thing: the one with fewer cases is named.
   const complement = (item: DurationStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
-  return found
-    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item))
+  const perCase = new Set(breakdowns.filter((entry) => entry.level === "case" || entry.perCase).map((entry) => `${entry.level}:${entry.key}`));
+  const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
+  return withoutEchoes(kept, (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, () => all,
+    // A column read on one step (its first value there) or one value per case: no case has two of its values.
+    (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
@@ -939,5 +1066,256 @@ export function durationStandOutTable(items: readonly DurationStandOut[]): Sheet
       { header: "Other cases", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" }, { header: "Longer or shorter" },
     ],
     rows: items.map((item) => [item.label, item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
+  };
+}
+
+/**
+ * Round LM-C20: a value whose cases typically wait notably longer (or
+ * shorter) at one step than the other cases there: from the step before to
+ * it, or (for a column read on the step itself) from it to the next step.
+ */
+export interface WaitStandOut {
+  key: string;
+  level: "case" | "event";
+  /** The step, by index. */
+  step: number;
+  /** "before": from the case's step before to `step`; "after": from `step` to the case's next step. */
+  direction: "before" | "after";
+  /** The step on the other side of the wait in 90 % or more of these cases, else null. */
+  neighbour: number | null;
+  /** The value was read on `step` itself (a column that changes within cases). */
+  onStep: boolean;
+  /** "Channel “Partner”", "Team “Risk” on “Approve”". */
+  label: string;
+  value: string;
+  /** Cases with the value and a wait there, and their median wait (seconds). */
+  cases: number;
+  median: number;
+  /** The other cases with a wait there, and theirs. */
+  others: number;
+  othersMedian: number;
+  /** The row a Keep in the stand-out's line sends. */
+  row: AttributeValueRow;
+}
+
+/**
+ * Round LM-C20: whether a value's waits sit on another side of the typical
+ * wait than the others' (Mood's median test: the shares of each above the
+ * median of all, three standard errors apart). Waits gather at a few hours
+ * and at a night, so a median alone can jump from one to the other on a
+ * few cases; this also spares sorting the values that do not differ.
+ */
+function apart(all: Float64Array, part: ArrayLike<number>): boolean {
+  const size = part.length, rest = all.length - size;
+  if (size < DURATION_CASES || rest < DURATION_CASES) return false;
+  const middle = median(all)!;
+  // Waits above the median of all: in `all` by binary search, in `part` by counting.
+  let low = 0, high = all.length;
+  while (low < high) { const mid = (low + high) >> 1; if (all[mid] > middle) high = mid; else low = mid + 1; }
+  const above = all.length - low;
+  let partAbove = 0;
+  for (let index = 0; index < size; index++) if (part[index] > middle) partAbove++;
+  const share = above / all.length;
+  const error = Math.sqrt(share * (1 - share) * (1 / size + 1 / rest));
+  return error > 0 && Math.abs(partAbove / size - (above - partAbove) / rest) >= 3 * error;
+}
+
+/** Round LM-C20: where a wait is, in words ("from “Check credit” to “Approve”", "from “Approve” to the next step"). */
+export function waitWords(item: Pick<WaitStandOut, "step" | "direction" | "neighbour">, activities: readonly string[]): string {
+  const name = (step: number) => `“${activities[step] ?? `step ${step + 1}`}”`;
+  if (item.direction === "before") return item.neighbour !== null ? `from ${name(item.neighbour)} to ${name(item.step)}` : `from the step before to ${name(item.step)}`;
+  return item.neighbour !== null ? `from ${name(item.step)} to ${name(item.neighbour)}` : `from ${name(item.step)} to the next step`;
+}
+
+/** Steps with more different values than this on a column are not compared (an id per event). */
+const WAIT_STEP_VALUES = BREAKDOWN_VALUES * 4;
+
+/**
+ * Round LM-C20: the values whose cases typically wait notably longer or
+ * shorter at a step than the other cases reaching that step (each case's
+ * first time there): a value per case (a channel, a range of amounts) by the
+ * wait from the step before; a column that changes within cases by its value
+ * on the step, before it and after it (a team holding the order once it
+ * approved). Compared as `durationStandOuts` compares case durations; two
+ * values that split the cases are named once; longest gaps first, longer
+ * before shorter.
+ */
+export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5): WaitStandOut[] {
+  const perCase = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked);
+  const lookups = perCase.map((entry) => {
+    const exact = new Map(entry.values.map((row, index) => [row.value, index]));
+    const bands = entry.values[0].band ? entry.values.map((row) => row.band!) : null;
+    let lastText = "", lastFound = -1;
+    return (text: string | null | undefined): number => {
+      if (text === null || text === undefined || text === "") return -1;
+      if (text === lastText) return lastFound;
+      let found = -1;
+      if (bands) {
+        // An amount differs in most cases: read, not remembered.
+        const trimmed = text.trim();
+        if (NUMBER.test(trimmed)) {
+          const number = Number(trimmed);
+          for (let index = 0; index < bands.length; index++) if (number >= bands[index].min && number <= bands[index].max) { found = index; break; }
+        }
+      } else found = exact.get(text) ?? -1;
+      lastText = text; lastFound = found;
+      return found;
+    };
+  });
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
+  if (perCase.length === 0 && varying.size === 0) return [];
+  const varyingKeys = [...varying];
+  const ROWS = 32;
+  const push = <K,>(map: Map<K, number[]>, key: K, value: number) => { const list = map.get(key); if (list) list.push(value); else map.set(key, [value]); };
+  const allBefore = new Map<number, number[]>(), allAfter = new Map<number, number[]>();
+  // Per step, the waits of each (column, row), at column * ROWS + row.
+  const byCase = new Map<number, number[][]>();
+  type OnStep = { cases: number; before: number[]; after: number[] };
+  const byStep = new Map<number, Map<string, Map<string, OnStep>>>();
+  let seen = new Int32Array(64).fill(-1);
+  const rows = new Int32Array(perCase.length);
+  traces.forEach((trace, index) => {
+    const events = trace.events;
+    if (events.length < 2) return;
+    const at = eventTimes(trace);
+    perCase.forEach((entry, column) => {
+      let text: string | null | undefined = null;
+      if (entry.level === "case") text = trace.attributes?.[entry.key];
+      else for (const event of events) { const value = event.attributes?.[entry.key]; if (value) { text = value; break; } }
+      rows[column] = lookups[column](text);
+    });
+    for (let position = 0; position < events.length; position++) {
+      const event = events[position], step = event.activity;
+      if (step >= seen.length) { const grown = new Int32Array(Math.max(step + 1, seen.length * 2)).fill(-1); grown.set(seen); seen = grown; }
+      if (seen[step] === index) continue;
+      seen[step] = index;
+      const before = waitAt(at, position, false);
+      if (!Number.isNaN(before)) {
+        push(allBefore, step, before);
+        if (perCase.length) {
+          let groups = byCase.get(step);
+          if (!groups) byCase.set(step, groups = Array.from({ length: perCase.length * ROWS }, () => []));
+          for (let column = 0; column < perCase.length; column++) if (rows[column] >= 0) groups[column * ROWS + rows[column]].push(before);
+        }
+      }
+      if (varying.size === 0) continue;
+      const after = waitAt(at, position, true);
+      if (!Number.isNaN(after)) push(allAfter, step, after);
+      const attributes = event.attributes;
+      if (!attributes) continue;
+      for (const key of varyingKeys) {
+        const value = attributes[key];
+        if (value === null || value === undefined || value === "") continue;
+        let keys = byStep.get(step);
+        if (!keys) byStep.set(step, keys = new Map());
+        let values = keys.get(key);
+        if (!values) keys.set(key, values = new Map());
+        let found = values.get(value);
+        if (!found) values.set(value, found = { cases: 0, before: [], after: [] });
+        found.cases += 1;
+        if (!Number.isNaN(before)) found.before.push(before);
+        if (!Number.isNaN(after)) found.after.push(after);
+      }
+    }
+  });
+  const sortedAll = new Map<Map<number, number[]>, Map<number, Float64Array>>();
+  const allOf = (map: Map<number, number[]>, step: number) => {
+    let cache = sortedAll.get(map);
+    if (!cache) sortedAll.set(map, cache = new Map());
+    let found = cache.get(step);
+    if (!found) cache.set(step, found = Float64Array.from(map.get(step) ?? []).sort());
+    return found;
+  };
+  const found: WaitStandOut[] = [];
+  const parts = new Map<WaitStandOut, Float64Array>();
+  const keep = (item: WaitStandOut, part: Float64Array) => { found.push(item); parts.set(item, part); };
+  const valueWords = (row: AttributeValueRow) => row.band ? `in ${row.label}` : `“${row.label}”`;
+  for (const [step, groups] of byCase) {
+    const all = allOf(allBefore, step);
+    if (all.length < 2 * DURATION_CASES) continue;
+    for (let id = 0; id < groups.length; id++) {
+      const list = groups[id];
+      if (list.length === 0) continue;
+      const entry = perCase[Math.floor(id / ROWS)], row = entry.values[id % ROWS];
+      if (!apart(all, list)) continue;
+      const part = Float64Array.from(list).sort();
+      const compared = compareMedians(all, part);
+      if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: null, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, row }, part);
+    }
+  }
+  for (const [step, keys] of byStep) {
+    const name = activities[step] ?? `step ${step + 1}`;
+    for (const [key, values] of keys) {
+      if (values.size > WAIT_STEP_VALUES) continue;
+      for (const [value, samples] of [...values].sort((a, b) => b[1].cases - a[1].cases).slice(0, BREAKDOWN_VALUES)) {
+        for (const direction of ["before", "after"] as const) {
+          const all = allOf(direction === "before" ? allBefore : allAfter, step);
+          if (all.length < 2 * DURATION_CASES) continue;
+          if (!apart(all, samples[direction])) continue;
+          const part = Float64Array.from(samples[direction]).sort();
+          const compared = compareMedians(all, part);
+          if (compared) keep({ key, level: "event", step, direction, neighbour: null, onStep: true, label: `${key} “${value}” on “${name}”`, value, ...compared, row: stepRow(value, samples.cases) }, part);
+        }
+      }
+    }
+  }
+  // Two values that split the cases waiting there (Partner and Web) say one thing: the one with fewer cases is named.
+  const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
+    && other.direction === item.direction && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
+  // Each case has one value of a column there (its value, or the step's value the first time): none share.
+  const picked = withoutEchoes(found.filter((item) => !complement(item)), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
+    (item) => allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
+    .slice(0, limit)
+    .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+  nameNeighbours(traces, picked, perCase, lookups);
+  return picked;
+}
+
+/**
+ * Round LM-C20: the step on the other side of each wait, when 90 % or more of
+ * its cases have the same one there ("from “Check credit” to “Approve”").
+ */
+function nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>) {
+  if (items.length === 0) return;
+  const counts = items.map(() => new Map<number, number>());
+  const tests = items.map((item) => {
+    if (item.onStep) return null;
+    const column = perCase.findIndex((entry) => entry.key === item.key && entry.level === item.level);
+    return { entry: perCase[column], lookup: lookups[column], row: perCase[column].values.indexOf(item.row) };
+  });
+  traces.forEach((trace) => {
+    const events = trace.events;
+    if (events.length < 2) return;
+    items.forEach((item, at) => {
+      const position = events.findIndex((event) => event.activity === item.step);
+      if (position < 0) return;
+      const test = tests[at];
+      if (test) {
+        let text: string | null | undefined = null;
+        if (test.entry.level === "case") text = trace.attributes?.[test.entry.key];
+        else for (const event of events) { const value = event.attributes?.[test.entry.key]; if (value) { text = value; break; } }
+        if (test.lookup(text) !== test.row) return;
+      } else if (events[position].attributes?.[item.key] !== item.value) return;
+      const other = neighbourAt(eventTimes(trace), position, item.direction === "after");
+      if (other >= 0) counts[at].set(events[other].activity, (counts[at].get(events[other].activity) ?? 0) + 1);
+    });
+  });
+  items.forEach((item, at) => {
+    let best: [number, number] | null = null, total = 0;
+    for (const entry of counts[at]) { total += entry[1]; if (!best || entry[1] > best[1]) best = entry; }
+    item.neighbour = best && best[1] >= 0.9 * total ? best[0] : null;
+  });
+}
+
+/** Round LM-C20: the waits' stand-outs as a sheet (waits in hours). */
+export function waitStandOutTable(items: readonly WaitStandOut[], activities: readonly string[]): SheetTable {
+  return {
+    name: "Longer or shorter waits",
+    columns: [
+      { header: "Value" }, { header: "Wait" }, { header: "Cases with it", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" },
+      { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" },
+    ],
+    rows: items.map((item) => [item.label, waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
   };
 }

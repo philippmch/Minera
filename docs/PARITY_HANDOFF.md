@@ -16445,6 +16445,59 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C20, the import/filter/statistics/export line after LM-C19 (run
+beside LX), walked with Playwright (Berlin time zone, German locale) on
+LM-C18's order logs (orders_lmc18.csv, 3,000 cases; big_lmc18.csv, 100,000
+cases). LM-C19 CI: all green but Linux native, whose one failure was the
+cancellation timing test LW's 74fbcc1 steadied (LM-C19 changed no C++).
+
+- Where the time goes between steps. LM-C19 named the values that go with
+  long cases, but not where in the case they lose the time. Cases by
+  attribute now also says "Cases wait notably longer or shorter between steps
+  with:" (`waitStandOuts`): "Team “Risk” on “Approve”: typically 2.1d from
+  “Approve” to “Ship” (894 cases), the other cases 15.3h (2,106) longer",
+  "Channel “Partner”: typically 1.1d from “Check credit” to “Approve” (1,007
+  cases), the other cases 14.7h", exactly the two delays built into the log.
+  A value per case (a channel, a range of amounts) is compared by the wait
+  from the step before each step; a column that changes within cases by its
+  value on the step, before it and after it (a team holding the order once it
+  approved). Each case counts its first time at a step. The step on the other
+  side is named when 90 % of the cases share it (`waitWords`, else "from the
+  step before" / "to the next step"). Python on orders_lmc18.csv: Risk after
+  Approve 894 at 50.5 h vs 2,106 at 15.3 h, Partner before Approve 1,007 at
+  26.9 h vs 1,993 at 14.7 h: the same. Worked out after the longer/shorter
+  cases (0.4 s on 100,000 cases; in the app the block shows 0.6 s after
+  them). Copy / Excel add a "Longer or shorter waits" sheet.
+- A step's view shows the waits. Reading a column on one step ("Team on
+  Approve") adds "Before it" and "To the next step" (median, the step's first
+  time in each case with the value), in Copy/Excel too. Columns with one
+  value per case (Channel, Region, Amount) can now be read on a step as well,
+  for their waits; a wait stand-out opens its column on its step.
+- Keep in the line. Every stand-out (more/less common, longer/shorter cases,
+  waits) has a Keep: one click keeps the cases with that value (on its step
+  when read on one), joining the filters as the table's Keep does.
+- One finding named once. Values that stand out only beside another value of
+  the same column are left out (`withoutEchoes`): with Risk holding orders,
+  Finance and Back office approvals looked quick, and LM-C19 named "Finance
+  shorter" too. Within a column (and step), the widest gap leads; a value on
+  the other side stays only if it still differs, the same way, from the cases
+  left without the leader's. In a filtered view, of two values that split the
+  cases (Risk or Finance approves every order) only the more common is named.
+- Fewer chance stand-outs. Waits gather at a few hours and at a night, so a
+  median can jump between the two on a few cases (Region “West” looked twice
+  as slow on 260 cases of 3,000, not on 100,000). A value now also has to
+  pass Mood's median test (shares above the median of all, three standard
+  errors apart; `apart`), for case durations too ("Due date in August 2024"
+  dropped; it also spares sorting values that do not differ).
+
+Checks: vitest incl. `tests/usability-lmc20.test.ts` (11; LM-C18's Finance
+complement expectation updated), tsc clean. No C++ change. Harness:
+`review-harness/round-lm-c20/round-lm-c20.tgz`.
+
+Ideas for LM-C21: per-step deadlines (a planned date per step), waits on
+working time (the Timing page's hours), case attributes (XES trace
+attributes) read per step for waits, a stand-out's "Leave out".
+
 Round LM-C19, the import/filter/statistics/export line after LM-C18 (run
 beside LW), walked with Playwright (Berlin time zone, German locale) on
 LM-C18's order logs (orders_lmc18.csv, 3,000 cases; big_lmc18.csv, 100,000
