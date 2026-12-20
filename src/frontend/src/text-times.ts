@@ -6,23 +6,40 @@
 import type { MineraExport, Trace } from "./types";
 import { parseTime } from "./timing-overview";
 import { zonedTimeText } from "./zoned-times";
+import { timeColumnRewrite } from "./csv-date-time";
+
+/**
+ * How the browser reads the log's time texts when the backend found none:
+ * the first text and the conversion that writes each one as a time the CSV
+ * reader takes, else null. Round LM-C12: besides dates the browser parses and
+ * zone names (LM-C4), the column-wide formats LM-C5/LM-C11 rewrite for CSV
+ * files (Oracle timestamps, compact digits, Unix times, Excel serials), so an
+ * XES log written with them gets the same offer.
+ */
+export function textTimesReader(data: Pick<MineraExport, "performance" | "event_count">, traces: readonly Trace[]): { example: string; convert: (text: string) => string | null } | null {
+  if (!data.event_count || data.performance?.timed_traces !== 0) return null;
+  const sample: string[] = [];
+  outer: for (const trace of traces) for (const event of trace.events) {
+    const text = event.timestamp?.trim();
+    if (!text) continue;
+    sample.push(text);
+    if (sample.length >= 200) break outer;
+  }
+  if (!sample.length) return null;
+  // Round LM-C4: also a time that names its zone ("2024-01-15 10:00:00 CET").
+  if (sample.every((text) => Number.isFinite(parseTime(text)) || zonedTimeText(text) !== null))
+    return { example: sample[0], convert: (text) => zonedTimeText(text) ?? text };
+  const rewrite = timeColumnRewrite(sample.map((text) => [text]), 0);
+  if (!rewrite || !sample.every((text) => rewrite.convert(text) !== null)) return null;
+  return { example: sample[0], convert: (text) => rewrite.convert(text.trim()) ?? text };
+}
 
 /**
  * The first time text of the log when the backend found no times but the
  * browser reads them as dates, else null.
  */
 export function textTimeExample(data: Pick<MineraExport, "performance" | "event_count">, traces: readonly Trace[]): string | null {
-  if (!data.event_count || data.performance?.timed_traces !== 0) return null;
-  let example: string | null = null, checked = 0;
-  for (const trace of traces) for (const event of trace.events) {
-    const text = event.timestamp?.trim();
-    if (!text) continue;
-    // Round LM-C4: also a time that names its zone ("2024-01-15 10:00:00 CET").
-    if (!Number.isFinite(parseTime(text)) && zonedTimeText(text) === null) return null;
-    example ??= text;
-    if (++checked >= 200) return example;
-  }
-  return example;
+  return textTimesReader(data, traces)?.example ?? null;
 }
 
 /**
@@ -50,7 +67,7 @@ const cell = (value: string | null | undefined) => {
  * The log as a CSV with pm4py's column names (case attributes as case:...,
  * then the other event attributes), and the columns to open it with.
  */
-export function tracesCsv(data: Pick<MineraExport, "activities">, traces: readonly Trace[]) {
+export function tracesCsv(data: Pick<MineraExport, "activities">, traces: readonly Trace[], convert: (text: string) => string | null = zonedTimeText) {
   const hasResource = traces.some((trace) => trace.events.some((event) => event.resource !== undefined));
   const hasLifecycle = traces.some((trace) => trace.events.some((event) => event.lifecycle !== undefined));
   const caseKeys = new Set<string>(), eventKeys = new Set<string>();
@@ -65,7 +82,7 @@ export function tracesCsv(data: Pick<MineraExport, "activities">, traces: readon
     ...cases.map((key) => `case:${key}`), ...extra];
   const lines = [header.map(cell).join(",")];
   for (const trace of traces) for (const event of trace.events) {
-    lines.push([trace.case_id, data.activities[event.activity]?.name ?? "", (event.timestamp && zonedTimeText(event.timestamp)) ?? event.timestamp,
+    lines.push([trace.case_id, data.activities[event.activity]?.name ?? "", (event.timestamp && convert(event.timestamp)) ?? event.timestamp,
       ...(hasResource ? [event.resource] : []), ...(hasLifecycle ? [event.lifecycle] : []),
       ...cases.map((key) => trace.attributes?.[key]), ...extra.map((key) => event.attributes?.[key])].map(cell).join(","));
   }

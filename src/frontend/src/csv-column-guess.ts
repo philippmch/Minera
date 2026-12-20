@@ -66,12 +66,14 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   const columns = profile(names, rows);
   const taken = () => new Set(Object.values(guess).filter((value): value is string => !!value));
   const free = () => columns.filter(column => !taken().has(column.name) && column.filled > 0);
+  let dated: ColumnProfile[] = [];
   if (!guess.timestampColumn) {
-    const dates = free().filter(column => column.dates >= column.filled * 0.8);
+    const dates = dated = free().filter(column => column.dates >= column.filled * 0.8);
     const ordered = [...dates].sort((a, b) => Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     guess.timestampColumn = ordered[0]?.name;
+    dated = ordered;
     // Round LM-C5: Unix times ("1293715920") under a time-like name ("created_at", "event_time"); a number column
     // named otherwise (an order number of ten digits) is not taken for one.
     // Round LM-C11: Excel date serials ("45400.344444"), Oracle-style and compact-digit times likewise, under a time-like name only.
@@ -85,6 +87,17 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const score = (column: ColumnProfile) => (hinted(column.name, CASE_HINT) ? 2 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
     const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
+  }
+  // Round LM-C12: a date that stays the same through each case ("Created" beside "Changed" in a ticket export, an
+  // order date beside the step times) is the case's, not the events': taken first by its name, it opened every case
+  // with a duration of 0 s and its steps in file order. Another date column that changes within the cases wins.
+  if (guess.caseColumn && dated.length > 1 && dated[0].name === guess.timestampColumn) {
+    const caseIndex = names.indexOf(guess.caseColumn);
+    const perCase = (column: ColumnProfile) => caseLevelDate(rows, caseIndex, column.index);
+    if (perCase(dated[0])) {
+      const moving = dated.slice(1).find(column => !perCase(column) && column.name !== guess.caseColumn);
+      if (moving) guess.timestampColumn = moving.name;
+    }
   }
   if (!guess.activityColumn) {
     const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1);
@@ -100,6 +113,23 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
+}
+
+/**
+ * Whether a date column holds one value per case in the sampled rows: every
+ * case with two events or more (at least two such cases) keeps its first value.
+ */
+export function caseLevelDate(rows: readonly string[][], caseIndex: number, index: number): boolean {
+  const first = new Map<string, string>(), seen = new Map<string, number>();
+  for (const row of rows) {
+    const key = (row[caseIndex] ?? "").trim(), value = (row[index] ?? "").trim();
+    if (!key || !value) continue;
+    const known = first.get(key);
+    if (known === undefined) { first.set(key, value); seen.set(key, 1); continue; }
+    if (known !== value) return false;
+    seen.set(key, seen.get(key)! + 1);
+  }
+  return [...seen.values()].filter(count => count >= 2).length >= 2;
 }
 
 // The XES lifecycle transitions, and the plain words exports use for the start and end of a step.

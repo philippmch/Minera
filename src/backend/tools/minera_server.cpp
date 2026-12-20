@@ -18968,6 +18968,11 @@ void handle_xes(const httplib::Request& request, httplib::Response& response) {
     // clock the app shows; a reopened download then reads as the source did.
     const bool keep_offsets = ocel_query_bool(request, "xes_keep_offsets", false);
     options.utc_timestamps = options.standard_keys && !keep_offsets;
+    // Round LM-C12: xes_standard_roles=true (the app's download) writes a CSV
+    // log's resource and lifecycle columns as org:resource and
+    // lifecycle:transition, the keys other tools read them under.
+    options.standard_role_keys =
+        options.standard_keys && ocel_query_bool(request, "xes_standard_roles", false);
     const bool compressed = options.compress.value_or(false);
     response.set_content(minera::serialize_xes(require_prepared_log(*session), options),
                          compressed ? "application/gzip" : "application/xml");

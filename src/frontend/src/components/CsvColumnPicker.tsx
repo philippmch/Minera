@@ -84,7 +84,20 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   return picked;
 }
 
-export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false, skippedLines = [], groupTitles}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+/** Round LM-C12: the roles to start from: those named in `initial` as given ("" for none), the others guessed. */
+export function startingCsvRoles(guessed: Partial<Record<CsvPickerRole, string>>, initial?: Partial<Record<CsvPickerRole, string>>, names: readonly string[] = []): Partial<Record<CsvPickerRole, string>> {
+  if (!initial) return guessed;
+  const picked: Partial<Record<CsvPickerRole, string>> = {};
+  for (const role of CSV_PICKER_ROLES) {
+    const value = role.key in initial ? initial[role.key] : guessed[role.key];
+    if (value && (names.length === 0 || names.includes(value) || value === COMBINED_TIMESTAMP)) picked[role.key] = value;
+  }
+  return picked;
+}
+
+export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false, skippedLines = [], groupTitles, initial}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+  /** Round LM-C12: the columns to start from (an open log's, when they are chosen again). */
+  initial?: Partial<Record<CsvPickerRole, string>>;
   /** Round LM-C5: the title lines found above the header and left out. */
   skippedLines?: readonly string[];
   /** Round LM-C6: the group titles found above the names and left out, and the names that now carry them. */
@@ -103,9 +116,10 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
       const delimiter = result?.delimiter ?? ",";
       const rows = result ? csvDataRows(sample, readable.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter)) : [];
       setSplit(result ? splitDateTimeColumns(result.names, rows) : null);
-      setPicked(result ? guessedCsvRoles(result.names, rows) : {});
+      setPicked(result ? startingCsvRoles(guessedCsvRoles(result.names, rows), initial, result.names) : {});
     })().catch(() => {if (live) setPreview(null);});
     return () => {live = false;};
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the starting columns are read once per file
   }, [file]);
   if (!isDelimitedTextName(file.name) || !preview || preview.names.length < 2) return null;
   const outcome = csvPickerOptions(picked, preview.delimiter, split), combined = !!split && picked.timestampColumn === COMBINED_TIMESTAMP;
@@ -120,7 +134,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
   };
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{file.name} · {preview.names.length} columns</span></div>
-    <p>{split && `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `}{guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</p>
+    <p>{initial ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : <>{split && `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `}{guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}
     <div className="query-options">

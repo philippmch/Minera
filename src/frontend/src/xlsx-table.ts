@@ -1,4 +1,4 @@
-// Excel workbooks (.xlsx, .xlsm) open as logs: the first sheet with data is
+// Excel workbooks (.xlsx, .xlsm) open as logs: the sheet with the log is
 // read in the browser and handed on as a CSV, so a sheet exported from an ERP
 // or ticket system needs no "Save as CSV" step first (round KX). An .xlsx is a
 // zip of XML parts; the cells, shared strings and date formats are all this
@@ -146,8 +146,50 @@ export function rowsCsv(rows: readonly string[][]): string {
   return body.map((row) => Array.from({ length: width }, (_, i) => csvCell(row[i] ?? "")).join(",")).join("\n") + "\n";
 }
 
-/** The first sheet with at least a header and one row, as CSV text. */
-export async function xlsxCsv(data: ArrayBuffer): Promise<string> {
+/** One sheet of a workbook: its name, whether Excel hides it, and its rows. */
+export interface WorkbookSheet { name: string; hidden: boolean; rows: string[][]; }
+
+/** What `xlsxTable` opened: the CSV, the sheets it holds, its data rows, and the workbook's other sheets with data. */
+export interface WorkbookTable {
+  csv: string;
+  /** The sheets read, in workbook order (several when they share their columns). */
+  opened: string[];
+  /** Data rows opened (below the header). */
+  rows: number;
+  /** The other visible sheets with a header and data, and their data rows. */
+  others: { name: string; rows: number }[];
+}
+
+const filled = (rows: readonly string[][]) => rows.filter((row) => row.some((text) => text !== ""));
+/** The header (first filled row) and the data rows below it. */
+const headerAndBody = (rows: readonly string[][]) => { const kept = filled(rows); return { header: kept[0] ?? [], body: kept.slice(1) }; };
+const headerKey = (header: readonly string[]) => { const names = header.map((name) => name.trim()); while (names.length && !names[names.length - 1]) names.pop(); return JSON.stringify(names); };
+const DATE_LIKE = /\d{1,4}[-./]\d{1,2}[-./]\d{1,4}|^\d{8}(\d{4,6})?$|^\d{5}(\.\d+)?$/;
+
+/**
+ * How much a sheet looks like an event log, for choosing among a workbook's
+ * sheets (round LM-C12): a column of dates first, then three columns or more,
+ * then its number of rows. A report's title sheet, a pivot of counts and a
+ * lookup list lose to the sheet with the events.
+ */
+export function sheetLogScore(rows: readonly string[][]): [number, number, number] {
+  const { body } = headerAndBody(rows);
+  // The widest of the first rows: a title line above the header (LM-C5's preamble) does not narrow it.
+  const top = filled(rows).slice(0, 20);
+  const width = Math.max(0, ...top.map((row) => row.filter((text) => text.trim() !== "").length));
+  const sample = body.slice(0, 200);
+  const columns = Math.max(0, ...top.map((row) => row.length));
+  let dated = 0;
+  for (let column = 0; column < columns && !dated; column++) {
+    const values = sample.map((row) => (row[column] ?? "").trim()).filter(Boolean);
+    if (values.length && values.filter((value) => DATE_LIKE.test(value)).length * 2 > values.length) dated = 1;
+  }
+  return [dated, width >= 3 ? 1 : 0, body.length];
+}
+const better = (a: readonly number[], b: readonly number[]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+
+/** Every worksheet of a workbook, in workbook order. */
+export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]> {
   const bytes = new Uint8Array(data);
   const entries = zipEntries(bytes);
   const read = async (name: string) => { const entry = entries.get(name); return entry ? entryText(bytes, entry) : ""; };
@@ -162,11 +204,53 @@ export async function xlsxCsv(data: ArrayBuffer): Promise<string> {
   }
   const shared = [...(await read("xl/sharedStrings.xml")).matchAll(/<si>([\s\S]*?)<\/si>|<si\/>/g)].map((match) => runsText(match[1] ?? ""));
   const dates = dateStyles(await read("xl/styles.xml"));
-  const sheets = [...workbook.matchAll(/<sheet\s[^>]*>/g)].map((match) => targets.get(attribute(match[0], "r:id") ?? "") ?? "");
-  for (const path of sheets) {
+  const sheets: WorkbookSheet[] = [];
+  for (const match of workbook.matchAll(/<sheet\s[^>]*>/g)) {
+    const path = targets.get(attribute(match[0], "r:id") ?? "") ?? "";
     if (!entries.has(path)) continue;
-    const rows = sheetRows(await read(path), shared, dates, date1904);
-    if (rows.filter((row) => row.some((text) => text !== "")).length >= 2) return rowsCsv(rows);
+    const state = attribute(match[0], "state");
+    sheets.push({ name: attribute(match[0], "name") ?? path, hidden: state === "hidden" || state === "veryHidden", rows: sheetRows(await read(path), shared, dates, date1904) });
   }
-  throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
+  return sheets;
+}
+
+/**
+ * The sheet that holds the log, as CSV text, with what was opened.
+ * Round LM-C12: the first sheet with data was opened, so a workbook whose
+ * first sheet is a report title, a pivot of counts or a (hidden) lookup list
+ * opened that instead of the events; and a log split over sheets with the
+ * same columns (one per year or month) opened only its first part without a
+ * word. Now the most log-like visible sheet opens, joined with every other
+ * visible sheet that has the same header; `sheet` opens that sheet alone.
+ */
+export async function xlsxTable(data: ArrayBuffer, sheet?: string): Promise<WorkbookTable> {
+  const all = await workbookSheets(data);
+  const withData = all.filter((candidate) => filled(candidate.rows).length >= 2);
+  if (!withData.length) throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
+  let chosen: WorkbookSheet[];
+  const named = sheet === undefined ? undefined : withData.find((candidate) => candidate.name === sheet);
+  if (sheet !== undefined && !named) throw new Error(`the workbook has no sheet “${sheet}” with a header row and data.`);
+  if (named) chosen = [named];
+  else {
+    const visible = withData.filter((candidate) => !candidate.hidden);
+    const pool = visible.length ? visible : withData;
+    let best = pool[0], bestScore = sheetLogScore(best.rows);
+    for (const candidate of pool.slice(1)) { const score = sheetLogScore(candidate.rows); if (better(score, bestScore)) { best = candidate; bestScore = score; } }
+    const key = headerKey(headerAndBody(best.rows).header);
+    chosen = bestScore[0] ? pool.filter((candidate) => headerKey(headerAndBody(candidate.rows).header) === key) : [best];
+  }
+  const header = headerAndBody(chosen[0].rows).header;
+  const body = chosen.flatMap((part) => headerAndBody(part.rows).body);
+  const opened = new Set(chosen.map((part) => part.name));
+  return {
+    csv: rowsCsv([header, ...body]),
+    opened: chosen.map((part) => part.name),
+    rows: body.length,
+    others: withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name)).map((candidate) => ({ name: candidate.name, rows: filled(candidate.rows).length - 1 })),
+  };
+}
+
+/** The sheet that holds the log (see `xlsxTable`), as CSV text. */
+export async function xlsxCsv(data: ArrayBuffer, sheet?: string): Promise<string> {
+  return (await xlsxTable(data, sheet)).csv;
 }

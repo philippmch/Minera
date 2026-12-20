@@ -3683,6 +3683,8 @@ export interface XesExportOptions {
   preserveNulls?: boolean;
   /** Round LM-C3: write each time in the log's own offset instead of UTC (same instant). */
   keepOffsets?: boolean;
+  /** Round LM-C12: a CSV log's resource and lifecycle columns go out as org:resource and lifecycle:transition. */
+  standardRoles?: boolean;
   variant?: "line_by_line" | "etree";
   compress?: boolean;
   inferMetadata?: boolean;
@@ -3760,6 +3762,7 @@ export function xesExportQuery(options: XesExportOptions = {}): string {
     query.set("xes_preserve_nulls", String(options.preserveNulls));
   }
   if (options.keepOffsets) query.set("xes_keep_offsets", "true");
+  if (options.standardRoles) query.set("xes_standard_roles", "true");
   return query.toString();
 }
 

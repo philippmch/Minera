@@ -16201,6 +16201,73 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C12, the import/filter/statistics/export line after LM-C11 (run
+beside LT), walked with Playwright against a server with a 3 GB mining budget
+on LM-C8's Berlin-time order log (3,000 cases), four workbooks made from it
+the way reports are saved (a title sheet first, a pivot of counts first, a
+hidden lookup list first, the log split by year over two sheets), a start/end
+export, a German semicolon export and a ticket export with "Created" and
+"Changed" columns.
+
+- Workbooks open the sheet with the events. An .xlsx opened its first sheet
+  with two filled rows, so three of the four workbooks opened the report
+  title, the pivot or the hidden lookup list (then asked for a case column
+  among "Activity, Count"), and the yearly workbook opened 2023 only, without
+  a word. `xlsxTable` now reads every sheet (`workbookSheets`, hidden ones
+  marked), opens the most log-like visible one (`sheetLogScore`: a column of
+  dates, three columns or more, then rows; a title line above the header
+  does not narrow it) and joins every visible sheet with the same header in
+  workbook order. The Event log says what opened ("Opened the sheets “2023”
+  and “2024” of report_by_year.xlsx as one log (1,200 rows): they have the
+  same columns. ..."; `workbookNote`, carried through rewrites by
+  `keepLeftOutColumns`) and offers **Open only “2023”** / **Open “Summary”
+  instead** (`workbookSheetFile`, the workbook opened again with one sheet).
+- The columns a table was read with are named. A CSV whose names Minera knows
+  or guesses opens without asking, so a wrong guess showed only as odd
+  figures. Under the figures: "Read with case from “Ticket”, activity from
+  “Status”, timestamp from “Changed” and resource from “Changed By”. Choose
+  other columns" (`LogColumnsLine`, `logColumnRoles`), which opens the
+  column picker on those columns (`startingCsvRoles`, "" kept as none) and
+  opens the picked file again with the new ones (source `picked` +
+  `openOptions`). The unreadable-times notice (LM-C11) has the same button.
+- A case's date is not the event time. A ticket export with "Created" and
+  "Changed" took "Created" (its name is time-like), so every case opened at
+  0 s with its steps in file order. `guessCsvRoles` now takes another dated
+  column when the first choice keeps one value through each case of the
+  sample (`caseLevelDate`, at least two cases with two events); walk: 3.3 d
+  median instead of 0 s.
+- XES text times by Oracle and in compact digits. LM-C11's readers covered
+  CSV columns only; an XES log with `<string key="time:timestamp"
+  value="18-APR-24 08.16.00.000000 AM">` got the unreadable notice.
+  `textTimesReader` takes LM-C5/LM-C11's column rewrite (Oracle, compact,
+  Unix, Excel) on the sampled texts, and **Read the times as dates** writes
+  them as ISO times.
+- The XES download names who did each step. A CSV log's download wrote its
+  resource and lifecycle under their CSV names ("Resource", "Status"), as
+  pm4py does, so ProM, Disco and pm4py's organizational views saw no
+  resources. The app's download sends `xes_standard_roles=true`
+  (`XesExportOptions::standard_role_keys`, one header field): with
+  standard_keys the selected resource and lifecycle go out as org:resource
+  and lifecycle:transition, an existing column under that key overwritten as
+  for the activity. The default (and pm4py parity) is unchanged.
+
+Checked and fine: CSV and XES downloads reopen with the same counts, span,
+offsets and durations; start/end exports take the end as the time and the
+start as each step's start; German semicolon exports open directly.
+
+Checks: vitest 11,171/11,171 (incl. `tests/usability-lmc12.test.ts`, 8, and
+`tests/fixtures/orders-workbook.xlsx`); tsc clean; `minera_review_lmc12_tests`
+(new), `minera_xes_io_tests`, `minera_review_lmc3_tests`,
+`minera_review_lmc11_tests`, `minera_server_parameter_contract_tests` pass.
+Full ctest left to CI (`xes_export.hpp` gained a field). Harness:
+`review-harness/round-lm-c12/round-lm-c12.tgz`.
+
+Ideas for LM-C13: a workbook with two different logs (Orders and Deliveries)
+could offer both as related logs; the columns line could also name the
+start-time column when one is used; the CSV download could name the
+resource "org:resource" for the same tools (today "resource"); several OCEL
+files as one (coordinate with the OCEL line).
+
 Round LM-C11, the import/filter/statistics/export line after LM-C10 (run
 beside LT), walked with Playwright against a server with a 3 GB mining budget
 on LM-C8's Berlin-time order log (3,000 cases, +01:00/+02:00) and on 600-row

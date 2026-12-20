@@ -1,0 +1,48 @@
+import { useEffect, useState } from "react";
+import type { MineOptions } from "../api";
+import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } from "../app-logic";
+import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
+
+/**
+ * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
+ * names it knows (or guesses) without asking, so a wrong guess ("Created"
+ * read as the event time, "Status" as the activity) showed only as odd
+ * figures; the line names each column and opens the picker on them.
+ */
+export function logColumnRoles(names: readonly string[], options: Partial<MineOptions> | undefined): Partial<Record<CsvPickerRole, string>> {
+  const roles: Partial<Record<CsvPickerRole, string>> = {};
+  for (const role of CSV_PICKER_ROLES) {
+    const chosen = options?.[role.key];
+    const column = typeof chosen === "string" && names.includes(chosen) ? chosen : role.native.find(name => names.includes(name));
+    roles[role.key] = column ?? "";
+  }
+  return roles;
+}
+
+export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>): string {
+  const parts = CSV_PICKER_ROLES.filter(role => roles[role.key]).map(role => `${role.label.toLowerCase()} from “${roles[role.key]}”`);
+  return parts.length ? `Read with ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";
+}
+
+export function LogColumnsLine({ file, options, onChange }: { file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void }) {
+  const [names, setNames] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNames(null);
+    if (!isDelimitedTextName(file.name)) return;
+    void file.slice(0, 1 << 16).text().then(sample => {
+      const header = csvHeaderLine(sample);
+      if (live && header) setNames(csvHeaderNames(header, options?.delimiter ?? delimiterForFile(file.name) ?? ","));
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [file, options?.delimiter]);
+  if (!names || names.length < 2) return null;
+  const roles = logColumnRoles(names, options);
+  const text = logColumnsText(roles);
+  if (!text) return null;
+  return (
+    <p className="log-columns-line">
+      {text} <button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
+    </p>
+  );
+}

@@ -144,7 +144,8 @@ export function XesButton({ dataset, available = true, filtered = false }: { dat
     setBusy(true);
     setError(null);
     // The log's own offsets, as the app shows its times (round LM-C3).
-    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true })
+    // Round LM-C12: and who did each step under org:resource, where ProM, Disco and pm4py look for it.
+    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true, standardRoles: true })
       .then((blob) => {
         downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
       })

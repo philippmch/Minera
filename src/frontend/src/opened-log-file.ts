@@ -7,7 +7,7 @@
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { xlsxCsv } from "./xlsx-table";
+import { xlsxTable } from "./xlsx-table";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "as_is";
 
@@ -171,10 +171,13 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   if (route === "as_is" && !/\.(csv|tsv|txt|xes|json|xlsx|xlsm|gz)$/i.test(file.name) &&
       isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
   if (/\.(xlsx|xlsm)$/i.test(file.name)) {
-    // The first sheet with data, as the CSV it would be saved as.
-    const csv = await xlsxCsv(await file.arrayBuffer());
+    // The sheet with the log (round LM-C12: not just the first sheet with data), as the CSV it would be saved as.
+    const table = await xlsxTable(await file.arrayBuffer(), sheetPicks.get(file));
     signal?.throwIfAborted();
-    return new File([csv], `${file.name}.csv`, { type: "text/csv" });
+    const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
+    if (table.others.length || table.opened.length > 1 || sheetPicks.has(file))
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file) });
+    return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
     // The table as the CSV pandas would write, row group by row group.
@@ -201,10 +204,49 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
 
 const leftOut = new WeakMap<File, string[]>();
 
+/** Round LM-C12: which sheets of a workbook a log opened, and the workbook's other sheets. */
+export interface WorkbookNote {
+  /** The workbook as picked, to open another of its sheets. */
+  workbook: File;
+  opened: string[];
+  rows: number;
+  others: { name: string; rows: number }[];
+  /** The sheet was chosen by the user (not by Minera). */
+  picked: boolean;
+}
+const workbookNotes = new WeakMap<File, WorkbookNote>();
+const sheetPicks = new WeakMap<File, string>();
+
+/** The workbook to open again with only `sheet` read. */
+export function workbookSheetFile(workbook: File, sheet: string): File {
+  const copy = new File([workbook], workbook.name, { type: workbook.type, lastModified: workbook.lastModified });
+  sheetPicks.set(copy, sheet);
+  return copy;
+}
+
+/** The sheets an opened workbook log came from, when the workbook has other sheets or several were joined. */
+export const workbookNote = (file: File | null | undefined): WorkbookNote | undefined => file ? workbookNotes.get(file) : undefined;
+
+const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`).join(names.length === 2 ? " and " : ", ").replace(/, (“[^”]*”)$/, ", and $1");
+const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows === 1 ? "" : "s"}`;
+
+/** "Opened the sheet “Events” of report.xlsx (1,200 rows). Its other sheet: “Info” (4 rows)." */
+export function workbookNoteText(note: WorkbookNote): string {
+  const opened = note.opened.length > 1
+    ? `Opened the sheets ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
+    : `Opened the sheet ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
+  if (!note.others.length) return opened;
+  const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
+  return `${opened} ${note.others.length === 1 ? "Its other sheet" : "Its other sheets"}: ${others}.`;
+}
+
 /** Round LM-C5: a file rewritten from an opened one (its times made readable) names the same left-out columns. */
 export function keepLeftOutColumns(from: File, to: File): File {
   const skipped = leftOut.get(from);
   if (skipped) leftOut.set(to, skipped);
+  // Round LM-C12: and the workbook sheets it came from.
+  const sheets = workbookNotes.get(from);
+  if (sheets) workbookNotes.set(to, sheets);
   return to;
 }
 

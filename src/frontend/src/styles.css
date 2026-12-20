@@ -2901,3 +2901,10 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .sample-frame label { display: inline-flex; gap: .35rem; align-items: center; margin-right: .6rem; }
 .sample-frame-count { font-variant-numeric: tabular-nums; }
 .sample-frame-over { color: var(--danger, #b42318); }
+
+/* Round LM-C12: the columns a table was read with, under the figures. */
+.log-columns-line { margin: 4px 0 10px; color: var(--ink-muted); font-size: 13px; }
+.log-columns-line .link-button {
+  padding: 0; border: 0; background: none; color: var(--accent, inherit);
+  font: inherit; text-decoration: underline dotted; cursor: pointer;
+}

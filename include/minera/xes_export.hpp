@@ -46,6 +46,12 @@ struct XesExportOptions {
   // Off by default: native exports keep the source keys. The server sets it
   // for the downloads of CSV-sourced logs only.
   bool standard_keys = false;
+  // Round LM-C12: with standard_keys, also write the selected resource and
+  // lifecycle under org:resource and lifecycle:transition (the app's
+  // download), so ProM, Disco and pm4py see who did each step and whether it
+  // started or completed; as for the activity, another column already under
+  // that key is overwritten. Off by default (pm4py keeps their CSV names).
+  bool standard_role_keys = false;
   // Write each selected timestamp that carries a non-zero UTC offset on the
   // UTC clock (+00:00), as pandas normalizes a CSV timestamp column before
   // pm4py.write_xes. pm4py reads XES dates as wall-clock UTC, so a download

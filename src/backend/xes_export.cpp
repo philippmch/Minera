@@ -719,6 +719,11 @@ std::string projection_key(std::string_view source_key,
                             : std::string(source_key);
 }
 
+// How a download names the selected cells: their source keys, pm4py's
+// standard keys for the case, activity and timestamp (standard_keys), or
+// those and org:resource / lifecycle:transition (standard_role_keys).
+constexpr int kStandardRoleKeys = 2;
+
 // Standard keys of the selected activity, timestamp, resource and lifecycle
 // cells, in Event::first_class_source_positions order.
 constexpr std::array<std::string_view, 4> kStandardEventKeys{
@@ -740,12 +745,14 @@ std::array<std::string, 4> event_source_keys(const Event& event) {
 // lifecycle cell whose key the activity or timestamp now takes is dropped
 // (an empty output key), as the overwritten column is.
 std::array<std::string, 4> event_output_keys(const Event& event,
-                                             bool standard_keys) {
+                                             int standard_keys) {
   auto keys = event_source_keys(event);
   if (!standard_keys) return keys;
-  keys[0] = std::string(kStandardEventKeys[0]);
-  keys[1] = std::string(kStandardEventKeys[1]);
-  for (std::size_t role = 2; role < keys.size(); ++role)
+  // Round LM-C12: kStandardRoleKeys moves the resource and lifecycle too.
+  const std::size_t moved = standard_keys == kStandardRoleKeys ? keys.size() : 2;
+  for (std::size_t role = 0; role < moved; ++role)
+    keys[role] = std::string(kStandardEventKeys[role]);
+  for (std::size_t role = moved; role < keys.size(); ++role)
     if (keys[role] == keys[0] || keys[role] == keys[1]) keys[role].clear();
   return keys;
 }
@@ -754,17 +761,22 @@ std::array<std::string, 4> event_output_keys(const Event& event,
 // column under the key the activity or timestamp moved to, which
 // format_dataframe overwrites with the selected column.
 bool standard_key_overwrites(const Event& event, const EventAttribute& attribute,
-                             bool standard_keys) {
+                             int standard_keys) {
   if (!standard_keys) return false;
   const auto source_keys = event_source_keys(event);
-  for (std::size_t role = 0; role < 2; ++role)
+  const std::size_t moved = standard_keys == kStandardRoleKeys ? source_keys.size() : 2;
+  for (std::size_t role = 0; role < moved; ++role) {
+    // A role the event does not carry moves nothing onto the key.
+    if (role == 2 && !present(event.resource_state, event.resource)) continue;
+    if (role == 3 && !present(event.lifecycle_state, event.lifecycle)) continue;
     if (attribute.key == kStandardEventKeys[role] &&
         source_keys[role] != kStandardEventKeys[role])
       return true;
+  }
   return false;
 }
 
-std::string trace_output_key(const Trace& trace, bool standard_keys) {
+std::string trace_output_key(const Trace& trace, int standard_keys) {
   if (standard_keys) return "concept:name";
   return projection_key(trace.case_id_source_key, "concept:name");
 }
@@ -773,7 +785,7 @@ std::string trace_output_key(const Trace& trace, bool standard_keys) {
 // selected case id column.
 bool standard_case_key_overwrites(const Trace& trace,
                                   const EventAttribute& attribute,
-                                  bool standard_keys) {
+                                  int standard_keys) {
   return standard_keys && attribute.key == "concept:name" &&
          projection_key(trace.case_id_source_key, "concept:name") != "concept:name";
 }
@@ -800,7 +812,7 @@ void add_attribute_prefixes(std::set<std::string>& prefixes,
 }
 
 void add_projection_prefixes(std::set<std::string>& prefixes,
-                             const Event& event, bool standard_keys) {
+                             const Event& event, int standard_keys) {
   const auto keys = event_output_keys(event, standard_keys);
   if (present(event.activity_state, event.activity))
     add_key_prefix(prefixes, keys[0]);
@@ -866,7 +878,7 @@ bool is_selected_copy(const EventAttribute& attribute,
 }
 
 void write_event_attributes(std::ostream& out, const Event& event, XesExportVariant variant, bool preserve_nulls,
-                            bool standard_keys, bool utc_timestamps) {
+                            int standard_keys, bool utc_timestamps) {
   std::set<const EventAttribute*> consumed;
   // Selected cells are looked up under their source keys and written under
   // their output keys; the two differ only for standard_keys exports.
@@ -979,7 +991,7 @@ const EventAttribute* stored_log_name(const EventLog& log) {
 void write_xes_with_options(std::ostream& out, const EventLog& log,
                             std::string_view requested_name,
                             bool infer_metadata, XesExportVariant variant, bool preserve_nulls,
-                            bool standard_keys, bool utc_timestamps = false) {
+                            int standard_keys, bool utc_timestamps = false) {
   const auto globals = effective_globals(log.metadata);
   std::set<std::string> inferred_prefixes;
   if (infer_metadata) {
@@ -1126,7 +1138,8 @@ std::string serialize_xes(const EventLog& log,
   (void)xes_export_variant_name(options.variant);
   std::ostringstream out;
   write_xes_with_options(out, log, options.name, options.infer_metadata, options.variant, options.preserve_nulls,
-                         options.standard_keys, options.utc_timestamps);
+                         options.standard_keys ? (options.standard_role_keys ? kStandardRoleKeys : 1) : 0,
+                         options.utc_timestamps);
   const auto xml = out.str();
   return options.compress.value_or(false) ? detail::gzip_compress(xml) : xml;
 }

@@ -6,7 +6,8 @@ import { untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
-import { CsvColumnPicker } from "./components/CsvColumnPicker";
+import { CSV_PICKER_ROLES, CsvColumnPicker, type CsvPickerRole } from "./components/CsvColumnPicker";
+import { LogColumnsLine } from "./components/LogColumnsLine";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
 import {OriginalLabelSplittingWorkspace} from "./components/OriginalLabelSplittingWorkspace";
@@ -55,7 +56,7 @@ import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, standI
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
-import { keepLeftOutColumns, leftOutColumns, openableLogFile, sourceDisplayName } from "./opened-log-file";
+import { keepLeftOutColumns, leftOutColumns, openableLogFile, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -226,7 +227,9 @@ export default function App() {
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
-  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]}} | null>(null);
+  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]};
+    /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
+    initial?: Partial<Record<CsvPickerRole, string>>} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
   // The Process map's path detail (0-100%); null opens each log at its default (defaultPathDetail).
   const [pathDetail, setPathDetail] = useState<number | null>(null);
@@ -287,6 +290,9 @@ export default function App() {
     sample?: LogSample;
     /** Round LM-C9: the files a log opened from several was made of. */
     combined?: CombinedLog;
+    /** Round LM-C12: the file as picked (or joined) and the options it was opened with, to choose its columns again. */
+    picked?: File;
+    openOptions?: MineOptions;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -729,6 +735,8 @@ export default function App() {
           untimedRows: analysis?.trace_summary?.untimed_rows,
           sample: logSampleOf(sampled),
           combined: combinedLogOf(sampled ? logSampleOf(sampled)?.whole : picked),
+          picked,
+          openOptions: miningOptions,
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
@@ -1338,7 +1346,15 @@ export default function App() {
     {chosenFrame && <SampleFrameChooser key={chosenFrame.whole.name} file={logSampleOf(chosenFrame.whole)?.whole ?? chosenFrame.whole} options={chosenFrame.options} budgetEvents={Math.round((chosenFrame.estimate.events ?? 0) * chosenFrame.share)}
       onCancel={() => setFrameChoice(null)}
       onOpen={frame => { const chosen = chosenFrame; pendingSample.current = {whole: chosen.whole, share: chosen.share, estimate: chosen.estimate, options: chosen.options, kind: "frame", frame}; setFrameChoice(null); setError(null); loadFile(chosen.whole, chosen.xesActivityAttribute, chosen.xesOptions, chosen.options); }} />}</> : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} /> : null;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} initial={columnChoice.initial} /> : null;
+  // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
+  // from the columns it was read with; the picked file opens again with the new ones.
+  const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {
+    if (!source?.picked) return;
+    const roles = new Set<string>(CSV_PICKER_ROLES.map(role => role.key));
+    const kept = Object.fromEntries(Object.entries(source.openOptions ?? {}).filter(([key]) => !roles.has(key))) as MineOptions;
+    setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, initial});
+  };
   if (!data || !layouts) {
     return (
       <>
@@ -1392,6 +1408,20 @@ export default function App() {
           </p>
         </div>
       )}
+      {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
+        // Round LM-C12: which sheets of a workbook opened, and the others one click away.
+        const note = workbookNote(source.file)!;
+        const choices = [...(note.opened.length > 1 ? note.opened.map(name => ({name, label: `Open only “${name}”`})) : []),
+          ...note.others.slice(0, 6).map(other => ({name: other.name, label: `Open “${other.name}” instead`}))];
+        return (
+          <div className="lifecycle-steps-notice workbook-sheets-notice" role="status">
+            <p>{workbookNoteText(note)}</p>
+            {choices.length > 0 && <div className="query-actions">{choices.map(choice => (
+              <button key={choice.label} type="button" className="lifecycle-steps-action" onClick={() => loadFile(workbookSheetFile(note.workbook, choice.name))}>{choice.label}</button>
+            ))}</div>}
+          </div>
+        );
+      })()}
       {source && !mining && shownTab === "log" && source.combined && (
         <div className="lifecycle-steps-notice" role="status"><p>{combinedNotice(source.combined)}</p></div>
       )}
@@ -1401,7 +1431,8 @@ export default function App() {
       {source && !mining && shownTab === "log" && untimedRowsText(source.untimedRows) && (
         <div className="lifecycle-steps-notice" role="status"><p>{untimedRowsText(source.untimedRows)} The other events opened; correct those times in the file to include them.</p></div>
       )}
-      {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
+      {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} options={source.options} onChange={chooseColumnsAgain} />}
+      {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && (
         <Filters
