@@ -55,10 +55,15 @@ export function withDateTimeColumn(text: string, delimiter: string, columns: Dat
   return lines.join("\n") + "\n";
 }
 
-/** The file with the joined date-and-time column added (read as UTF-8, or as Windows-1252 when it is not UTF-8). */
+/**
+ * The file with the joined date-and-time column added (read as UTF-8, or as
+ * Windows-1252 when it is not UTF-8), a few megabytes at a time: round LM-C6
+ * found the whole-file join of a 108 MB export holding the text three times
+ * over (the file, its records, the joined lines), and a file of a few hundred
+ * megabytes past the browser's longest string.
+ */
 export async function fileWithDateTimeColumn(file: File, delimiter: string, columns: DateTimeColumns): Promise<File> {
-  const text = await (await utf8TableFile(file)).text();
-  return new File([withDateTimeColumn(text, delimiter, columns)], file.name, {type: file.type || "text/csv", lastModified: file.lastModified});
+  return fileRewrittenInPieces(file, (text) => withDateTimeColumn(text, delimiter, columns));
 }
 
 /**
@@ -173,6 +178,15 @@ function completeRecordsEnd(text: string): number {
  * of millions of rows is never one string.
  */
 export async function fileWithReadableTimes(file: File, delimiter: string, column: string, convert: (value: string) => string | null): Promise<File> {
+  return fileRewrittenInPieces(file, (text) => withReadableTimes(text, delimiter, column, convert));
+}
+
+/**
+ * The file (read as UTF-8, or as Windows-1252 when it is not UTF-8) written
+ * through `rewrite` a few megabytes at a time: each piece of whole records goes
+ * through it behind the header line, and the header it writes is kept once.
+ */
+async function fileRewrittenInPieces(file: File, rewrite: (text: string) => string): Promise<File> {
   const reader = (await utf8TableFile(file)).stream().pipeThrough(new TextDecoderStream()).getReader();
   const parts: string[] = [];
   let carry = "", header: string | null = null;
@@ -180,7 +194,7 @@ export async function fileWithReadableTimes(file: File, delimiter: string, colum
     if (!text) return;
     // The header goes through once; later pieces are rows under it.
     const body = header === null ? text : `${header}\n${text}`;
-    const written = withReadableTimes(body, delimiter, column, convert);
+    const written = rewrite(body);
     if (header === null) {
       header = csvRecords(body, false, 1)[0] ?? "";
       parts.push(written);

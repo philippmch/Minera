@@ -2688,6 +2688,15 @@ if(MINERA_BUILD_TESTS)
              COMMAND minera_server_mine_xes_frames_tests $<TARGET_FILE:minera_server>)
     # Review FZ1: Alpha, heuristics and the temporal profile on the same
     # frames; the Polars log skeleton's None label.
+    # Round LM-C6: compressed CSV uploads and XES events without a readable time.
+    add_executable(minera_server_review_lmc6_tests
+      src/backend/tests/test_server_review_lmc6.cpp)
+    target_include_directories(minera_server_review_lmc6_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc6_tests PRIVATE minera::core Threads::Threads)
+    target_compile_features(minera_server_review_lmc6_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc6_tests minera_server)
+    add_test(NAME minera_server_review_lmc6_tests
+             COMMAND minera_server_review_lmc6_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_mine_xes_frames_fz_tests
       src/backend/tests/test_server_mine_xes_frames_fz.cpp)
     target_include_directories(minera_server_mine_xes_frames_fz_tests PRIVATE third_party)

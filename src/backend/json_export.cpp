@@ -4863,7 +4863,16 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
     if (rows.unreadable) {
       out << ", \"example\": ";
       write_json_string(out, rows.example);
-      out << ", \"example_row\": " << rows.example_row;
+      if (!rows.events) out << ", \"example_row\": " << rows.example_row;
+    }
+    // Round LM-C6: an XES log's events left out for their time, with a case
+    // that had one.
+    if (rows.events) {
+      out << ", \"events\": true";
+      if (!rows.example_case.empty()) {
+        out << ", \"example_case\": ";
+        write_json_string(out, rows.example_case);
+      }
     }
     out << '}';
   }

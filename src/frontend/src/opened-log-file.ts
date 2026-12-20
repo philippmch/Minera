@@ -114,18 +114,35 @@ export async function utf8TableFile(file: File): Promise<File> {
   // character takes two bytes, half of them zero, which reads as valid UTF-8
   // (columns not found). Its byte order mark, or zeros in every other byte, tells it apart.
   const utf16 = utf16Order(head);
-  if (utf16) {
-    const text = new TextDecoder(utf16).decode(await file.arrayBuffer());
-    return new File([text.replace(/^\uFEFF/, "")], file.name, {type: file.type || "text/csv"});
-  }
+  if (utf16) return decodedTableFile(file, utf16);
   try {
     // stream: a multi-byte character cut at the end of the slice is not an error.
     new TextDecoder("utf-8", {fatal: true}).decode(head, {stream: true});
     return file;
   } catch {
-    const text = new TextDecoder("windows-1252").decode(await file.arrayBuffer());
-    return new File([text], file.name, {type: file.type || "text/csv"});
+    return decodedTableFile(file, "windows-1252");
   }
+}
+
+/**
+ * The file decoded from `encoding` and written as UTF-8 (without a byte order
+ * mark), piece by piece: round LM-C6, a Windows-1252 export of a few hundred
+ * megabytes no longer becomes one string longer than a browser holds.
+ */
+async function decodedTableFile(file: File, encoding: string): Promise<File> {
+  const parts: string[] = [];
+  if (typeof TextDecoderStream === "undefined" || typeof file.stream !== "function") {
+    parts.push(new TextDecoder(encoding).decode(await file.arrayBuffer()));
+  } else {
+    const reader = file.stream().pipeThrough(new TextDecoderStream(encoding)).getReader();
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      parts.push(value);
+    }
+  }
+  if (parts.length) parts[0] = parts[0].replace(/^\uFEFF/, "");
+  return new File(parts, file.name, {type: file.type || "text/csv"});
 }
 
 /** "utf-16le" or "utf-16be" when the bytes are UTF-16 text (by its byte order mark, or by zero bytes in every other place), else null. */

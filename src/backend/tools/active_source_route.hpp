@@ -370,6 +370,9 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
   };
   const auto flag = [&](bool value) { key += value ? '1' : '0'; };
   flag(xes); flag(allow_legacy_csv_log); flag(xes_legacy_log);
+  // Whether the read left out rows (CSV, round LM-C5) or events (XES, round
+  // LM-C6) without a readable time (csv_untimed_rows.hpp) changes what it holds.
+  flag(minera::csv_drop_unreadable_times());
   if (xes) {
     const auto& x = params.xes;
     key += std::to_string(static_cast<int>(x.variant));
@@ -397,8 +400,6 @@ std::string import_reuse_key(bool xes, bool allow_legacy_csv_log, bool xes_legac
     flag(c.require_timestamp_column); flag(c.has_header); flag(c.trim_fields);
     key += c.delimiter;
     flag(c.allow_case_id_aliases); flag(c.keep_na_first_class_values);
-    // The app's open leaves out rows of unreadable times (round LM-C5).
-    flag(minera::csv_drop_unreadable_times());
     // The legacy-log fallback reads this; a reused source never fell back.
     flag(params.correlation_variants.empty());
   }

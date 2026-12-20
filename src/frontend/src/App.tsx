@@ -216,7 +216,7 @@ export default function App() {
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
-  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]} | null>(null);
+  const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]}} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
   // The Process map's path detail (0-100%); null opens each log at its default (defaultPathDetail).
   const [pathDetail, setPathDetail] = useState<number | null>(null);
@@ -584,7 +584,7 @@ export default function App() {
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
       let sample = isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : textSample !== null && !/^\s*</.test(textSample) ? textSample : null;
       // Round LM-C5: a title or "generated on" line above the header (report exports) is left out, so the header
-      // names the columns.
+      // names the columns. Round LM-C6: so is a row of group titles over the names (two header rows).
       const preamble = sample === null ? null : withoutPreamble(file, sample, file.size > 1 << 16);
       if (preamble) {
         file = opened = keepLeftOutColumns(file, preamble.file);
@@ -609,7 +609,7 @@ export default function App() {
           }
           setPendingSourceFile(null);
           setError(null);
-          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped});
+          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined});
           return;
         }
         const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
@@ -1272,7 +1272,7 @@ export default function App() {
       ocelWorkspace,
     );
   }
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} /> : null;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} /> : null;
   if (!data || !layouts) {
     return (
       <>
@@ -1379,7 +1379,7 @@ export default function App() {
       {shownTab === "dotted" && (
         <main className="layout-log">
           <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} busy={mining} />
-          <DottedChartView data={data} />
+          <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} busy={mining} />
           <PerformanceSpectrumView data={data} />
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>

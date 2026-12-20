@@ -390,8 +390,11 @@ The frontend uploads it to `POST /api/mine`, where the native core picks the
 importer by extension/content, then imports and mines it in memory — the log
 never leaves your machine.
 
-**Size limits.** The server accepts uploads of up to 128 MiB on every route,
-and the browser refuses a larger file before sending it, naming the limit. An
+**Size limits.** The server accepts uploads of up to 128 MiB on every route.
+The app compresses a CSV, TSV, text or plain XES log over that limit before
+the upload (the server inflates a `.csv.gz` log up to the XES ceiling below,
+and the mining memory budget still decides); the browser refuses any other
+larger file, or a log still over the limit compressed, naming the limit. An
 XES document may be up to 256 MiB, plain or after gzip expansion, so a large
 log fits as `.xes.gz`. On a machine with more memory, raise the XES bound
 with the request field `xes_max_decompressed_bytes` or with

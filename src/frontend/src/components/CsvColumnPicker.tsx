@@ -11,6 +11,18 @@ const skippedText = (line: string) => {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 };
 
+/**
+ * Round LM-C6: what became of a row of group titles above the names ("The
+ * group titles above the header (“Planned”, “Actual”) were left out; the
+ * names repeated under them now carry their group: “Planned Start”, ...").
+ */
+export function groupHeaderText(groups: readonly string[], renamed: readonly string[]): string {
+  const list = (items: readonly string[]) => items.map(item => `“${skippedText(item)}”`).join(", ");
+  const titles = groups.length === 1 ? `The group title above the header (${list(groups)}) was left out` : `The group titles above the header (${list(groups)}) were left out`;
+  if (!renamed.length) return `${titles}; the row below names the columns.`;
+  return `${titles}; the names repeated under ${groups.length === 1 ? "it" : "them"} now carry ${groups.length === 1 ? "it" : "their group"}: ${list(renamed.slice(0, 6))}${renamed.length > 6 ? " …" : ""}.`;
+}
+
 /** The roles a CSV column can play when a log is opened, required ones first. */
 export const CSV_PICKER_ROLES = [
   {key: "caseColumn", label: "Case", hint: "groups the events of one case (order, ticket, patient)", required: true, native: ["case_id", "case:concept:name"]},
@@ -72,9 +84,11 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   return picked;
 }
 
-export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false, skippedLines = []}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = false, skippedLines = [], groupTitles}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
   /** Round LM-C5: the title lines found above the header and left out. */
-  skippedLines?: readonly string[]}) {
+  skippedLines?: readonly string[];
+  /** Round LM-C6: the group titles found above the names and left out, and the names that now carry them. */
+  groupTitles?: {groups: readonly string[]; renamed: readonly string[]}}) {
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
   const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
   useEffect(() => {
@@ -107,6 +121,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{file.name} · {preview.names.length} columns</span></div>
     <p>{split && `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `}{guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</p>
+    {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}
     <div className="query-options">
       {CSV_PICKER_ROLES.map(role => <label className="filters-field" key={role.key}><span>{role.label}</span>

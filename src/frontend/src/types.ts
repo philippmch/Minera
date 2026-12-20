@@ -7051,7 +7051,11 @@ export interface TraceSummary {
   run_id?: string;
 }
 
-export interface UntimedRows { missing: number; unreadable: number; example?: string; example_row?: number }
+export interface UntimedRows {
+  missing: number; unreadable: number; example?: string; example_row?: number;
+  /** Round LM-C6: the counts are an XES log's events, with a case that had one. */
+  events?: boolean; example_case?: string;
+}
 
 export function isTraceSummary(value: unknown, traceCount: number, eventCount: number): value is TraceSummary {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;

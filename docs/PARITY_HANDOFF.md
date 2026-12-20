@@ -16069,6 +16069,82 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C6, the import/filter/statistics/export line after LM-C5 (run
+beside LR), walked with Playwright on exports made the way spreadsheets and
+reporting tools write them: a sheet with group titles over the column names
+(as CSV and as an Excel file with merged title cells), a 108 MB and a
+176 MB CSV with the date and the time of day in two columns, and pm4py's
+running example as XES with two dates replaced by "unknown"; and on receipt
+(browsers in UTC and Europe/Berlin).
+
+- Logs over the upload limit. The server takes uploads of up to 128 MiB, so
+  a CSV of a few hundred megabytes could not be opened at all (the message
+  said to compress an XES log), and a 108 MB export with separate date and
+  time columns grew to 150 MB when they were joined and failed the same way
+  (the open looked like it hung: the error went to a page already left). A
+  CSV, TSV, text or plain XES log over the limit is now gzip-compressed in
+  the browser before the upload (`upload-compression.ts`, once per opened
+  file; "orders.csv" goes as "orders.csv.gz"); `/api/mine` inflates a
+  `.csv.gz`/`.tsv.gz`/`.txt.gz` upload up to the XES ceiling
+  (`--max-xes-decompressed-bytes`, 2 GiB) and reads it under its own name,
+  and the mining memory budget still decides (2.1 M events of six columns
+  ask for 12 GB and get MINE_LIMIT on a 16 GB machine; a 176 MB, 630,000-row
+  export with three long text columns opens in 34 s). A log still over the
+  limit compressed says so ("filter or split it").
+- The date+time join and the Unix/zone rewrites run a few megabytes at a
+  time (`fileRewrittenInPieces` in `csv-date-time.ts`), and a Windows-1252
+  or UTF-16 file is decoded piece by piece (`utf8TableFile`): the
+  whole-file join held the text three times over and a file of a few hundred
+  megabytes would pass the browser's longest string.
+- Two header rows. Group titles written once over merged cells ("Case;;
+  Event;;;" above "ID;Costs;Activity;Date;Time;Resource") were read as the
+  header: the picker offered "Case", "Event" and four unnamed columns and the
+  names row became the first event. A row that fills at most half its
+  fields above a row of names (every field filled, no number or date, the
+  rows below of its shape) is left out (`csvGroupHeader` in
+  `csv-preamble.ts`), and a name it repeats is led by its group ("Planned
+  Start", "Actual Start"); the picker says "The group titles above the
+  header (“Case”, “Event”) were left out; the row below names the columns."
+  None of the repository's 66 fixture CSVs is affected; an .xlsx with merged
+  title cells opens the same way.
+- XES events without a readable time. pm4py keeps an event whose date it
+  cannot read (or that has none) without a time, so two "unknown" dates in
+  the running example made the eventually-follows graph fail ("the timestamp
+  column should not contain any empty value"), the performance spectrum
+  answer 400 (KeyError 'time:timestamp') and case 3 lose its end. The app's
+  open now sends `csv_drop_unreadable_times=true` for XES too: the iterparse
+  readers note a top-level date they drop as unreadable, and when the rest of
+  the log has times the events without one are left out (a trace left empty
+  goes with them; `leave_out_untimed_events` in
+  `xes_event_log_importer.cpp`), and the trace summary names them
+  (`"untimed_rows": {"missing": 1, "unreadable": 2, "example": "unknown",
+  "events": true, "example_case": "1"}`): "2 events of the log were left out
+  because their time is not a date (like “unknown” in case “3”)." A log
+  without any time keeps its events; the default and the reference forms
+  are unchanged. LR's reuse of an upload's read (`import_reuse_key`) now
+  counts this setting among the read controls.
+- A time frame picked on the dotted chart: a press and drag across the dots
+  picks any stretch of time, to the minute ("2011-02-20 14:45 to
+  2011-05-29 13:02: 2,093 events, 359 cases active (329 of them started and
+  finished in it)"), with the same two Keep buttons as Work over time; the
+  counts are those of the whole minutes sent to the Filters panel, so the
+  kept log matches them (receipt, Berlin time: 2,093 events / 359 cases;
+  UTC: 195 cases).
+
+Checked, no change: the column guess on "Planned/Actual Start/End" takes the
+first pair (Planned) as start and end; a user picks Actual in the picker.
+
+Checks: vitest 11,102/11,102 (282 files) incl. `tests/usability-lmc6.test.ts`;
+tsc clean; full build + ctest 811/811 incl. `minera_server_review_lmc6_tests`
+(on the tree rebased onto LR af70937); fixture replay 2,673 unchanged.
+Harness: `review-harness/round-lm-c6/round-lm-c6.tgz`.
+
+Ideas for LM-C7: business hours on the log's clock for offset logs (still
+UTC hours), the column guess preferring "Actual"/"End" names over
+"Planned", Excel files over the upload limit (the sheet is converted to CSV
+in the browser, then compressed: check a 150 MB .xlsx), the memory estimate
+for wide text columns (12 GB asked for 2.1 M six-column events).
+
 Round LM-C5, the import/filter/statistics/export line after LM-C4 (run
 beside LR), walked with Playwright on pm4py's receipt (XES; browsers in UTC
 and Europe/Berlin), its interval log, and CSVs made from them the way

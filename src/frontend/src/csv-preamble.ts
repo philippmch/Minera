@@ -5,6 +5,7 @@
 // unnamed columns and the log could not open. The lines above the header are
 // found here and left out before the log is opened.
 import {csvHeaderNames, csvRecords} from "./app-logic";
+import {looksLikeDate} from "./csv-column-guess";
 
 const DELIMITERS = [",", ";", "\t", "|"] as const;
 const filled = (row: readonly string[]) => row.filter(cell => cell.trim() !== "").length;
@@ -41,21 +42,90 @@ export function csvPreambleRecords(records: readonly string[]): {count: number; 
   return {count: 0, delimiter: ","};
 }
 
+// Round LM-C6: sheets saved as CSV often carry two header rows, group titles
+// written once over merged cells ("Case", "", "Event", "", "") above the
+// field names ("ID", "Costs", "Activity", "Date", "Resource"). The group row
+// was read as the header, so the picker offered "Case", "Event" and unnamed
+// columns, and the names row became the first event.
+const NUMBER_LIKE = /^[+-]?[\d.,\s]+%?$/;
+
+export interface CsvGroupHeader {
+  delimiter: string;
+  /** The group titles, in order. */
+  groups: string[];
+  /** The column names, a repeated one led by its group ("Planned Start", "Actual Start"). */
+  names: string[];
+  /** The names that now carry their group. */
+  renamed: string[];
+}
+
+/**
+ * The header of records that start (at `at`) with a row of group titles over
+ * a row of names: the title row fills at most half of its fields, the names
+ * row fills every field with text that is neither a number nor a date, and
+ * the rows below have its shape. Null otherwise.
+ */
+export function csvGroupHeader(records: readonly string[], at = 0): CsvGroupHeader | null {
+  if (records.length < at + 3) return null;
+  for (const delimiter of DELIMITERS) {
+    const top = csvHeaderNames(records[at], delimiter), row = csvHeaderNames(records[at + 1], delimiter);
+    if (row.length < 2 || top.length !== row.length) continue;
+    const titled = filled(top);
+    if (titled < 1 || titled * 2 > top.length) continue;
+    const names = row.map(name => name.trim());
+    if (names.some(name => name === "" || NUMBER_LIKE.test(name) || looksLikeDate(name))) continue;
+    if (top.some((title, i) => title.trim() !== "" && title.trim() === names[i])) continue;
+    const data = records.slice(at + 2, at + 22).map(record => csvHeaderNames(record, delimiter));
+    if (data.filter(cells => cells.length === row.length).length < Math.max(1, data.length * 0.8)) continue;
+    // A title spans the columns to its right up to the next one (a merged cell).
+    let group = "";
+    const spans = top.map(title => (group = title.trim() || group));
+    const count = new Map<string, number>();
+    for (const name of names) count.set(name.toLowerCase(), (count.get(name.toLowerCase()) ?? 0) + 1);
+    const renamed: string[] = [];
+    const merged = names.map((name, i) => {
+      if ((count.get(name.toLowerCase()) ?? 0) < 2 || !spans[i]) return name;
+      renamed.push(`${spans[i]} ${name}`);
+      return `${spans[i]} ${name}`;
+    });
+    return {delimiter, groups: top.map(title => title.trim()).filter(title => title !== ""), names: merged, renamed};
+  }
+  return null;
+}
+
+const csvField = (value: string, delimiter: string) =>
+  value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
 /**
  * The lines above a CSV file's header, and the file without them (a slice of
  * the same bytes; the file is UTF-8 as opened), or null when its first line is
- * the header.
+ * the header. Round LM-C6: a row of group titles over the names is left out as
+ * well (`groups`), and a name it repeats is led by its group.
  */
-export function withoutPreamble(file: File, sample: string, truncated: boolean): {file: File; skipped: string[]} | null {
-  const records = csvRecords(sample, truncated, 42);
+export function withoutPreamble(file: File, sample: string, truncated: boolean): {file: File; skipped: string[]; groups?: string[]; renamed?: string[]} | null {
+  const records = csvRecords(sample, truncated, 44);
   const {count} = csvPreambleRecords(records);
-  if (!count) return null;
-  // Where the header record starts in the sample: past each skipped record (blank lines between them included).
+  const grouped = csvGroupHeader(records, count);
+  if (!count && !grouped) return null;
+  // Where a record ends in the sample: past each earlier record (blank lines between them included).
+  const ends: number[] = [];
   let at = 0;
-  for (let i = 0; i < count; i += 1) at = sample.indexOf(records[i], at) + records[i].length;
-  const start = sample.indexOf(records[count], at);
+  for (let i = 0; i <= count + 1 && i < records.length; i += 1) {
+    const start = sample.indexOf(records[i], at);
+    if (start < 0) return null;
+    at = start + records[i].length;
+    ends.push(at);
+  }
+  const skipped = records.slice(0, count).map(record => record.replace(/^\uFEFF/, "")).filter(record => /[^\s,;|]/.test(record));
+  const options = {type: file.type || "text/csv", lastModified: file.lastModified};
+  if (grouped) {
+    // The group row and the names row give way to one header line; the rows follow from the next line break on.
+    const bytes = new TextEncoder().encode(sample.slice(0, ends[count + 1])).length;
+    const header = grouped.names.map(name => csvField(name, grouped.delimiter)).join(grouped.delimiter);
+    return {file: new File([header, file.slice(bytes)], file.name, options), skipped, groups: grouped.groups, renamed: grouped.renamed};
+  }
+  const start = sample.indexOf(records[count], ends[count - 1]);
   if (start < 0) return null;
   const bytes = new TextEncoder().encode(sample.slice(0, start)).length;
-  const skipped = records.slice(0, count).map(record => record.replace(/^\uFEFF/, "")).filter(record => /[^\s,;|]/.test(record));
-  return {file: new File([file.slice(bytes)], file.name, {type: file.type || "text/csv", lastModified: file.lastModified}), skipped};
+  return {file: new File([file.slice(bytes)], file.name, options), skipped};
 }

@@ -3,6 +3,7 @@ import {hasExactFilters,exactFilterFields,appendExactFilterFiles,readExactFilter
 import {hasExactKnowledge,exactKnowledgeQuery,requestExactKnowledge,type ExactKnowledgeRequest,type ExactKnowledgeEnvelope,type KnowledgeRequest} from "./exact-knowledge";
 import {requireExactOtgEnvelope,OTG_THRESHOLD_FIELD,appendOtgThresholds,otgThresholdQueryText,validateOtgThresholdOptions,bindOtgConformanceMetadata} from "./otg-thresholds";
 import {parseNativeJson} from "./native-json";
+import {uploadableFile} from "./upload-compression";
 import { appendOcpnDiscoveryFlags, type OcpnDiscoveryFlags } from "./ocpn-discovery-options";
 import {discoveryStringVectorJson, type DiscoveryNativeString} from "./discovery-string-vectors";
 import {
@@ -1765,9 +1766,12 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
 export const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
 
 /** The message for an upload over MAX_UPLOAD_BYTES, naming the limit. */
-export function uploadTooLargeMessage(size?: number): string {
+export function uploadTooLargeMessage(size?: number, compressed = false): string {
   const limit = `${MAX_UPLOAD_BYTES / (1024 * 1024)} MiB`;
   const actual = size === undefined ? "" : ` (${(size / (1024 * 1024)).toFixed(1)} MiB)`;
+  // Round LM-C6: CSV and XES logs over the limit are compressed before the upload; one still over it is too
+  // large to send.
+  if (compressed) return `the log is still larger than the ${limit} upload limit of the Minera backend once compressed${actual}; filter or split it (fewer cases or a shorter period) before opening it`;
   return `the upload${actual} is larger than the ${limit} limit of the Minera backend; compress an XES log as .xes.gz, which Minera reads directly`;
 }
 
@@ -1850,10 +1854,13 @@ export const GZIP_XES_CEILING_BYTES = 2147483648;
  * mine. A server started with a lower ceiling gets the request default again.
  */
 export async function mineActiveDataset(
-  file: File,
+  original: File,
   options: MineOptions & MineResponseOptions = {},
   signal?: AbortSignal,
 ): Promise<ActiveDatasetResult> {
+  // Round LM-C6: a CSV or XES log over the upload limit goes compressed ("orders.csv.gz"); the backend inflates it.
+  // An exact native-control mine keeps the file as the user gave it.
+  const file = hasExactFilters(options) ? original : await uploadableFile(original, MAX_UPLOAD_BYTES, signal);
   const raise = /\.xes\.gz$/i.test(file.name) && options.xesMaxDecompressedBytes === undefined && !hasExactFilters(options) && options.miningInputFormat !== "table";
   if (!raise) return mineActiveDatasetOnce(file, options, signal);
   try {
@@ -1875,7 +1882,8 @@ export function keepsXesOffsets(fileName: string, options: MineOptions & MineRes
  * file, and to name the rows left out for their time (round LM-C5).
  */
 export function dropsUnreadableTimes(fileName: string, options: MineOptions & MineResponseOptions): boolean {
-  return !/\.(xes(\.gz)?|json|jsonocel)$/i.test(fileName) && !hasExactFilters(options) && options.miningInputFormat !== "table";
+  // Round LM-C6: XES logs too (an event whose date is missing or unreadable is left out when the others have times).
+  return !/\.(json|jsonocel)$/i.test(fileName) && !hasExactFilters(options) && options.miningInputFormat !== "table";
 }
 
 async function mineActiveDatasetOnce(
@@ -1883,7 +1891,7 @@ async function mineActiveDatasetOnce(
   options: MineOptions & MineResponseOptions = {},
   signal?: AbortSignal,
 ): Promise<ActiveDatasetResult> {
-  if (file.size > MAX_UPLOAD_BYTES) throw new Error(uploadTooLargeMessage(file.size));
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
   const form = new FormData();
   if (hasExactFilters(options)) form.append("log", file); else form.append("log", file, file.name);
   const fields = mineFormEntries({...options, miningRequestId: options.miningRequestId ?? crypto.randomUUID()});

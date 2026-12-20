@@ -5,7 +5,8 @@
 
 namespace minera {
 
-// Round LM-C5: the rows a CSV import left out for their time. pm4py's
+// Round LM-C5: the rows a CSV import left out for their time (since LM-C6
+// also the events an XES import left out for theirs). pm4py's
 // format_dataframe drops a row whose timestamp is empty or NA once the
 // column holds dates (silently), and refuses the whole file when one cell
 // cannot be read as a date ("unknown", "TBD", "0000-00-00"), so a log of
@@ -20,6 +21,11 @@ struct CsvUntimedRows {
   // errors count them).
   std::string example;
   std::size_t example_row = 0;
+  // Round LM-C6: the counts are an XES log's events (the same scope leaves
+  // out an event whose time is missing or unreadable when the rest of the
+  // log has times), and a case that had one.
+  bool events = false;
+  std::string example_case;
 };
 
 // While alive on this thread (the app's open sends

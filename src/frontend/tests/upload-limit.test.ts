@@ -14,7 +14,8 @@ describe("upload size limit", () => {
   it("refuses an oversized file before uploading it", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    const file = new File(["x"], "big.xes");
+    // Round LM-C6: a CSV or XES log over the limit is compressed first; another file is refused as it stands.
+    const file = new File(["x"], "big.json");
     Object.defineProperty(file, "size", {value: MAX_UPLOAD_BYTES + 1});
     await expect(mineActiveDataset(file)).rejects.toThrow("128 MiB limit");
     expect(fetch).not.toHaveBeenCalled();

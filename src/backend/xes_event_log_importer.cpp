@@ -1,6 +1,7 @@
 #include "minera/xes_event_log_importer.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/cancellation.hpp"
+#include "minera/csv_untimed_rows.hpp"
 
 #include "gzip_codec.hpp"
 #include "python_isoformat.hpp"
@@ -296,6 +297,11 @@ double python_float_value(std::string_view text, std::string* canonical) {
 
 // Round LM-C4: set while an import asked for XesImportOptions::keep_offsets.
 thread_local bool g_keep_date_offsets = false;
+
+// Round LM-C6: while the app's open asked to leave out events whose time
+// cannot be read (csv_untimed_rows.hpp), the dates an iterparse reader drops
+// as unreadable at the top level of the element being read (key, text).
+thread_local std::vector<std::pair<std::string, std::string>>* g_unreadable_dates = nullptr;
 
 struct KeepDateOffsetsScope {
   bool saved = g_keep_date_offsets;
@@ -872,6 +878,8 @@ std::optional<EventAttribute> parse_attribute_node(
       // The iterparse readers drop a value they cannot convert, with its
       // nested children, and keep the rest of the event.
       if (!iterparse_family) throw;
+      if (g_unreadable_dates && depth == 0 && *kind == AttributeKind::kDate)
+        g_unreadable_dates->emplace_back(*key, result.value);
       skip_element(parser, start);
       return std::nullopt;
     }
@@ -1308,11 +1316,76 @@ std::string_view xes_import_variant_name(XesImportVariant variant) {
   throw std::invalid_argument("XES import: unsupported parser variant");
 }
 
+// Round LM-C6: removes the events without a readable time from a log in
+// which some event has one, and records how many had none and how many had
+// text that is not a date (csv_untimed_rows_record); a trace left without
+// events goes with them. A log without any time is left as it is.
+static void leave_out_untimed_events(EventLog& log, const std::unordered_set<std::size_t>& unreadable,
+                                     const std::string& example) {
+  const auto timed = [](const Event& event) { return event.timestamp_state == FirstClassAttributeState::kPresent; };
+  bool any_timed = false, any_untimed = false;
+  for (const auto& trace : log.traces)
+    for (const auto& event : trace.events) (timed(event) ? any_timed : any_untimed) = true;
+  if (!any_timed || !any_untimed) return;
+  std::size_t missing = 0, unreadable_count = 0;
+  std::string example_case;
+  std::vector<bool> emptied(log.traces.size(), false);
+  for (std::size_t index = 0; index < log.traces.size(); ++index) {
+    auto& trace = log.traces[index];
+    const auto before = trace.events.size();
+    std::erase_if(trace.events, [&](const Event& event) {
+      if (timed(event)) return false;
+      if (unreadable.contains(event.input_order)) {
+        if (unreadable_count++ == 0) example_case = trace.case_id;
+      } else {
+        if (missing++ == 0 && unreadable.empty()) example_case = trace.case_id;
+      }
+      return true;
+    });
+    emptied[index] = before && trace.events.empty();
+  }
+  std::size_t kept = 0;
+  for (std::size_t index = 0; index < log.traces.size(); ++index)
+    if (!emptied[index]) {
+      if (kept != index) log.traces[kept] = std::move(log.traces[index]);
+      ++kept;
+    }
+  log.traces.resize(kept);
+  if (auto* record = csv_untimed_rows_record()) {
+    record->events = true;
+    record->missing += missing;
+    record->unreadable += unreadable_count;
+    if (record->example.empty() && unreadable_count) record->example = example;
+    if (record->example_case.empty()) record->example_case = example_case;
+  }
+}
+
 static EventLog import_xes_impl(
     std::istream& input,
     const XesImportOptions& options, XesImportResult* raw_result = nullptr) {
   validate_variant(options.variant);
   const KeepDateOffsetsScope keep_offsets(options.keep_offsets);
+  // Round LM-C6: the app's open leaves out an event whose time is missing or
+  // cannot be read ("unknown", "31.02.2024") when the rest of the log has
+  // times, as it leaves out such CSV rows, and names them; pm4py keeps the
+  // event without a time, and the timing views then fail ("the timestamp
+  // column should not contain any empty value"). Only the iterparse readers,
+  // which drop an unreadable date (the others refuse the file).
+  const bool drop_untimed = csv_drop_unreadable_times() &&
+      (options.variant == XesImportVariant::kIterparse ||
+       options.variant == XesImportVariant::kIterparseMemoryCompressed ||
+       options.variant == XesImportVariant::kIterparse20);
+  std::vector<std::pair<std::string, std::string>> unreadable_dates;
+  struct UnreadableDatesScope {
+    std::vector<std::pair<std::string, std::string>>* saved = g_unreadable_dates;
+    explicit UnreadableDatesScope(std::vector<std::pair<std::string, std::string>>* dates) { g_unreadable_dates = dates; }
+    ~UnreadableDatesScope() { g_unreadable_dates = saved; }
+    UnreadableDatesScope(const UnreadableDatesScope&) = delete;
+    UnreadableDatesScope& operator=(const UnreadableDatesScope&) = delete;
+  } unreadable_dates_scope(drop_untimed ? &unreadable_dates : g_unreadable_dates);
+  // Events (by input order) whose time was unreadable, and the first such text.
+  std::unordered_set<std::size_t> unreadable_events;
+  std::string unreadable_example;
   const auto apply_extension_override = [&](EventLog& output) {
     if (!options.conversion_extensions) return;
     output.metadata.extensions.clear();
@@ -1515,6 +1588,20 @@ static EventLog import_xes_impl(
       if (record_positions) current_event.first_class_source_positions[role] = position;
     }
     event_slots.clear();
+    if (drop_untimed) {
+      if (current_event.timestamp_state != FirstClassAttributeState::kPresent) {
+        // An empty date is a missing time; any other text that is no date is unreadable.
+        const auto found = std::find_if(unreadable_dates.begin(), unreadable_dates.end(), [&](const auto& date) {
+          return selector_match_rank(date.first, options.timestamp_attribute) != 0 &&
+                 date.second.find_first_not_of(" \t\r\n") != std::string::npos;
+        });
+        if (found != unreadable_dates.end()) {
+          unreadable_events.insert(input_order);
+          if (unreadable_example.empty()) unreadable_example = found->second;
+        }
+      }
+      unreadable_dates.clear();
+    }
     current_event.input_order = input_order++;
     // The selected cells were moved out above; drop the spare capacity the
     // attribute list grew while reading (round KJ: on a 97 MB log about a
@@ -1594,6 +1681,7 @@ static EventLog import_xes_impl(
         if (options.variant == XesImportVariant::kRustXes && token.self_closing)
           throw std::invalid_argument("RUSTXES: Empty event not handled?!");
         in_event = true;
+        unreadable_dates.clear();
       } else if (!in_trace && parent == "log" && element == "extension") {
         // Keep declarations in document order.  Missing optional values are
         // represented as empty strings so a permissive read does not discard
@@ -1735,6 +1823,8 @@ static EventLog import_xes_impl(
     }
   }
   throw_if_cancelled(options.cancelled, kCancelled);
+
+  if (drop_untimed) leave_out_untimed_events(log, unreadable_events, unreadable_example);
 
   if (options.require_timestamp && !saw_timestamp) {
     throw std::runtime_error(

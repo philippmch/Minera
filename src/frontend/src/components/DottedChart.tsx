@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { buildDottedChart, type DottedChart } from "../dotted-chart";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { clockCaption, clockDay, dataClock } from "../log-clock";
+import { clockCaption, clockDay, clockInputValue, clockText, dataClock, wallInputWithOffset } from "../log-clock";
+import type { TimeFilterMode } from "../api";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 
 const WIDTH = 880;
@@ -120,11 +121,51 @@ function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | nul
   return chart && image?.chart === chart && image.focus === focus ? image.url : undefined;
 }
 
-interface DottedChartViewProps {
-  data: MineraExport;
+/**
+ * Round LM-C6: the instant at a share (0..1) of the chart's width, so a drag
+ * across the dots reads as a time frame.
+ */
+export function dottedTimeAt(chart: Pick<DottedChart, "minTime" | "maxTime">, share: number): number {
+  const clamped = Math.min(1, Math.max(0, share));
+  return chart.minTime + clamped * (chart.maxTime - chart.minTime);
 }
 
-export function DottedChartView({ data }: DottedChartViewProps) {
+/**
+ * Round LM-C6: what a dragged time frame holds: its events, the cases with an
+ * event in it and the cases wholly inside it (first and last event in it).
+ */
+export function dottedRangeCounts(chart: Pick<DottedChart, "events" | "rowCount">, from: number, to: number): { events: number; touching: number; inside: number } {
+  const low = Math.min(from, to), high = Math.max(from, to);
+  const first = new Array<number>(chart.rowCount).fill(Infinity), last = new Array<number>(chart.rowCount).fill(-Infinity);
+  const hit = new Uint8Array(chart.rowCount);
+  let events = 0;
+  for (const event of chart.events) {
+    if (event.time < first[event.row]) first[event.row] = event.time;
+    if (event.time > last[event.row]) last[event.row] = event.time;
+    if (event.time >= low && event.time <= high) { events++; hit[event.row] = 1; }
+  }
+  let touching = 0, inside = 0;
+  for (let row = 0; row < chart.rowCount; row++) {
+    if (!hit[row]) continue;
+    touching++;
+    if (first[row] >= low && last[row] <= high) inside++;
+  }
+  return { events, touching, inside };
+}
+
+const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
+
+interface DottedChartViewProps {
+  data: MineraExport;
+  /**
+   * Round LM-C6: filter the log to a time frame dragged across the chart, as
+   * the Filters panel's time frame (From/To on the log's clock) and what it keeps.
+   */
+  onKeep?: (from: string, to: string, mode: TimeFilterMode) => void;
+  busy?: boolean;
+}
+
+export function DottedChartView({ data, onKeep, busy = false }: DottedChartViewProps) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   const chart = useMemo(() => buildDottedChart(traces), [traces]);
@@ -134,6 +175,10 @@ export function DottedChartView({ data }: DottedChartViewProps) {
   useEffect(() => setFocus(null), [chart]);
   const raster = chart.events.length > DOTTED_SVG_LIMIT;
   const image = useDottedRaster(raster ? chart : null, palette, focus);
+  // Round LM-C6: a press and drag across the dots picks a time frame (shares of the plot's width).
+  const [picked, setPicked] = useState<readonly [number, number] | null>(null);
+  const dragging = useRef(false);
+  useEffect(() => setPicked(null), [chart]);
 
   if (load.status === "loading" || load.status === "error" || (load.status === "unavailable" && !!data.trace_summary)) {
     return (
@@ -162,6 +207,38 @@ export function DottedChartView({ data }: DottedChartViewProps) {
 
   const { height, x, y } = dottedGeometry(chart);
   const day = (time: number) => clockDay(clock, time);
+  const shareAt = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const svgX = box.width > 0 ? ((event.clientX - box.left) / box.width) * WIDTH : PAD;
+    return (svgX - PAD) / (WIDTH - 2 * PAD);
+  };
+  const press = onKeep ? (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.button !== 0) return;
+    const share = Math.min(1, Math.max(0, shareAt(event)));
+    dragging.current = true;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setPicked([share, share]);
+  } : undefined;
+  const move = onKeep ? (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (!dragging.current) return;
+    const share = Math.min(1, Math.max(0, shareAt(event)));
+    setPicked(current => current ? [current[0], share] : [share, share]);
+  } : undefined;
+  const release = onKeep ? () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    // A click (no real drag) lets the pick go.
+    // A new tuple, so the pick shows even when the last move left it as it was.
+    setPicked(current => current && Math.abs(current[1] - current[0]) * (WIDTH - 2 * PAD) >= 3 ? [current[0], current[1]] : null);
+  } : undefined;
+  const pick = picked && !dragging.current && onKeep ? (() => {
+    // Whole minutes, as the time frame goes to the Filters panel, so the counts are what it keeps.
+    const low = Math.floor(dottedTimeAt(chart, Math.min(...picked)) / 60_000) * 60_000;
+    const high = Math.ceil(dottedTimeAt(chart, Math.max(...picked)) / 60_000) * 60_000;
+    const counts = dottedRangeCounts(chart, low, high);
+    const from = clockInputValue(clock, low, "down"), to = clockInputValue(clock, high, "up");
+    return { counts, from, to, label: `${clockText(clock, low, "minute")} to ${clockText(clock, high, "minute")}` };
+  })() : null;
 
   return (
     <section className="panel reveal dotted-panel">
@@ -173,10 +250,14 @@ export function DottedChartView({ data }: DottedChartViewProps) {
         </span>
       </div>
       <svg
-        className="dotted-chart"
+        className={onKeep ? "dotted-chart dotted-pickable" : "dotted-chart"}
         viewBox={`0 0 ${WIDTH} ${height}`}
         role="img"
         aria-label="Events plotted over time, one row per case"
+        onPointerDown={press}
+        onPointerMove={move}
+        onPointerUp={release}
+        onPointerCancel={release}
       >
         {raster
           ? image && <image href={image} x={0} y={0} width={WIDTH} height={height} preserveAspectRatio="none" />
@@ -190,12 +271,32 @@ export function DottedChartView({ data }: DottedChartViewProps) {
                 fillOpacity={DOT_OPACITY}
               />
             ))}
+        {picked && (
+          <rect className="work-selection" x={PAD + Math.min(...picked) * (WIDTH - 2 * PAD)} y={0}
+            width={Math.max(1, Math.abs(picked[1] - picked[0]) * (WIDTH - 2 * PAD))} height={height} />
+        )}
       </svg>
       <div className="dotted-axis">
         {[0, 0.25, 0.5, 0.75, 1].map((share) => day(chart.minTime + share * (chart.maxTime - chart.minTime)))
           .filter((label, i, all) => i === 0 || label !== all[i - 1])
           .map((label, i) => <span key={i}>{label}</span>)}
       </div>
+      {onKeep && !pick && <p className="work-readout">Press and drag across the dots to keep only that time.</p>}
+      {pick && onKeep && (
+        <div className="work-pick" role="region" aria-label="Picked time frame">
+          <p>
+            <strong>{pick.label}</strong>: {counted(pick.counts.events, "event")}, {counted(pick.counts.touching, "case")} active
+            {pick.counts.inside !== pick.counts.touching ? <> ({numberFormat.format(pick.counts.inside)} of them started and finished in it)</> : null}.
+          </p>
+          <div className="query-actions">
+            <button className="btn-open" disabled={busy || pick.counts.touching === 0} onClick={() => onKeep(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "traces_intersecting")}
+              title="Keep every case with an event in this time frame, with all its events">Keep the {numberFormat.format(pick.counts.touching)} cases active in it</button>
+            <button className="btn-ghost" disabled={busy || pick.counts.events === 0} onClick={() => onKeep(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "events")}
+              title="Keep only the events in this time frame (cases are cut at its edges)">Keep only the events in it</button>
+            <button className="btn-ghost" onClick={() => setPicked(null)}>Clear</button>
+          </div>
+        </div>
+      )}
       {raster && (
         <p className="empty-note dotted-raster-note" role="status">
           {image

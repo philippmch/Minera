@@ -320,6 +320,18 @@ using minera::looks_like_xes;
 constexpr std::size_t kMaxRequestPayloadBytes = 128u * 1024u * 1024u;
 constexpr std::size_t kMaxResponseBytes = 128u * 1024u * 1024u;
 
+// Round LM-C6: the name a compressed CSV/TSV/TXT log upload is read under
+// ("orders.csv.gz" -> "orders.csv"), or nothing for any other name.
+std::optional<std::string> gzip_table_upload_name(std::string_view name) {
+  if (name.size() < 7) return std::nullopt;
+  std::string lower(name);
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  for (const char* suffix : {".csv.gz", ".tsv.gz", ".txt.gz"})
+    if (lower.ends_with(suffix)) return std::string(name.substr(0, name.size() - 3));
+  return std::nullopt;
+}
+
 bool has_table_column(const minera::EventTable& table, std::string_view column) {
   return std::find(table.columns.begin(), table.columns.end(), column) !=
          table.columns.end();
@@ -5976,6 +5988,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // The upload is read in place: a copy would hold the file twice.
     const std::string* csv = &request.body;
     std::string dataset = "event log";
+    std::string inflated_upload;
     minera::MineParams params;
 
     if (request.is_multipart_form_data()) {
@@ -5990,6 +6003,21 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       const auto& file = request.files.find("log")->second;
       csv = &file.content;
       if (!file.filename.empty()) dataset = file.filename;
+      // Round LM-C6: the app compresses a CSV log over the upload limit
+      // (128 MiB) and names it "<name>.csv.gz", so a log of a few hundred
+      // megabytes opens at all. It is inflated here, up to the XES ceiling
+      // (--max-xes-decompressed-bytes), and read under its own name.
+      if (const auto plain = gzip_table_upload_name(dataset); plain && minera::detail::is_gzip_data(*csv)) {
+        try {
+          inflated_upload = minera::detail::gzip_decompress(*csv, minera::xes_decompressed_ceiling());
+        } catch (const minera::detail::GzipOutputLimitError&) {
+          throw std::invalid_argument(
+              "the compressed CSV is larger than " + std::to_string(minera::xes_decompressed_ceiling() >> 20) +
+              " MiB once inflated; start minera_server with --max-xes-decompressed-bytes to allow more");
+        }
+        csv = &inflated_upload;
+        dataset = *plain;
+      }
 
       params = minera::parse_mine_params(
           [&](std::string_view name) {

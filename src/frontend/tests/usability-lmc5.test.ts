@@ -175,8 +175,9 @@ describe("rows left out for their time (round LM-C5)", () => {
   it("is asked for on CSV-like opens only", () => {
     expect(dropsUnreadableTimes("tickets.csv", {})).toBe(true);
     expect(dropsUnreadableTimes("sheet.xlsx.csv", {})).toBe(true);
-    expect(dropsUnreadableTimes("receipt.xes", {})).toBe(false);
-    expect(dropsUnreadableTimes("log.xes.gz", {})).toBe(false);
+    // Round LM-C6: XES logs too (their events without a readable time are left out and named).
+    expect(dropsUnreadableTimes("receipt.xes", {})).toBe(true);
+    expect(dropsUnreadableTimes("log.xes.gz", {})).toBe(true);
     expect(dropsUnreadableTimes("table.json", {})).toBe(false);
     expect(dropsUnreadableTimes("tickets.csv", { miningInputFormat: "table" })).toBe(false);
   });
