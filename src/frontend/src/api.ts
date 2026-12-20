@@ -450,6 +450,19 @@ export interface FilterOptions extends LtlFilterOptions {
    * of a period ("March 2024 or April 2024"); not sent.
    */
   attributeValuesText?: string;
+  /**
+   * Round LM-C17: with attributeKey in "traces" mode, only this activity's
+   * events decide ("cases where Approve was done by Team North").
+   */
+  attributeActivity?: string;
+  /**
+   * Round LM-C17: cases picked by their id (cases that ended after their due
+   * date), kept or left out; the texts name them in words (not sent).
+   */
+  keepCaseIds?: string[];
+  removeCaseIds?: string[];
+  keepCaseIdsText?: string;
+  removeCaseIdsText?: string;
   /** Inclusive numeric range over one generic event attribute. */
   numericAttributeKey?: string;
   numericAttributeMin?: number;
@@ -968,7 +981,13 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
       add("remove_attribute_values_json", JSON.stringify(options.removeAttributeValues));
     if (options.attributeMode)
       add("attribute_mode", options.attributeMode);
+    if (options.attributeActivity && options.attributeMode === "traces")
+      add("attribute_activity", options.attributeActivity);
   }
+  if (options.keepCaseIds?.length)
+    add("keep_case_ids_json", JSON.stringify(options.keepCaseIds));
+  if (options.removeCaseIds?.length)
+    add("remove_case_ids_json", JSON.stringify(options.removeCaseIds));
   if (options.caseAttributeKey) {
     add("case_attribute_key", options.caseAttributeKey);
     if (options.keepCaseAttributeValues?.length)

@@ -32,6 +32,8 @@ struct AttributeMatcher {
   std::string key;
   std::unordered_set<std::string> keep;
   std::unordered_set<std::string> remove;
+  // Trace mode only: when set, only this activity's events are read.
+  std::string activity;
 
   [[nodiscard]] bool active() const { return !key.empty(); }
 
@@ -86,6 +88,7 @@ struct AttributeMatcher {
     bool kept_value_seen = false;
     bool key_seen = false;
     for (const auto& event : trace.events) {
+      if (!activity.empty() && event.activity != activity) continue;
       const auto* value = dataframe_cell::row_value(trace, event, key);
       if (value == nullptr) continue;
       key_seen = true;
@@ -1145,12 +1148,22 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
 
   const AttributeMatcher attribute{options.attribute_key,
                                    to_set(options.keep_attribute_values),
-                                   to_set(options.remove_attribute_values)};
+                                   to_set(options.remove_attribute_values),
+                                   options.attribute_activity};
   if (!attribute.active() &&
       (!attribute.keep.empty() || !attribute.remove.empty())) {
     throw std::invalid_argument(
         "attribute filter: value lists require an attribute key");
   }
+  if (!options.attribute_activity.empty() &&
+      (!attribute.active() ||
+       options.attribute_mode != AttributeFilterMode::traces)) {
+    throw std::invalid_argument(
+        "attribute filter: a step (attribute_activity) needs an attribute key "
+        "and whole cases (attribute_mode traces)");
+  }
+  const auto keep_case_ids = to_set(options.keep_case_ids);
+  const auto remove_case_ids = to_set(options.remove_case_ids);
   const AttributeMatcher* event_attribute =
       attribute.active() && options.attribute_mode == AttributeFilterMode::events
           ? &attribute
@@ -1203,7 +1216,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   const AttributeMatcher case_attribute{
       options.case_attribute_key,
       to_set(options.keep_case_attribute_values),
-      to_set(options.remove_case_attribute_values)};
+      to_set(options.remove_case_attribute_values), {}};
   if (!case_attribute.active() &&
       (!case_attribute.keep.empty() || !case_attribute.remove.empty())) {
     throw std::invalid_argument(
@@ -1292,6 +1305,8 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   between_input.dataframe_columns = log.dataframe_columns;
   for (std::size_t trace_index = 0; trace_index < log.traces.size(); ++trace_index) {
     const auto& trace = log.traces[trace_index];
+    if (!keep_case_ids.empty() && !keep_case_ids.count(trace.case_id)) continue;
+    if (!remove_case_ids.empty() && remove_case_ids.count(trace.case_id)) continue;
     if (case_attribute.active() && !case_attribute.keeps_case(trace)) {
       continue;
     }

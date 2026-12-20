@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { parseInstant } from "./log-clock";
+import { clockWall, logClock, parseInstant } from "./log-clock";
 import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
@@ -18,6 +18,14 @@ export interface AttributeValueRow {
   band?: { min: number; max: number };
   /** Round LM-C16: a month, quarter or year of a date column, and the values written in it (what Keep sends). */
   period?: { members: string[] };
+  /**
+   * Round LM-C17: cases picked from the cases themselves (those that ended
+   * after their due date), sent by id; `text` names them ("cases that ended
+   * after their Due date").
+   */
+  picked?: { ids: string[]; text: string };
+  /** Round LM-C17: how long past their date the picked cases typically ended (median, seconds). */
+  lateBy?: number | null;
   /** Cases with the value at least once. */
   cases: number;
   events: number;
@@ -310,7 +318,122 @@ function datePeriods(key: string, level: "case" | "event", texts: readonly strin
   return { values, more, period };
 }
 
-export type BreakdownFilterRequest = { key: string; level: "case" | "event"; keep: boolean; row: AttributeValueRow };
+/**
+ * Round LM-C17: a date's wall clock in ms (its fields read as UTC), as
+ * written: a date alone stands for the end of its day ("due on 14 March" is
+ * met by a case ending that evening). Null when the text is not a date.
+ */
+export function dateWall(text: string, dayFirst = false): number | null {
+  const value = text.trim();
+  let year: number, month: number, day: number, rest: string;
+  let match = /^(\d{4})-(\d{1,2})-(\d{1,2})(.*)$/u.exec(value);
+  if (match) { year = Number(match[1]); month = Number(match[2]); day = Number(match[3]); rest = match[4]; }
+  else {
+    match = /^(\d{1,2})([./])(\d{1,2})\2(\d{2,4})(.*)$/u.exec(value);
+    if (!match) return null;
+    const first = Number(match[1]), second = Number(match[3]);
+    const dayFirstHere = match[2] === "." || dayFirst;
+    month = dayFirstHere ? second : first; day = dayFirstHere ? first : second;
+    year = Number(match[4]);
+    if (match[4].length === 2) year += year < 70 ? 2000 : 1900;
+    rest = match[5];
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const time = /^[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/u.exec(rest);
+  if (!time) return Date.UTC(year, month - 1, day + 1) - 1;
+  // Midnight written out ("2024-03-14 00:00") is how many exports write a date alone.
+  const [hours, minutes, seconds] = [Number(time[1]), Number(time[2]), Number(time[3] ?? 0)];
+  if (hours === 0 && minutes === 0 && seconds === 0) return Date.UTC(year, month - 1, day + 1) - 1;
+  return Date.UTC(year, month - 1, day, hours, minutes, seconds);
+}
+
+/**
+ * Round LM-C17: a date column read as each case's deadline (a due date, a
+ * promised delivery): the cases that ended by it and those that ended after
+ * it, by their last event on the log's own clock against the date as written.
+ * Null when the column is not one date per case, or when the dates mostly
+ * fall before the cases start (a contract start, a birth date: not deadlines).
+ */
+export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">): AttributeValueRow[] | null {
+  if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
+  const clock = logClock(traces);
+  const texts: Array<string | null> = traces.map((trace) => {
+    if (entry.level === "case") return trace.attributes?.[entry.key] ?? null;
+    for (const event of trace.events) { const value = event.attributes?.[entry.key]; if (value) return value; }
+    return null;
+  });
+  const dayFirst = texts.some((text) => { const match = text ? /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()) : null; return match !== null && Number(match[1]) > 12; });
+  type Group = { ids: string[]; events: number; durations: number[]; late: number[] };
+  const groups: [Group, Group] = [{ ids: [], events: 0, durations: [], late: [] }, { ids: [], events: 0, durations: [], late: [] }];
+  let dated = 0, before = 0;
+  traces.forEach((trace, index) => {
+    const text = texts[index];
+    const due = text ? dateWall(text, dayFirst) : null;
+    if (due === null) return;
+    let first = Infinity, last = -Infinity;
+    for (const event of trace.events) {
+      const time = parseInstant(event.timestamp);
+      if (time === null) continue;
+      if (time < first) first = time;
+      if (time > last) last = time;
+    }
+    if (!Number.isFinite(first)) return;
+    dated += 1;
+    const startWall = clockWall(clock, first).getTime(), endWall = clockWall(clock, last).getTime();
+    // Due before the day the case started.
+    if (due < startWall - (startWall % 86_400_000)) before += 1;
+    const group = groups[endWall > due ? 1 : 0];
+    group.ids.push(trace.case_id); group.events += trace.events.length; group.durations.push((last - first) / 1000);
+    // Whole seconds past the date (a date alone ends a millisecond before the next midnight).
+    if (endWall > due) group.late.push(Math.floor((endWall - due) / 1000));
+  });
+  if (dated === 0 || before > dated / 2) return null;
+  const labels = [`Ended by their ${entry.key}`, `Ended after their ${entry.key}`];
+  const texts2 = [`cases that ended by their ${entry.key}`, `cases that ended after their ${entry.key}`];
+  return groups.map((group, index) => {
+    const sorted = group.durations.sort((a, b) => a - b);
+    return {
+      label: labels[index], value: index ? "after" : "by", cases: group.ids.length, events: group.events,
+      median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
+      picked: { ids: group.ids, text: texts2[index] },
+      lateBy: index ? median(group.late.sort((a, b) => a - b)) : null,
+    };
+  });
+}
+
+export type BreakdownFilterRequest = {
+  key: string; level: "case" | "event"; keep: boolean; row: AttributeValueRow;
+  /** Round LM-C17: the step the column was read on ("Approve"): only its events decide. */
+  activity?: string;
+  /** Its index in the log's activities (how events name it). */
+  activityIndex?: number;
+  /**
+   * Round LM-C17: the cases shown (after the filters applied). When the
+   * filter that would carry the value already holds another column (Region
+   * kept, now Team on Approve), the shown cases with the value are sent by id
+   * instead, so the first filter stays.
+   */
+  shown?: readonly Trace[];
+};
+
+/** Round LM-C17: the value of a request in words ("cases with Team “Risk” on “Approve”"). */
+export function requestText(request: BreakdownFilterRequest): string {
+  const { key, row, activity } = request;
+  return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
+}
+
+/** Round LM-C17: the ids of the shown cases a request's value picks (a case with the value on any step, or on its step). */
+export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilterRequest): string[] {
+  const { key, level, row, activityIndex: step } = request;
+  const members = new Set(row.period ? row.period.members : [row.value]);
+  const hit = (value: string | null | undefined) => {
+    if (value === null || value === undefined || value === "") return false;
+    if (row.band) { const text = value.trim(); if (!NUMBER.test(text)) return false; const number = Number(text); return number >= row.band.min && number <= row.band.max; }
+    return members.has(value);
+  };
+  return traces.filter((trace) => level === "case" ? hit(trace.attributes?.[key])
+    : trace.events.some((event) => (step === undefined || event.activity === step) && hit(event.attributes?.[key]))).map((trace) => trace.case_id);
+}
 
 /**
  * The filters that keep (or leave out) the cases of one value or band, on top
@@ -319,8 +442,26 @@ export type BreakdownFilterRequest = { key: string; level: "case" | "event"; kee
  * `replaces`).
  */
 export function breakdownFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
+  const result = slotFilters(applied, request);
+  if (result.replaces === null || !request.shown || request.row.picked) return result;
+  // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
+  const ids = requestCaseIds(request.shown, request);
+  return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
+}
+
+function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
   const base: FilterOptions = { ...(applied ?? {}) };
   const { key, row, keep } = request;
+  // Round LM-C17: cases picked from the cases themselves go by id. The cases shown already
+  // follow a kept list, so a new one replaces it; left-out ones join those left out before.
+  if (row.picked) {
+    // The cases shown already follow a kept list: the new one is part of it, and its words join the old ones.
+    const before = base.keepCaseIds?.length ? base.keepCaseIdsText : null;
+    if (keep) return { filters: { ...base, keepCaseIds: row.picked.ids, keepCaseIdsText: before === null ? row.picked.text : before ? `${before}, ${row.picked.text.replace(/^cases /u, "")}` : undefined }, replaces: null };
+    const removed = base.removeCaseIds ?? [];
+    const text = !removed.length ? row.picked.text : base.removeCaseIdsText ? `${base.removeCaseIdsText} and ${row.picked.text}` : undefined;
+    return { filters: { ...base, removeCaseIds: [...new Set([...removed, ...row.picked.ids])], removeCaseIdsText: text }, replaces: null };
+  }
   if (row.band) {
     const replaces = base.numericAttributeKey && base.numericAttributeKey !== key ? base.numericAttributeKey : null;
     return {
@@ -347,16 +488,18 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
       replaces,
     };
   }
-  const same = base.attributeKey === key && base.attributeMode === "traces";
-  const replaces = base.attributeKey && !same ? (base.attributeKey === "concept:name" ? "activities" : base.attributeKey) : null;
+  const step = request.activity || undefined;
+  const same = base.attributeKey === key && base.attributeMode === "traces" && (base.attributeActivity || undefined) === step;
+  const replaces = base.attributeKey && !same
+    ? (base.attributeKey === "concept:name" ? "activities" : base.attributeActivity ? `${base.attributeKey} on ${base.attributeActivity}` : base.attributeKey) : null;
   const kept = same && keep ? base.keepAttributeValues ?? [] : [];
   const removed = same && !keep ? base.removeAttributeValues ?? [] : [];
   const joins = same && (keep ? kept.length > 0 : removed.length > 0);
   const text = phrase(base.attributeValuesText, joins);
-  const { keepAttributeValues: _keep, removeAttributeValues: _remove, attributeValuesText: _text, ...rest } = base;
+  const { keepAttributeValues: _keep, removeAttributeValues: _remove, attributeValuesText: _text, attributeActivity: _step, ...rest } = base;
   return {
     filters: {
-      ...rest, attributeKey: key, attributeMode: "traces", ...(keep ? { keepAttributeValues: [...new Set([...kept, ...values])] } : { removeAttributeValues: [...new Set([...removed, ...values])] }),
+      ...rest, attributeKey: key, attributeMode: "traces", ...(step ? { attributeActivity: step } : {}), ...(keep ? { keepAttributeValues: [...new Set([...kept, ...values])] } : { removeAttributeValues: [...new Set([...removed, ...values])] }),
       ...(text && (!joins || base.attributeValuesText) ? { attributeValuesText: text } : {}),
     },
     replaces,
@@ -389,5 +532,18 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
     ],
     rows: entry.values.map((row) => [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null, row.events, hoursOf(row.median), hoursOf(row.mean)]),
+  };
+}
+
+/** Round LM-C17: the due-date check as a sheet (durations and lateness in hours). */
+export function dueDateTable(key: string, rows: readonly AttributeValueRow[], totalCases: number): SheetTable {
+  return {
+    name: `${key} met or missed`,
+    columns: [
+      { header: `Against ${key}` }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
+      { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
+      { header: "Median time past the date (hours)", kind: "hours" },
+    ],
+    rows: rows.map((row) => [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null, hoursOf(row.median), hoursOf(row.mean), row.picked && row.value === "after" ? hoursOf(row.lateBy ?? null) : null]),
   };
 }

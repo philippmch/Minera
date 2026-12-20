@@ -256,6 +256,13 @@ export function carriedWithoutFilters(carried: Options): Options {
 /** The form's options with the carried ones filled in where the form sets nothing. */
 export function withCarriedOptions<T extends Options>(options: T, carried: Options): T {
   const merged = { ...options } as Record<string, unknown>;
-  for (const [key, value] of Object.entries(carried)) if (merged[key] === undefined) merged[key] = value;
+  // Round LM-C17: an attribute filter set in the form replaces a carried one on another column
+  // (its values, mode, step and words belong to that column).
+  const own = (key: keyof Options, family: readonly string[]) => options[key] !== undefined && carried[key] !== undefined && options[key] !== carried[key] ? family : [];
+  const replaced = new Set([
+    ...own("attributeKey", ["attributeMode", "keepAttributeValues", "removeAttributeValues", "attributeActivity", "attributeValuesText"]),
+    ...own("caseAttributeKey", ["keepCaseAttributeValues", "removeCaseAttributeValues", "caseAttributeValuesText"]),
+  ]);
+  for (const [key, value] of Object.entries(carried)) if (merged[key] === undefined && !replaced.has(key)) merged[key] = value;
   return merged as T;
 }

@@ -110,7 +110,7 @@ export function SavedFilters({ dataset, applied, activities, resources, span, mi
           {sets.length > 0 ? (
             <ul className="saved-filters-list">
               {sets.map((entry) => {
-                const offer = carriedFiltersOffer({ from: entry.from, filters: entry.filters }, { activities, resources, span });
+                const offer = carriedFiltersOffer({ from: entry.from, filters: entry.filters }, { activities, resources, span, dataset });
                 const current = entry === appliedSet;
                 const use = offer.withoutTimeFrame ?? entry.filters;
                 return (

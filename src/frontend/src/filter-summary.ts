@@ -73,9 +73,12 @@ export function describeFilters(filters: FilterOptions): string[] {
     // Round LM-C15: values kept from the Attributes breakdown read as what is kept.
     // Round LM-C16: the dates of a period read as the period ("only cases with deadline in March 2024").
     const unit = f.attributeMode === "traces" ? "cases" : "events";
-    if (kept) phrases.push(f.attributeValuesText ? `only ${unit} with ${f.attributeKey} in ${f.attributeValuesText}`
-      : `only ${unit} with ${f.attributeKey} ${kept === 1 ? names(f.keepAttributeValues!, "") : `any of ${names(f.keepAttributeValues!, "values")}`}`);
-    if (dropped) phrases.push(f.attributeValuesText && !kept ? `${unit} with ${f.attributeKey} in ${f.attributeValuesText} left out`
+    // Round LM-C17: a value read on one step says the step ("only cases with Team “North” on “Approve”").
+    const on = f.attributeActivity && f.attributeMode === "traces" ? ` on “${f.attributeActivity}”` : "";
+    if (kept) phrases.push(f.attributeValuesText ? `only ${unit} with ${f.attributeKey} in ${f.attributeValuesText}${on}`
+      : `only ${unit} with ${f.attributeKey} ${kept === 1 ? names(f.keepAttributeValues!, "") : `any of ${names(f.keepAttributeValues!, "values")}`}${on}`);
+    if (dropped) phrases.push(f.attributeValuesText && !kept ? `${unit} with ${f.attributeKey} in ${f.attributeValuesText}${on} left out`
+      : on ? `cases with ${f.attributeKey} ${dropped === 1 ? names(f.removeAttributeValues!, "") : `any of ${names(f.removeAttributeValues!, "values")}`}${on} left out`
       : `${f.attributeKey}: ${names(f.removeAttributeValues!, "values")} ${unit} removed`);
     if (!kept && !dropped) phrases.push(`${f.attributeKey} filtered`);
   }
@@ -95,6 +98,9 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.caseAttributeKey && f.removeCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText && !f.keepCaseAttributeValues?.length ? `cases with ${f.caseAttributeKey} in ${f.caseAttributeValuesText} left out`
       : `${f.caseAttributeKey}: ${names(f.removeCaseAttributeValues, "values")} removed`);
+  // Round LM-C17: cases picked by id read as what they are ("only cases that ended after their Due date").
+  if (f.keepCaseIds?.length) phrases.push(f.keepCaseIdsText ? `only ${f.keepCaseIdsText} (${count(f.keepCaseIds.length)})` : `only ${count(f.keepCaseIds.length)} picked case${f.keepCaseIds.length === 1 ? "" : "s"}`);
+  if (f.removeCaseIds?.length) phrases.push(f.removeCaseIdsText ? `${f.removeCaseIdsText} left out (${count(f.removeCaseIds.length)})` : `${count(f.removeCaseIds.length)} picked case${f.removeCaseIds.length === 1 ? "" : "s"} left out`);
   if (f.numericAttributeKey && (f.numericAttributeMin !== undefined || f.numericAttributeMax !== undefined)) {
     const range = f.numericAttributeMin !== undefined && f.numericAttributeMax !== undefined
       ? `between ${f.numericAttributeMin} and ${f.numericAttributeMax}`

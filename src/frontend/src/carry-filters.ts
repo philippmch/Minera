@@ -36,14 +36,14 @@ const quoted = (values: readonly string[]) => values.map((value) => `“${value}
  * What applying `carried` to a log with these activities, resources and time
  * span would mean. Names are matched exactly, as the filters match them.
  */
-export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null }): CarriedFiltersOffer {
+export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string }): CarriedFiltersOffer {
   const f = carried.filters;
   const activities = new Set(log.activities), resources = new Set(log.resources);
   const unknownActivities = new Set<string>(), unknownResources = new Set<string>();
   let keepsNothing = false;
   const named = [
     ...(f.removeActivities ?? []), ...(f.keepActivities ?? []), ...(f.startActivities ?? []), ...(f.endActivities ?? []),
-    f.reworkActivity, f.betweenStart, f.betweenEnd, f.prefixActivity, f.suffixActivity, f.pathPredecessor, f.pathSuccessor,
+    f.reworkActivity, f.attributeActivity, f.betweenStart, f.betweenEnd, f.prefixActivity, f.suffixActivity, f.pathPredecessor, f.pathSuccessor,
     ...(f.keepDirectlyFollows ?? []).flatMap((pair) => pair.split(" -> ")), ...(f.keepEventuallyFollows ?? []).flatMap((pair) => pair.split(" -> ")),
     ...(f.admittedVariantLists ?? []).flat(),
   ];
@@ -59,6 +59,9 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   let withoutTimeFrame: (FilterOptions & MinerOptions) | null = null;
   if (unknownActivities.size) missing.push(`has no ${unknownActivities.size === 1 ? "activity" : "activities"} ${quoted([...unknownActivities])}`);
   if (unknownResources.size) missing.push(`has no ${unknownResources.size === 1 ? "resource" : "resources"} ${quoted([...unknownResources])}`);
+  // Round LM-C17: cases picked by id belong to the log they were picked in.
+  if ((f.keepCaseIds?.length || f.removeCaseIds?.length) && log.dataset !== undefined && carried.from && log.dataset !== carried.from)
+    missing.push(`may not hold the cases picked by their id in ${carried.from}`);
   // A time frame wholly before or after this log's events keeps nothing.
   if (log.span && (f.timeFrom || f.timeTo)) {
     const from = f.timeFrom ? parseInstant(f.timeFrom) : null, to = f.timeTo ? parseInstant(f.timeTo) : null;

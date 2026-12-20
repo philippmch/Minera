@@ -2955,3 +2955,4 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .saved-filters-files .btn-ghost { font-size: 12px; }
 .attribute-breakdown-step { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-70); margin: 0 0 6px; }
 .attribute-breakdown-step select { font-size: 13px; }
+.attribute-breakdown-due { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line-soft); }

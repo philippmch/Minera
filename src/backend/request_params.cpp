@@ -2582,6 +2582,15 @@ MineParams parse_mine_params(const FieldLookup& field,
   if (auto values = label_list("remove_case_attribute_values")) {
     params.filter.remove_case_attribute_values = std::move(*values);
   }
+  if (const auto value = field("attribute_activity"); !value.empty()) {
+    params.filter.attribute_activity = value;
+  }
+  if (auto values = label_list("keep_case_ids")) {
+    params.filter.keep_case_ids = std::move(*values);
+  }
+  if (auto values = label_list("remove_case_ids")) {
+    params.filter.remove_case_ids = std::move(*values);
+  }
   if (const auto value = field("attribute_mode"); !value.empty()) {
     const auto mode = parse_attribute_filter_mode(value);
     if (!mode) {

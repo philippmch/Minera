@@ -14,7 +14,7 @@ export function CarriedFiltersNotice({ carried, dataset, activities, resources, 
   onApply: (filters: CarriedFilters["filters"]) => void;
   onDismiss: () => void;
 }) {
-  const offer = carriedFiltersOffer(carried, { activities, resources, span });
+  const offer = carriedFiltersOffer(carried, { activities, resources, span, dataset });
   const same = carried.from === dataset;
   return (
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">

@@ -16283,6 +16283,71 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C17, the import/filter/statistics/export line after LM-C16 (run
+beside LV), walked with Playwright (Berlin time zone, German locale) against
+a server with a 3 GB mining budget on LM-C16's order log with a tighter due
+date (start + 4 days, dd.mm.yyyy) and "Approve" done by one of three teams,
+"Ship" by one of two (orders_lmc17.csv, 3,000 cases).
+
+- Keep or leave out by one step's value. LM-C16 read a column that changes
+  within cases for one step ("Team on Approve") but Keep / Leave out were
+  hidden there, as the attribute filter read every step. The attribute
+  filter gained a step: `attribute_activity` (LogFilterOptions,
+  FilterOptions.attributeActivity; whole-case mode only, refused in words
+  otherwise): only that step's events decide, so Keep on "Risk" keeps the
+  cases where Approve was done by Risk ("only cases with Team “Risk” on
+  “Approve”"), Leave out drops those whose Approve had it. Ranges of numbers
+  stay every-step only (greyed with the reason on a step).
+- A date column as each case's deadline. Cases by attribute shows, under a
+  date column with one date per case whose dates mostly fall on or after the
+  case's start (a due date, a promised delivery; not a contract start), how
+  many cases ended by it and how many after it, their durations and how late
+  the late ones typically ended (`dueDateRows`, `dateWall`): each case's last
+  event on the log's own clock against the date as written, a date alone (or
+  written at midnight) counting until the end of its day. Keep / Leave out
+  send the cases by id (`keep_case_ids` / `remove_case_ids`, new
+  LogFilterOptions lists checked on the case id as imported; FilterOptions
+  keepCaseIds / removeCaseIds with keepCaseIdsText / removeCaseIdsText not
+  sent): "only cases that ended after their Due date (909)". Copy / Excel add
+  the check as a sheet (`dueDateTable`).
+- Several Keeps stack. The attribute filter holds one column (and the case
+  attribute and number filters one each), so LM-C15/16's Keep on a second
+  column silently replaced the first (Risk on Approve, then Leave out Courier
+  on Ship, lost Risk). When the filter for that kind of value already holds
+  another column or step, the shown cases with the value now go by id
+  (`breakdownFilters` with `shown`, `requestCaseIds`, `requestText`), so the
+  first filter stays: "only cases with Team “Risk” on “Approve” · only cases
+  that ended after their Due date (909) · cases with Team “Courier” on “Ship”
+  left out (114)". A second kept list is part of the first (the shown cases
+  already follow it) and its words join ("..., with Team “North”").
+- The picked column and step stay picked when a Keep re-filters the log (they
+  jumped back to the first column).
+- A filter typed in the Filters panel on another column replaces a carried
+  attribute filter whole (its values, mode, step and words), instead of
+  mixing the two (`withCarriedOptions`). Saved sets and the "filters of the
+  log before" note say that another log "may not hold the cases picked by
+  their id in <log>" (`carriedFiltersOffer` gained `dataset`), and name a
+  step the log lacks.
+
+Walk: Due date chip -> 2,091 by / 909 after (typically 1.3 d late) -> Keep
+after -> 909 -> Team on Approve -> Keep Risk -> 259 -> Team on Ship -> Leave
+out Courier -> 145, all three filters in the summary; saved as a set, which on
+another log notes the picked cases. An independent Python reading of
+orders_lmc17.csv gives 2,091 / 909 (median 32.0 h late), 259 and 145.
+
+Checks: vitest 11,225 + the files touched after (127 in the attribute,
+filter-summary and carry tests; `tests/usability-lmc17.test.ts`, 9), tsc
+clean; `minera_review_lmc17_tests` (new: step filter keep/leave out/refusal,
+case ids keep/remove on copied and given-up logs, request fields) and
+`minera_request_params_tests` pass; no full ctest (log_filter.hpp gained
+fields, CI builds it). Harness: `review-harness/round-lm-c17/round-lm-c17.tgz`.
+
+Ideas for LM-C18: compare a value's share in the kept cases with the whole
+log ("Risk approves 30 % of all cases but 45 % of the late ones"); a due
+date on events that changes within cases (per step deadlines); the log
+workbook could keep each time's offset for DST logs; saved sets could carry
+a note of what they are for.
+
 Round LM-C16, the import/filter/statistics/export line after LM-C15 (run
 beside LV), walked with Playwright (Berlin time zone, German locale) against
 a server with a 3 GB mining budget on LM-C15's orders_attr.csv with a

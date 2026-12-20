@@ -229,6 +229,11 @@ struct LogFilterOptions {
   std::vector<std::string> keep_attribute_values;
   std::vector<std::string> remove_attribute_values;
   AttributeFilterMode attribute_mode = AttributeFilterMode::events;
+  // Optional step for the trace-mode attribute filter: only the events of
+  // this activity are read, so a case is kept when "Approve" carried a kept
+  // value (and dropped when "Approve" carried a removed one), whatever the
+  // case's other steps carry. Needs an attribute key and traces mode.
+  std::string attribute_activity;
   // Optional numeric range over one generic event attribute. This is
   // independent of the string-valued attribute filter above.
   std::optional<NumericAttributeFilterOptions> numeric_attribute;
@@ -253,6 +258,13 @@ struct LogFilterOptions {
   std::string case_attribute_key;
   std::vector<std::string> keep_case_attribute_values;
   std::vector<std::string> remove_case_attribute_values;
+
+  // Cases picked by their id (the case id as imported, before any split): a
+  // non-empty keep list keeps only the listed cases, a remove list drops the
+  // listed ones. For selections a reader makes from the cases themselves
+  // (cases that finished after their due date), which no attribute names.
+  std::vector<std::string> keep_case_ids;
+  std::vector<std::string> remove_case_ids;
 
   // Rework: keep only traces where `rework_activity` occurs at least
   // `rework_min_occurrences` times (a repeated activity signals rework). An
@@ -387,6 +399,8 @@ struct LogFilterOptions {
            !case_attribute_key.empty() ||
            !keep_case_attribute_values.empty() ||
            !remove_case_attribute_values.empty() ||
+           !keep_case_ids.empty() || !remove_case_ids.empty() ||
+           !attribute_activity.empty() ||
            !rework_activity.empty() ||
            !keep_directly_follows.empty() ||
            !remove_directly_follows.empty() ||
