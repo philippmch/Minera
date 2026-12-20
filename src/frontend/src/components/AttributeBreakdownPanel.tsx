@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdowns, breakdownTable, columnSteps, dueDateRows, dueDateTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
-  type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type WholeLogCounts, type WholeShares,
+  attributeBreakdowns, breakdownTable, columnSteps, dueDateRows, dueDateTable, durationStandOuts, durationStandOutTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
+  otherCases, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WholeLogCounts, type WholeShares,
 } from "../attribute-breakdown";
 import { formatDuration, type Trace } from "../types";
 import { TableExport } from "./TableExport";
@@ -61,6 +61,15 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   }, [countsWhole, wholeId, traces, breakdowns]); // eslint-disable-line react-hooks/exhaustive-deps
   const all = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
   const outstanding = useMemo(() => all ? standOuts(traces, breakdowns, all, activities) : [], [all, traces, breakdowns, activities]);
+  // Round LM-C19: the values whose cases take notably longer or shorter than the others, worked out
+  // once the table shows (0.2 s on 100,000 cases).
+  const [slower, setSlower] = useState<{ traces: readonly Trace[]; items: DurationStandOut[] } | null>(null);
+  useEffect(() => {
+    if (slower?.traces === traces) return;
+    const handle = window.setTimeout(() => setSlower({ traces, items: durationStandOuts(traces, breakdowns, activities) }), 0);
+    return () => window.clearTimeout(handle);
+  }, [traces, breakdowns, activities]); // eslint-disable-line react-hooks/exhaustive-deps
+  const longer = slower?.traces === traces ? slower.items : null;
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
@@ -97,7 +106,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null)))]} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : [])]} />
         )}
       </div>
       {all && (
@@ -113,12 +122,27 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                 <li key={`${item.level}:${item.key}:${item.step ?? ""}:${item.label}`}>
                   <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
                     onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
-                  {": "}<strong>{share(item.cases, total)}</strong> of these cases ({count(item.cases)}), {share(item.wholeCases, all.cases)} of all ({count(item.wholeCases)})
+                  {": "}<strong>{share(item.cases, total)}</strong> of these cases ({count(item.cases)}), {restText(item.cases, item.wholeCases, total, all.cases)}
                   <span className={item.share > item.wholeShare ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.share > item.wholeShare ? " more common" : " less common"}</span>
                 </li>
               ))}
             </ul>
           )}
+        </div>
+      )}
+      {longer && longer.length > 0 && (
+        <div className="attribute-breakdown-standout attribute-breakdown-durations">
+          <p className="filters-hint">Cases take notably longer or shorter with{filtered ? " (among these cases)" : ""}:</p>
+          <ul>
+            {longer.map((item) => (
+              <li key={`${item.level}:${item.key}:${item.step ?? ""}:${item.label}`}>
+                <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
+                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
+                {": typically "}<strong>{formatDuration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {formatDuration(item.othersMedian)} ({count(item.others)})
+                <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <div className="filter-chips attribute-breakdown-keys" role="tablist" aria-label="Column">
@@ -236,6 +260,13 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
       )}
     </section>
   );
+}
+
+/** Round LM-C19: a stand-out's share of the log's other cases (those the filters left out), then of all cases. */
+function restText(cases: number, wholeCases: number, total: number, wholeTotal: number): string {
+  const others = otherCases(cases, wholeCases, total, wholeTotal);
+  if (!others) return `${share(wholeCases, wholeTotal)} of all (${count(wholeCases)})`;
+  return `${share(others.cases, others.of)} of the other ${count(others.of)} (${count(others.cases)}), ${share(wholeCases, wholeTotal)} of all`;
 }
 
 /** A value's share of the cases shown; round LM-C18: marked when it is 5 points or more above or below its share of all cases. */

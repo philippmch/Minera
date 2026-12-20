@@ -16371,6 +16371,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C19, the import/filter/statistics/export line after LM-C18 (run
+beside LW), walked with Playwright (Berlin time zone, German locale) on
+LM-C18's order logs (orders_lmc18.csv, 3,000 cases; big_lmc18.csv, 100,000
+cases, 54 MB). LM-C18 CI: all green but Windows native (running at the start).
+
+- Which values go with long cases. The breakdowns listed each value's median
+  duration, but finding what makes cases slow meant reading every column and
+  step by eye. Cases by attribute now opens with "Cases take notably longer or
+  shorter with:" (`durationStandOuts`), in the unfiltered log too: "Team
+  “Risk” on “Approve”: typically 5.0d (894 cases), the other cases 3.6d
+  (2,106) longer", "Channel “Partner”: 4.5d (1,007), the other cases 4.0d".
+  A value is named when its cases' median duration is 10 % or more (and a
+  minute or more) from the other cases' median, beyond chance (three standard
+  errors of the two medians, from their quartile spreads), with at least 10
+  cases on each side; columns that change within cases are read per step in
+  one pass (`stepDurations`); a value written on one step only is named once
+  with its step; of two values that split the cases between them (Partner and
+  Web, Risk and Finance when nobody else approves) only the one with fewer
+  cases is named. The other cases' quartiles are read from the sorted
+  durations without sorting again (`othersQuartiles`). Up to five, longer
+  first; each opens its column and step; Copy / Excel add a "Longer or
+  shorter cases" sheet. Worked out right after the table shows (0.2 s on
+  100,000 cases). In a filtered view it compares within the cases shown
+  ("the other cases shown"). Python on orders_lmc18.csv: Risk 894 cases,
+  median 120.0 h, others 2,106 at 86.1 h; Partner 1,007 at 106.8 h, others
+  95.9 h: the same.
+- Kept cases against the rest. A stand-out now reads "42% of these cases
+  (501), 22% of the other 1,811 (393), 30% of all" (`otherCases`: the whole
+  log's count minus the shown cases', only when the cases shown are part of
+  the log as opened), which is the comparison an analyst means by "late
+  orders against the others".
+- Faster on big logs (100,000 cases, 600,000 events): breakdowns 1.3 s ->
+  0.8 s (counting values without their durations, which only the 25 listed
+  values need, read in one more pass per column; one map per level keyed by
+  the column's name instead of a key text per event; each column remembering
+  its last value, so a region written on every event is looked up once per
+  case; typed-array sorts), the whole log's counts 0.5 -> 0.3 s (no map of
+  each case's values; per-step counts without a key text per event), each
+  case's span kept per case (`caseSpan`, shared by the breakdowns, a step's
+  view, the due date check and the whole counts), and times ending in their
+  offset go straight to Date.parse (`parseInstant`, 600,000 times 105 -> 60
+  ms; 2 million generated texts read the same as before). Same answers: an
+  old/new comparison on 8 generated logs and orders_lmc18.csv (breakdowns,
+  each step's view, due date rows, whole counts, stand-outs) is identical.
+  In the app: opening the 100,000-case log until the panel shows 14.1 ->
+  12.0 s, Keep the late cases 4.6 -> 4.1 s; the rest of the open is the
+  server's mining (5.3 s) and fetching the cases (1.5 s).
+- Looked at, not changed: a worker for the breakdowns (copying 100,000 cases
+  to it costs about what counting them now does).
+
+Checks: vitest incl. `tests/usability-lmc19.test.ts` (8), tsc clean. No C++
+change. Harness: `review-harness/round-lm-c19/round-lm-c19.tgz`.
+
+Ideas for LM-C20: the wait before each step by value (Risk approvals wait
+1.5 days before Approve), per-step deadlines, a stand-out's "Keep" right in
+its line, the share stand-outs' complement pairs (Risk more common, Finance
+less common) said once.
+
 Round LM-C18, the import/filter/statistics/export line after LM-C17 (run
 beside LW), walked with Playwright (Berlin time zone, German locale) on
 LM-C17's order log with two causes of lateness built in: "Approve" by Risk

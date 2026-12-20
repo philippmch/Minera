@@ -70,12 +70,40 @@ export const BREAKDOWN_VALUES = 25;
 const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?: \d{1,2}:\d{2})?)/u;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 
-const median = (sorted: number[]) => sorted.length === 0 ? null
+const median = (sorted: ArrayLike<number>) => sorted.length === 0 ? null
   : sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
 
-interface Tally { cases: number; events: number; durations: number[]; lastCase: number }
+interface Tally { cases: number; events: number; lastCase: number }
 
 const numberText = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+/**
+ * Round LM-C19: each case's span (first to last event, seconds), kept per
+ * case: the breakdowns, one step's view, the due date check and the whole
+ * log's counts read the same cases, and reading their times was a third of
+ * the breakdowns' time.
+ */
+const spans = new WeakMap<Trace, { first: number; last: number } | null>();
+
+export function caseSpan(trace: Trace): { first: number; last: number } | null {
+  let span = spans.get(trace);
+  if (span !== undefined) return span;
+  let first = Infinity, last = -Infinity;
+  for (const event of trace.events) {
+    const time = parseInstant(event.timestamp);
+    if (time === null) continue;
+    if (time < first) first = time;
+    if (time > last) last = time;
+  }
+  span = Number.isFinite(first) ? { first, last } : null;
+  spans.set(trace, span);
+  return span;
+}
+
+const caseDurations = (traces: readonly Trace[]) => traces.map((trace) => {
+  const span = caseSpan(trace);
+  return span ? (span.last - span.first) / 1000 : null;
+});
 
 /**
  * Each column of the log's events and cases by value. `traces` are the cases
@@ -83,59 +111,55 @@ const numberText = (value: number) => value.toLocaleString("en-US", { maximumFra
  */
 export function attributeBreakdowns(traces: readonly Trace[], options: BreakdownOptions = {}): AttributeBreakdown[] {
   const { key: only, activity } = options;
-  const durations = traces.map((trace) => {
-    let first = Infinity, last = -Infinity;
-    for (const event of trace.events) {
-      const time = parseInstant(event.timestamp);
-      if (time === null) continue;
-      if (time < first) first = time;
-      if (time > last) last = time;
-    }
-    return Number.isFinite(first) ? (last - first) / 1000 : null;
-  });
-  type Column = { level: "case" | "event"; values: Map<string, Tally>; cases: number; events: number; varies: boolean };
-  const columns = new Map<string, Column>();
-  const column = (key: string, level: "case" | "event") => {
-    const id = `${level}\u0000${key}`;
-    let found = columns.get(id);
-    if (!found) columns.set(id, found = { level, values: new Map(), cases: 0, events: 0, varies: false });
-    return found;
+  const durations = caseDurations(traces);
+  // Round LM-C19: one map per level, keyed by the column's name (no key text built per event), each
+  // column remembering the case it last counted and its last value (a region written on every event of
+  // a case is looked up once per case), and values counted without their durations, which only the
+  // values listed need.
+  type Column = {
+    level: "case" | "event"; key: string; values: Map<string, Tally>; cases: number; events: number; varies: boolean;
+    caseIndex: number; caseFirst: string; lastValue: string; lastTally: Tally | null;
   };
+  const caseColumns = new Map<string, Column>(), eventColumns = new Map<string, Column>();
+  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null });
   const count = (target: Column, value: string, index: number, events: number) => {
-    let tally = target.values.get(value);
-    if (!tally) target.values.set(value, tally = { cases: 0, events: 0, durations: [], lastCase: -1 });
+    let tally = target.lastTally !== null && target.lastValue === value ? target.lastTally : target.values.get(value);
+    if (!tally) target.values.set(value, tally = { cases: 0, events: 0, lastCase: -1 });
+    target.lastValue = value; target.lastTally = tally;
     tally.events += events;
-    if (tally.lastCase !== index) {
-      tally.lastCase = index; tally.cases += 1;
-      const duration = durations[index];
-      if (duration !== null) tally.durations.push(duration);
-    }
+    if (tally.lastCase !== index) { tally.lastCase = index; tally.cases += 1; }
   };
   traces.forEach((trace, index) => {
-    if (activity === undefined) for (const [key, value] of Object.entries(trace.attributes ?? {})) {
-      if (value === null || value === "" || key === "concept:name" || (only !== undefined && key !== only)) continue;
-      const target = column(key, "case");
-      target.cases += 1; target.events += trace.events.length;
-      count(target, value, index, trace.events.length);
+    const size = trace.events.length;
+    const caseAttributes = trace.attributes;
+    if (activity === undefined && caseAttributes) for (const key in caseAttributes) {
+      const value = caseAttributes[key];
+      if (value === null || value === undefined || value === "" || key === "concept:name" || (only !== undefined && key !== only)) continue;
+      let target = caseColumns.get(key);
+      if (!target) caseColumns.set(key, target = newColumn("case", key));
+      target.cases += 1; target.events += size;
+      count(target, value, index, size);
     }
-    const seen = new Map<string, string>();
     for (const event of trace.events) {
       if (activity !== undefined && event.activity !== activity) continue;
-      for (const [key, value] of Object.entries(event.attributes ?? {})) {
-        if (value === null || value === "" || (only !== undefined && key !== only)) continue;
-        const target = column(key, "event");
+      const attributes = event.attributes;
+      if (!attributes) continue;
+      for (const key in attributes) {
+        const value = attributes[key];
+        if (value === null || value === undefined || value === "" || (only !== undefined && key !== only)) continue;
+        let target = eventColumns.get(key);
+        if (!target) eventColumns.set(key, target = newColumn("event", key));
         target.events += 1;
-        const before = seen.get(key);
-        if (before === undefined) { seen.set(key, value); target.cases += 1; }
-        else if (before !== value) target.varies = true;
+        if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
+        else if (target.caseFirst !== value) target.varies = true;
         count(target, value, index, 1);
       }
     }
   });
 
   const result: AttributeBreakdown[] = [];
-  for (const [id, entry] of columns) {
-    const key = id.slice(id.indexOf("\u0000") + 1);
+  for (const entry of [...caseColumns.values(), ...eventColumns.values()]) {
+    const key = entry.key;
     const tallies = [...entry.values];
     const numeric = tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
     const many = tallies.length > Math.max(50, entry.cases / 2);
@@ -144,20 +168,17 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
     // Whole numbers different in (nearly) every case are numbers of orders or tickets, not amounts.
     const perCase = entry.level === "case" || !entry.varies;
     const idLike = numeric && perCase && tallies.length >= 0.9 * entry.cases && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
-    const row = ([value, tally]: [string, Tally]): AttributeValueRow => {
-      const sorted = tally.durations.sort((a, b) => a - b);
-      return {
-        label: value, value, cases: tally.cases, events: tally.events, median: median(sorted),
-        mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
-      };
-    };
     let values: AttributeValueRow[] = [], more: AttributeBreakdown["more"] = null, datePeriod: DatePeriod | undefined;
     if (numeric && !idLike && tallies.length > 12) values = numberBands(key, entry.level, tallies.map(([value, tally]) => [Number(value), tally]), traces, durations, activity);
     else if (dates) ({ values, more, period: datePeriod } = datePeriods(key, entry.level, tallies.map(([value]) => value), traces, durations, activity));
     else if (!many) {
-      const rows = tallies.map(row).sort((a, b) => b.cases - a.cases || b.events - a.events || (a.label < b.label ? -1 : 1));
-      values = rows.slice(0, BREAKDOWN_VALUES);
-      if (rows.length > BREAKDOWN_VALUES) more = { values: rows.length - BREAKDOWN_VALUES, cases: rows.slice(BREAKDOWN_VALUES).reduce((sum, item) => sum + item.cases, 0) };
+      tallies.sort((a, b) => b[1].cases - a[1].cases || b[1].events - a[1].events || (a[0] < b[0] ? -1 : 1));
+      const listed = tallies.slice(0, BREAKDOWN_VALUES);
+      // Durations of the values listed only, in one more pass over the column.
+      const slot = new Map(listed.map(([value], index) => [value, index]));
+      const groups = groupTallies(key, entry.level, listed.length, (text) => slot.get(text) ?? null, traces, durations, activity);
+      values = withDurations(listed.map(([value], index) => ({ label: value, value, ...groups.tallies[index] })), groups.sorted);
+      if (tallies.length > BREAKDOWN_VALUES) more = { values: tallies.length - BREAKDOWN_VALUES, cases: tallies.slice(BREAKDOWN_VALUES).reduce((sum, [, tally]) => sum + tally.cases, 0) };
     }
     result.push({ key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more });
   }
@@ -193,10 +214,21 @@ function numberBands(key: string, level: "case" | "event", values: Array<[number
     return bounds.length - 1;
   };
   const groups = groupTallies(key, level, bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null, traces, durations, activity);
-  return bounds.map(([min, max], index) => ({
+  return withDurations(bounds.map(([min, max], index) => ({
     label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
-    value: `${min}..${max}`, band: { min, max }, ...groups[index],
-  }));
+    value: `${min}..${max}`, band: { min, max }, ...groups.tallies[index],
+  })), groups.sorted);
+}
+
+/**
+ * Round LM-C19: the durations of each row's cases, sorted (seconds), kept
+ * beside the row for the comparison of longer and shorter cases.
+ */
+const rowDurations = new WeakMap<AttributeValueRow, Float64Array>();
+
+function withDurations(rows: AttributeValueRow[], sorted: readonly Float64Array[]): AttributeValueRow[] {
+  rows.forEach((row, index) => rowDurations.set(row, sorted[index]));
+  return rows;
 }
 
 /**
@@ -205,31 +237,37 @@ function numberBands(key: string, level: "case" | "event", values: Array<[number
  * counts in each, once.
  */
 function groupTallies(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number) {
-  const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[] }));
+  const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1 }));
+  // Round LM-C19: each value's group read once (an amount is written on every event of its case).
+  const known = new Map<string, number | null>();
+  let lastText = "", lastGroup: number | null = null;
+  const take = (text: string | null | undefined, events: number, index: number) => {
+    if (text === null || text === undefined || text === "") return;
+    let group: number | null | undefined = text === lastText ? lastGroup : known.get(text);
+    if (group === undefined) known.set(text, group = groupOf(text));
+    lastText = text; lastGroup = group;
+    if (group === null) return;
+    const tally = tallies[group];
+    tally.events += events;
+    if (tally.lastCase === index) return;
+    tally.lastCase = index; tally.cases += 1;
+    const duration = durations[index];
+    if (duration !== null) tally.durations.push(duration);
+  };
   traces.forEach((trace, index) => {
-    const hit = new Set<number>();
-    const take = (text: string | null | undefined, events: number) => {
-      if (text === null || text === undefined || text === "") return;
-      const group = groupOf(text);
-      if (group === null) return;
-      tallies[group].events += events;
-      hit.add(group);
-    };
-    if (level === "case") take(trace.attributes?.[key], trace.events.length);
-    else for (const event of trace.events) if (activity === undefined || event.activity === activity) take(event.attributes?.[key], 1);
-    for (const group of hit) {
-      tallies[group].cases += 1;
-      const duration = durations[index];
-      if (duration !== null) tallies[group].durations.push(duration);
-    }
+    if (level === "case") take(trace.attributes?.[key], trace.events.length, index);
+    else for (const event of trace.events) if (activity === undefined || event.activity === activity) take(event.attributes?.[key], 1, index);
   });
-  return tallies.map((tally) => {
-    const sorted = tally.durations.sort((a, b) => a - b);
-    return {
-      cases: tally.cases, events: tally.events, median: median(sorted),
-      mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
-    };
-  });
+  // A typed array sorts numbers without a comparator (several times faster).
+  const sorted = tallies.map((tally) => Float64Array.from(tally.durations).sort());
+  return {
+    tallies: tallies.map((tally, index) => {
+      let sum = 0;
+      for (const item of sorted[index]) sum += item;
+      return { cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null };
+    }),
+    sorted,
+  };
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -302,17 +340,17 @@ function datePeriods(key: string, level: "case" | "event", texts: readonly strin
     const index = months.get(text);
     return index === undefined ? null : slot.get(startOf(index))!;
   }, traces, durations, activity);
-  const values = groups.map((start, group) => ({
+  const values = withDurations(groups.map((start, group) => ({
     label: datePeriodLabel(Math.floor(start / 12), (start % 12) + 1, period),
     value: `${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, "0")}/${period}`,
-    period: { members: members[group].sort() }, ...tallies[group],
-  }));
+    period: { members: members[group].sort() }, ...tallies.tallies[group],
+  })), tallies.sorted);
   // Values that are not dates (a "n/a" among the deadlines) are counted on one line.
   const others = texts.filter((text) => !months.has(text));
   let more: AttributeBreakdown["more"] = null;
   if (others.length) {
     const other = new Set(others);
-    const [tally] = groupTallies(key, level, 1, (text) => other.has(text) ? 0 : null, traces, durations, activity);
+    const [tally] = groupTallies(key, level, 1, (text) => other.has(text) ? 0 : null, traces, durations, activity).tallies;
     more = { values: others.length, cases: tally.cases };
   }
   return { values, more, period };
@@ -370,14 +408,9 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
     const text = texts[index];
     const due = text ? dateWall(text, dayFirst) : null;
     if (due === null) return;
-    let first = Infinity, last = -Infinity;
-    for (const event of trace.events) {
-      const time = parseInstant(event.timestamp);
-      if (time === null) continue;
-      if (time < first) first = time;
-      if (time > last) last = time;
-    }
-    if (!Number.isFinite(first)) return;
+    const span = caseSpan(trace);
+    if (!span) return;
+    const { first, last } = span;
     dated += 1;
     const startWall = clockWall(clock, first).getTime(), endWall = clockWall(clock, last).getTime();
     // Due before the day the case started.
@@ -591,22 +624,26 @@ const WHOLE_VALUES = 200_000;
 function stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Map<string, Map<number, Map<string, number>>> {
   const result = new Map<string, Map<number, Map<string, number>>>();
   if (keys.size === 0) return result;
-  for (const trace of traces) {
-    const seen = new Set<string>();
+  // Round LM-C19: the case each value was last counted in, instead of a key text per event.
+  const last = new Map<Map<string, number>, Map<string, number>>();
+  traces.forEach((trace, index) => {
     for (const event of trace.events) {
-      for (const [key, value] of Object.entries(event.attributes ?? {})) {
-        if (value === null || value === "" || !keys.has(key)) continue;
-        const id = `${key}\u0000${event.activity}\u0000${value}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
+      const attributes = event.attributes;
+      if (!attributes) continue;
+      for (const key in attributes) {
+        const value = attributes[key];
+        if (value === null || value === undefined || value === "" || !keys.has(key)) continue;
         let byStep = result.get(key);
         if (!byStep) result.set(key, byStep = new Map());
         let values = byStep.get(event.activity);
-        if (!values) byStep.set(event.activity, values = new Map());
+        if (!values) { byStep.set(event.activity, values = new Map()); last.set(values, new Map()); }
+        const lastCase = last.get(values)!;
+        if (lastCase.get(value) === index) continue;
+        lastCase.set(value, index);
         values.set(value, (values.get(value) ?? 0) + 1);
       }
     }
-  }
+  });
   return result;
 }
 
@@ -614,37 +651,38 @@ function stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Map<st
 export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): WholeLogCounts {
   const columns: WholeLogCounts["columns"] = new Map();
   const perCase = new Map(breakdowns.map((entry) => [`${entry.level}:${entry.key}`, entry.perCase]));
-  const add = (id: string, value: string) => {
-    let column = columns.get(id);
-    if (!column) columns.set(id, column = { perCase: perCase.get(id) ?? false, values: new Map() });
-    column.values.set(value, (column.values.get(value) ?? 0) + 1);
+  const column = (id: string) => {
+    let found = columns.get(id);
+    if (!found) columns.set(id, found = { perCase: perCase.get(id) ?? false, values: new Map() });
+    return found;
   };
-  // Each case's values per column: one value (most columns), or several in a set.
-  const caseValues = new Map<string, string | Set<string>>();
-  for (const trace of traces) {
+  const add = (target: { values: Map<string, number> }, value: string) => target.values.set(value, (target.values.get(value) ?? 0) + 1);
+  // Round LM-C19: each event column remembers the case it last counted, that case's first value and any
+  // other values it had, so a value is counted once per case without a map of each case's values.
+  type State = { target: { values: Map<string, number> }; caseIndex: number; first: string; others: Set<string> | null };
+  const states = new Map<string, State>();
+  traces.forEach((trace, index) => {
     if (trace.attributes) for (const key in trace.attributes) {
       const value = trace.attributes[key];
       if (value === null || value === undefined || value === "" || key === "concept:name") continue;
-      add(`case:${key}`, value);
+      add(column(`case:${key}`), value);
     }
-    caseValues.clear();
     for (const event of trace.events) {
       const attributes = event.attributes;
       if (attributes) for (const key in attributes) {
         const value = attributes[key];
         if (value === null || value === undefined || value === "") continue;
-        const before = caseValues.get(key);
-        if (before === undefined) caseValues.set(key, value);
-        else if (typeof before === "string") { if (before !== value) caseValues.set(key, new Set([before, value])); }
-        else before.add(value);
+        let state = states.get(key);
+        if (!state) states.set(key, state = { target: column(`event:${key}`), caseIndex: -1, first: "", others: null });
+        if (state.caseIndex !== index) { state.caseIndex = index; state.first = value; state.others = null; add(state.target, value); }
+        else if (value !== state.first) {
+          if (state.others === null) state.others = new Set();
+          else if (state.others.has(value)) continue;
+          state.others.add(value); add(state.target, value);
+        }
       }
     }
-    for (const [key, values] of caseValues) {
-      const id = `event:${key}`;
-      if (typeof values === "string") add(id, values);
-      else for (const value of values) add(id, value);
-    }
-  }
+  });
   for (const [id, column] of columns) if (column.values.size > WHOLE_VALUES) columns.delete(id);
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && columns.has(`event:${entry.key}`)).map((entry) => entry.key));
   const due: WholeLogCounts["due"] = new Map();
@@ -750,4 +788,156 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
     .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
     .sort((a, b) => Number(b.share > b.wholeShare) - Number(a.share > a.wholeShare) || Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare));
+}
+
+/**
+ * Round LM-C19: a value's cases among the log's other cases (those the
+ * filters left out): the whole log's minus those shown, when the cases shown
+ * are part of the log as opened (else null: a filter that trims events can
+ * leave a case without the value it had).
+ */
+export function otherCases(cases: number, wholeCases: number, total: number, wholeTotal: number): { cases: number; of: number } | null {
+  const of = wholeTotal - total, rest = wholeCases - cases;
+  return of > 0 && rest >= 0 && rest <= of ? { cases: rest, of } : null;
+}
+
+/** Round LM-C19: a value whose cases typically take notably longer (or shorter) than the other cases shown. */
+export interface DurationStandOut {
+  key: string;
+  level: "case" | "event";
+  /** The step the value was read on (a column that changes within cases), by index. */
+  step: number | null;
+  /** "Team “Risk” on “Approve”". */
+  label: string;
+  value: string;
+  /** Cases with the value, and their median duration (seconds). */
+  cases: number;
+  median: number;
+  /** The other cases with a duration, and their median duration. */
+  others: number;
+  othersMedian: number;
+}
+
+/** The q-quantile of a sorted array (the median as `median` reads it). */
+const quantile = (sorted: ArrayLike<number>, q: number) => {
+  if (q === 0.5) return median(sorted)!;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((sorted.length - 1) * q)))];
+};
+
+/**
+ * Quartiles of the durations in `all` that are not in `part` (both sorted;
+ * `part` is a sub-multiset of `all`): the other cases' typical duration
+ * without sorting them again.
+ */
+function othersQuartiles(all: Float64Array, part: Float64Array): [number, number, number] | null {
+  const size = all.length - part.length;
+  if (size <= 0) return null;
+  const want = [Math.round((size - 1) * 0.25), Math.floor((size - 1) / 2), Math.ceil((size - 1) / 2), Math.round((size - 1) * 0.75)];
+  const found: number[] = [];
+  let j = 0, k = 0;
+  for (let i = 0; i < all.length && found.length < 4; i++) {
+    if (j < part.length && all[i] === part[j]) { j++; continue; }
+    while (found.length < 4 && want[found.length] === k) found.push(all[i]);
+    k++;
+  }
+  return found.length === 4 ? [found[0], (found[1] + found[2]) / 2, found[3]] : null;
+}
+
+/** Cases a value needs (and the other cases) before its typical duration is compared. */
+const DURATION_CASES = 10;
+
+/**
+ * Round LM-C19: the values whose cases typically take notably longer or
+ * shorter than the other cases shown (median duration 10 % or more apart, at
+ * least a minute, beyond chance: three standard errors of the two medians,
+ * from their spreads), longest gaps first, longer before shorter. Columns that
+ * change within cases are read per step ("Team “Risk” on “Approve”"); a value
+ * written on one step only is named once, with its step.
+ */
+export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5): DurationStandOut[] {
+  const all = Float64Array.from(caseDurations(traces).filter((value): value is number => value !== null)).sort();
+  if (all.length < 2 * DURATION_CASES) return [];
+  const found: DurationStandOut[] = [];
+  const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
+  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined) => {
+    if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return;
+    const others = othersQuartiles(all, part);
+    if (!others) return;
+    const valueMedian = median(part)!, othersMedian = others[1];
+    const gap = valueMedian - othersMedian;
+    if (Math.abs(gap) < 60 || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return;
+    const error = Math.hypot(spread(quantile(part, 0.25), quantile(part, 0.75), part.length), spread(others[0], others[2], all.length - part.length));
+    if (Math.abs(gap) < 3 * error) return;
+    found.push({ key, level, step, label, value, cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian });
+  };
+  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
+  for (const entry of breakdowns) {
+    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row));
+  }
+  // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
+  for (const [key, bySteps] of stepDurations(traces, varying)) for (const [step, values] of bySteps) {
+    if (values.size > BREAKDOWN_VALUES * 4) continue;
+    const name = activities[step] ?? `step ${step + 1}`;
+    for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length).slice(0, BREAKDOWN_VALUES)) {
+      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort());
+    }
+  }
+  // A value written on one step only is named once, with its step.
+  const sameCases = (item: DurationStandOut) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.median}`;
+  const onStep = new Set(found.filter((item) => item.step !== null).map(sameCases));
+  // Two values that split the cases between them (Partner and Web, Risk and Finance when no one else
+  // approves) say one thing: the one with fewer cases is named.
+  const complement = (item: DurationStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
+    && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
+  return found
+    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item))
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
+    .slice(0, limit)
+    .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+}
+
+/**
+ * Round LM-C19: the durations of the cases per (event column, step, value),
+ * each case once per value a step had. Only for columns in `keys`.
+ */
+function stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>): Map<string, Map<number, Map<string, number[]>>> {
+  const result = new Map<string, Map<number, Map<string, number[]>>>();
+  if (keys.size === 0) return result;
+  const durations = caseDurations(traces);
+  const last = new Map<Map<string, number[]>, Map<string, number>>();
+  traces.forEach((trace, index) => {
+    const duration = durations[index];
+    if (duration === null) return;
+    for (const event of trace.events) {
+      const attributes = event.attributes;
+      if (!attributes) continue;
+      for (const key in attributes) {
+        const value = attributes[key];
+        if (value === null || value === undefined || value === "" || !keys.has(key)) continue;
+        let byStep = result.get(key);
+        if (!byStep) result.set(key, byStep = new Map());
+        let values = byStep.get(event.activity);
+        if (!values) { byStep.set(event.activity, values = new Map()); last.set(values, new Map()); }
+        const lastCase = last.get(values)!;
+        if (lastCase.get(value) === index) continue;
+        lastCase.set(value, index);
+        const list = values.get(value);
+        if (list) list.push(duration); else values.set(value, [duration]);
+      }
+    }
+  });
+  return result;
+}
+
+/** Round LM-C19: the longer and shorter cases' values as a sheet (durations in hours). */
+export function durationStandOutTable(items: readonly DurationStandOut[]): SheetTable {
+  return {
+    name: "Longer or shorter cases",
+    columns: [
+      { header: "Value" }, { header: "Cases with it", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" },
+      { header: "Other cases", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" }, { header: "Longer or shorter" },
+    ],
+    rows: items.map((item) => [item.label, item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
+  };
 }
