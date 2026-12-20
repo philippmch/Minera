@@ -410,6 +410,14 @@ export interface FilterOptions extends LtlFilterOptions {
   pathMinPerformance?: number;
   pathMaxPerformance?: number;
   pathPositive?: boolean;
+  /**
+   * Round LM-C11: the path's wait bounds count only these weekly working
+   * slots (as caseDurationWorkingSlots), with the hours of a working day and
+   * the schedule as typed (both not sent).
+   */
+  pathWorkingSlots?: string;
+  pathWorkingDayHours?: number;
+  pathWorkingText?: string;
   /** Keep only the first maxCases surviving cases; zero keeps none. */
   maxCases?: number;
   /** Inclusive event-count bounds for each surviving case; zero max is open. */
@@ -1334,6 +1342,8 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
         add("path_min_performance", String(options.pathMinPerformance));
       if (options.pathMaxPerformance !== undefined)
         add("path_max_performance", String(options.pathMaxPerformance));
+      if (options.pathWorkingSlots && (options.pathMinPerformance !== undefined || options.pathMaxPerformance !== undefined))
+        add("path_business_hour_slots", options.pathWorkingSlots);
       if (options.pathPositive !== undefined)
         add("path_positive", String(options.pathPositive));
     }

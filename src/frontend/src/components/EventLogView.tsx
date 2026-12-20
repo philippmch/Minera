@@ -4,7 +4,9 @@ import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { parseInstant } from "../log-clock";
+import { dataClock, parseInstant } from "../log-clock";
+import { businessHoursText, parseBusinessHours } from "../business-hours";
+import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { exportBaseName, logCsvText } from "../log-csv";
 import {
@@ -35,17 +37,21 @@ function CaseRow({
   showResource,
   showLifecycle,
   showAttributes,
+  working,
 }: {
   trace: Trace;
   data: MineraExport;
   showResource: boolean;
   showLifecycle: boolean;
   showAttributes: boolean;
+  /** Round LM-C11: durations in working hours (the Timing view's setting), with the schedule in words. */
+  working?: { schedule: WorkingSchedule; words: string };
 }) {
   const [open, setOpen] = useState(false);
   const first = trace.events[0]?.timestamp;
   const last = trace.events[trace.events.length - 1]?.timestamp;
-  const duration = caseDurationSeconds(trace);
+  const duration = caseDurationSeconds(trace, working?.schedule.measure);
+  const calendar = working ? caseDurationSeconds(trace) : duration;
 
   return (
     <li className={open ? "case open" : "case"}>
@@ -59,7 +65,9 @@ function CaseRow({
           {formatTimestamp(first)}
           {last && last !== first ? ` → ${formatTimestamp(last)}` : ""}
         </span>
-        {duration !== undefined && duration > 0 && <span className="case-duration" title="first to last event">{formatDuration(duration)}</span>}
+        {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
+          <span className="case-duration" title={`first to last event in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
+        ) : duration !== undefined && duration > 0 && <span className="case-duration" title="first to last event">{formatDuration(duration)}</span>}
         <span className="case-seq">
           {trace.events.map((event, i) => (
             <i
@@ -369,7 +377,15 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const index = useMemo(() => caseSearchIndex(traces, activityNames), [traces, activityNames]);
   const deferredQuery = useDeferredValue(query);
   const found = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
-  const filtered = useMemo(() => orderCases(found, order), [found, order]);
+  // Round LM-C11: with "Count working hours only" on (Timing, Process map), durations and the longest-first order count working time.
+  const [workingSetting] = useWorkingHours();
+  const clock = useMemo(() => dataClock(data, traces), [data, traces]);
+  const working = useMemo(() => {
+    const schedule = workingSchedule(workingSetting, clock);
+    const parsed = parseBusinessHours(workingSetting.text);
+    return schedule && !("error" in parsed) ? { schedule, words: businessHoursText(parsed.slots) } : undefined;
+  }, [workingSetting, clock]);
+  const filtered = useMemo(() => orderCases(found, order, working?.schedule.measure), [found, order, working]);
 
   // Round LM-C4: the first and last time by instant, each shown as written
   // (as text, times written in different offsets or spellings, such as
@@ -398,6 +414,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           {deferredQuery.trim() && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
           {timeSpan &&
             ` · ${formatTimestamp(timeSpan.min)} — ${formatTimestamp(timeSpan.max)}`}
+          {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
         <XesButton dataset={data.dataset} available={available} filtered={logFiltered} />
@@ -428,6 +445,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             data={data}
             showResource={showResource}
             showLifecycle={showLifecycle}
+            working={working}
             showAttributes={showAttributes}
           />
         ))}

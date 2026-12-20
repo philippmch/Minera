@@ -37,6 +37,8 @@ export interface FilterFormSeed {
   caseDurationUnit?: DurationUnit;
   /** The working-hours schedule a working-time duration filter counted (round LM-C10). */
   caseDurationWorkingText?: string;
+  /** Round LM-C11: the adjacent path filter, its wait bounds in a unit (working time when the schedule is given). */
+  path?: { from: string; to: string; positive: boolean; min: string; max: string; unit: DurationUnit; workingText?: string };
   maxCases?: string;
   minLength?: string;
   maxLength?: string;
@@ -59,6 +61,25 @@ const UNIT_SECONDS: Record<Exclude<DurationUnit, "working hours" | "working days
 /** A number as the form shows it: no float noise (0.30000000000000004 -> 0.3). */
 function formNumber(value: number): string {
   return String(Number(value.toPrecision(12)));
+}
+
+/**
+ * The unit bounds in seconds read back in, and each bound as the form shows
+ * it: working days (when whole-ish) or working hours for a working-time
+ * filter of `dayHours` a day, else the largest unit that fits.
+ */
+export function boundsInUnit(seconds: Array<number | undefined>, dayHours?: number): { unit: DurationUnit; shown: (value: number | undefined) => string } {
+  const given = seconds.filter((value): value is number => value !== undefined && Number.isFinite(value));
+  let unit: DurationUnit, size: number;
+  if (dayHours !== undefined) {
+    const day = dayHours * 3600;
+    unit = given.every((value) => Math.abs(value / day * 100 - Math.round(value / day * 100)) < 1e-6) ? "working days" : "working hours";
+    size = unit === "working days" ? day : 3600;
+  } else {
+    unit = durationFormUnit(given);
+    size = UNIT_SECONDS[unit];
+  }
+  return { unit, shown: (value) => value === undefined ? "" : formNumber(value / size) };
 }
 
 /** The largest unit that shows both durations as numbers with at most two decimals. */
@@ -180,6 +201,18 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
     seed.caseDurationMin = shown(take("caseDurationMin"));
     seed.caseDurationMax = shown(take("caseDurationMax"));
     seed.caseDurationUnit = unit;
+  }
+  // The adjacent path filter on the log's own columns (the Process map's
+  // "Keep cases where this wait took longer", or typed in the form).
+  if (applied.pathPredecessor && applied.pathSuccessor && !applied.pathActivityAttribute && !applied.pathTimestampAttribute) {
+    const min = take("pathMinPerformance"), max = take("pathMaxPerformance");
+    const working = take("pathWorkingSlots"), dayHours = take("pathWorkingDayHours"), workingText = take("pathWorkingText");
+    const bounds = boundsInUnit([min, max], working && (min !== undefined || max !== undefined) ? dayHours ?? 8 : undefined);
+    seed.path = {
+      from: take("pathPredecessor")!, to: take("pathSuccessor")!, positive: take("pathPositive") !== false,
+      min: bounds.shown(min), max: bounds.shown(max), unit: bounds.unit,
+      ...(working && workingText !== undefined ? { workingText } : {}),
+    };
   }
   if (applied.maxCases !== undefined) seed.maxCases = count(take("maxCases"));
   if (applied.minLength !== undefined) seed.minLength = count(take("minLength"));

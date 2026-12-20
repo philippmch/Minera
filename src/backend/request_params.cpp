@@ -2109,7 +2109,8 @@ MineParams parse_mine_params(const FieldLookup& field,
                              supplied("path_max_performance") ||
                              supplied("path_positive") ||
                              supplied("path_activity_attribute") ||
-                             supplied("path_timestamp_attribute");
+                             supplied("path_timestamp_attribute") ||
+                             supplied("path_business_hour_slots");
   if (path_supplied) {
     AdjacentPathFilterOptions options;
     if (!supplied("path_predecessor") || field("path_predecessor").empty())
@@ -2147,6 +2148,15 @@ MineParams parse_mine_params(const FieldLookup& field,
           "path_min_performance: must be less than or equal to path_max_performance");
     if (supplied("path_positive"))
       options.positive = parse_boolean(field("path_positive"), "path_positive");
+    // Round LM-C11: the wait bounds in working time ("waits over 1 working
+    // day"), the weekly slots as the miners' business hours take them.
+    if (const auto value = trim_text(field("path_business_hour_slots"));
+        !value.empty() && value != "none") {
+      for (const auto& slot :
+           parse_business_hour_slots(value, "path_business_hour_slots"))
+        options.working_slots.emplace_back(slot.start_seconds,
+                                           slot.end_seconds);
+    }
     params.path = std::move(options);
     params.path_enabled = true;
   }

@@ -21,18 +21,23 @@ function instant(text: string | undefined): number {
   return text ? parseInstant(text) ?? NaN : NaN;
 }
 
-/** First event to last, in seconds; undefined when either time is missing or unreadable. */
-export function caseDurationSeconds(trace: TimedTrace): number | undefined {
+/**
+ * First event to last, in seconds (or, round LM-C11, as `measure` counts the
+ * span between the two instants: working hours only when the Timing view's
+ * setting is on); undefined when either time is missing or unreadable.
+ */
+export function caseDurationSeconds(trace: TimedTrace, measure?: (start: number, end: number) => number): number | undefined {
   const first = instant(trace.events[0]?.timestamp), last = instant(trace.events[trace.events.length - 1]?.timestamp);
-  return Number.isFinite(first) && Number.isFinite(last) ? (last - first) / 1000 : undefined;
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return undefined;
+  return measure && last > first ? measure(first, last) : (last - first) / 1000;
 }
 
 /** `rows` in `order` (a stable sort: ties keep the log's order); cases without the times sort last. */
-export function orderCases<R extends {trace: TimedTrace}>(rows: readonly R[], order: CaseOrder): R[] {
+export function orderCases<R extends {trace: TimedTrace}>(rows: readonly R[], order: CaseOrder, measure?: (start: number, end: number) => number): R[] {
   if (order === "log") return rows as R[];
   const key = (row: R): number => {
     switch (order) {
-      case "longest": case "shortest": return caseDurationSeconds(row.trace) ?? NaN;
+      case "longest": case "shortest": return caseDurationSeconds(row.trace, measure) ?? NaN;
       case "most-events": return row.trace.events.length;
       default: return instant(row.trace.events[0]?.timestamp);
     }

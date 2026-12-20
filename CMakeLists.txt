@@ -995,6 +995,14 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lmc10_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc10_tests COMMAND minera_review_lmc10_tests)
 
+  add_executable(minera_review_lmc11_tests
+    src/backend/tests/test_review_lmc11.cpp
+  )
+  target_link_libraries(minera_review_lmc11_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc11_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc11_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc11_tests COMMAND minera_review_lmc11_tests)
+
   add_executable(minera_token_replay_transport_tests
     src/backend/tests/test_token_replay_transport.cpp
   )

@@ -4,7 +4,7 @@ import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeEdgeLabels } from "../edge-labels";
-import { type ActivityDetails, type PathDetails } from "../map-details";
+import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 
 interface Highlight {
   edges: Set<string>;
@@ -22,6 +22,8 @@ export interface MapWorking {
   caseDuration?: DurationStats;
   /** A short label of a working duration ("4.6 wh"). */
   label: (seconds: number) => string;
+  /** Hours of a working day of the schedule (the "wd" of the labels). */
+  dayHours: number;
   /** Said beside the case figures ("in working hours, a working day is 8 h"), or while the cases load. */
   note?: ReactNode;
 }
@@ -34,7 +36,9 @@ export type MapFilterRequest =
   | { kind: "start"; name: string; keep: boolean }
   | { kind: "end"; name: string; keep: boolean }
   /** Round LM-C10: the cases of a duration band of the Timing view (seconds; working time when `working`). */
-  | { kind: "duration"; min?: number; max?: number; working: boolean };
+  | { kind: "duration"; min?: number; max?: number; working: boolean }
+  /** Round LM-C11: the cases whose wait from `from` directly to `to` is in the bounds (seconds; working time when `working`). */
+  | { kind: "pathWait"; from: string; to: string; min?: number; max?: number; working: boolean };
 
 /** What a click on an activity or a path shows, and the filters it offers (when the log can be filtered). */
 export interface MapDetailsSource {
@@ -50,7 +54,7 @@ const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 
 /** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
 const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
 
-export function DetailsCard({ picked, source, onClose, format = formatDuration }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string }) {
+export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number }) {
   const filter = source.onFilter;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
@@ -93,6 +97,21 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration }
           <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "path", from: info.from, to: info.to, keep: false })}>Remove cases with this path</button>
         </div>
       )}
+      {filter && real && info.direct && info.wait && info.wait.max > 0 && (() => {
+        // Round LM-C11: the slow (or quick) waits on this path, split at the typical wait.
+        const working = workingDayHours !== undefined;
+        const typical = waitBound(info.wait.median, workingDayHours);
+        if (!(typical > 0)) return null;
+        const shown = format(typical);
+        return (
+          <div className="map-details-actions">
+            <button className="btn-ghost" disabled={source.busy} title="Cases in which this step directly follows the other after at least this wait"
+              onClick={() => filter({ kind: "pathWait", from: info.from, to: info.to, min: typical, working })}>Keep cases waiting {shown} or more</button>
+            <button className="btn-ghost" disabled={source.busy} title="Cases in which this step directly follows the other within this wait"
+              onClick={() => filter({ kind: "pathWait", from: info.from, to: info.to, max: typical, working })}>Keep cases waiting up to {shown}</button>
+          </div>
+        );
+      })()}
       {filter && !real && (() => {
         const kind = picked.source === START ? "start" as const : "end" as const;
         const name = kind === "start" ? info.to : info.from;
@@ -475,7 +494,7 @@ export function ProcessMap({
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
           const {wait: _calendar, ...rest} = info;
           return from === START || to === END || !wait ? rest : {...rest, wait};
-        }} : details} format={formatTime} onClose={() => setPicked(null)} />}
+        }} : details} format={formatTime} workingDayHours={waits && working ? working.dayHours : undefined} onClose={() => setPicked(null)} />}
       </div>
     </section>
   );

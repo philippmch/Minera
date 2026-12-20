@@ -143,14 +143,92 @@ export function unixTimeText(value: string, unit: {ms: number}): string | null {
   return time % 1000 === 0 ? `${iso.slice(0, 19)}Z` : iso;
 }
 
+// Round LM-C11: Excel date serials. A sheet whose time cells have the General
+// (or a number) format, saved as CSV or opened as .xlsx, writes each time as
+// days since 1899-12-30 ("45400.344444" is 2024-04-18 08:16); the CSV reader
+// keeps them as numbers, so the log opened with no time read at all and no
+// word why. A column of such numbers between 1990 and 2100 reads as the wall
+// times they are (Excel keeps no zone), to the nearest second.
+const EXCEL_SERIAL = /^\d{5}(\.\d+)?$/;
+const EXCEL_FROM = 32874, EXCEL_TO = 73051; // 1990-01-01, 2100-01-01
+
+/** Whether a sampled column holds Excel date serials (at least 80% of its filled values). */
+export function excelSerialColumn(rows: readonly string[][], index: number): boolean {
+  if (index < 0) return false;
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
+  return values.length > 0 && values.filter(value => excelSerialText(value) !== null).length >= values.length * 0.8;
+}
+
+/** An Excel date serial as the wall time it shows ("45400.344444": "2024-04-18T08:16:00"); null for other text. */
+export function excelSerialText(value: string): string | null {
+  const text = value.trim();
+  if (!EXCEL_SERIAL.test(text)) return null;
+  const serial = Number(text);
+  if (!(serial >= EXCEL_FROM && serial < EXCEL_TO)) return null;
+  const iso = new Date(Date.UTC(1899, 11, 30) + Math.round(serial * 86400) * 1000).toISOString();
+  return iso.slice(0, 19);
+}
+
+// Round LM-C11: two more ways systems write times that the CSV reader keeps
+// as text or numbers. Oracle's default timestamp ("18-APR-24 08.16.00.000000
+// AM", SQL Developer and many database exports) and compact digits
+// ("20240418081600", "202404180816", "20240418", SAP and mainframe exports).
+// Both open with no time read, each case's events ordered by that text.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const ORACLE_TIME = /^(\d{1,2})-([a-z]{3})-(\d{2}|\d{4})(?:\s+(\d{1,2})[.:](\d{2})(?:[.:](\d{2})(?:[.,](\d{1,9}))?)?(?:\s*([ap]\.?m\.?))?)?$/i;
+const COMPACT_TIME = /^(\d{4})(\d{2})(\d{2})(?:[T ]?(\d{2})(\d{2})(\d{2})?)?$/;
+
+function wallTime(year: number, month: number, day: number, hour = 0, minute = 0, second = 0, fraction = ""): string | null {
+  if (year < 1900 || year >= 2100 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return null;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCDate() !== day) return null;
+  const two = (value: number) => String(value).padStart(2, "0");
+  const digits = fraction.replace(/0+$/, "").slice(0, 6);
+  return `${year}-${two(month)}-${two(day)}T${two(hour)}:${two(minute)}:${two(second)}${digits ? `.${digits}` : ""}`;
+}
+
+/** An Oracle-style or compact-digit time as an ISO wall time ("18-APR-24 08.16.00.000000 PM": "2024-04-18T20:16:00"); null for other text. */
+export function writtenTimeText(value: string): string | null {
+  const text = value.trim();
+  const oracle = ORACLE_TIME.exec(text);
+  if (oracle) {
+    const month = MONTHS.indexOf(oracle[2].toLowerCase()) + 1;
+    if (!month) return null;
+    // Two-digit years as Oracle's RR: 00-49 in this century, 50-99 in the last.
+    const year = oracle[3].length === 4 ? Number(oracle[3]) : Number(oracle[3]) + (Number(oracle[3]) < 50 ? 2000 : 1900);
+    let hour = Number(oracle[4] ?? 0);
+    const half = oracle[8]?.toLowerCase().replace(/\./g, "");
+    if (half) { if (hour < 1 || hour > 12) return null; hour = hour % 12 + (half === "pm" ? 12 : 0); }
+    return wallTime(year, month, Number(oracle[1]), hour, Number(oracle[5] ?? 0), Number(oracle[6] ?? 0), oracle[7] ?? "");
+  }
+  const compact = COMPACT_TIME.exec(text);
+  if (compact) {
+    const [, year, month, day, hour, minute, second] = compact;
+    const time = wallTime(Number(year), Number(month), Number(day), Number(hour ?? 0), Number(minute ?? 0), Number(second ?? 0));
+    return time && Number(year) >= 1990 ? time : null;
+  }
+  return null;
+}
+
+/** Whether a sampled column writes its times in Oracle's or compact digits (at least 80% of its filled values). */
+export function writtenTimeColumn(rows: readonly string[][], index: number): boolean {
+  if (index < 0) return false;
+  const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
+  return values.length > 0 && values.filter(value => writtenTimeText(value) !== null).length >= values.length * 0.8;
+}
+
 /**
  * Round LM-C5: how a sampled timestamp column must be rewritten before the
- * CSV reader can read it (zone names or Unix times), else null.
+ * CSV reader can read it (zone names, Unix times or, round LM-C11, Excel date
+ * serials, Oracle-style or compact-digit times), else null.
  */
-export function timeColumnRewrite(rows: readonly string[][], index: number): {kind: "zone names" | "unix"; unit?: string; convert: (value: string) => string | null} | null {
+export function timeColumnRewrite(rows: readonly string[][], index: number): {kind: "zone names" | "unix" | "excel" | "written"; unit?: string; convert: (value: string) => string | null} | null {
   if (zoneNamedColumn(rows, index)) return {kind: "zone names", convert: zonedTimeText};
+  // Before Unix times: "202404180816" also reads as milliseconds (in 2034).
+  if (writtenTimeColumn(rows, index)) return {kind: "written", convert: writtenTimeText};
   const unit = unixTimeUnit(rows, index);
-  return unit ? {kind: "unix", unit: unit.name, convert: (value) => unixTimeText(value, unit)} : null;
+  if (unit) return {kind: "unix", unit: unit.name, convert: (value) => unixTimeText(value, unit)};
+  return excelSerialColumn(rows, index) ? {kind: "excel", convert: excelSerialText} : null;
 }
 
 /**

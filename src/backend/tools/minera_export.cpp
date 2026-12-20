@@ -891,6 +891,8 @@ int usage(const char* program) {
                "  --path-max-performance <seconds> Inclusive upper elapsed bound\n"
                "  --path-activity-attribute <key> Activity attribute key\n"
                "  --path-timestamp-attribute <key> Timestamp attribute key\n"
+               "  --path-business-hour-slots <slots> Count the bounds in these weekly\n"
+               "                            working seconds (start-end,...)\n"
                "  --path-positive <bool>   Keep matching adjacent paths (default: true)\n"
                "  --spectrum <a,b,c>        Compute the performance spectrum\n"
                "                            over this activity pattern (2+\n"
@@ -3091,7 +3093,8 @@ int run_export_impl(int argc, char** argv, ExactExportState& exact) {
     if (arg == "--path-predecessor" || arg == "--path-successor" ||
         arg == "--path-min-performance" || arg == "--path-max-performance" ||
         arg == "--path-positive" || arg == "--path-activity-attribute" ||
-        arg == "--path-timestamp-attribute") {
+        arg == "--path-timestamp-attribute" ||
+        arg == "--path-business-hour-slots") {
       const auto* value = next();
       if (!value) return usage(argv[0]);
       std::string key(arg.substr(2));

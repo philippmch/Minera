@@ -2,6 +2,8 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "minera/event_log.hpp"
 
@@ -27,6 +29,10 @@ struct AdjacentPathFilterOptions {
   std::string timestamp_attribute;
   std::optional<double> min_elapsed_seconds;
   std::optional<double> max_elapsed_seconds;
+  // Round LM-C11: weekly working slots (seconds from Monday 00:00, start <
+  // end <= 604800) the elapsed-time bounds count in, each timestamp read on
+  // its own written offset ("waits over 1 working day"). Empty: calendar time.
+  std::vector<std::pair<double, double>> working_slots;
   bool positive = true;
 };
 

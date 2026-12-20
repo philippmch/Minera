@@ -4,7 +4,7 @@ import { useWorkingHours, workingFilterSchedule } from "../working-hours";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
-import { carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
+import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
@@ -872,6 +872,8 @@ export function Filters({
   const [pathTimestampAttribute, setPathTimestampAttribute] = useState("");
   const [pathMinPerformance, setPathMinPerformance] = useState("");
   const [pathMaxPerformance, setPathMaxPerformance] = useState("");
+  // Round LM-C11: the wait bounds in a unit (working time on request), not bare seconds.
+  const [pathWaitUnit, setPathWaitUnit] = useState<DurationUnit>("hours");
   const [pathPositive, setPathPositive] = useState(true);
   // One succession constraint: keep or drop cases where `from` is directly /
   // eventually followed by `to` (the CLI accepts several pairs; the UI one).
@@ -1407,6 +1409,10 @@ export function Filters({
     max: caseDurationMax,
   }) ?? ((caseDurationMin.trim() || caseDurationMax.trim()) && durationWorking && "error" in durationWorking
     ? `Working hours: ${durationWorking.error}` : null);
+  const pathWorking = isWorkingUnit(pathWaitUnit) ? workingFilterSchedule(workingSetting.text) : null;
+  const pathSchedule = pathWorking && !("error" in pathWorking) ? pathWorking : null;
+  const pathBounded = Boolean(pathPredecessor && pathSuccessor && (pathMinPerformance.trim() || pathMaxPerformance.trim()));
+  const pathWorkingError = pathBounded && pathWorking && "error" in pathWorking ? `Working hours: ${pathWorking.error}` : null;
   const caseSelectionValidationError = caseSelectionValidationMessage({
     maxCases,
     minLength,
@@ -1507,7 +1513,7 @@ export function Filters({
 
   const apply = () => {
     if (temporalValidationError || ltlValidationError || segmentValidationError ||
-        pathValidationError || caseDurationValidationError || activityCaseValidationError ||
+        pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError ||
         caseSelectionValidationError ||
         numericAttributeValidationError || topActivitiesValidationError ||
         relativeAttributeValidationError || attributeOccurrenceValidationError ||
@@ -1600,8 +1606,13 @@ export function Filters({
       pathSuccessor: pathSuccessor || undefined,
       pathActivityAttribute: pathActivityAttribute.trim() || undefined,
       pathTimestampAttribute: pathTimestampAttribute.trim() || undefined,
-      pathMinPerformance: pathMinPerformance.trim() ? Number(pathMinPerformance) : undefined,
-      pathMaxPerformance: pathMaxPerformance.trim() ? Number(pathMaxPerformance) : undefined,
+      pathMinPerformance: pathMinPerformance.trim() ? durationSeconds(pathMinPerformance, pathWaitUnit, pathSchedule?.dayHours) : undefined,
+      pathMaxPerformance: pathMaxPerformance.trim() ? durationSeconds(pathMaxPerformance, pathWaitUnit, pathSchedule?.dayHours) : undefined,
+      ...(pathSchedule && pathBounded ? {
+        pathWorkingSlots: pathSchedule.wire,
+        pathWorkingDayHours: pathSchedule.dayHours,
+        pathWorkingText: workingSetting.text,
+      } : {}),
       pathPositive: pathPredecessor && pathSuccessor ? pathPositive : undefined,
       removeActivities: activityMode === "drop" && removeList.length > 0 ? removeList : undefined,
       removeResources:
@@ -2048,6 +2059,7 @@ export function Filters({
     setPathTimestampAttribute("");
     setPathMinPerformance("");
     setPathMaxPerformance("");
+    setPathWaitUnit("hours");
     setPathPositive(true);
   };
   // "Clear filters" re-mines once the cleared fields have rendered (apply reads them).
@@ -2082,6 +2094,11 @@ export function Filters({
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
     if (seed.caseDurationWorkingText !== undefined && seed.caseDurationWorkingText !== workingSetting.text) setWorkingSetting({ ...workingSetting, text: seed.caseDurationWorkingText });
+    if (seed.path) {
+      setPathPredecessor(seed.path.from); setPathSuccessor(seed.path.to); setPathPositive(seed.path.positive);
+      setPathMinPerformance(seed.path.min); setPathMaxPerformance(seed.path.max); setPathWaitUnit(seed.path.unit);
+      if (seed.path.workingText !== undefined && seed.path.workingText !== workingSetting.text) setWorkingSetting({ ...workingSetting, text: seed.path.workingText });
+    }
     if (seed.maxCases !== undefined) setMaxCases(seed.maxCases);
     if (seed.minLength !== undefined) setMinLength(seed.minLength);
     if (seed.maxLength !== undefined) setMaxLength(seed.maxLength);
@@ -2133,6 +2150,9 @@ export function Filters({
     if (!mapFilterRequest || mapFilterRequest.serial === lastMapRequest.current) return;
     lastMapRequest.current = mapFilterRequest.serial;
     const request = mapFilterRequest.request;
+    // The hours of a working day of the shared schedule (whatever unit the form shows now).
+    const schedule = workingFilterSchedule(workingSetting.text);
+    const workingDayHours = "error" in schedule ? 8 : schedule.dayHours;
     if (request.kind === "activity") {
       setActivityMode(request.keep ? "keep_cases" : "remove_cases");
       setRemoved(new Set([request.name]));
@@ -2145,7 +2165,7 @@ export function Filters({
     } else if (request.kind === "duration") {
       // In the band's own unit: working hours (or days when whole), else the largest fitting unit.
       const given = [request.min, request.max].filter((value): value is number => value !== undefined);
-      const day = (durationSchedule?.dayHours ?? 8) * 3600;
+      const day = workingDayHours * 3600;
       const unit: DurationUnit = request.working
         ? (given.every((value) => Number.isInteger(Math.round(value / day * 1e6) / 1e6)) ? "working days" : "working hours")
         : durationFormUnit(given);
@@ -2154,6 +2174,17 @@ export function Filters({
       setCaseDurationMin(shown(request.min));
       setCaseDurationMax(shown(request.max));
       setCaseDurationUnit(unit);
+    } else if (request.kind === "pathWait") {
+      // Round LM-C11: the cases whose wait on this path falls in the bounds, in the map's unit.
+      const bounds = boundsInUnit([request.min, request.max], request.working ? workingDayHours : undefined);
+      setPathPredecessor(request.from);
+      setPathSuccessor(request.to);
+      setPathPositive(true);
+      setPathActivityAttribute("");
+      setPathTimestampAttribute("");
+      setPathMinPerformance(bounds.shown(request.min));
+      setPathMaxPerformance(bounds.shown(request.max));
+      setPathWaitUnit(bounds.unit);
     } else {
       setSuccessionAction(request.keep ? "keep" : "remove");
       setSuccessionRelation("directly");
@@ -3470,13 +3501,28 @@ export function Filters({
               </select>
             </label>
             <label className="filters-field">
-              <span>Min seconds</span>
-              <input type="number" step="any" value={pathMinPerformance} onChange={(e) => setPathMinPerformance(e.target.value)} />
+              <span>Wait at least</span>
+              <input type="number" step="any" placeholder="0" value={pathMinPerformance} onChange={(e) => setPathMinPerformance(e.target.value)} />
             </label>
             <label className="filters-field">
-              <span>Max seconds</span>
-              <input type="number" step="any" value={pathMaxPerformance} onChange={(e) => setPathMaxPerformance(e.target.value)} />
+              <span>Wait at most</span>
+              <input type="number" step="any" placeholder="no limit" value={pathMaxPerformance} onChange={(e) => setPathMaxPerformance(e.target.value)} />
             </label>
+            <label className="filters-field">
+              <span>Wait in</span>
+              <select aria-label="Unit of the path wait" value={pathWaitUnit} onChange={(e) => setPathWaitUnit(e.target.value as DurationUnit)}>
+                {DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+              </select>
+            </label>
+            {isWorkingUnit(pathWaitUnit) && <label className="filters-field case-duration-working">
+              <span>Working hours</span>
+              <input type="text" aria-label="Working hours for the path wait" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00"
+                onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />
+              <small className="filters-hint business-hours-note" role={pathWorking && "error" in pathWorking ? "alert" : undefined}>
+                {pathWorking && "error" in pathWorking ? pathWorking.error
+                  : `Counts ${pathSchedule?.words ?? ""} between the two steps, each time on the log's own clock${pathSchedule ? `; a working day is ${Math.round(pathSchedule.dayHours * 10) / 10} h` : ""}.`}
+              </small>
+            </label>}
             <label className="filters-field">
               <span>Activity key</span>
               <input placeholder="concept:name" value={pathActivityAttribute} onChange={(e) => setPathActivityAttribute(e.target.value)} />
@@ -4828,7 +4874,7 @@ export function Filters({
           </div>
           </Advanced>
           {(temporalValidationError || ltlValidationError || segmentValidationError ||
-            pathValidationError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError ||
+            pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError ||
             numericAttributeValidationError || topActivitiesValidationError ||
             relativeAttributeValidationError || attributeOccurrenceValidationError ||
             variantCoverageValidationError || repetitionValidationError ||
@@ -4836,10 +4882,10 @@ export function Filters({
             heuristicBusinessHourSlotsValidationError ||
             footprintsValidationError || correlationValidationError ||
             selectorValidationError) && (
-            <p className="filters-validation" role="alert">{temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError}</p>
+            <p className="filters-validation" role="alert">{temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError}</p>
           )}
           <div className="filters-actions">
-            <button className="filters-apply" onClick={apply} disabled={mining || Boolean(temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError)}>
+            <button className="filters-apply" onClick={apply} disabled={mining || Boolean(temporalValidationError || ltlValidationError || segmentValidationError || pathValidationError || pathWorkingError || caseDurationValidationError || activityCaseValidationError || caseSelectionValidationError || numericAttributeValidationError || topActivitiesValidationError || relativeAttributeValidationError || attributeOccurrenceValidationError || variantCoverageValidationError || repetitionValidationError || caseGroupingValidationError || alphaValidationError || heuristicBusinessHourSlotsValidationError || powlValidationError || footprintsValidationError || correlationValidationError || selectorValidationError)}>
               Apply
             </button>
             <button

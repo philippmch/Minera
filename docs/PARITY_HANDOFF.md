@@ -16132,6 +16132,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C11, the import/filter/statistics/export line after LM-C10 (run
+beside LT), walked with Playwright against a server with a 3 GB mining budget
+on LM-C8's Berlin-time order log (3,000 cases, +01:00/+02:00) and on 600-row
+copies of it with the times written fourteen ways.
+
+- Slow (or quick) waits on one path. A path's details on the Process map
+  said "Wait 15.1h typically" but could only keep or remove every case with
+  the path, and the Filters' adjacent path filter took bare seconds. The
+  details now offer **Keep cases waiting 15.1h or more** and **... up to
+  15.1h**, split at the typical wait rounded as the map labels it
+  (`waitBound`), so the form reads back "15.1 hours"; with "Count working
+  hours only" on, the buttons, bounds and summary are in working time
+  ("cases with a wait of at least 3.9 working hours from "Approve" to
+  "Ship""). The adjacent path filter's bounds have a unit (**Wait at least /
+  at most / Wait in**, the case duration's units incl. working hours and
+  days, the shared schedule beside them), its summary is in words instead of
+  "1 more filter", and a reopened form reads it back (`filterFormSeed`
+  `path`, `boundsInUnit`). The server takes `path_business_hour_slots`
+  (`AdjacentPathFilterOptions::working_slots`, each end read on its own
+  offset by LM-C10's `working_seconds_between`). Walk: 1,499 of 3,000 orders
+  wait 15.1 h or more from Approve to Ship, 1,502 wait 3.9 working hours or
+  more; both counts match an independent computation exactly.
+- The Event log's case list counts working hours too. With the setting on,
+  each case shows "8.2 wd" (calendar time in its tooltip) and **Longest
+  first** orders by working time (`caseDurationSeconds(trace, measure)`,
+  `orderCases(..., measure)`); the header says "durations in working hours".
+- Times written by Excel, Oracle and in compact digits. Of fourteen everyday
+  ways to write the times (ISO, German, US with AM/PM, UK, month names,
+  weekday names, short years, single-digit hours, date only, ...), eleven
+  read; three opened with **no time at all and no word why**, each case's
+  events sorted by their text: Excel date serials ("45400.344444", a sheet
+  whose times have the General format, saved as CSV), Oracle's default
+  timestamp ("18-APR-24 08.16.00.000000 AM", SQL Developer exports) and
+  compact digits ("20240418081600", SAP and mainframe exports). The time
+  column is now rewritten before the open as LM-C5 does for zone names and
+  Unix times (`excelSerialText`, `writtenTimeText`, `timeColumnRewrite`
+  kinds "excel"/"written", compact before Unix since "202404180816" also
+  reads as milliseconds in 2034), and a time-like column of them is guessed
+  for the times. All three now open with the same span and durations as the
+  ISO file.
+- Times nobody reads are named. A format neither the server nor the browser
+  reads still opened silently; the Event log, map and Timing now say "The
+  times of this log could not be read as dates (the "Time" column, like
+  "08h16 le 18/04"), so there are no durations or waits, and each case's
+  events are in the order of that text ..." (`unreadableTimeExample`).
+
+Checks: vitest (incl. `tests/usability-lmc11.test.ts`, 11); tsc clean;
+`minera_review_lmc11_tests` (new), `minera_review_lmc10_tests`,
+`minera_path_filter_tests`, `minera_request_params_tests` pass; walks as
+above. Full ctest left to CI (one header field added to
+`AdjacentPathFilterOptions`). Harness: `review-harness/round-lm-c11/round-lm-c11.tgz`.
+
+Ideas for LM-C12: working time in the Timeline's batches and Work over
+time; a "Change the columns" button on the unreadable-times notice that
+reopens the column picker for the open file; the Excel/Oracle/compact
+readers for XES text times too; several OCEL files as one (coordinate with
+the OCEL line).
+
 Round LM-C10, the import/filter/statistics/export line after LM-C9 (run
 beside LT), walked with Playwright against a server with a 3 GB mining
 budget on LM-C8's Berlin-time order log (3,000 cases, +01:00/+02:00) and its

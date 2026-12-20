@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "minera/log_filter.hpp"
 #include "minera/timestamp.hpp"
 
 namespace minera {
@@ -25,6 +26,14 @@ void validate_options(const AdjacentPathFilterOptions& options) {
       !std::isfinite(*options.max_elapsed_seconds)) {
     throw std::invalid_argument(
         "adjacent path filter: maximum elapsed seconds must be finite");
+  }
+  for (const auto& [start, end] : options.working_slots) {
+    if (!std::isfinite(start) || !std::isfinite(end) || start < 0.0 ||
+        start >= end || end > 604800.0) {
+      throw std::invalid_argument(
+          "adjacent path filter: working slots must satisfy "
+          "0 <= start < end <= 604800");
+    }
   }
   const double minimum = options.min_elapsed_seconds.value_or(0.0);
   if (options.max_elapsed_seconds && minimum > *options.max_elapsed_seconds) {
@@ -73,6 +82,24 @@ bool trace_matches(const Trace& trace,
         timestamp_value(predecessor, options.timestamp_attribute);
     const auto* successor_timestamp =
         timestamp_value(successor, options.timestamp_attribute);
+    if (!options.working_slots.empty()) {
+      // Working time: each end on its own clock; a backwards pair counts 0.
+      const auto working =
+          predecessor_timestamp == nullptr || successor_timestamp == nullptr
+              ? std::nullopt
+              : working_seconds_between(*predecessor_timestamp,
+                                        *successor_timestamp,
+                                        options.working_slots);
+      if (!working) {
+        throw std::invalid_argument(
+            "adjacent path filter: matching path has an invalid timestamp");
+      }
+      if (*working < options.min_elapsed_seconds.value_or(0.0)) continue;
+      if (options.max_elapsed_seconds &&
+          *working > *options.max_elapsed_seconds)
+        continue;
+      return true;
+    }
     const auto start = predecessor_timestamp == nullptr
                            ? std::nullopt
                            : parse_timestamp(*predecessor_timestamp);

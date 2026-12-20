@@ -25,6 +25,19 @@ export function textTimeExample(data: Pick<MineraExport, "performance" | "event_
   return example;
 }
 
+/**
+ * Round LM-C11: the first time text of the log when neither the backend nor
+ * the browser reads its times as dates (an unknown format), else null.
+ */
+export function unreadableTimeExample(data: Pick<MineraExport, "performance" | "event_count">, traces: readonly Trace[]): string | null {
+  if (!data.event_count || data.performance?.timed_traces !== 0 || textTimeExample(data, traces) !== null) return null;
+  for (const trace of traces) for (const event of trace.events) {
+    const text = event.timestamp?.trim();
+    if (text) return text;
+  }
+  return null;
+}
+
 const CASE = "case:concept:name", ACTIVITY = "concept:name", TIME = "time:timestamp";
 const RESOURCE = "org:resource", LIFECYCLE = "lifecycle:transition";
 

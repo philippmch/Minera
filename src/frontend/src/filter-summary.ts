@@ -90,6 +90,18 @@ export function describeFilters(filters: FilterOptions): string[] {
       : f.numericAttributeMin !== undefined ? `at least ${f.numericAttributeMin}` : `at most ${f.numericAttributeMax}`;
     phrases.push(`${f.numericAttributeKey} ${f.numericAttributePositive === false ? "not " : ""}${range}`);
   }
+  // Round LM-C11: cases by the wait on one path ("waiting at least 1 working day from A to B").
+  if (f.pathPredecessor && f.pathSuccessor) {
+    const wait = (seconds: number) => f.pathWorkingSlots ? workingDuration(seconds, f.pathWorkingDayHours ?? 8) : plainDuration(seconds);
+    const low = f.pathMinPerformance !== undefined && f.pathMinPerformance > 0 ? f.pathMinPerformance : undefined;
+    const high = f.pathMaxPerformance;
+    const bound = low !== undefined && high !== undefined ? ` ${wait(low)} to ${wait(high)}`
+      : low !== undefined ? ` at least ${wait(low)}` : high !== undefined ? ` at most ${wait(high)}` : "";
+    const step = `${names([f.pathPredecessor], "")} then directly ${names([f.pathSuccessor], "")}`;
+    phrases.push(bound
+      ? `cases ${f.pathPositive === false ? "without" : "with"} a wait of${bound} from ${names([f.pathPredecessor], "")} to ${names([f.pathSuccessor], "")}`
+      : `cases ${f.pathPositive === false ? "without" : "with"} ${step}`);
+  }
   // A path picked on the Process map: "A -> B" pairs.
   const pair = (text: string) => text.split(" -> ").join(" then directly ");
   for (const text of f.keepDirectlyFollows ?? []) phrases.push(`cases with ${pair(text)}`);
@@ -107,7 +119,7 @@ export function describeFilters(filters: FilterOptions): string[] {
     f.relativeAttributeStake, f.attributeOccurrenceMin,
     f.admittedVariants?.length, f.prefixActivity, f.suffixActivity, f.activitySplit?.length,
     f.repetitionValue, f.consecutiveGrouping, f.timestampGrouping, f.segmentPrefixActivity, f.segmentSuffixActivity,
-    f.segmentBetweenStarts?.length, f.pathPredecessor, f.ltlVariant,
+    f.segmentBetweenStarts?.length, f.ltlVariant,
     f.keepActivities?.length, f.keepResources?.length, f.keepLifecycles?.length,
   ];
   for (const value of rest) if (value !== undefined && value !== "" && value !== 0) other += 1;
