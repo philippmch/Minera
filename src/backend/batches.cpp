@@ -1176,7 +1176,7 @@ void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& o
         typed(t, trace, event, activity_key, value.activity_value, value.activity_shared_nan,
               value.activity_nan_trace, value.activity);
       // An alias reads the selected resource column's typed cells.
-      const auto& resource_key = resource_alias ? source.resource_source_key : options.resource_attribute;
+      const auto& resource_key = resource_alias ? source.resource_source_key.str() : options.resource_attribute;
       if (!resource_key.empty() && keys.contains(resource_key))
         typed(t, trace, event, resource_key, value.resource_value, value.resource_shared_nan,
               value.resource_nan_trace, value.resource);

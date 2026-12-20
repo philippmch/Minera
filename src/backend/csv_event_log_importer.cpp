@@ -2645,6 +2645,9 @@ CsvEventData import_csv_event_data_impl(
   activity_tokens.resize(record_count);
   case_padded_na.resize(record_count);
   activity_padded_na.resize(record_count);
+  // Round LX: cell keys are shared names (CompactString); take each column's
+  // once here instead of looking the header text up for every cell.
+  const std::vector<CompactString> header_keys(header.begin(), header.end());
 
   const auto build_row = [&](std::size_t record) {
     const std::size_t line_number = record_lines[record];
@@ -2740,22 +2743,23 @@ CsvEventData import_csv_event_data_impl(
           AttributeKind::kString});
     }
 
-    Event event{case_id, activity, timestamp, resource, 0};
+    // The row's texts are not read again: moved, not copied (round LX).
+    Event event{std::move(case_id), std::move(activity), std::move(timestamp), std::move(resource), 0};
     event.case_id_state = FirstClassAttributeState::kPresent;
     event.activity_state = FirstClassAttributeState::kPresent;
-    event.case_id_source_key = header[case_index];
-    event.activity_source_key = header[activity_index];
+    event.case_id_source_key = header_keys[case_index];
+    event.activity_source_key = header_keys[activity_index];
     if (timestamp_index) {
       event.timestamp_state = event.timestamp.empty()
                                   ? FirstClassAttributeState::kMissing
                                   : FirstClassAttributeState::kPresent;
-      event.timestamp_source_key = header[*timestamp_index];
+      event.timestamp_source_key = header_keys[*timestamp_index];
     }
     if (resource_index) {
       event.resource_state = event.resource.empty()
                                  ? FirstClassAttributeState::kMissing
                                  : FirstClassAttributeState::kPresent;
-      event.resource_source_key = header[*resource_index];
+      event.resource_source_key = header_keys[*resource_index];
     }
     if (lifecycle_index) {
       event.lifecycle = cell_at(fields, *lifecycle_index);
@@ -2763,7 +2767,7 @@ CsvEventData import_csv_event_data_impl(
       event.lifecycle_state = event.lifecycle.empty()
                                   ? FirstClassAttributeState::kMissing
                                   : FirstClassAttributeState::kPresent;
-      event.lifecycle_source_key = header[*lifecycle_index];
+      event.lifecycle_source_key = header_keys[*lifecycle_index];
     }
     // The list is sized to its cells first: grown one cell at a time it moved
     // each attribute up to four times and kept room for up to twice as many
@@ -2783,7 +2787,7 @@ CsvEventData import_csv_event_data_impl(
         continue;
       }
       event.attributes.push_back(
-          EventAttribute{header[index], fields[index], AttributeKind::kString});
+          EventAttribute{header_keys[index], fields[index], AttributeKind::kString});
     }
     if (preserve_table) {
       EventTable::Row& table_row = row.table_row;
@@ -2794,7 +2798,8 @@ CsvEventData import_csv_event_data_impl(
           continue;
         }
         const bool is_timestamp = timestamp_index && index == *timestamp_index;
-        EventAttribute cell{header[index], fields[index],
+        // The field's last use: its text moves into the cell (round LX).
+        EventAttribute cell{header_keys[index], std::move(fields[index]),
                             is_timestamp ? AttributeKind::kDate
                                          : AttributeKind::kString};
         const bool attribute_column =
@@ -2807,7 +2812,7 @@ CsvEventData import_csv_event_data_impl(
                                   FirstClassAttributeState state) {
           cell.first_class_role = role;
           cell.first_class_state = state;
-          cell.first_class_source_key = header[index];
+          cell.first_class_source_key = header_keys[index];
         };
         if (index == case_index) {
           set_role(FirstClassAttributeRole::kCaseId,
@@ -2817,8 +2822,8 @@ CsvEventData import_csv_event_data_impl(
                    FirstClassAttributeState::kPresent);
         } else if (timestamp_index && index == *timestamp_index) {
           set_role(FirstClassAttributeRole::kTimestamp,
-                   fields[index].empty() ? FirstClassAttributeState::kMissing
-                                         : FirstClassAttributeState::kPresent);
+                   cell.value.empty() ? FirstClassAttributeState::kMissing
+                                      : FirstClassAttributeState::kPresent);
         } else if (resource_index && index == *resource_index) {
           set_role(FirstClassAttributeRole::kResource,
                    cell.value.empty() ? FirstClassAttributeState::kMissing
@@ -3031,7 +3036,7 @@ CsvEventData import_csv_event_data_impl(
           if (!event.lifecycle.empty()) text = &event.lifecycle;
         } else {
           for (const auto& attribute : event.attributes)
-            if (attribute.key == header[index]) {
+            if (attribute.key == header_keys[index]) {  // one pointer compare (round LX)
               text = &attribute.value;
               break;
             }
@@ -3828,14 +3833,14 @@ EventTable read_csv_reference_table(std::istream& input, char kDelimiter) {
   table.columns = header;
   table.dtypes.assign(header.size(), "object");
   table.rows.assign(rows.size(), EventTable::Row(header.size()));
-  const auto null_cell = [](const std::string& key) {
+  const auto null_cell = [](const CompactString& key) {
     EventAttribute cell{key, "", AttributeKind::kString};
     cell.is_null = true;
     return cell;
   };
   std::vector<std::string> cells(rows.size());
   for (std::size_t column = 0; column < header.size() && !rows.empty(); ++column) {
-    const auto& key = header[column];
+    const CompactString key(header[column]);  // one shared name per column (round LX)
     for (std::size_t row = 0; row < rows.size(); ++row) cells[row] = rows[row][column];
     bool literal = false;
     const auto typed = infer_reference_column(cells, nullptr, &literal);

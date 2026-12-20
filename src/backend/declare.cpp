@@ -447,7 +447,7 @@ void promote_selected_role(std::vector<EventAttribute>& fields,
           : (field.is_null ? FirstClassAttributeState::kNull
                            : FirstClassAttributeState::kPresent);
   field.first_class_source_key =
-      candidate.source_key == selector ? candidate.source_key : field.key;
+      candidate.source_key == selector ? candidate.source_key : field.key.str();
 }
 
 void promote_selected(std::vector<EventAttribute>& fields,

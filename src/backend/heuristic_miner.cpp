@@ -3451,7 +3451,7 @@ HeuristicsNet discover_plus_plus_pandas(
             ? (cell->is_null ? FirstClassAttributeState::kNull
                              : FirstClassAttributeState::kPresent)
             : FirstClassAttributeState::kMissing;
-        cell->first_class_source_key = i < 3 ? cell->key : std::string{};
+        cell->first_class_source_key = i < 3 ? cell->key : CompactString{};
       }
       projected.push_back(std::move(cell));
     }

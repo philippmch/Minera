@@ -156,18 +156,18 @@ int main(int argc, char** argv) {
       for (int e = 0; e < 3; ++e)
         sparse += "c" + std::to_string(c) + ",A" + std::to_string(e) + ",2024-01-01 0" + std::to_string(e) + ":00:00,,,,,,,,,\n";
     const auto refused = mine(sparse, {});
-    expect("a sparse CSV is planned by its filled cells, an empty cell at a quarter KB",
+    expect("a sparse CSV is planned by its filled cells, an empty cell at 192 bytes (round LX)",
            refused && refused->status == 413 && int_field(refused->body, "extra_columns") == 0 &&
-               int_field(refused->body, "estimated_bytes") == 300LL * (4608 + 9 * 256),
+               int_field(refused->body, "estimated_bytes") == 300LL * (4608 + 9 * 192),
            describe(refused));
     std::string dense = "case_id,activity,timestamp,e1,e2\n";
     for (int c = 0; c < 100; ++c)
       for (int e = 0; e < 3; ++e)
         dense += "c" + std::to_string(c) + ",A" + std::to_string(e) + ",2024-01-01 0" + std::to_string(e) + ":00:00,x,\"y\"\n";
     const auto planned = mine(dense, {});
-    expect("filled columns still count 768 bytes each",
+    expect("filled columns still count 640 bytes each (round LX)",
            planned && planned->status == 413 && int_field(planned->body, "extra_columns") == 1 &&
-               int_field(planned->body, "estimated_bytes") == 300LL * (4608 + 768),
+               int_field(planned->body, "estimated_bytes") == 300LL * (4608 + 640),
            describe(planned));
   }
 

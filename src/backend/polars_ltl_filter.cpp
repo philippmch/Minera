@@ -332,7 +332,7 @@ std::string list_key_display(const EventAttribute& key) {
 }
 std::string over_keys_display(const EventAttribute& key) {
   std::string out;
-  for (const auto& item : key.container == AttributeContainerKind::kScalar ? std::vector<EventAttribute>{key} : key.children) {
+  for (const auto& item : key.container == AttributeContainerKind::kScalar ? std::vector<EventAttribute>{key} : key.children.get()) {
     if (!out.empty()) out += ", ";
     out += groups::text_key(item) ? "col(" + quote(item.value) + ")" : literal_alias(LiteralKey{groups::literal_item(item), false});
   }

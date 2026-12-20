@@ -6,7 +6,7 @@
 // A mine peaks at about 3.5-4.5 KiB per event for a log with case,
 // activity, timestamp and resource columns when its model checks run side by
 // side, and at about 3.4 KiB one after another (round LW, BPIC 2017's
-// applications); the plans below keep about a third in hand, and add 768
+// applications); the plans below keep about a third in hand, and add 640
 // bytes an event for every further column (more for rows of long text, round
 // LM-C7). The cap
 // refuses a mine whose estimate passes the memory budget (half the physical
@@ -62,13 +62,16 @@ constexpr std::uint64_t kMineSequentialBytesPerEvent = 4608;
 // Round LW: 0.6 KiB a further filled column at the peak (150,000 cases of a
 // six-step log with five further short columns: 5.56 GB side by side against
 // 2.81 GB without them; 0.8 KiB before), planned at 768 bytes.
-constexpr std::uint64_t kMineBytesPerExtraColumn = 768;
+// Round LX: a cell 200 -> 152 bytes (its column name shared, its children
+// and typed dict key behind a pointer): 0.47 KiB a further filled column at
+// the peak (4.73 GB against 2.62 GB), planned at 640 bytes.
+constexpr std::uint64_t kMineBytesPerExtraColumn = 640;
 // A CSV cell left empty costs far less than a filled one (round LM-C: Road
 // Traffic Fines, 16 columns of which 8.8 are filled a row, peaked at 11.6 KB
 // an event; BPIC 2017 offers, 10 filled columns, at 13.3 KB). A CSV is
-// planned by its filled cells a row, its empty ones at a quarter (an empty
-// table cell is 208 bytes since round LW).
-constexpr std::uint64_t kMineBytesPerEmptyCell = 256;
+// planned by its filled cells a row, its empty ones at 192 bytes (an empty
+// table cell is 160 bytes since round LX, 208 in round LW).
+constexpr std::uint64_t kMineBytesPerEmptyCell = 192;
 // Columns the per-event figure already includes.
 constexpr std::uint64_t kMineBaseColumns = 4;
 // Round LM-C7: long text cells cost more than the KB a column is planned at.

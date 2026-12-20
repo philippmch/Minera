@@ -462,7 +462,7 @@ void attribute_json(std::ostream& out, const EventAttribute& value) {
   out << ",\"first_class_state_index\":" << static_cast<int>(value.first_class_state);
   out << ",\"first_class_source_key\":"; quoted(out, value.first_class_source_key);
   out << ",\"typed_value\":"; typed_json(out, value.typed_value);
-  out << ",\"children\":"; array_json(out, value.children, attribute_json); out << '}';
+  out << ",\"children\":"; array_json(out, value.children.get(), attribute_json); out << '}';
 }
 
 void optional_attribute_json(std::ostream& out, const std::optional<EventAttribute>& value) {

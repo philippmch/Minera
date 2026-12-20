@@ -2308,7 +2308,7 @@ EventTable stats_output(const EventTable& source,const PolarsAttributesFilterCal
     filtering.options.attribute_key=col_key(selection.attribute,source.columns);
   }
   if(call.operation!=Op::kRelative)filtering.options.positive=EventAttribute{"","true",AttributeKind::kBoolean};
-  return select_rows(source,matching(source,predicate(source,filtering,eager,selection.from_cache?nullptr:&selection.values.children)));
+  return select_rows(source,matching(source,predicate(source,filtering,eager,selection.from_cache?nullptr:&selection.values.children.get())));
 }
 EventTable metadata_table(const LazyEventTable& source) {
   EventTable out;out.columns=source.columns();out.dtypes=source.dtypes();out.categorical_dtypes=source.categorical_dtypes();out.attributes=source.attributes();out.metadata=source.metadata();return out;

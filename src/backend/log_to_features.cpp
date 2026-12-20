@@ -148,7 +148,7 @@ std::optional<EventAttribute> numeric_cell(const Trace& trace, const std::string
   context.activity_state = trace.case_id_state;
   context.activity_attribute = trace.case_id_attribute;
   context.activity_source_key = key == "case_id" || key == "case:concept:name"
-                                    ? key : trace.case_id_source_key;
+                                    ? key : trace.case_id_source_key.str();
   return native_event_attribute(context, key);
 }
 
@@ -223,8 +223,8 @@ std::vector<std::string> event_feature_keys(const EventLog& log, bool standard_k
     const auto add = [&](const std::string& source, const std::optional<EventAttribute>& stored,
                          const char* canonical) {
       keys.insert(!source.empty() ? source
-          : stored && !stored->first_class_source_key.empty() ? stored->first_class_source_key
-          : stored && !stored->key.empty() ? stored->key : std::string(canonical));
+          : stored && !stored->first_class_source_key.empty() ? stored->first_class_source_key.str()
+          : stored && !stored->key.empty() ? stored->key.str() : std::string(canonical));
     };
     add(event.activity_source_key, event.activity_attribute, "concept:name");
     add(event.timestamp_source_key, event.timestamp_attribute, "time:timestamp");
@@ -2267,7 +2267,7 @@ LogToFeaturesResult log_to_features(const EventLog& source,
     const bool right_tuple = right.container == AttributeContainerKind::kTuple;
     if (left_tuple || right_tuple) {
       const auto sequence = [](const EventAttribute& cell) {
-        if (cell.container == AttributeContainerKind::kTuple) return cell.children;
+        if (cell.container == AttributeContainerKind::kTuple) return cell.children.get();
         std::vector<EventAttribute> children;
         for (const unsigned char byte : decode_bytes_attribute(cell)) {
           EventAttribute child{"", "", AttributeKind::kInt};

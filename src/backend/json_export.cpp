@@ -11,6 +11,7 @@
 #include "root_cause_trace_key.hpp"
 #include "sized_output.hpp"
 
+#include <new>
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -5451,6 +5452,11 @@ std::string analysis_json(std::string_view dataset,
                       case_overlap_counts, concurrent_activity_overlap,
                       decision_tables, minimum_self_distance_variant,
                       typed_edit_distance);
+  // A string stream stops writing, without throwing, when its buffer cannot
+  // grow: the body would be cut short. That is running out of memory (round
+  // LX: a mine at the edge of an address-space limit answered 400 "mining
+  // response is not a JSON object" instead of 503 naming it).
+  if (!out) throw std::bad_alloc();
   // Moving the buffer out avoids a second copy of a body that can reach
   // hundreds of megabytes.
   return std::move(out).str();

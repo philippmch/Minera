@@ -304,7 +304,7 @@ SelectedTimestamp timestamp_value(const Event& event,
   } else {
     result.source_key = event.timestamp_source_key.empty()
                             ? std::string(selector)
-                            : event.timestamp_source_key;
+                            : event.timestamp_source_key.str();
     result.state = event.timestamp_state == FirstClassAttributeState::kMissing
                        ? FirstClassAttributeState::kPresent
                        : event.timestamp_state;
@@ -396,7 +396,7 @@ EventAttribute projected_activity_attribute(const EventAttribute& source,
                                              std::string_view key,
                                              std::string_view value) {
   auto result = source;
-  result.key = key.empty() ? source.key : std::string(key);
+  result.key = key.empty() ? source.key.str() : std::string(key);
   result.value = value;
   result.is_null = false;
   result.container = AttributeContainerKind::kScalar;

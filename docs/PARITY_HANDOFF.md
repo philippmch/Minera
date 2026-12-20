@@ -16327,6 +16327,77 @@ copied table; untouched: XES frame column typing, Declare's
 `frame_case_np_unique_groups`.
 
 
+Round LX, the forty-fourth usability round: smaller cells again, so big
+logs open in less memory (OCEL/performance line, beside LM-C20..C22).
+LW's CI run 50645641775: all six jobs green (and 74fbcc1b's run, all but
+Windows native finished green).
+
+- Every cell of the table a CSV is read into, every further column's cell
+  and every XES attribute (`EventAttribute`) took 200 bytes before its
+  text; 152 now. Its `key`, the column's name repeated in every cell
+  (Road Traffic Fines: 9 million cells, four names past 15 characters with
+  a heap block each), is a `CompactString`: one pointer to the shared copy
+  of the name. Its `children` (empty for a plain cell) are a
+  `HeapVector<EventAttribute>` and its typed dict key a
+  `HeapCopy<EventAttribute>`, one pointer each instead of 24 and 16 bytes.
+  An empty table cell (`std::optional<EventAttribute>`) is 160 bytes
+  instead of 208.
+- `CompactString` (event_log.hpp) now converts implicitly from std::string
+  (cells are built from strings everywhere), so a ternary between a
+  CompactString and a std::string is ambiguous: write `.str()` on the
+  CompactString side (about 30 such places were changed). It gained
+  `erase`, `compare(pos, n, text)`, `rfind`, `find_first_of` and the like,
+  `operator<<`, ordering against std::string / C strings and `std::hash`.
+  The name pool is bounded (2^20 names, 64 MiB): a key can come from data
+  (dict argument keys, list positions), and past the bound a CompactString
+  keeps its own copy (low pointer bit set), which compares by text and
+  copies like a std::string; equal names are either both shared or both
+  own copies. Each thread caches 256 names by hash, so readers take no
+  lock. Code that rewrote a key through a `std::string&` callback uses
+  `key.edit(f)`.
+- `HeapVector<T>` reads and writes like std::vector (iterators, insert,
+  erase, emplace_back, sort through begin/end), binds to `const
+  std::vector<T>&`, moves out into a std::vector from an rvalue and gives
+  `vec()` (the vector itself, allocated) to code that takes a
+  `std::vector<T>&`. Template helpers that dispatch on the member's type
+  (`array_json`, the quality workbench writer) take `children.get()`.
+- The CSV reader takes each column's name once (`header_keys`) instead of
+  for every cell, moves a row's texts into its event and table cells
+  instead of copying them, and finds a column's cells by name pointer.
+- Plans (`mine_limits.hpp`): a further filled column 768 -> 640 bytes an
+  event (0.47 KiB measured at the peak), an empty cell 256 -> 192.
+- A mine whose answer could not be written for lack of memory answered 400
+  "mining response is not a JSON object" (a string stream stops writing,
+  without throwing, when its buffer cannot grow, and the body came out cut
+  short); `analysis_json` now throws std::bad_alloc then, so it answers 503
+  naming the shortage like any other mine that runs out of memory (the
+  parameter contract's 400,000-event mine under a 1.5 GiB address-space
+  limit now gets that far with the smaller cells).
+
+Old -> new, same answers (byte-identical but the run id, one fresh server
+each): Road Traffic Fines CSV open peak 4.40 -> 3.27 GB, held 3.16 ->
+2.45 GB (9.9-10.7 s both); 150,000 cases x 6 steps with five further
+columns peak 5.55 -> 4.73 GB, held 3.18 -> 2.56 GB; the same without them
+2.81 -> 2.62 GB, held 1.33 -> 1.18 GB; BPIC 2017 applications XES peak
+3.80 -> 3.43 GB, held 1.69 -> 1.48 GB.
+
+Checks: `minera_review_lx_tests` (sizes on libstdc++ x86-64: a cell 152
+bytes, a table cell 160; shared keys, printing, hashing, ordering, erase;
+a full name pool's own copies compare, copy, move and edit; children
+insert into an empty list, sort, erase, move out, assign; typed keys copy
+with their entry; a CSV table's cells share their column's name);
+`minera_review_lw_tests` now checks "at most" its sizes. Full build,
+ctest, fixture replay 2,673 unchanged. libc++ (clang 18) -fsyntax-only on
+the changed files: only the known float `from_chars` gaps.
+
+Next round (LY): the CSV read is still about 4 s of Road Traffic's open
+(build_row 19 %, column typing 8 %, malloc and page faults most of the
+rest: each row's fields are a vector of strings, copied again into the
+typing pass); the table still holds every cell twice beside the log's
+attributes; label split / link analysis answers; DuckDB copy; XES frame
+column typing; Declare's `frame_case_np_unique_groups`.
+
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

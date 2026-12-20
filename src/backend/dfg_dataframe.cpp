@@ -339,34 +339,34 @@ void set_event_projection(Event& event, const EventAttribute& source,
       event.case_id = source.value;
       event.case_id_state = state;
       event.case_id_source_key = source.key.empty() ? std::string(column)
-                                                     : source.key;
+                                                     : source.key.str();
       break;
     case FirstClassAttributeRole::kActivity:
       event.activity = source.value;
       event.activity_state = state;
       event.activity_source_key = source.key.empty() ? std::string(column)
-                                                      : source.key;
+                                                      : source.key.str();
       event.activity_attribute = source;
       break;
     case FirstClassAttributeRole::kTimestamp:
       event.timestamp = source.value;
       event.timestamp_state = state;
       event.timestamp_source_key = source.key.empty() ? std::string(column)
-                                                       : source.key;
+                                                       : source.key.str();
       event.timestamp_attribute = source;
       break;
     case FirstClassAttributeRole::kResource:
       event.resource = source.value;
       event.resource_state = state;
       event.resource_source_key = source.key.empty() ? std::string(column)
-                                                      : source.key;
+                                                      : source.key.str();
       event.resource_attribute = source;
       break;
     case FirstClassAttributeRole::kLifecycle:
       event.lifecycle = source.value;
       event.lifecycle_state = state;
       event.lifecycle_source_key = source.key.empty() ? std::string(column)
-                                                       : source.key;
+                                                       : source.key.str();
       event.lifecycle_attribute = source;
       break;
     case FirstClassAttributeRole::kNone:

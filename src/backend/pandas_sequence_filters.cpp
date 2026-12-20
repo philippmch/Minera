@@ -3080,7 +3080,7 @@ EventTable pandas_consecutive_act_case_grouping_apply(const EventTable& df, cons
     const bool string_partner = string_array(dtype(case_column));
     const auto stored = [&](const Cell& cell, const std::optional<NumericDtype>& dtype) -> Cell {
       if (!dtype || !dtype->masked || !null_cell(cell) || string_partner) return cell;
-      const auto& name = cell ? cell->key : std::string();
+      const auto& name = cell ? cell->key.str() : std::string();
       if (dtype->kind == NumericDtype::Kind::kFloat) return float_cell(name, std::numeric_limits<double>::quiet_NaN());
       if (dtype->kind != NumericDtype::Kind::kBool) return int_cell(name, 1);
       auto out = make_cell(name, "False", AttributeKind::kBoolean);

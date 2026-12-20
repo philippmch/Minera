@@ -1944,7 +1944,7 @@ static EventLog import_xes_impl(
         for (const auto& event : trace.events) {
           EventTable::Row row(table.columns.size());
           const auto set = [&](const EventAttribute& source, bool trace_scope) {
-            const auto key = trace_scope ? "case:" + source.key : source.key;
+            const std::string key = trace_scope ? "case:" + source.key : source.key.str();
             if (!trace_scope && key.starts_with("case:")) return;
             auto value = source;
             value.key = key.empty() ? empty_event_name : key;

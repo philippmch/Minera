@@ -292,7 +292,7 @@ EventStream selected_stream(const EventTable& table,
                                       ? source_state
                                       : (field.is_null ? FirstClassAttributeState::kNull
                                                        : FirstClassAttributeState::kPresent);
-        field.first_class_source_key = source_role == role ? source_key : *key;
+        field.first_class_source_key = source_role == role ? source_key.str() : *key;
         break;
       }
     }

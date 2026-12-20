@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cmath>
 #include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <initializer_list>
 #include <memory>
@@ -51,6 +52,241 @@ enum class FirstClassAttributeRole {
   kTimestamp,
   kResource,
   kLifecycle,
+};
+
+// A std::vector kept behind one pointer: 8 bytes instead of 24 (round LX: an
+// attribute's children, empty for every plain cell, sat in every cell of a
+// table and every attribute of an event). Reads and writes like the vector and
+// binds to `const std::vector<T>&` without a copy; `vec()` hands code that
+// takes a `std::vector<T>&` the vector itself (allocating it first). Once
+// allocated the vector stays put (clear() keeps it), so such references stay
+// valid as long as the owner. Converting an rvalue to std::vector<T> moves.
+template <class T>
+class HeapVector {
+ public:
+  using Vector = std::vector<T>;
+  using value_type = T;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using reference = T&;
+  using const_reference = const T&;
+  using pointer = T*;
+  using const_pointer = const T*;
+  using iterator = typename Vector::iterator;
+  using const_iterator = typename Vector::const_iterator;
+  using reverse_iterator = typename Vector::reverse_iterator;
+  using const_reverse_iterator = typename Vector::const_reverse_iterator;
+
+  HeapVector() noexcept = default;
+  HeapVector(const Vector& items) { assign_vector(items); }        // NOLINT: implicit like the vector
+  HeapVector(Vector&& items) { assign_vector(std::move(items)); }  // NOLINT
+  HeapVector(std::initializer_list<T> items) { assign_vector(Vector(items)); }
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  HeapVector(It first, It last) {
+    assign_vector(Vector(first, last));
+  }
+  HeapVector(const HeapVector& other) {
+    if (other.items_ && !other.items_->empty()) items_ = std::make_unique<Vector>(*other.items_);
+  }
+  HeapVector(HeapVector&& other) noexcept = default;
+  HeapVector& operator=(const HeapVector& other) {
+    if (this != &other) assign_vector(other.get());
+    return *this;
+  }
+  HeapVector& operator=(HeapVector&& other) noexcept = default;
+  HeapVector& operator=(const Vector& items) {
+    assign_vector(items);
+    return *this;
+  }
+  HeapVector& operator=(Vector&& items) {
+    assign_vector(std::move(items));
+    return *this;
+  }
+  HeapVector& operator=(std::initializer_list<T> items) {
+    assign_vector(Vector(items));
+    return *this;
+  }
+  ~HeapVector() = default;
+
+  [[nodiscard]] const Vector& get() const noexcept { return items_ ? *items_ : none(); }
+  operator const Vector&() const& noexcept { return get(); }  // NOLINT
+  operator Vector() && {                                      // NOLINT
+    if (!items_) return Vector();
+    return std::move(*items_);
+  }
+  // The vector itself, allocated if need be.
+  Vector& vec() {
+    if (!items_) items_ = std::make_unique<Vector>();
+    return *items_;
+  }
+
+  [[nodiscard]] bool empty() const noexcept { return !items_ || items_->empty(); }
+  [[nodiscard]] size_type size() const noexcept { return items_ ? items_->size() : 0; }
+  [[nodiscard]] size_type max_size() const noexcept { return none().max_size(); }
+  [[nodiscard]] size_type capacity() const noexcept { return items_ ? items_->capacity() : 0; }
+  void reserve(size_type count) {
+    if (count > 0) vec().reserve(count);
+  }
+  void shrink_to_fit() {
+    if (items_) items_->shrink_to_fit();
+  }
+  void clear() noexcept {
+    if (items_) items_->clear();
+  }
+
+  iterator begin() noexcept { return items_ ? items_->begin() : spare().begin(); }
+  iterator end() noexcept { return items_ ? items_->end() : spare().end(); }
+  const_iterator begin() const noexcept { return get().begin(); }
+  const_iterator end() const noexcept { return get().end(); }
+  const_iterator cbegin() const noexcept { return get().cbegin(); }
+  const_iterator cend() const noexcept { return get().cend(); }
+  reverse_iterator rbegin() noexcept { return reverse_iterator(end()); }
+  reverse_iterator rend() noexcept { return reverse_iterator(begin()); }
+  const_reverse_iterator rbegin() const noexcept { return get().rbegin(); }
+  const_reverse_iterator rend() const noexcept { return get().rend(); }
+  const_reverse_iterator crbegin() const noexcept { return get().crbegin(); }
+  const_reverse_iterator crend() const noexcept { return get().crend(); }
+
+  T& operator[](size_type index) { return (*items_)[index]; }
+  const T& operator[](size_type index) const { return (*items_)[index]; }
+  T& at(size_type index) { return vec().at(index); }
+  const T& at(size_type index) const { return get().at(index); }
+  T& front() { return items_->front(); }
+  const T& front() const { return items_->front(); }
+  T& back() { return items_->back(); }
+  const T& back() const { return items_->back(); }
+  T* data() noexcept { return items_ ? items_->data() : nullptr; }
+  const T* data() const noexcept { return items_ ? items_->data() : nullptr; }
+
+  void push_back(const T& item) { vec().push_back(item); }
+  void push_back(T&& item) { vec().push_back(std::move(item)); }
+  template <class... Args>
+  T& emplace_back(Args&&... args) {
+    return vec().emplace_back(std::forward<Args>(args)...);
+  }
+  void pop_back() { items_->pop_back(); }
+  void resize(size_type count) {
+    if (count > 0 || items_) vec().resize(count);
+  }
+  void resize(size_type count, const T& item) {
+    if (count > 0 || items_) vec().resize(count, item);
+  }
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  void assign(It first, It last) {
+    vec().assign(first, last);
+  }
+  void assign(size_type count, const T& item) { vec().assign(count, item); }
+  void assign(std::initializer_list<T> items) { vec().assign(items); }
+
+  // Positions are offsets into whichever vector the iterator came from (the
+  // shared empty one before the first insert).
+  iterator insert(const_iterator at, const T& item) {
+    const auto offset = at - cbegin();
+    return vec().insert(items_->cbegin() + offset, item);
+  }
+  iterator insert(const_iterator at, T&& item) {
+    const auto offset = at - cbegin();
+    return vec().insert(items_->cbegin() + offset, std::move(item));
+  }
+  iterator insert(const_iterator at, size_type count, const T& item) {
+    const auto offset = at - cbegin();
+    return vec().insert(items_->cbegin() + offset, count, item);
+  }
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  iterator insert(const_iterator at, It first, It last) {
+    const auto offset = at - cbegin();
+    return vec().insert(items_->cbegin() + offset, first, last);
+  }
+  iterator insert(const_iterator at, std::initializer_list<T> items) {
+    const auto offset = at - cbegin();
+    return vec().insert(items_->cbegin() + offset, items);
+  }
+  template <class... Args>
+  iterator emplace(const_iterator at, Args&&... args) {
+    const auto offset = at - cbegin();
+    return vec().emplace(items_->cbegin() + offset, std::forward<Args>(args)...);
+  }
+  iterator erase(const_iterator at) {
+    if (!items_) return begin();
+    return items_->erase(at);
+  }
+  iterator erase(const_iterator first, const_iterator last) {
+    if (!items_) return begin();
+    return items_->erase(first, last);
+  }
+  void swap(HeapVector& other) noexcept { items_.swap(other.items_); }
+  friend void swap(HeapVector& left, HeapVector& right) noexcept { left.swap(right); }
+
+  friend bool operator==(const HeapVector& left, const HeapVector& right) { return left.get() == right.get(); }
+  friend bool operator==(const HeapVector& left, const Vector& right) { return left.get() == right; }
+
+ private:
+  void assign_vector(const Vector& items) {
+    if (items.empty()) {
+      clear();
+      return;
+    }
+    if (items_) *items_ = items;
+    else items_ = std::make_unique<Vector>(items);
+  }
+  void assign_vector(Vector&& items) {
+    if (items.empty() && !items_) return;
+    if (items_) *items_ = std::move(items);
+    else items_ = std::make_unique<Vector>(std::move(items));
+  }
+  static const Vector& none() noexcept {
+    static const Vector empty;
+    return empty;
+  }
+  // The iterators a mutable empty HeapVector hands out: never written through
+  // (an insert at one allocates the real vector at the same offset).
+  static Vector& spare() noexcept {
+    static Vector empty;
+    return empty;
+  }
+  std::unique_ptr<Vector> items_;
+};
+
+// A seldom-set value kept behind one pointer and copied with its owner
+// (round LX: an attribute's typed dict key, 8 bytes instead of a 16-byte
+// shared_ptr in every cell). Reads like a pointer to const; assigns from a
+// shared_ptr (copying the value) or nullptr.
+template <class T>
+class HeapCopy {
+ public:
+  HeapCopy() noexcept = default;
+  HeapCopy(std::nullptr_t) noexcept {}  // NOLINT
+  HeapCopy(const std::shared_ptr<const T>& item) { assign(item.get()); }  // NOLINT
+  HeapCopy(const HeapCopy& other) { assign(other.get()); }
+  HeapCopy(HeapCopy&&) noexcept = default;
+  HeapCopy& operator=(const HeapCopy& other) {
+    if (this != &other) assign(other.get());
+    return *this;
+  }
+  HeapCopy& operator=(HeapCopy&&) noexcept = default;
+  HeapCopy& operator=(const std::shared_ptr<const T>& item) {
+    assign(item.get());
+    return *this;
+  }
+  HeapCopy& operator=(std::nullptr_t) noexcept {
+    item_.reset();
+    return *this;
+  }
+  ~HeapCopy() = default;
+
+  explicit operator bool() const noexcept { return item_ != nullptr; }
+  const T& operator*() const noexcept { return *item_; }
+  const T* operator->() const noexcept { return item_.get(); }
+  [[nodiscard]] const T* get() const noexcept { return item_.get(); }
+  void reset() noexcept { item_.reset(); }
+  friend bool operator==(const HeapCopy& left, std::nullptr_t) noexcept { return left.item_ == nullptr; }
+
+ private:
+  void assign(const T* item) { item_ = item ? std::make_unique<T>(*item) : nullptr; }
+  std::unique_ptr<T> item_;
 };
 
 // An optional cell kept behind one pointer: an event without the cell holds
@@ -215,42 +451,78 @@ class HeapOptional {
 };
 
 // The one shared copy of a text for CompactString: texts are kept for the
-// life of the process (they are attribute names, a few per log), so a
+// life of the process (attribute and column names, a few per log), so a
 // CompactString is one pointer that copies without allocating. Each thread
-// remembers its last few texts, so a reader setting the same key on every
-// event takes no lock.
+// keeps a small cache of the texts it met (by hash), so a reader setting the
+// same keys on every event or cell takes no lock. The pool is bounded
+// (kCompactPoolTexts texts, kCompactPoolBytes bytes): once full it answers
+// null for a text it does not hold, and CompactString keeps its own copy
+// instead (round LX: every attribute key is a CompactString, and a key can
+// come from data, a dict argument's keys, a list's positions).
+inline constexpr std::size_t kCompactPoolTexts = std::size_t{1} << 20;
+inline constexpr std::size_t kCompactPoolBytes = std::size_t{64} << 20;
+
 inline const std::string* intern_compact_text(std::string_view text) {
-  constexpr std::size_t kRecent = 8;
-  thread_local std::array<const std::string*, kRecent> recent{};
-  thread_local std::size_t next = 0;
-  for (const auto* known : recent)
-    if (known != nullptr && std::string_view(*known) == text) return known;
-  static std::mutex* const mutex = new std::mutex;
-  static auto* const pool = new std::unordered_set<std::string>;
+  constexpr std::size_t kCache = 256;
+  thread_local std::array<const std::string*, kCache> cache{};
+  const std::size_t hash = std::hash<std::string_view>{}(text);
+  auto& slot = cache[hash % kCache];
+  if (slot != nullptr && std::string_view(*slot) == text) return slot;
+  struct Pool {
+    std::mutex mutex;
+    std::unordered_set<std::string> texts;
+    std::size_t bytes = 0;
+  };
+  static Pool* const pool = new Pool;
   const std::string* found = nullptr;
   {
-    std::lock_guard<std::mutex> lock(*mutex);
-    found = &*pool->emplace(text).first;
+    std::lock_guard<std::mutex> lock(pool->mutex);
+    if (auto known = pool->texts.find(std::string(text)); known != pool->texts.end()) {
+      found = &*known;
+    } else if (pool->texts.size() < kCompactPoolTexts && pool->bytes + text.size() <= kCompactPoolBytes) {
+      found = &*pool->texts.emplace(text).first;
+      pool->bytes += text.size() + sizeof(std::string);
+    }
   }
-  recent[next++ % kRecent] = found;
+  if (found != nullptr) slot = found;
   return found;
 }
 
-// An attribute-name string kept as one pointer to its shared copy (see
+// A name string kept as one pointer to its shared copy (see
 // intern_compact_text): 8 bytes instead of std::string's 32, and no
-// allocation when copied (round LW). The source-key spellings of first-class
-// cells sit on every event and every cell, in each copy of a log and each
-// table cell. Reads like a const std::string (binds to `const std::string&`
-// and std::string_view) and assigns from strings. Meant for names, not for
-// data: every distinct text it is given is kept until the process ends.
+// allocation when copied (round LW for first-class source keys; round LX for
+// every attribute's and cell's key). Reads like a const std::string (binds to
+// `const std::string&` and std::string_view) and assigns from strings. Meant
+// for names: every distinct text is kept until the process ends, up to the
+// pool's bound; past it a text is held as its own copy (low pointer bit set),
+// which copies like a std::string. Equal texts are either both shared (one
+// pointer) or both own copies, so equality compares pointers when shared.
 class CompactString {
  public:
+  using size_type = std::string::size_type;
+  static constexpr size_type npos = std::string::npos;
+
   CompactString() noexcept = default;
-  explicit CompactString(const std::string& text) { assign(text); }
+  // Implicit like std::string's (round LX: attribute keys are built from
+  // strings everywhere). A ternary between a CompactString and a std::string
+  // is therefore ambiguous: write `.str()` on the CompactString side.
+  CompactString(const std::string& text) { assign(text); }  // NOLINT
   explicit CompactString(std::string_view text) { assign(text); }
   CompactString(const char* text) { assign(std::string_view(text)); }  // NOLINT: implicit like std::string
-  CompactString(const CompactString&) noexcept = default;
-  CompactString& operator=(const CompactString&) noexcept = default;
+  CompactString(const CompactString& other) : bits_(other.copy_bits()) {}
+  CompactString(CompactString&& other) noexcept : bits_(other.bits_) { other.bits_ = 0; }
+  CompactString& operator=(const CompactString& other) {
+    if (this != &other) reset(other.copy_bits());
+    return *this;
+  }
+  CompactString& operator=(CompactString&& other) noexcept {
+    if (this != &other) {
+      reset(other.bits_);
+      other.bits_ = 0;
+    }
+    return *this;
+  }
+  ~CompactString() { release(); }
   CompactString& operator=(const std::string& text) {
     assign(text);
     return *this;
@@ -264,31 +536,69 @@ class CompactString {
     return *this;
   }
 
-  [[nodiscard]] const std::string& str() const noexcept { return text_ ? *text_ : none(); }
+  [[nodiscard]] const std::string& str() const noexcept { return bits_ ? *text() : none(); }
   operator const std::string&() const noexcept { return str(); }  // NOLINT
   operator std::string_view() const noexcept { return str(); }    // NOLINT
 
-  [[nodiscard]] bool empty() const noexcept { return text_ == nullptr; }
-  [[nodiscard]] std::size_t size() const noexcept { return text_ ? text_->size() : 0; }
+  [[nodiscard]] bool empty() const noexcept { return bits_ == 0; }
+  [[nodiscard]] std::size_t size() const noexcept { return bits_ ? text()->size() : 0; }
   [[nodiscard]] std::size_t length() const noexcept { return size(); }
   [[nodiscard]] const char* c_str() const noexcept { return str().c_str(); }
   [[nodiscard]] const char* data() const noexcept { return str().data(); }
   [[nodiscard]] auto begin() const noexcept { return str().begin(); }
   [[nodiscard]] auto end() const noexcept { return str().end(); }
+  [[nodiscard]] auto rbegin() const noexcept { return str().rbegin(); }
+  [[nodiscard]] auto rend() const noexcept { return str().rend(); }
   [[nodiscard]] char front() const { return str().front(); }
   [[nodiscard]] char back() const { return str().back(); }
   [[nodiscard]] char operator[](std::size_t index) const { return str()[index]; }
+  [[nodiscard]] char at(std::size_t index) const { return str().at(index); }
   [[nodiscard]] std::size_t find(std::string_view text, std::size_t from = 0) const noexcept {
     return str().find(text, from);
   }
   [[nodiscard]] std::size_t find(char c, std::size_t from = 0) const noexcept { return str().find(c, from); }
+  [[nodiscard]] std::size_t rfind(std::string_view text, std::size_t from = npos) const noexcept {
+    return str().rfind(text, from);
+  }
+  [[nodiscard]] std::size_t rfind(char c, std::size_t from = npos) const noexcept { return str().rfind(c, from); }
+  [[nodiscard]] std::size_t find_first_of(std::string_view chars, std::size_t from = 0) const noexcept {
+    return str().find_first_of(chars, from);
+  }
+  [[nodiscard]] std::size_t find_first_of(char c, std::size_t from = 0) const noexcept {
+    return str().find_first_of(c, from);
+  }
+  [[nodiscard]] std::size_t find_last_of(std::string_view chars, std::size_t from = npos) const noexcept {
+    return str().find_last_of(chars, from);
+  }
+  [[nodiscard]] std::size_t find_last_of(char c, std::size_t from = npos) const noexcept {
+    return str().find_last_of(c, from);
+  }
+  [[nodiscard]] std::size_t find_first_not_of(std::string_view chars, std::size_t from = 0) const noexcept {
+    return str().find_first_not_of(chars, from);
+  }
+  [[nodiscard]] std::size_t find_last_not_of(std::string_view chars, std::size_t from = npos) const noexcept {
+    return str().find_last_not_of(chars, from);
+  }
   [[nodiscard]] std::string substr(std::size_t from = 0, std::size_t count = std::string::npos) const {
     return str().substr(from, count);
   }
   [[nodiscard]] bool starts_with(std::string_view text) const noexcept { return str().starts_with(text); }
+  [[nodiscard]] bool starts_with(char c) const noexcept { return str().starts_with(c); }
   [[nodiscard]] bool ends_with(std::string_view text) const noexcept { return str().ends_with(text); }
+  [[nodiscard]] bool ends_with(char c) const noexcept { return str().ends_with(c); }
+  [[nodiscard]] bool contains(std::string_view text) const noexcept {
+    return str().find(text) != std::string::npos;
+  }
+  [[nodiscard]] bool contains(char c) const noexcept { return str().find(c) != std::string::npos; }
   [[nodiscard]] int compare(std::string_view text) const noexcept { return str().compare(text); }
-  void clear() noexcept { text_ = nullptr; }
+  [[nodiscard]] int compare(std::size_t from, std::size_t count, std::string_view text) const {
+    return str().compare(from, count, text);
+  }
+  void clear() noexcept { reset(0); }
+  CompactString& erase(std::size_t from = 0, std::size_t count = npos) {
+    edit([&](std::string& text) { text.erase(from, count); });
+    return *this;
+  }
   // Rewrites the text through a callback taking std::string&.
   template <class F>
   void edit(F&& rewrite) {
@@ -296,11 +606,13 @@ class CompactString {
     rewrite(text);
     assign(text);
   }
-  void swap(CompactString& other) noexcept { std::swap(text_, other.text_); }
+  void swap(CompactString& other) noexcept { std::swap(bits_, other.bits_); }
   friend void swap(CompactString& left, CompactString& right) noexcept { left.swap(right); }
 
   friend bool operator==(const CompactString& left, const CompactString& right) noexcept {
-    return left.text_ == right.text_;  // one shared copy per text
+    if (left.bits_ == right.bits_) return true;
+    if (!left.owned() && !right.owned()) return false;  // one shared copy per text
+    return left.str() == right.str();
   }
   friend bool operator==(const CompactString& left, std::string_view right) noexcept {
     return std::string_view(left.str()) == right;
@@ -317,25 +629,86 @@ class CompactString {
   friend auto operator<=>(const CompactString& left, std::string_view right) noexcept {
     return std::string_view(left.str()) <=> right;
   }
+  friend auto operator<=>(const CompactString& left, const std::string& right) noexcept {
+    return left.str() <=> right;
+  }
+  friend auto operator<=>(const CompactString& left, const char* right) noexcept {
+    return std::string_view(left.str()) <=> std::string_view(right);
+  }
   friend std::string operator+(const CompactString& left, std::string_view right) {
     std::string out(left.str());
     out.append(right);
     return out;
   }
+  friend std::string operator+(const CompactString& left, const std::string& right) {
+    return left.str() + right;
+  }
+  friend std::string operator+(const CompactString& left, const char* right) {
+    return left.str() + right;
+  }
+  friend std::string operator+(const CompactString& left, char right) {
+    return left.str() + right;
+  }
+  friend std::string operator+(const CompactString& left, const CompactString& right) {
+    return left.str() + right.str();
+  }
   friend std::string operator+(const std::string& left, const CompactString& right) {
     return left + right.str();
+  }
+  friend std::string operator+(std::string&& left, const CompactString& right) {
+    left += right.str();
+    return std::move(left);
   }
   friend std::string operator+(const char* left, const CompactString& right) {
     return left + right.str();
   }
+  friend std::string operator+(char left, const CompactString& right) {
+    return left + right.str();
+  }
+  friend std::string operator+(std::string_view left, const CompactString& right) {
+    std::string out(left);
+    out += right.str();
+    return out;
+  }
+  friend std::ostream& operator<<(std::ostream& out, const CompactString& text) {
+    return out << text.str();
+  }
 
  private:
-  void assign(std::string_view text) { text_ = text.empty() ? nullptr : intern_compact_text(text); }
+  [[nodiscard]] bool owned() const noexcept { return (bits_ & 1u) != 0; }
+  [[nodiscard]] const std::string* text() const noexcept {
+    return reinterpret_cast<const std::string*>(bits_ & ~std::uintptr_t{1});
+  }
+  [[nodiscard]] std::uintptr_t copy_bits() const {
+    if (!owned()) return bits_;
+    return reinterpret_cast<std::uintptr_t>(new std::string(*text())) | 1u;
+  }
+  void release() noexcept {
+    if (owned()) delete text();
+    bits_ = 0;
+  }
+  void reset(std::uintptr_t bits) noexcept {
+    release();
+    bits_ = bits;
+  }
+  void assign(std::string_view text) {
+    if (text.empty()) {
+      reset(0);
+      return;
+    }
+    if (const auto* shared = intern_compact_text(text)) {
+      reset(reinterpret_cast<std::uintptr_t>(shared));
+      return;
+    }
+    // The pool is full: keep an own copy (new first, so a throw leaves this as it was).
+    const auto bits = reinterpret_cast<std::uintptr_t>(new std::string(text)) | 1u;
+    reset(bits);
+  }
   static const std::string& none() noexcept {
     static const std::string empty;
     return empty;
   }
-  const std::string* text_ = nullptr;
+  std::uintptr_t bits_ = 0;
 };
 
 // Dates are kept as a validated, normalized lexical instant.  Keeping a
@@ -484,7 +857,10 @@ class NativeAttributeValue
 // CSV column, or any XES event attribute other than the activity, timestamp,
 // and resource keys.
 struct EventAttribute {
-  std::string key;
+  // Round LX: one pointer to the shared copy of the name (CompactString), not
+  // a std::string: every cell of a table and every attribute of an event
+  // repeated its column's name (32 bytes, and a heap block past 15 characters).
+  CompactString key;
   std::string value;
   AttributeKind kind = AttributeKind::kString;
   // A present null differs from a missing attribute and from an empty string.
@@ -519,14 +895,16 @@ struct EventAttribute {
   NativeAttributeValue typed_value{};
   // Children are ordered.  Their keys are retained because container values
   // may use either positional keys or meaningful nested names.
-  std::vector<EventAttribute> children;
+  // Round LX: one pointer (HeapVector), not a 24-byte vector.
+  HeapVector<EventAttribute> children;
 
   CompactString first_class_source_key;
 
   // A dict entry's key when it is not a str (an int, float, bool, None or
   // tuple key of a Python dict argument): `key` keeps its text, this its
   // typed value. Null for a str key and outside dict arguments.
-  std::shared_ptr<const EventAttribute> typed_key;
+  // Round LX: one pointer (HeapCopy), copied with the attribute.
+  HeapCopy<EventAttribute> typed_key;
 
   bool operator==(const EventAttribute& other) const {
     if (key != other.key || value != other.value || kind != other.kind ||
@@ -930,8 +1308,8 @@ inline void set_event_activity_context(const Event& source, std::string value,
                                        Event& target) {
   const std::string source_key =
       !source.activity_source_key.empty()
-          ? source.activity_source_key
-          : (source.activity_attribute ? source.activity_attribute->key
+          ? source.activity_source_key.str()
+          : (source.activity_attribute ? source.activity_attribute->key.str()
                                         : std::string("concept:name"));
   target.activity = std::move(value);
   target.activity_state = FirstClassAttributeState::kPresent;
@@ -1056,3 +1434,10 @@ template <size_t Index>
 struct variant_alternative<Index, minera::NativeAttributeValue>
     : variant_alternative<Index, minera::NativeAttributeValue::Base> {};
 }  // namespace std
+
+template <>
+struct std::hash<minera::CompactString> {
+  std::size_t operator()(const minera::CompactString& text) const noexcept {
+    return std::hash<std::string_view>{}(std::string_view(text));
+  }
+};

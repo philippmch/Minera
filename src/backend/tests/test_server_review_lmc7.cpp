@@ -110,10 +110,10 @@ int main(int argc, char** argv) {
         csv += "c" + std::to_string(c) + ",A" + std::to_string(e) + ",2024-01-01 0" + std::to_string(e) + ":00:00" + extra + "\n";
     return csv;
   };
-  // Short cells: 768 bytes a further column (round LW; a KB before).
+  // Short cells: 640 bytes a further column (round LX; 768 in round LW, a KB before).
   const auto short_cells = mine(client, rows("case_id,activity,timestamp,amount,region", ",123.45,North"), "short.csv");
-  check(number_after(short_cells, "extra_columns") == 1 && number_after(short_cells, "estimated_bytes") == 300LL * (4608 + 768),
-        "short cells plan 768 bytes a column: " + short_cells.substr(0, 400));
+  check(number_after(short_cells, "extra_columns") == 1 && number_after(short_cells, "estimated_bytes") == 300LL * (4608 + 640),
+        "short cells plan 640 bytes a column: " + short_cells.substr(0, 400));
   // Two text columns of 400 characters: rows of about 829 bytes, 144 planned for (96 + 48 for one further column).
   const std::string text(400, 'x'), header = "case_id,activity,timestamp,comment,note";
   const auto long_csv = rows(header, "," + text + "," + text);
@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
   const long long row = static_cast<long long>(long_csv.size() - header.size()) / 300, covered = 96 + 48 * 1;
   check(row > 820 && row < 835, "row bytes " + std::to_string(row));
   check(number_after(long_cells, "extra_columns") == 1 &&
-            number_after(long_cells, "estimated_bytes") == 300LL * (4608 + 768 + 6 * (row - covered)),
+            number_after(long_cells, "estimated_bytes") == 300LL * (4608 + 640 + 6 * (row - covered)),
         "long text plans 6 bytes for every byte beyond: " + long_cells.substr(0, 400));
   check(long_cells.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_cells.substr(0, 200));
 

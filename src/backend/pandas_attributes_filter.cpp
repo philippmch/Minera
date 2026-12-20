@@ -422,7 +422,7 @@ EventTable values_filter(const EventTable& source,const EventAttribute& values,c
   check_list_columns(source,options.attribute_key);
   // apply_events passes None on (the case filters read it as []).
   if((values.is_null&&events)||(!values.is_null&&values.container==AttributeContainerKind::kScalar))error("TypeError","only list-like or dict-like objects are allowed to be passed to DataFrame.isin(), you passed a '"+type_name(values)+"'");
-  const auto admitted=values.is_null?std::vector<EventAttribute>{}:values.children;
+  const auto admitted=values.is_null?std::vector<EventAttribute>{}:values.children.get();
   const bool positive=truth(options.positive),keep_nan=truth(options.keep_nan_values);
   std::vector<std::vector<char>> alive(source.size(),std::vector<char>(source.columns.size(),0));
   std::vector<std::size_t> columns;

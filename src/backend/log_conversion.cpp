@@ -1465,8 +1465,8 @@ EventLog event_stream_to_event_log(const ConvertedEventStream& stream,
             ? (glue->key == options.case_id_key &&
                        glue->key == "case:concept:name"
                    ? std::string(kActivityKey)
-                   : glue->key)
-            : glue->first_class_source_key;
+                   : glue->key.str())
+            : glue->first_class_source_key.str();
     const auto scalar_key = case_grouping_scalar(*glue);
     auto [found, inserted] = trace_indexes.emplace(
         std::tuple{scalar_key.first, scalar_key.second, glue->is_null,
