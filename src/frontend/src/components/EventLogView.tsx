@@ -6,7 +6,9 @@ import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { dataClock, parseInstant } from "../log-clock";
+import { clockText, clockZone, dataClock, parseInstant } from "../log-clock";
+import { openCases } from "../open-cases";
+import { OpenCasesNote } from "./OpenCasesNote";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
@@ -42,6 +44,7 @@ function CaseRow({
   showLifecycle,
   showAttributes,
   working,
+  running,
 }: {
   trace: Trace;
   data: MineraExport;
@@ -50,6 +53,8 @@ function CaseRow({
   showAttributes: boolean;
   /** Round LM-C11: durations in working hours (the Timing view's setting), with the schedule in words. */
   working?: { schedule: WorkingSchedule; words: string };
+  /** Round LM-C23: probably still running at the log's end, or already running at its start. */
+  running?: "end" | "start";
 }) {
   const [open, setOpen] = useState(false);
   const first = trace.events[0]?.timestamp;
@@ -72,6 +77,9 @@ function CaseRow({
         {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
           <span className="case-duration" title={`first to last event in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
         ) : duration !== undefined && duration > 0 && <span className="case-duration" title="first to last event">{formatDuration(duration)}</span>}
+        {running && <span className="case-running" title={running === "end"
+          ? "Probably still running when the log ends: it stopped at a step most cases go on from, less than its usual wait before the end, so its duration is cut short"
+          : "Probably already running when the log begins: it starts at a step most cases come to from an earlier one, less than its usual wait after the start, so its duration is cut short"}>{running === "end" ? "running at the end" : "running at the start"}</span>}
         <span className="case-seq">
           {trace.events.map((event, i) => (
             <i
@@ -393,8 +401,10 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C23: the first and last time (ms) of the log as opened, for the cases its time frame cuts short in a filtered view. */
+  logSpan?: readonly [number, number] | null;
   /** Round LM-C18: names the log as opened, so Cases by attribute compares a filtered view with it. */
   wholeId?: string;
   /** Round LM-C15: keep or leave out the cases of a value in "Cases by attribute". */
@@ -439,6 +449,15 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     return schedule && !("error" in parsed) ? { schedule, words: businessHoursText(parsed.slots) } : undefined;
   }, [workingSetting, clock]);
   const filtered = useMemo(() => orderCases(found, order, working?.schedule.measure), [found, order, working]);
+  // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
+  const running = useMemo(() => load.status === "ready" ? openCases(traces, activityNames, logSpan, working?.schedule.measure) : null, [load.status, traces, activityNames, logSpan, working]);
+  const runningIds = useMemo(() => {
+    const kinds = new Map<string, "end" | "start">();
+    for (const id of running?.start?.ids ?? []) kinds.set(id, "start");
+    for (const id of running?.end?.ids ?? []) kinds.set(id, "end");
+    return kinds;
+  }, [running]);
+  const shownDuration = working ? (seconds: number | null) => shortWorking(seconds, working.schedule.dayHours) : undefined;
 
   // Round LM-C4: the first and last time by instant, each shown as written
   // (as text, times written in different offsets or spellings, such as
@@ -467,6 +486,8 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         {!workingSetting.on && <small className="business-hours-note">Durations and waits below run on the calendar, nights and weekends included.</small>}
       </div>
     )}
+    {running && <OpenCasesNote open={running} timeText={(time) => clockText(clock, time, "minute") + clockZone(clock, time)} duration={shownDuration} busy={busy}
+      onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} />}
     <section className="panel log-panel reveal">
       <div className="panel-head">
@@ -510,6 +531,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             showLifecycle={showLifecycle}
             working={working}
             showAttributes={showAttributes}
+            running={runningIds.get(trace.case_id)}
           />
         ))}
       </ol>

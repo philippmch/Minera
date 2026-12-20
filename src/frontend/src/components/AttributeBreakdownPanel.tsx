@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdowns, breakdownTable, columnSteps, dueDateRows, dueDateTable, durationStandOuts, durationStandOutTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
+  attributeBreakdowns, breakdownTable, columnSteps, dueDateRows, dueDateStep, dueDateTable, durationStandOuts, durationStandOutTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
   inWorkingHours, otherCases, stepStandOuts, stepStandOutTable, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
   type WholeLogCounts, type WholeShares,
 } from "../attribute-breakdown";
@@ -16,7 +16,7 @@ const share = (part: number, whole: number) => {
 };
 
 /** The column and step picked last (kept while the panel is shown again for the filtered log). */
-const remembered: { picked: string | null; step: number | null } = { picked: null, step: null };
+const remembered: { picked: string | null; step: number | null; dueSteps: Map<string, string | null> } = { picked: null, step: null, dueSteps: new Map() };
 
 /**
  * Round LM-C18: the whole log's counts, kept from the log as opened (unfiltered) for the filtered views of
@@ -104,7 +104,15 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const stepShown = step !== null && steps.some((item) => item.activity === step) ? step : null;
   const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown, measure })[0] ?? null : null, [traces, whole, stepShown, measure]);
   // Round LM-C17: a date per case read as a deadline (met or missed by the case's last event).
-  const due = useMemo(() => whole && whole.dates ? dueDateRows(traces, whole, measure) : null, [traces, whole, measure]);
+  // Round LM-C23: or against one step (a delivery date is met when the order ships), the step its name points to suggested.
+  const dueId = whole ? `${whole.level}:${whole.key}` : "";
+  const [dueSteps, setDueSteps] = useState(() => new Map(remembered.dueSteps));
+  // By the step's name: a filtered log numbers its steps anew.
+  const setDueStep = (value: number | null) => { const next = new Map(dueSteps).set(dueId, value === null ? null : activities[value] ?? null); remembered.dueSteps = next; setDueSteps(next); };
+  const closestDueStep = useMemo(() => whole && whole.dates ? dueDateStep(traces, whole, activities) : null, [traces, whole, activities]);
+  const dueStepChosen = dueSteps.get(dueId);
+  const dueStep = dueStepChosen !== undefined && dueStepChosen !== null && activities.includes(dueStepChosen) ? activities.indexOf(dueStepChosen) : null;
+  const due = useMemo(() => whole && whole.dates ? dueDateRows(traces, whole, measure, dueStep, dueStep === null ? undefined : activities[dueStep]) : null, [traces, whole, measure, dueStep, activities]);
   const stepOfName = (step: number) => activities[step] ?? `step ${step + 1}`;
   // Round LM-C22: a Keep / Leave out of a step's stand-out: the cases through the step (by the
   // activity filter), or those taking it more than once (by id).
@@ -335,10 +343,30 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
       )}
       {due && stepName === null && (
         <div className="attribute-breakdown-due">
+          <label className="attribute-breakdown-due-step">
+            {entry.key} is the deadline of{" "}
+            <select value={dueStep ?? ""} onChange={(event) => setDueStep(event.target.value === "" ? null : Number(event.target.value))}>
+              <option value="">each case's end (its last event)</option>
+              {activities.map((name, index) => <option key={index} value={index}>{`“${name}”${index === closestDueStep ? " (by the column's name)" : ""}`}</option>)}
+            </select>
+          </label>
+          {dueStep === null && closestDueStep !== null && (
+            <button type="button" className="btn-ghost attribute-breakdown-due-suggest" onClick={() => setDueStep(closestDueStep)}
+              title={`${entry.key} sounds like the date of “${activities[closestDueStep]}”: a delivery or payment date is met by its step, not by the case's close`}>
+              Read against “{activities[closestDueStep]}”
+            </button>
+          )}
           <p className="filters-hint">
-            {entry.key} as each case's deadline: {count(due[0].cases)} case{due[0].cases === 1 ? "" : "s"} ended by it, {count(due[1].cases)} after it
-            {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${formatDuration(due[1].lateBy)} late)` : ""}.
-            {" "}Each case's last event, on the log's clock, against the date as written (a date alone counts until the end of its day).
+            {dueStep === null ? <>
+              {entry.key} as each case's deadline: {count(due[0].cases)} case{due[0].cases === 1 ? "" : "s"} ended by it, {count(due[1].cases)} after it
+              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${formatDuration(due[1].lateBy)} late)` : ""}.
+              {" "}Each case's last event, on the log's clock, against the date as written (a date alone counts until the end of its day).
+            </> : <>
+              {entry.key} as the deadline of “{activities[dueStep]}”: {count(due[0].cases)} case{due[0].cases === 1 ? "" : "s"} reached it by the date, {count(due[1].cases)} after it
+              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${formatDuration(due[1].lateBy)} late)` : ""}
+              {due[2] ? `, ${count(due[2].cases)} without it` : ""}.
+              {" "}The last time each case reached “{activities[dueStep]}”, on the log's clock, against the date as written (a date alone counts until the end of its day).
+            </>}
           </p>
           <div className="activity-table-scroll">
             <table className="activity-table attribute-breakdown-table">
@@ -354,7 +382,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                     {all && <WholeShareCell cases={wholeCases(all, entry, row)} whole={all.cases} />}
                     <td className="num">{duration(row.median)}</td>
                     <td className="num">{duration(row.mean)}</td>
-                    <td className="num">{row.value === "after" ? formatDuration(row.lateBy ?? null) : "—"}</td>
+                    <td className="num">{row.value === "after" || row.value === "step-after" ? formatDuration(row.lateBy ?? null) : "—"}</td>
                     {filterable && (
                       <td className="attribute-breakdown-actions">
                         <button type="button" className="btn-ghost" disabled={busy || row.cases === 0 || row.cases === total}

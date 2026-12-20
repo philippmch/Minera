@@ -1416,6 +1416,18 @@ main p, main li, main summary { overflow-wrap: break-word; }
   color: var(--ink-70);
   white-space: nowrap;
 }
+/* Round LM-C23: a case probably still running at the log's end. */
+.case-running {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-70);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
 .case-order {
   font: 12px var(--font-mono);
   padding: 7px 8px;
@@ -2959,6 +2971,9 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .attribute-breakdown-step { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-70); margin: 0 0 6px; }
 .attribute-breakdown-step select { font-size: 13px; }
 .attribute-breakdown-due { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+/* Round LM-C23: the step a date column is the deadline of. */
+.attribute-breakdown-due-step { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; margin-right: 10px; }
+.attribute-breakdown-due-step select { font: 13px var(--font-sans, inherit); padding: 4px 6px; border: 1px solid var(--line); background: var(--paper-raised); color: var(--ink); max-width: 28rem; }
 /* Round LM-C18: values more or less common in a filtered view than in the whole log. */
 .attribute-breakdown-standout { margin: 2px 0 10px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--paper); }
 .attribute-breakdown-standout p { margin: 0 0 4px; }

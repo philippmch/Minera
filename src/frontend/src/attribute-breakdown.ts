@@ -460,24 +460,43 @@ export function dateWall(text: string, dayFirst = false): number | null {
   return Date.UTC(year, month - 1, day, hours, minutes, seconds);
 }
 
-/**
- * Round LM-C17: a date column read as each case's deadline (a due date, a
- * promised delivery): the cases that ended by it and those that ended after
- * it, by their last event on the log's own clock against the date as written.
- * Null when the column is not one date per case, or when the dates mostly
- * fall before the cases start (a contract start, a birth date: not deadlines).
- */
-export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, measure: SpanMeasure = calendar): AttributeValueRow[] | null {
-  if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
-  const clock = logClock(traces);
+/** Round LM-C17: each case's date in a date column as written (the first one for an event column), and whether it is written day first. */
+function dueTexts(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level">): { texts: Array<string | null>; dayFirst: boolean } {
   const texts: Array<string | null> = traces.map((trace) => {
     if (entry.level === "case") return trace.attributes?.[entry.key] ?? null;
     for (const event of trace.events) { const value = event.attributes?.[entry.key]; if (value) return value; }
     return null;
   });
   const dayFirst = texts.some((text) => { const match = text ? /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()) : null; return match !== null && Number(match[1]) > 12; });
+  return { texts, dayFirst };
+}
+
+/** Round LM-C23: the last time (ms) the case reached a step, or NaN. */
+function stepTime(trace: Trace, step: number): number {
+  const at = eventTimes(trace);
+  let found = NaN;
+  for (let index = 0; index < at.length; index++) if (trace.events[index].activity === step && !Number.isNaN(at[index]) && !(at[index] <= found)) found = at[index];
+  return found;
+}
+
+/**
+ * Round LM-C17: a date column read as each case's deadline (a due date, a
+ * promised delivery): the cases that ended by it and those that ended after
+ * it, by their last event on the log's own clock against the date as written.
+ * Null when the column is not one date per case, or when the dates mostly
+ * fall before the cases start (a contract start, a birth date: not deadlines).
+ * Round LM-C23: with `step`, the date is that step's deadline (a delivery
+ * date is met when the order ships, not when it is closed): the step's last
+ * time in each case against the date, and a third row for the cases without
+ * the step.
+ */
+export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, measure: SpanMeasure = calendar, step: number | null = null, stepName = step === null ? "" : `step ${step + 1}`): AttributeValueRow[] | null {
+  if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
+  const clock = logClock(traces);
+  const { texts, dayFirst } = dueTexts(traces, entry);
   type Group = { ids: string[]; events: number; durations: number[]; late: number[] };
-  const groups: [Group, Group] = [{ ids: [], events: 0, durations: [], late: [] }, { ids: [], events: 0, durations: [], late: [] }];
+  const group = (): Group => ({ ids: [], events: 0, durations: [], late: [] });
+  const groups: [Group, Group, Group] = [group(), group(), group()];
   let dated = 0, before = 0;
   traces.forEach((trace, index) => {
     const text = texts[index];
@@ -487,26 +506,74 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
     if (!span) return;
     const { first, last } = span;
     dated += 1;
-    const startWall = clockWall(clock, first).getTime(), endWall = clockWall(clock, last).getTime();
+    const startWall = clockWall(clock, first).getTime();
     // Due before the day the case started.
     if (due < startWall - (startWall % 86_400_000)) before += 1;
-    const group = groups[endWall > due ? 1 : 0];
-    group.ids.push(trace.case_id); group.events += trace.events.length; group.durations.push(measure(first, last));
+    const reached = step === null ? last : stepTime(trace, step);
+    const target = Number.isNaN(reached) ? groups[2] : groups[clockWall(clock, reached).getTime() > due ? 1 : 0];
+    target.ids.push(trace.case_id); target.events += trace.events.length; target.durations.push(measure(first, last));
     // Whole seconds past the date (a date alone ends a millisecond before the next midnight).
-    if (endWall > due) group.late.push(Math.floor((endWall - due) / 1000));
+    if (target === groups[1]) target.late.push(Math.floor((clockWall(clock, reached).getTime() - due) / 1000));
   });
   if (dated === 0 || before > dated / 2) return null;
-  const labels = [`Ended by their ${entry.key}`, `Ended after their ${entry.key}`];
-  const texts2 = [`cases that ended by their ${entry.key}`, `cases that ended after their ${entry.key}`];
-  return groups.map((group, index) => {
-    const sorted = group.durations.sort((a, b) => a - b);
-    return {
-      label: labels[index], value: index ? "after" : "by", cases: group.ids.length, events: group.events,
+  const key = entry.key, name = `“${stepName}”`;
+  const words: Array<[string, string, string]> = step === null
+    ? [["by", `Ended by their ${key}`, `cases that ended by their ${key}`], ["after", `Ended after their ${key}`, `cases that ended after their ${key}`]]
+    : [["step-by", `${name} by their ${key}`, `cases with ${name} by their ${key}`], ["step-after", `${name} after their ${key}`, `cases with ${name} after their ${key}`], ["step-without", `Without ${name}`, `cases without ${name}`]];
+  return words.flatMap(([value, label, text], index) => {
+    const found = groups[index];
+    if (index === 2 && found.ids.length === 0) return [];
+    const sorted = found.durations.sort((a, b) => a - b);
+    return [{
+      label, value, cases: found.ids.length, events: found.events,
       median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
-      picked: { ids: group.ids, text: texts2[index] },
-      lateBy: index ? median(group.late.sort((a, b) => a - b)) : null,
-    };
+      picked: { ids: found.ids, text },
+      lateBy: index === 1 ? median(found.late.sort((a, b) => a - b)) : null,
+    }];
   });
+}
+
+/** Round LM-C23: words that name a deadline rather than what it is for ("Planned delivery date" names delivery). */
+const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "target", "promised", "requested", "expected", "agreed", "confirmed", "latest", "deadline", "sla", "by", "the", "of", "for", "to", "time", "day", "until", "end", "start", "case"]);
+/** Words that name the same step ("delivery" is when the order ships or is dispatched). */
+const SAME_STEP: readonly string[][] = [["deliver", "ship", "dispatch", "send", "sent"], ["pay", "paid", "settle"], ["respon", "repl", "answer"], ["approv", "accept", "sign"], ["close", "complet", "finish", "resolv"], ["invoic", "bill"]];
+
+function stepWords(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const word of text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}]+/u)) {
+    if (word.length < 3 || DEADLINE_WORDS.has(word)) continue;
+    const same = SAME_STEP.findIndex((group) => group.some((stem) => word.startsWith(stem)));
+    words.add(same >= 0 ? `#${same}` : word.slice(0, 6));
+  }
+  return words;
+}
+
+/**
+ * Round LM-C23: the step a date column most likely is the deadline of, by
+ * its name: "Promised delivery" is met when the order ships, "Payment due"
+ * when it is paid. Of the steps whose names share a word (or a word for the
+ * same thing: deliver/ship/dispatch, pay/settle, ...) with the column's, the
+ * one most dated cases reach, when at least half do. Null when none does
+ * (the date is then read against each case's end).
+ */
+export function dueDateStep(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, activities: readonly string[]): number | null {
+  if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
+  const wanted = stepWords(entry.key);
+  if (!wanted.size) return null;
+  const matching = activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word)));
+  if (!matching.some(Boolean)) return null;
+  const { texts, dayFirst } = dueTexts(traces, entry);
+  const reached = new Uint32Array(activities.length), seen = new Int32Array(activities.length).fill(-1);
+  let dated = 0;
+  traces.forEach((trace, index) => {
+    const text = texts[index];
+    if (!text || dateWall(text, dayFirst) === null) return;
+    dated += 1;
+    for (const event of trace.events) if (matching[event.activity] && seen[event.activity] !== index) { seen[event.activity] = index; reached[event.activity]++; }
+  });
+  let best: number | null = null;
+  reached.forEach((cases, step) => { if (cases * 2 >= dated && cases > 0 && (best === null || cases > reached[best])) best = step; });
+  return best;
 }
 
 export type BreakdownFilterRequest = {
@@ -679,7 +746,7 @@ export function dueDateTable(key: string, rows: readonly AttributeValueRow[], to
       const all = whole ? whole.count(row) : null;
       return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
         ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
-        hoursOf(row.median), hoursOf(row.mean), row.picked && row.value === "after" ? hoursOf(row.lateBy ?? null) : null];
+        hoursOf(row.median), hoursOf(row.mean), row.picked && (row.value === "after" || row.value === "step-after") ? hoursOf(row.lateBy ?? null) : null];
     }),
   };
 }

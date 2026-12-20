@@ -16516,6 +16516,67 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C23, the import/filter/statistics/export line after LM-C22 (run
+beside LX), walked with Playwright (Berlin time zone, German locale) on
+LM-C22's orders_rework.csv cut the way exports cut logs (orders_open.csv: the
+events of the last 20 days dropped; orders_window.csv: only the events from
+June 2023 to September 2024), orders_promised.csv (a "Promised delivery"
+date per order, 2-4 days after it came in) and pm4py's receipt.xes and
+roadtraffic100traces.xes. LM-C20..C22 CI at the start: parity, frontend and
+Python green, natives running.
+
+- Cases cut short by the log's time frame. A log exported on some day stops
+  the cases started shortly before at whatever step they had reached, and a
+  log exported for a time frame starts the cases begun before it at whatever
+  step they had come to. Their durations are cut short, and nothing said so.
+  The Event log now says (`openCases`, `OpenCasesNote`): "18 cases were
+  probably still running when the log ends (2024-12-18 09:17 +01:00): they
+  stopped at a step most cases go on from, less than its usual wait before
+  the end: “Approve” (5), “Ship” (5), “Check credit” (3) and 3 more steps.
+  Cases usually end with “Close”. Within the log these 18 cases (under 1%)
+  run typically 1.6d, the other cases 4.5d; the median case duration is 4.5d
+  with or without them." with Leave them out / Keep only these (by id,
+  "cases still running at the log's end left out (18)"), and the mirror for
+  the start ("16 cases were probably already running when the log begins
+  ... “Ship” (7), “Invoice” (4) ... Cases usually start with “Create order”",
+  orders_window: 48 cases, median 4.4d with them, 4.5d without). A case
+  counts when it stops at a step fewer than half of the cases with it end
+  at, and its last event came less than that step's usual wait (95 % of the
+  times a case went on from it) before the log's last time; a case that
+  stopped there long before the end is left alone (receipt's 387 cases
+  ending at “T05 Print and send confirmation” months before the end; 14 near
+  the end are named). Road Traffic's 100-case sample: none (its 17 cases
+  stopping at Send Fine are years old). Measured from the log as opened in a
+  filtered view, so leaving them out does not make the next ones look open.
+  The case list tags them "running at the end" / "running at the start".
+  100,000 cases: 0.2 s (0.4 s with reading the times).
+- A due date against one step. LM-C17 read a date column as each case's
+  deadline by its last event, but a promised delivery is met when the order
+  ships, not when it is closed: orders_promised read 65 % late. The due date
+  block now has "Promised delivery is the deadline of [each case's end /
+  “Ship” / ...]" (`dueDateRows(..., step)`): "“Ship” by their Promised
+  delivery" 1,904, "after" 1,096 (typically 1.3d late), and "Without “Ship”"
+  for cases that never reached it, each with Keep / Leave out ("cases with
+  “Ship” after their Promised delivery"), in the Excel sheet too. The step a
+  column's name points to is offered ("Read against “Ship”",
+  `dueDateStep`: shared words, or words for the same thing: deliver / ship /
+  dispatch / send, pay / settle, respond / reply, approve / accept, close /
+  complete / resolve, invoice / bill; German "Lieferdatum" finds
+  "Lieferung"), when at least half the dated cases reach it. A distance
+  test (the step whose times lie closest to the dates) was tried and
+  dropped: it found nothing on orders_promised and named “Invoice” after a
+  Keep. The choice is kept by the step's name across filters (a filtered log
+  numbers its steps anew: kept by index it jumped to “Escalate”).
+
+Checks: vitest 11,286/11,286 incl. `tests/usability-lmc23.test.ts` (9), tsc clean. No C++
+change. Harness: `review-harness/round-lm-c23/round-lm-c23.tgz`.
+
+Ideas for LM-C24: the cut-short note on the Process map and Timing (they
+show the same median; the cases are loaded only on the Event log); cases
+that stopped for good at an unusual step (receipt's T05) as their own
+finding ("387 cases stop after T05 and never go on"); the step stand-outs on
+waits.
+
 Round LM-C22, the import/filter/statistics/export line after LM-C21 (run
 beside LX), walked with Playwright (Berlin time zone, German locale) on
 LM-C18's order logs with optional steps added (orders_rework.csv, 3,000
