@@ -136,7 +136,7 @@ function traceId(block: string, index: number): string {
 }
 
 /** Text pieces of a file (gzip-compressed or not), decoded as UTF-8. */
-async function textPieces(file: File): Promise<ReadableStreamDefaultReader<string>> {
+export async function textPieces(file: File): Promise<ReadableStreamDefaultReader<string>> {
   const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
   const bytes = head[0] === 0x1f && head[1] === 0x8b ? file.stream().pipeThrough(new DecompressionStream("gzip")) : file.stream();
   return bytes.pipeThrough(new TextDecoderStream()).getReader();
@@ -148,7 +148,8 @@ async function textPieces(file: File): Promise<ReadableStreamDefaultReader<strin
  * last is written as it was, a trace at a time, so a log of gigabytes is never
  * one string.
  */
-export async function sampledXesFile(file: File, share: number | ((id: string, block: string) => boolean), name: string): Promise<{file: File; cases: number; keptCases: number; events: number; keptEvents: number}> {
+export async function sampledXesFile(file: File, share: number | ((id: string, block: string) => boolean), name: string,
+                                     rewrite?: (block: string) => string): Promise<{file: File; cases: number; keptCases: number; events: number; keptEvents: number}> {
   const keeps = typeof share === "number" ? (id: string) => caseInSample(id, share) : share;
   const reader = await textPieces(file);
   const parts: string[] = [];
@@ -167,7 +168,8 @@ export async function sampledXesFile(file: File, share: number | ((id: string, b
       if (end < 0) return start.index;
       const block = carry.slice(start.index, end), size = eventCount(block);
       cases += 1; events += size;
-      if (keeps(traceId(block, cases - 1), block)) { keptCases += 1; keptEvents += size; parts.push(block, "\n"); }
+      // Round LM-C31: a kept trace may be written otherwise (without some of its attributes).
+      if (keeps(traceId(block, cases - 1), block)) { keptCases += 1; keptEvents += size; parts.push(rewrite ? rewrite(block) : block, "\n"); }
       at = end;
     }
   };

@@ -12,6 +12,8 @@ import { untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { AddedColumnsChooser } from "./components/AddedColumnsChooser";
 import { addedTablesOf } from "./added-columns";
+import { OwnColumnsChooser } from "./components/OwnColumnsChooser";
+import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type NarrowedLog } from "./own-columns";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
@@ -239,6 +241,10 @@ export default function App() {
   // Round LM-C10: the time frame a refused log's cases are picked by, while it is being chosen.
   // Round LM-C30: the columns the tables beside an event table add, being chosen (after the server refused the log, or from its note).
   const [columnsChoice, setColumnsChoice] = useState<{log: CombinedLog; estimate?: MineLimitEstimate; error?: string; xesActivityAttribute?: string; xesOptions?: CsvOptions; options?: MineOptions} | null>(null);
+  // Round LM-C31: the columns of a wide table opened alone, being chosen (after the server refused it, or from its note),
+  // and the choice on its way to the open.
+  const [ownColumnsChoice, setOwnColumnsChoice] = useState<{whole: File; delimiter: string; estimate?: MineLimitEstimate; error?: string; kept?: readonly string[]; xesActivityAttribute?: string; xesOptions?: CsvOptions; options: MineOptions} | null>(null);
+  const pendingColumns = useRef<{whole: File; delimiter: string; keep: number[]; estimate?: MineLimitEstimate; options: MineOptions} | null>(null);
   const [frameChoice, setFrameChoice] = useState<{error: string; whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; xesActivityAttribute?: string; xesOptions?: CsvOptions} | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
@@ -306,6 +312,8 @@ export default function App() {
     sample?: LogSample;
     /** Round LM-C9: the files a log opened from several was made of. */
     combined?: CombinedLog;
+    /** Round LM-C31: the table this log was written from with some of its columns. */
+    narrowed?: NarrowedLog;
     /** Round LM-C12: the file as picked (or joined) and the options it was opened with, to choose its columns again. */
     picked?: File;
     openOptions?: MineOptions;
@@ -603,6 +611,10 @@ export default function App() {
     // Round LM-C7: "Open 40% of the cases" passes the whole log here once more, to be sampled before the open.
     const sampling = pendingSample.current?.whole === picked ? pendingSample.current : null;
     pendingSample.current = null;
+    // Round LM-C31: "Open with these columns" passes the whole table here once more, to be written with them.
+    const narrowing = !sampling && pendingColumns.current?.whole === picked ? pendingColumns.current : null;
+    pendingColumns.current = null;
+    setOwnColumnsChoice(null);
     setSampleOffer(null);
     const fromObjectType = objectTypeOpen.current?.log === picked ? objectTypeOpen.current : null;
     objectTypeOpen.current = null;
@@ -616,14 +628,14 @@ export default function App() {
     setLogChoice(null);
     setPendingSourceFile(picked);
     const several = standInFiles(picked);
-    setMiningLabel(several ? `Opening ${several.length} files as one log…` : sampling ? sampling.kind === "recent" ? `Opening the most recent cases of ${picked.name}…` : `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
+    setMiningLabel(several ? `Opening ${several.length} files as one log…` : narrowing ? `Opening ${shownLogName(picked.name)} with ${narrowing.keep.length} of its columns…` : sampling ? sampling.kind === "recent" ? `Opening the most recent cases of ${picked.name}…` : `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
     const {ticket, controller, cancelsSettled} = beginSourceLoad();
     const accepts = () => sourceRequest.current?.controller === controller && sourceGate.current.accepts(ticket, controller.signal);
     let csvHeader: string | null = null, usedDelimiter: string | undefined;
     // The file as opened (decompressed, re-encoded as UTF-8): Source inspector gets this one after a column error.
     let opened: File = picked;
     // The file and options of the upload, for a sample of its cases should the backend refuse it for its size.
-    let posted: {file: File; options: MineOptions} | null = null, sampled: File | null = null;
+    let posted: {file: File; options: MineOptions} | null = null, sampled: File | null = null, narrowed: File | null = null;
     setInspectableFile(null);
     (async () => {
       // pm4py's OCEL XML/SQLite files become OCEL JSON and gzip CSV is
@@ -643,6 +655,7 @@ export default function App() {
       }
       let file = opened = sampling
         ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind, sampling.frame)
+        : narrowing ? narrowed = await narrowedLogFile(picked, narrowing.delimiter, narrowing.keep, narrowing.estimate, {...xesOptions, xesActivityAttribute, ...narrowing.options} as Record<string, unknown>)
         : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
@@ -772,6 +785,7 @@ export default function App() {
           untimedRows: analysis?.trace_summary?.untimed_rows,
           sample: logSampleOf(sampled),
           combined: combinedLogOf(sampled ? logSampleOf(sampled)?.whole : picked),
+          narrowed: narrowedLogOf(narrowed ?? (sampled ? logSampleOf(sampled)?.whole : picked)),
           picked,
           openOptions: miningOptions,
         });
@@ -785,7 +799,7 @@ export default function App() {
         setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}
         // A sample is kept as itself: the whole log would be refused again on a reload.
-        if (analysis) rememberLastLog(restored, sampled ?? picked, xesActivityAttribute, xesOptions, miningOptions); else forgetTabLog();
+        if (analysis) rememberLastLog(restored, sampled ?? narrowed ?? picked, xesActivityAttribute, xesOptions, miningOptions); else forgetTabLog();
         // Applied: the backend may now release the previous session it kept for a cancel.
         void acknowledgeMiningRequest(ticket.request_id);
     })()
@@ -810,7 +824,13 @@ export default function App() {
             const joined = combinedLogOf(picked);
             const columns = joined && addedTablesOf(joined.lookups).length && joined.sources?.length && estimate.limit !== "max_mine_events"
               ? [{label: "Choose the added columns…", open: () => setColumnsChoice({log: joined, estimate, error: shown, xesActivityAttribute, xesOptions, options})}] : [];
-            if (share !== null) setSampleOffer({error: shown, offers: [...columns, ...(estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")])]});
+            // Round LM-C31: a wide table opened alone keeps the columns that fit (all its cases and events).
+            const wide = !columns.length && !joined && estimate.limit !== "max_mine_events" && !logSampleOf(upload.file);
+            // Refused again with fewer columns: chosen again from the whole table, by the whole table's refusal.
+            const table = narrowedLogOf(upload.file), whole = table?.whole ?? upload.file;
+            const own = wide && (table || isXesName(upload.file.name) || (csvHeader !== null && csvHeaderNames(csvHeader, usedDelimiter ?? ",").length >= 6))
+              ? [{label: "Choose the columns…", open: () => setOwnColumnsChoice({whole, delimiter: upload.options.delimiter ?? ",", estimate: table?.estimate ?? estimate, error: shown, kept: table?.kept, xesActivityAttribute, xesOptions, options})}] : [];
+            if (share !== null) setSampleOffer({error: shown, offers: [...columns, ...own, ...(estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")])]});
           } else if (sampling?.kind === "recent") {
             // The most recent cases could not be told apart (no readable times): the spread of the cases still opens.
             setSampleOffer({error: shown, offers: [{label: sampleOfferLabel(sampling.estimate, sampling.share), open: () => {
@@ -1410,11 +1430,16 @@ export default function App() {
   };
   const columnsChooser = (choice: NonNullable<typeof columnsChoice>) => <AddedColumnsChooser key={choice.error ?? "notice"} tables={addedTablesOf(choice.log.lookups)} estimate={choice.estimate}
     onCancel={() => setColumnsChoice(null)} onOpen={columns => openWithColumns(choice, columns)} />;
+  const ownColumnsChooser = (choice: NonNullable<typeof ownColumnsChoice>) => <OwnColumnsChooser key={choice.error ?? "notice"} file={choice.whole} name={shownLogName(sourceDisplayName(choice.whole))}
+    delimiter={choice.delimiter} options={choice.options as Record<string, unknown>} estimate={choice.estimate} kept={choice.kept}
+    onCancel={() => setOwnColumnsChoice(null)}
+    onOpen={keep => { pendingColumns.current = {whole: choice.whole, delimiter: choice.delimiter, keep, estimate: choice.estimate, options: choice.options}; setError(null); loadFile(choice.whole, choice.xesActivityAttribute, choice.xesOptions, choice.options); }} />;
   const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <>{sampleOffer.offers.map(offer => <Fragment key={offer.label}> <button className="btn-ghost landing-inspect" onClick={offer.open}>{offer.label}</button></Fragment>)}
     {chosenFrame && <SampleFrameChooser key={chosenFrame.whole.name} file={logSampleOf(chosenFrame.whole)?.whole ?? chosenFrame.whole} options={chosenFrame.options} budgetEvents={Math.round((chosenFrame.estimate.events ?? 0) * chosenFrame.share)}
       onCancel={() => setFrameChoice(null)}
       onOpen={frame => { const chosen = chosenFrame; pendingSample.current = {whole: chosen.whole, share: chosen.share, estimate: chosen.estimate, options: chosen.options, kind: "frame", frame}; setFrameChoice(null); setError(null); loadFile(chosen.whole, chosen.xesActivityAttribute, chosen.xesOptions, chosen.options); }} />}
-    {columnsChoice && columnsChoice.error === error && columnsChooser(columnsChoice)}</> : null;
+    {columnsChoice && columnsChoice.error === error && columnsChooser(columnsChoice)}
+    {ownColumnsChoice && ownColumnsChoice.error === error && ownColumnsChooser(ownColumnsChoice)}</> : null;
   const logChoicePicker = logChoice && !mining ? (
     <div className="lifecycle-steps-notice log-choice" role="group" aria-label="Which log to open">
       <p>{logChoice.message}</p>
@@ -1549,6 +1574,16 @@ export default function App() {
             </button>
           </div> : null}
           {columnsChoice && !columnsChoice.error && columnsChoice.log === source.combined && columnsChooser(columnsChoice)}
+        </div>
+      )}
+      {source && !mining && shownTab === "log" && source.narrowed && (
+        // Round LM-C31: a wide table opened with some of its columns, and the columns chosen again.
+        <div className="lifecycle-steps-notice narrowed-log-notice" role="status">
+          <p>{narrowedNotice(source.narrowed, shownLogName(sourceDisplayName(source.narrowed.whole)))}</p>
+          <div className="query-actions">
+            <button type="button" className="lifecycle-steps-action" onClick={() => setOwnColumnsChoice({whole: source.narrowed!.whole, delimiter: source.narrowed!.delimiter, estimate: source.narrowed!.estimate, kept: source.narrowed!.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: source.openOptions ?? {}})}>Choose the columns…</button>
+          </div>
+          {ownColumnsChoice && !ownColumnsChoice.error && ownColumnsChoice.whole === source.narrowed.whole && ownColumnsChooser(ownColumnsChoice)}
         </div>
       )}
       {source && !mining && shownTab === "log" && source.sample && (

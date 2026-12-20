@@ -16678,6 +16678,86 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C31, the import/filter/statistics/export line after LM-C30 (run
+beside LZ), walked with Playwright (Berlin time zone, German locale) on a
+wide purchase-to-pay export as an ERP table extract writes it (42 columns:
+codes, names beside their numbers, document numbers, UUIDs, dates, amounts,
+a 150-character comment on a third of the rows, columns with one value,
+columns nobody filled; 455,926 events, 192 MB), a 60,000-event part of it
+as a German semicolon CSV with decimal commas (Windows-1252), as JSON Lines,
+as an Excel workbook (30,000 rows) and as XES (trace and event attributes),
+the LM-C30 ERP export (events.csv, a 124 MB orders.csv, plus a
+customers.csv) and a 282 MB JSON array of 960,000 records, on servers with
+4 GiB, 2 GiB and 384 MiB mining budgets (a laptop).
+
+- The columns of a wide table chosen. A table opened alone that the server
+  refused for its memory ("would need about 11,460 MiB (455,926 events) ...
+  budget of 4,096 MiB") could only be opened as a sample of its cases,
+  although most of its 42 columns were not needed. The refusal now offers
+  "Choose the columns…" first (`OwnColumnsChooser`, `own-columns.ts`): the
+  columns the log is read by stay ("case_id" (case), "activity", "timestamp",
+  "user" (resource), any column an open option names, pm4py's names), every
+  other column says what it holds ("4 values", "dates", "numbers, 3%
+  filled", "text of about 150 characters, 30% filled", "a new value nearly
+  every row", "always “EUR”", "empty", "one value for each vendor_id") and
+  what it costs for the log's events, and those that fit are ticked:
+  categories of up to 100 values first (codes such as company code 1000 or
+  approval level 2 count as categories), then dates, numbers, categories of
+  many values, ids and long text; never a column with one value, an empty
+  one or one that follows an earlier column value for value. The plan is
+  the server's own formula (`columnBytesPerEvent`: 640 bytes a filled
+  column beyond four, 192 an empty cell, 6 a byte of row text beyond what
+  the columns cover; for XES the keys of the first trace and the events'
+  value text) applied to the column means of the first 20,000 rows, as a
+  difference from the refusal's bytes: re-chosen with eight columns the
+  chooser said 4,288 MiB and the server's refusal 4,289 MiB (tests compare
+  it with a port of `scan_csv_mine_size` / `XesMineScanner` within 8 bytes
+  an event). "Open with these 6 columns" writes the table again in the
+  browser with the chosen columns only (`narrowedLogFile`: CSV records as
+  written, quoted fields whole; XES traces without the left-out trace and
+  event attributes) and opens it: the 455,926 events opened whole in 12 s
+  (4.5 s of it writing and posting). The Event log says "p2p_wide.csv opened
+  with 10 of its 42 columns because mining all of them would need about
+  11.2 GB and this server mines up to 4.0 GB. Left out: … Every case and
+  event is in the log; only these columns are not." with "Choose the
+  columns…" to choose again (from the whole table, starting with the
+  columns kept); a choice still over the budget opens and the refusal then
+  offers a sample of these columns' cases (81% instead of 30%). Workbooks,
+  JSON, Parquet and semicolon CSVs (all posted as CSV) and XES logs alike;
+  a joined log keeps LM-C30's "Choose the added columns…".
+- JSON read once. A JSON array or JSON Lines file was read twice (its
+  columns, then its rows); each record is now written as it is read
+  (`GrowingCsvWriter`), the rows written before a column first appeared
+  given its empty cell at the end, so the table is byte for byte the same:
+  the 282 MB array 10.6 -> 5.2 s. Parsing the elements of each piece
+  together (one JSON.parse a piece) was tried and dropped: 3.4 -> 4.3 s.
+- Events beside a larger order table and its customers. events.csv picked
+  with a 124 MB orders.csv and customers.csv failed ("events.csv could not
+  be added to orders.csv: it has no column with one row per id"): the
+  orders' "customer_id" repeats and names customers.csv just as the events'
+  "order_id" names orders.csv, so the larger orders were tried as the events
+  first, and the second try left out the order table as larger than 64 MB.
+  A table that another table's case column names (the orders by the events'
+  "order_id") now ranks after one that none names (the events): the three
+  join in 7.7 s (orders and customers by the orders' customer id).
+- Checked: the column picker does not ask again when the added columns are
+  chosen (from the refusal or the Event log's note); LM-C30's note came from
+  its walk script clicking another "Open" button.
+
+Checks: vitest incl. `tests/usability-lmc31.test.ts` (10) and
+`tests/usability-lmc31-join.test.ts` (1), tsc clean. No C++ change.
+Harness: `review-harness/round-lm-c31/round-lm-c31.tgz` (genwide.py,
+wide.js, again.js, xes conversion).
+
+Ideas for LM-C32: LM-C30's added-column chooser on the same plan (it
+counts 640 bytes and long text a column, not empty cells or the row) and
+with the event table's own columns beside the added ones; "one value for
+each" pairs among XES attributes; the server plans XES by the keys of the
+first trace only (an attribute absent there costs nothing in the plan but
+memory when read); the column choice offered on the Event log of a log
+that opened but is slow; writing a 1 GB CSV again with fewer columns
+(about 4 s for 192 MB).
+
 Round LM-C30, the import/filter/statistics/export line after LM-C29 (run
 beside LZ), walked with Playwright (Berlin time zone, German locale) on the
 LM-C29 order-to-cash export (events.csv, orders.csv, customers.csv), an ERP

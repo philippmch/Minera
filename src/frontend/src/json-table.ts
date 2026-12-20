@@ -228,9 +228,67 @@ class CsvWriter {
     this.pendingLength += text.length;
     if (this.pendingLength > 1 << 22) this.fold();
   }
-  record(fields: Map<string, string>): void { this.line(this.columns.map(column => fields.get(column) ?? "")); }
   private fold(): void { this.parts.push(this.pending.join("")); this.pending = []; this.pendingLength = 0; }
   file(name: string): File { this.fold(); return new File(this.parts, name, { type: "text/csv" }); }
+}
+
+const csvCell = (cell: string) => /[",\r\n]|^\s|\s$/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+
+/**
+ * Round LM-C31: a CSV written in one read of the records, its columns taken in
+ * the order they first appear. A JSON export was read twice, once for its
+ * columns and once for its rows (a 282 MB array 10.6 s); now each record is
+ * written as it is read, and the rows written before a column first appeared
+ * are given its empty cell at the end (rarely more than a few pieces), so the
+ * table is the same as before.
+ */
+export class GrowingCsvWriter {
+  readonly names: string[] = [];
+  private readonly index = new Map<string, number>();
+  private readonly parts: Array<{ text: string; width: number }> = [];
+  private pending: string[] = [];
+  private pendingLength = 0;
+  /** The fewest columns a row of the pending piece was written with. */
+  private pendingWidth = Number.POSITIVE_INFINITY;
+  rows = 0;
+  record(fields: Map<string, string>): void {
+    for (const key of fields.keys()) if (!this.index.has(key)) { this.index.set(key, this.names.length); this.names.push(key); }
+    const cells = new Array<string>(this.names.length).fill("");
+    for (const [key, value] of fields) cells[this.index.get(key)!] = csvCell(value);
+    const text = cells.join(",") + "\n";
+    this.pending.push(text);
+    this.pendingLength += text.length;
+    if (cells.length < this.pendingWidth) this.pendingWidth = cells.length;
+    this.rows += 1;
+    if (this.pendingLength > 1 << 22) this.fold();
+  }
+  private fold(): void {
+    if (this.pending.length) this.parts.push({ text: this.pending.join(""), width: this.pendingWidth });
+    this.pending = []; this.pendingLength = 0; this.pendingWidth = Number.POSITIVE_INFINITY;
+  }
+  file(name: string): File {
+    this.fold();
+    const width = this.names.length;
+    const body = this.parts.map(part => part.width >= width ? part.text : padded(part.text, width));
+    return new File([this.names.map(csvCell).join(",") + "\n", ...body], name, { type: "text/csv" });
+  }
+}
+
+/** Rows of a written CSV piece with empty cells added up to `width` columns. */
+function padded(text: string, width: number): string {
+  const lines: string[] = [];
+  let start = 0, quoted = false, fields = 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 34 /* " */) { quoted = !quoted; continue; }
+    if (quoted) continue;
+    if (c === 44 /* , */) { fields += 1; continue; }
+    if (c === 10 /* \n */) {
+      lines.push(text.slice(start, i) + ",".repeat(Math.max(0, width - fields)) + "\n");
+      start = i + 1; fields = 1;
+    }
+  }
+  return lines.join("");
 }
 
 /** Collects column names in the order they first appear. */
@@ -265,23 +323,18 @@ async function* fileLines(file: Blob, signal?: AbortSignal): AsyncGenerator<[str
 }
 
 async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | null> {
-  const columns = new Columns();
-  let records = 0, bad = 0, firstBad = 0;
-  const each = async (use: (fields: Map<string, string>) => void, count: boolean) => {
-    for await (const [raw, number] of fileLines(file, signal)) {
-      const line = raw.replace(/^\uFEFF/, "").trim();
-      if (!line) continue;
-      let record: JsonObject | null = null;
-      try { record = recordOf(JSON.parse(line) as Json); } catch { record = null; }
-      if (!record) { if (count) { bad += 1; firstBad ||= number; } continue; }
-      if (count) records += 1;
-      use(flattenRecord(record));
-    }
-  };
-  await each(fields => columns.add(fields), true);
+  const writer = new GrowingCsvWriter();
+  let bad = 0, firstBad = 0;
+  for await (const [raw, number] of fileLines(file, signal)) {
+    const line = raw.replace(/^\uFEFF/, "").trim();
+    if (!line) continue;
+    let record: JsonObject | null = null;
+    try { record = recordOf(JSON.parse(line) as Json); } catch { record = null; }
+    if (!record) { bad += 1; firstBad ||= number; continue; }
+    writer.record(flattenRecord(record));
+  }
+  const records = writer.rows;
   if (!records) return null;
-  const writer = new CsvWriter(columns.names);
-  await each(fields => writer.record(fields), false);
   const csv = writer.file(`${file.name}.csv`);
   if (bad) notes.set(csv, { name: file.name, source: file, records, others: [], badLines: { count: bad, first: firstBad } });
   return csv;
@@ -336,23 +389,14 @@ async function* arrayElements(file: Blob, signal?: AbortSignal): AsyncGenerator<
   }
 }
 
-/** A JSON array of records (one too large to parse whole), read twice piece by piece (columns, then rows); null when it holds no records. */
+/** A JSON array of records (one too large to parse whole), read once piece by piece; null when it holds no records. */
 export async function jsonArrayTable(file: File, signal?: AbortSignal): Promise<File | null> {
-  const columns = new Columns();
-  let records = 0;
-  for await (const item of arrayElements(file, signal)) {
-    const record = recordOf(item);
-    if (!record) continue;
-    records += 1;
-    columns.add(flattenRecord(record));
-  }
-  if (!records) return null;
-  const writer = new CsvWriter(columns.names);
+  const writer = new GrowingCsvWriter();
   for await (const item of arrayElements(file, signal)) {
     const record = recordOf(item);
     if (record) writer.record(flattenRecord(record));
   }
-  return writer.file(`${file.name}.csv`);
+  return writer.rows ? writer.file(`${file.name}.csv`) : null;
 }
 
 /** Whether text holds one JSON value per line (two or more lines that each parse as a record). */
@@ -439,12 +483,10 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
       }
     }
   };
-  const columns = new Columns();
-  let rows = 0;
-  forEachRow(fields => { columns.add(fields); rows += 1; });
-  if (!rows) return null;
-  const writer = new CsvWriter(columns.names);
+  const writer = new GrowingCsvWriter();
   forEachRow(fields => writer.record(fields));
+  const rows = writer.rows;
+  if (!rows) return null;
   let csv = writer.file(name);
   // Round LM-C29: the document's other lists that describe the events ("cases", "customers" by an id the events
   // carry) add their columns to them, unless a list was asked for.

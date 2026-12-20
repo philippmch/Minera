@@ -2972,6 +2972,10 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .added-columns-by { font-weight: 400; color: var(--ink-muted); }
 .added-columns-choice { margin-right: 0; }
 .added-columns-cost { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+/* Round LM-C31: a wide table's own columns, a few dozen of them, in a grid. */
+.own-columns-chooser .added-columns-table { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
+.own-columns-chooser .added-columns-table legend { grid-column: 1 / -1; }
+.own-columns-all { padding: 0 .45rem; font-size: .8rem; font-weight: 400; margin-left: .35rem; }
 
 /* Round LM-C12: the columns a table was read with, under the figures. */
 .log-columns-line { margin: 4px 0 10px; color: var(--ink-muted); font-size: 13px; }

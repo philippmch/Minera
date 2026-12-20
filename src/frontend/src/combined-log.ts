@@ -205,8 +205,12 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   // The events: a table whose case column repeats (several rows a case) before one with a row per case, then the largest.
   const samples = new Map<number[], Awaited<ReturnType<typeof tableSample>>>();
   for (const group of groups.values()) samples.set(group, await tableSample(opened[group[0]].name, await headedTable(opened[group[0]])));
+  const caseColumns = new Map([...groups.values()].map(group => {
+    const {names, rows} = samples.get(group)!;
+    return [group, guessCsvRoles(names, rows.slice(0, 200)).caseColumn] as const;
+  }));
   const repeats = (group: number[]) => {
-    const {names, rows} = samples.get(group)!, column = guessCsvRoles(names, rows.slice(0, 200)).caseColumn, index = column ? names.indexOf(column) : -1;
+    const {names, rows} = samples.get(group)!, column = caseColumns.get(group), index = column ? names.indexOf(column) : -1;
     if (index < 0) return 0;
     const values = rows.map(row => row[index] ?? "").filter(Boolean);
     return new Set(values).size < values.length ? 1 : 0;
@@ -214,11 +218,17 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   // Round LM-C30: then a table whose case column is named for another table's column (events.csv's "order_id" in
   // orders.csv) before one whose is not (a large orders.csv whose "customer_id" was guessed as its case column).
   const refers = (group: number[]) => {
-    const {names, rows} = samples.get(group)!, column = guessCsvRoles(names, rows.slice(0, 200)).caseColumn;
+    const column = caseColumns.get(group);
     return column && heads.some((head, index) => !group.includes(index) && head.names.some(name => namesTheKey(column, name, given[index].name))) ? 1 : 0;
   };
-  const rank = new Map([...groups.values()].map(group => [group, [repeats(group), refers(group)]]));
-  const ranked = [...groups.values()].sort((a, b) => rank.get(b)![0] - rank.get(a)![0] || rank.get(b)![1] - rank.get(a)![1] || total(opened, b) - total(opened, a));
+  // Round LM-C31: and a table no other table's case column names (the events) before one that is named so (orders.csv,
+  // whose "order_id" events.csv's case column names, although its own "customer_id" repeats and names customers.csv).
+  // Picked as events.csv, a larger orders.csv and customers.csv, the orders were tried as the events first and the
+  // open failed ("events.csv could not be added to orders.csv").
+  const named = (group: number[]) => [...groups.values()].some(other => other !== group && caseColumns.get(other) &&
+    heads[group[0]].names.some(name => namesTheKey(caseColumns.get(other)!, name, given[group[0]].name))) ? 1 : 0;
+  const rank = new Map([...groups.values()].map(group => [group, [repeats(group), refers(group), -named(group)]]));
+  const ranked = [...groups.values()].sort((a, b) => rank.get(b)![0] - rank.get(a)![0] || rank.get(b)![1] - rank.get(a)![1] || rank.get(b)![2] - rank.get(a)![2] || total(opened, b) - total(opened, a));
   const read = new Map<number, ParsedTable | string>();
   const eventsName = (group: readonly number[]) => group.length > 1 ? combinedName(group.map(index => given[index])) : given[group[0]].name;
   let best: {group: number[]; plan: LookupPlan; delimiter: string} | null = null;

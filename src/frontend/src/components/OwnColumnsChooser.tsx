@@ -1,0 +1,111 @@
+import { useEffect, useMemo, useState } from "react";
+import { type MineLimitEstimate } from "../log-sample";
+import { XES_HEAD_CHARS, columnsFit, isXesName, logHead, roleColumns, tableColumns, xesColumns, type ColumnStat, type TableColumns } from "../own-columns";
+import { csvHeaderNames, csvRecords } from "../app-logic";
+
+const count = (value: number) => value.toLocaleString("en-US");
+const mib = (bytes: number) => `${count(Math.max(1, Math.round(bytes / (1 << 20))))} MiB`;
+const short = (text: string, most = 24) => text.length > most ? `${text.slice(0, most - 1)}…` : text;
+
+/** Bytes of the head read for the columns' statistics (about 20,000 rows of most exports). */
+const HEAD_BYTES = 8 << 20;
+
+/** What a column holds, in a few words. */
+function holds(column: ColumnStat): string {
+  if (column.kind === "empty") return "empty";
+  if (column.single !== undefined) return `always “${short(column.single)}”`;
+  if (column.same) return `one value for each ${column.same}`;
+  if (column.level === "case" && column.kind !== "date" && column.kind !== "number") return `${column.distinct > 2000 ? "many" : count(column.distinct)} values, one a case`;
+  const part = column.fill < 0.95 ? `, ${Math.round(column.fill * 100)}% filled` : "";
+  if (column.kind === "date") return `dates${part}`;
+  if (column.kind === "number") return `numbers${part}`;
+  if (column.kind === "id") return `a new value nearly every row${part}`;
+  if (column.kind === "text") return `text of about ${count(Math.round(column.chars))} characters${part}`;
+  return `${column.distinct > 2000 ? "many" : count(column.distinct)} values${part}`;
+}
+
+/**
+ * Round LM-C31: which columns of a wide table (an ERP or ticket export opened
+ * alone) the log keeps. On the server's refusal of the whole table the chooser
+ * says what each column costs for the log's events and starts with the columns
+ * that tell cases apart (dates, categories, amounts) while they fit; the
+ * columns the log is read by are kept. Opened again from the Event log it
+ * starts with the columns kept then.
+ */
+export function OwnColumnsChooser({ file, name, delimiter, options, estimate, kept, onOpen, onCancel }: {
+  /** The whole table (as posted: a CSV, also for a workbook, JSON or Parquet file). */
+  file: File;
+  /** Its name as shown. */
+  name: string;
+  delimiter: string;
+  /** The options the log was opened with (its case, activity and time columns …). */
+  options: Record<string, unknown>;
+  /** The server's refusal of the whole table, when there was one. */
+  estimate?: MineLimitEstimate;
+  /** The column names kept the last time, when the log is open with some of them. */
+  kept?: readonly string[];
+  onOpen: (indices: number[]) => void;
+  onCancel: () => void;
+}) {
+  const [table, setTable] = useState<TableColumns | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    // Round LM-C31: an XES log's attributes, from its first traces.
+    const xes = isXesName(file.name);
+    (xes ? logHead(file, XES_HEAD_CHARS) : file.slice(0, HEAD_BYTES).text().then(text => ({ text, truncated: file.size > HEAD_BYTES }))).then(({ text, truncated }) => {
+      if (!live) return;
+      const header = xes ? "" : csvRecords(text, truncated, 1)[0] ?? "";
+      const read = xes ? xesColumns(text, options) : tableColumns(text, delimiter, roleColumns(options, csvHeaderNames(header, delimiter)), truncated);
+      if (read) setTable(read); else setFailed(xes ? "its traces could not be read" : "its rows could not be read column by column");
+    }).catch((cause: unknown) => { if (live) setFailed(cause instanceof Error ? cause.message : String(cause)); });
+    return () => { live = false; };
+    // Once per file.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file]);
+  const fit = useMemo(() => table ? columnsFit(table, estimate) : null, [table, estimate]);
+  const [keep, setKeep] = useState<ReadonlySet<number> | null>(null);
+  useEffect(() => {
+    if (!table) return;
+    const earlier = kept ? new Set(table.columns.filter(column => kept.includes(column.name)).map(column => column.index)) : null;
+    setKeep(earlier ?? fit?.initial ?? new Set(table.columns.map(column => column.index)));
+  }, [table, fit, kept]);
+  if (failed) return <div className="sample-frame" role="alert">Could not read the columns of {name}: {failed} <button type="button" className="btn-ghost" onClick={onCancel}>Close</button></div>;
+  if (!table || !keep) return <div className="sample-frame" role="status">Reading the columns of {name}…</div>;
+  const roles = table.columns.filter(column => column.role);
+  const choices = table.columns.filter(column => !column.role);
+  const chosen = choices.filter(column => keep.has(column.index));
+  const needed = fit ? fit.planned(keep) : 0;
+  const over = !!fit && needed > fit.budget;
+  // What one column adds to the current choice (or saves when left out).
+  const cost = (column: ColumnStat) => {
+    if (!fit) return 0;
+    const without = new Set(keep); without.delete(column.index);
+    const withIt = new Set(keep); withIt.add(column.index);
+    return fit.planned(withIt) - fit.planned(without);
+  };
+  const toggle = (index: number) => setKeep(current => { const next = new Set(current ?? []); if (next.has(index)) next.delete(index); else next.add(index); return next; });
+  const setAll = (on: boolean) => setKeep(new Set(on ? choices.map(column => column.index) : []));
+  return <div className="sample-frame added-columns-chooser own-columns-chooser" role="group" aria-label="Columns of the log">
+    <p>{fit
+      ? `With all its ${count(table.columns.length)} columns ${name} needs about ${mib(fit.refusedBytes)} for its ${count(fit.events)} events, more than the server's ${mib(fit.budget)}. Choose the columns to keep; every case and event stays in the log. With only the columns it is read by it needs about ${mib(fit.base)}.`
+      : `Choose the columns of ${name} to keep; every case and event stays in the log.`}</p>
+    <p className="added-columns-by">Always kept: {roles.map(column => `“${column.name}” (${column.role})`).join(", ")}.</p>
+    <fieldset className="added-columns-table">
+      <legend>Further columns <button type="button" className="btn-ghost own-columns-all" onClick={() => setAll(true)}>All</button> <button type="button" className="btn-ghost own-columns-all" onClick={() => setAll(false)}>None</button></legend>
+      {choices.map(column => (
+        <label key={column.index} className="added-columns-choice">
+          <input type="checkbox" checked={keep.has(column.index)} onChange={() => toggle(column.index)} /> {column.name}
+          <span className="added-columns-cost"> ({holds(column)}){fit ? ` ${mib(cost(column))}` : ""}</span>
+        </label>
+      ))}
+    </fieldset>
+    <p className={over ? "sample-frame-count sample-frame-over" : "sample-frame-count"} role="status">
+      {fit ? `${count(chosen.length)} of ${count(choices.length)} further columns: about ${mib(needed)} of the server's ${mib(fit.budget)}${over ? "; leave out more columns, or open them and take a sample of the cases the server offers then." : "."}` : `${count(chosen.length)} of ${count(choices.length)} further columns.`}
+    </p>
+    <button type="button" className="btn-open" onClick={() => onOpen(table.columns.filter(column => column.role || keep.has(column.index)).map(column => column.index))}>
+      {chosen.length === choices.length ? "Open with all columns" : chosen.length ? `Open with ${chosen.length === 1 ? "this column" : `these ${count(chosen.length)} columns`}` : "Open without further columns"}
+    </button>
+    {" "}<button type="button" className="btn-ghost" onClick={onCancel}>Cancel</button>
+  </div>;
+}
