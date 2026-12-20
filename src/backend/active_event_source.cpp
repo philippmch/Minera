@@ -1637,6 +1637,45 @@ const EventLog& ActiveEventSource::checked_log() const {
   if (!state_->log) throw std::invalid_argument(state_->log_error);
   return *state_->log;
 }
+EventTable ActiveEventSource::checked_table_head(std::size_t rows) const {
+  const auto& state = *state_;
+  const EventTable* whole = state.table ? state.table.get() : nullptr;
+  if (!whole && !state.selection_header) throw std::invalid_argument(state.flat_error);
+  // The header (a selection's has no rows), then the first rows: a
+  // selection's straight from the original's.
+  const EventTable& header = whole ? *whole : *state.selection_header;
+  EventTable head;
+  head.columns = header.columns;
+  head.attributes = header.attributes;
+  head.metadata = header.metadata;
+  head.dtypes = header.dtypes;
+  head.categorical_dtypes = header.categorical_dtypes;
+  const std::size_t total = whole ? whole->rows.size() : state.ordinals.size();
+  const std::size_t shown = std::min(rows, total);
+  head.rows.reserve(shown);
+  for (std::size_t row = 0; row < shown; ++row)
+    head.rows.push_back(whole ? whole->rows[row] : state.original->table->rows[state.ordinals[row]]);
+  if (header.index) {
+    head.index = EventTableIndex{header.index->kind, header.index->dtype, header.index->names, {}};
+    const auto labels = std::min(shown, header.index->labels.size());
+    head.index->labels.assign(header.index->labels.begin(),
+                              header.index->labels.begin() + static_cast<std::ptrdiff_t>(labels));
+  }
+  return head;
+}
+
+std::optional<EventStream> ActiveEventSource::checked_stream_head(std::size_t rows) const {
+  const auto& state = *state_;
+  if (!state.stream_available || (!state.table && !state.selection_header)) return std::nullopt;
+  // Each stream record is its table row's (selected_stream reads no other
+  // row), so the head's stream is the stream's head.
+  try {
+    return selected_stream(checked_table_head(rows), state.original->selectors, state.original->options);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 const EventStream& ActiveEventSource::checked_stream() const {
   const auto* stream = state_->stream_if_available();
   if (!stream) throw std::invalid_argument(state_->flat_error);

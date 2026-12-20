@@ -111,7 +111,11 @@ RoleDiscoveryResult discover_roles(const EventLog& input,
   // left out here.
   const bool frame = input.dataframe_columns != nullptr;
   std::optional<EventLog> frame_storage;
-  if (frame) frame_storage = dataframe_frame_event_log(input);
+  // Only the two columns read here are framed (Road Traffic Fines' whole
+  // frame took 3 s and 2.8 GB; round LU).
+  if (frame)
+    frame_storage = dataframe_frame_event_log(
+        input, std::set<std::string>{options.activity_attribute, options.resource_attribute});
   const EventLog& log = frame ? *frame_storage : input;
   const auto scope = options.variant == RoleDiscoveryVariant::kPandas
                          ? FrameKeyScope::kDataFrame : FrameKeyScope::kEventLog;

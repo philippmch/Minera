@@ -218,8 +218,26 @@ FrameValue frame_value(const EventLog& frame, const Trace& trace, const Event& e
 namespace {
 
 // A frame cell as the Python object pandas holds: dates are UTC Timestamps.
+// Whether attribute_value gives a missing cell, without writing its text
+// (round LU: a date cell's text was printed only to be dropped, a second a
+// statistic on Road Traffic Fines' 561,470 rows).
+bool attribute_missing(const EventAttribute& attribute) {
+  if (attribute.is_null || attribute.kind == AttributeKind::kNA) return true;
+  if (std::holds_alternative<std::int64_t>(attribute.typed_value) ||
+      std::holds_alternative<std::uint64_t>(attribute.typed_value) ||
+      std::holds_alternative<bool>(attribute.typed_value))
+    return false;
+  if (const auto* real = std::get_if<double>(&attribute.typed_value)) return std::isnan(*real);
+  switch (attribute.kind) {
+    case AttributeKind::kInt:
+    case AttributeKind::kFloat: return attribute.value == "nan" || attribute.value == "NaN";
+    case AttributeKind::kDate: return attribute.value == "NaT";
+    default: return false;
+  }
+}
+
 std::optional<python::Scalar> cell_scalar(const EventAttribute& attribute) {
-  if (attribute_value(attribute).missing()) return std::nullopt;
+  if (attribute_missing(attribute)) return std::nullopt;
   auto scalar = python::from_attribute(attribute);
   if (python::is_missing(scalar)) return std::nullopt;
   if (scalar.kind == python::Scalar::Kind::kDate) {

@@ -48,9 +48,9 @@ double required_timestamp(const Event& event, std::string_view key,
 // that is no date AttributeError with its Python type (NaN is a float;
 // observed black-box).
 std::vector<std::pair<double, double>> frame_cycle_events(const EventLog& log, const CycleTimeOptions& options) {
-  const frame_times::Frame frame(log);
   const auto start_key = frame_times::timestamp_column(options.start_timestamp_key);
   const auto end_key = frame_times::timestamp_column(options.timestamp_key);
+  const frame_times::Frame frame(log, {start_key, end_key});
   // pm4py selects the set {start, completion}: one label when they are
   // equal; two missing labels come in the set's hash order, which varies
   // with the hash seed (start first here; round CW, observed black-box).

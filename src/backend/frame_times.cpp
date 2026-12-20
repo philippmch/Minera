@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <stdexcept>
 #include <utility>
 
 namespace minera::frame_times {
@@ -27,12 +28,19 @@ std::string activity_column(std::string_view key) {
 Frame::Frame(const EventLog& log)
     : frame_(dataframe_frame_event_log(log)), keys_(frame_keys(frame_, FrameKeyScope::kDataFrame)) {}
 
+Frame::Frame(const EventLog& log, std::set<std::string> framed)
+    : frame_(dataframe_frame_event_log(log, framed)),
+      keys_(frame_keys(frame_, FrameKeyScope::kDataFrame)),
+      framed_(std::move(framed)) {}
+
 std::optional<DataFrameColumnType> Frame::dtype(const std::string& key) const {
   if (!has(key)) return std::nullopt;
   return frame_column_type(frame_, key);
 }
 
 std::optional<python::Scalar> Frame::cell(const Trace& trace, const Event& event, const std::string& key) const {
+  if (framed_ && !framed_->contains(key))
+    throw std::logic_error("frame_times::Frame: column '" + key + "' was not framed");
   auto value = frame_row_scalar(frame_, trace, event, key);
   if (value && python::is_missing(*value)) return std::nullopt;
   return value;

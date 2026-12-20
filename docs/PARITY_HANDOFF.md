@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LT (2026-11-05 to 2026-12-20, cloud container)
+## Review-fix loop, rounds T–LU (2026-11-05 to 2026-12-20, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16082,6 +16082,88 @@ still build the filtered table; k-means on a million cases (0.7 s at
 100k); untouched LR leads: XES frame column typing, Declare's
 `frame_case_np_unique_groups`, Road Traffic's open spending 2 s grouping and
 sorting cases.
+
+Round LU, the forty-first usability round: views and the Query page on a
+big log (OCEL/performance line, beside LM-C12). LT's CI run 50596549727:
+all six jobs green. Measured on Road Traffic Fines (561,470 rows, 16
+columns) with one fresh server at a time.
+
+- The Query page could not be used on a big log. Each SQL query copied the
+  session's whole table to append the event index column (each row's
+  vector reallocated to twice its columns) and loaded a fresh in-memory
+  SQLite database from it: 7.6-9.7 s and +7.4 GB for `SELECT ... LIMIT 100`,
+  every time; after a filter the first query built the filtered table on
+  top and the server was killed for memory. The table is now loaded once,
+  read in place (`LogQueryRows`, `LogQueryDatabase` in `log_query.hpp`: the
+  index column is each row's position, bound as it is inserted; a filtered
+  source's rows are read straight from the original's through its lazy
+  view), and kept with the session (`MinedSession::query_database`, shared
+  by copies of the session, which keep its source); queries run one at a
+  time on it, each with its own limits, and the progress handler is taken
+  off after each. First query 1.2 s (+0.06 GB), later ones 0.2-0.3 s; after
+  a filter 0.9 s instead of the crash. The export (`/api/log-query/export`,
+  SQLite) uses the same table. DuckDB without a runtime is refused before
+  any table is built (it took 6 s and 6 GB to say so); with one it still
+  sends the copied table.
+- The source preview on the same page (`/api/active-source?rows=N`, asked
+  whenever it opens) built the whole stream (2.4 GB, kept) and, after a
+  filter, the filtered table (2 GB, kept) to write 50 rows: 3.1-3.3 s, and
+  a filtered session grew from 5.4 to 9.8 GB. `ActiveEventSource::
+  checked_table_head` / `checked_stream_head` build the first rows alone (a
+  stream record is its table row's), and the row counts are read without
+  building anything (`active_source_row_count`): 0.1 s, nothing kept,
+  byte-identical answers (filtered and not, and the 413 refusal).
+- The frame view (`dataframe_frame_event_log`) reserved room for every
+  column beside each event's own attributes, 5 KB an event (an
+  `EventAttribute` is 264 bytes) even when three of 16 columns were wanted:
+  2.1 of the handover network's 2.4 GB. It now reserves one cell per wanted
+  column and two more, builds each event from the source's cells instead of
+  copying the whole event first (`copy_event_without_attributes`, guarded by
+  a `sizeof(Event)` assert on libstdc++), writes NaN's text once, and
+  writes date cells digit by digit (snprintf was a fifth of framing a date
+  column); `frame_keys`' `cell_scalar` no longer prints a cell to learn it
+  is missing (`attribute_missing`).
+- The views that read a few columns frame only those: cycle time, service
+  time, case arrival, case statistics and passed time
+  (`frame_times::Frame(log, framed)`, which throws `std::logic_error` on a
+  cell of another column, so a missed key fails loudly instead of reading
+  as a gap), network analysis (the options' seven columns; `Reader::framed`
+  guards it the same way), resource profiles (resource, activity, case,
+  time, start, case id) and roles (activity, resource).
+
+Road Traffic Fines, old -> new, same answers: handover network 2.7 ->
+1.5 s, +2.4 -> +0.8 GB; working together 3.1 -> 1.5 s, +2.5 -> +1.0 GB;
+resource profiles 5.0 -> 2.8 s, +3.6 -> +1.4 GB; network analysis 5.0 ->
+2.8 s, +3.3 -> +1.1 GB; roles 3.3 -> 1.3 s, +3.2 -> +0.8 GB; cycle time 3.7
+-> 1.5 s, +3.1 -> +0.9 GB; service time 4.5 -> 2.0 s; case arrival 4.7 ->
+2.2 s; case statistics 5.0 -> 2.9 s, +3.5 -> +1.3 GB.
+
+Checks: `minera_review_lu_tests` (the frame built from the source's cells
+equals the frame built in place, field by field; a frame of a few keys
+holds the whole frame's events with only their cells and room for two
+more; `frame_times::Frame` of a few columns reads them as the whole frame
+and refuses another; on CSV, XES frame and plain sources, unfiltered,
+filtered twice and with changed cells: twelve queries (errors, limits,
+recursion, a parameter, the index column twice) answer as
+`query_log_sqlite` on the copied table, twice over and from four threads
+at once, and the table and stream heads equal the whole views' heads for
+0 to 100,000 rows; CSV date cells with fractions, offsets, years 1 and
+9999). Old and new server on 6 logs (Road Traffic 5,000 cases, receipt CSV
+and XES, running example CSV and XES, Road Traffic 100 traces XES) x 4
+filters: 1,098 answers identical (previews, complete views, six queries,
+two exports, 33 statistics and resource routes). Full build, ctest 822/822,
+fixture replay 2,673 unchanged.
+Harness: `review-harness/round-lu/round-lu.tgz`.
+
+Next round (LV): the features table (`/api/log-to-features`, 11.5 s and
++6.8 GB on Road Traffic), label splitting (12 s, +5.2 GB) and link
+analysis (11 s, +4 GB) still frame every column; local diagnostics frames
+the log before its KeyError (3 s); DuckDB queries still send a copied
+table as JSON; the other `frame_times::Frame` users (boundary activities,
+trie, rework, variant statistics, attribute KDE/distribution, chaotic
+activities, temporal profile) and `dataframe_frame_event_log(log)` callers
+could pass their columns too; untouched: XES frame column typing, Declare's
+`frame_case_np_unique_groups`, Road Traffic's open (17-20 s).
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

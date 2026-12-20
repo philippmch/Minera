@@ -1858,6 +1858,15 @@ struct MinedSession {
   // copies of the session.
   std::shared_ptr<LazyPreparedLog> inductive_log_lazy;
   std::shared_ptr<CsvFrameCache> csv_frame = std::make_shared<CsvFrameCache>();
+  // Round LU: the Query view's SQLite table, loaded on the first query and
+  // kept (each query loaded a fresh copy of the whole table: 10 s and 7 GB
+  // on Road Traffic Fines). Shared by copies of the session, which keep its
+  // source.
+  struct QueryDatabaseCache {
+    std::mutex mutex;
+    std::shared_ptr<const minera::LogQueryDatabase> database;
+  };
+  std::shared_ptr<QueryDatabaseCache> query_database = std::make_shared<QueryDatabaseCache>();
 };
 
 const minera::EventLog& session_log(const MinedSession& session) {
@@ -11912,11 +11921,13 @@ void handle_log_query_schema(const httplib::Request& request,httplib::Response& 
 void handle_log_query(const httplib::Request& request,httplib::Response& response){
  if(exact_log_query_requested(request)){handle_exact_log_query(request,response,false);return;}
  try{
-  validate_query_fields(request);const auto session=query_session(request);const auto table=cached_source_query_table(*session);const auto engine=query_engine(request);const auto limit=query_limit(request,1000);const auto source=std::to_string(session->query_source_id);
+  validate_query_fields(request);const auto session=query_session(request);const auto engine=query_engine(request);const auto limit=query_limit(request,1000);const auto source=std::to_string(session->query_source_id);
   if(engine=="sqlite"){
-   minera::LogQueryOptions options;options.max_rows=limit;const auto result=minera::query_log_sqlite(table,request.body,options);auto body=minera::log_query_json(result);body.pop_back();body+=",\"source_id\":\""+source+"\"}";response.set_content(body,"application/json");
+   minera::LogQueryOptions options;options.max_rows=limit;const auto result=query_session_sqlite(*session,request.body,options);auto body=minera::log_query_json(result);body.pop_back();body+=",\"source_id\":\""+source+"\"}";response.set_content(body,"application/json");
   }else{
+   // Refused before the table is built (round LU: 6 s and 6 GB first).
    if(g_query_runtime_url.empty())throw std::invalid_argument("DuckDB requires --query-runtime-url and scripts/query_runtime.py");
+   const auto table=cached_source_query_table(*session);
    const auto body=duckdb_query_body(table,request.body,limit,source);const auto result=minera::query_runtime::request(g_query_runtime_url,"/query",&body);forward_runtime_response(response,result,"query runtime");
   }
  }catch(const std::exception& error){response.status=400;response.set_content(error_json(error.what()),"application/json");}
@@ -11925,11 +11936,12 @@ void handle_log_query_export(const httplib::Request& request,httplib::Response& 
  if(exact_log_query_requested(request)){handle_exact_log_query(request,response,true);return;}
  try{
   validate_query_fields(request);if(!request.has_param("source_id"))throw std::invalid_argument("source_id is required for filtered log export");
-  const auto session=query_session(request);const auto table=cached_source_query_table(*session);const auto engine=query_engine(request);std::vector<std::size_t> indices;
+  const auto session=query_session(request);const auto engine=query_engine(request);std::vector<std::size_t> indices;
   if(engine=="sqlite"){
-   minera::LogQueryOptions options;options.max_rows=1000000;options.max_output_bytes=256u*1024u*1024u;const auto result=minera::query_log_sqlite(table,request.body,options);if(!result.can_filter||result.output_truncated)throw std::invalid_argument("filter SQL must return valid event indices for a complete selection");indices=result.selected_event_indices;
+   minera::LogQueryOptions options;options.max_rows=1000000;options.max_output_bytes=256u*1024u*1024u;const auto result=query_session_sqlite(*session,request.body,options);if(!result.can_filter||result.output_truncated)throw std::invalid_argument("filter SQL must return valid event indices for a complete selection");indices=result.selected_event_indices;
   }else{
    if(g_query_runtime_url.empty())throw std::invalid_argument("DuckDB requires --query-runtime-url");
+   const auto table=cached_source_query_table(*session);
    const auto body=duckdb_query_body(table,request.body,1000000,std::to_string(session->query_source_id));const auto result=minera::query_runtime::request(g_query_runtime_url,"/select",&body);if(result->status!=200){forward_runtime_response(response,result,"query runtime");if(response.status<400){response.status=502;response.set_content(error_json("query runtime returned HTTP "+std::to_string(result->status)+" for a filter selection"),"application/json");}return;}indices=minera::query_runtime::parse_indices(result->body,table.table.rows.size());
   }
   const auto mode=request.has_param("mode")?request.get_param_value("mode"):"cases";if(mode!="cases"&&mode!="events")throw std::invalid_argument("filter mode must be cases or events");

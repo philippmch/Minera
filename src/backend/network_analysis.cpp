@@ -169,8 +169,16 @@ std::optional<python::Scalar> native_typed_value(const Event& e, const Trace* tr
 // selector rules above.
 struct Reader {
   const EventLog* frame = nullptr;
+  // The columns the frame holds cells of (round LU: the analysis reads the
+  // options' columns only); a read of another throws.
+  const std::set<std::string>* framed = nullptr;
   std::optional<python::Scalar> typed(const Event& e, const Trace* trace, std::string_view selector) const {
-    if (frame) return frame_row_scalar(*frame, *trace, e, std::string(selector));
+    if (frame) {
+      const std::string key(selector);
+      if (framed && !framed->contains(key))
+        throw std::logic_error("network analysis: column '" + key + "' was not framed");
+      return frame_row_scalar(*frame, *trace, e, key);
+    }
     return native_typed_value(e, trace, selector);
   }
 };
@@ -524,10 +532,17 @@ NetworkAnalysisResult discover_network_analysis(const EventLog& input, const Net
   // apply to the columns' dtypes.
   std::optional<EventLog> frame_storage;
   std::set<std::string> frame_columns;
+  // Only the columns the options name are framed (Road Traffic Fines' whole
+  // frame took 4.4 s and 2.9 GB; round LU).
+  const std::set<std::string> framed{o.sorting_attribute,     o.timestamp_attribute,
+                                     o.source_node_attribute, o.target_node_attribute,
+                                     o.edge_attribute,        o.out_relation_attribute,
+                                     o.in_relation_attribute};
   Reader reader;
   if (input.dataframe_columns) {
-    frame_storage = dataframe_frame_event_log(input);
+    frame_storage = dataframe_frame_event_log(input, framed);
     reader.frame = &*frame_storage;
+    reader.framed = &framed;
     frame_columns = frame_keys(*frame_storage, FrameKeyScope::kDataFrame);
   }
   const EventLog& log = reader.frame ? *reader.frame : input;

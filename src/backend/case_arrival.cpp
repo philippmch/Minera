@@ -225,8 +225,8 @@ double average_gaps(std::vector<double> values, bool dataframe) {
 void frame_case_endpoints(const EventLog& log, std::string_view option_key,
                           std::vector<std::pair<double, std::string>>& starts,
                           std::vector<std::pair<double, std::string>>& ends) {
-  const frame_times::Frame frame(log);
   const auto key = frame_times::timestamp_column(option_key);
+  const frame_times::Frame frame(log, {key, "case:concept:name"});
   if (!frame.has(key)) throw std::invalid_argument("KeyError: '" + key + "'");
   const auto dtype = frame.dtype(key);
   if (dtype != DataFrameColumnType::kDate) {

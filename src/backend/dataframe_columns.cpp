@@ -7,11 +7,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -97,7 +99,12 @@ EventAttribute float_cell(const std::string& key, double value) {
 EventAttribute missing_cell(const DataFrameColumn& column) {
   if (column.type == DataFrameColumnType::kDate)
     return EventAttribute{column.key, "NaT", AttributeKind::kDate};
-  return float_cell(column.key, std::numeric_limits<double>::quiet_NaN());
+  // NaN's text written once (round LU: once a gap, a tenth of framing a
+  // sparse log).
+  static const EventAttribute nan_cell = float_cell("", std::numeric_limits<double>::quiet_NaN());
+  EventAttribute cell = nan_cell;
+  cell.key = column.key;
+  return cell;
 }
 
 }  // namespace
@@ -124,21 +131,36 @@ std::optional<EventAttribute> csv_utc_date_cell(const std::string& key, const st
   const std::int64_t month = mp < 10 ? mp + 3 : mp - 9;
   const std::int64_t year = yoe + era * 400 + (month <= 2 ? 1 : 0);
   if (year < 1 || year > 9999) return std::nullopt;
+  // Written digit by digit (round LU: snprintf was a fifth of framing a
+  // date column).
   char buffer[48];
-  std::snprintf(buffer, sizeof(buffer), "%04lld-%02lld-%02lldT%02lld:%02lld:%02lld",
-                static_cast<long long>(year), static_cast<long long>(month),
-                static_cast<long long>(day), static_cast<long long>(rest / 3600),
-                static_cast<long long>(rest / 60 % 60), static_cast<long long>(rest % 60));
-  std::string value(buffer);
+  std::size_t size = 0;
+  const auto digits = [&](std::uint64_t number, int width) {
+    for (int i = width - 1; i >= 0; --i) {
+      buffer[size + static_cast<std::size_t>(i)] = static_cast<char>('0' + number % 10);
+      number /= 10;
+    }
+    size += static_cast<std::size_t>(width);
+  };
+  const auto put = [&](char c) { buffer[size++] = c; };
+  digits(static_cast<std::uint64_t>(year), 4);
+  put('-');
+  digits(static_cast<std::uint64_t>(month), 2);
+  put('-');
+  digits(static_cast<std::uint64_t>(day), 2);
+  put('T');
+  digits(static_cast<std::uint64_t>(rest / 3600), 2);
+  put(':');
+  digits(static_cast<std::uint64_t>(rest / 60 % 60), 2);
+  put(':');
+  digits(static_cast<std::uint64_t>(rest % 60), 2);
   if (exact->nanoseconds != 0) {
-    char fraction[16];
-    if (exact->nanoseconds % 1000 == 0)
-      std::snprintf(fraction, sizeof(fraction), ".%06u", exact->nanoseconds / 1000);
-    else
-      std::snprintf(fraction, sizeof(fraction), ".%09u", exact->nanoseconds);
-    value += fraction;
+    put('.');
+    if (exact->nanoseconds % 1000 == 0) digits(exact->nanoseconds / 1000, 6);
+    else digits(exact->nanoseconds, 9);
   }
-  value += "+00:00";
+  for (const char c : std::string_view("+00:00")) put(c);
+  std::string value(buffer, size);
   EventAttribute cell{key, value, AttributeKind::kDate};
   cell.typed_value = NativeDate{value};
   return cell;
@@ -365,6 +387,39 @@ namespace {
 // those keys.
 // With `source`, each trace is first copied from source's trace of the same
 // index, on the thread that frames it (round LT).
+// An event's fields but its attribute list (the frame view builds the list
+// from the source event's cells instead of copying it first; round LU).
+Event copy_event_without_attributes(const Event& event) {
+#if defined(__GLIBCXX__) && defined(__x86_64__)
+  // A field added to Event must be copied here too.
+  static_assert(sizeof(Event) == 440, "copy every Event field below");
+#endif
+  Event copy;
+  copy.case_id = event.case_id;
+  copy.activity = event.activity;
+  copy.timestamp = event.timestamp;
+  copy.resource = event.resource;
+  copy.input_order = event.input_order;
+  copy.lifecycle = event.lifecycle;
+  copy.case_id_state = event.case_id_state;
+  copy.activity_state = event.activity_state;
+  copy.timestamp_state = event.timestamp_state;
+  copy.resource_state = event.resource_state;
+  copy.lifecycle_state = event.lifecycle_state;
+  copy.case_id_source_key = event.case_id_source_key;
+  copy.activity_source_key = event.activity_source_key;
+  copy.timestamp_source_key = event.timestamp_source_key;
+  copy.resource_source_key = event.resource_source_key;
+  copy.lifecycle_source_key = event.lifecycle_source_key;
+  copy.activity_attribute = event.activity_attribute;
+  copy.timestamp_attribute = event.timestamp_attribute;
+  copy.resource_attribute = event.resource_attribute;
+  copy.lifecycle_attribute = event.lifecycle_attribute;
+  copy.first_class_source_positions = event.first_class_source_positions;
+  copy.case_row_attributes = event.case_row_attributes;
+  return copy;
+}
+
 void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, const EventLog* source = nullptr) {
   if (!result.dataframe_columns) return;
   const auto wanted = [event_keys](const std::string& key) {
@@ -372,12 +427,27 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
   };
   const auto columns_holder = result.dataframe_columns;
   const auto& frame = *columns_holder;
+  // Each event's list holds one cell per wanted column, the CSV index cells
+  // (or an XES event's activity and time), and rarely more: reserving room
+  // for every column besides the event's own attributes held 5 KB an event
+  // when three of 16 columns were wanted (the handover network on Road
+  // Traffic Fines: 2.1 of its 2.4 GB; round LU).
+  std::size_t wanted_columns = 0;
+  for (const auto& column : frame.columns)
+    if (wanted(column.key)) ++wanted_columns;
   // Each trace is framed on its own: up to four threads share the traces
   // (round LT; Road Traffic Fines' 150,000 cases took 2 s on one).
   detail::in_parallel_parts(result.traces.size(), 4096, [&](std::size_t first_trace, std::size_t last_trace) {
   for (std::size_t trace_index = first_trace; trace_index < last_trace; ++trace_index) {
     auto& trace = result.traces[trace_index];
-    if (source) trace = source->traces[trace_index];
+    // From a source, the trace's context is copied and each event's fields
+    // but its attributes; the cells are read from the source's event.
+    const Trace* from_trace = source ? &source->traces[trace_index] : nullptr;
+    if (from_trace) {
+      copy_trace_context(*from_trace, trace);
+      trace.events.reserve(from_trace->events.size());
+      for (const auto& event : from_trace->events) trace.events.push_back(copy_event_without_attributes(event));
+    }
     // A trace holds every case: column too (typed by the column, a missing
     // one NaN or NaT), in place of its own attribute of that key.
     if (!frame.trace_columns.empty() || frame.csv_text) {
@@ -418,42 +488,45 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
       }
       trace.attributes = std::move(attributes);
     }
-    for (auto& event : trace.events) {
+    for (std::size_t event_index = 0; event_index < trace.events.size(); ++event_index) {
+      auto& event = trace.events[event_index];
+      // The event whose cells are read: the source's, or this one.
+      const Event& from = from_trace ? from_trace->events[event_index] : event;
       std::vector<EventAttribute> attributes;
-      attributes.reserve(event.attributes.size() + frame.columns.size());
-      std::vector<char> listed(event.attributes.size(), 0);
+      attributes.reserve(wanted_columns + 2);
+      std::vector<char> listed(from.attributes.size(), 0);
       for (const auto& column : frame.columns) {
         if (!wanted(column.key)) {
           // Left out, as the attributes this column would have listed.
-          for (std::size_t i = 0; i < event.attributes.size(); ++i)
-            if (event.attributes[i].key == column.key) listed[i] = 1;
+          for (std::size_t i = 0; i < from.attributes.size(); ++i)
+            if (from.attributes[i].key == column.key) listed[i] = 1;
           continue;
         }
         std::optional<EventAttribute> cell;
         if (frame.csv_text) {
-          cell = csv_value(event, column, listed);
+          cell = csv_value(from, column, listed);
         } else {
-          cell = xes_value(event, column.key);
-          for (std::size_t i = 0; i < event.attributes.size(); ++i)
-            if (event.attributes[i].key == column.key) listed[i] = 1;
+          cell = xes_value(from, column.key);
+          for (std::size_t i = 0; i < from.attributes.size(); ++i)
+            if (from.attributes[i].key == column.key) listed[i] = 1;
           if (cell) cell = xes_column_cell(column, std::move(*cell));
         }
         attributes.push_back(cell ? std::move(*cell) : missing_cell(column));
       }
       if (frame.csv_text) {
         const auto index_cell = [&](const char* key, const std::vector<std::int64_t>& values) {
-          if (event.input_order >= values.size() || !wanted(key)) return;
-          EventAttribute cell{key, std::to_string(values[event.input_order]), AttributeKind::kInt};
-          cell.typed_value = values[event.input_order];
+          if (from.input_order >= values.size() || !wanted(key)) return;
+          EventAttribute cell{key, std::to_string(values[from.input_order]), AttributeKind::kInt};
+          cell.typed_value = values[from.input_order];
           attributes.push_back(std::move(cell));
         };
         index_cell("@@index", frame.row_index);
         index_cell("@@case_index", frame.case_index);
         // format_dataframe overwrites a concept:name column with the
         // activity column's copy.
-        if (event.activity_source_key != "concept:name")
-          for (std::size_t i = 0; i < event.attributes.size(); ++i)
-            if (event.attributes[i].key == "concept:name") listed[i] = 1;
+        if (from.activity_source_key != "concept:name")
+          for (std::size_t i = 0; i < from.attributes.size(); ++i)
+            if (from.attributes[i].key == "concept:name") listed[i] = 1;
         // The resource and lifecycle columns keep their headers: there is no
         // org:resource (or lifecycle:transition) unless that is the header.
         event.resource.clear();
@@ -465,8 +538,11 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
         event.lifecycle_attribute.reset();
         event.lifecycle_source_key.clear();
       }
-      for (std::size_t i = 0; i < event.attributes.size(); ++i)
-        if (!listed[i] && wanted(event.attributes[i].key)) attributes.push_back(std::move(event.attributes[i]));
+      for (std::size_t i = 0; i < from.attributes.size(); ++i) {
+        if (listed[i] || !wanted(from.attributes[i].key)) continue;
+        if (from_trace) attributes.push_back(from.attributes[i]);
+        else attributes.push_back(std::move(event.attributes[i]));
+      }
       event.attributes = std::move(attributes);
     }
   }
@@ -489,22 +565,11 @@ EventLog dataframe_frame_event_log(const EventLog& log, const std::set<std::stri
   if (!log.dataframe_columns) return log;
   EventLog result;
   copy_event_log_context(log, result);
-  result.traces.reserve(log.traces.size());
-  for (const auto& trace : log.traces) {
-    auto& copy = result.traces.emplace_back();
-    copy_trace_context(trace, copy);
-    copy.events.reserve(trace.events.size());
-    for (const auto& event : trace.events) {
-      // Only the attributes framing may keep (an attribute of a column left
-      // out would only be marked listed there).
-      Event& kept = copy.events.emplace_back(event);
-      std::erase_if(kept.attributes, [&](const EventAttribute& attribute) {
-        return !event_keys.contains(attribute.key);
-      });
-      kept.attributes.shrink_to_fit();
-    }
-  }
-  frame_in_place(result, &event_keys);
+  // The traces are built on the threads that frame them, each event from
+  // the cells of the wanted keys (round LU: each event was copied whole,
+  // then cut down).
+  result.traces.resize(log.traces.size());
+  frame_in_place(result, &event_keys, &log);
   return result;
 }
 

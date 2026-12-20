@@ -164,9 +164,9 @@ std::int64_t floor_div(std::int64_t value, std::int64_t divisor) {
 void frame_cases(const EventLog& log, const CaseStatisticsOptions& options,
                  const std::vector<BusinessHourSlot>& slots, CaseStatisticsResult& result,
                  std::vector<FrameSortValues>& sort_values) {
-  const frame_times::Frame frame(log);
   const auto key = frame_times::timestamp_column(options.timestamp_key);
   const auto case_key = frame_case_column(options.case_id_key);
+  const frame_times::Frame frame(log, {key, case_key, "case:concept:name"});
   require_frame_columns(frame.keys(), {case_key, key});
   if (case_key == key) throw std::invalid_argument("ValueError: Grouper for '" + key + "' not 1-dimensional");
   // The groupby (python::groupby: pandas' sorted, null-dropping groupby).

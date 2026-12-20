@@ -629,13 +629,19 @@ std::size_t active_source_log_events(const minera::EventLog* log) {
 // a message and the inspector shows the first rows (?rows=N) instead.
 constexpr std::size_t kActiveSourceCompleteRowLimit = 20000;
 
+// Counted without building a filtered source's table or the stream (round
+// LU: the count built both, and the Query page's preview kept them). The
+// stream holds one record per checked table row.
 std::size_t active_source_row_count(const minera::ActiveEventSource& source) {
   std::size_t rows = 0;
-  for (const auto* table : {source.original_table_if_available(), source.checked_table_if_available()})
-    if (table) rows = std::max(rows, table->rows.size());
+  if (const auto* table = source.original_table_if_available()) rows = std::max(rows, table->rows.size());
+  try {
+    rows = std::max(rows, source.checked_table_row_count());
+  } catch (const std::invalid_argument&) {
+    // No checked table (its flat projection failed), so no stream either.
+  }
   for (const auto* log : {source.original_log_if_available(), source.checked_log_if_available()})
     rows = std::max(rows, active_source_log_events(log));
-  if (const auto* stream = source.checked_stream_if_available()) rows = std::max(rows, stream->events.size());
   return rows;
 }
 
@@ -674,9 +680,23 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
     return preview_rows ? minera::serialize_active_source_stream_json(active_source_stream_head(*value, *preview_rows))
                         : minera::serialize_active_source_stream_json(*value);
   };
+  // A preview writes the checked table's and the stream's first rows,
+  // built from those rows alone (round LU).
+  std::optional<minera::EventTable> checked_head;
+  std::optional<minera::EventStream> stream_head;
+  if (complete && preview_rows) {
+    try {
+      checked_head = source.checked_table_head(*preview_rows);
+    } catch (const std::invalid_argument&) {
+    }
+    stream_head = source.checked_stream_head(*preview_rows);
+  }
   std::string preview;
   if (complete && preview_rows) {
-    const auto* table_value = source.original_table_if_available() ? source.original_table_if_available() : source.checked_table_if_available();
+    const auto* table_value = source.original_table_if_available();
+    std::optional<std::size_t> table_rows;
+    if (table_value) table_rows = table_value->rows.size();
+    else if (checked_head) table_rows = source.checked_table_row_count();
     const auto* log_value = source.original_log_if_available() ? source.original_log_if_available() : source.checked_log_if_available();
     std::size_t shown_cases = 0, shown_events = 0;
     if (log_value)
@@ -685,13 +705,13 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
         ++shown_cases; shown_events += trace.events.size();
       }
     preview = ",\"detail\":\"preview\",\"preview\":{\"rows\":" + std::to_string(*preview_rows) +
-        ",\"table_rows\":" + (table_value ? std::to_string(table_value->rows.size()) : "null") +
-        ",\"shown_table_rows\":" + (table_value ? std::to_string(std::min(*preview_rows, table_value->rows.size())) : "null") +
+        ",\"table_rows\":" + (table_rows ? std::to_string(*table_rows) : "null") +
+        ",\"shown_table_rows\":" + (table_rows ? std::to_string(std::min(*preview_rows, *table_rows)) : "null") +
         ",\"log_cases\":" + (log_value ? std::to_string(log_value->traces.size()) : "null") +
         ",\"log_events\":" + (log_value ? std::to_string(active_source_log_events(log_value)) : "null") +
         ",\"shown_cases\":" + (log_value ? std::to_string(shown_cases) : "null") +
         ",\"shown_events\":" + (log_value ? std::to_string(shown_events) : "null") +
-        ",\"stream_events\":" + (source.checked_stream_if_available() ? std::to_string(source.checked_stream_if_available()->events.size()) : "null") +
+        ",\"stream_events\":" + (stream_head ? std::to_string(source.checked_table_row_count()) : "null") +
         ",\"complete_available\":" + (active_source_complete_available(source) ? "true" : "false") + '}';
   }
   // A view equal to an earlier member is written once: later members are
@@ -702,7 +722,9 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
   const auto input = table(source.original_table_if_available());
   // A summary writes no table, so it does not ask for the checked one either
   // (a filtered source builds its rows on first use, round LS).
-  const auto checked = complete ? table(source.checked_table_if_available()) : std::string("null");
+  const auto checked = !complete ? std::string("null")
+                      : preview_rows ? (checked_head ? minera::serialize_event_table_input_json(*checked_head) : std::string("null"))
+                                     : table(source.checked_table_if_available());
   const auto original_log = log(source.original_log_if_available());
   std::string body = "{\"format\":" + active_source_quote(source.file().format == "table" ? "table" : "auto") +
       ",\"detected_format\":" + active_source_quote(source.file().format) +
@@ -720,7 +742,9 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
       ",\"checked_log\":" + same_as(log(source.checked_log_if_available()), original_log, "original_log") +
       // A summary never writes the stream, so it does not build it either: the
       // stream is built on first use and kept (2.4 GB on Road Traffic Fines).
-      ",\"prepared_stream\":" + stream(complete ? source.checked_stream_if_available() : nullptr) +
+      ",\"prepared_stream\":" + (!complete ? std::string("null")
+                                   : preview_rows ? (stream_head ? minera::serialize_active_source_stream_json(*stream_head) : std::string("null"))
+                                                  : stream(source.checked_stream_if_available())) +
       ",\"prepared_lazy_table\":" + (source.checked_lazy_if_available() ? same_as(checked, checked, "checked_table") : "null") +
       (complete ? preview : ",\"detail\":\"summary\"") +
       ",\"original_table_origin\":" + active_source_quote(source.original_table_origin()) +
@@ -768,6 +792,41 @@ minera::LogQueryTable cached_source_query_table(const MinedSession& session) {
   }
   result.table.validate();
   return result;
+}
+
+// The Query view's SQLite answer on the session's source. An active
+// source's table is loaded once, read in place (a filtered source's rows
+// straight from the original's, without building its own table), and kept
+// for later queries (round LU: each query copied the whole table, 10 s and
+// 7 GB on Road Traffic Fines, and ran a filtered session out of memory).
+minera::LogQueryResult query_session_sqlite(const MinedSession& session, std::string_view sql,
+                                            const minera::LogQueryOptions& options) {
+  if (!session.active_source) return minera::query_log_sqlite(cached_source_query_table(session), sql, options);
+  const auto& source = *session.active_source;
+  std::shared_ptr<const minera::LogQueryDatabase> database;
+  {
+    std::lock_guard<std::mutex> lock(session.query_database->mutex);
+    if (!session.query_database->database) {
+      minera::LogQueryRows rows;
+      rows.columns = source.checked_table_columns();
+      rows.row_count = source.checked_table_row_count();
+      rows.event_index_column = "__minera_event_index";
+      const auto lower = [](std::string text) {for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return text;};
+      while (std::any_of(rows.columns.begin(), rows.columns.end(), [&](const auto& column) {return lower(column) == lower(rows.event_index_column);})) rows.event_index_column += '_';
+      const auto* lazy = source.checked_lazy_if_available();
+      if (lazy && lazy->columns() == rows.columns) {
+        rows.scan = [lazy](const std::function<void(const minera::EventTable::Row&)>& consume) { lazy->scan(consume); };
+      } else {
+        const auto& table = source.checked_table();
+        rows.scan = [&table](const std::function<void(const minera::EventTable::Row&)>& consume) {
+          for (const auto& row : table.rows) consume(row);
+        };
+      }
+      session.query_database->database = std::make_shared<const minera::LogQueryDatabase>(rows, options.table_name);
+    }
+    database = session.query_database->database;
+  }
+  return database->query(sql, options);
 }
 
 // The query table's columns and row count, read from the checked source

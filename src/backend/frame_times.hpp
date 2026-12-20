@@ -31,6 +31,11 @@ namespace minera::frame_times {
 class Frame {
  public:
   explicit Frame(const EventLog& log);
+  // Only the cells of `framed` (round LU: the whole frame of Road Traffic
+  // Fines held 16 columns per event for a statistic reading two, 3 GB and
+  // 4 s). Reading a cell of another key throws std::logic_error, so a
+  // missed key fails loudly instead of reading as a gap.
+  Frame(const EventLog& log, std::set<std::string> framed);
 
   [[nodiscard]] const EventLog& log() const noexcept { return frame_; }
   [[nodiscard]] bool has(const std::string& key) const { return keys_.contains(key); }
@@ -50,6 +55,7 @@ class Frame {
  private:
   EventLog frame_;
   std::set<std::string> keys_;
+  std::optional<std::set<std::string>> framed_;
 };
 
 // The frame's case:concept:name column, one cell per row in frame_rows'

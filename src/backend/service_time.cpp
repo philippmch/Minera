@@ -184,10 +184,10 @@ double aggregate(std::vector<double> values,
 std::map<std::string, std::vector<double>> frame_service_durations(
     const EventLog& log, const ServiceTimeOptions& options,
     const std::vector<BusinessHourSlot>& slots) {
-  const frame_times::Frame frame(log);
   const auto activity_key = frame_times::activity_column(options.activity_key);
   const auto timestamp_key = frame_times::timestamp_column(options.timestamp_key);
   const auto start_key = frame_times::timestamp_column(options.start_timestamp_key);
+  const frame_times::Frame frame(log, {activity_key, timestamp_key, start_key});
   const auto fail = [](const std::string& message) { throw std::invalid_argument(message); };
   for (const auto* key : {&timestamp_key, &start_key})
     if (!frame.has(*key)) fail("KeyError: '" + *key + "'");

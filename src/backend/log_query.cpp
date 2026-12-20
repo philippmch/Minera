@@ -8,6 +8,7 @@
 #include <iomanip>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -108,34 +109,51 @@ LogQueryTable log_query_table(const EventLog& log){
   result.table.validate();return result;
 }
 
-LogQueryResult query_log_sqlite(const LogQueryTable& input,std::string_view sql,const LogQueryOptions& options){
-#if !defined(MINERA_HAS_SQLITE)
- (void)input;(void)sql;(void)options;throw std::runtime_error("SQLite query support is unavailable in this build");
-#else
- input.table.validate();if(sql.empty()||sql.find('\0')!=std::string_view::npos)throw std::invalid_argument("query SQL must be nonempty and contain no NUL");
+#if defined(MINERA_HAS_SQLITE)
+namespace {
+void check_query_limits(std::string_view sql,const LogQueryOptions& options){
+ if(sql.empty()||sql.find('\0')!=std::string_view::npos)throw std::invalid_argument("query SQL must be nonempty and contain no NUL");
  if(!options.max_rows||options.max_rows>1000000||!options.max_vm_steps||!options.max_output_bytes)throw std::invalid_argument("invalid SQL query limits");
+}
+// Creates `table_name` with `columns` and inserts the rows `scan` gives
+// (each row's cells in column order, then `extra` cells: the row's position
+// when `index` is set).
+template<class Scan>
+void load_rows(sqlite3* database,const std::string& table_name,const std::vector<std::string>& columns,bool index,const Scan& scan){
+ std::string create="CREATE TABLE "+identifier(table_name)+" (";
+ for(std::size_t c=0;c<columns.size();++c){if(c)create+=',';create+=identifier(columns[c]);}create+=')';
+ require_ok(database,sqlite3_exec(database,create.c_str(),nullptr,nullptr,nullptr));
+ std::string insert="INSERT INTO "+identifier(table_name)+" VALUES (";
+ for(std::size_t c=0;c<columns.size();++c){if(c)insert+=',';insert+='?';}insert+=')';
+ Statement write;require_ok(database,sqlite3_prepare_v2(database,insert.c_str(),-1,&write.value,nullptr));
+ require_ok(database,sqlite3_exec(database,"BEGIN",nullptr,nullptr,nullptr));
+ const std::size_t width=columns.size()-(index?1:0);std::int64_t position=0;
+ scan([&](const EventTable::Row& row){
+  if(row.size()!=width)throw std::invalid_argument("event table: row width does not match column count");
+  for(std::size_t c=0;c<row.size();++c)bind_query_value(write.value,static_cast<int>(c+1),scalar(row[c]));
+  if(index)require_ok(database,sqlite3_bind_int64(write.value,static_cast<int>(width+1),position));
+  ++position;
+  if(sqlite3_step(write.value)!=SQLITE_DONE)throw std::runtime_error(sqlite3_errmsg(database));
+  sqlite3_reset(write.value);sqlite3_clear_bindings(write.value);});
+ require_ok(database,sqlite3_exec(database,"COMMIT",nullptr,nullptr,nullptr));
+ sqlite3_set_authorizer(database,authorize,nullptr);
+}
+// One read-only query on a loaded database of `row_count` rows.
+LogQueryResult run_query(sqlite3* database,std::size_t row_count,const std::string& event_index_column,std::string_view sql,const LogQueryOptions& options){
  const auto output_limit=[&]{return std::length_error("SQL query result exceeds the "+std::to_string(options.max_output_bytes)+"-byte output limit; select fewer rows or columns");};
- Database database;std::string create="CREATE TABLE "+identifier(options.table_name)+" (";
- for(std::size_t c=0;c<input.table.columns.size();++c){if(c)create+=',';create+=identifier(input.table.columns[c]);}create+=')';
- require_ok(database.value,sqlite3_exec(database.value,create.c_str(),nullptr,nullptr,nullptr));
- std::string insert="INSERT INTO "+identifier(options.table_name)+" VALUES (";
- for(std::size_t c=0;c<input.table.columns.size();++c){if(c)insert+=',';insert+='?';}insert+=')';
- Statement write;require_ok(database.value,sqlite3_prepare_v2(database.value,insert.c_str(),-1,&write.value,nullptr));
- require_ok(database.value,sqlite3_exec(database.value,"BEGIN",nullptr,nullptr,nullptr));
- for(const auto& row:input.table.rows){for(std::size_t c=0;c<row.size();++c)bind_query_value(write.value,static_cast<int>(c+1),scalar(row[c]));if(sqlite3_step(write.value)!=SQLITE_DONE)throw std::runtime_error(sqlite3_errmsg(database.value));sqlite3_reset(write.value);sqlite3_clear_bindings(write.value);}
- require_ok(database.value,sqlite3_exec(database.value,"COMMIT",nullptr,nullptr,nullptr));
  // Set after loading the source table: no single string or blob produced by
  // the query (zeroblob, randomblob, replace, group_concat...) may exceed the
  // output limit, so SQLite fails before allocating it.
- sqlite3_limit(database.value,SQLITE_LIMIT_LENGTH,static_cast<int>(std::min<std::size_t>(options.max_output_bytes,0x7fffffff)));
- sqlite3_set_authorizer(database.value,authorize,nullptr);Budget budget{0,options.max_vm_steps};sqlite3_progress_handler(database.value,1000,progress,&budget);
- Statement statement;const char* tail=nullptr;const std::string text(sql);require_ok(database.value,sqlite3_prepare_v2(database.value,text.c_str(),-1,&statement.value,&tail));
+ sqlite3_limit(database,SQLITE_LIMIT_LENGTH,static_cast<int>(std::min<std::size_t>(options.max_output_bytes,0x7fffffff)));
+ Budget budget{0,options.max_vm_steps};sqlite3_progress_handler(database,1000,progress,&budget);
+ struct ClearProgress{sqlite3* database;~ClearProgress(){sqlite3_progress_handler(database,0,nullptr,nullptr);}} clear{database};
+ Statement statement;const char* tail=nullptr;const std::string text(sql);require_ok(database,sqlite3_prepare_v2(database,text.c_str(),-1,&statement.value,&tail));
  if(!statement.value||!sqlite3_stmt_readonly(statement.value)||sqlite3_column_count(statement.value)==0)throw std::invalid_argument("expected one read-only result query");
- Statement extra;require_ok(database.value,sqlite3_prepare_v2(database.value,tail,-1,&extra.value,nullptr));if(extra.value)throw std::invalid_argument("only one SQL query is accepted");
+ Statement extra;require_ok(database,sqlite3_prepare_v2(database,tail,-1,&extra.value,nullptr));if(extra.value)throw std::invalid_argument("only one SQL query is accepted");
  if(static_cast<std::size_t>(sqlite3_bind_parameter_count(statement.value))!=options.parameters.size())throw std::invalid_argument("query parameter count does not match");
  for(std::size_t i=0;i<options.parameters.size();++i)bind_query_value(statement.value,static_cast<int>(i+1),options.parameters[i]);
- LogQueryResult result;result.sql=text;result.event_index_column=input.event_index_column;int index_column=-1,index_columns=0;
- for(int c=0;c<sqlite3_column_count(statement.value);++c){result.columns.emplace_back(sqlite3_column_name(statement.value,c));if(result.columns.back()==input.event_index_column){index_column=c;++index_columns;}}
+ LogQueryResult result;result.sql=text;result.event_index_column=event_index_column;int index_column=-1,index_columns=0;
+ for(int c=0;c<sqlite3_column_count(statement.value);++c){result.columns.emplace_back(sqlite3_column_name(statement.value,c));if(result.columns.back()==event_index_column){index_column=c;++index_columns;}}
  if(index_columns!=1)index_column=-1;
  result.can_filter=index_column>=0;std::set<std::size_t> selected;
  int status=SQLITE_ROW;std::size_t output_bytes=0;
@@ -143,13 +161,64 @@ LogQueryResult query_log_sqlite(const LogQueryTable& input,std::string_view sql,
   if(result.rows.size()>=options.max_rows){result.output_truncated=true;break;}
   std::vector<QueryValue> row;for(int c=0;c<sqlite3_column_count(statement.value);++c){row.push_back(value(statement.value,c));if(const auto* text=std::get_if<std::string>(&row.back()))output_bytes+=text->size();else if(const auto* blob=std::get_if<QueryBlob>(&row.back()))output_bytes+=blob->hex.size();else output_bytes+=8;}
   if(output_bytes>options.max_output_bytes)throw output_limit();
-  if(index_column>=0){const auto* index=std::get_if<std::int64_t>(&row[index_column]);if(index&&*index>=0&&static_cast<std::uint64_t>(*index)<input.table.rows.size())selected.insert(static_cast<std::size_t>(*index));else result.can_filter=false;}
+  if(index_column>=0){const auto* index=std::get_if<std::int64_t>(&row[index_column]);if(index&&*index>=0&&static_cast<std::uint64_t>(*index)<row_count)selected.insert(static_cast<std::size_t>(*index));else result.can_filter=false;}
   result.rows.push_back(std::move(row));
  }
  if(status==SQLITE_TOOBIG)throw output_limit();
- if(status!=SQLITE_DONE&&status!=SQLITE_ROW)throw std::runtime_error(sqlite3_errmsg(database.value));
+ if(status!=SQLITE_DONE&&status!=SQLITE_ROW)throw std::runtime_error(sqlite3_errmsg(database));
  if(result.can_filter&&!result.output_truncated)result.selected_event_indices.assign(selected.begin(),selected.end());
  return result;
+}
+} // namespace
+#endif
+
+LogQueryResult query_log_sqlite(const LogQueryTable& input,std::string_view sql,const LogQueryOptions& options){
+#if !defined(MINERA_HAS_SQLITE)
+ (void)input;(void)sql;(void)options;throw std::runtime_error("SQLite query support is unavailable in this build");
+#else
+ input.table.validate();check_query_limits(sql,options);
+ Database database;
+ load_rows(database.value,options.table_name,input.table.columns,false,[&](const auto& consume){for(const auto& row:input.table.rows)consume(row);});
+ return run_query(database.value,input.table.rows.size(),input.event_index_column,sql,options);
+#endif
+}
+
+struct LogQueryDatabase::Impl {
+#if defined(MINERA_HAS_SQLITE)
+ Database database;
+#endif
+ std::string table_name;
+ std::string event_index_column;
+ std::size_t row_count=0;
+ std::mutex mutex;
+};
+
+LogQueryDatabase::LogQueryDatabase(const LogQueryRows& rows,std::string table_name):impl_(std::make_unique<Impl>()){
+#if !defined(MINERA_HAS_SQLITE)
+ (void)rows;(void)table_name;throw std::runtime_error("SQLite query support is unavailable in this build");
+#else
+ if(!rows.scan)throw std::invalid_argument("log query rows need a scan");
+ impl_->table_name=std::move(table_name);impl_->event_index_column=rows.event_index_column;impl_->row_count=rows.row_count;
+ auto columns=rows.columns;columns.push_back(rows.event_index_column);
+ std::size_t scanned=0;
+ load_rows(impl_->database.value,impl_->table_name,columns,true,[&](const auto& consume){rows.scan([&](const EventTable::Row& row){++scanned;consume(row);});});
+ if(scanned!=rows.row_count)throw std::logic_error("log query rows: the scan gave "+std::to_string(scanned)+" rows, not "+std::to_string(rows.row_count));
+#endif
+}
+
+LogQueryDatabase::~LogQueryDatabase()=default;
+
+std::size_t LogQueryDatabase::row_count() const noexcept{return impl_->row_count;}
+const std::string& LogQueryDatabase::event_index_column() const noexcept{return impl_->event_index_column;}
+
+LogQueryResult LogQueryDatabase::query(std::string_view sql,const LogQueryOptions& options) const{
+#if !defined(MINERA_HAS_SQLITE)
+ (void)sql;(void)options;throw std::runtime_error("SQLite query support is unavailable in this build");
+#else
+ check_query_limits(sql,options);
+ if(options.table_name!=impl_->table_name)throw std::invalid_argument("the query table is named "+impl_->table_name);
+ std::lock_guard<std::mutex> lock(impl_->mutex);
+ return run_query(impl_->database.value,impl_->row_count,impl_->event_index_column,sql,options);
 #endif
 }
 

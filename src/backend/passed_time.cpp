@@ -228,10 +228,13 @@ std::int64_t micros_of(const ParsedExactTimestamp& date) {
 }
 
 PassedTimeResult frame_passed_time(const EventLog& log, const PassedTimeOptions& options) {
-  const frame_times::Frame frame(log);
   const std::string case_key = "case:concept:name";
   const auto activity_key = frame_times::activity_column(options.activity_key);
   const auto timestamp_key = frame_times::timestamp_column(options.timestamp_key);
+  // start_timestamp too: without a start key the column is read when the
+  // frame has it.
+  const frame_times::Frame frame(log, {case_key, activity_key, timestamp_key, "start_timestamp",
+                                       frame_times::timestamp_column(options.start_timestamp_key)});
   const bool start_given = !options.start_timestamp_key.empty();
   // Round GU (observed black-box): without a start key the pandas variant
   // reads the frame's start_timestamp column when it holds one, as pm4py's

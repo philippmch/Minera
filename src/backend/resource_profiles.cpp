@@ -1316,8 +1316,6 @@ std::map<std::pair<std::string, std::string>, std::pair<double, std::uint64_t>> 
 // are the native ones over that view.
 ResourceProfilesResult frame_resource_profiles(const EventLog& input, const ResourceProfilesOptions& o,
                                                const Bounds& b) {
-  const auto frame = dataframe_frame_event_log(input);
-  const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
   const auto or_default = [](const std::string& key, const char* fallback) {
     return key.empty() ? std::string(fallback) : key;
   };
@@ -1327,6 +1325,10 @@ ResourceProfilesResult frame_resource_profiles(const EventLog& input, const Reso
   const auto t = or_default(o.timestamp_attribute, "time:timestamp");
   const bool start = !o.start_timestamp_attribute.empty();
   const auto s = start ? o.start_timestamp_attribute : t;
+  // Only the columns the metrics read are framed (Road Traffic Fines' whole
+  // frame took 4.4 s and 3.2 GB; round LU).
+  const auto frame = dataframe_frame_event_log(input, std::set<std::string>{r, a, c, t, s, "case:concept:name"});
+  const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
   const auto fail = [](const std::string& message) {
     throw std::invalid_argument("resource profiles: " + message);
   };

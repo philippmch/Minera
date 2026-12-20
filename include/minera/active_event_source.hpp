@@ -124,6 +124,14 @@ class ActiveEventSource {
   // answer without building it. Throw as checked_table does.
   [[nodiscard]] const std::vector<std::string>& checked_table_columns() const;
   [[nodiscard]] std::size_t checked_table_row_count() const;
+  // The first `rows` rows of the checked table (its header, with index labels
+  // cut to those rows) and of the checked stream (nullopt when the source has
+  // no stream), equal to the heads of the whole views, without building them
+  // (round LU: the Query page's preview of a filtered Road Traffic Fines built
+  // and kept its table and stream, 4.5 GB). The table head throws as
+  // checked_table does.
+  [[nodiscard]] EventTable checked_table_head(std::size_t rows) const;
+  [[nodiscard]] std::optional<EventStream> checked_stream_head(std::size_t rows) const;
   [[nodiscard]] const EventLog& checked_log() const;
   [[nodiscard]] const EventStream& checked_stream() const;
   [[nodiscard]] const LazyEventTable& checked_lazy() const;
