@@ -9,7 +9,7 @@ import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
-import { headedTable, joinedTableFile, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
+import { LOOKUP_LIMIT, choosePlanColumns, headedTable, joinedTableFile, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { openableLogFile } from "./opened-log-file";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 
@@ -23,6 +23,23 @@ export interface CombinedLog {
   kind: "table" | "xes";
   /** Round LM-C29: the tables whose columns were added to the events by an id. */
   lookups?: LookupInfo;
+  /** Round LM-C30: the event table's own files (one, or the parts of one export), to open without the added columns. */
+  eventFiles?: File[];
+  /** Round LM-C30: the files the log was joined from (the events and the tables added), to join again with other columns. */
+  sources?: File[];
+}
+
+const chosenColumns = new WeakMap<File, readonly string[]>();
+/**
+ * Round LM-C30: the files of a joined log, to open again with only the added
+ * columns named (a wide order table's columns that the server cannot all hold
+ * for a million events).
+ */
+export function withAddedColumns(log: CombinedLog, columns: readonly string[]): File | undefined {
+  if (!log.sources?.length) return undefined;
+  const stand = combinedStandIn(log.sources);
+  for (const file of log.sources) chosenColumns.set(file, columns);
+  return stand;
 }
 
 
@@ -194,17 +211,28 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     const values = rows.map(row => row[index] ?? "").filter(Boolean);
     return new Set(values).size < values.length ? 1 : 0;
   };
-  const ranked = [...groups.values()].sort((a, b) => repeats(b) - repeats(a) || total(opened, b) - total(opened, a));
+  // Round LM-C30: then a table whose case column is named for another table's column (events.csv's "order_id" in
+  // orders.csv) before one whose is not (a large orders.csv whose "customer_id" was guessed as its case column).
+  const refers = (group: number[]) => {
+    const {names, rows} = samples.get(group)!, column = guessCsvRoles(names, rows.slice(0, 200)).caseColumn;
+    return column && heads.some((head, index) => !group.includes(index) && head.names.some(name => namesTheKey(column, name, given[index].name))) ? 1 : 0;
+  };
+  const rank = new Map([...groups.values()].map(group => [group, [repeats(group), refers(group)]]));
+  const ranked = [...groups.values()].sort((a, b) => rank.get(b)![0] - rank.get(a)![0] || rank.get(b)![1] - rank.get(a)![1] || total(opened, b) - total(opened, a));
   const read = new Map<number, ParsedTable | string>();
   const eventsName = (group: readonly number[]) => group.length > 1 ? combinedName(group.map(index => given[index])) : given[group[0]].name;
   let best: {group: number[]; plan: LookupPlan; delimiter: string} | null = null;
   // The largest table first; the next when the largest is the one that describes the other (a wide case table).
-  for (const group of ranked.slice(0, 2)) {
+  for (const [attempt, group] of ranked.slice(0, 2).entries()) {
     const sample = samples.get(group)!;
     const tables: ParsedTable[] = [], unread: Array<{name: string; reason: string}> = [];
     for (let index = 0; index < opened.length; index += 1) {
       if (group.includes(index)) continue;
-      if (!read.has(index)) read.set(index, await readTable(given[index].name, opened[index]));
+      // Round LM-C30: a table over 64 MB is read record by record (an ERP's order table beside a month of its events).
+      // The second table is tried as the events with such a table only when the first added nothing (a large
+      // order table whose customer column repeats like a case column): else it is the events, not added to them.
+      const large = !attempt || !best?.plan.steps.length;
+      if (typeof (read.get(index) ?? "") === "string") read.set(index, await readTable(given[index].name, opened[index], signal, large ? undefined : Math.max(LOOKUP_LIMIT, total(opened, group))));
       signal?.throwIfAborted();
       const table = read.get(index)!;
       if (typeof table === "string") unread.push({name: given[index].name, reason: table}); else tables.push(table);
@@ -214,7 +242,11 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     if (!best || plan.steps.length > best.plan.steps.length) best = {group, plan, delimiter: sample.delimiter};
     if (!plan.skipped.length) break;
   }
-  const {group, plan, delimiter} = best!;
+  const {group, plan: planned, delimiter} = best!;
+  // Round LM-C30: the added columns the user chose (all, unless they did).
+  const chosen = given.map(file => chosenColumns.get(file)).find(Boolean);
+  for (const file of given) chosenColumns.delete(file);
+  const plan = chosen ? choosePlanColumns(planned, new Set(chosen)) : planned;
   if (!mode && plan.skipped.length) {
     const skipped = plan.skipped[0], at = given.findIndex(file => file.name === skipped.name);
     if (skipped.part || at < 0) {
@@ -230,8 +262,10 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   const joined = await joinedTableFile(events, delimiter, plan, name, signal);
   const info: CombinedLog = combined.get(events) ?? {files: [{name: given[group[0]].name, rows: joined.rows}], duplicates: 0, joinedCases: 0, kind: "table"};
   info.lookups = lookupInfo(plan, eventsName(group), joined.rows, joined.matched);
+  info.eventFiles = group.map(index => given[index]);
+  const used = new Set(plan.steps.map(step => step.table.name));
+  info.sources = given.filter((file, index) => group.includes(index) || used.has(file.name));
   if (mode?.annotate) {
-    const used = new Set(plan.steps.map(step => step.table.name));
     info.lookups.skipped = [];
     mode.annotate(joined.file, given.filter((file, index) => !group.includes(index) && !used.has(file.name)));
   }
@@ -305,6 +339,17 @@ async function combinedXes(given: readonly File[], opened: readonly File[], name
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * Round LM-C30: the event table of a joined log on its own, to open without
+ * the columns the other tables added (as an Excel workbook's events sheet
+ * could already be opened alone): its file, or its parts as one log.
+ */
+export function eventsOnlyFile(log: CombinedLog): File | undefined {
+  const files = log.eventFiles;
+  if (!log.lookups?.added.length || !files?.length) return undefined;
+  return files.length > 1 ? combinedStandIn(files) : files[0];
+}
 
 /** The Event log's note on a log opened from several files. */
 export function combinedNotice(log: CombinedLog): string {

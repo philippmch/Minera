@@ -10,6 +10,8 @@ import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { untimedRowsText } from "./untimed-rows";
 import { SampleFrameChooser } from "./components/SampleFrameChooser";
+import { AddedColumnsChooser } from "./components/AddedColumnsChooser";
+import { addedTablesOf } from "./added-columns";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
@@ -61,7 +63,7 @@ import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { useMapWorking } from "./components/MapWorkingHours";
 import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
-import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, standInFiles, type CombinedLog } from "./combined-log";
+import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, withAddedColumns, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
@@ -235,6 +237,8 @@ export default function App() {
   const [sampleOffer, setSampleOffer] = useState<{error: string; offers: Array<{label: string; open: () => void}>} | null>(null);
   const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; kind: SampleKind; frame?: {from: string; to: string}} | null>(null);
   // Round LM-C10: the time frame a refused log's cases are picked by, while it is being chosen.
+  // Round LM-C30: the columns the tables beside an event table add, being chosen (after the server refused the log, or from its note).
+  const [columnsChoice, setColumnsChoice] = useState<{log: CombinedLog; estimate?: MineLimitEstimate; error?: string; xesActivityAttribute?: string; xesOptions?: CsvOptions; options?: MineOptions} | null>(null);
   const [frameChoice, setFrameChoice] = useState<{error: string; whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; xesActivityAttribute?: string; xesOptions?: CsvOptions} | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
@@ -802,7 +806,11 @@ export default function App() {
             }});
             // Round LM-C10: or the cases started in a time frame the user picks.
             const frame = {label: "Choose a time frame…", open: () => setFrameChoice({error: shown, whole: upload.file, share: share ?? 0, estimate, options, xesActivityAttribute, xesOptions})};
-            if (share !== null) setSampleOffer({error: shown, offers: estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")]});
+            // Round LM-C30: a log joined from an event table and the tables beside it opens whole with fewer of their columns.
+            const joined = combinedLogOf(picked);
+            const columns = joined && addedTablesOf(joined.lookups).length && joined.sources?.length && estimate.limit !== "max_mine_events"
+              ? [{label: "Choose the added columns…", open: () => setColumnsChoice({log: joined, estimate, error: shown, xesActivityAttribute, xesOptions, options})}] : [];
+            if (share !== null) setSampleOffer({error: shown, offers: [...columns, ...(estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")])]});
           } else if (sampling?.kind === "recent") {
             // The most recent cases could not be told apart (no readable times): the spread of the cases still opens.
             setSampleOffer({error: shown, offers: [{label: sampleOfferLabel(sampling.estimate, sampling.share), open: () => {
@@ -1393,10 +1401,20 @@ export default function App() {
     );
   }
   const chosenFrame = frameChoice && frameChoice.error === error && !mining ? frameChoice : null;
+  const openWithColumns = (choice: NonNullable<typeof columnsChoice>, columns: string[]) => {
+    const file = withAddedColumns(choice.log, columns);
+    setColumnsChoice(null);
+    if (!file) return;
+    setError(null);
+    loadFile(file, choice.xesActivityAttribute, choice.xesOptions, choice.options);
+  };
+  const columnsChooser = (choice: NonNullable<typeof columnsChoice>) => <AddedColumnsChooser key={choice.error ?? "notice"} tables={addedTablesOf(choice.log.lookups)} estimate={choice.estimate}
+    onCancel={() => setColumnsChoice(null)} onOpen={columns => openWithColumns(choice, columns)} />;
   const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <>{sampleOffer.offers.map(offer => <Fragment key={offer.label}> <button className="btn-ghost landing-inspect" onClick={offer.open}>{offer.label}</button></Fragment>)}
     {chosenFrame && <SampleFrameChooser key={chosenFrame.whole.name} file={logSampleOf(chosenFrame.whole)?.whole ?? chosenFrame.whole} options={chosenFrame.options} budgetEvents={Math.round((chosenFrame.estimate.events ?? 0) * chosenFrame.share)}
       onCancel={() => setFrameChoice(null)}
-      onOpen={frame => { const chosen = chosenFrame; pendingSample.current = {whole: chosen.whole, share: chosen.share, estimate: chosen.estimate, options: chosen.options, kind: "frame", frame}; setFrameChoice(null); setError(null); loadFile(chosen.whole, chosen.xesActivityAttribute, chosen.xesOptions, chosen.options); }} />}</> : null;
+      onOpen={frame => { const chosen = chosenFrame; pendingSample.current = {whole: chosen.whole, share: chosen.share, estimate: chosen.estimate, options: chosen.options, kind: "frame", frame}; setFrameChoice(null); setError(null); loadFile(chosen.whole, chosen.xesActivityAttribute, chosen.xesOptions, chosen.options); }} />}
+    {columnsChoice && columnsChoice.error === error && columnsChooser(columnsChoice)}</> : null;
   const logChoicePicker = logChoice && !mining ? (
     <div className="lifecycle-steps-notice log-choice" role="group" aria-label="Which log to open">
       <p>{logChoice.message}</p>
@@ -1493,7 +1511,12 @@ export default function App() {
         // Round LM-C28: where in a JSON file the events were, and its other lists of records.
         <div className="lifecycle-steps-notice json-table-notice" role="status">
           <p>{jsonTableNoteText(jsonTableNote(source.file)!)}</p>
-          {jsonTableNote(source.file)!.others.length > 0 && <div className="query-actions">{jsonTableNote(source.file)!.others.slice(0, 4).map(other => (
+          {(jsonTableNote(source.file)!.others.length > 0 || (jsonTableNote(source.file)!.lookups && jsonTableNote(source.file)!.path)) && <div className="query-actions">
+            {/* Round LM-C30: the events list on its own, without the fields the other lists added. */}
+            {jsonTableNote(source.file)!.lookups && jsonTableNote(source.file)!.path && (
+              <button type="button" className="lifecycle-steps-action" onClick={() => loadFile(jsonPickFile(jsonTableNote(source.file)!.source, jsonTableNote(source.file)!.path!))}>Open “{jsonTableNote(source.file)!.path}” without the added columns</button>
+            )}
+            {jsonTableNote(source.file)!.others.slice(0, 4).map(other => (
             <button key={other.path} type="button" className="lifecycle-steps-action" onClick={() => loadFile(jsonPickFile(jsonTableNote(source.file)!.source, other.path))}>Open “{other.path}” instead</button>
           ))}</div>}
         </div>
@@ -1513,7 +1536,20 @@ export default function App() {
         );
       })()}
       {source && !mining && shownTab === "log" && source.combined && (
-        <div className="lifecycle-steps-notice" role="status"><p>{combinedNotice(source.combined)}</p></div>
+        <div className="lifecycle-steps-notice combined-log-notice" role="status">
+          <p>{combinedNotice(source.combined)}</p>
+          {/* Round LM-C30: the event table on its own, as a workbook's events sheet could already open. */}
+          {source.combined.lookups?.added.length && source.combined.eventFiles?.length ? <div className="query-actions">
+            {/* Round LM-C30: or with only some of the added columns. */}
+            {addedTablesOf(source.combined.lookups).length > 0 && source.combined.sources?.length ? (
+              <button type="button" className="lifecycle-steps-action" onClick={() => setColumnsChoice({log: source.combined!, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: source.openOptions})}>Choose the added columns…</button>
+            ) : null}
+            <button type="button" className="lifecycle-steps-action" onClick={() => { const file = eventsOnlyFile(source.combined!); if (file) loadFile(file, source.xesActivityAttribute, source.xesOptions, source.openOptions); }}>
+              Open {source.combined.eventFiles.length > 1 ? `the ${source.combined.eventFiles.length} parts of “${source.combined.lookups.events}”` : `“${source.combined.lookups.events}”`} without the added columns
+            </button>
+          </div> : null}
+          {columnsChoice && !columnsChoice.error && columnsChoice.log === source.combined && columnsChooser(columnsChoice)}
+        </div>
       )}
       {source && !mining && shownTab === "log" && source.sample && (
         <div className="lifecycle-steps-notice" role="status"><p>{sampleNotice(source.sample)}</p></div>

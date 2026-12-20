@@ -533,6 +533,103 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
   });
 }
 
+/** Round LM-C30: a date's wall clock where it begins: the start of its day for a date alone, else as written. */
+function dateStartWall(text: string, dayFirst: boolean): number | null {
+  const wall = dateWall(text, dayFirst);
+  if (wall === null) return null;
+  // dateWall reads a date alone as a millisecond before the next midnight.
+  return (wall + 1) % 86_400_000 === 0 ? wall + 1 - 86_400_000 : wall;
+}
+
+/** Words of a column's name that say it is a deadline ("Due date", "Requested delivery", "SLA"). */
+const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|frist|soll|termin|wunsch|wunschtermin|faellig|fallig|falligkeit|echeance|vencimiento)(?:[^a-z]|$)/;
+/** Words of the end of a case, which a start word beside them does not make a start ("Order delivery date"). */
+const END_NAME = /deliver|ship|dispatch|clos|(?:^|[^a-z])end|complet|finish|resolv|(?:^|[^a-z])pa(?:y|id)|liefer|versand/;
+/** Words that say it is when the case began ("order_date", "Created", "Received on", "Posting date"). */
+const START_NAME = /(?:^|[^a-z])(order|ordered|created?|creation|creat|received?|receipt|submitted|submission|opened?|start|started|begin|registered|registration|reported|logged|posting|posted|document|entry|booked|issued?|raised|placed|bestell|bestelldatum|erstellt|erfasst|eingang|anlage|angelegt|auftragsdatum|belegdatum)(?:[^a-z]|$)/;
+
+/**
+ * Round LM-C30: whether a date column (one date a case) says when each case
+ * began or by when it is due. An order table's "order_date" was read as each
+ * case's deadline ("9,949 cases ended after their order_date, typically 1.7d
+ * late"). Its name decides first (due/planned/requested... a deadline;
+ * order/created/received/posting... a start), else the dates: on or before
+ * the day of the case's first event for nine in ten cases, and typically
+ * within a month of it, they are its start. Null for a column that is not one
+ * date a case.
+ */
+export function dateColumnKind(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">): "start" | "deadline" | null {
+  if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
+  // "OrderDate" as "order date", "Fälligkeit" as "falligkeit".
+  const name = entry.key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+  if (DEADLINE_NAME.test(name)) return "deadline";
+  if (START_NAME.test(name) && !END_NAME.test(name)) return "start";
+  const clock = logClock(traces);
+  const { texts, dayFirst } = dueTexts(traces, entry);
+  let dated = 0, onOrBefore = 0;
+  const lags: number[] = [];
+  traces.forEach((trace, index) => {
+    const text = texts[index];
+    const start = text ? dateStartWall(text, dayFirst) : null;
+    const span = start === null ? null : caseSpan(trace);
+    if (start === null || !span) return;
+    dated += 1;
+    const first = clockWall(clock, span.first).getTime();
+    if (Math.floor(first / 86_400_000) >= Math.floor(start / 86_400_000)) { onOrBefore += 1; lags.push(first - start); }
+  });
+  if (dated && onOrBefore >= dated * 0.9 && (median(lags.sort((a, b) => a - b)) ?? Infinity) <= 31 * 86_400_000) return "start";
+  return "deadline";
+}
+
+/**
+ * Round LM-C30: a date column read as when each case began (an order's date,
+ * a ticket's creation): the cases whose first event fell on that day, those
+ * whose first event came later (typically how much later: `lateBy`) and
+ * those with events before it (`lateBy` how much before), with how long the
+ * cases took from the date to their last event. Null when the column is not
+ * one date a case.
+ */
+export function startDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, measure: SpanMeasure = calendar): { rows: AttributeValueRow[]; toEnd: number | null } | null {
+  if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
+  const clock = logClock(traces);
+  const { texts, dayFirst } = dueTexts(traces, entry);
+  type Group = { ids: string[]; events: number; durations: number[]; lags: number[] };
+  const group = (): Group => ({ ids: [], events: 0, durations: [], lags: [] });
+  const groups: [Group, Group, Group] = [group(), group(), group()];
+  const toEnd: number[] = [];
+  traces.forEach((trace, index) => {
+    const text = texts[index];
+    const start = text ? dateStartWall(text, dayFirst) : null;
+    const span = start === null ? null : caseSpan(trace);
+    if (start === null || !span) return;
+    const first = clockWall(clock, span.first).getTime(), last = clockWall(clock, span.last).getTime();
+    const day = Math.floor(start / 86_400_000), firstDay = Math.floor(first / 86_400_000);
+    const target = firstDay === day ? groups[0] : firstDay > day ? groups[1] : groups[2];
+    target.ids.push(trace.case_id); target.events += trace.events.length; target.durations.push(measure(span.first, span.last));
+    if (target !== groups[0]) target.lags.push(Math.floor(Math.abs(first - start) / 1000));
+    if (last >= start) toEnd.push(Math.floor((last - start) / 1000));
+  });
+  if (!groups.some((found) => found.ids.length)) return null;
+  const key = entry.key;
+  const words: Array<[string, string, string]> = [
+    ["start-same", `First event on its ${key}`, `cases whose first event was on their ${key}`],
+    ["start-after", `First event after its ${key}`, `cases whose first event came after their ${key}`],
+    ["start-before", `Events before its ${key}`, `cases with events before their ${key}`],
+  ];
+  const rows = words.flatMap(([value, label, text], index) => {
+    const found = groups[index];
+    if (index === 2 && found.ids.length === 0) return [];
+    const sorted = found.durations.sort((a, b) => a - b);
+    return [{
+      label, value, cases: found.ids.length, events: found.events,
+      median: median(sorted), mean: sorted.length ? sorted.reduce((sum, item) => sum + item, 0) / sorted.length : null,
+      picked: { ids: found.ids, text },
+      lateBy: index === 0 ? null : median(found.lags.sort((a, b) => a - b)),
+    }];
+  });
+  return { rows, toEnd: median(toEnd.sort((a, b) => a - b)) };
+}
+
 /** Round LM-C23: words that name a deadline rather than what it is for ("Planned delivery date" names delivery). */
 const DEADLINE_WORDS = new Set(["date", "dates", "due", "planned", "plan", "target", "promised", "requested", "expected", "agreed", "confirmed", "latest", "deadline", "sla", "by", "the", "of", "for", "to", "time", "day", "until", "end", "start", "case"]);
 /** Words that name the same step ("delivery" is when the order ships or is dispatched). */
@@ -732,8 +829,17 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
 /** Round LM-C18: the whole log's cases, and a row's cases in it (null when not known). */
 export interface WholeShares { cases: number; count: (row: AttributeValueRow) => number | null }
 
-/** Round LM-C17: the due-date check as a sheet (durations and lateness in hours). */
+/** Round LM-C17: the due-date check as a sheet (durations and lateness in hours). Round LM-C30: or the start-date reading. */
 export function dueDateTable(key: string, rows: readonly AttributeValueRow[], totalCases: number, whole?: WholeShares): SheetTable {
+  if (rows.some((row) => row.value.startsWith("start-"))) return {
+    name: `${key} as each case's start`,
+    columns: [
+      { header: `Against ${key}` }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
+      { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
+      { header: `Median time between ${key} and the first event (hours)`, kind: "hours" },
+    ],
+    rows: rows.map((row) => [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null, hoursOf(row.median), hoursOf(row.mean), hoursOf(row.lateBy ?? null)]),
+  };
   return {
     name: `${key} met or missed`,
     columns: [

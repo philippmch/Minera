@@ -16594,6 +16594,81 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C30, the import/filter/statistics/export line after LM-C29 (run
+beside LZ), walked with Playwright (Berlin time zone, German locale) on the
+LM-C29 order-to-cash export (events.csv, orders.csv, customers.csv), an ERP
+export with a 124 MB order master table (800,000 orders, 12 columns, one of
+them a 12-word description) beside 1,000,000 events of its last 142,857
+orders, a 10,000-case version of it, and a repair log with start and
+complete events (a slow resource on "Repair").
+
+- An event table without the added columns. LM-C29 joined the tables beside
+  an event table onto its events, but only a workbook's events sheet could
+  then be opened alone. The Event log's note on a joined log (picked files,
+  a zip, a folder) now has "Open “events.csv” without the added columns"
+  (its parts as one log when it came in parts), and a JSON document's
+  events list "Open “events” without the added columns" (`eventsOnlyFile`,
+  `CombinedLog.eventFiles`).
+- The added columns chosen. Every added column costs the server about 640
+  bytes an event (`mine_limits.hpp`), so the ERP export with its eleven
+  order columns needed 11,109 MiB on a server with 8,044 and the only way
+  in was a sample of the cases. "Choose the added columns…" (beside the
+  sample offers on the refusal, and on the note) lists each table's columns
+  with what each costs for this log's events ("description 767 MiB"),
+  starts with those that fit, leaving out columns with one value on every
+  event ("currency (always “EUR”)"), and joins again
+  (`AddedColumnsChooser`, `added-columns.ts`, `withAddedColumns`,
+  `choosePlanColumns`): the million events opened whole with five order
+  columns. A column left out still lends its ids to a table added through
+  it (customers by the orders' customer id without that column), and the
+  note says how many columns were left out.
+- Tables over 64 MB. A table that describes the events and is larger than
+  64 MB was left out ("is larger than 64 MB"); it is now kept as its records
+  (one string a row) and split only when an event needs its row, its key
+  columns found on its first 20,000 rows and checked over every row in one
+  pass (`largeTable`, `fieldsAt`, `rowAt`, up to 1 GB, `LOOKUP_STREAM_LIMIT`;
+  a zip's tables too). The join reads only the event cells that hold ids
+  and writes each table row's added cells once (a case's events share
+  them): the 124 MB order table on a million events joins in 6.8 s, 19.4 s
+  at first, same rows as before (checked against `lookupValues` on the
+  LM-C29 export). The order table's "customer_id" repeats like a case
+  column, so it ranked as the events beside the real ones; a table whose
+  case column is named for another table's column now ranks first
+  ("order_id" in orders.csv), and a table larger than the events is read as
+  one only when the first try added nothing.
+- An order or creation date read as when each case began. A case table's
+  "order_date" was offered as a deadline ("9,949 cases ended after their
+  order_date, typically 1.7d late"). Cases by attribute now reads a date
+  column by its name (due, planned, requested, promised, SLA: a deadline;
+  order, created, received, posting, document, "Erstellt": a start, unless an
+  end word stands beside it as in "Order delivery date") and otherwise by its
+  dates (on or before the day of the case's first event for nine in ten
+  cases, within a month: a start) (`dateColumnKind`). As a start it says
+  how many cases had their first event that day, later (typically how much)
+  or before it, and how long the cases took from the date to their end
+  ("6,780 had their first event that day, 3,220 later (typically 1.2d after
+  it). From order_date to their last event the cases typically took 2.7d"),
+  with Keep / Leave out and its own Excel sheet (`startDateRows`). The
+  reading is a choice in the same list as the deadline steps ("order_date
+  is when each case started / the deadline of each case's end / the
+  deadline of “Ship”").
+- The Timing workbook's step and wait sheets have a column "What it depends
+  on" for their first ten rows (three on logs over 300,000 events), in the
+  words of Timing's Why? ("segment “Public”: typically 21 hours (1,074
+  times), otherwise 5.3 hours"; "Resource “S3”: typically 58 minutes (253
+  times), otherwise 20 minutes") (`SheetWhy` in `stat-tables.ts`).
+
+Checks: vitest incl. `tests/usability-lmc30.test.ts` (9), tsc clean. No C++
+change. Harness: `review-harness/round-lm-c30/round-lm-c30.tgz` (genbig.py,
+cols.js, chip.js, timing.js).
+
+Ideas for LM-C31: the same column choice for a wide CSV opened alone (its
+own columns beyond case/activity/time, rewritten in the browser); the
+second try of a large table as the events (4 s spent when both tables'
+case columns name another); a JSON read without two passes; a column
+picker that remembers the roles on a re-join (it asks again); the
+chooser's estimate of long text by row as the server plans it.
+
 Round LM-C29, the import/filter/statistics/export line after LM-C28 (run
 beside LZ), walked with Playwright (Berlin time zone, German locale) on an
 order-to-cash export written the ways systems write it (events.csv with

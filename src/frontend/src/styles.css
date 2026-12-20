@@ -2966,6 +2966,12 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .sample-frame label { display: inline-flex; gap: .35rem; align-items: center; margin-right: .6rem; }
 .sample-frame-count { font-variant-numeric: tabular-nums; }
 .sample-frame-over { color: var(--danger, #b42318); }
+/* Round LM-C30: the columns the tables beside an event table add, chosen. */
+.added-columns-table { border: 0; margin: 0 0 .5rem; padding: 0; display: flex; flex-wrap: wrap; gap: .25rem .9rem; }
+.added-columns-table legend { font-weight: 600; padding: 0; margin-bottom: .25rem; }
+.added-columns-by { font-weight: 400; color: var(--ink-muted); }
+.added-columns-choice { margin-right: 0; }
+.added-columns-cost { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
 
 /* Round LM-C12: the columns a table was read with, under the figures. */
 .log-columns-line { margin: 4px 0 10px; color: var(--ink-muted); font-size: 13px; }

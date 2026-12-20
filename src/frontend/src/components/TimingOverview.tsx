@@ -12,6 +12,10 @@ import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
 import { TableExport } from "./TableExport";
 import { PathWhy, StepWhy } from "./PathWhy";
+import { pathWaitReasons, startWaitReasons, stepDurationReasons, type PathWaitReason } from "../path-reasons";
+
+/** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
+const WHY_LARGE_LOG = 300_000;
 import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -59,12 +63,27 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     : undefined;
   // Round LM-C13: the whole of it to a workbook (every case, every step, every wait), not only the first eight rows.
   const allWaits = () => steps ? stepTiming(data, traces, steps.source, Infinity, measure).waits : schedule ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
+  // Round LM-C30: the workbook's step and wait sheets say what their first rows depend on, as Why? does here.
+  const whyRows = traces.reduce((sum, trace) => sum + trace.events.length, 0) > WHY_LARGE_LOG ? 3 : 10;
+  // As Why? says it: the row names the step or path, so a value is said without it.
+  const whyText = (reasons: PathWaitReason[]) => reasons.length
+    ? reasons.map((reason) => `${reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short}${reason.also?.length ? ` (also ${reason.also.join(", ")})` : ""}: typically ${shown(reason.median)} (${count(reason.times)} times), otherwise ${shown(reason.othersMedian)}`).join("; ")
+    : "nothing stands out";
   const timingTables = () => {
     const calendar = schedule ? (startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, calendarSeconds) : caseDurations(traces, calendarSeconds)) : null;
+    const allSteps = steps && steps.durations.length ? stepTiming(data, traces, steps.source, Infinity, measure).durations : [];
+    const waitRows = allWaits();
+    const index = (name: string) => activityNames.indexOf(name);
+    const stepWhy = canWhy && steps ? { rows: Math.min(whyRows, allSteps.length), text: (at: number) => whyText(stepDurationReasons(traces, activityNames, index(allSteps[at].activity), steps.source, schedule?.measure)) } : undefined;
+    const waitWhy = canWhy ? { rows: Math.min(whyRows, waitRows.length), text: (at: number) => {
+      const from = index(waitRows[at].from), to = index(waitRows[at].to);
+      if (from < 0 || to < 0) return "";
+      return whyText(steps ? startWaitReasons(traces, activityNames, from, to, steps.source, schedule?.measure) : pathWaitReasons(traces, activityNames, from, to, schedule?.measure));
+    } } : undefined;
     return [
       caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings)),
-      ...(steps && steps.durations.length ? [stepDurationTable(stepTiming(data, traces, steps.source, Infinity, measure).durations, Boolean(schedule))] : []),
-      waitTable(allWaits(), Boolean(schedule)),
+      ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
+      waitTable(waitRows, Boolean(schedule), waitWhy),
     ];
   };
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;

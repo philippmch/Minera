@@ -39,10 +39,72 @@ export function lookupModeOf(files: readonly File[]): LookupOpen | undefined {
 }
 
 /** A table read whole: its column names and rows of cell texts. */
-export interface ParsedTable { name: string; names: string[]; rows: string[][]; }
+export interface ParsedTable {
+  name: string;
+  names: string[];
+  rows: string[][];
+  /**
+   * Round LM-C30: a table too large to hold cell by cell (an ERP's case table of a million wide rows): its rows
+   * as their record texts, split when an event needs one, and the columns that may be its key with their ids
+   * (`rows` is empty then).
+   */
+  records?: { texts: string[]; delimiter: string; keys: KeyColumn[] };
+}
 
-/** A table that describes the events larger than this is not read into memory to be added. */
+/** A column with one row per id: its index and the row of each id. */
+export interface KeyColumn { index: number; ids: Map<string, number>; }
+
+/** Tables up to this size are read cell by cell; larger ones record by record. */
 export const LOOKUP_LIMIT = 64 << 20;
+/** Round LM-C30: a table that describes the events larger than this (1 GB) is not added. */
+export const LOOKUP_STREAM_LIMIT = 1 << 30;
+/** Rows of a large table whose cells are compared to find the columns that may be its key. */
+const KEY_SAMPLE_ROWS = 20000;
+/** A large table's columns checked as its key over every row: the first that may be one. */
+const LARGE_KEY_CANDIDATES = 4;
+
+/** How many rows a table has. */
+export const rowCount = (table: ParsedTable): number => table.records ? table.records.texts.length : table.rows.length;
+
+/**
+ * The fields of a delimited record at the `wanted` indices (ascending), read as
+ * `csvHeaderNames` reads them but without building the fields before the last
+ * wanted one char by char.
+ */
+export function fieldsAt(record: string, delimiter: string, wanted: readonly number[]): string[] {
+  const out = wanted.map(() => "");
+  if (!wanted.length) return out;
+  const last = wanted[wanted.length - 1], n = record.length;
+  let field = 0, at = 0, i = 0;
+  while (field <= last && i <= n) {
+    let value: string;
+    if (record.charCodeAt(i) === 34 /* " */) {
+      let j = i + 1, text = "";
+      for (;;) {
+        const quote = record.indexOf('"', j);
+        if (quote < 0) { text += record.slice(j); j = n; break; }
+        text += record.slice(j, quote);
+        if (record.charCodeAt(quote + 1) === 34) { text += '"'; j = quote + 2; } else { j = quote + 1; break; }
+      }
+      const next = record.indexOf(delimiter, j), end = next < 0 ? n : next;
+      value = end > j ? text + record.slice(j, end) : text;
+      i = end + 1;
+    } else {
+      const next = record.indexOf(delimiter, i), end = next < 0 ? n : next;
+      value = record.slice(i, end);
+      i = end + 1;
+    }
+    if (field === wanted[at]) { out[at] = value; at += 1; }
+    field += 1;
+  }
+  return out;
+}
+
+/** One row's cells (a large table's record split on demand). */
+export function rowAt(table: ParsedTable, at: number): string[] {
+  if (!table.records) return table.rows[at];
+  return fieldsAt(table.records.texts[at], table.records.delimiter, table.names.map((_, index) => index));
+}
 /** Events whose values are compared with a table's ids before it is added. */
 const SAMPLE_ROWS = 5000;
 
@@ -86,10 +148,15 @@ export interface LookupStep {
   column: string;
   /** The table's column with one row per id. */
   key: string;
-  /** The table's columns added, by index, and their names in the log. */
-  added: Array<{ index: number; name: string }>;
-  /** The table's rows by id. */
-  byId: Map<string, string[]>;
+  /**
+   * The table's columns added, by index, and their names in the log; `chars`
+   * is a cell's mean length on the sampled events (what a column costs the
+   * server), and a `hidden` column is left out of the log but still lends its
+   * ids to a table added through it (round LM-C30: the added columns chosen).
+   */
+  added: Array<{ index: number; name: string; chars: number; hidden?: boolean; single?: string }>;
+  /** The table's row (its index) by id. */
+  byId: Map<string, number>;
   /** Share of the sampled events whose value the table holds. */
   share: number;
 }
@@ -102,23 +169,34 @@ export interface LookupPlan {
   skipped: Array<{ name: string; reason: string; part?: boolean }>;
 }
 
-/** Columns whose every filled value is different (and filled in nearly every row): a table's ids. */
-function keyColumns(table: ParsedTable): number[] {
-  const keys: number[] = [];
-  for (let index = 0; index < table.names.length; index += 1) {
-    if (!table.names[index].trim()) continue;
-    const seen = new Set<string>();
-    let filled = 0, unique = true, dates = 0;
-    for (const row of table.rows) {
-      const value = idText(row[index]);
+/** Columns whose every filled value is different (and filled in nearly every row): a table's ids, with the row of each. */
+function keyColumnsOf(names: readonly string[], count: number, cells: (index: number) => Iterable<string | undefined>): KeyColumn[] {
+  const keys: KeyColumn[] = [];
+  for (let index = 0; index < names.length; index += 1) {
+    if (!names[index].trim()) continue;
+    const seen = new Map<string, number>();
+    let filled = 0, unique = true, dates = 0, row = 0;
+    for (const cell of cells(index)) {
+      const value = idText(cell);
+      row += 1;
       if (!value) continue;
       filled += 1;
       if (DATE_LIKE.test(value)) dates += 1;
       if (seen.has(value)) { unique = false; break; }
-      seen.add(value);
+      seen.set(value, row - 1);
     }
-    if (unique && filled > 0 && filled >= table.rows.length * 0.9 && dates < filled / 2) keys.push(index);
+    if (unique && filled > 0 && filled >= count * 0.9 && dates < filled / 2) keys.push({ index, ids: seen });
   }
+  return keys;
+}
+
+function* columnOf(rows: readonly string[][], index: number): Iterable<string | undefined> { for (const row of rows) yield row[index]; }
+
+const keyCache = new WeakMap<ParsedTable, KeyColumn[]>();
+function keyColumns(table: ParsedTable): KeyColumn[] {
+  if (table.records) return table.records.keys;
+  let keys = keyCache.get(table);
+  if (!keys) keyCache.set(table, keys = keyColumnsOf(table.names, table.rows.length, (index) => columnOf(table.rows, index)));
   return keys;
 }
 
@@ -153,9 +231,9 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
     for (const table of [...pending]) {
       let best: { column: number; key: number; score: [number, number, number] } | null = null;
       const keys = keyColumns(table);
-      for (const key of keys) {
-        const ids = new Set(table.rows.map((row) => idText(row[key])).filter(Boolean));
-        const numeric = [...ids].every((id) => NUMBER.test(id));
+      for (const { index: key, ids } of keys) {
+        let numeric = true;
+        for (const id of ids.keys()) if (!NUMBER.test(id)) { numeric = false; break; }
         columns.forEach((column, index) => {
           const filled = column.values.filter(Boolean);
           if (!filled.length) return;
@@ -175,23 +253,31 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
       }
       if (!best) continue;
       const chosen: { column: number; key: number; score: [number, number, number] } = best;
-      const byId = new Map<string, string[]>();
-      for (const row of table.rows) { const id = idText(row[chosen.key]); if (id && !byId.has(id)) byId.set(id, row); }
+      const byId = keys.find((key) => key.index === chosen.key)!.ids;
       const source = columns[chosen.column];
+      // The table's row of each sampled event (split once: a large table's rows are records).
+      const sampled = source.values.map((id) => { const at = id ? byId.get(id) : undefined; return at === undefined ? undefined : rowAt(table, at); });
       const added: LookupStep["added"] = [];
       table.names.forEach((raw, index) => {
         const name = raw.trim();
         if (index === chosen.key || !name) return;
         // A column the events already carry with the same values ("customer" in both) is not added twice.
         const same = columns.find((column) => plain(column.name) === plain(name));
-        if (same && source.values.every((id, row) => !id || !byId.has(id) || idText(byId.get(id)![index]) === same.values[row])) return;
+        if (same && sampled.every((row, at) => !row || idText(row[index]) === same.values[at])) return;
         let shown = taken.has(name) ? `${tableStem(table.name) || "table"}.${name}` : name;
         for (let n = 2; taken.has(shown); n += 1) shown = `${name} (${n})`;
         taken.add(shown);
-        added.push({ index, name: shown });
+        let length = 0, found = 0, single: string | undefined, several = false;
+        for (const row of sampled) if (row) {
+          const value = (row[index] ?? "").trim();
+          length += value.length; found += 1;
+          if (value && !several) { if (single === undefined) single = value; else if (single !== value) several = true; }
+        }
+        // One value on every sampled event ("EUR"): named so that the column can be left out first.
+        added.push({ index, name: shown, chars: found ? length / found : 0, ...(single !== undefined && !several ? { single } : {}) });
       });
       plan.steps.push({ table, column: source.name, key: table.names[chosen.key].trim(), added, byId, share: chosen.score[1] });
-      for (const { index, name } of added) columns.push({ name, values: source.values.map((id) => idText(byId.get(id)?.[index])) });
+      for (const { index, name } of added) columns.push({ name, values: sampled.map((row) => idText(row?.[index])) });
       pending = pending.filter((other) => other !== table);
       progress = true;
     }
@@ -205,23 +291,37 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
 export function lookupValues(plan: LookupPlan, fields: readonly string[], matched?: number[]): string[] {
   const values = new Map<string, string>();
   const out: string[] = [];
-  plan.steps.forEach((step, at) => {
+  plan.steps.forEach((step, stepAt) => {
     const own = plan.names.indexOf(step.column);
-    const row = step.byId.get(idText(own >= 0 ? fields[own] : values.get(step.column)));
-    if (row && matched) matched[at] += 1;
-    for (const { index, name } of step.added) { const value = row?.[index] ?? ""; values.set(name, value); out.push(value); }
+    const at = step.byId.get(idText(own >= 0 ? fields[own] : values.get(step.column)));
+    const row = at === undefined ? undefined : rowAt(step.table, at);
+    if (row && matched) matched[stepAt] += 1;
+    for (const { index, name, hidden } of step.added) { const value = row?.[index] ?? ""; values.set(name, value); if (!hidden) out.push(value); }
   });
   return out;
 }
 
 /** The names of the columns the plan adds, in order. */
-export const lookupNames = (plan: LookupPlan): string[] => plan.steps.flatMap((step) => step.added.map((column) => column.name));
+export const lookupNames = (plan: LookupPlan): string[] => plan.steps.flatMap((step) => step.added.filter((column) => !column.hidden).map((column) => column.name));
+
+/**
+ * Round LM-C30: the plan with only the added columns named in `keep` (the
+ * user's choice of a wide case table's columns, which a large log cannot all
+ * carry); a column left out still lends its ids to a table added through it.
+ */
+export function choosePlanColumns(plan: LookupPlan, keep: ReadonlySet<string>): LookupPlan {
+  return { ...plan, steps: plan.steps.map((step) => ({ ...step, added: step.added.map((column) => ({ ...column, hidden: !keep.has(column.name) })) })) };
+}
 
 /** What was added to an opened log, for the Event log's note. */
 export interface LookupInfo {
   events: string;
   rows: number;
-  added: Array<{ name: string; column: string; key: string; columns: string[]; matched: number; via?: string }>;
+  added: Array<{
+    name: string; column: string; key: string; columns: string[]; matched: number; via?: string;
+    /** Round LM-C30: every column the table can add, with a cell's mean length, to choose from. */
+    choices?: Array<{ name: string; chars: number; single?: string }>;
+  }>;
   skipped: Array<{ name: string; reason: string }>;
 }
 
@@ -233,7 +333,8 @@ export function lookupInfo(plan: LookupPlan, events: string, rows: number, match
       name: step.table.name,
       column: step.column,
       key: step.key,
-      columns: step.added.map((column) => column.name),
+      columns: step.added.filter((column) => !column.hidden).map((column) => column.name),
+      choices: step.added.map(({ name, chars, single }) => ({ name, chars, ...(single !== undefined ? { single } : {}) })),
       matched: matched[at] ?? 0,
       via: plan.names.includes(step.column) ? undefined : plan.steps.find((other) => other.added.some((column) => column.name === step.column))?.table.name,
     })),
@@ -257,14 +358,76 @@ export async function headedTable(file: File): Promise<File> {
   return withoutPreamble(file, sample, file.size > 1 << 16)?.file ?? file;
 }
 
-/** A table read whole (one that adds columns), or why it is not. */
-export async function readTable(name: string, file: File): Promise<ParsedTable | string> {
-  if (file.size > LOOKUP_LIMIT) return `is larger than ${LOOKUP_LIMIT >> 20} MB`;
+const megabytes = (bytes: number) => `${Math.round(bytes / (1 << 20)).toLocaleString("en-US")} MB`;
+
+/**
+ * A table read whole (one that adds columns), or why it is not. One larger
+ * than `LOOKUP_LIMIT` is kept as its records and split when an event needs a
+ * row (`largeTable`); `limit` caps the size read at all.
+ */
+export async function readTable(name: string, file: File, signal?: AbortSignal, limit = LOOKUP_STREAM_LIMIT): Promise<ParsedTable | string> {
+  if (file.size > Math.min(limit, LOOKUP_STREAM_LIMIT))
+    return file.size > LOOKUP_STREAM_LIMIT ? `is larger than ${megabytes(LOOKUP_STREAM_LIMIT)} (${megabytes(file.size)})` : `is larger than the events (${megabytes(file.size)} against ${megabytes(limit)})`;
+  if (file.size > LOOKUP_LIMIT) return largeTable(name, await headedTable(file), signal);
   const text = await (await headedTable(file)).text();
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (records.length < 2) return "has no rows";
   const delimiter = delimiterForHeader(file.name, records[0], records.slice(1, 21)) ?? ",";
   return { name, names: csvHeaderNames(records[0], delimiter).map((field) => field.trim()), rows: records.slice(1).map((record) => csvHeaderNames(record, delimiter)) };
+}
+
+/**
+ * Round LM-C30: a table over 64 MB that describes the events (an ERP's case
+ * table of a million wide rows), read piece by piece and kept as its records:
+ * the columns that may be its key are found on its first rows and checked over
+ * all of them, and a row is split into cells only when an event needs it.
+ */
+async function largeTable(name: string, file: File, signal?: AbortSignal): Promise<ParsedTable | string> {
+  const texts: string[] = [];
+  let header: string | null = null, carry = "";
+  const take = (text: string) => {
+    for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY)) {
+      if (header === null) header = record; else texts.push(record);
+    }
+  };
+  const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    signal?.throwIfAborted();
+    carry += value;
+    if (carry.length < 1 << 22) continue;
+    const end = completeRecordsEnd(carry);
+    if (!end) continue;
+    take(carry.slice(0, end));
+    carry = carry.slice(end);
+  }
+  take(carry);
+  if (header === null || !texts.length) return "has no rows";
+  const delimiter = delimiterForHeader(file.name, header, texts.slice(0, 20)) ?? ",";
+  const names = csvHeaderNames(header, delimiter).map((field) => field.trim());
+  const all = names.map((_, index) => index);
+  // Columns unique over the first rows, those named as ids first, then checked over every row.
+  const head = texts.slice(0, KEY_SAMPLE_ROWS).map((text) => fieldsAt(text, delimiter, all));
+  const candidates = keyColumnsOf(names, head.length, (index) => columnOf(head, index)).map((key) => key.index)
+    .sort((a, b) => Number(!/(id|key|nr|no|num|number|code|ref|nummer)$/i.test(names[b].replace(/[^a-z0-9]/gi, ""))) - Number(!/(id|key|nr|no|num|number|code|ref|nummer)$/i.test(names[a].replace(/[^a-z0-9]/gi, ""))) || a - b)
+    .slice(0, LARGE_KEY_CANDIDATES).sort((a, b) => a - b);
+  // One pass over every row for all candidates (as keyColumnsOf checks one column).
+  const checks = candidates.map((index) => ({ index, ids: new Map<string, number>(), filled: 0, dates: 0, unique: true }));
+  for (let row = 0; row < texts.length && checks.some((check) => check.unique); row += 1) {
+    const cells = fieldsAt(texts[row], delimiter, candidates);
+    checks.forEach((check, at) => {
+      if (!check.unique) return;
+      const value = idText(cells[at]);
+      if (!value) return;
+      check.filled += 1;
+      if (DATE_LIKE.test(value)) check.dates += 1;
+      if (check.ids.has(value)) { check.unique = false; check.ids.clear(); } else check.ids.set(value, row);
+    });
+    if ((row & 0x3ffff) === 0) signal?.throwIfAborted();
+  }
+  const keys: KeyColumn[] = checks.filter((check) => check.unique && check.filled >= texts.length * 0.9 && check.dates < check.filled / 2).map(({ index, ids }) => ({ index, ids }));
+  return { name, names, rows: [], records: { texts, delimiter, keys } };
 }
 
 /** The event table's header, delimiter and first rows, to plan with. */
@@ -284,13 +447,41 @@ export async function tableSample(name: string, file: File): Promise<{ names: st
 export async function joinedTableFile(events: File, delimiter: string, plan: LookupPlan, name: string, signal?: AbortSignal): Promise<{ file: File; rows: number; matched: number[] }> {
   const parts: string[] = [], matched = plan.steps.map(() => 0);
   let rows = 0, header = true, carry = "";
+  // Round LM-C30: only the event cells that hold ids are read, and each table row's added cells are written once
+  // (a case's events share them): a million events with eleven columns from a large order table 7.0 s -> 3.4 s.
+  const own = plan.steps.map((step) => plan.names.indexOf(step.column));
+  const wanted = [...new Set(own.filter((index) => index >= 0))].sort((a, b) => a - b);
+  const slot = own.map((index) => wanted.indexOf(index));
+  const chained = new Set(plan.steps.map((step) => step.column));
+  const suffixes = plan.steps.map(() => new Map<number, string>());
+  const shown = plan.steps.map((step) => step.added.filter((column) => !column.hidden));
+  const empty = shown.map((columns) => delimiter.repeat(columns.length));
+  const values = new Map<string, string>();
+  const suffixOf = (cells: readonly string[]): string => {
+    let suffix = "";
+    plan.steps.forEach((step, at) => {
+      const id = slot[at] >= 0 ? cells[slot[at]] : values.get(step.column);
+      const index = step.byId.get(idText(id));
+      if (index === undefined) {
+        suffix += empty[at];
+        for (const column of step.added) if (chained.has(column.name)) values.set(column.name, "");
+        return;
+      }
+      matched[at] += 1;
+      let text = suffixes[at].get(index);
+      const row = text === undefined || step.added.some((column) => chained.has(column.name)) ? rowAt(step.table, index) : undefined;
+      if (text === undefined) suffixes[at].set(index, text = shown[at].map((column) => delimiter + cell(row![column.index] ?? "", delimiter)).join(""));
+      suffix += text;
+      if (row) for (const column of step.added) if (chained.has(column.name)) values.set(column.name, row[column.index] ?? "");
+    });
+    return suffix;
+  };
   const take = (text: string) => {
     const out: string[] = [];
     for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY)) {
       if (header) { header = false; out.push(record + lookupNames(plan).map((column) => delimiter + cell(column, delimiter)).join("")); continue; }
       rows += 1;
-      const values = lookupValues(plan, csvHeaderNames(record, delimiter), matched);
-      out.push(record + values.map((value) => delimiter + cell(value, delimiter)).join(""));
+      out.push(record + suffixOf(fieldsAt(record, delimiter, wanted)));
     }
     if (out.length) parts.push(out.join("\n"), "\n");
   };
@@ -328,9 +519,12 @@ const quoted = (names: readonly string[]) => names.map((name) => `“${name}”`
 export function lookupNoticeText(info: LookupInfo, unit = "events"): string {
   if (!info.added.length) return "";
   const listed = info.added.map((table) => {
-    const columns = table.columns.length > 6 ? `${quoted(table.columns.slice(0, 5))} and ${table.columns.length - 5} more` : quoted(table.columns);
+    const shownColumns = table.columns.length > 6 ? `${quoted(table.columns.slice(0, 5))} and ${table.columns.length - 5} more` : quoted(table.columns);
+    // Round LM-C30: columns chosen: how many were left out.
+    const left = (table.choices?.length ?? 0) - table.columns.length;
+    const columns = left > 0 ? `${table.columns.length ? `${shownColumns}; ` : ""}${left === 1 ? "one of its columns" : `${left} of its columns`} left out` : shownColumns;
     const by = `by “${table.column}”${table.via ? ` from ${table.via}` : ""}${table.key === table.column ? "" : ` (“${table.key}” there)`}`;
-    return `${table.name} (${table.columns.length ? columns : "no further columns"}) ${by}`;
+    return `${table.name} (${table.columns.length || left > 0 ? columns : "no further columns"}) ${by}`;
   });
   const misses = info.added.filter((table) => table.matched < info.rows).map((table) => {
     const missing = info.rows - table.matched;

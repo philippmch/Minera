@@ -7,7 +7,7 @@
 // read whole. One log inside opens; parts of one log (a file a month) open as
 // one log; otherwise the largest opens and the others are one click away.
 
-import { LOOKUP_LIMIT, lookupOpen } from "./lookup-join";
+import { LOOKUP_STREAM_LIMIT, lookupOpen } from "./lookup-join";
 
 export interface ArchiveEntry {
   /** The path inside the archive. */
@@ -259,7 +259,7 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
   for (const entry of tables) byPart.set(partKey(entry.name), [...byPart.get(partKey(entry.name)) ?? [], entry]);
   const size = (group: readonly ArchiveEntry[]) => group.reduce((sum, entry) => sum + entry.size, 0);
   const events = [...byPart.values()].sort((a, b) => size(b) - size(a))[0];
-  const described = tables.filter((entry) => !events.includes(entry) && entry.size <= LOOKUP_LIMIT);
+  const described = tables.filter((entry) => !events.includes(entry) && entry.size <= LOOKUP_STREAM_LIMIT);
   if (!described.length) return single();
   const chosen = [...events, ...described].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
   const files: File[] = [];

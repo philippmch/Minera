@@ -159,21 +159,30 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
 }
 
 /** The steps' own durations (start to end), as "How long each step takes" lists them. */
-export function stepDurationTable(steps: readonly StepDuration[], working: boolean): SheetTable {
+export function stepDurationTable(steps: readonly StepDuration[], working: boolean, why?: SheetWhy): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
     name: "Steps",
-    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: "Share of all work", kind: "percent" }],
-    rows: steps.map((step) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share]),
+    columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: "Share of all work", kind: "percent" },
+      ...(why ? [{ header: why.rows >= steps.length ? "What it depends on" : `What it depends on (the first ${why.rows} steps)` }] : [])],
+    rows: steps.map((step, index) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share, ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };
 }
 
+/**
+ * Round LM-C30: what the first rows' times depend on, in words (as Timing's
+ * Why? says it), for a workbook's step and wait sheets: worked out for the
+ * first `rows` only, as each takes a pass over the cases.
+ */
+export interface SheetWhy { rows: number; text: (index: number) => string; }
+
 /** The waits between steps, as "Where cases wait longest" lists them (every pair, not only the first eight). */
-export function waitTable(waits: readonly WaitingStep[], working: boolean): SheetTable {
+export function waitTable(waits: readonly WaitingStep[], working: boolean, why?: SheetWhy): SheetTable {
   const unit = working ? "working hours" : "hours";
   return {
     name: "Waits",
-    columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: `Median wait (${unit})`, kind: "hours" }, { header: `Mean wait (${unit})`, kind: "hours" }, { header: "Share of all waiting", kind: "percent" }],
-    rows: waits.map((wait) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), wait.share]),
+    columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: `Median wait (${unit})`, kind: "hours" }, { header: `Mean wait (${unit})`, kind: "hours" }, { header: "Share of all waiting", kind: "percent" },
+      ...(why ? [{ header: why.rows >= waits.length ? "What it depends on" : `What it depends on (the first ${why.rows} waits)` }] : [])],
+    rows: waits.map((wait, index) => [wait.from, wait.to, wait.count, hours(wait.median), hours(wait.mean), wait.share, ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };
 }
