@@ -2956,3 +2956,15 @@ details.batch-card[open] > summary::before { content: "▾"; }
 .attribute-breakdown-step { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-70); margin: 0 0 6px; }
 .attribute-breakdown-step select { font-size: 13px; }
 .attribute-breakdown-due { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+/* Round LM-C18: values more or less common in a filtered view than in the whole log. */
+.attribute-breakdown-standout { margin: 2px 0 10px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--paper); }
+.attribute-breakdown-standout p { margin: 0 0 4px; }
+.attribute-breakdown-standout ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.attribute-breakdown-more-common { color: var(--accent); }
+.attribute-breakdown-less-common { color: var(--ink-45); }
+td.attribute-breakdown-more-common { font-weight: 600; }
+/* Round LM-C18: what a saved set is for. */
+.saved-filters-what > span.saved-filters-purpose-text { color: var(--ink); font-style: italic; }
+.saved-filters-note-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0; }
+.saved-filters-note-edit input { flex: 1 1 240px; min-width: 0; }
+.attribute-breakdown-table td.attribute-breakdown-whole { color: var(--ink-45); }

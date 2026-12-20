@@ -392,8 +392,10 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C18: names the log as opened, so Cases by attribute compares a filtered view with it. */
+  wholeId?: string;
   /** Round LM-C15: keep or leave out the cases of a value in "Cases by attribute". */
   onFilterAttribute?: (request: BreakdownFilterRequest) => void;
   busy?: boolean;
@@ -457,7 +459,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
 
   return (
     <>
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} />}
     <section className="panel log-panel reveal">
       <div className="panel-head">
         <h2>Cases</h2>

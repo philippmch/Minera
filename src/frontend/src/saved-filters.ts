@@ -19,7 +19,12 @@ export interface SavedFilterSet {
   from: string;
   /** When they were saved (ISO). */
   saved: string;
+  /** Round LM-C18: what the set is for, in the saver's words ("monthly report for the board"). */
+  note?: string;
 }
+
+/** Round LM-C18: the longest note kept with a set. */
+export const SAVED_FILTER_NOTE_LIMIT = 300;
 
 export const SAVED_FILTERS_KEY = "minera.savedFilters";
 /** Kept sets; the oldest give way beyond this. */
@@ -43,6 +48,7 @@ export function readSavedFilters(raw: string | null = readStored(SAVED_FILTERS_K
       filters: entry.filters,
       from: typeof entry.from === "string" ? entry.from : "",
       saved: typeof entry.saved === "string" ? entry.saved : "",
+      ...(typeof entry.note === "string" && entry.note.trim() ? { note: entry.note.trim().slice(0, SAVED_FILTER_NOTE_LIMIT) } : {}),
     }));
   } catch {
     return [];
@@ -68,6 +74,16 @@ export function savableFilters(filters: SavedFilterOptions | null | undefined): 
 export function withSavedFilters(sets: readonly SavedFilterSet[], entry: SavedFilterSet): SavedFilterSet[] {
   const named = { ...entry, name: entry.name.trim().slice(0, SAVED_FILTER_NAME_LIMIT) };
   return [named, ...sets.filter((other) => !sameName(other.name, named.name))].slice(0, SAVED_FILTERS_LIMIT);
+}
+
+/** Round LM-C18: the sets with one set's note changed (an empty note removes it). */
+export function withSavedFilterNote(sets: readonly SavedFilterSet[], name: string, note: string): SavedFilterSet[] {
+  const text = note.trim().slice(0, SAVED_FILTER_NOTE_LIMIT);
+  return sets.map((entry) => {
+    if (!sameName(entry.name, name)) return entry;
+    const { note: _old, ...rest } = entry;
+    return text ? { ...rest, note: text } : rest;
+  });
 }
 
 export function withoutSavedFilters(sets: readonly SavedFilterSet[], name: string): SavedFilterSet[] {
@@ -169,7 +185,12 @@ export function mergeSavedFilters(sets: readonly SavedFilterSet[], incoming: rea
     if (seen.has(key)) continue;
     seen.add(key);
     const before = findSavedFilters(next, entry.name);
-    if (before && sameFilters(before.filters, entry.filters)) { same.unshift(entry.name); continue; }
+    if (before && sameFilters(before.filters, entry.filters)) {
+      // Round LM-C18: the file's note is taken when the set kept here has none.
+      if (entry.note && !before.note) next = withSavedFilterNote(next, before.name, entry.note);
+      same.unshift(entry.name);
+      continue;
+    }
     (before ? replaced : added).unshift(entry.name);
     next = withSavedFilters(next, entry);
   }

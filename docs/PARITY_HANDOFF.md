@@ -16371,6 +16371,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C18, the import/filter/statistics/export line after LM-C17 (run
+beside LW), walked with Playwright (Berlin time zone, German locale) on
+LM-C17's order log with two causes of lateness built in: "Approve" by Risk
+holds the order 36 hours, Partner orders wait 12 hours after the credit check
+(orders_lmc18.csv, 3,000 cases; the same with 100,000 cases, 54 MB). LM-C16
+and LM-C17 CI: all green (LM-C17 Windows native still running at the start).
+
+- A filtered view against the whole log. After keeping the late cases (or a
+  region, or a month), Cases by attribute only showed the kept cases' shares,
+  so whether Risk approvals were behind the lateness meant reopening the log
+  and comparing by hand. The log as opened is now counted once
+  (`wholeLogCounts`: cases per value of each column, per step of a column
+  that changes within cases, the due date check), when the browser is idle
+  after the panel shows or at once when a Keep comes first, and kept under
+  the file and how it was read (`wholeId` from App: sha256, name,
+  `sourceImportOptions`). In a filtered view:
+  - "Compared with all 3,000 cases of the log, these 1,189 differ most in:"
+    lists up to five values whose share of the cases shown differs from
+    their share of all cases by 5 points or more, beyond chance (three
+    standard errors) and on at least 5 cases (`standOuts`): "Team “Risk” on
+    “Approve”: 42% of these cases (501), 30% of all (894) more common",
+    "Team “Finance” on “Approve”: 50% ..., 61% of all ... less common". The
+    value kept (every case shown has it) is not named; a value written on one
+    step only is named once, with its step. Each opens its column and step.
+  - Each table (and the due date check) gains "Of all cases"; the share is
+    marked ▲ / ▼ when 5 points or more above or below it (`wholeCases`:
+    ranges and months sum their values when each case has one value, else
+    "—" with the reason).
+  - Copy / Excel add "Cases in the whole log" and "Share of all cases"
+    (`breakdownTable` / `dueDateTable` gained `WholeShares`).
+- Saved filter sets carry a note on what they are for: "What it is for
+  (optional)" when saving, "Add note" / "Edit note" on each set, shown under
+  its name and kept in its file (`SavedFilterSet.note`, 300 characters,
+  `withSavedFilterNote`; opening a file with the same filters gives a set
+  without a note the file's note).
+- Looked at, not changed: the log workbook writes each time's wall clock as
+  written, which is what a spreadsheet user reads; a DST log's offsets would
+  need a column nobody reopens with (the app reads times from one column).
+
+Walk: Keep "Ended after their Due date" -> 1,189 -> the stand-outs above ->
+click -> Team on Approve (Finance ▼ 50% / 61%, Risk ▲ 42% / 30%, Back office
+7.8% / 9.6%); Channel Partner 38% / 34% (not named: 4 points); Excel columns
+as above; set saved with a note. An independent Python reading of
+orders_lmc18.csv gives 1,189 late, Risk 501 / 894, Finance 595 / 1,817,
+Partner 452 / 1,007. 100,000 cases: opened 17.7 s, Keep 6.1 s, the same
+stand-outs (44% / 30%); counting the whole log 0.5 s (1.6 s before keeping
+one value per case per column without building keys), stand-outs 0.2 s,
+beside the breakdowns' 1.9 s.
+
+Checks: vitest incl. `tests/usability-lmc18.test.ts` (7), tsc clean. No C++
+change. Harness: `review-harness/round-lm-c18/round-lm-c18.tgz`.
+
+Ideas for LM-C19: the breakdowns themselves take 1.9 s on 100,000 cases on
+the main thread (a worker, or counting one column at a time); stand-outs
+could cover durations (cases with Risk take 1.5 days longer) and the step's
+own wait; compare the kept cases with the rest rather than with all; per-step
+deadlines.
+
 Round LM-C17, the import/filter/statistics/export line after LM-C16 (run
 beside LV), walked with Playwright (Berlin time zone, German locale) against
 a server with a 3 GB mining budget on LM-C16's order log with a tighter due

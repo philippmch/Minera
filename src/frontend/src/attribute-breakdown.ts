@@ -523,27 +523,231 @@ export function columnSteps(traces: readonly Trace[], key: string): Array<{ acti
 const hoursOf = (seconds: number | null) => seconds === null ? null : seconds / 3600;
 
 /** One column's breakdown as a sheet (every listed value, durations in hours); `step` names the step it was read on. */
-export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null): SheetTable {
+export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares): SheetTable {
   const header = step !== null ? `${entry.key} on ${step}` : entry.datePeriod ? `${entry.key} (${entry.datePeriod})` : entry.key;
   return {
     name: step !== null ? `${entry.key} on ${step}` : entry.key,
     columns: [
-      { header }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" }, { header: "Events", kind: "count" },
+      { header }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
+      // Round LM-C18: beside a filtered view, the value's share of all cases.
+      ...(whole ? [{ header: "Cases in the whole log", kind: "count" as const }, { header: "Share of all cases", kind: "percent" as const }] : []),
+      { header: "Events", kind: "count" },
       { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
     ],
-    rows: entry.values.map((row) => [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null, row.events, hoursOf(row.median), hoursOf(row.mean)]),
+    rows: entry.values.map((row) => {
+      const all = whole ? whole.count(row) : null;
+      return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
+        ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
+        row.events, hoursOf(row.median), hoursOf(row.mean)];
+    }),
   };
 }
 
+/** Round LM-C18: the whole log's cases, and a row's cases in it (null when not known). */
+export interface WholeShares { cases: number; count: (row: AttributeValueRow) => number | null }
+
 /** Round LM-C17: the due-date check as a sheet (durations and lateness in hours). */
-export function dueDateTable(key: string, rows: readonly AttributeValueRow[], totalCases: number): SheetTable {
+export function dueDateTable(key: string, rows: readonly AttributeValueRow[], totalCases: number, whole?: WholeShares): SheetTable {
   return {
     name: `${key} met or missed`,
     columns: [
       { header: `Against ${key}` }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
+      ...(whole ? [{ header: "Cases in the whole log", kind: "count" as const }, { header: "Share of all cases", kind: "percent" as const }] : []),
       { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
       { header: "Median time past the date (hours)", kind: "hours" },
     ],
-    rows: rows.map((row) => [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null, hoursOf(row.median), hoursOf(row.mean), row.picked && row.value === "after" ? hoursOf(row.lateBy ?? null) : null]),
+    rows: rows.map((row) => {
+      const all = whole ? whole.count(row) : null;
+      return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
+        ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
+        hoursOf(row.median), hoursOf(row.mean), row.picked && row.value === "after" ? hoursOf(row.lateBy ?? null) : null];
+    }),
   };
+}
+
+/**
+ * Round LM-C18: the whole log's cases per value of each column (and per step
+ * of a column that changes within cases), kept from the log as opened, so a
+ * filtered view can say how common a value is among all cases ("Risk
+ * approves 45 % of the late cases but 30 % of all").
+ */
+export interface WholeLogCounts {
+  cases: number;
+  /** `${level}:${key}` -> one value per case or not, and cases per value. */
+  columns: Map<string, { perCase: boolean; values: Map<string, number> }>;
+  /** Event columns that change within cases: key -> activity -> value -> cases. */
+  steps: Map<string, Map<number, Map<string, number>>>;
+  /** Date columns read as deadlines: cases that ended by and after their date. */
+  due: Map<string, { by: number; after: number }>;
+}
+
+/** Columns with more values than this are not kept (ids, free text: never compared). */
+const WHOLE_VALUES = 200_000;
+
+/**
+ * Cases per (event column, step, value): each case counts once per value a
+ * step had. Only for columns in `keys`.
+ */
+function stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Map<string, Map<number, Map<string, number>>> {
+  const result = new Map<string, Map<number, Map<string, number>>>();
+  if (keys.size === 0) return result;
+  for (const trace of traces) {
+    const seen = new Set<string>();
+    for (const event of trace.events) {
+      for (const [key, value] of Object.entries(event.attributes ?? {})) {
+        if (value === null || value === "" || !keys.has(key)) continue;
+        const id = `${key}\u0000${event.activity}\u0000${value}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        let byStep = result.get(key);
+        if (!byStep) result.set(key, byStep = new Map());
+        let values = byStep.get(event.activity);
+        if (!values) byStep.set(event.activity, values = new Map());
+        values.set(value, (values.get(value) ?? 0) + 1);
+      }
+    }
+  }
+  return result;
+}
+
+/** The whole log's counts, from its cases and their breakdowns (as the unfiltered panel has them). */
+export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): WholeLogCounts {
+  const columns: WholeLogCounts["columns"] = new Map();
+  const perCase = new Map(breakdowns.map((entry) => [`${entry.level}:${entry.key}`, entry.perCase]));
+  const add = (id: string, value: string) => {
+    let column = columns.get(id);
+    if (!column) columns.set(id, column = { perCase: perCase.get(id) ?? false, values: new Map() });
+    column.values.set(value, (column.values.get(value) ?? 0) + 1);
+  };
+  // Each case's values per column: one value (most columns), or several in a set.
+  const caseValues = new Map<string, string | Set<string>>();
+  for (const trace of traces) {
+    if (trace.attributes) for (const key in trace.attributes) {
+      const value = trace.attributes[key];
+      if (value === null || value === undefined || value === "" || key === "concept:name") continue;
+      add(`case:${key}`, value);
+    }
+    caseValues.clear();
+    for (const event of trace.events) {
+      const attributes = event.attributes;
+      if (attributes) for (const key in attributes) {
+        const value = attributes[key];
+        if (value === null || value === undefined || value === "") continue;
+        const before = caseValues.get(key);
+        if (before === undefined) caseValues.set(key, value);
+        else if (typeof before === "string") { if (before !== value) caseValues.set(key, new Set([before, value])); }
+        else before.add(value);
+      }
+    }
+    for (const [key, values] of caseValues) {
+      const id = `event:${key}`;
+      if (typeof values === "string") add(id, values);
+      else for (const value of values) add(id, value);
+    }
+  }
+  for (const [id, column] of columns) if (column.values.size > WHOLE_VALUES) columns.delete(id);
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && columns.has(`event:${entry.key}`)).map((entry) => entry.key));
+  const due: WholeLogCounts["due"] = new Map();
+  for (const entry of breakdowns) {
+    if (!entry.dates) continue;
+    const rows = dueDateRows(traces, entry);
+    if (rows) due.set(`${entry.level}:${entry.key}`, { by: rows[0].cases, after: rows[1].cases });
+  }
+  return { cases: traces.length, columns, steps: stepCounts(traces, varying), due };
+}
+
+/**
+ * The whole log's cases with a row's value (on its step, when read for one),
+ * or null when it cannot be said exactly: a range or a period of a column
+ * that changes within cases, or a column not kept.
+ */
+export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown, "key" | "level" | "datePeriod">, row: AttributeValueRow, step: number | null = null): number | null {
+  const id = `${entry.level}:${entry.key}`;
+  if (row.picked) {
+    const due = whole.due.get(id);
+    return due && (row.value === "by" || row.value === "after") ? due[row.value] : null;
+  }
+  const column = whole.columns.get(id);
+  if (!column) return null;
+  if (step !== null) {
+    if (row.band || row.period) return null;
+    return whole.steps.get(entry.key)?.get(step)?.get(row.value) ?? 0;
+  }
+  if (!row.band && !row.period) return column.values.get(row.value) ?? 0;
+  // A range or a period sums its values: exact only when each case has one.
+  if (!column.perCase) return null;
+  let sum = 0;
+  if (row.band) {
+    for (const [value, cases] of column.values) {
+      const text = value.trim();
+      if (!NUMBER.test(text)) continue;
+      const number = Number(text);
+      if (number >= row.band.min && number <= row.band.max) sum += cases;
+    }
+    return sum;
+  }
+  const period = entry.datePeriod ?? "month";
+  const texts = [...column.values.keys()];
+  const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
+  for (const [value, cases] of column.values) {
+    const at = dateMonth(value, dayFirst);
+    if (at && datePeriodLabel(at.year, at.month, period) === row.label) sum += cases;
+  }
+  return sum;
+}
+
+/** Round LM-C18: a value that is notably more (or less) common among the cases shown than among all cases. */
+export interface StandOut {
+  key: string;
+  level: "case" | "event";
+  /** The step the value was read on, by index (and name in `label`). */
+  step: number | null;
+  /** "Team “Risk” on “Approve”". */
+  label: string;
+  /** The value (or the range's or period's label). */
+  value: string;
+  cases: number;
+  share: number;
+  wholeCases: number;
+  wholeShare: number;
+}
+
+/**
+ * Round LM-C18: the values whose share of the cases shown differs most from
+ * their share of all cases (by at least 5 points, on at least 5 cases, and
+ * beyond chance: three standard errors of a sample of that size), more
+ * common first. Values every case shown has (the value kept) are left out.
+ */
+export function standOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5): StandOut[] {
+  const total = traces.length;
+  if (total === 0 || whole.cases <= total) return [];
+  const found: StandOut[] = [];
+  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, cases: number, wholeCount: number | null) => {
+    if (wholeCount === null || cases === total || wholeCount <= 0) return;
+    const share = cases / total, wholeShare = Math.min(1, wholeCount / whole.cases);
+    const gap = share - wholeShare;
+    if (Math.abs(gap) < 0.05 || (gap > 0 && cases < 5)) return;
+    const error = Math.sqrt((wholeShare * (1 - wholeShare)) / total);
+    if (error > 0 && Math.abs(gap) < 3 * error) return;
+    found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare });
+  };
+  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
+  for (const entry of breakdowns) {
+    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, row.cases, wholeCases(whole, entry, row));
+  }
+  // Each step of a column that changes within cases (which team did Approve).
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && whole.steps.has(entry.key)).map((entry) => entry.key));
+  for (const [key, bySteps] of stepCounts(traces, varying)) for (const [step, values] of bySteps) {
+    const name = activities[step] ?? `step ${step + 1}`;
+    // Too many values on a step to be read (an id per event) are not compared.
+    if (values.size > BREAKDOWN_VALUES * 4) continue;
+    for (const [value, cases] of values) consider(key, "event", step, `${key} “${value}” on “${name}”`, value, cases, whole.steps.get(key)?.get(step)?.get(value) ?? 0);
+  }
+  // A value written on one step only ("Risk" approves, nothing else) is named once, with its step.
+  const onStep = new Set(found.filter((item) => item.step !== null).map((item) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`));
+  return found
+    .filter((item) => item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`))
+    .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
+    .slice(0, limit)
+    .sort((a, b) => Number(b.share > b.wholeShare) - Number(a.share > a.wholeShare) || Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare));
 }
