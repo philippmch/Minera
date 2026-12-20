@@ -210,10 +210,21 @@ int main(int argc, char** argv) {
           "--" + boundary + "\r\nContent-Disposition: form-data; name=\"include_traces\"\r\n\r\nfalse\r\n"
           "--" + boundary + "\r\nContent-Disposition: form-data; name=\"log\"; filename=\"noisy.csv\"\r\n"
           "Content-Type: text/csv\r\n\r\n" + log + "\r\n--" + boundary + "--\r\n";
+      // A mine of the same upload reuses the first one's read (round LR), so
+      // it is timed on its own: waits taken from the first mine let the
+      // decorations end before the measured window (round LW: a flaky
+      // "still computing" on CI once mines got faster).
+      const auto remine_started = std::chrono::steady_clock::now();
+      const auto remined = client.Post("/api/mine", items);
+      const auto remine_ms = static_cast<int>(
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remine_started).count());
+      check(remined && remined->status == 200, "mine the log again: " + describe(remined));
+      std::cout << "mine " << mine_ms << " ms, again " << remine_ms << " ms\n";
       disconnect_stops(server, port, "mining, early", "/api/mine", mine_body, multipart_type,
-                       std::max(200, mine_ms / 5));
+                       std::max(100, std::min(mine_ms, remine_ms) / 5));
+      // The 0.4 s window around the middle of the mine.
       disconnect_stops(server, port, "mining, decorations", "/api/mine", mine_body, multipart_type,
-                       std::max(300, mine_ms / 2));
+                       std::max(100, remine_ms / 2 - 200));
       r = client.Get("/api/version");
       check(r && r->status == 200, "the server answers after the disconnects: " + describe(r));
       // The first mine's session still serves.
