@@ -1,0 +1,109 @@
+// Round LM-C9: "Count working hours only", shared by the Timing view and the
+// Process map's performance view. One remembered setting (on/off and the
+// schedule), so turning it on in one view shows the other in working hours too.
+import { useSyncExternalStore } from "react";
+import { parseBusinessHours, workingSeconds } from "./business-hours";
+import { clockOffset, type LogClock } from "./log-clock";
+import { readStored, writeStored } from "./storage";
+import { parseTime, type Measure } from "./timing-overview";
+import { formatDuration, type DurationStats, type Trace } from "./types";
+import { edgeKey } from "./layout";
+
+export const WORKING_KEY = "minera.timing.workingHours";
+export const DEFAULT_WORKING_HOURS = "Mon-Fri 09:00-17:00";
+
+export interface WorkingSetting { on: boolean; text: string; }
+
+function storedWorkingHours(): WorkingSetting {
+  try {
+    const value = JSON.parse(readStored(WORKING_KEY) ?? "null") as { on?: unknown; text?: unknown } | null;
+    return { on: value?.on === true, text: typeof value?.text === "string" && value.text.trim() ? value.text : DEFAULT_WORKING_HOURS };
+  } catch {
+    return { on: false, text: DEFAULT_WORKING_HOURS };
+  }
+}
+
+let current: WorkingSetting | null = null;
+const listeners = new Set<() => void>();
+const snapshot = () => (current ??= storedWorkingHours());
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
+
+export function setWorkingHours(next: WorkingSetting): void {
+  current = next;
+  writeStored(WORKING_KEY, JSON.stringify(next));
+  for (const listener of listeners) listener();
+}
+
+/** Forgets the setting read so far (tests start each case from storage). */
+export function resetWorkingHours(): void { current = null; }
+
+/** The remembered working-hours setting and its setter, the same in every view. */
+export function useWorkingHours(): [WorkingSetting, (next: WorkingSetting) => void] {
+  return [useSyncExternalStore(subscribe, snapshot, snapshot), setWorkingHours];
+}
+
+export interface WorkingSchedule {
+  measure: Measure;
+  /** Hours of a working day of the schedule (8 for Mon-Fri 09:00-17:00). */
+  dayHours: number;
+}
+
+/** The schedule a setting puts in effect, read on the log's clock; null when off or unreadable. */
+export function workingSchedule(setting: WorkingSetting, clock: LogClock): WorkingSchedule | null {
+  if (!setting.on) return null;
+  const parsed = parseBusinessHours(setting.text);
+  if ("error" in parsed || !parsed.slots.length) return null;
+  const days = new Set(parsed.slots.flatMap(([from, to]) => { const out: number[] = []; for (let at = from; at < to; at += 3600) out.push(Math.floor(at / 86400)); return out; })).size;
+  const weekly = parsed.slots.reduce((sum, [from, to]) => sum + to - from, 0) / 3600;
+  return { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: days ? weekly / days : 8 };
+}
+
+/** Count, total, mean, median (middle of two), min and max of some durations; null for none. */
+export function durationStats(values: readonly number[]): DurationStats | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
+  const total = sorted.reduce((sum, value) => sum + value, 0);
+  return { count: sorted.length, total, mean: total / sorted.length, median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, min: sorted[0], max: sorted[sorted.length - 1] };
+}
+
+/**
+ * The wait on every path of the Process map, measured on the cases: from
+ * one event to the next one of an activity the map shows (hidden activities
+ * are passed through, as the map draws them), keyed like the map's edges. A
+ * step back in time waits 0, events without a readable time are skipped.
+ */
+export function pathWaits(traces: readonly Trace[], measure: Measure, hidden?: ReadonlySet<number>): Map<string, DurationStats> {
+  const values = new Map<string, number[]>();
+  for (const trace of traces) {
+    let previous: {activity: number; time: number} | null = null;
+    for (const event of trace.events) {
+      if (hidden?.has(event.activity)) continue;
+      const time = parseTime(event.timestamp);
+      if (!Number.isFinite(time)) continue;
+      if (previous) {
+        const key = edgeKey(previous.activity, event.activity);
+        let list = values.get(key);
+        if (!list) values.set(key, list = []);
+        list.push(time > previous.time ? measure(previous.time, time) : 0);
+      }
+      previous = {activity: event.activity, time};
+    }
+  }
+  const out = new Map<string, DurationStats>();
+  for (const [key, list] of values) out.set(key, durationStats(list)!);
+  return out;
+}
+
+/**
+ * A short working duration for a map label: like the calendar labels up to
+ * two hours, then working hours ("4.6 wh"), then working days of the
+ * schedule ("3.1 wd") from two of them on.
+ */
+export function shortWorking(seconds: number | null | undefined, dayHours: number): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "—";
+  if (seconds < 2 * 3600) return formatDuration(seconds);
+  const hours = seconds / 3600;
+  const round = (value: number) => value >= 10 ? String(Math.round(value)) : (Math.round(value * 10) / 10).toFixed(1);
+  if (!(dayHours > 0) || hours < 2 * dayHours) return `${round(hours)} wh`;
+  return `${round(hours / dayHours)} wd`;
+}

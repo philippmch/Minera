@@ -158,7 +158,7 @@ export function timeColumnRewrite(rows: readonly string[][], index: number): {ki
  * quotes as csvRecords does (a quote opens a field only at a record start or
  * after a delimiter); 0 when no record is complete.
  */
-function completeRecordsEnd(text: string): number {
+export function completeRecordsEnd(text: string): number {
   let quoted = false, start = 0, end = 0;
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];

@@ -49,6 +49,8 @@ import { fileSizeText, forgetLastLog, indexedDbStore, markTabLog, readLastLog, s
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
+import { useMapWorking } from "./components/MapWorkingHours";
+import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
@@ -280,6 +282,8 @@ export default function App() {
     untimedRows?: UntimedRows;
     /** Round LM-C7: the sample of the cases opened in place of a log too large for the backend. */
     sample?: LogSample;
+    /** Round LM-C9: the files a log opened from several was made of. */
+    combined?: CombinedLog;
   } | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
@@ -575,7 +579,8 @@ export default function App() {
     setTool(null);
     setColumnChoice(null);
     setPendingSourceFile(picked);
-    setMiningLabel(sampling ? sampling.kind === "recent" ? `Opening the most recent cases of ${picked.name}…` : `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
+    const several = standInFiles(picked);
+    setMiningLabel(several ? `Opening ${several.length} files as one log…` : sampling ? sampling.kind === "recent" ? `Opening the most recent cases of ${picked.name}…` : `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
     const {ticket, controller, cancelsSettled} = beginSourceLoad();
     const accepts = () => sourceRequest.current?.controller === controller && sourceGate.current.accepts(ticket, controller.signal);
     let csvHeader: string | null = null, usedDelimiter: string | undefined;
@@ -587,6 +592,12 @@ export default function App() {
     (async () => {
       // pm4py's OCEL XML/SQLite files become OCEL JSON and gzip CSV is
       // decompressed first, so neither reaches the CSV/XES path.
+      // Round LM-C9: several files become one log first; from here on that log is the file picked.
+      if (several) {
+        picked = opened = await combinedLogFile(several, controller.signal);
+        if (!accepts()) return;
+        setPendingSourceFile(picked);
+      }
       let file = opened = sampling
         ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind)
         : await openableLogFile(picked, controller.signal);
@@ -714,6 +725,7 @@ export default function App() {
           clock: analysis ? dataClock(analysis) : undefined,
           untimedRows: analysis?.trace_summary?.untimed_rows,
           sample: logSampleOf(sampled),
+          combined: combinedLogOf(sampled ? logSampleOf(sampled)?.whole : picked),
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
@@ -931,7 +943,9 @@ export default function App() {
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      const file = event.dataTransfer?.files[0];
+      // Round LM-C9: several files dropped together open as one log.
+      const files = Array.from(event.dataTransfer?.files ?? []);
+      const file = files.length > 1 ? combinedStandIn(files) : files[0];
       if (file) loadFile(file);
     };
     window.addEventListener("dragenter", enter);
@@ -991,6 +1005,9 @@ export default function App() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   } : undefined, [data, mapActivities, Boolean(source), mining]);
   const mapPaths = useMemo(() => mapActivities ? pathsAtDetail(mapActivities.data, mapDetail, selection?.edges) : null, [mapActivities, mapDetail, selection]);
+  // Round LM-C9: the performance view in working hours (the cases load only when that is asked for).
+  const [mapPerformance, setMapPerformance] = useState(false);
+  const mapWorking = useMapWorking(data, mapActivities?.hidden, mapPerformance);
 
   const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
   const closeTool = () => setTool(null);
@@ -1366,6 +1383,9 @@ export default function App() {
           </p>
         </div>
       )}
+      {source && !mining && shownTab === "log" && source.combined && (
+        <div className="lifecycle-steps-notice" role="status"><p>{combinedNotice(source.combined)}</p></div>
+      )}
       {source && !mining && shownTab === "log" && source.sample && (
         <div className="lifecycle-steps-notice" role="status"><p>{sampleNotice(source.sample)}</p></div>
       )}
@@ -1483,6 +1503,8 @@ export default function App() {
             details={mapDetails}
             caseDuration={data.performance?.case_duration}
             caseArrival={data.performance?.case_arrival}
+            working={mapWorking}
+            onModeChange={mode => setMapPerformance(mode === "performance")}
           />
           <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} onFilter={source ? filterVariant : undefined} busy={mining} />
           <ActivityTable data={data} />

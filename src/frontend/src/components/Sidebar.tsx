@@ -74,7 +74,7 @@ export function Sidebar({ dataset, views, activeView, onSelectView, workspace, a
         {dataset && <span className="sidebar-dataset-name" title={dataset.name}>{dataset.name}</span>}
         {dataset?.detail && <span className="sidebar-dataset-detail">{dataset.detail}</span>}
         {dataset?.from && <span className="sidebar-dataset-from">{dataset.from.label} <button className="sidebar-back" disabled={mining} onClick={dataset.from.onBack}>{dataset.from.back}</button></span>}
-        <FileButton className="btn-open sidebar-open" disabled={mining} onFile={onOpenFile}>
+        <FileButton className="btn-open sidebar-open" disabled={mining} onFile={onOpenFile} several>
           {mining ? "Loading…" : dataset ? "Open another log" : "Open log"}
         </FileButton>
       </section>

@@ -145,7 +145,7 @@ async function textPieces(file: File): Promise<ReadableStreamDefaultReader<strin
  * last is written as it was, a trace at a time, so a log of gigabytes is never
  * one string.
  */
-async function sampledXesFile(file: File, share: number | ((id: string, block: string) => boolean), name: string): Promise<{file: File; cases: number; keptCases: number; events: number; keptEvents: number}> {
+export async function sampledXesFile(file: File, share: number | ((id: string, block: string) => boolean), name: string): Promise<{file: File; cases: number; keptCases: number; events: number; keptEvents: number}> {
   const keeps = typeof share === "number" ? (id: string) => caseInSample(id, share) : share;
   const reader = await textPieces(file);
   const parts: string[] = [];

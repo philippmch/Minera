@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { readStored, removeStored, writeStored } from "../storage";
+import { combinedStandIn } from "../combined-log";
 
 /** File types the main "Open log" entry points accept. */
 export const LOG_FILE_ACCEPT = ".csv,.tsv,.csv.gz,.tsv.gz,.xlsx,.xlsm,.parquet,.xes,.xes.gz,.gz,.json,.jsonocel,.xmlocel,.xml,.sqlite,.sqlite3,.db,text/csv,application/xml,application/gzip";
@@ -14,7 +15,8 @@ export function BrandMark({ className }: { className?: string }) {
 }
 
 /** A button-styled label around a hidden file input. */
-export function FileButton({ className, disabled, accept = LOG_FILE_ACCEPT, onFile, children }: { className?: string; disabled?: boolean; accept?: string; onFile: (file: File) => void; children: ReactNode }) {
+/** Round LM-C9: with `several`, picking more than one file hands over one stand-in that opens them as one log. */
+export function FileButton({ className, disabled, accept = LOG_FILE_ACCEPT, onFile, several = false, children }: { className?: string; disabled?: boolean; accept?: string; onFile: (file: File) => void; several?: boolean; children: ReactNode }) {
   return (
     <label className={disabled ? `${className ?? ""} disabled` : className}>
       {children}
@@ -22,8 +24,10 @@ export function FileButton({ className, disabled, accept = LOG_FILE_ACCEPT, onFi
         type="file"
         accept={accept}
         disabled={disabled}
+        multiple={several}
         onChange={(event) => {
-          const file = event.target.files?.[0];
+          const files = Array.from(event.target.files ?? []);
+          const file = several && files.length > 1 ? combinedStandIn(files) : files[0];
           if (file) onFile(file);
           event.target.value = "";
         }}

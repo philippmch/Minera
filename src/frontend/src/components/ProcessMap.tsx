@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
@@ -11,7 +11,20 @@ interface Highlight {
   nodes: Set<number>;
 }
 
-type MapMode = "frequency" | "performance";
+export type MapMode = "frequency" | "performance";
+
+/** Round LM-C9: the performance view in working hours, measured on the cases in the browser. */
+export interface MapWorking {
+  /** The "Count working hours only" control, shown in the performance view. */
+  control: ReactNode;
+  /** Waits by edge key while working hours are counted; null for calendar time (the server's figures). */
+  waits: Map<string, DurationStats> | null;
+  caseDuration?: DurationStats;
+  /** A short label of a working duration ("4.6 wh"). */
+  label: (seconds: number) => string;
+  /** Said beside the case figures ("in working hours, a working day is 8 h"), or while the cases load. */
+  note?: ReactNode;
+}
 
 /** A filter asked for from the details of a clicked activity or path. */
 export type MapFilterRequest =
@@ -35,7 +48,7 @@ const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 
 /** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
 const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
 
-export function DetailsCard({ picked, source, onClose }: { picked: Picked; source: MapDetailsSource; onClose: () => void }) {
+export function DetailsCard({ picked, source, onClose, format = formatDuration }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string }) {
   const filter = source.onFilter;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
@@ -49,7 +62,7 @@ export function DetailsCard({ picked, source, onClose }: { picked: Picked; sourc
           {info.starts > 0 && <><dt>Starts</dt><dd>{numberFormat.format(info.starts)} cases</dd></>}
           {info.ends > 0 && <><dt>Ends</dt><dd>{numberFormat.format(info.ends)} cases</dd></>}
           {(info.reworkCases ?? 0) > 0 && <><dt>Repeats</dt><dd>in {numberFormat.format(info.reworkCases!)} cases</dd></>}
-          {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average</dd></>}
+          {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average{format !== formatDuration ? " (calendar time)" : ""}</dd></>}
         </dl>
         {filter && (
           <div className="map-details-actions">
@@ -69,7 +82,7 @@ export function DetailsCard({ picked, source, onClose }: { picked: Picked; sourc
       <dl>
         <dt>Taken</dt><dd>{numberFormat.format(info.times)} times</dd>
         {info.cases !== null && <><dt>In cases</dt><dd>{numberFormat.format(info.cases)} of {numberFormat.format(info.totalCases)}{share(info.cases, info.totalCases)}</dd></>}
-        {info.wait && <><dt>Wait</dt><dd>{formatDuration(info.wait.median)} typically, {formatDuration(info.wait.mean)} on average, at most {formatDuration(info.wait.max)}</dd></>}
+        {info.wait && <><dt>Wait</dt><dd>{format(info.wait.median)} typically, {format(info.wait.mean)} on average, at most {format(info.wait.max)}</dd></>}
       </dl>
       {!info.direct && <p className="map-details-note">Drawn through hidden activities: in the log, other steps happen between these two.</p>}
       {filter && real && info.direct && pathFilterable(info.from, info.to) && (
@@ -111,6 +124,10 @@ interface ProcessMapProps {
   activities?: {percent: number; shown: number; total: number; onChange: (percent: number) => void};
   /** Details on click of an activity or a path. */
   details?: MapDetailsSource;
+  /** Round LM-C9: working hours in the performance view. */
+  working?: MapWorking;
+  /** Told when the view switches between frequency and performance. */
+  onModeChange?: (mode: MapMode) => void;
 }
 
 export function ProcessMap({
@@ -124,11 +141,17 @@ export function ProcessMap({
   paths,
   activities,
   details,
+  working,
+  onModeChange,
 }: ProcessMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(layout.fit);
   const [hoverNode, setHoverNode] = useState<number | null>(null);
-  const [mode, setMode] = useState<MapMode>("frequency");
+  const [mode, setModeState] = useState<MapMode>("frequency");
+  const setMode = (next: MapMode) => { setModeState(next); onModeChange?.(next); };
+  // A map shown afresh starts on frequencies, and a map gone shows none: say so to whoever follows the mode.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { onModeChange?.("frequency"); return () => onModeChange?.("frequency"); }, []);
   // The activity or path whose details are open (a click without dragging picks it).
   const [picked, setPicked] = useState<Picked | null>(null);
   const pickedShown = picked && (picked.kind === "node"
@@ -146,16 +169,23 @@ export function ProcessMap({
   const hasPerformance = (caseDuration?.count ?? 0) > 0;
   const showTime = mode === "performance" && hasPerformance;
   // Performance mode colours each edge by its wait and labels the slow ones, also on maps too dense to label every edge.
-  const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold), layout.showLabels) : null, [showTime, layout, threshold]);
+  // Round LM-C9: in working hours, each path's wait comes from the cases (paths through hidden activities too).
+  const waits = showTime ? working?.waits ?? null : null;
+  const durationOf = (edge: GraphLayout["edges"][number]) => waits ? waits.get(edge.key)?.mean : edge.duration;
+  const formatTime = waits && working ? working.label : formatDuration;
+  const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold).map((edge) => ({key: edge.key, count: edge.count, duration: durationOf(edge)})), layout.showLabels) : null,
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [showTime, layout, threshold, waits]);
+  const shownCaseDuration = waits ? working?.caseDuration : caseDuration;
 
-  const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatDuration(edge.duration) : numberFormat.format(edge.count);
-  const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && edge.duration !== undefined : layout.showLabels);
+  const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(edge.count);
+  const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && durationOf(edge) !== undefined : layout.showLabels);
   // Labels moved apart where paths run side by side.
   const labelSpots = useMemo(() => placeEdgeLabels(
     layout.edges.filter(labelShown).map((edge) => ({key: edge.key, x: edge.label.x, y: edge.label.y, text: labelText(edge), weight: edge.count})),
     [...layout.nodes, ...layout.terminals],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [layout, heat, showTime, threshold]);
+  ), [layout, heat, showTime, threshold, waits]);
 
   // A long map opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {
@@ -257,13 +287,13 @@ export function ProcessMap({
               </button>
             </div>
           )}
-          {showTime && caseDuration && (
-            <span className="map-stat" title="Median / mean case throughput time">
-              cases take {formatDuration(caseDuration.median)} typically,{" "}
-              {formatDuration(caseDuration.mean)} on average
+          {showTime && shownCaseDuration && (
+            <span className="map-stat" title={waits ? "Median / mean case throughput time, in working hours" : "Median / mean case throughput time"}>
+              cases take {formatTime(shownCaseDuration.median)} typically,{" "}
+              {formatTime(shownCaseDuration.mean)} on average
             </span>
           )}
-          {showTime && (caseArrival?.count ?? 0) > 0 && caseArrival && (
+          {showTime && !waits && (caseArrival?.count ?? 0) > 0 && caseArrival && (
             <span
               className="map-stat"
               title="Mean gap between consecutive case starts (case arrival rate)"
@@ -316,6 +346,7 @@ export function ProcessMap({
           </button>
         </div>
       </div>
+      {showTime && working && <div className="map-working">{working.control}{working.note && <span className="map-stat">{working.note}</span>}</div>}
       <div className="map-wrap">
         <svg
           ref={svgRef}
@@ -438,7 +469,11 @@ export function ProcessMap({
           </g>
         </svg>
         <div className="map-hint">scroll to zoom · drag to pan{details ? " · click an activity or path for details" : ""}</div>
-        {details && pickedShown && <DetailsCard picked={pickedShown} source={details} onClose={() => setPicked(null)} />}
+        {details && pickedShown && <DetailsCard picked={pickedShown} source={waits ? {...details, path: (from, to) => {
+          const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
+          const {wait: _calendar, ...rest} = info;
+          return from === START || to === END || !wait ? rest : {...rest, wait};
+        }} : details} format={formatTime} onClose={() => setPicked(null)} />}
       </div>
     </section>
   );

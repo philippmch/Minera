@@ -16132,6 +16132,57 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C9, the import/filter/statistics/export line after LM-C8 (run
+beside LT), walked with Playwright against a server with the default mining
+budget (7.9 GB) on LM-C8's Berlin-time order log (3,000 cases, 18,000
+events, +01:00/+02:00), the same log split into nine quarterly CSV exports
+by event time (cases running across files, the last 20 rows of each quarter
+repeated in the next) and the 300,000-case log split into four 20 MB CSVs.
+
+- Working hours on the Process map. LM-C8's **Count working hours only**
+  reached the Timing view only; the map's performance view still labelled a
+  wait from Friday afternoon to Monday morning "2.7d". The setting is now one
+  remembered value shared by both views (`working-hours.ts`,
+  `useWorkingHours`, `WorkingHoursControl`); with it on, the performance view
+  loads the cases (only then) and measures each path's wait on them
+  (`pathWaits`, through hidden activities as the map draws the path, so those
+  paths get times too), and the case throughput, in working time on the log's
+  clock: labels "4.6 wh" (working hours) and "3.1 wd" (working days of the
+  schedule's day, `shortWorking`), the colour ranking and the path details
+  follow, and the row under the map says what the units are. The case arrival
+  rate (calendar by nature) is left out then. Walk: the order log's waits
+  read 4.5-4.9 wh where the calendar said 15-17 hours, cases "3.0 wd
+  typically", matching Timing's "3 working days".
+- Several exports of one log open as one. Systems export a month, a plant or
+  a region at a time, and the app took only the first file picked or
+  dropped. Picking or dropping several files (start page, the sidebar's Open
+  another log, a drop anywhere) now opens them as one log
+  (`combined-log.ts`): each opened as it would be alone (Excel and Parquet as
+  CSV, Windows-1252 and UTF-16 as UTF-8, title lines above the header left
+  out), in name order with numbers by value; tables must share their header
+  (otherwise "b.csv has no "Time" and also "Timestamp", "Cost" where a.csv
+  does not match ..."), and a row an earlier file held as well (exports whose
+  periods overlap) is kept once by a 53-bit row hash, while a file's own
+  repeated rows stay; XES logs keep the first file's head and gather every
+  file's traces, a case found in several files joined into one with its
+  events in time order (XES keeps file order; CSV is sorted by the server).
+  The log is named "orders_2023-Q1 and 8 more.csv", is kept for a reload as
+  itself, and the Event log says "This log was opened from 9 files, read in
+  name order: ... 160 rows that an earlier file held as well were kept once."
+  A combined log too large for the server gets LM-C7/C8's sample offers.
+  Walk: nine quarterly files in 0.9 s (3,000 cases, 18,000 events, as the
+  single file); four 20 MB files combined and refused in 4.2 s, their most
+  recent cases (1.15 M events) open in 27.6 s with both notes.
+
+Checks: vitest 11,141/11,141 (286 files) incl. `tests/usability-lmc9.test.ts`;
+tsc clean. No C++ change, so no native build or fixture replay. Harness:
+`review-harness/round-lm-c9/round-lm-c9.tgz`.
+
+Ideas for LM-C10: working hours in the Timeline's performance spectrum and
+in the Filters' duration filters ("cases over 3 working days"), the sample
+offers for JSON tables (still not offered), several OCEL files as one, a
+time frame picked before opening a log too large ("cases from 2024 on").
+
 Round LM-C8, the import/filter/statistics/export line after LM-C7 (run
 beside LS), walked with Playwright against a server with a 2.9 GB mining
 budget on a generated order log in Berlin time (3,000 cases, events in

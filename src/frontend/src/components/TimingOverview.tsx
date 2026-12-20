@@ -1,44 +1,24 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
-import { businessHoursField, parseBusinessHours, workingSeconds } from "../business-hours";
-import { clockOffset, dataClock } from "../log-clock";
-import { readStored, writeStored } from "../storage";
+import { dataClock } from "../log-clock";
+import { useWorkingHours, workingSchedule } from "../working-hours";
+import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** Case durations and the steps where cases wait longest, shown on open. */
-// Round LM-C8: durations in working hours, kept for the next log.
-const WORKING_KEY = "minera.timing.workingHours";
-const DEFAULT_WORKING_HOURS = "Mon-Fri 09:00-17:00";
-
-function storedWorkingHours(): { on: boolean; text: string } {
-  try {
-    const value = JSON.parse(readStored(WORKING_KEY) ?? "null") as { on?: unknown; text?: unknown } | null;
-    return { on: value?.on === true, text: typeof value?.text === "string" && value.text.trim() ? value.text : DEFAULT_WORKING_HOURS };
-  } catch {
-    return { on: false, text: DEFAULT_WORKING_HOURS };
-  }
-}
-
 export function TimingOverview({ data }: { data: MineraExport }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
-  const [working, setWorkingState] = useState(storedWorkingHours);
-  const setWorking = (next: { on: boolean; text: string }) => { setWorkingState(next); writeStored(WORKING_KEY, JSON.stringify(next)); };
+  // Round LM-C8: durations in working hours; LM-C9: the setting is shared with the Process map.
+  const [working, setWorking] = useWorkingHours();
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
   // The schedule in effect (null: calendar time), read on the log's own clock.
-  const schedule = useMemo(() => {
-    if (!working.on) return null;
-    const parsed = parseBusinessHours(working.text);
-    if ("error" in parsed || !parsed.slots.length) return null;
-    const days = new Set(parsed.slots.flatMap(([from, to]) => { const out: number[] = []; for (let at = from; at < to; at += 3600) out.push(Math.floor(at / 86400)); return out; })).size;
-    const weekly = parsed.slots.reduce((sum, [from, to]) => sum + to - from, 0) / 3600;
-    return { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: days ? weekly / days : 8 };
-  }, [working, clock]);
+  const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const measure: Measure = schedule?.measure ?? calendarSeconds;
   const shown = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : longDuration(seconds);
   const startSource = useMemo(() => findStartSource(traces), [traces]);
@@ -50,16 +30,7 @@ export function TimingOverview({ data }: { data: MineraExport }) {
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
   const waits = steps ? steps.waits : serverWaits;
   const peak = Math.max(1, ...buckets.map(b => b.count));
-  const field = working.on ? businessHoursField(working.text) : null;
-  const workingControl = <div className="timing-working-hours">
-    <label className="checkbox-field"><input type="checkbox" checked={working.on} onChange={event => setWorking({ ...working, on: event.target.checked })} /> Count working hours only</label>
-    {working.on && <>
-      <input type="text" aria-label="Working hours" value={working.text} placeholder={DEFAULT_WORKING_HOURS} onChange={event => setWorking({ ...working, text: event.target.value })} />
-      <small className={field?.error ? "business-hours-note timing-working-error" : "business-hours-note"} role={field?.error ? "alert" : undefined}>
-        {field?.error ?? `${field?.words ?? ""}${clock.utc ? "" : `, on the log's clock (${clock.label})`}. Nights, weekends and other hours off count as 0${schedule ? `; a working day is ${Math.round(schedule.dayHours * 10) / 10} h` : ""}.`}
-      </small>
-    </>}
-  </div>;
+  const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
   if (data.performance && data.performance.timed_traces === 0)
     return <section className="panel timing-overview"><div className="panel-head"><h2>How long cases take</h2></div><p className="model-empty">This log has no readable timestamps, so there are no durations to show.</p></section>;
   return <section className="panel timing-overview" aria-label="How long cases take">

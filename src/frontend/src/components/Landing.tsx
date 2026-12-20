@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { EVERYDAY_TOOLS, REFERENCE_TOOLS, groupTools, searchTools, type ToolGroup, type ToolId, type ToolSpec } from "../tools";
 import { BrandMark, LOG_FILE_ACCEPT, PaletteShortcut, ThemeToggle } from "./ui";
+import { combinedStandIn } from "../combined-log";
 import { mineProgressText, mineWaitText, type MineProgress } from "../mine-progress";
 
 interface LandingProps {
@@ -82,8 +83,11 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
             type="file"
             accept={LOG_FILE_ACCEPT}
             disabled={mining}
+            multiple
             onChange={(event) => {
-              const file = event.target.files?.[0];
+              // Round LM-C9: several exports of one log (a file a month) open as one log.
+              const files = Array.from(event.target.files ?? []);
+              const file = files.length > 1 ? combinedStandIn(files) : files[0];
               if (file) onOpenFile(file);
               event.target.value = "";
             }}
@@ -93,7 +97,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
             {mining ? "Mining event log…" : "Drop an event log here"}
           </span>
           <span className="landing-drop-sub">
-            or click to browse · .csv, .csv.gz, .xlsx, .parquet, .xes, .xes.gz, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite) or Minera JSON
+            or click to browse · .csv, .csv.gz, .xlsx, .parquet, .xes, .xes.gz, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite) or Minera JSON · several exports of one log (a file a month, say) open as one
           </span>
         </label>
 

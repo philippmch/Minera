@@ -386,6 +386,14 @@ cmake -S . -B build && cmake --build build
 
 The launch screen takes a CSV event log (`case_id`, `activity`, `timestamp`
 columns; a bundled order-to-cash sample is one click away) or an `.xes` file.
+Several files picked or dropped together (exports of one log, a file a month
+or a plant) open as one log: tables (CSV, TSV, Excel, Parquet, gzip CSV) that
+share a header are read in name order row under row, a row an earlier file
+held as well is kept once, and XES logs keep the first file's head and gather
+every file's traces (a case found in several files becomes one case, its
+events in time order). The Event log names the files and what was joined;
+files with other columns, or tables beside XES logs, are refused naming the
+difference.
 The frontend uploads it to `POST /api/mine`, where the native core picks the
 importer by extension/content, then imports and mines it in memory — the log
 never leaves your machine.
@@ -490,7 +498,10 @@ An opened log shows the raw events first; the views are:
 - **Process map** — an interactive process map (pan, zoom, and a
   minimum-frequency path filter) with a **frequency / performance** toggle that
   relabels edges with mean waiting times (and shows median/mean case throughput)
-  when the log is timed, a variant explorer that highlights paths on the map,
+  when the log is timed, in working hours on request (the Timing view's
+  **Count working hours only** setting, shared by both views: each path's wait
+  measured on the cases, "4.6 wh" a working hour, "3.1 wd" a working day of
+  the schedule), a variant explorer that highlights paths on the map,
   per-activity frequency, entry, and exit statistics (plus a mean service
   time per activity when the log records lifecycle start/complete pairs), and an
   **eventually-follows matrix** — a heatmap of how often each activity is
