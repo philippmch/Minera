@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
@@ -203,27 +203,34 @@ function CsvButton({ dataset, traces, activities, ready, filtered }: {
 function ExcelButton({ dataset, traces, activities, ready, filtered, events }: {
   dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean; events: number;
 }) {
-  const [busy, setBusy] = useState(false);
+  // Round LM-C14: how far the workbook is (a share from 0 to 1), null when idle.
+  const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const busy = progress !== null;
   const tooMany = events > EXCEL_EVENT_LIMIT;
   const download = () => {
-    setBusy(true);
+    const controller = new AbortController();
+    stop.current = controller;
+    setProgress(0);
     setError(null);
-    // Let the button show "Writing…" before the work starts.
-    setTimeout(() => {
-      xlsxBlob([logSheet(traces, activities)])
-        .then((blob) => downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`))
-        .catch((cause: Error) => setError(`Could not write the workbook: ${cause.message}`))
-        .finally(() => setBusy(false));
-    }, 30);
+    xlsxBlob([logSheet(traces, activities)], {
+      signal: controller.signal,
+      onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
+    })
+      .then((blob) => downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xlsx`))
+      .catch((cause: Error) => { if (!controller.signal.aborted) setError(`Could not write the workbook: ${cause.message}`); })
+      .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
   const title = tooMany ? `An Excel sheet holds ${EXCEL_EVENT_LIMIT.toLocaleString("en-US")} rows and this log has ${events.toLocaleString("en-US")} events: download it as CSV or XES instead.`
     : ready ? "One row per event, as the CSV: times as dates on the log's own clock, amounts as numbers, ids as text" : "The cases are still loading";
   return (
     <span className="pnml-export">
       <button className="btn-ghost" onClick={download} disabled={!ready || busy || tooMany} title={title}>
-        {busy ? "Writing…" : "Download log as Excel"}
+        {busy ? (progress ?? 0) < 1 ? `Writing… ${Math.floor((progress ?? 0) * 100)} %` : "Packing…" : "Download log as Excel"}
       </button>
+      {busy && <button className="btn-ghost" onClick={() => { stop.current?.abort(); stop.current = null; setProgress(null); }}>Stop</button>}
       {error && <span className="pnml-error" role="alert">{error}</span>}
     </span>
   );

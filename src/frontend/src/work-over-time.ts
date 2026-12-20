@@ -3,7 +3,10 @@ import { parseInstant } from "./dotted-chart";
 import { clockOffset, type LogClock } from "./log-clock";
 
 /** The length of one period of the work-over-time charts. */
-export type WorkPeriod = "day" | "week" | "month";
+export type WorkPeriod = "day" | "week" | "month" | "quarter";
+
+/** Round LM-C14: the periods a reader can pick, in order. */
+export const WORK_PERIODS: readonly WorkPeriod[] = ["day", "week", "month", "quarter"];
 
 export interface WorkBucket {
   /** The period's first moment on the log's clock (epoch ms of those wall-clock fields read as UTC). */
@@ -14,6 +17,8 @@ export interface WorkBucket {
   open: number;
   /** Cases whose first event falls in the period. */
   started: number;
+  /** Round LM-C14: cases whose last event falls in the period (what the process got done). */
+  finished: number;
 }
 
 export interface WorkOverTime {
@@ -26,6 +31,9 @@ export interface WorkOverTime {
   cases: number;
   /** Round LM-C5: each timed case's first and last period (bucket indices), flat: [from0, to0, from1, to1, ...]. */
   caseRanges: Int32Array;
+  /** Round LM-C14: the first and last event time (on the log's clock), to size another period. */
+  first: number;
+  last: number;
 }
 
 const DAY = 86_400_000;
@@ -39,6 +47,7 @@ export function workPeriod(span: number): WorkPeriod {
 export function periodStart(time: number, period: WorkPeriod): number {
   const date = new Date(time);
   if (period === "month") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  if (period === "quarter") return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - (date.getUTCMonth() % 3), 1);
   const day = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
   if (period === "day") return day;
   return day - ((date.getUTCDay() + 6) % 7) * DAY;
@@ -49,7 +58,14 @@ export function nextPeriod(start: number, period: WorkPeriod): number {
   if (period === "day") return start + DAY;
   if (period === "week") return start + 7 * DAY;
   const date = new Date(start);
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + (period === "quarter" ? 3 : 1), 1);
+}
+
+/** Round LM-C14: how many periods of `period` a span covers (to keep a picked period readable). */
+export function periodCount(min: number, max: number, period: WorkPeriod): number {
+  let count = 0;
+  for (let start = periodStart(min, period); start <= max; start = nextPeriod(start, period)) if (++count > 100_000) break;
+  return count;
 }
 
 /**
@@ -86,7 +102,7 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
     while (low < high) { const mid = (low + high + 1) >> 1; if (starts[mid] <= time) low = mid; else high = mid - 1; }
     return low;
   };
-  const buckets: WorkBucket[] = starts.map((start) => ({ start, events: 0, open: 0, started: 0 }));
+  const buckets: WorkBucket[] = starts.map((start) => ({ start, events: 0, open: 0, started: 0, finished: 0 }));
   for (const time of times) buckets[index(time)].events++;
   // A case is open in every period from its first to its last event.
   const change = new Int32Array(buckets.length + 1);
@@ -96,6 +112,7 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
     change[from]++;
     change[to + 1]--;
     buckets[from].started++;
+    buckets[to].finished++;
     caseRanges[2 * i] = from;
     caseRanges[2 * i + 1] = to;
   });
@@ -106,14 +123,15 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
     if (bucket.events > buckets[busiest].events) busiest = i;
     if (bucket.open > buckets[mostOpen].open) mostOpen = i;
   });
-  return { period: unit, buckets, busiest, mostOpen, cases: spans.length, caseRanges };
+  return { period: unit, buckets, busiest, mostOpen, cases: spans.length, caseRanges, first: min, last: max };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** A period's name as people say it: "14 Nov 2011", "week of 14 Nov 2011", "Nov 2011". */
+/** A period's name as people say it: "14 Nov 2011", "week of 14 Nov 2011", "Nov 2011", "Q4 2011". */
 export function periodLabel(start: number, period: WorkPeriod): string {
   const date = new Date(start);
+  if (period === "quarter") return `Q${Math.floor(date.getUTCMonth() / 3) + 1} ${date.getUTCFullYear()}`;
   const month = MONTHS[date.getUTCMonth()];
   const day = `${date.getUTCDate()} ${month} ${date.getUTCFullYear()}`;
   return period === "month" ? `${month} ${date.getUTCFullYear()}` : period === "week" ? `week of ${day}` : day;
@@ -136,7 +154,7 @@ export function periodRangeLabel(work: Pick<WorkOverTime, "buckets" | "period">,
   const low = Math.min(from, to), high = Math.max(from, to);
   const first = work.buckets[low].start;
   if (low === high) return periodLabel(first, work.period);
-  if (work.period === "month") return `${periodLabel(first, "month")} to ${periodLabel(work.buckets[high].start, "month")}`;
+  if (work.period === "month" || work.period === "quarter") return `${periodLabel(first, work.period)} to ${periodLabel(work.buckets[high].start, work.period)}`;
   // Weeks read from their first day to their last.
   const last = nextPeriod(work.buckets[high].start, work.period) - 86_400_000;
   return `${periodLabel(first, "day")} to ${periodLabel(last, "day")}`;

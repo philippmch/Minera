@@ -36,7 +36,7 @@ export function Resources({ data, available = false, mining = false, fileBase }:
           (CSV) or an <code>org:resource</code> attribute (XES) to see who
           performs each activity and how work is handed over.
         </div>
-      </section><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
+      </section><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
     );
   }
 
@@ -143,7 +143,7 @@ export function Resources({ data, available = false, mining = false, fileBase }:
         )}
         {shownHandovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(shownHandovers.length)} handovers`}</button>}
       </section>
-      <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} />
+      <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} fileBase={fileBase} />
       <OrganizationalAnalysis data={data} available={available} mining={mining} />
     </div>
   );

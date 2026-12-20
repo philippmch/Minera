@@ -3,7 +3,9 @@ import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
-import { periodLabel, periodRange, periodRangeCounts, periodRangeLabel, workOverTime, type WorkOverTime } from "../work-over-time";
+import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, workOverTime, type WorkOverTime, type WorkPeriod } from "../work-over-time";
+import { TableExport } from "./TableExport";
+import type { SheetTable } from "../sheet-export";
 import { clockCaption, dataClock, UTC_CLOCK, wallInputWithOffset, type LogClock } from "../log-clock";
 import type { TimeFilterMode } from "../api";
 
@@ -12,9 +14,30 @@ const WIDTH = 1000, LEFT = 56, RIGHT = 10, TOP = 8, HEIGHT = 100, AXIS = 22;
 
 export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK): string {
   const day = (time: number) => new Date(time).toISOString().slice(0, 10);
-  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started\n` +
-    work.buckets.map((bucket) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started}`).join("\n") + "\n";
+  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished\n` +
+    work.buckets.map((bucket) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished}`).join("\n") + "\n";
 }
+
+/**
+ * Round LM-C14: the figures per period as a sheet (Copy / Excel): the period
+ * by name and by its first day, then events, cases in progress, started and
+ * finished, so a monthly report needs no retyping.
+ */
+export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOCK): SheetTable {
+  const per = work.period[0].toUpperCase() + work.period.slice(1);
+  return {
+    name: `Work per ${work.period}`,
+    columns: [
+      { header: per }, { header: `First day (${clockCaption(clock)})`, kind: "date" },
+      { header: "Events", kind: "count" }, { header: "Cases in progress", kind: "count" },
+      { header: "Cases started", kind: "count" }, { header: "Cases finished", kind: "count" },
+    ],
+    rows: work.buckets.map((bucket) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished]),
+  };
+}
+
+/** Round LM-C14: more periods than this would draw bars thinner than a pixel. */
+const MOST_PERIODS = 2_000;
 
 /** One of the two small charts: bars (events) or a filled line (cases in progress), on a shared time axis. */
 function Strip({ work, value, kind, label, hover, onHover, selected, onPick }: {
@@ -110,7 +133,13 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
-  const work = useMemo(() => workOverTime(traces, undefined, clock), [traces, clock]);
+  // Round LM-C14: the reader picks days, weeks, months or quarters (null: the one that reads best).
+  const [chosen, setChosen] = useState<WorkPeriod | null>(null);
+  const auto = useMemo(() => workOverTime(traces, undefined, clock), [traces, clock]);
+  const fits = (period: WorkPeriod) => !auto || periodCount(auto.first, auto.last, period) <= MOST_PERIODS;
+  const pickedPeriod = chosen && chosen !== auto?.period && fits(chosen) ? chosen : null;
+  const other = useMemo(() => pickedPeriod ? workOverTime(traces, pickedPeriod, clock) : null, [traces, clock, pickedPeriod]);
+  const work = other ?? auto;
   const [hover, setHover] = useState<number | null>(null);
   const [selected, setSelected] = useState<readonly [number, number] | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -133,12 +162,25 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
   const { buckets, period } = work;
   const busiest = buckets[work.busiest], mostOpen = buckets[work.mostOpen];
   const shown = hover !== null ? buckets[hover] : null;
-  const per = period === "day" ? "day" : period === "week" ? "week" : "month";
+  const per: string = period;
+  const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}`;
   return (
     <section className="panel reveal work-over-time" aria-label="Work over time">
       <div className="panel-head">
         <h2>Work over time</h2>
         <span className="panel-meta">{numberFormat.format(buckets.length)} {per}s · {clockCaption(clock)}</span>
+      </div>
+      <div className="work-periods" role="group" aria-label="Period of the bars">
+        {WORK_PERIODS.map((option) => {
+          const ok = fits(option);
+          return (
+            <button key={option} type="button" className={option === period ? "btn-ghost work-period-on" : "btn-ghost"} aria-pressed={option === period}
+              disabled={!ok} onClick={() => setChosen(option)}
+              title={ok ? `Count events and cases per ${option}` : `This log spans too many ${option}s to draw (more than ${numberFormat.format(MOST_PERIODS)})`}>
+              Per {option}
+            </button>
+          );
+        })}
       </div>
       <p className="query-intro">
         Busiest {per}: <strong>{periodLabel(busiest.start, period)}</strong> with {counted(busiest.events, "event")}.
@@ -150,12 +192,13 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
       <Strip work={work} value={(i) => buckets[i].open} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} />
       <p className="work-readout" role="status">
         {shown
-          ? <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started.</>
+          ? <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished.</>
           : <>Point at a {per} to read its figures{onKeep ? <>; press and drag across {per}s to keep only that time</> : null}.</>}
       </p>
       {selected && onKeep && <PeriodPick work={work} selected={selected} clock={clock} per={per} busy={busy} onKeep={onKeep} onClear={() => setSelected(null)} />}
       <div className="query-actions">
-        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock)], { type: "text/csv" }), `${exportBaseName(data.dataset, false)} - work per ${per}.csv`)}>Download as CSV</button>
+        <TableExport tables={() => [workOverTimeTable(work, clock)]} file={fileBase} label={`the events and cases per ${per}`} />
+        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock)], { type: "text/csv" }), `${fileBase}.csv`)}>Download as CSV</button>
       </div>
     </section>
   );

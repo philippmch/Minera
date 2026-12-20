@@ -2378,6 +2378,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
   font-size: 11.5px;
   font-weight: 600;
   fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--paper, #f4f1ea);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 .spectrum-line {
   fill: none;
@@ -2842,6 +2847,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .lifecycle-steps-notice { display: flex; align-items: center; gap: 16px; margin: 12px 0; padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--fair); border-radius: var(--radius, 6px); background: var(--paper-raised); color: var(--ink); font-size: 14px; }
 .lifecycle-steps-notice p { margin: 0; flex: 1; line-height: 1.45; }
 .lifecycle-steps-notice strong { margin-right: 4px; }
+/* Round LM-C14: the previous log's filters, offered on the next one. */
+/* Round LM-C14: resource names in the network table as written, not upper-cased. */
+.social-network-name { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.social-network-export { justify-content: flex-end; margin: 6px 0; }
+.carried-filters-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 .lifecycle-steps-action { flex: none; padding: 6px 12px; border: 1px solid var(--ink); border-radius: var(--radius, 6px); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .lifecycle-steps-action:hover { background: var(--ink); color: var(--paper-raised); }
 @media (max-width: 720px) { .lifecycle-steps-notice { flex-direction: column; align-items: flex-start; } }
@@ -2888,6 +2898,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .work-pick p { margin: 0 0 6px; }
 .work-tick { font-family: var(--font-mono); font-size: 12px; fill: var(--muted); }
 .work-readout { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); margin: 6px 0; }
+/* Round LM-C14: days, weeks, months or quarters. */
+.work-periods { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.work-periods .btn-ghost { padding: 3px 10px; font-size: 12.5px; }
+.work-periods .work-period-on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .batch-list > .btn-ghost { justify-self: start; }
 details.batch-card { padding: .4rem .7rem; }
 details.batch-card > summary { cursor: pointer; display: grid; grid-template-columns: .9rem 10rem 1fr auto; gap: .6rem; align-items: baseline; list-style: none; }

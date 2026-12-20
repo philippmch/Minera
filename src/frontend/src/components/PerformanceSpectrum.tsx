@@ -134,7 +134,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
             role="img"
             aria-label="Performance spectrum"
           >
-            {axisNames.map((name, step) => (
+            {axisNames.map((_name, step) => (
               <g key={step}>
                 <line
                   className="spectrum-axis"
@@ -143,9 +143,6 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
                   x2={WIDTH - PAD_X}
                   y2={y(step)}
                 />
-                <text className="spectrum-axis-label" x={PAD_X} y={y(step) - 6}>
-                  {name}
-                </text>
               </g>
             ))}
             {drawn.map((line, index) => (
@@ -164,6 +161,12 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
               >
                 <title>{`${line.activityNames?.length ? `${line.activityNames.join(" → ")} · ` : ""}${nativeOnly?`span ${line.duration / 1000} native timestamp units`:`flow time ${formatDuration(line.duration / 1000)}`}`}</title>
               </polyline>
+            ))}
+            {/* Round LM-C14: the step names over the lines, on a halo, so a dense spectrum leaves them readable. */}
+            {axisNames.map((name, step) => (
+              <text key={step} className="spectrum-axis-label" x={PAD_X} y={y(step) - 6}>
+                {name}
+              </text>
             ))}
           </svg>
           <div className="spectrum-legend">

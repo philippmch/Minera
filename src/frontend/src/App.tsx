@@ -1,4 +1,6 @@
 import { describeFilters } from "./filter-summary";
+import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
+import type { CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
@@ -299,6 +301,8 @@ export default function App() {
   // The filters of the last applied re-mine (null for a fresh open), and a
   // serial that re-seeds the Filters bar when a notice applies filters.
   const [appliedFilters, setAppliedFilters] = useState<(FilterOptions & MinerOptions) | null>(null);
+  // Round LM-C14: the filters of the log open before this one, offered on it.
+  const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);
   const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean; filters?: FilterOptions & MinerOptions}>({serial: 0, removedLifecycles: []});
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
@@ -741,6 +745,10 @@ export default function App() {
         });
         setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setPendingSourceFile(null);
+        // Round LM-C14: the filters on the log open until now are offered on this one (not on a restore, which applies its own).
+        // An offer not taken up nor dismissed on the log before stays for the next one.
+        setCarriedFilters(restored ? null : source && appliedFilters && (hasActiveFilters(appliedFilters) || hasActiveMinerOptions(appliedFilters))
+          ? {from: source.file.name, filters: appliedFilters} : carriedFilters);
         setFiltersActive(false); setAppliedFilters(null);
         setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}
@@ -916,7 +924,7 @@ export default function App() {
         const descriptor = miningSourceDescriptor(original.file, original.sha256, options, result), analysis = activeDatasetAnalysis(result);
         liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id);
         setSource({...original, ...descriptor}); setSourceOutcome(isActiveSourceMining(result) ? result : null);
-        setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters);
+        setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters); setCarriedFilters(null);
         clearSourceCaches(); setData(analysis); if (!analysis) setTool("active-source");
         // The re-mine replaced the server session, so cached on-demand
         // results belong to the previous analysis.
@@ -1401,6 +1409,11 @@ export default function App() {
       {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {data.dataset}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source && appliedFilters ? source.baseline : undefined} />}
+      {source && !mining && carriedFilters && !filtersActive && (
+        <CarriedFiltersNotice carried={carriedFilters} dataset={source.file.name} activities={source.activities} resources={source.resources} span={source.span}
+          onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }}
+          onDismiss={() => setCarriedFilters(null)} />
+      )}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
       {source && !mining && shownTab === "log" && leftOutColumns(source.file).length > 0 && (

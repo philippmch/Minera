@@ -4,6 +4,24 @@ import { type OrganizationalSnaResult } from "../types";
 import { SOCIAL_NETWORK_VARIANTS,defaultSocialNetwork,socialNetworkOptions,type SocialNetworkSettings } from "../social-network-options";
 import { socialNetworkGraph,downloadModelJson } from "../model-view-data";
 import { ModelGraph } from "./ModelGraph";
+import { TableExport } from "./TableExport";
+import type { SheetTable } from "../sheet-export";
+
+/** Round LM-C14: a tie's weight as read (four significant digits: "0.1365", not "0.1364972700545989"); the full value is in the tooltip and the exports. */
+export function networkWeightText(weight:unknown):string{
+  if(weight===null||weight===undefined)return "NaN";
+  const value=Number(weight);
+  if(!Number.isFinite(value))return String(weight);
+  if(value===0||Number.isInteger(value))return value.toLocaleString("en-US");
+  return value.toLocaleString("en-US",{maximumSignificantDigits:4});
+}
+
+/** Round LM-C14: every tie of the network as a sheet (strongest first), weights in full. */
+export function networkTable(result:Pick<OrganizationalSnaResult,"edges">,resources:readonly string[],metric:string):SheetTable{
+  const ranked=result.edges.map((edge,index)=>({edge,index})).sort((a,b)=>Math.abs(Number(b.edge.weight??0))-Math.abs(Number(a.edge.weight??0))||a.index-b.index);
+  return {name:metric||"Network",columns:[{header:"From"},{header:"To"},{header:"Weight",kind:"number"}],
+    rows:ranked.map(({edge})=>[resources[edge.source]??"",resources[edge.target]??"",edge.weight===null||edge.weight===undefined?null:Number(edge.weight)]),size:ranked.length};
+}
 
 /** pm4py's KeyError for a field the log lacks, in words. */
 export function socialNetworkError(message:string):string{
@@ -23,7 +41,9 @@ export function plainResourceNames(names:string[]):string[]{
   return names.map(name=>name==="nan"?name:name.slice(0,-2));
 }
 
-export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true }: {available:boolean;mining:boolean;resourceKey?:string;
+export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true,fileBase }: {available:boolean;mining:boolean;resourceKey?:string;
+  /** Round LM-C14: the workbook's file name start ("orders - filtered"); no Copy/Excel without it. */
+  fileBase?:string;
   /** False when the log records no resources: the network waits for a field. */
   buildOnOpen?:boolean}) {
   const [settings,setSettings]=useState(()=>defaultSocialNetwork(resourceKey));
@@ -79,7 +99,8 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true }:
       {graph&&<ModelGraph graph={graph} title="Resource network" style="network" selected={selected} onSelect={setSelected} actions={<button className="btn-ghost" onClick={()=>downloadModelJson(result,"minera-social-network.json")}>Download JSON</button>} />}
       {resource!==undefined&&<div className="model-resource-inspector"><h3>{resource}</h3><p>{incident.length} incident native entries. All entries appear in the table below.</p></div>}
       {!result.edges.length?<p className="model-empty">No relationships for this metric. Try another metric or check the resource field and event sequences.</p>:<>
-        <div className="model-table-wrap"><table className="activity-table"><thead><tr><th>Native entry</th><th>From</th><th>To</th><th>Weight</th></tr></thead><tbody>{ranked.slice(page*20,page*20+20).map(({edge,index})=><tr key={index}><td>{index}</td><td><button className="btn-ghost" onClick={()=>setSelected(`r${edge.source}`)}>{shown!.resources[edge.source]}</button></td><td><button className="btn-ghost" onClick={()=>setSelected(`r${edge.target}`)}>{shown!.resources[edge.target]}</button></td><td>{edge.weight ?? "NaN"}</td></tr>)}</tbody></table></div>
+        {fileBase!==undefined&&<div className="query-actions social-network-export"><TableExport file={`${fileBase} - resource network`} label="every tie of the network with its weight" tables={()=>[networkTable(result,shown!.resources,SOCIAL_NETWORK_VARIANTS.find(item=>item.id===result.variant)?.label??"Network")]} /></div>}
+        <div className="model-table-wrap"><table className="activity-table"><thead><tr><th title="The tie's place in the computed output">#</th><th>From</th><th>To</th><th>Weight</th></tr></thead><tbody>{ranked.slice(page*20,page*20+20).map(({edge,index})=><tr key={index}><td>{index}</td><td><button className="btn-ghost social-network-name" title="Show this resource's ties" onClick={()=>setSelected(`r${edge.source}`)}>{shown!.resources[edge.source]}</button></td><td><button className="btn-ghost social-network-name" title="Show this resource's ties" onClick={()=>setSelected(`r${edge.target}`)}>{shown!.resources[edge.target]}</button></td><td title={edge.weight===null||edge.weight===undefined?undefined:String(edge.weight)}>{networkWeightText(edge.weight)}</td></tr>)}</tbody></table></div>
         {result.edges.length>20&&<div className="model-pagination"><button className="btn-ghost" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page+1} of {Math.ceil(result.edges.length/20)}</span><button className="btn-ghost" disabled={(page+1)*20>=result.edges.length} onClick={()=>setPage(page+1)}>Next</button></div>}
       </>}
     </>}

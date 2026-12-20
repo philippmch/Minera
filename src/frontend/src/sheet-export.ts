@@ -32,6 +32,16 @@ export interface SheetTable {
   name: string;
   columns: readonly SheetColumn[];
   rows: Iterable<readonly SheetCell[]>;
+  /** Round LM-C14: how many rows `rows` gives, when known, for the progress of a big workbook. */
+  size?: number;
+}
+
+/** Round LM-C14: how far a workbook is written: rows written, of `total` (null when a table does not say). */
+export interface XlsxProgress { rows: number; total: number | null; }
+
+export interface XlsxOptions {
+  onProgress?: (progress: XlsxProgress) => void;
+  signal?: AbortSignal;
 }
 
 /** Rows an Excel sheet holds below its header. */
@@ -48,6 +58,9 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 /** Text as XML character data: markup escaped, characters XML cannot hold dropped, cut to what a cell holds. */
 export function xmlEscape(text: string): string {
   const cut = text.length > EXCEL_MAX_CELL ? text.slice(0, EXCEL_MAX_CELL) : text;
+  // Most cells hold nothing to escape (round LM-C14: one test instead of five replacements per cell).
+  // eslint-disable-next-line no-control-regex
+  if (!/[&<>"\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(cut)) return cut;
   // eslint-disable-next-line no-control-regex
   return cut.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -97,7 +110,7 @@ function cellXml(reference: string, value: SheetCell, kind: SheetColumnKind): st
 const WIDTH: Record<SheetColumnKind, number> = { text: 12, count: 10, number: 12, hours: 12, percent: 10, date: 20 };
 
 /** The sheet's XML, in parts (a big log is millions of cells). */
-function* sheetXml(table: SheetTable): Generator<string> {
+function* sheetXml(table: SheetTable, written: { rows: number } = { rows: 0 }): Generator<string> {
   const kinds = table.columns.map((column) => column.kind ?? "text");
   let widths = table.columns.map((column, i) => Math.max(WIDTH[kinds[i]], Math.min(60, column.header.length + 2)));
   // Column widths from the first rows: text columns as wide as their longer values (up to 60).
@@ -120,13 +133,14 @@ function* sheetXml(table: SheetTable): Generator<string> {
     r++;
     if (r - 1 > EXCEL_MAX_ROWS) throw new Error(`“${table.name}” has more than ${EXCEL_MAX_ROWS.toLocaleString("en-US")} rows, more than an Excel sheet holds. Download it as CSV instead.`);
     let cells = "";
-    for (let i = 0; i < letters.length; i++) cells += cellXml(`${letters[i]}${r}`, row[i], kinds[i]);
+    for (let i = 0; i < letters.length; i++) cells += cellXml(letters[i] + r, row[i], kinds[i]);
     chunk += `<row r="${r}">${cells}</row>`;
+    written.rows++;
   };
   for (const row of sample) write(row);
   for (let next = iterator.next(); !next.done; next = iterator.next()) {
     write(next.value);
-    if (chunk.length > 1 << 20) { yield chunk; chunk = ""; }
+    if (chunk.length > 1 << 19) { yield chunk; chunk = ""; }
   }
   yield chunk + `</sheetData>${r > 1 ? `<autoFilter ref="A1:${last}${r}"/>` : ""}</worksheet>`;
 }
@@ -149,13 +163,30 @@ export function crc32(parts: readonly Uint8Array[]): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-interface ZipPart { name: string; data: Uint8Array[]; }
+/** A file of the archive: its bytes, or text written as UTF-8 (round LM-C14: by the browser, not in script). */
+interface ZipPart { name: string; data: (Uint8Array | string)[]; }
 
-async function deflate(parts: readonly Uint8Array[]): Promise<Uint8Array | null> {
+/**
+ * The part deflated, with its CRC-32 and size, or null where the browser has
+ * no CompressionStream. Round LM-C14: a gzip stream is a deflate stream between
+ * a 10-byte header and a trailer holding the CRC-32 and the size, so the
+ * browser computes both: no pass over hundreds of megabytes in script, and the
+ * text is encoded by the Blob instead of TextEncoder.
+ */
+async function deflate(data: readonly (Uint8Array | string)[]): Promise<{ packed: Uint8Array; crc: number; size: number } | null> {
   if (typeof CompressionStream === "undefined") return null;
   try {
-    const stream = new Blob(parts as Uint8Array<ArrayBuffer>[]).stream().pipeThrough(new CompressionStream("deflate-raw"));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    const blob = new Blob(data as (Uint8Array<ArrayBuffer> | string)[]);
+    const gzip = new Uint8Array(await new Response(blob.stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+    // A plain header (no name, comment or extra field) and a trailer; anything else: deflate in the other way.
+    if (gzip.length >= 18 && gzip[0] === 0x1f && gzip[1] === 0x8b && gzip[2] === 8 && gzip[3] === 0) {
+      const tail = new DataView(gzip.buffer, gzip.byteOffset + gzip.length - 8, 8);
+      if (tail.getUint32(4, true) === blob.size % 0x1_0000_0000)
+        return { packed: gzip.subarray(10, gzip.length - 8), crc: tail.getUint32(0, true), size: blob.size };
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const raw = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
+    return { packed: raw, crc: crc32([bytes]), size: bytes.length };
   } catch {
     return null;
   }
@@ -168,12 +199,13 @@ export async function zipBlob(parts: readonly ZipPart[], type = "application/zip
   let offset = 0;
   for (const part of parts) {
     const name = encoder.encode(part.name);
-    const size = part.data.reduce((sum, bytes) => sum + bytes.length, 0);
-    const crc = crc32(part.data);
-    const packed = await deflate(part.data);
-    const method = packed ? 8 : 0;
-    const body = packed ? [packed] : part.data;
-    const stored = packed ? packed.length : size;
+    const deflated = await deflate(part.data);
+    const plain = deflated ? [] : part.data.map((piece) => typeof piece === "string" ? encoder.encode(piece) : piece);
+    const size = deflated ? deflated.size : plain.reduce((sum, bytes) => sum + bytes.length, 0);
+    const crc = deflated ? deflated.crc : crc32(plain);
+    const method = deflated ? 8 : 0;
+    const body = deflated ? [deflated.packed] : plain;
+    const stored = deflated ? deflated.packed.length : size;
     if (size > 0xfffffffe || offset > 0xfffffffe) throw new Error("the workbook is too large for Excel. Download the log as CSV instead.");
     const local = new DataView(new ArrayBuffer(30));
     local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true); local.setUint16(8, method, true);
@@ -198,13 +230,34 @@ export async function zipBlob(parts: readonly ZipPart[], type = "application/zip
 export const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 /** The tables as an Excel workbook, one sheet each, in order. */
-export async function xlsxBlob(tables: readonly SheetTable[]): Promise<Blob> {
+export async function xlsxBlob(tables: readonly SheetTable[], options: XlsxOptions = {}): Promise<Blob> {
   if (!tables.length) throw new Error("there is no table to write.");
-  const encoder = new TextEncoder();
+  const { onProgress, signal } = options;
   const taken = new Set<string>();
   const names = tables.map((table) => { const name = sheetName(table.name, taken); taken.add(name); return name; });
-  const text = (xml: string) => [encoder.encode(xml)];
-  const sheets: ZipPart[] = tables.map((table, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: [...sheetXml(table)].map((xml) => encoder.encode(xml)) }));
+  const text = (xml: string) => [xml];
+  // Round LM-C14: the sheets are written a piece at a time, letting the page
+  // breathe (and say how far it got) between pieces: 900,000 events froze the
+  // tab for 13 seconds under a "Writing…" that could not change.
+  const total = tables.every((table) => table.size !== undefined) ? tables.reduce((sum, table) => sum + (table.size ?? 0), 0) : null;
+  const written = { rows: 0 };
+  let breath = Date.now();
+  const sheets: ZipPart[] = [];
+  for (const [i, table] of tables.entries()) {
+    const data: string[] = [];
+    for (const xml of sheetXml(table, written)) {
+      data.push(xml);
+      if (Date.now() - breath > 60) {
+        onProgress?.({ rows: written.rows, total });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        signal?.throwIfAborted();
+        breath = Date.now();
+      }
+    }
+    sheets.push({ name: `xl/worksheets/sheet${i + 1}.xml`, data });
+  }
+  onProgress?.({ rows: written.rows, total });
+  signal?.throwIfAborted();
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${tables.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>`;
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>`;
   const app = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Minera</Application></Properties>`;

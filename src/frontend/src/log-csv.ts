@@ -103,5 +103,6 @@ export function logSheet(traces: readonly Trace[], activityNames: readonly strin
       }
     }
   }
-  return { name: "Events", columns: header.map((name, i) => ({ header: name, kind: i === 2 ? "date" as const : "text" as const })), rows: { [Symbol.iterator]: rows } };
+  const size = traces.reduce((sum, trace) => sum + trace.events.length, 0);
+  return { name: "Events", columns: header.map((name, i) => ({ header: name, kind: i === 2 ? "date" as const : "text" as const })), rows: { [Symbol.iterator]: rows }, size };
 }

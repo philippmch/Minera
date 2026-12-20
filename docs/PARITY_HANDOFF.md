@@ -16201,6 +16201,72 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C14, the import/filter/statistics/export line after LM-C13 (run
+beside LU), walked with Playwright (Berlin time zone, German locale) against
+a server with a 3 GB mining budget (8 GB for the large log) on LM-C8's
+Berlin-time order log (3,000 cases), a copy of it two years later
+(orders_next.csv), pm4py's receipt.xes and a 150,000-case log (900,000
+events).
+
+- Work over time by the period the reader wants. The chart picked days,
+  weeks or months by the log's span, so a two-year log could only be read
+  per month and a quarterly report meant adding months up. **Per day / Per
+  week / Per month / Per quarter** (`WORK_PERIODS`, quarters in
+  `periodStart`/`nextPeriod`/`periodLabel`: "Q3 2023"); a period that would
+  draw more than 2,000 bars is greyed with the reason (`periodCount`). Each
+  period also counts the cases **finished** in it (their last event), beside
+  those started and in progress, so arrivals and completions read side by
+  side. **Copy** / **Excel** (`workOverTimeTable`: period name, first day as
+  a date, events, in progress, started, finished); the CSV gained "cases
+  finished".
+- Big workbooks no longer freeze the tab. The log workbook was written in
+  one go on the page's thread: 900,000 events froze the tab for 11 s under a
+  "Writing…" that could not change. `xlsxBlob(tables, {onProgress, signal})`
+  writes the sheet a piece at a time and lets the page breathe every 60 ms
+  ("Writing… 47 %", then "Packing…", with **Stop**); tables say their size
+  (`SheetTable.size`). Faster too: cells with nothing to escape skip the
+  five replacements (`xmlEscape` fast path), text goes to the zip as strings
+  (the Blob encodes them), and the CRC-32 and size come from a gzip stream's
+  trailer instead of a pass in script (`deflate`; a header with flags falls
+  back to deflate-raw + `crc32`). Chrome: 900,000 events in 5.2 s (11 s in
+  LM-C13), the page answering within 100 ms while rows are written (one
+  1 s pause while the Blob is built); openpyxl reads 900,001 rows.
+- The filters of the log before, offered on the next one. A monthly export
+  opened after last month's (or a log opened again with other columns)
+  started over without its filters. The new log now says "orders.csv was
+  filtered: cases touching ... · “Invoice” dropped" with **Apply the same
+  filters** / **Not now** (`CarriedFiltersNotice`, `carry-filters.ts`;
+  App `carriedFilters`, set on a fresh open from the previous source's
+  applied filters, kept while not taken up, cleared by any applied filter;
+  not on a restore). It names what would match nothing ("This log has no
+  activity “Cancel”", a keep-only list naming nothing it has, "has no
+  events in that time frame (its events run from 2025-01-02 to
+  2027-01-07)"), and when only the time frame misses offers **Apply them
+  without the time frame** (`withoutTimeFrame`). Walk: orders.csv filtered
+  to Q3 2023 without Invoice -> orders_next.csv offers the filters without
+  the time frame -> 3,000 cases, 5 of 6 activities.
+- The resource network table reads as figures. Weights showed 17 digits
+  ("0.1364972700545989"), resource names were upper-cased by the button
+  style and the first column was headed "Native entry". Now "0.1365"
+  (`networkWeightText`, full value in the tooltip), names as written
+  (`.social-network-name`), "#", and **Copy** / **Excel** of every tie,
+  strongest first, weights in full (`networkTable`).
+- The performance spectrum's step names are drawn over the lines on a halo
+  (they sat under hundreds of lines on receipt).
+
+Checked: the work-per-period, network and 900,000-event workbooks open in
+openpyxl; the carried filters apply through the same re-mine as the Filters
+panel (KPIs as expected).
+
+Checks: vitest 11,198/11,198 (incl. `tests/usability-lmc14.test.ts`, 10);
+tsc clean. No C++ change. Harness: `review-harness/round-lm-c14/round-lm-c14.tgz`.
+
+Ideas for LM-C15: a workbook with two different logs offered as related
+logs; the log workbook could keep each time's offset for DST logs; carried
+filters could also offer to save a filter set by name (several monthly
+reports); a "cases finished" strip or backlog line on Work over time;
+several OCEL files as one (OCEL line).
+
 Round LM-C13, the import/filter/statistics/export line after LM-C12 (run
 beside LU), walked with Playwright (Berlin time zone, German locale) against
 a server with a 3 GB mining budget (8 GB for the large log) on LM-C8's

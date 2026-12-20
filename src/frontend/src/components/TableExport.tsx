@@ -41,7 +41,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   const doExcel = async () => {
     settle({ kind: "busy" });
     try {
-      const blob = await xlsxBlob(tables());
+      const blob = await xlsxBlob(tables(), { onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
       downloadBlob(blob, `${file}.xlsx`);
       settle(null);
     } catch (cause) {
@@ -60,7 +60,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
       {excel && (
         <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doExcel()}
           title={`Download ${label} as an Excel workbook (.xlsx): numbers as numbers, durations in hours`}>
-          {busy ? "Writing…" : "Excel"}
+          {busy ? `Writing…${state?.text ? ` ${state.text}` : ""}` : "Excel"}
         </button>
       )}
       {state?.kind === "copied" && <span className="table-export-note" role="status">{state.text}</span>}
