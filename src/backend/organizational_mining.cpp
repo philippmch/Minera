@@ -96,12 +96,14 @@ std::vector<FrameRow> trace_rows(const EventLog& log) {
   return rows;
 }
 
-std::vector<Trace> regroup_traces(const EventLog& log,
-                                  const std::string& case_id_attribute,
-                                  bool frame) {
+// nullopt: the log's own traces are the groups (a copy of them cost a copy
+// of the whole log, 2.4 GB of Road Traffic Fines' framed log; round LS).
+std::optional<std::vector<Trace>> regroup_traces(const EventLog& log,
+                                                 const std::string& case_id_attribute,
+                                                 bool frame) {
   if (frame ? case_id_attribute == "case:concept:name"
             : default_case_id_attribute(case_id_attribute))
-    return log.traces;
+    return std::nullopt;
   std::vector<Trace> grouped;
   std::unordered_map<std::string, std::size_t> positions;
   // A frame's groupby keeps each group's rows in the frame's row order (an
@@ -255,7 +257,13 @@ OrganizationalSnaResult discover_organizational_sna_impl(
   // as its own resource (float identity), which no JSON name can tell apart.
   const bool frame = input.dataframe_columns != nullptr;
   std::optional<EventLog> frame_storage;
-  if (frame) frame_storage = dataframe_frame_event_log(input);
+  // Only the three columns read here are framed (the whole frame of Road
+  // Traffic Fines held its 16 columns per event: the network took 9 s and
+  // 6 GB, and the memory it left behind ran a second visit out; round LS).
+  if (frame)
+    frame_storage = dataframe_frame_event_log(
+        input, std::set<std::string>{options.resource_attribute, options.activity_attribute,
+                                     options.case_id_attribute});
   const EventLog& log = frame ? *frame_storage : input;
   const bool pandas = options.variant == OrganizationalSnaVariant::kHandoverPandas ||
                       options.variant == OrganizationalSnaVariant::kWorkingTogetherPandas ||
@@ -405,9 +413,10 @@ OrganizationalSnaResult discover_organizational_sna_impl(
     ids.emplace(result.resources[i], i);
 
   std::map<Pair, double> weights;
-  const auto traces = case_id_variant(options.variant)
-                          ? regroup_traces(log, options.case_id_attribute, frame)
-                          : log.traces;
+  const auto regrouped = case_id_variant(options.variant)
+                             ? regroup_traces(log, options.case_id_attribute, frame)
+                             : std::nullopt;
+  const auto& traces = regrouped ? *regrouped : log.traces;
   switch (options.variant) {
     case OrganizationalSnaVariant::kHandover:
     case OrganizationalSnaVariant::kHandoverPandas: {

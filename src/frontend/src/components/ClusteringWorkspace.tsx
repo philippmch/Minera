@@ -31,14 +31,18 @@ export function ClusteringWorkspace({data,available,mining,onOpenCluster}:{data:
       next=await requestClusterAnalysis(chosen,schema.source_id,profileOptions({...form,eventStrings:form.activity}),controller.signal);usedFallback=true;}
     if(request.current===controller&&!controller.signal.aborted){setAnalysis(next);setFallback(usedFallback);setSelection(next.result.family==="TRACE_ATTRIBUTE_CLUSTERING"?"r":"c/0");setNodePage(0);setCasePage(0);setFeaturePage(0);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===controller){request.current=null;setPending(null);}}};
   // Group similar cases as soon as the log is ready: the view answers first.
-  useEffect(()=>{if(schema&&!autoRun.current&&!analysis&&!pending&&available&&!mining){autoRun.current=true;void run();}},[schema]);
+  // A log with more cases than the grouping compares at once is not sent
+  // (the server refused it with "trace bound exceeded"); the view says how
+  // to get there instead (round LS: Road Traffic Fines has 150,370 cases).
+  const tooMany=!!schema&&schema.case_count!=null&&schema.case_count>PROFILE_CASE_LIMIT&&method==="profiles";
+  useEffect(()=>{if(schema&&!autoRun.current&&!analysis&&!pending&&available&&!mining&&!tooMany){autoRun.current=true;void run();}},[schema]);
   const regroup=(count:number)=>{const form={...profiles,clusters:String(count)};setProfiles(form);setMethod("profiles");void run(form,"profiles");};
   const select=(id:string)=>{setSelection(id);setCasePage(0);setFeaturePage(0);};const nodes=useMemo(()=>analysis?.result.family==="TRACE_ATTRIBUTE_CLUSTERING"?hierarchyEntries(analysis.result.tree):[],[analysis]);const indices=useMemo(()=>analysis?selectedClusterCases(analysis,selection):[],[analysis,selection]);const selectedCases=analysis?indices.map(i=>analysis.cases[i]):[];const selectedEvents=selectedCases.reduce((sum,c)=>sum+c.event_count,0);const profileResult=analysis?.result.family==="PROFILE_CLUSTERING"?analysis.result:null;const selectedProfile=Number(selection.slice(2));
   const exportSelection=async(operation:"xes"|"json"|"open",chosen=selection)=>{if(disabled||!analysis)return;const controller=new AbortController();request.current=controller;setPending(operation);setError(null);try{const format=operation==="json"?"json":"xes";const blob=await requestClusterExport(analysis,chosen,format,controller.signal);if(request.current===controller&&!controller.signal.aborted){const name=clusterFileName(data.dataset,chosen,format,analysis);if(operation==="open")onOpenCluster(new File([blob],name,{type:"application/xml"}));else downloadQueryBlob(blob,name);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===controller){request.current=null;setPending(null);}}};
   return <>
     <section className="panel clustering-workspace"><div className="panel-head"><h2>Groups of similar cases</h2><span className="panel-meta">{data.dataset}</span></div><p className="query-intro">Minera groups cases that run through similar activities, in a similar order, with similar attributes, and says what sets each group apart.</p>{!available&&<p className="model-empty">Open a CSV or XES log to cluster it. Saved analysis JSON does not provide an active clustering source.</p>}
       {available&&<div className="query-actions cluster-count"><label className="filters-field"><span>Groups</span><select aria-label="Number of groups" value={profileResult?String(profileResult.clusters.length):profiles.clusters} disabled={disabled} onChange={e=>regroup(Number(e.target.value))}>{groupChoices(data.trace_count,Number(profiles.clusters)).map(n=><option key={n} value={n}>{n}</option>)}</select></label></div>}
-      {pending&&<p className="query-intro" role="status">Grouping the cases… <button className="btn-ghost" onClick={cancel}>Cancel clustering</button></p>}{error&&<div className="error-banner" role="alert">{error}</div>}
+      {tooMany&&!analysis&&!pending&&<p className="model-empty cluster-too-many">{caseLimitNotice(schema!.case_count!)}</p>}{pending&&<p className="query-intro" role="status">Grouping the cases… <button className="btn-ghost" onClick={cancel}>Cancel clustering</button></p>}{error&&<div className="error-banner" role="alert">{plainClusteringError(error,schema?.case_count)}</div>}
       {profileResult&&<ClusterCards data={data} analysis={analysis!} result={profileResult} activityKey={profiles.activity} fallback={fallback} busy={disabled} onOpen={id=>void exportSelection("open",id)} onDownload={id=>void exportSelection("xes",id)}/>}
       <Advanced title="Clustering settings" hint="Grouping method, distances, features and limits">
       <div className="query-setup"><button className="btn-ghost" disabled={!available||mining||!!pending} onClick={()=>void refresh()}>Reload source</button>{schema&&<p>Source: {schema.case_count} cases · {schema.event_count} events</p>}</div>
@@ -55,6 +59,18 @@ export function ClusteringWorkspace({data,available,mining,onOpenCluster}:{data:
     {<section className="panel clustering-inspection"><div className="panel-head"><h2>Selected cases</h2><span className="panel-meta">{selection} · {selectedCases.length} cases · {selectedEvents} events</span></div><div className="query-actions"><button className="btn-ghost" disabled={disabled} onClick={()=>void exportSelection("xes")}>Download selected XES</button><button className="btn-ghost" disabled={disabled} onClick={()=>void exportSelection("json")}>Download selected table</button><button className="btn-open" disabled={disabled||selectedEvents===0} onClick={()=>void exportSelection("open")}>Open selected cases</button></div>{selectedCases.length===0&&<p>No cases in this selection. Empty selections can still be exported.</p>}<div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Source case position</th><th>Case ID</th><th>Events</th></tr></thead><tbody>{selectedCases.slice(casePage*25,casePage*25+25).map(c=><tr key={c.index}><td>{c.index}</td><td>{c.case_id||"(empty)"}</td><td>{c.event_count}</td></tr>)}</tbody></table></div>{selectedCases.length>25&&<div className="query-actions"><button className="btn-ghost" disabled={casePage===0} onClick={()=>setCasePage(n=>n-1)}>Previous cases</button><span>{casePage+1} / {Math.ceil(selectedCases.length/25)}</span><button className="btn-ghost" disabled={(casePage+1)*25>=selectedCases.length} onClick={()=>setCasePage(n=>n+1)}>Next cases</button></div>}<details><summary>Native clustering data</summary><pre>{JSON.stringify(analysis.result,null,2)}</pre></details></section>}
     </Advanced>}
   </>;
+}
+
+// The most cases case profiles compare at once (the server's bound).
+export const PROFILE_CASE_LIMIT=100000;
+
+export function caseLimitNotice(cases:number):string{
+  return `This log has ${cases.toLocaleString("en-US")} cases. Grouping compares up to ${PROFILE_CASE_LIMIT.toLocaleString("en-US")} cases at once: narrow the log under Filters (a time frame, the most common variants or a case attribute) and the groups appear here.`;
+}
+
+export function plainClusteringError(message:string,cases:number|null|undefined):string{
+  if(/trace bound exceeded/.test(message))return cases!=null&&cases>PROFILE_CASE_LIMIT?caseLimitNotice(cases):`The log has more cases than the "Maximum traces" setting allows. Raise it under Clustering settings (up to ${PROFILE_CASE_LIMIT.toLocaleString("en-US")}) or narrow the log under Filters.`;
+  return message;
 }
 
 function groupChoices(cases:number,current:number):number[]{const top=Math.max(1,Math.min(8,cases));const list=Array.from({length:top},(_,i)=>i+1).filter(n=>n>=2||top===1);if(Number.isSafeInteger(current)&&current>=1&&!list.includes(current))list.push(current);return list.sort((a,b)=>a-b);}

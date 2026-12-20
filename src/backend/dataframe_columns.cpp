@@ -358,15 +358,15 @@ std::optional<EventAttribute> dataframe_event_cell(const DataFrameColumns& frame
   return xes_column_cell(column, std::move(*cell));
 }
 
-EventLog dataframe_frame_event_log(const EventLog& log) {
-  if (!log.dataframe_columns) return log;
-  EventLog result = log;
-  frame_event_log_in_place(result);
-  return result;
-}
+namespace {
 
-void frame_event_log_in_place(EventLog& result) {
+// frame_event_log_in_place, with `event_keys` set only the event cells of
+// those keys.
+void frame_in_place(EventLog& result, const std::set<std::string>* event_keys) {
   if (!result.dataframe_columns) return;
+  const auto wanted = [event_keys](const std::string& key) {
+    return !event_keys || event_keys->contains(key);
+  };
   const auto columns_holder = result.dataframe_columns;
   const auto& frame = *columns_holder;
   for (auto& trace : result.traces) {
@@ -415,6 +415,12 @@ void frame_event_log_in_place(EventLog& result) {
       attributes.reserve(event.attributes.size() + frame.columns.size());
       std::vector<char> listed(event.attributes.size(), 0);
       for (const auto& column : frame.columns) {
+        if (!wanted(column.key)) {
+          // Left out, as the attributes this column would have listed.
+          for (std::size_t i = 0; i < event.attributes.size(); ++i)
+            if (event.attributes[i].key == column.key) listed[i] = 1;
+          continue;
+        }
         std::optional<EventAttribute> cell;
         if (frame.csv_text) {
           cell = csv_value(event, column, listed);
@@ -428,7 +434,7 @@ void frame_event_log_in_place(EventLog& result) {
       }
       if (frame.csv_text) {
         const auto index_cell = [&](const char* key, const std::vector<std::int64_t>& values) {
-          if (event.input_order >= values.size()) return;
+          if (event.input_order >= values.size() || !wanted(key)) return;
           EventAttribute cell{key, std::to_string(values[event.input_order]), AttributeKind::kInt};
           cell.typed_value = values[event.input_order];
           attributes.push_back(std::move(cell));
@@ -452,10 +458,44 @@ void frame_event_log_in_place(EventLog& result) {
         event.lifecycle_source_key.clear();
       }
       for (std::size_t i = 0; i < event.attributes.size(); ++i)
-        if (!listed[i]) attributes.push_back(std::move(event.attributes[i]));
+        if (!listed[i] && wanted(event.attributes[i].key)) attributes.push_back(std::move(event.attributes[i]));
       event.attributes = std::move(attributes);
     }
   }
 }
+
+}  // namespace
+
+EventLog dataframe_frame_event_log(const EventLog& log) {
+  if (!log.dataframe_columns) return log;
+  EventLog result = log;
+  frame_in_place(result, nullptr);
+  return result;
+}
+
+EventLog dataframe_frame_event_log(const EventLog& log, const std::set<std::string>& event_keys) {
+  if (!log.dataframe_columns) return log;
+  EventLog result;
+  copy_event_log_context(log, result);
+  result.traces.reserve(log.traces.size());
+  for (const auto& trace : log.traces) {
+    auto& copy = result.traces.emplace_back();
+    copy_trace_context(trace, copy);
+    copy.events.reserve(trace.events.size());
+    for (const auto& event : trace.events) {
+      // Only the attributes framing may keep (an attribute of a column left
+      // out would only be marked listed there).
+      Event& kept = copy.events.emplace_back(event);
+      std::erase_if(kept.attributes, [&](const EventAttribute& attribute) {
+        return !event_keys.contains(attribute.key);
+      });
+      kept.attributes.shrink_to_fit();
+    }
+  }
+  frame_in_place(result, &event_keys);
+  return result;
+}
+
+void frame_event_log_in_place(EventLog& result) { frame_in_place(result, nullptr); }
 
 }  // namespace minera

@@ -17,6 +17,8 @@
 #include <numeric>
 #include <set>
 #include <string_view>
+#include <cstdio>
+#include <cstdlib>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -508,10 +510,15 @@ std::optional<std::vector<ProjectedOccurrence>> unchanged_occurrences(
   return occurrences;
 }
 
+// With `selection` set, a projection whose every row is a source row
+// unchanged (no filter changed a field) leaves the rows out and says so in
+// *selection: the table's rows are then the source rows at `ordinals`
+// (ActiveEventSource::State::table_view builds them on first use).
 EventTable project_table(const OriginalSource& source, const EventLog& log,
                          const ActiveEventSource::RepresentativeRows& representatives,
                          std::vector<std::size_t>& ordinals,
-                         std::vector<ActiveSourceCellChange>& changes) {
+                         std::vector<ActiveSourceCellChange>& changes,
+                         bool* selection = nullptr) {
   if (!source.table)
     throw std::invalid_argument(source.table_error.empty()
                                     ? "active source: original table is unavailable"
@@ -608,18 +615,24 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
         changes.push_back({checked_row, occurrence.source_row, key, !value});
     ordinals.push_back(occurrence.source_row);
   }
-  result.rows.resize(occurrences.size());
+  const bool rows_left_out = selection &&
+      std::all_of(occurrences.begin(), occurrences.end(),
+                  [](const ProjectedOccurrence& occurrence) { return occurrence.changes.empty(); });
+  if (selection) *selection = rows_left_out;
+  if (!rows_left_out) result.rows.resize(occurrences.size());
   if (result.index) result.index->labels.resize(occurrences.size());
   in_parallel_parts(occurrences.size(), [&](std::size_t begin, std::size_t end) {
     for (std::size_t checked_row = begin; checked_row < end; ++checked_row) {
       const auto& occurrence = occurrences[checked_row];
-      auto& row = result.rows[checked_row];
-      row = source.table->rows[occurrence.source_row];
-      row.resize(result.columns.size());
-      for (const auto& [key, value] : occurrence.changes) {
-        const auto found = std::find(result.columns.begin(), result.columns.end(), key);
-        if (found == result.columns.end()) continue;
-        row[static_cast<std::size_t>(found - result.columns.begin())] = value;
+      if (!rows_left_out) {
+        auto& row = result.rows[checked_row];
+        row = source.table->rows[occurrence.source_row];
+        row.resize(result.columns.size());
+        for (const auto& [key, value] : occurrence.changes) {
+          const auto found = std::find(result.columns.begin(), result.columns.end(), key);
+          if (found == result.columns.end()) continue;
+          row[static_cast<std::size_t>(found - result.columns.begin())] = value;
+        }
       }
       if (result.index && source.table->index) {
         result.index->labels[checked_row] = source.table->index->labels[occurrence.source_row];
@@ -630,7 +643,7 @@ EventTable project_table(const OriginalSource& source, const EventLog& log,
       }
     }
   });
-  result.validate();
+  if (!rows_left_out) result.validate();
   return result;
 }
 
@@ -1229,11 +1242,62 @@ struct ActiveEventSource::State {
   std::vector<std::size_t> ordinals;
   RepresentativeRows representatives;
   std::vector<ActiveSourceCellChange> changes;
+  // Round LS: a filtered source whose rows are source rows unchanged (most
+  // filters only drop cases or events) keeps the table without its rows
+  // (`selection_header`; `table` stays null) and builds the rows from the
+  // original's at `ordinals` on first use (table_view). The mine and the
+  // views that read the log never build them: a filtered Road Traffic Fines
+  // session held a 2 GB near-copy of the original rows. The lazy view scans
+  // the original's rows in place.
+  std::optional<EventTable> selection_header;
+  mutable std::once_flag selection_once;
+  mutable std::shared_ptr<const EventTable> selection_table;
 
   State() = default;
   State(const State&) = delete;
   State& operator=(const State&) = delete;
 
+  // The checked table: the shared or owned one, or a selection's rows built
+  // now (once; a failure to build them is thrown, every time).
+  const EventTable* table_view() const {
+    if (table) return table.get();
+    if (!selection_header) return nullptr;
+    std::call_once(selection_once, [this] {
+      // MINERA_STAGE_LOG=1 names each build on stderr (which routes still
+      // need the rows; see mine_progress.hpp).
+      static const bool log_builds = std::getenv("MINERA_STAGE_LOG") != nullptr;
+      if (log_builds)
+        std::fprintf(stderr, "[source] building a filtered table's %zu rows\n", ordinals.size());
+      auto built = std::make_shared<EventTable>(*selection_header);
+      const auto& source_rows = original->table->rows;
+      built->rows.resize(ordinals.size());
+      in_parallel_parts(ordinals.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t row = begin; row < end; ++row) built->rows[row] = source_rows[ordinals[row]];
+      });
+      built->validate();
+      selection_table = std::move(built);
+    });
+    return selection_table.get();
+  }
+  // The selection's flat views, as prepare_flat makes them for a table: the
+  // source passed the same check on the same columns, metadata and options
+  // (check_event_table_to_event_stream reads no cell), so only the lazy
+  // view is made, over the original's rows.
+  void prepare_selection() {
+    stream.reset();
+    lazy.reset();
+    stream_available = true;
+    const auto& header = *selection_header;
+    auto rows = std::make_shared<const std::vector<std::size_t>>(ordinals);
+    auto source = original;
+    lazy = LazyEventTable(
+        header.columns,
+        [source, rows](const LazyEventTable::RowConsumer& consumer) {
+          for (const auto row : *rows) consumer(source->table->rows[row]);
+        },
+        header.attributes, header.metadata, rows->size(), header.dtypes, header.index,
+        header.categorical_dtypes);
+  }
   void view_original() {
     if (original->table) table = std::shared_ptr<const EventTable>(original, &*original->table);
     if (original->log) log = std::shared_ptr<const EventLog>(original, &*original->log);
@@ -1272,10 +1336,10 @@ struct ActiveEventSource::State {
     }
   }
   const EventStream* stream_if_available() const noexcept {
-    if (!stream_available || !table) return nullptr;
+    if (!stream_available || (!table && !selection_header)) return nullptr;
     try {
       std::call_once(stream_once, [this] {
-        stream.emplace(selected_stream(*table, original->selectors, original->options));
+        stream.emplace(selected_stream(*table_view(), original->selectors, original->options));
       });
     } catch (...) {
       return nullptr;
@@ -1530,7 +1594,13 @@ const std::string& ActiveEventSource::original_table_origin() const noexcept { r
 const std::string& ActiveEventSource::checked_table_origin() const noexcept { return state_->table_origin; }
 const EventTable* ActiveEventSource::original_table_if_available() const noexcept { return state_->original->table ? &*state_->original->table : nullptr; }
 const EventLog* ActiveEventSource::original_log_if_available() const noexcept { return state_->original->log ? &*state_->original->log : nullptr; }
-const EventTable* ActiveEventSource::checked_table_if_available() const noexcept { return state_->table ? &*state_->table : nullptr; }
+const EventTable* ActiveEventSource::checked_table_if_available() const noexcept {
+  try {
+    return state_->table_view();
+  } catch (...) {
+    return nullptr;
+  }
+}
 const EventLog* ActiveEventSource::checked_log_if_available() const noexcept { return state_->log ? &*state_->log : nullptr; }
 const EventStream* ActiveEventSource::checked_stream_if_available() const noexcept { return state_->stream_if_available(); }
 const LazyEventTable* ActiveEventSource::checked_lazy_if_available() const noexcept { return state_->lazy ? &*state_->lazy : nullptr; }
@@ -1549,8 +1619,19 @@ const EventLog& ActiveEventSource::original_log() const {
   return *state_->original->log;
 }
 const EventTable& ActiveEventSource::checked_table() const {
-  if (!state_->table) throw std::invalid_argument(state_->flat_error);
-  return *state_->table;
+  const auto* table = state_->table_view();
+  if (!table) throw std::invalid_argument(state_->flat_error);
+  return *table;
+}
+const std::vector<std::string>& ActiveEventSource::checked_table_columns() const {
+  if (state_->table) return state_->table->columns;
+  if (state_->selection_header) return state_->selection_header->columns;
+  throw std::invalid_argument(state_->flat_error);
+}
+std::size_t ActiveEventSource::checked_table_row_count() const {
+  if (state_->table) return state_->table->rows.size();
+  if (state_->selection_header) return state_->ordinals.size();
+  throw std::invalid_argument(state_->flat_error);
 }
 const EventLog& ActiveEventSource::checked_log() const {
   if (!state_->log) throw std::invalid_argument(state_->log_error);
@@ -1578,7 +1659,7 @@ EventDataView ActiveEventSource::selected_view() const { return view(state_->sel
 EventTable ActiveEventSource::mutable_table_copy() const { return checked_table(); }
 
 ActiveEventSource ActiveEventSource::with_filters(const LogFilterOptions& options) const {
-  return with_filters([&](const EventLog& log) { return filter_event_log(log, options); }, filter_keys(options));
+  return with_filters([&](EventLog&& log) { return filter_event_log(std::move(log), options); }, filter_keys(options));
 }
 
 ActiveEventSource ActiveEventSource::with_filters(
@@ -1611,17 +1692,21 @@ ActiveEventSource ActiveEventSource::with_filters(
       auto& events = tagged.traces[trace].events;
       for (std::size_t event = 0; event < events.size(); ++event) {
         const auto ordinal = first_ordinal[trace] + event;
-        events[event].attributes.push_back(ordinal_attribute(marker, ordinal));
+        // Exactly one more slot (a push_back would double the list, and
+        // the filter now keeps these lists: round LS).
+        auto& attributes = events[event].attributes;
+        attributes.reserve(attributes.size() + 1);
+        attributes.push_back(ordinal_attribute(marker, ordinal));
         rows[ordinal] = trace < state_->representatives.size() &&
                                 event < state_->representatives[trace].size()
                             ? state_->representatives[trace][event] : std::nullopt;
       }
     }
   });
-  auto filtered = pipeline(tagged);
-  // The tagged copy is done with: let it go before the filtered table is
-  // built beside the filtered log (round LR: 1.5 GB of Road Traffic Fines'
-  // filtered re-mine peak).
+  auto filtered = pipeline(std::move(tagged));
+  // What the pipeline left of the tagged copy is done with: let it go before
+  // the filtered table is built beside the filtered log (round LR: 1.5 GB of
+  // Road Traffic Fines' filtered re-mine peak).
   in_parallel_parts(tagged.traces.size(), [&](std::size_t begin, std::size_t end) {
     for (std::size_t trace = begin; trace < end; ++trace) tagged.traces[trace] = Trace{};
   });
@@ -1643,11 +1728,21 @@ ActiveEventSource ActiveEventSource::with_filters(
   });
   output->log = std::make_shared<const EventLog>(std::move(filtered));
   try {
-    output->table = std::make_shared<const EventTable>(
-        project_table(*output->original, *output->log, output->representatives,
-                      output->ordinals, output->changes));
-    output->prepare_flat();
+    // A selection of this source's rows passes its flat check when this
+    // source's table did.
+    bool selection = false;
+    auto table = project_table(*output->original, *output->log, output->representatives,
+                               output->ordinals, output->changes,
+                               state_->stream_available ? &selection : nullptr);
+    if (selection) {
+      output->selection_header = std::move(table);
+      output->prepare_selection();
+    } else {
+      output->table = std::make_shared<const EventTable>(std::move(table));
+      output->prepare_flat();
+    }
   } catch (const std::exception& error) {
+    output->selection_header.reset();
     output->table.reset();
     output->stream.reset();
     output->stream_available = false;

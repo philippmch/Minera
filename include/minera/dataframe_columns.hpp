@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -146,5 +147,14 @@ struct DataFrameColumns {
 // unchanged. Root-cause diagnostics and trace- and event-based features read
 // events from this view.
 [[nodiscard]] EventLog dataframe_frame_event_log(const EventLog& log);
+// The same view holding only the event cells of `event_keys` (every trace
+// cell stays): frame_value and frame_scalar read those keys exactly as on
+// the whole view, and frame_keys and frame_rows are unchanged. A caller that
+// reads a few columns of a wide log (the organizational network reads the
+// resource, activity and case columns) needs a fraction of the memory: the
+// whole view of Road Traffic Fines holds every one of its 16 columns per
+// event, missing cells included (round LS).
+[[nodiscard]] EventLog dataframe_frame_event_log(const EventLog& log,
+                                                 const std::set<std::string>& event_keys);
 
 }  // namespace minera

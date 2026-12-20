@@ -545,9 +545,10 @@ minera::ActiveEventSource prepare_active_event_source(
     // used by composed segment/path/LTL filters, outside the provenance field.
     for (const auto& [key, value] : request.files) {referenced.push_back(key); referenced.push_back(value.content);}
     for (const auto& [key, value] : request.params) {referenced.push_back(key); referenced.push_back(value);}
-    source = source.with_filters([&](const minera::EventLog& original) {
-      // The log filters read the tagged log directly (a copy first cost a
-      // copy of the whole log on every filtered re-mine).
+    source = source.with_filters([&](minera::EventLog&& original) {
+      // The log filters take the tagged log over (a copy first cost a copy
+      // of the whole log on every filtered re-mine; round LS: the filter
+      // moves the cases it keeps whole instead of copying them).
       const bool shown = active_source_field(request, "match_shown_values") == "true";
       auto filter = params.filter;
       if (shown && filter.attribute_value_repetition && !filter.attribute_value_repetition->value.empty()) {
@@ -556,7 +557,7 @@ minera::ActiveEventSource prepare_active_event_source(
         const std::string key = named == "activity" || named == "concept:name" ? std::string() : named;
         repetition.value = shown_values::as_cell_text(repetition.value, shown_values::cell_texts(original, key));
       }
-      auto log = filter.any() ? minera::filter_event_log(original, filter) : original;
+      auto log = filter.any() ? minera::filter_event_log(std::move(original), filter) : std::move(original);
       if (params.segment_enabled && params.segment) log = minera::filter_segments(log, *params.segment);
       if (params.path_enabled && params.path) log = minera::filter_adjacent_path(log, *params.path);
       if (params.ltl_enabled && params.ltl) {
@@ -699,7 +700,9 @@ std::string active_source_snapshot_json(const MinedSession& session, bool comple
     return value != "null" && value == earlier ? "{\"same_as\":\"" + std::string(name) + "\"}" : value;
   };
   const auto input = table(source.original_table_if_available());
-  const auto checked = table(source.checked_table_if_available());
+  // A summary writes no table, so it does not ask for the checked one either
+  // (a filtered source builds its rows on first use, round LS).
+  const auto checked = complete ? table(source.checked_table_if_available()) : std::string("null");
   const auto original_log = log(source.original_log_if_available());
   std::string body = "{\"format\":" + active_source_quote(source.file().format == "table" ? "table" : "auto") +
       ",\"detected_format\":" + active_source_quote(source.file().format) +
@@ -784,13 +787,14 @@ SourceQuerySchema source_query_schema(const MinedSession& session) {
     result.row_count = table.table.rows.size();
     return result;
   }
-  const auto& table = session.active_source->checked_table();
-  result.columns = table.columns;
+  // Without building a filtered source's table (round LS: every view asks).
+  const auto& source = *session.active_source;
+  result.columns = source.checked_table_columns();
   result.event_index_column = "__minera_event_index";
   const auto lower = [](std::string text) {for (auto& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return text;};
   while (std::any_of(result.columns.begin(), result.columns.end(), [&](const auto& column) {return lower(column) == lower(result.event_index_column);})) result.event_index_column += '_';
   result.columns.push_back(result.event_index_column);
-  result.row_count = table.rows.size();
+  result.row_count = source.checked_table_row_count();
   return result;
 }
 

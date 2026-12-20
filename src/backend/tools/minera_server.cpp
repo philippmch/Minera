@@ -1872,6 +1872,17 @@ const minera::EventLog& session_alpha_log(const MinedSession& session) {
   return session.alpha_log_view ? *session.alpha_log_view : session.alpha_log;
 }
 
+// The checked table's row count, without building a filtered source's rows
+// (round LS: the routes' source summaries asked for the whole table to count
+// it); nullopt where checked_table_if_available has no table.
+std::optional<std::size_t> checked_table_rows(const minera::ActiveEventSource& source) {
+  try {
+    return source.checked_table_row_count();
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
 // At most `limit` jobs hold a slot at once; the others wait for one (the
 // opening mine's checks and decorations two at a time, round LK). A null
 // JobSlots* holds nothing.
@@ -10283,7 +10294,7 @@ void handle_behavior_analysis(const httplib::Request& request,
       /* typed_edit_distance */ nullptr); } catch (const std::exception& error) { result_error = error.what(); }
     const auto quote = minera::embedding_runtime::detail::escape_json;
     auto body = "{\"family\":\"BEHAVIOR_ANALYSIS\",\"method\":" + quote(family) + ",\"variant\":" + quote(variant) + ",\"adapter\":" + quote(adapter) + ",\"source_id\":" + quote(std::to_string(session->query_source_id)) +
-      ",\"dataset\":" + quote(session->dataset) + ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && session->active_source->checked_table_if_available() ? std::to_string(session->active_source->checked_table().rows.size()) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"input_origin\":\"cached_source_log_conversion\",\"result\":" + result;
+      ",\"dataset\":" + quote(session->dataset) + ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && checked_table_rows(*session->active_source) ? std::to_string(*checked_table_rows(*session->active_source)) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"input_origin\":\"cached_source_log_conversion\",\"result\":" + result;
     std::string native_result = "null";
     if (profile) native_result = minera::serialize_active_source_temporal_profile_json(*profile);
     if (conformance) native_result = minera::serialize_active_source_temporal_conformance_json(*conformance);
@@ -10408,7 +10419,7 @@ void handle_timing_discovery(const httplib::Request& request,
     } else variant = batches->variant == minera::BatchDiscoveryVariant::kLog ? "log" : batches->variant == minera::BatchDiscoveryVariant::kPandas ? "pandas" : "polars";
     const auto native_result = spectrum ? minera::serialize_active_source_spectrum_json(*spectrum) : minera::serialize_active_source_batches_json(*batches);
     response.set_content("{\"family\":\"TIMING_DISCOVERY\",\"method\":" + quote(family) + ",\"variant\":" + quote(variant) + ",\"source_id\":" + quote(std::to_string(session->query_source_id)) +
-      ",\"dataset\":" + quote(session->dataset) + ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && session->active_source->checked_table_if_available() ? std::to_string(session->active_source->checked_table().rows.size()) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"result\":" + result + ",\"result_error\":" + (result_error.empty() ? "null" : quote(result_error)) + ",\"native_result\":" + native_result + '}', "application/json");
+      ",\"dataset\":" + quote(session->dataset) + ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && checked_table_rows(*session->active_source) ? std::to_string(*checked_table_rows(*session->active_source)) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"result\":" + result + ",\"result_error\":" + (result_error.empty() ? "null" : quote(result_error)) + ",\"native_result\":" + native_result + '}', "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
 }
 
@@ -10568,7 +10579,7 @@ void handle_graph_discovery(const httplib::Request& request,
     response.set_content("{\"family\":\"GRAPH_DISCOVERY\",\"method\":" + quote(family) +
       ",\"variant\":" + quote(family == "footprints" ? "aggregate" : "view_based") +
       ",\"source_id\":" + quote(std::to_string(session->query_source_id)) + ",\"dataset\":" + quote(session->dataset) +
-      ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && session->active_source->checked_table_if_available() ? std::to_string(session->active_source->checked_table().rows.size()) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) +
+      ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && checked_table_rows(*session->active_source) ? std::to_string(*checked_table_rows(*session->active_source)) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) +
       "},\"analysis_source\":{\"case_count\":" + (input ? std::to_string(input->trace_count()) : std::string("null")) + ",\"event_count\":" + (input ? std::to_string(input->event_count()) : std::string("null")) +
       ",\"origin\":" + quote(family == "footprints" && params.footprints.model == "alpha" ? "cached_alpha_projection" : "cached_source") +
       "},\"model_origin\":" + (model_origin.empty() ? "null" : quote(model_origin)) +
@@ -10917,7 +10928,7 @@ void handle_constraint_discovery(const httplib::Request& request,
       ",\"variant\":\"classic\",\"source_id\":" + quote(std::to_string(session->query_source_id)) +
       ",\"dataset\":" + quote(session->dataset) + ",\"activity_key\":" + quote(activity) +
       ",\"conformance_activity_key\":" + quote(conformance_activity) + ",\"diagnostics_case_id_key\":" + quote(diagnostics_case) +
-      ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && session->active_source->checked_table_if_available() ? std::to_string(session->active_source->checked_table().rows.size()) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) +
+      ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && checked_table_rows(*session->active_source) ? std::to_string(*checked_table_rows(*session->active_source)) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) +
       "},\"result\":" + result + ",\"result_error\":" + (result_error.empty() ? "null" : quote(result_error)) + ",\"native_result\":" + native_result + ",\"diagnostics\":" + optional_json(diagnostics) + ",\"diagnostics_error\":" + optional_text(diagnostics_error) +
       ",\"playout_result\":" + optional_json(playout_result) + ",\"playout_xes\":" + optional_text(playout_xes) + ",\"playout_error\":" + optional_text(playout_error) + '}', "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
@@ -11039,7 +11050,7 @@ void handle_structured_discovery(const httplib::Request& request,
       ",\"variant\":" + quote(variant) + ",\"activity_key\":" + quote(activity) +
       ",\"source_id\":" + quote(std::to_string(session.query_source_id)) +
       ",\"dataset\":" + quote(session.dataset) + ",\"source\":{\"case_count\":" +
-      (session.log_ready ? std::to_string(require_prepared_log(session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session.active_source && session.active_source->checked_table_if_available() ? std::to_string(session.active_source->checked_table().rows.size()) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null")) +
+      (session.log_ready ? std::to_string(require_prepared_log(session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session.active_source && checked_table_rows(*session.active_source) ? std::to_string(*checked_table_rows(*session.active_source)) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null")) +
       "},\"discovery_source\":{\"case_count\":" + std::to_string(discovery_log.trace_count()) +
       ",\"event_count\":" + std::to_string(discovery_log.event_count()) + "},\"source_xes\":" +
       (include_traces ? quote(minera::to_xes(discovery_log, family + " adapted discovery source"))
@@ -11183,7 +11194,7 @@ void handle_workflow_discovery(const httplib::Request& request,
       ",\"source_id\":" + quote(std::to_string(session->query_source_id)) +
       ",\"dataset\":" + quote(session->dataset) + ",\"source\":{\"case_count\":" +
       (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" +
-      (session->active_source && session->active_source->checked_table_if_available() ? std::to_string(session->active_source->checked_table().rows.size()) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"result\":" + result +
+      (session->active_source && checked_table_rows(*session->active_source) ? std::to_string(*checked_table_rows(*session->active_source)) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"result\":" + result +
       ",\"result_error\":" + (result_error.empty() ? "null" : quote(result_error)) + ",\"native_result\":{\"petri_net\":" + minera::workflow_input_petri_json(net) + ",\"heuristics\":" + (heuristic ? minera::workflow_input_heuristics_json(*heuristic) : "null") + "}" +
       ",\"alpha_discovery\":" + (alpha_plus ? minera::alpha_plus_result_json(*alpha_plus) : "null") +
       ",\"pnml\":" + (pnml.empty() ? "null" : quote(pnml)) +
@@ -17874,7 +17885,7 @@ std::string simulation_workspace_json(const minera::MonteCarloResult& result,
       quote(std::to_string(session.query_source_id)) + ",\"dataset\":" +
       quote(session.dataset) + ",\"miner\":" + quote(miner) +
       ",\"source\":{\"case_count\":" + (session.log_ready ? std::to_string(require_prepared_log(session).trace_count()) : std::string("null")) +
-      ",\"event_count\":" + (session.active_source && session.active_source->checked_table_if_available() ? std::to_string(session.active_source->checked_table().rows.size()) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null")) +
+      ",\"event_count\":" + (session.active_source && checked_table_rows(*session.active_source) ? std::to_string(*checked_table_rows(*session.active_source)) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null")) +
       "},\"result\":" + minera::monte_carlo_json(result) +
       ",\"simulated_log\":" + minera::log_conversion_json(simulated) +
       ',' + embedded_xes_fields("xes", [&] { return minera::to_xes(result.log, miner + " Monte Carlo playout"); }) +
@@ -17973,7 +17984,7 @@ std::string decision_workspace_json(const std::string& result,const minera::Petr
   std::string pnml;
   if(miner=="imported"&&session.imported_document){auto document=*session.imported_document;document.net=net;pnml=minera::to_pnml(document,"decision underlying model");}
   else {const auto markings=minera::default_workflow_markings(net);pnml=minera::to_pnml(net,markings.initial,markings.final,"decision underlying model");}
-  return "{\"family\":\"DECISION_WORKSPACE\",\"source_id\":"+quote(std::to_string(session.query_source_id))+",\"dataset\":"+quote(session.dataset)+",\"miner\":"+quote(miner)+",\"mode\":"+quote(mode)+",\"source\":{\"case_count\":"+(session.log_ready ? std::to_string(require_prepared_log(session).trace_count()) : std::string("null"))+",\"event_count\":"+(session.active_source && session.active_source->checked_table_if_available() ? std::to_string(session.active_source->checked_table().rows.size()) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null"))+"},\"result\":"+result+",\"underlying_pnml\":"+quote(pnml)+"}";
+  return "{\"family\":\"DECISION_WORKSPACE\",\"source_id\":"+quote(std::to_string(session.query_source_id))+",\"dataset\":"+quote(session.dataset)+",\"miner\":"+quote(miner)+",\"mode\":"+quote(mode)+",\"source\":{\"case_count\":"+(session.log_ready ? std::to_string(require_prepared_log(session).trace_count()) : std::string("null"))+",\"event_count\":"+(session.active_source && checked_table_rows(*session.active_source) ? std::to_string(*checked_table_rows(*session.active_source)) : session.log_ready ? std::to_string(require_prepared_log(session).event_count()) : std::string("null"))+"},\"result\":"+result+",\"underlying_pnml\":"+quote(pnml)+"}";
 }
 void handle_decision_tables(const httplib::Request& request,
                             httplib::Response& response) {
@@ -20358,13 +20369,19 @@ httplib::Server::Handler api_route_handler(std::string path,
         reject_stale_imported_model(response);
       return;
     }
+    const auto started = std::chrono::steady_clock::now();
     handler(request, response);
     // A handler that read or wrote a large body leaves its working set on the
     // allocator's free lists; small requests skip the (process-wide) trim.
+    // So does one that ran a second or more on a small request (round LS:
+    // the Resources view's handover network on Road Traffic Fines left 5 GB
+    // on a worker thread's free lists, and the next view's request, on
+    // another thread, ran the server out of memory).
     constexpr std::size_t large_body = std::size_t{8} << 20;
     std::size_t uploaded = request.body.size();
     for (const auto& [name, file] : request.files) {(void)name; uploaded += file.content.size();}
-    if (uploaded >= large_body || response.body.size() >= large_body)
+    if (uploaded >= large_body || response.body.size() >= large_body ||
+        std::chrono::steady_clock::now() - started >= std::chrono::seconds(1))
       minera_release_free_memory();
   };
 }

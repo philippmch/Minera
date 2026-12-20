@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LR (2026-11-05 to 2026-12-19, cloud container)
+## Review-fix loop, rounds T–LS (2026-11-05 to 2026-12-20, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -15950,6 +15950,69 @@ of the kept rows: a row view over the original would halve it);
 (`check_xes_frame_columns`, `xes_typed_column`) and Declare's
 `frame_case_np_unique_groups` (1 s each on BPIC 2017 XES); Road Traffic's
 open spends 2 s grouping and sorting cases after reading.
+
+Round LS, the thirty-ninth usability round: a filtered session's memory and
+speed on big logs (OCEL/performance line, beside LM-C6). LR's CI runs
+50557778454 and 50561562814 were green on all six jobs.
+
+- `filter_event_log` copied every kept case (Road Traffic Fines: 486k
+  events, 2.2 s). A new overload takes the log by value
+  (`filter_event_log(EventLog&&, options)`): cases kept whole are moved,
+  only cases whose events a filter drops or renames are rebuilt. The active
+  source's pipeline takes its tagged copy by rvalue
+  (`NativeFilterPipeline = std::function<EventLog(EventLog&&)>`), and the
+  provenance marker is appended into a reserved attribute list (appending
+  doubled each event's capacity and raised the peak).
+- A filtered CSV source no longer builds its own table of the kept rows (a
+  near-copy of the original, 2.2 GB on Road Traffic). When every kept event
+  is unchanged it keeps only the kept row ordinals and streams rows from the
+  original table (`prepare_selection`, `table_view`); the table is built only
+  when a route asks for the whole table (query, active-source preview), and
+  `checked_table_columns`/`checked_table_row_count` answer schema questions
+  without it. MINERA_STAGE_LOG prints when a filtered table is built.
+- Resources' handover network (unfiltered Road Traffic: 9.5 s, +6 GB, 5 GB
+  left on a worker thread's free lists) framed every column of the log for
+  three keys and copied the traces when cases needed no regrouping. It now
+  frames only the resource, activity and case columns
+  (`dataframe_frame_event_log(log, keys)`) and reads the traces in place:
+  3.1 s, +2.4 GB, all eight network variants byte-identical. The server also
+  hands freed memory back after any request that ran a second or more.
+- Grouping cases (Clustering) on a log over 100,000 cases failed with
+  "trace bound exceeded". The workspace now says how many cases the log has
+  and how to narrow it under Filters instead of running (`caseLimitNotice`,
+  `plainClusteringError`). Uncapped, Road Traffic's 150k cases took 41 s
+  and +7.6 GB (feature inference frames each key about three times), so the
+  cap stays.
+
+Measured one fresh server at a time with the build stopped, same answers:
+Road Traffic Fines CSV "Most common variants = 5" after the open 11 ->
+8.7 s, held 7.6 -> 5.4 GB, peak 8.7 -> 6.5 GB. In the app (Playwright: open,
+filter, then 14 views) the old server climbed to 12-13 GB and was killed
+for memory at the handover network; now the walk peaks at 7.5 GB and
+settles at 5.4 GB, without building a filtered table. The filtered re-mine
+of smaller logs is up to twice as fast (BPIC 2013 incidents 2.5 -> 1.2 s).
+
+Checks: `minera_review_ls_tests` (moved and copied filters give equal logs
+over 18 filter settings on CSV, XES frame and plain sources; a selected
+source's rows, columns, lazy scan and stream equal the built table; chained
+filters; the restricted frame's keys, rows and values equal the full
+frame's); `minera_server_review_ls_tests` (open then filter on one server
+against a fresh server's filtered mine, schema, spectrum, temporal profile,
+handover, working-together and preview); 88 open-then-filter pairs (pm4py
+logs x 4 filters) identical to the old server; ctest 813/813; fixture replay
+2,673 unchanged; vitest 11,106/11,106 incl. `tests/usability-ls.test.ts`,
+tsc clean. Harness: `review-harness/round-ls/round-ls.tgz`.
+
+Next round (LT): clustering's feature inference (`inferred_event_attributes`
+and `frame_set_numeric` run about three times per key; a restricted frame
+in `log_to_features` would let 150k cases group in seconds and the cap
+rise); the handover network's remaining +2.4 GB; query and active-source
+preview routes still build the filtered table (a row view there too);
+Road Traffic's resources show as "10.0" (a float resource column read as a
+number); untouched LR leads: XES frame column typing
+(`check_xes_frame_columns`, `xes_typed_column`), Declare's
+`frame_case_np_unique_groups`, Road Traffic's open spending 2 s grouping
+and sorting cases.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

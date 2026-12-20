@@ -422,6 +422,12 @@ struct LogFilterOptions {
 // requested filters. Traces left empty by activity projection are dropped.
 [[nodiscard]] EventLog filter_event_log(const EventLog& event_log,
                                         const LogFilterOptions& options);
+// The same filter on a log the caller gives up: a case kept whole is moved
+// into the result instead of copied (a filtered re-mine of Road Traffic
+// Fines copied 486k events for 2.2 s). The answer equals the copying
+// overload's; `event_log` is left valid but unspecified.
+[[nodiscard]] EventLog filter_event_log(EventLog&& event_log,
+                                        const LogFilterOptions& options);
 
 // Standalone trace-pattern filter preserving log- and trace-level metadata.
 [[nodiscard]] EventLog filter_trace_patterns(

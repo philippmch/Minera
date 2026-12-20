@@ -76,7 +76,10 @@ struct ActiveSourceCellChange {
 // storage, while filters return a new value and mutable consumers get copies.
 class ActiveEventSource {
  public:
-  using NativeFilterPipeline = std::function<EventLog(const EventLog&)>;
+  // The pipeline receives a provenance-tagged copy of the checked log that
+  // nothing else reads, so it may move from it (filter_event_log's rvalue
+  // overload keeps whole cases without copying them).
+  using NativeFilterPipeline = std::function<EventLog(EventLog&&)>;
   using RepresentativeRows =
       std::vector<std::vector<std::optional<std::size_t>>>;
 
@@ -116,6 +119,11 @@ class ActiveEventSource {
   [[nodiscard]] const EventTable& original_table() const;
   [[nodiscard]] const EventLog& original_log() const;
   [[nodiscard]] const EventTable& checked_table() const;
+  // The checked table's columns and row count. A filtered source whose rows
+  // are source rows unchanged builds its table on first use (round LS); these
+  // answer without building it. Throw as checked_table does.
+  [[nodiscard]] const std::vector<std::string>& checked_table_columns() const;
+  [[nodiscard]] std::size_t checked_table_row_count() const;
   [[nodiscard]] const EventLog& checked_log() const;
   [[nodiscard]] const EventStream& checked_stream() const;
   [[nodiscard]] const LazyEventTable& checked_lazy() const;

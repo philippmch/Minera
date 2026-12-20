@@ -1073,12 +1073,19 @@ EventLog name_steps_with_lifecycle(EventLog log) {
   return log;
 }
 
-EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options) {
+namespace {
+
+// `owned` is `input` when the caller gave the log up (or null): a trace that
+// reaches the event projection whole, with no event projection active, is
+// then moved instead of copied.
+EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const LogFilterOptions& options) {
   std::optional<EventLog> sampled;
   if (options.sampling) sampled = sample_event_log(input, *options.sampling);
   if (options.activity_with_lifecycle)
-    sampled = name_steps_with_lifecycle(sampled ? std::move(*sampled) : input);
+    sampled = owned && !sampled ? name_steps_with_lifecycle(std::move(*owned))
+                                : name_steps_with_lifecycle(sampled ? std::move(*sampled) : input);
   const EventLog& log = sampled ? *sampled : input;
+  EventLog* const movable_log = sampled ? &*sampled : owned;
   const auto keep = to_set(options.keep_activities);
   const auto remove = to_set(options.remove_activities);
   const auto keep_res = to_set(options.keep_resources);
@@ -1234,11 +1241,14 @@ EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options
   const bool frame_between_input = xes_frame(log);
   EventLog between_input;
   between_input.dataframe_columns = log.dataframe_columns;
-  for (const auto& trace : log.traces) {
+  for (std::size_t trace_index = 0; trace_index < log.traces.size(); ++trace_index) {
+    const auto& trace = log.traces[trace_index];
     if (case_attribute.active() && !case_attribute.keeps_case(trace)) {
       continue;
     }
     const Trace* source = &trace;
+    // The trace `source` names when the filter may move from it.
+    Trace* movable = movable_log ? &movable_log->traces[trace_index] : nullptr;
     Trace timed;  // only populated in events mode, which rewrites the trace
     if (by_time) {
       switch (options.time_mode) {
@@ -1252,6 +1262,7 @@ EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options
           }
           if (timed.events.empty()) continue;
           source = &timed;
+          movable = &timed;
           break;
         }
         case TimeFilterMode::traces_contained: {
@@ -1295,6 +1306,7 @@ EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options
         }
         if (numeric_projected.events.empty()) continue;
         source = &numeric_projected;
+        movable = &numeric_projected;
       }
     }
 
@@ -1323,13 +1335,19 @@ EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options
           threshold_filter);
       if (frequency_projected.events.empty()) continue;
       source = &frequency_projected;
+      movable = &frequency_projected;
     }
 
-    Trace projected = project_events(*source, keep, remove, keep_res,
-                                     remove_res, keep_life, remove_life,
-                                     event_attribute);
+    // Read before `trace` may be moved from below.
+    const bool trace_had_events = !trace.events.empty();
+    // Without an event projection project_events copies the trace whole.
+    Trace projected = movable && !event_projection_active
+                          ? std::move(*movable)
+                          : project_events(*source, keep, remove, keep_res,
+                                           remove_res, keep_life, remove_life,
+                                           event_attribute);
     if (projected.events.empty() && options.admitted_variants.empty() &&
-        (event_projection_active || !trace.events.empty()))
+        (event_projection_active || trace_had_events))
       continue;
 
     if (!options.admitted_variants.empty()) {
@@ -1636,6 +1654,16 @@ EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options
   if (options.max_cases && result.traces.size() > *options.max_cases)
     result.traces.resize(*options.max_cases);
   return result;
+}
+
+}  // namespace
+
+EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options) {
+  return filter_event_log_from(input, nullptr, options);
+}
+
+EventLog filter_event_log(EventLog&& input, const LogFilterOptions& options) {
+  return filter_event_log_from(input, &input, options);
 }
 
 }  // namespace minera
