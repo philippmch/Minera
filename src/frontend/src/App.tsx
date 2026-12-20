@@ -1,7 +1,8 @@
 import { describeFilters } from "./filter-summary";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
-import { breakdownFilters } from "./attribute-breakdown";
+import { breakdownFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
+import { stoppedCasesFiltered } from "./open-cases";
 import type { CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
@@ -951,6 +952,8 @@ export default function App() {
       .catch((cause: Error) => {if (sourceGate.current.accepts(ticket, controller.signal)) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else if (sourceRequest.current?.controller === controller) failSourceLoad(sourceRequest.current); setError(`Could not filter ${original.file.name}: ${cause.message}`);}})
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});
   };
+  // Round LM-C15: keep or leave out the cases of a value in "Cases by attribute"; LM-C24: also cases by id from Timing.
+  const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
 
   useEffect(() => {
     let depth = 0;
@@ -1481,9 +1484,9 @@ export default function App() {
     <>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span}
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
-            onFilterAttribute={source ? (request) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); } : undefined} />
+            onFilterAttribute={source ? filterAttribute : undefined} />
         </main>
       )}
       {shownTab === "model" && (
@@ -1510,7 +1513,8 @@ export default function App() {
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
-      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined} fileBase={tableFileBase}/>}
+      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined} fileBase={tableFileBase}
+        logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? (ids, keep, text) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">

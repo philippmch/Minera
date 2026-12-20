@@ -2,7 +2,9 @@ import { useMemo } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
-import { dataClock } from "../log-clock";
+import { clockText, clockZone, dataClock } from "../log-clock";
+import { caseEndings, caseEndWords } from "../open-cases";
+import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
@@ -14,7 +16,16 @@ import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables"
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** Case durations and the steps where cases wait longest, shown on open. */
-export function TimingOverview({ data, onFilter, busy, fileBase }: { data: MineraExport; onFilter?: (request: MapFilterRequest) => void; busy?: boolean; fileBase?: string }) {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase }: {
+  data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
+  /** Round LM-C24: keep or leave out cases by id (the cases cut short or stopping early). */
+  onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
+  /** The first and last time (ms) of the log as opened. */
+  logSpan?: readonly [number, number] | null;
+  /** The filters already keep or leave out the cases that stop early. */
+  stoppedFiltered?: boolean;
+  busy?: boolean; fileBase?: string;
+}) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   // Round LM-C8: durations in working hours; LM-C9: the setting is shared with the Process map.
@@ -28,6 +39,9 @@ export function TimingOverview({ data, onFilter, busy, fileBase }: { data: Miner
   const durations = useMemo(() => startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, measure) : caseDurations(traces, measure), [traces, startSource, measure]);
   const steps = useMemo(() => startSource ? stepTiming(data, traces, startSource, 8, measure) : null, [data, traces, startSource, measure]);
   const summary = useMemo(() => summarizeDurations(durations), [durations]);
+  // Round LM-C24: the cases the log's time frame cuts short or that stop early make "half the cases finish within" read short; say so here too.
+  const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
+  const endings = useMemo(() => load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null, [load.status, traces, activityNames, logSpan, schedule]);
   const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations), [durations, schedule]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
@@ -43,7 +57,7 @@ export function TimingOverview({ data, onFilter, busy, fileBase }: { data: Miner
   const timingTables = () => {
     const calendar = schedule ? (startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, calendarSeconds) : caseDurations(traces, calendarSeconds)) : null;
     return [
-      caseDurationTable(traces, durations, calendar),
+      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings)),
       ...(steps && steps.durations.length ? [stepDurationTable(stepTiming(data, traces, steps.source, Infinity, measure).durations, Boolean(schedule))] : []),
       waitTable(allWaits(), Boolean(schedule)),
     ];
@@ -52,7 +66,7 @@ export function TimingOverview({ data, onFilter, busy, fileBase }: { data: Miner
   if (data.performance && data.performance.timed_traces === 0)
     return <section className="panel timing-overview"><div className="panel-head"><h2>How long cases take</h2></div><p className="model-empty">This log has no readable timestamps, so there are no durations to show.</p></section>;
   return <section className="panel timing-overview" aria-label="How long cases take">
-    <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case's duration${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
+    <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
     {workingControl}
     {!summary && <TraceLoadNote load={load} />}
     {summary && <>
@@ -63,6 +77,8 @@ export function TimingOverview({ data, onFilter, busy, fileBase }: { data: Miner
         <div><strong title={`${Math.round(summary.max)} s`}>{shown(summary.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events at the same moment (duration 0), often cases with a single event.</p>}
+      {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => clockText(clock, time, "minute") + clockZone(clock, time)} busy={busy} onFilter={onFilterCases}
+        duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
     </>}
     {steps && steps.durations.length > 0 && <>

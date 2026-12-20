@@ -16516,6 +16516,56 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C24, the import/filter/statistics/export line after LM-C23 (run
+beside LY), walked with Playwright (Berlin time zone, German locale) on
+pm4py's receipt.xes, roadtraffic100traces.xes and its compressed test logs
+03_repairExample, 05_bpic2017 (offers, 42,995 cases) and 07_bpic2013
+incidents. LM-C20..C23 CI at the start: parity, frontend, Python and macOS
+green; Linux and Windows natives still running.
+
+- Cases that stop early. LM-C23 named the cases the log's end cuts short and
+  left alone those that stopped at a step most cases go on from long before
+  the end. Those are a finding of their own, the first thing an analyst
+  filters (an end activity filter): closed outside the log, cancelled or
+  left unfinished, and their durations distort the medians too. The Event
+  log now says (`stoppedCases` / `caseEndings`, `StoppedCasesNote`): "102
+  cases (9%) stop early: they end at a step most cases go on from, long
+  before the log ends: “Test Repair” (75), “Inform User” (27). Cases usually
+  end with “Archive Repair”. They may have been closed outside the log,
+  cancelled or left unfinished; within the log they run typically 55.5m, the
+  cases that end as usual 1.1h." with Leave them out / Keep only these (by
+  id, "cases that stop early left out (102)") and a dashed "stopped early"
+  tag in the case list. receipt: 537 cases (37%) at “T05 …” (387),
+  “Confirmation of receipt” (115) ..., typically 23.1h against 11.8m for the
+  cases that end as usual, so the median case duration reads 47.8m with them
+  and 11.7m without. Road Traffic's 100: 17 at “Send Fine”, 87d against
+  434d (253d -> 434d). BPIC 2017 offers: 63 (under 1%). BPIC 2013 incidents:
+  8 at “Accepted”; reviewing and running-example: none. The median sentence
+  shows only when the median moves by 5 % or more. Once the filters keep or
+  leave out these cases the note is not shown again (`stoppedCasesFiltered`):
+  without them the 95 % go-on waits shift and 2 more receipt cases read as
+  early after each Leave out. 100,000 cases: both notes 0.13 s warm.
+- On Timing too. "Half the cases finish within" is what the cut-short and
+  stopped cases distort most, and Timing loads the cases already: both notes
+  now sit under its figures, with the same Leave out / Keep only (by id,
+  through the same filter as the Event log's Cases by attribute) and the
+  durations in Timing's words ("23 hours", working hours when counted).
+  receipt after Leave out: 47 -> 12 minutes. Road Traffic: 7.9 -> 14 months.
+- The Timing workbook says how each case ends. Its "Cases" sheet gains "Last
+  step" and "Ends" ("as usual", "stops early", "probably still running at the
+  log's end", "probably already running at the log's start") per case
+  (`caseEndWords`, `caseDurationTable(..., ends)`): receipt 883 / 537 / 14.
+- The notes' bold words no longer leave a gap before the comma after them
+  (`.open-cases-note p strong`).
+
+Checks: vitest 11,292/11,292 incl. `tests/usability-lmc24.test.ts` (6), tsc
+clean. No C++ change. Harness: `review-harness/round-lm-c24/round-lm-c24.tgz`.
+
+Ideas for LM-C25: the notes on the Process map (it loads the cases only for
+working hours; the END node's details could say how many of its cases stop
+early); cases missing their beginning (starting at an unusual step long
+after the log begins); the step stand-outs on waits.
+
 Round LM-C23, the import/filter/statistics/export line after LM-C22 (run
 beside LX), walked with Playwright (Berlin time zone, German locale) on
 LM-C22's orders_rework.csv cut the way exports cut logs (orders_open.csv: the

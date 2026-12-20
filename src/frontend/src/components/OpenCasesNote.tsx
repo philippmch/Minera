@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { CutSide, OpenCases } from "../open-cases";
+import { STOPPED_CASES_TEXT, type CutSide, type OpenCases, type StoppedCases } from "../open-cases";
 import { formatDuration, numberFormat } from "../types";
 
 const SHOWN_STEPS = 3;
@@ -82,4 +82,82 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
       </span>
     </div>
   );
+}
+
+
+/**
+ * Round LM-C24: the cases that stop early, at a step most cases go on from,
+ * long before the log ends (closed outside the log, cancelled or left
+ * unfinished): how many, where they stop, how short they look beside the
+ * cases that end as usual, and one click to leave them out (or keep only them).
+ */
+export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: {
+  stopped: StoppedCases;
+  duration?: (seconds: number | null) => string;
+  onFilter?: (ids: string[], keep: boolean, text: string) => void;
+  busy?: boolean;
+}) {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const key = `${stopped.ids.length}:${stopped.ids[0]}:${stopped.ids[stopped.ids.length - 1]}`;
+  if (dismissed === key) return null;
+  const shown = duration ?? formatDuration;
+  const count = numberFormat.format(stopped.ids.length);
+  const one = stopped.ids.length === 1;
+  const share = (100 * stopped.ids.length) / Math.max(1, stopped.total);
+  const percent = share < 1 ? "under 1%" : `${Math.round(share)}%`;
+  const steps = stopped.steps.slice(0, SHOWN_STEPS);
+  const more = stopped.steps.length - steps.length;
+  const usual = stopped.usual.slice(0, 3).map((name) => `“${name}”`).join(", ") + (stopped.usual.length > 3 ? ` and ${stopped.usual.length - 3} more` : "");
+  const text = STOPPED_CASES_TEXT;
+  const durations = stopped.median !== null && stopped.finishedMedian !== null && stopped.finished > 0;
+  // The median case duration with and without them, said when it moves by 5 % or more.
+  const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
+    && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);
+  return (
+    <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
+      <p>
+        <strong>{count} case{one ? "" : "s"} ({percent}) stop{one ? "s" : ""} early</strong>:{" "}
+        {one ? "it ends" : "they end"} at a step most cases go on from, long before the log ends:{" "}
+        {steps.map((step, index) => (
+          <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case went on from “${step.name}”, it did within ${formatDuration(step.within)}; ${one ? "this case" : "these cases"} stopped there longer before the log's end`}>
+            {index > 0 ? ", " : ""}“{step.name}” ({numberFormat.format(step.cases)})
+          </span>
+        ))}
+        {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.
+        {usual && <> Cases usually end with {usual}.</>}
+        {" "}{one ? "It may have been" : "They may have been"} closed outside the log, cancelled or left unfinished
+        {durations ? <>; within the log {one ? "it runs" : "they run typically"} <strong>{shown(stopped.median)}</strong>, the cases that end as usual {shown(stopped.finishedMedian)}</> : ""}
+        {changes ? <>, so the median case duration reads {shown(stopped.allMedian)} with {one ? "it" : "them"} and <strong>{shown(stopped.othersMedian)}</strong> without.</> : "."}
+      </p>
+      <span className="carried-filters-actions">
+        {onFilter && <>
+          <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)}
+            title={`Leave out the ${count} ${text}; the filter shows among the others and can be removed`}>
+            Leave {one ? "it" : "them"} out
+          </button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)}
+            title={`Keep only the ${count} ${text}, to see where and why they stop`}>
+            Keep only {one ? "it" : "these"}
+          </button>
+        </>}
+        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+      </span>
+    </div>
+  );
+}
+
+/** Round LM-C24: both notes on how cases end, for the Event log and Timing. */
+export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stoppedFiltered = false }: {
+  endings: { open: OpenCases | null; stopped: StoppedCases | null };
+  /** The filters already keep or leave out the cases that stop early (`stoppedCasesFiltered`). */
+  stoppedFiltered?: boolean;
+  timeText: (ms: number) => string;
+  duration?: (seconds: number | null) => string;
+  onFilter?: (ids: string[], keep: boolean, text: string) => void;
+  busy?: boolean;
+}) {
+  return <>
+    {endings.open && <OpenCasesNote open={endings.open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />}
+    {endings.stopped && !stoppedFiltered && <StoppedCasesNote stopped={endings.stopped} duration={duration} onFilter={onFilter} busy={busy} />}
+  </>;
 }

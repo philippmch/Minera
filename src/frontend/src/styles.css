@@ -1428,6 +1428,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   padding: 0 4px;
   white-space: nowrap;
 }
+.case-stopped { border-style: dashed; }
 .case-order {
   font: 12px var(--font-mono);
   padding: 7px 8px;
@@ -2885,6 +2886,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .lifecycle-steps-notice { display: flex; align-items: center; gap: 16px; margin: 12px 0; padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--fair); border-radius: var(--radius, 6px); background: var(--paper-raised); color: var(--ink); font-size: 14px; }
 .lifecycle-steps-notice p { margin: 0; flex: 1; line-height: 1.45; }
 .lifecycle-steps-notice strong { margin-right: 4px; }
+/* Round LM-C24: bold words inside the text of a case-end note run on without a gap before their comma. */
+.open-cases-note p strong { margin-right: 0; }
 /* Round LM-C14: the previous log's filters, offered on the next one. */
 /* Round LM-C14: resource names in the network table as written, not upper-cased. */
 .social-network-name { text-transform: none; letter-spacing: 0; font-size: 12px; }

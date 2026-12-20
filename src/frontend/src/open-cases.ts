@@ -18,6 +18,14 @@
 // A case already running at the log's start is the mirror: it starts at a
 // step most cases come to from an earlier one, less than that step's usual
 // wait after the log's first time.
+//
+// Round LM-C24: those cases that stopped at such a step long before the end
+// are a finding of their own (`stoppedCases`): they stop early, closed
+// outside the log, cancelled or left unfinished (receipt's 537 cases, a
+// third of the log; repairExample's 102 cases stopping at "Test Repair" or
+// "Inform User" where the others go on to "Archive Repair"). Their durations
+// are short as well, and a filter by end activity is the usual first step of
+// an analysis that only these names.
 
 import { caseSpan, eventTimes, type SpanMeasure } from "./attribute-breakdown";
 import type { Trace } from "./types";
@@ -45,6 +53,38 @@ export interface CutSide {
   at: number;
   /** The steps cases usually end (start) with: at least half of the cases with them end (start) there, most cases first. */
   usual: string[];
+}
+
+/** Round LM-C24: the words that name the cases that stop early, as the filters say them. */
+export const STOPPED_CASES_TEXT = "cases that stop early";
+
+/**
+ * Whether the filters already keep or leave out the cases that stop early.
+ * The note is then not shown again: without them the waits that tell how
+ * long cases usually take to go on shift, and a few more cases would read
+ * as stopping early after each Leave out.
+ */
+export function stoppedCasesFiltered(filters: { keepCaseIdsText?: string; removeCaseIdsText?: string } | null | undefined): boolean {
+  return [filters?.keepCaseIdsText, filters?.removeCaseIdsText].some((text) => !!text && text.includes(STOPPED_CASES_TEXT.replace(/^cases /u, "")));
+}
+
+/** Round LM-C24: the cases that stop early, at a step most cases go on from, long before the log ends. */
+export interface StoppedCases {
+  /** The cases' ids, in log order. */
+  ids: string[];
+  /** By the step they stop at, most cases first (`within`: the usual wait they stopped longer than before the end). */
+  steps: CutStep[];
+  /** The steps cases usually end with, most cases first. */
+  usual: string[];
+  /** Median duration (seconds) of these cases and of the cases ending with a usual end step. */
+  median: number | null;
+  finishedMedian: number | null;
+  /** Median duration of all the cases, and of all but these. */
+  allMedian: number | null;
+  othersMedian: number | null;
+  /** The cases with a readable time, and those ending with a usual end step. */
+  total: number;
+  finished: number;
 }
 
 export interface OpenCases {
@@ -92,6 +132,19 @@ const percentile = (values: number[]) => {
  * (working hours).
  */
 export function openCases(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): OpenCases | null {
+  return caseEndings(traces, activities, span, measure).open;
+}
+
+/**
+ * Round LM-C24: the cases that stop early (at a step most cases go on from,
+ * longer than its usual wait before the log ends), or null when none do.
+ */
+export function stoppedCases(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): StoppedCases | null {
+  return caseEndings(traces, activities, span, measure).stopped;
+}
+
+/** Both in one pass: the cases the time frame cuts short, and those that stop early. */
+export function caseEndings(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): { open: OpenCases | null; stopped: StoppedCases | null } {
   const steps = activities.length;
   const withStep = new Uint32Array(steps), ending = new Uint32Array(steps), starting = new Uint32Array(steps);
   const seen = new Int32Array(steps).fill(-1);
@@ -116,10 +169,24 @@ export function openCases(traces: readonly Trace[], activities: readonly string[
     if (last[1] > logEnd) logEnd = last[1];
     if (first[1] < logStart) logStart = first[1];
   }
-  if (!Number.isFinite(logEnd)) return null;
+  if (!Number.isFinite(logEnd)) return { open: null, stopped: null };
   const end = span && Number.isFinite(span[1]) && span[1] > logEnd ? span[1] : logEnd;
   const start = span && Number.isFinite(span[0]) && span[0] < logStart ? span[0] : logStart;
-  const side = (edges: Array<[number, number]>, counts: Uint32Array, waits: number[][], distance: (time: number) => number, at: number): CutSide | null => {
+  const usualSteps = (counts: Uint32Array) => {
+    const usual: Array<[string, number]> = [];
+    for (let step = 0; step < steps; step++) if (counts[step] && 2 * counts[step] >= withStep[step]) usual.push([activities[step], counts[step]]);
+    usual.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return usual.map(([name]) => name);
+  };
+  const stepsOf = (count: Uint32Array, waits: number[][], within: Float64Array) => {
+    const found: CutStep[] = [];
+    for (let step = 0; step < steps; step++) if (count[step]) found.push({ activity: step, name: activities[step], cases: count[step], goOn: waits[step].length, within: within[step] / 1000 });
+    return found.sort((a, b) => b.cases - a.cases || a.name.localeCompare(b.name));
+  };
+  // The cases stopping early (at the end side only), gathered beside those cut short.
+  const early: number[] = [], earlyCount = new Uint32Array(steps);
+  let earlyWithin: Float64Array | null = null;
+  const side = (edges: Array<[number, number]>, counts: Uint32Array, waits: number[][], distance: (time: number) => number, at: number, last: boolean): CutSide | null => {
     // The wait within which 95 % of the cases going on from (coming to) a step do so, for the steps most cases go on from (come to).
     const within = new Float64Array(steps).fill(NaN);
     for (let step = 0; step < steps; step++)
@@ -127,23 +194,21 @@ export function openCases(traces: readonly Trace[], activities: readonly string[
     const ids: string[] = [], count = new Uint32Array(steps);
     for (let c = 0; c < traces.length; c++) {
       const [step, time] = edges[c];
-      if (step >= 0 && step < steps && distance(time) <= within[step]) { ids.push(traces[c].case_id); count[step]++; }
+      if (step < 0 || step >= steps || Number.isNaN(within[step])) continue;
+      if (distance(time) <= within[step]) { ids.push(traces[c].case_id); count[step]++; }
+      else if (last) { early.push(c); earlyCount[step]++; }
     }
+    if (last) earlyWithin = within;
     if (!ids.length) return null;
-    const found: CutStep[] = [];
-    for (let step = 0; step < steps; step++) if (count[step]) found.push({ activity: step, name: activities[step], cases: count[step], goOn: waits[step].length, within: within[step] / 1000 });
-    found.sort((a, b) => b.cases - a.cases || a.name.localeCompare(b.name));
-    const usual: Array<[string, number]> = [];
-    for (let step = 0; step < steps; step++) if (counts[step] && 2 * counts[step] >= withStep[step]) usual.push([activities[step], counts[step]]);
-    usual.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    return { ids, steps: found, at, usual: usual.map(([name]) => name) };
+    return { ids, steps: stepsOf(count, waits, within), at, usual: usualSteps(counts) };
   };
-  const atEnd = side(lasts, ending, after, (time) => end - time, end);
-  const atStart = side(firsts, starting, before, (time) => time - start, start);
-  if (!atEnd && !atStart) return null;
+  const atEnd = side(lasts, ending, after, (time) => end - time, end, true);
+  const atStart = side(firsts, starting, before, (time) => time - start, start, false);
+  const length = measure ?? ((from: number, to: number) => (to - from) / 1000);
+  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending), lasts, ending, withStep, length) : null;
+  if (!atEnd && !atStart) return { open: null, stopped };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
   const ids: string[] = [], open: number[] = [], others: number[] = [];
-  const length = measure ?? ((from: number, to: number) => (to - from) / 1000);
   let total = 0;
   for (const trace of traces) {
     const bounds = caseSpan(trace);
@@ -155,5 +220,48 @@ export function openCases(traces: readonly Trace[], activities: readonly string[
     if (Number.isFinite(duration)) (isCut ? open : others).push(duration);
   }
   const all = [...open, ...others];
-  return { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total };
+  return { open: { end: atEnd, start: atStart, ids, median: median(open), othersMedian: median(others), allMedian: median(all), total }, stopped };
+}
+
+function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ending: Uint32Array, withStep: Uint32Array,
+  length: (from: number, to: number) => number): StoppedCases {
+  const marked = new Uint8Array(traces.length);
+  for (const c of early) marked[c] = 1;
+  const ids: string[] = [], stopped: number[] = [], finished: number[] = [], others: number[] = [];
+  let total = 0;
+  for (let c = 0; c < traces.length; c++) {
+    if (marked[c]) ids.push(traces[c].case_id);
+    const bounds = caseSpan(traces[c]);
+    if (!bounds) continue;
+    total++;
+    const duration = length(bounds.first, bounds.last);
+    if (!Number.isFinite(duration)) continue;
+    if (marked[c]) { stopped.push(duration); continue; }
+    others.push(duration);
+    const step = lasts[c][0];
+    if (step >= 0 && step < ending.length && 2 * ending[step] >= withStep[step]) finished.push(duration);
+  }
+  const finishedCount = finished.length;
+  return { ids, steps, usual, median: median(stopped), finishedMedian: median(finished), othersMedian: median(others), allMedian: median([...stopped, ...others]), total, finished: finishedCount };
+}
+
+/**
+ * Round LM-C24: each case's last step (by time) and how it ends, for the
+ * case sheets: "as usual" (a step at least half of the cases with it end
+ * at), "stops early", "probably still running at the log's end", "probably
+ * already running at the log's start" (with its end), or "" (no time).
+ */
+export function caseEndWords(traces: readonly Trace[], activities: readonly string[], endings: { open: OpenCases | null; stopped: StoppedCases | null } | null): Map<string, { last: string; ends: string }> {
+  const kinds = new Map<string, string>();
+  for (const id of endings?.stopped?.ids ?? []) kinds.set(id, "stops early");
+  for (const id of endings?.open?.end?.ids ?? []) kinds.set(id, "probably still running at the log's end");
+  const starts = new Set(endings?.open?.start?.ids ?? []);
+  const words = new Map<string, { last: string; ends: string }>();
+  for (const trace of traces) {
+    const [step] = edgeStep(trace, eventTimes(trace), true);
+    const last = step >= 0 ? activities[step] ?? "" : "";
+    const end = step < 0 ? "" : kinds.get(trace.case_id) ?? "as usual";
+    words.set(trace.case_id, { last, ends: starts.has(trace.case_id) ? (end && end !== "as usual" ? `${end}, already running at its start` : "probably already running at the log's start") : end });
+  }
+  return words;
 }

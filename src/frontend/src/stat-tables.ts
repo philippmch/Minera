@@ -132,7 +132,9 @@ function caseSpans(traces: readonly Trace[]): Map<string, [number, number]> {
  * Every case with its duration as the Timing view measures it (in working
  * hours too when it counts them), longest first, with its first and last time.
  */
-export function caseDurationTable(traces: readonly Trace[], durations: readonly CaseDuration[], calendar: readonly CaseDuration[] | null): SheetTable {
+export function caseDurationTable(traces: readonly Trace[], durations: readonly CaseDuration[], calendar: readonly CaseDuration[] | null,
+  /** Round LM-C24: each case's last step and how it ends (`caseEndWords`). */
+  ends?: ReadonlyMap<string, { last: string; ends: string }>): SheetTable {
   const spans = caseSpans(traces);
   const calendarSeconds = calendar ? new Map(calendar.map((entry) => [entry.caseId, entry.seconds])) : null;
   return {
@@ -142,6 +144,7 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
       { header: calendarSeconds ? "Duration (working hours)" : "Duration (hours)", kind: "hours" },
       ...(calendarSeconds ? [{ header: "Duration (calendar hours)", kind: "hours" as const }] : []),
       { header: "Events", kind: "count" }, { header: "First event", kind: "date" }, { header: "Last event", kind: "date" },
+      ...(ends ? [{ header: "Last step" }, { header: "Ends" }] : []),
     ],
     rows: [...durations].sort((a, b) => b.seconds - a.seconds).map((entry) => {
       const span = spans.get(entry.caseId);
@@ -149,6 +152,7 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
         entry.caseId, hours(entry.seconds),
         ...(calendarSeconds ? [hours(calendarSeconds.get(entry.caseId))] : []),
         entry.events, span?.[0] ?? null, span?.[1] ?? null,
+        ...(ends ? [ends.get(entry.caseId)?.last ?? "", ends.get(entry.caseId)?.ends ?? ""] : []),
       ];
     }),
   };
