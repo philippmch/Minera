@@ -16594,6 +16594,69 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C28, the import/filter/statistics/export line after LM-C27 (run
+beside LY), walked with Playwright (Berlin time zone, German locale) on
+pm4py's receipt and running-example logs written as JSON the ways systems
+and scripts write them (generated with pandas 3.0.5 and Python's json), a
+1,029,240-event copy of receipt as a 583 MB JSON array and as JSON Lines,
+and the compressed test log 03_repairExample. LM-C22..C27 CI at the start:
+parity, frontend, Python and macOS green; Linux and Windows natives of
+LM-C24..C27 still running.
+
+- Event logs saved as JSON. Systems and scripts export events as JSON far
+  more often than as XES, and every such file was refused ("The JSON file
+  is not a Minera analysis, OCEL document or native EventTable", a .jsonl
+  "CSV column not found: case_id"). They now open as tables
+  (`json-table.ts`, called from `openableLogFile`): a list of records
+  (`df.to_json(orient="records")`, API answers), JSON Lines (.jsonl,
+  .ndjson, or one record a line in a .json; read piece by piece, lines that
+  are not records left out and counted), records under a key
+  ({"data": [...]}, {"events": [...]}: the longest list, its path named on
+  the Event log with the file's other lists one click away, "Open “users”
+  instead"), an Elasticsearch answer's hits.hits[]._source, pandas' other
+  layouts ("columns", pandas' default, "split", "index", and rows of values
+  with or without a header row: numbered "Column 1"… then), MongoDB's
+  extended JSON ({"$date": ...}, {"$oid": ...}) and cases with their events
+  nested ({"cases": [{"id", "customer", "events": [...]}]}: one row an
+  event with its case's fields, "case:id" where an event field has the same
+  name; only lists of timed records count as events, so an event's links to
+  objects stay a column). Nested records become columns ("user.name"),
+  lists of plain values "[a, b]" as Parquet lists, deeper values their JSON
+  text. The records are written as the CSV they would be saved as, so the
+  CSV path guesses the columns (ticket.id / event / createdAt / user.name,
+  caseId / activity / ts), reads pandas' Unix milliseconds as times (9.4 d
+  median on running-example as on the CSV) and offers a sample when a log is
+  too large. Gzipped JSON (.json.gz, .jsonl.gz), JSON in zip archives and
+  several JSON Lines files of one export open too. OCEL documents, Minera
+  analyses and native EventTables keep their own paths. A JSON array over
+  512 MB is read element by element (the 583 MB array in 18 s to the size
+  question, the same events as JSON Lines in 13 s, as CSV 4 s); a document
+  that large with its records under a key says to save them as JSON Lines.
+  A file that is not valid JSON says so instead of opening Source inspector.
+  The column picker and the sidebar show the name as picked ("orders.json",
+  also "receipt.parquet", not "….csv"). Numbered columns take Unix times
+  without a time-like name.
+- How often a step is done, on a log with start and complete events. The
+  activity card of the Process map counted events: repairExample's "Repair
+  (Complex)" "Happens 1,449 times" and "Repeats in 658 cases" (its start and
+  its complete in nearly every case with it). Once the cases are loaded it
+  now reads "724 times (1,449 events with their starts)" and "Repeats in 51
+  cases" (`StepCounts`, steps from `caseSteps`; checked against the XES:
+  724 completes, 51 cases with two or more); until then the repeats are
+  left out rather than shown wrong. Logs with a start column keep the map's
+  counts, which are already steps.
+
+Checks: vitest incl. `tests/usability-lmc28.test.ts` (10), tsc clean. No
+C++ change. Harness: `review-harness/round-lm-c28/round-lm-c28.tgz`
+(walk28.js, picker.js, gen_json.py).
+
+Ideas for LM-C29: reasons in the Timing workbook's step and wait sheets
+(the first rows only: each costs up to 0.7 s on BPIC 2017); a step's own
+duration among the Event log's stand-outs ("cases where SolverC3 repairs
+run 30 minutes longer"); a two-pass-free JSON read (the 583 MB array takes
+4x a CSV's time); a JSON document's other lists joined to its events by id
+(cases or customers beside the events).
+
 Round LM-C27, the import/filter/statistics/export line after LM-C26 (run
 beside LY), walked with Playwright (Berlin time zone, German locale) on
 pm4py's compressed test logs 03_repairExample (start and complete events,

@@ -78,6 +78,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // named otherwise (an order number of ten digits) is not taken for one.
     // Round LM-C11: Excel date serials ("45400.344444"), Oracle-style and compact-digit times likewise, under a time-like name only.
     guess.timestampColumn ??= free().find(column => hinted(column.name, TIME_HINT) && (unixTimeUnit(rows, column.index) !== null || excelSerialColumn(rows, column.index) || writtenTimeColumn(rows, column.index)))?.name;
+    // Round LM-C28: columns without names (JSON rows of values, numbered "Column 1", "Column 2"…) take Unix times unhinted.
+    guess.timestampColumn ??= free().find(column => /^Column \d+$/.test(column.name) && unixTimeUnit(rows, column.index) !== null)?.name;
   }
   // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
   const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5);

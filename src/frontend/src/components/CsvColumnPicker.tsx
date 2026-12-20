@@ -1,7 +1,7 @@
 import {useEffect, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
-import {utf8TableFile} from "../opened-log-file";
+import {shownLogName, utf8TableFile} from "../opened-log-file";
 import {guessCsvRoles} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 
@@ -133,7 +133,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
     catch (cause) {setJoining(cause instanceof Error ? cause.message : String(cause));}
   };
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
-    <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{file.name} · {preview.names.length} columns</span></div>
+    <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{shownLogName(file.name)} · {preview.names.length} columns</span></div>
     <p>{initial ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : <>{split && `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `}{guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}

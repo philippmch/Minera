@@ -3,7 +3,7 @@ import type { SpanMeasure } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseEndings } from "../open-cases";
 import { pathWaitReasons, startWaitReasons, stepDurationReasons, stepEnding, type PathWaitReason } from "../path-reasons";
-import { findStartSource, type StartSource } from "../step-durations";
+import { caseSteps, findStartSource, type StartSource } from "../step-durations";
 import { formatDuration, numberFormat, type MineraExport } from "../types";
 import type { MapFilterRequest } from "./ProcessMap";
 
@@ -78,6 +78,39 @@ export function StepWhy({ cases, step, format = formatDuration, measure, onFilte
   if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what its time depends on…</p>;
   return <ReasonList reasons={reasons} lead="How long it takes depends on:" what={(reason) => `“${step}” took ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.short}`}`}
     format={format} onFilter={onFilter} busy={busy} emptyText={emptyText} />;
+}
+
+/**
+ * Round LM-C28: how often a step happens and in how many cases it repeats, counted in steps. On a log that records
+ * each step as a start and a complete event the map's counts are events, so a step done once read "Repeats" (its
+ * start and its complete) in nearly every case with it. The rows show once the cases are loaded; before that the
+ * repeats are left out rather than shown wrong.
+ */
+export function StepCounts({ cases, step, events, reworkCases, part }: { cases: MapCases; step: string; events: number; /** The map's own count, right when starts are a column. */ reworkCases?: number;
+  /** "happens": how often it is done; "repeats": in how many cases more than once. */ part: "happens" | "repeats" }) {
+  const load = useTraces(cases.data);
+  const traces = loadedTraces(load);
+  const counts = useMemo(() => {
+    if (load.status !== "ready") return null;
+    const source = findStartSource(traces);
+    const index = cases.data.activities.findIndex((activity) => activity.name === step);
+    if (!source || index < 0) return null;
+    if (source.kind !== "lifecycle") return { done: null, repeated: reworkCases ?? 0 };
+    let done = 0, repeated = 0;
+    for (const trace of traces) {
+      let times = 0;
+      for (const instance of caseSteps(trace, source)) if (instance.activity === index) times += 1;
+      done += times;
+      if (times > 1) repeated += 1;
+    }
+    return { done, repeated };
+  }, [load.status, traces, cases.data.activities, step, reworkCases]);
+  if (part === "happens") {
+    if (!counts || counts.done === null) return <><dt>Happens</dt><dd>{numberFormat.format(events)} times</dd></>;
+    return <><dt>Happens</dt><dd title="Each time is recorded as a start and an end event">{numberFormat.format(counts.done)} times ({numberFormat.format(events)} events with their starts)</dd></>;
+  }
+  if (!counts || counts.repeated === 0) return null;
+  return <><dt>Repeats</dt><dd>in {numberFormat.format(counts.repeated)} cases</dd></>;
 }
 
 function ReasonList({ reasons, lead, what, format, onFilter, busy, emptyText }: {

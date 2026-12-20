@@ -64,7 +64,8 @@ import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, standI
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
-import { keepLeftOutColumns, leftOutColumns, openableLogFile, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
+import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
+import { keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -782,7 +783,7 @@ export default function App() {
     })()
       .catch((cause: Error) => {
         if (accepts() && cause instanceof LogChoiceError) {failSourceLoad(sourceRequest.current); offerLogChoice(cause); return;}
-        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name)) setTool("active-source");
+        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name) && /not a Minera analysis/.test(cause.message)) setTool("active-source");
           // Round LM-C7: too large for the backend: offer the share of the cases that fits.
           const upload = posted;
           if (cause instanceof MineLimitError && upload && upload.options.miningInputFormat !== "table" && samplesLog(upload.file.name)) {
@@ -1203,7 +1204,7 @@ export default function App() {
     void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null });
   }, [lastLogSaved, data, mining, appliedFilters, routeTarget]);
   const datasetCard: SidebarDataset | null = data
-    ? { kind: "Event log", name: data.dataset, detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}`,
+    ? { kind: "Event log", name: shownLogName(data.dataset), detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}`,
         ...(objectTypeParent ? { from: { label: `Cases are the ${objectTypeParent.type} objects of ${objectTypeParent.name}.`, back: "Back to the object-centric log", onBack: () => loadFile(objectTypeParent.file) } } : {}) }
     : ocelResult
       ? { kind: "Object-centric log", name: ocelDataset ?? "object-centric log" }
@@ -1484,6 +1485,15 @@ export default function App() {
           </div>
         );
       })()}
+      {source && !mining && shownTab === "log" && jsonTableNote(source.file) && (
+        // Round LM-C28: where in a JSON file the events were, and its other lists of records.
+        <div className="lifecycle-steps-notice json-table-notice" role="status">
+          <p>{jsonTableNoteText(jsonTableNote(source.file)!)}</p>
+          {jsonTableNote(source.file)!.others.length > 0 && <div className="query-actions">{jsonTableNote(source.file)!.others.slice(0, 4).map(other => (
+            <button key={other.path} type="button" className="lifecycle-steps-action" onClick={() => loadFile(jsonPickFile(jsonTableNote(source.file)!.source, other.path))}>Open “{other.path}” instead</button>
+          ))}</div>}
+        </div>
+      )}
       {source && !mining && shownTab === "log" && archiveNote(source.picked) && (() => {
         // Round LM-C26: which log of a zip archive opened, and its other logs one click away.
         const note = archiveNote(source.picked)!;

@@ -6,7 +6,7 @@ import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeEdgeLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 import type { SpanMeasure } from "../attribute-breakdown";
-import { EndingWhy, PathWhy, StepWhy, type MapCases } from "./PathWhy";
+import { EndingWhy, PathWhy, StepCounts, StepWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
   edges: Set<string>;
@@ -74,11 +74,13 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         <button className="map-details-close" aria-label="Close details" onClick={onClose}>×</button>
         <h3>{info.name}</h3>
         <dl>
-          <dt>Happens</dt><dd>{numberFormat.format(info.events)} times</dd>
+          {info.service && source.cases ? <StepCounts cases={source.cases} step={info.name} events={info.events} part="happens" /> : <><dt>Happens</dt><dd>{numberFormat.format(info.events)} times</dd></>}
           {info.cases !== null && <><dt>In cases</dt><dd>{numberFormat.format(info.cases)} of {numberFormat.format(info.totalCases)}{share(info.cases, info.totalCases)}</dd></>}
           {info.starts > 0 && <><dt>Starts</dt><dd>{numberFormat.format(info.starts)} cases</dd></>}
           {info.ends > 0 && <><dt>Ends</dt><dd>{numberFormat.format(info.ends)} cases</dd></>}
-          {(info.reworkCases ?? 0) > 0 && <><dt>Repeats</dt><dd>in {numberFormat.format(info.reworkCases!)} cases</dd></>}
+          {/* Round LM-C28: with step starts recorded as events the map counts events; the repeats are counted in steps. */}
+          {!info.service && (info.reworkCases ?? 0) > 0 && <><dt>Repeats</dt><dd>in {numberFormat.format(info.reworkCases!)} cases</dd></>}
+          {info.service && source.cases && <StepCounts cases={source.cases} step={info.name} events={info.events} reworkCases={info.reworkCases} part="repeats" />}
           {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average{format !== formatDuration ? " (calendar time)" : ""}</dd></>}
         </dl>
         {source.cases && info.service && info.service.max > 0 && <StepWhy cases={source.cases} step={info.name} onFilter={filter} busy={source.busy} />}

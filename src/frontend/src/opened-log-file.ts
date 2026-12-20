@@ -9,8 +9,9 @@ import { archiveLogFiles, isZipName } from "./zip-archive";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { xlsxTable } from "./xlsx-table";
+import { isJsonRecordsName, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
-export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "as_is";
+export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "as_is";
 
 /** How an opened file reaches the backend, decided by its extension. */
 export function openedFileRoute(name: string): OpenedFileRoute {
@@ -18,6 +19,7 @@ export function openedFileRoute(name: string): OpenedFileRoute {
   if (/\.xmlocel$/i.test(name)) return "ocel_xml";
   if (/\.sqlite3?$/i.test(name)) return "ocel_sqlite";
   if (/\.(csv|tsv)\.gz$/i.test(name)) return "gzip_table";
+  if (/\.(json|jsonl|ndjson)\.gz$/i.test(name)) return "gzip_json";
   return "as_is";
 }
 
@@ -201,6 +203,11 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const name = file.name.replace(/\.gz$/i, "");
     return utf8TableFile(await gunzipFile(file, name, /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv", signal));
   }
+  if (route === "gzip_json") {
+    // Round LM-C28: JSON exports travel gzipped (BigQuery's JSON Lines, API dumps): decompressed, then opened by content.
+    const name = file.name.replace(/\.gz$/i, "");
+    return openableLogFile(await gunzipFile(file, name, "application/json", signal), signal);
+  }
   if (route === "ocel_xml" || route === "ocel_sqlite" || route === "ocel_csv") {
     const format = route === "ocel_sqlite" ? "sqlite" : route === "ocel_csv" ? "csv" : ocelXmlFormat(await file.slice(0, 1 << 16).text());
     const run = await requestOcelIo({ ...defaultOcelIo("import"), format }, file, undefined, signal);
@@ -208,6 +215,12 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const converted = new File([importedOcelFile(run)], `${file.name}.json`, { type: "application/json" });
     convertedOrigins.set(converted, { name: file.name, size: file.size });
     return converted;
+  }
+  // Round LM-C28: events saved as JSON records (an array, JSON Lines, records under a key, pandas' layouts) open as a table.
+  if (route === "as_is" && isJsonRecordsName(file.name)) {
+    const table = await jsonRecordsTable(file, signal);
+    if (table) return table;
+    if (/\.(jsonl|ndjson)$/i.test(file.name)) throw new Error("this file holds no JSON records (one object a line). Open a CSV, XES or OCEL file, or JSON Lines with one event a line.");
   }
   return /\.(csv|tsv|txt)$/i.test(file.name) ? utf8TableFile(file) : file;
 }
@@ -257,6 +270,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   // Round LM-C12: and the workbook sheets it came from.
   const sheets = workbookNotes.get(from);
   if (sheets) workbookNotes.set(to, sheets);
+  // Round LM-C28: and where in a JSON file its records were.
+  keepJsonTableNote(from, to);
   return to;
 }
 
@@ -268,6 +283,12 @@ export function keepLeftOutColumns(from: File, to: File): File {
 export function leftOutColumns(file: File | null | undefined): string[] {
   return (file && leftOut.get(file)) ?? [];
 }
+
+/**
+ * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
+ * picked: "orders.json", not "orders.json.csv".
+ */
+export const shownLogName = (name: string): string => name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm)\.csv$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

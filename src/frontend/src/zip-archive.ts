@@ -82,7 +82,7 @@ interface Named { path: string; name: string; size: number; }
 const isClutter = (entry: Named) =>
   /(^|\/)__MACOSX\//.test(entry.path) || entry.name.startsWith(".") || /^(thumbs\.db|desktop\.ini)$/i.test(entry.name);
 
-const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|parquet|xes|xes\.gz|jsonocel|xmlocel|sqlite|sqlite3)$/i;
+const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|parquet|xes|xes\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */
 const MAYBE_LOG = /\.(txt|json|xml|db|gz)$/i;
 const MODEL = /\.(pnml|bpmn|ptml)$/i;
