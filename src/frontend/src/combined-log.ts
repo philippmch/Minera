@@ -9,6 +9,7 @@ import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { sampledXesFile } from "./log-sample";
 import { openableLogFile } from "./opened-log-file";
+import { archiveLogFiles, isZipName } from "./zip-archive";
 
 export interface CombinedLog {
   /** The files as given, in the order they were read (by name). */
@@ -86,7 +87,10 @@ function columnsDiffer(first: {name: string; names: string[]}, other: {name: str
  * head (extensions, globals, classifiers) and gather every file's traces.
  */
 export async function combinedLogFile(files: readonly File[], signal?: AbortSignal): Promise<File> {
-  const ordered = orderedFiles(files);
+  // Round LM-C26: a zip among them (a zip a month) gives its log.
+  const unpacked: File[] = [];
+  for (const file of files) { if (isZipName(file.name)) unpacked.push(...await archiveLogFiles(file, signal)); else unpacked.push(file); }
+  const ordered = orderedFiles(unpacked);
   const opened: File[] = [];
   for (const file of ordered) { opened.push(await openableLogFile(file, signal)); signal?.throwIfAborted(); }
   const name = combinedName(ordered);
@@ -215,7 +219,11 @@ const count = (n: number) => n.toLocaleString("en-US");
 export function combinedNotice(log: CombinedLog): string {
   const unit = log.kind === "xes" ? "events" : "rows";
   const one = (n: number, what: string) => `${count(n)} ${n === 1 ? what.slice(0, -1) : what}`;
-  const files = log.files.map(file => `${file.name} (${one(file.rows, unit)})`).join(", ");
+  const listed = (file: {name: string; rows: number}) => `${file.name} (${one(file.rows, unit)})`;
+  // Round LM-C26: a zip of 33 monthly exports named every file, a paragraph long; the first and last few say the same.
+  const files = log.files.length > 8
+    ? `${log.files.slice(0, 3).map(listed).join(", ")}, … ${log.files.length - 5} more …, ${log.files.slice(-2).map(listed).join(", ")}; ${one(log.files.reduce((sum, file) => sum + file.rows, 0), unit)} in all`
+    : log.files.map(listed).join(", ");
   const kept = log.duplicates ? ` ${one(log.duplicates, unit)} that an earlier file held as well ${log.duplicates === 1 ? "was" : "were"} kept once.` : "";
   const joined = log.joinedCases ? ` ${count(log.joinedCases)} ${log.joinedCases === 1 ? "case runs" : "cases run"} across files and ${log.joinedCases === 1 ? "is" : "are"} one case here.` : "";
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}`;

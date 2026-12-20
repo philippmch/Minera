@@ -164,7 +164,7 @@ export function crc32(parts: readonly Uint8Array[]): number {
 }
 
 /** A file of the archive: its bytes, or text written as UTF-8 (round LM-C14: by the browser, not in script). */
-interface ZipPart { name: string; data: (Uint8Array | string)[]; }
+export interface ZipPart { name: string; data: (Uint8Array | string)[]; }
 
 /**
  * The part deflated, with its CRC-32 and size, or null where the browser has

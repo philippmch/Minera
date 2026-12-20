@@ -3,7 +3,7 @@ import { readStored, removeStored, writeStored } from "../storage";
 import { combinedStandIn } from "../combined-log";
 
 /** File types the main "Open log" entry points accept. */
-export const LOG_FILE_ACCEPT = ".csv,.tsv,.csv.gz,.tsv.gz,.xlsx,.xlsm,.parquet,.xes,.xes.gz,.gz,.json,.jsonocel,.xmlocel,.xml,.sqlite,.sqlite3,.db,text/csv,application/xml,application/gzip";
+export const LOG_FILE_ACCEPT = ".csv,.zip,.tsv,.csv.gz,.tsv.gz,.xlsx,.xlsm,.parquet,.xes,.xes.gz,.gz,.json,.jsonocel,.xmlocel,.xml,.sqlite,.sqlite3,.db,text/csv,application/xml,application/gzip";
 
 export function BrandMark({ className }: { className?: string }) {
   return (

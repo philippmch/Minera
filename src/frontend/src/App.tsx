@@ -58,6 +58,8 @@ import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { useMapWorking } from "./components/MapWorkingHours";
+import { droppedEntries, droppedLogFile } from "./folder-drop";
+import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName } from "./zip-archive";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
@@ -614,6 +616,13 @@ export default function App() {
         picked = opened = await combinedLogFile(several, controller.signal);
         if (!accepts()) return;
         setPendingSourceFile(picked);
+      } else if (isZipName(picked.name) && !sampling) {
+        // Round LM-C26: a zip archive opens the log inside it; parts of one export open as one log.
+        const files = await archiveLogFiles(picked, controller.signal);
+        if (!accepts()) return;
+        picked = opened = files.length > 1 ? await combinedLogFile(files, controller.signal) : files[0];
+        if (!accepts()) return;
+        setPendingSourceFile(picked);
       }
       let file = opened = sampling
         ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind, sampling.frame)
@@ -972,10 +981,17 @@ export default function App() {
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      // Round LM-C9: several files dropped together open as one log.
+      // Round LM-C9: several files dropped together open as one log. Round LM-C26: so do the exports in a dropped folder.
       const files = Array.from(event.dataTransfer?.files ?? []);
-      const file = files.length > 1 ? combinedStandIn(files) : files[0];
-      if (file) loadFile(file);
+      const entries = droppedEntries(event.dataTransfer);
+      if (!entries?.some(entry => entry.isDirectory)) {
+        const file = files.length > 1 ? combinedStandIn(files) : files[0];
+        if (file) loadFile(file);
+        return;
+      }
+      const folder = entries.find(entry => entry.isDirectory)!.name;
+      droppedLogFile(entries, files).then(file => { if (file) loadFile(file); },
+        cause => setError(`Could not open the folder ${folder}: ${cause instanceof Error ? cause.message : String(cause)}`));
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragover", over);
@@ -1447,6 +1463,20 @@ export default function App() {
           </div>
         );
       })()}
+      {source && !mining && shownTab === "log" && archiveNote(source.picked) && (() => {
+        // Round LM-C26: which log of a zip archive opened, and its other logs one click away.
+        const note = archiveNote(source.picked)!;
+        const choices = note.others.slice(0, 6).map(other => ({paths: [other.path], label: `Open “${other.path.slice(other.path.lastIndexOf("/") + 1)}” instead`}));
+        if (note.joinable) choices.push({paths: [note.opened, ...note.others.map(other => other.path)], label: `Open all ${note.others.length + 1} as one log`});
+        return (
+          <div className="lifecycle-steps-notice archive-logs-notice" role="status">
+            <p>{archiveNoteText(note)}</p>
+            {choices.length > 0 && <div className="query-actions">{choices.map(choice => (
+              <button key={choice.label} type="button" className="lifecycle-steps-action" onClick={() => loadFile(archivePickFile(note.archive, choice.paths))}>{choice.label}</button>
+            ))}</div>}
+          </div>
+        );
+      })()}
       {source && !mining && shownTab === "log" && source.combined && (
         <div className="lifecycle-steps-notice" role="status"><p>{combinedNotice(source.combined)}</p></div>
       )}
@@ -1517,7 +1547,7 @@ export default function App() {
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
-      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined} fileBase={tableFileBase}
+      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} fileBase={tableFileBase}
         logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (

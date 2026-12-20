@@ -992,6 +992,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .map-details-why li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .map-details-why-actions { display: inline-flex; gap: 4px; }
 .map-details-why-actions .btn-ghost { font-size: 11px; padding: 2px 6px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.timing-why-toggle { font-size: 11px; padding: 2px 8px; }
+.timing-why-row > td { padding-top: 0; }
+.timing-why-row .map-details-note { margin-top: 4px; }
 .map-details-loading { color: var(--ink-45); font-style: italic; }
 .map-details-close { position: absolute; top: 6px; right: 8px; border: 0; background: none; font-size: 18px; line-height: 1; color: var(--ink-45); cursor: pointer; }
 .map-details-close:hover { color: var(--ink); }

@@ -5,6 +5,7 @@
 // path: OCEL XML and SQLite are imported into standard OCEL JSON, and a gzip
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
+import { archiveLogFiles, isZipName } from "./zip-archive";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { xlsxTable } from "./xlsx-table";
@@ -99,8 +100,10 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "this spreadsheet format cannot be opened directly (Excel .xlsx can). Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
   if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
-  if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg|zip|7z|rar)$/i.test(name))
+  if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg)$/i.test(name))
     return "this is not an event log. Open a CSV, XES or OCEL file.";
+  if (/\.(7z|rar|tar|tgz|bz2|xz)$/i.test(name))
+    return "this archive format cannot be opened directly (.zip and .gz can). Extract the log from it and open that file.";
   return null;
 }
 
@@ -162,6 +165,13 @@ export function utf16Order(head: Uint8Array): "utf-16le" | "utf-16be" | null {
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
   const unsupported = unsupportedLogFileMessage(file.name);
   if (unsupported) throw new Error(unsupported);
+  // Round LM-C26: a zip archive opens the log inside (parts of one export as one log).
+  if (isZipName(file.name)) {
+    const files = await archiveLogFiles(file, signal);
+    if (files.length === 1) return openableLogFile(files[0], signal);
+    const { combinedLogFile } = await import("./combined-log");
+    return combinedLogFile(files, signal);
+  }
   let route: OpenedFileRoute | "ocel_csv" = openedFileRoute(file.name);
   // An OCEL CSV would otherwise be mined as a case log and fail on its missing case column.
   if (route === "as_is" && /\.csv$/i.test(file.name) && isOcelCsvHeader(await file.slice(0, 1 << 16).text())) route = "ocel_csv";

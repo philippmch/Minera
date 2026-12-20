@@ -16516,6 +16516,68 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C26, the import/filter/statistics/export line after LM-C25 (run
+beside LY), walked with Playwright (Berlin time zone, German locale) on
+pm4py's receipt.xes, running-example.csv and compressed test logs
+(05_bpic2017 offers, 02_teleclaims, 03_repairExample), the orders log of
+LM-C25 (gen_orders.py) split a file a month, and a 444,350-event copy of it.
+LM-C22..C25 CI at the start: parity, frontend, Python and macOS green;
+Linux and Windows natives still running.
+
+- Logs in zip archives. Event logs travel as .zip files (a system's export,
+  a mail attachment, the BPI Challenge downloads), and opening one said
+  "this is not an event log". A .zip now opens the log inside it
+  (`zip-archive.ts`): the central directory is read from the end of the
+  file (zip64 too), and only the log is taken out, a stored file as a slice
+  of the archive, a deflated one through the browser's
+  DecompressionStream, so the archive is never read whole. Folders,
+  `__MACOSX/` and dot files are left out, and .txt/.json/.xml/.db/.gz only
+  count when nothing else is a log (read-me files never). One log opens as
+  itself; parts of one export (same kind, names alike apart from numbers:
+  orders_2024-01.csv ... orders_2026-09.csv) open as one log through
+  LM-C9's combined path; otherwise the largest opens and the Event log says
+  so with the others one click away ("Opened “logs/BPIC2017_offers.xes”
+  from three_logs.zip, its largest log. It also holds 2 other logs:
+  “logs/teleclaims.xes” (13.2 MB), “logs/repairExample.xes” (3.2 MB)." with
+  Open “teleclaims.xes” instead / Open all 3 as one log, the latter only
+  when all are tables or all XES). Inside a zip anything that opens alone
+  opens (Excel, Windows-1252 CSV, XES, OCEL). Password-protected entries,
+  other compression methods, nested zips, models only and archives without
+  a log say so in words; .7z/.rar/.tar say to extract first. A zip among
+  several picked files gives its log too. Timing: BPIC 2017 offers from a
+  zip 13 s (first open of the session), the 444k-event CSV 5.8 s zipped
+  against 7.4 s plain.
+- Dropping a folder. A dropped folder reached the app as an empty file
+  that failed. Its files (with subfolders, `webkitGetAsEntry`, read in
+  batches) now open by the same rules (`folder-drop.ts`): one log, or the
+  parts of one export as one log, or a folder's only zip; a folder of
+  different logs names them ("the folder “BPI” holds 2 different logs: ...
+  Drop the one to open, or select several exports of one log together.").
+  Walked with a faked entry tree (Playwright cannot drop a real folder).
+- Why a wait on Timing is long. "Where cases wait longest" now has a Why?
+  beside each pair, opening LM-C25's `PathWhy` for that pair under the row
+  (orders "Approve → Ship": Team “Risk” 2.2 days (539 times) against 4.9
+  hours, Channel “Partner” 28 hours against 4.5; receipt "T05 → T06":
+  Resource “admin1” 5.9 days (78) against 30 seconds), with Keep / Leave
+  out (Timing's filter now routes the `cases` kind like the map's). When
+  nothing stands out it says so instead of showing nothing. Only on logs
+  without step starts: with a start column the table measures end to
+  start, the reasons event to event.
+- The note on a log opened from many files lists the first three and last
+  two with the total ("... … 28 more …, orders_32.csv (10 rows),
+  orders_33.csv (10 rows); 330 rows in all") instead of a paragraph of 33.
+
+Checks: vitest incl. `tests/usability-lmc26.test.ts` (12), tsc clean. No
+C++ change. Harness: `review-harness/round-lm-c26/round-lm-c26.tgz`
+(walk26.js, folderdrop.js, drop.js; zips built with Python's zipfile from
+the logs named above).
+
+Ideas for LM-C27: the reasons for an activity's own duration (a node click
+on start/complete logs, and Timing's step table, which this round left
+alone); a folder picker beside the file picker (webkitdirectory) for
+browsers without drop; an archive's other logs on the landing page before
+anything opens when none is clearly the log (similar sizes).
+
 Round LM-C25, the import/filter/statistics/export line after LM-C24 (run
 beside LY), walked with Playwright (Berlin time zone, German locale) on
 pm4py's receipt.xes and its compressed test logs 03_repairExample,

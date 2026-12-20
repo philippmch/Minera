@@ -97,7 +97,7 @@ export function Landing({ onOpenFile, onLoadSample, onLoadOcelSample, onLoadReso
             {mining ? "Mining event log…" : "Drop an event log here"}
           </span>
           <span className="landing-drop-sub">
-            or click to browse · .csv, .csv.gz, .xlsx, .parquet, .xes, .xes.gz, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite) or Minera JSON · several exports of one log (a file a month, say) open as one
+            or click to browse · .csv, .csv.gz, .xlsx, .parquet, .xes, .xes.gz, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite), Minera JSON or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>
         </label>
 

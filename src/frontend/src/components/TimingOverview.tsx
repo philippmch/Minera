@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
@@ -11,6 +11,7 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
 import { TableExport } from "./TableExport";
+import { PathWhy } from "./PathWhy";
 import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -47,6 +48,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
   const waits = steps ? steps.waits : serverWaits;
   const peak = Math.max(1, ...buckets.map(b => b.count));
+  // Round LM-C26: what a wait depends on, as a click on the path tells on the Process map. Only where the waits run
+  // from one event to the next (with step starts the table measures end to start, the map event to event).
+  const [why, setWhy] = useState<string | null>(null);
+  const canWhy = !steps && load.status === "ready" && traces.length > 0;
   // Round LM-C10: keep a band's cases. The filter measures first to last
   // event, as these bands do unless a start column sets the first start.
   const bandFilter = onFilter && startSource?.kind !== "column"
@@ -90,8 +95,13 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     {waits.length > 0 && <>
       <div className="timing-table-head"><h3>Where cases wait longest</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - waits`} label="every wait between two steps" tables={() => [waitTable(allWaits(), Boolean(schedule))]} />}</div>
       <p className="query-intro">{steps ? "Steps that follow each other, ranked by the time all cases together spend from the end of one to the start of the next." : "Steps that follow each other directly, ranked by the time all cases together spend between them."}</p>
-      <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th></tr></thead>
-        <tbody>{waits.map(w => <tr key={`${w.from}\u0000${w.to}`}><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td></tr>)}</tbody></table></div>
+      <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th>{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
+        <tbody>{waits.map(w => { const key = `${w.from}\u0000${w.to}`; return <Fragment key={key}>
+          <tr><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td>
+            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button></td>}</tr>
+          {canWhy && why === key && <tr className="timing-why-row"><td colSpan={7}><PathWhy cases={{ data, logSpan }} from={w.from} to={w.to} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy}
+            emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
+        </Fragment>; })}</tbody></table></div>
     </>}
     {slowest.length > 0 && <details className="timing-slowest"><summary>Slowest {slowest.length} cases</summary>
       <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Duration</th><th>Events</th></tr></thead><tbody>{slowest.map(c => <tr key={c.caseId}><td>{c.caseId}</td><td title={`${Math.round(c.seconds)} s`}>{shown(c.seconds)}</td><td>{count(c.events)}</td></tr>)}</tbody></table></div>

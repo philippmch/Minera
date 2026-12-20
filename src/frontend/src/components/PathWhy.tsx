@@ -25,12 +25,14 @@ const percent = (part: number, whole: number) => {
  * longer or shorter ("After “T10 …”: typically 6.0h (302 times), otherwise
  * 23s"), each with Keep and Leave out.
  */
-export function PathWhy({ cases, from, to, format = formatDuration, measure, onFilter, busy }: {
+export function PathWhy({ cases, from, to, format = formatDuration, measure, onFilter, busy, emptyText }: {
   cases: MapCases; from: string; to: string;
   format?: (seconds: number) => string;
   measure?: SpanMeasure;
   onFilter?: (request: MapFilterRequest) => void;
   busy?: boolean;
+  /** Said when nothing stands out (round LM-C26: asked for on Timing, so an answer is due). */
+  emptyText?: string;
 }) {
   const load = useTraces(cases.data);
   const traces = loadedTraces(load);
@@ -41,7 +43,7 @@ export function PathWhy({ cases, from, to, format = formatDuration, measure, onF
     return source < 0 || target < 0 ? [] : pathWaitReasons(traces, names, source, target, measure);
   }, [load.status, traces, names, from, to, measure]);
   if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what the wait depends on…</p>;
-  if (!reasons || reasons.length === 0) return null;
+  if (!reasons || reasons.length === 0) return reasons && emptyText ? <p className="map-details-note">{emptyText}</p> : null;
   return (
     <div className="map-details-why" aria-label="What the wait depends on">
       <p className="map-details-note">The wait depends on:</p>
