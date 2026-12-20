@@ -459,7 +459,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
 
   return (
     <>
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} />}
     <section className="panel log-panel reveal">
       <div className="panel-head">
         <h2>Cases</h2>

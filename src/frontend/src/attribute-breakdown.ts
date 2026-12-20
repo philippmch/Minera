@@ -70,6 +70,8 @@ export interface BreakdownOptions {
   key?: string;
   /** Round LM-C16: event columns count only the events of this activity (index into the log's activities). */
   activity?: number;
+  /** Round LM-C21: durations and waits in working hours (default: on the calendar). */
+  measure?: SpanMeasure;
 }
 
 /** Values listed per column; the rest are counted in one line. */
@@ -133,17 +135,26 @@ function neighbourAt(at: Float64Array, index: number, after: boolean): number {
   return -1;
 }
 
+/**
+ * Round LM-C21: seconds from one instant (epoch ms) to a later one: on the
+ * calendar, or in working hours when the Timing view counts those (the
+ * shared "Count working hours only" setting).
+ */
+export type SpanMeasure = (start: number, end: number) => number;
+const calendar: SpanMeasure = (start, end) => (end - start) / 1000;
+
 /** Round LM-C20: the time from the case's step before to event `index` (or from it to the next step), in seconds; NaN when there is none or the times run backwards. */
-function waitAt(at: Float64Array, index: number, after: boolean): number {
+function waitAt(at: Float64Array, index: number, after: boolean, measure: SpanMeasure = calendar): number {
   const other = neighbourAt(at, index, after);
   if (other < 0) return NaN;
-  const seconds = (after ? at[other] - at[index] : at[index] - at[other]) / 1000;
-  return seconds >= 0 ? seconds : NaN;
+  const [start, end] = after ? [at[index], at[other]] : [at[other], at[index]];
+  if (end < start) return NaN;
+  return measure === calendar ? (end - start) / 1000 : measure(start, end);
 }
 
-const caseDurations = (traces: readonly Trace[]) => traces.map((trace) => {
+const caseDurations = (traces: readonly Trace[], measure: SpanMeasure = calendar) => traces.map((trace) => {
   const span = caseSpan(trace);
-  return span ? (span.last - span.first) / 1000 : null;
+  return span ? measure === calendar ? (span.last - span.first) / 1000 : measure(span.first, span.last) : null;
 });
 
 /**
@@ -151,8 +162,8 @@ const caseDurations = (traces: readonly Trace[]) => traces.map((trace) => {
  * shown (after filters), so the figures follow them.
  */
 export function attributeBreakdowns(traces: readonly Trace[], options: BreakdownOptions = {}): AttributeBreakdown[] {
-  const { key: only, activity } = options;
-  const durations = caseDurations(traces);
+  const { key: only, activity, measure = calendar } = options;
+  const durations = caseDurations(traces, measure);
   // Round LM-C19: one map per level, keyed by the column's name (no key text built per event), each
   // column remembering the case it last counted and its last value (a region written on every event of
   // a case is looked up once per case), and values counted without their durations, which only the
@@ -171,9 +182,14 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
     if (tally.lastCase !== index) { tally.lastCase = index; tally.cases += 1; }
   };
   traces.forEach((trace, index) => {
-    const size = trace.events.length;
+    let size = trace.events.length;
     const caseAttributes = trace.attributes;
-    if (activity === undefined && caseAttributes) for (const key in caseAttributes) {
+    // Round LM-C21: on one step, a case attribute counts the cases with that step (and its events).
+    if (activity !== undefined && caseAttributes) {
+      size = 0;
+      for (const event of trace.events) if (event.activity === activity) size += 1;
+    }
+    if ((activity === undefined || size > 0) && caseAttributes) for (const key in caseAttributes) {
       const value = caseAttributes[key];
       if (value === null || value === undefined || value === "" || key === "concept:name" || (only !== undefined && key !== only)) continue;
       let target = caseColumns.get(key);
@@ -210,14 +226,14 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
     const perCase = entry.level === "case" || !entry.varies;
     const idLike = numeric && perCase && tallies.length >= 0.9 * entry.cases && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
     let values: AttributeValueRow[] = [], more: AttributeBreakdown["more"] = null, datePeriod: DatePeriod | undefined;
-    if (numeric && !idLike && tallies.length > 12) values = numberBands(key, entry.level, tallies.map(([value, tally]) => [Number(value), tally]), traces, durations, activity);
-    else if (dates) ({ values, more, period: datePeriod } = datePeriods(key, entry.level, tallies.map(([value]) => value), traces, durations, activity));
+    if (numeric && !idLike && tallies.length > 12) values = numberBands(key, entry.level, tallies.map(([value, tally]) => [Number(value), tally]), traces, durations, activity, measure);
+    else if (dates) ({ values, more, period: datePeriod } = datePeriods(key, entry.level, tallies.map(([value]) => value), traces, durations, activity, measure));
     else if (!many) {
       tallies.sort((a, b) => b[1].cases - a[1].cases || b[1].events - a[1].events || (a[0] < b[0] ? -1 : 1));
       const listed = tallies.slice(0, BREAKDOWN_VALUES);
       // Durations of the values listed only, in one more pass over the column.
       const slot = new Map(listed.map(([value], index) => [value, index]));
-      const groups = groupTallies(key, entry.level, listed.length, (text) => slot.get(text) ?? null, traces, durations, activity);
+      const groups = groupTallies(key, entry.level, listed.length, (text) => slot.get(text) ?? null, traces, durations, activity, measure);
       values = withDurations(listed.map(([value], index) => ({ label: value, value, ...groups.tallies[index] })), groups.sorted);
       if (tallies.length > BREAKDOWN_VALUES) more = { values: tallies.length - BREAKDOWN_VALUES, cases: tallies.slice(BREAKDOWN_VALUES).reduce((sum, [, tally]) => sum + tally.cases, 0) };
     }
@@ -235,7 +251,7 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
  * A case with values in two bands (a column that changes within cases)
  * counts in each.
  */
-function numberBands(key: string, level: "case" | "event", values: Array<[number, Tally]>, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number): AttributeValueRow[] {
+function numberBands(key: string, level: "case" | "event", values: Array<[number, Tally]>, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number, measure: SpanMeasure = calendar): AttributeValueRow[] {
   values.sort((a, b) => a[0] - b[0]);
   const total = values.reduce((sum, [, tally]) => sum + tally.cases, 0);
   const bounds: Array<[number, number]> = [];
@@ -254,7 +270,7 @@ function numberBands(key: string, level: "case" | "event", values: Array<[number
     for (let index = 0; index < bounds.length; index++) if (value <= bounds[index][1]) return index;
     return bounds.length - 1;
   };
-  const groups = groupTallies(key, level, bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null, traces, durations, activity);
+  const groups = groupTallies(key, level, bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null, traces, durations, activity, measure);
   return withDurations(bounds.map(([min, max], index) => ({
     label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
     value: `${min}..${max}`, band: { min, max }, ...groups.tallies[index],
@@ -277,7 +293,7 @@ function withDurations(rows: AttributeValueRow[], sorted: readonly Float64Array[
  * a value's group, or null for none): a case with values in two groups
  * counts in each, once.
  */
-function groupTallies(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number) {
+function groupTallies(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number, measure: SpanMeasure = calendar) {
   const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[] }));
   // Round LM-C19: each value's group read once (an amount is written on every event of its case).
   const known = new Map<string, number | null>();
@@ -297,13 +313,19 @@ function groupTallies(key: string, level: "case" | "event", size: number, groupO
     // Round LM-C20: on one step's view, the waits around the step's first time in the case with the value.
     if (trace && position >= 0) {
       const at = eventTimes(trace);
-      const before = waitAt(at, position, false), after = waitAt(at, position, true);
+      const before = waitAt(at, position, false, measure), after = waitAt(at, position, true, measure);
       if (!Number.isNaN(before)) tally.before.push(before);
       if (!Number.isNaN(after)) tally.after.push(after);
     }
   };
   traces.forEach((trace, index) => {
-    if (level === "case") take(trace.attributes?.[key], trace.events.length, index);
+    if (level === "case" && activity === undefined) take(trace.attributes?.[key], trace.events.length, index);
+    else if (level === "case") {
+      // Round LM-C21: a case attribute on one step: the cases with the step, the waits around its first time.
+      let first = -1, events = 0;
+      trace.events.forEach((event, position) => { if (event.activity === activity) { events += 1; if (first < 0) first = position; } });
+      if (first >= 0) take(trace.attributes?.[key], events, index, trace, first);
+    }
     else if (activity === undefined) for (const event of trace.events) take(event.attributes?.[key], 1, index);
     else trace.events.forEach((event, position) => { if (event.activity === activity) take(event.attributes?.[key], 1, index, trace, position); });
   });
@@ -316,7 +338,7 @@ function groupTallies(key: string, level: "case" | "event", size: number, groupO
       for (const item of sorted[index]) sum += item;
       return {
         cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null,
-        ...(activity !== undefined && level === "event" ? { before: typical(tally.before), after: typical(tally.after) } : {}),
+        ...(activity !== undefined ? { before: typical(tally.before), after: typical(tally.after) } : {}),
       };
     }),
     sorted,
@@ -361,7 +383,7 @@ export const PERIOD_KEEP_VALUES = 2_000;
  * by month, or by quarter past three years, or by year past ten, in time
  * order: how many cases were due each month, and how long they took.
  */
-function datePeriods(key: string, level: "case" | "event", texts: readonly string[], traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number): { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period: DatePeriod | undefined } {
+function datePeriods(key: string, level: "case" | "event", texts: readonly string[], traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number, measure: SpanMeasure = calendar): { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period: DatePeriod | undefined } {
   // Slashed dates are day first when any first number is past 12 (31/12/2024).
   const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
   const months = new Map<string, number>();
@@ -392,7 +414,7 @@ function datePeriods(key: string, level: "case" | "event", texts: readonly strin
   const tallies = groupTallies(key, level, groups.length, (text) => {
     const index = months.get(text);
     return index === undefined ? null : slot.get(startOf(index))!;
-  }, traces, durations, activity);
+  }, traces, durations, activity, measure);
   const values = withDurations(groups.map((start, group) => ({
     label: datePeriodLabel(Math.floor(start / 12), (start % 12) + 1, period),
     value: `${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, "0")}/${period}`,
@@ -403,7 +425,7 @@ function datePeriods(key: string, level: "case" | "event", texts: readonly strin
   let more: AttributeBreakdown["more"] = null;
   if (others.length) {
     const other = new Set(others);
-    const [tally] = groupTallies(key, level, 1, (text) => other.has(text) ? 0 : null, traces, durations, activity).tallies;
+    const [tally] = groupTallies(key, level, 1, (text) => other.has(text) ? 0 : null, traces, durations, activity, measure).tallies;
     more = { values: others.length, cases: tally.cases };
   }
   return { values, more, period };
@@ -445,7 +467,7 @@ export function dateWall(text: string, dayFirst = false): number | null {
  * Null when the column is not one date per case, or when the dates mostly
  * fall before the cases start (a contract start, a birth date: not deadlines).
  */
-export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">): AttributeValueRow[] | null {
+export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, measure: SpanMeasure = calendar): AttributeValueRow[] | null {
   if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
   const clock = logClock(traces);
   const texts: Array<string | null> = traces.map((trace) => {
@@ -469,7 +491,7 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
     // Due before the day the case started.
     if (due < startWall - (startWall % 86_400_000)) before += 1;
     const group = groups[endWall > due ? 1 : 0];
-    group.ids.push(trace.case_id); group.events += trace.events.length; group.durations.push((last - first) / 1000);
+    group.ids.push(trace.case_id); group.events += trace.events.length; group.durations.push(measure(first, last));
     // Whole seconds past the date (a date alone ends a millisecond before the next midnight).
     if (endWall > due) group.late.push(Math.floor((endWall - due) / 1000));
   });
@@ -597,10 +619,11 @@ function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequ
  * most events first, to read the column for one step ("which team does
  * Approve").
  */
-export function columnSteps(traces: readonly Trace[], key: string): Array<{ activity: number; events: number }> {
+export function columnSteps(traces: readonly Trace[], key: string, level: "case" | "event" = "event"): Array<{ activity: number; events: number }> {
   const counts = new Map<number, number>();
   for (const trace of traces) for (const event of trace.events) {
-    const value = event.attributes?.[key];
+    // Round LM-C21: a case attribute (XES trace attribute) is on every step of its case.
+    const value = level === "case" ? trace.attributes?.[key] : event.attributes?.[key];
     if (value !== undefined && value !== null && value !== "") counts.set(event.activity, (counts.get(event.activity) ?? 0) + 1);
   }
   return [...counts].map(([activity, events]) => ({ activity, events })).sort((a, b) => b.events - a.events || a.activity - b.activity);
@@ -831,7 +854,23 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
     found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare, row });
   };
   const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
+  // Round LM-C21: columns (and steps) whose values none of these cases has hold exactly the cases
+  // left out: the filter left out (or kept) by that column. Its other values now hold all their cases
+  // here, which says only that the filter worked ("Finance on Approve: 86% of these, 0% of the other
+  // 894" once Risk's approvals are left out).
+  const emptied = new Set<string>();
+  const filteredBy = (id: string, values: Map<string, number> | undefined, here: (value: string) => boolean) => {
+    if (!values) return;
+    let gone = 0;
+    for (const [value, cases] of values) if (!here(value)) gone += cases;
+    if (gone > 0 && gone === whole.cases - total) emptied.add(id);
+  };
   for (const entry of breakdowns) {
+    const column = whole.columns.get(`${entry.level}:${entry.key}`);
+    if (column && column.perCase && entry.distinct < column.values.size && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.more) {
+      const present = new Set(entry.values.map((row) => row.value));
+      filteredBy(`${entry.level}:${entry.key}:`, column.values, (value) => present.has(value));
+    }
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, row.cases, wholeCases(whole, entry, row), row);
   }
   // Each step of a column that changes within cases (which team did Approve).
@@ -840,6 +879,8 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
     const name = activities[step] ?? `step ${step + 1}`;
     // Too many values on a step to be read (an id per event) are not compared.
     if (values.size > BREAKDOWN_VALUES * 4) continue;
+    const wholeValues = whole.steps.get(key)?.get(step);
+    if (wholeValues && values.size < wholeValues.size) filteredBy(`event:${key}:${step}`, wholeValues, (value) => values.has(value));
     for (const [value, cases] of values) consider(key, "event", step, `${key} “${value}” on “${name}”`, value, cases, whole.steps.get(key)?.get(step)?.get(value) ?? 0, stepRow(value, cases));
   }
   // A value written on one step only ("Risk" approves, nothing else) is named once, with its step.
@@ -848,8 +889,9 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
   // say one thing: the more common one is named, the other left out.
   const complement = (item: StandOut) => item.share < item.wholeShare && found.some((other) => other !== item && other.key === item.key && other.level === item.level
     && other.step === item.step && other.share > other.wholeShare && other.cases + item.cases === total && other.wholeCases + item.wholeCases === whole.cases);
+  const leftOver = (item: StandOut) => item.cases === item.wholeCases && emptied.has(`${item.level}:${item.key}:${item.step ?? ""}`);
   return found
-    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item))
+    .filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(`${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.wholeCases}`)) && !complement(item) && !leftOver(item))
     .sort((a, b) => Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
     .sort((a, b) => Number(b.share > b.wholeShare) - Number(a.share > a.wholeShare) || Math.abs(b.share - b.wholeShare) - Math.abs(a.share - a.wholeShare));
@@ -883,6 +925,15 @@ export interface DurationStandOut {
   othersMedian: number;
   /** Round LM-C20: the row a Keep in the stand-out's line sends. */
   row: AttributeValueRow;
+  /**
+   * Round LM-C21: the other cases are only those with the step too (a value
+   * on a step some cases skip: "with “Escalate”") or with the column (one
+   * only some cases carry: "with a reason"), so a rare step's cases are not
+   * named only for going through it.
+   */
+  among?: string;
+  /** Round LM-C21: other columns with the same cases and durations, named once in this line. */
+  also?: string[];
 }
 
 /** The q-quantile of a sorted array (the median as `median` reads it). */
@@ -957,10 +1008,14 @@ type Compared = { key: string; level: "case" | "event"; step: number | null; med
 function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => string, parts: ReadonlyMap<T, Float64Array>, allOf: (item: T) => Float64Array, disjoint: (item: T) => boolean): T[] {
   const gap = (item: T) => item.median - item.othersMedian;
   const leads = new Map<string, T>();
+  // Round LM-C21: of two gaps within 5 % of each other, the one Mood's test puts further apart leads
+  // (in working hours, Partner's 8.0 h against 4.0 h and Phone's 4.0 h against 8.0 h are one gap).
+  const score = (item: T) => { const part = parts.get(item); return part ? moodScore(allOf(item), part) : 0; };
   for (const item of found) {
     if (!disjoint(item)) continue;
     const lead = leads.get(group(item));
-    if (!lead || Math.abs(gap(item)) > Math.abs(gap(lead))) leads.set(group(item), item);
+    const size = Math.abs(gap(item)), leadSize = lead ? Math.abs(gap(lead)) : 0;
+    if (!lead || (Math.abs(size - leadSize) <= 0.05 * Math.max(size, leadSize) ? score(item) > score(lead) : size > leadSize)) leads.set(group(item), item);
   }
   return found.filter((item) => {
     const lead = disjoint(item) ? leads.get(group(item)) : undefined;
@@ -982,29 +1037,47 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
  * change within cases are read per step ("Team “Risk” on “Approve”"); a value
  * written on one step only is named once, with its step.
  */
-export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5): DurationStandOut[] {
-  const all = Float64Array.from(caseDurations(traces).filter((value): value is number => value !== null)).sort();
+export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): DurationStandOut[] {
+  const all = Float64Array.from(caseDurations(traces, measure).filter((value): value is number => value !== null)).sort();
   if (all.length < 2 * DURATION_CASES) return [];
   const found: DurationStandOut[] = [];
   const parts = new Map<DurationStandOut, Float64Array>();
-  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined, row: AttributeValueRow) => {
+  const bases = new Map<DurationStandOut, Float64Array>();
+  const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined, row: AttributeValueRow, base = all, among?: string) => {
     // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
-    const compared = part && apart(all, part) ? compareMedians(all, part) : null;
+    const compared = part && apart(base, part) ? compareMedians(base, part) : null;
     if (!compared) return;
-    const item = { key, level, step, label, value, ...compared, row };
-    found.push(item); parts.set(item, part!);
+    const item: DurationStandOut = { key, level, step, label, value, ...compared, row, ...(base !== all && among ? { among } : {}) };
+    found.push(item); parts.set(item, part!); bases.set(item, base);
   };
   const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
   for (const entry of breakdowns) {
-    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row);
+    // Round LM-C21: a column only some cases carry (one value per case, every value listed) is read
+    // against the other cases that carry it.
+    let base = all;
+    if ((entry.level === "case" || entry.perCase) && !entry.more && entry.values.length > 0 && entry.cases < all.length) {
+      const lists = entry.values.map((row) => rowDurations.get(row) ?? new Float64Array());
+      const size = lists.reduce((sum, list) => sum + list.length, 0);
+      if (size < all.length) {
+        const merged = new Float64Array(size);
+        let at = 0;
+        for (const list of lists) { merged.set(list, at); at += list.length; }
+        base = merged.sort();
+      }
+    }
+    for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with a ${entry.key}`);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
-  for (const [key, bySteps] of stepDurations(traces, varying)) for (const [step, values] of bySteps) {
+  const { byKey, withStep } = stepDurations(traces, varying, measure);
+  for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
     if (values.size > BREAKDOWN_VALUES * 4) continue;
     const name = activities[step] ?? `step ${step + 1}`;
+    // Round LM-C21: against the other cases with the step (all of them when every case has it).
+    const stepCases = withStep.get(step);
+    const base = stepCases && stepCases.length < all.length ? Float64Array.from(stepCases).sort() : all;
     for (const [value, durations] of [...values].sort((a, b) => b[1].length - a[1].length).slice(0, BREAKDOWN_VALUES)) {
-      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort(), stepRow(value, durations.length));
+      consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort(), stepRow(value, durations.length), base, `with “${name}”`);
     }
   }
   // A value written on one step only is named once, with its step.
@@ -1016,7 +1089,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
     && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   const perCase = new Set(breakdowns.filter((entry) => entry.level === "case" || entry.perCase).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
-  return withoutEchoes(kept, (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, () => all,
+  return withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
     // A column read on one step (its first value there) or one value per case: no case has two of its values.
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
@@ -1028,15 +1101,23 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
  * Round LM-C19: the durations of the cases per (event column, step, value),
  * each case once per value a step had. Only for columns in `keys`.
  */
-function stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>): Map<string, Map<number, Map<string, number[]>>> {
+function stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, measure: SpanMeasure): { byKey: Map<string, Map<number, Map<string, number[]>>>; withStep: Map<number, number[]> } {
   const result = new Map<string, Map<number, Map<string, number[]>>>();
-  if (keys.size === 0) return result;
-  const durations = caseDurations(traces);
+  // Round LM-C21: the durations of the cases with each step, each case once.
+  const withStep = new Map<number, number[]>();
+  if (keys.size === 0) return { byKey: result, withStep };
+  const durations = caseDurations(traces, measure);
   const last = new Map<Map<string, number[]>, Map<string, number>>();
+  const lastStep = new Map<number, number>();
   traces.forEach((trace, index) => {
     const duration = durations[index];
     if (duration === null) return;
     for (const event of trace.events) {
+      if (lastStep.get(event.activity) !== index) {
+        lastStep.set(event.activity, index);
+        const list = withStep.get(event.activity);
+        if (list) list.push(duration); else withStep.set(event.activity, [duration]);
+      }
       const attributes = event.attributes;
       if (!attributes) continue;
       for (const key in attributes) {
@@ -1054,7 +1135,28 @@ function stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>): Map
       }
     }
   });
-  return result;
+  return { byKey: result, withStep };
+}
+
+const withAlso = (item: { label: string; also?: string[] }) => item.also ? `${item.label} (also ${item.also.join(", ")})` : item.label;
+
+/**
+ * Round LM-C21: values of different columns that hold the same cases (a
+ * deadline and a planned end written alike, "deadline in December 2010" and
+ * "enddate_planned in December 2010") are one finding: the first is named,
+ * the others listed in its line.
+ */
+function sameCasesOnce<T extends { key: string; level: "case" | "event"; label: string; cases: number; median: number; others: number; othersMedian: number; also?: string[] }>(items: T[], where: (item: T) => string = () => ""): T[] {
+  const first = new Map<string, T>();
+  const out: T[] = [];
+  for (const item of items) {
+    const id = `${where(item)}\u0000${item.cases}\u0000${item.median}\u0000${item.others}\u0000${item.othersMedian}`;
+    const lead = first.get(id);
+    if (lead && lead.key !== item.key) { (lead.also ??= []).push(item.label); continue; }
+    if (!lead) first.set(id, item);
+    out.push(item);
+  }
+  return out;
 }
 
 /** Round LM-C19: the longer and shorter cases' values as a sheet (durations in hours). */
@@ -1064,8 +1166,11 @@ export function durationStandOutTable(items: readonly DurationStandOut[]): Sheet
     columns: [
       { header: "Value" }, { header: "Cases with it", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" }, { header: "Longer or shorter" },
+      // Round LM-C21: which cases the value was compared with.
+      { header: "Compared with" },
     ],
-    rows: items.map((item) => [item.label, item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
+    rows: items.map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
+      item.among ? `the other cases ${item.among}` : "the other cases"]),
   };
 }
 
@@ -1096,6 +1201,8 @@ export interface WaitStandOut {
   othersMedian: number;
   /** The row a Keep in the stand-out's line sends. */
   row: AttributeValueRow;
+  /** Round LM-C21: other columns with the same cases and waits, named once in this line. */
+  also?: string[];
 }
 
 /**
@@ -1106,8 +1213,19 @@ export interface WaitStandOut {
  * few cases; this also spares sorting the values that do not differ.
  */
 function apart(all: Float64Array, part: ArrayLike<number>): boolean {
+  return moodScore(all, part) >= 3;
+}
+
+/**
+ * Round LM-C21: how far apart `part` is from the rest by Mood's median test,
+ * in standard errors (0 when too few). Waits counted in working hours gather
+ * on a few values (4.0 and 8.0 working hours), so two values of one column can
+ * lie the same median gap from the rest; this says which one splits the
+ * cases more cleanly.
+ */
+function moodScore(all: Float64Array, part: ArrayLike<number>): number {
   const size = part.length, rest = all.length - size;
-  if (size < DURATION_CASES || rest < DURATION_CASES) return false;
+  if (size < DURATION_CASES || rest < DURATION_CASES) return 0;
   const middle = median(all)!;
   // Waits above the median of all: in `all` by binary search, in `part` by counting.
   let low = 0, high = all.length;
@@ -1117,7 +1235,7 @@ function apart(all: Float64Array, part: ArrayLike<number>): boolean {
   for (let index = 0; index < size; index++) if (part[index] > middle) partAbove++;
   const share = above / all.length;
   const error = Math.sqrt(share * (1 - share) * (1 / size + 1 / rest));
-  return error > 0 && Math.abs(partAbove / size - (above - partAbove) / rest) >= 3 * error;
+  return error > 0 ? Math.abs(partAbove / size - (above - partAbove) / rest) / error : 0;
 }
 
 /** Round LM-C20: where a wait is, in words ("from “Check credit” to “Approve”", "from “Approve” to the next step"). */
@@ -1140,7 +1258,7 @@ const WAIT_STEP_VALUES = BREAKDOWN_VALUES * 4;
  * values that split the cases are named once; longest gaps first, longer
  * before shorter.
  */
-export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5): WaitStandOut[] {
+export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): WaitStandOut[] {
   const perCase = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked);
   const lookups = perCase.map((entry) => {
     const exact = new Map(entry.values.map((row, index) => [row.value, index]));
@@ -1189,7 +1307,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
       if (step >= seen.length) { const grown = new Int32Array(Math.max(step + 1, seen.length * 2)).fill(-1); grown.set(seen); seen = grown; }
       if (seen[step] === index) continue;
       seen[step] = index;
-      const before = waitAt(at, position, false);
+      const before = waitAt(at, position, false, measure);
       if (!Number.isNaN(before)) {
         push(allBefore, step, before);
         if (perCase.length) {
@@ -1199,7 +1317,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
         }
       }
       if (varying.size === 0) continue;
-      const after = waitAt(at, position, true);
+      const after = waitAt(at, position, true, measure);
       if (!Number.isNaN(after)) push(allAfter, step, after);
       const attributes = event.attributes;
       if (!attributes) continue;
@@ -1263,7 +1381,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const picked = withoutEchoes(found.filter((item) => !complement(item)), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
+  const picked = withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), (item) => `${item.step}:${item.direction}`), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
     (item) => allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
@@ -1316,6 +1434,15 @@ export function waitStandOutTable(items: readonly WaitStandOut[], activities: re
       { header: "Value" }, { header: "Wait" }, { header: "Cases with it", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" },
       { header: "Other cases", kind: "count" }, { header: "Their median wait (hours)", kind: "hours" }, { header: "Longer or shorter" },
     ],
-    rows: items.map((item) => [item.label, waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
+    rows: items.map((item) => [withAlso(item), waitWords(item, activities), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter"]),
   };
+}
+
+/**
+ * Round LM-C21: a sheet whose durations were counted in working hours says so
+ * in its headers ("Median case duration (working hours)"); the time past a
+ * due date stays on the calendar.
+ */
+export function inWorkingHours(table: SheetTable): SheetTable {
+  return { ...table, columns: table.columns.map((column) => column.kind === "hours" && !/past the date/u.test(column.header) ? { ...column, header: column.header.replace(/\(hours\)$/u, "(working hours)") } : column) };
 }

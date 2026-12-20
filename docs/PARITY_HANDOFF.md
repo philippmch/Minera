@@ -16445,6 +16445,60 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C21, the import/filter/statistics/export line after LM-C20 (run
+beside LX), walked with Playwright (Berlin time zone, German locale) on
+LM-C18's order logs (orders_lmc18.csv, 3,000 cases; big_lmc18.csv, 100,000
+cases) and pm4py's receipt.xes and roadtraffic100traces.xes. LM-C20 CI at the
+start: parity, frontend and Python green, natives running.
+
+- Cases by attribute in working hours. With "Count working hours only" on
+  (Timing, Process map), the case list below already counted working time
+  but the panel above it did not: Partner orders looked a day longer because
+  they come in on Fridays. Durations, the step view's waits, the longer and
+  shorter cases and the waits stand-outs now count the shared schedule
+  (`SpanMeasure` through `attributeBreakdowns({ measure })`,
+  `durationStandOuts(..., measure)`, `waitStandOuts(..., measure)`,
+  `dueDateRows(..., measure)`), shown as "wh"/"wd" like the case list, with
+  the schedule in the hint; the sheets say "(working hours)"
+  (`inWorkingHours`); the time past a due date stays on the calendar. On
+  orders_lmc18: Risk 2.0 wd from Approve to Ship against 4.1 wh, Partner
+  8.0 wh against 4.0 wh. 100,000 cases: waits 0.5 -> 0.9 s in working time.
+- One gap named once when waits tie. Working hours gather on a few values,
+  so Partner's 8.0 h against 4.0 h and Phone's 4.0 h against 8.0 h were the
+  same gap and the first listed led `withoutEchoes`: Phone and Web were named
+  "shorter" beside Partner. Gaps within 5 % now let Mood's test (`moodScore`,
+  how cleanly the value splits the cases) pick the lead.
+- Leave out in the line. Every stand-out has Leave out beside Keep.
+- Leaving out no longer reads as a finding. After leaving out Risk's
+  approvals, "Team “Finance” on “Approve”: 86% of these, 0% of the other 894"
+  was named. A column (or step) whose missing values hold exactly the cases
+  left out is the filter's own: its values holding all their cases here are
+  not named (`standOuts`, `filteredBy`).
+- Case attributes on a step. An XES trace attribute (receipt's department,
+  channel, responsible) can be read on one step too, with "Before it" and
+  "To the next step" per value (`columnSteps(..., "case")`, `groupTallies`
+  at the step's first time); Keep / Leave out there pick cases by the value
+  (the step's share of all cases is not counted for case attributes).
+- A value on a step some cases skip. On receipt.xes the longer cases were all
+  "org:group “EMPTY” on “T14 …”: 20.9d, the other cases 42.8m": cases going
+  through a rare step are long whatever its value. A value on a step is now
+  compared with the other cases with that step ("the other cases with “T14
+  …” 3.9d (26)"), and a column only some cases carry with the other cases
+  carrying it ("with a group"); `among` on the item, "Compared with" in the
+  sheet.
+- Same cases named once. receipt's deadline and enddate_planned are written
+  alike: "deadline in December 2010 (also enddate_planned in December 2010)"
+  (`sameCasesOnce`, durations and waits; in the sheets too).
+
+Checks: vitest 11,270/11,270 incl. `tests/usability-lmc21.test.ts` (13;
+LM-C19's sheet test gained the "Compared with" column), tsc clean. No C++
+change. Harness: `review-harness/round-lm-c21/round-lm-c21.tgz`.
+
+Ideas for LM-C22: per-step deadlines (a planned date per step); the working
+hours switch in the Event log itself (now only Timing and the Process map
+turn it on); a step that only some cases have read as a stand-out of its own
+("cases through T14 take 20 days").
+
 Round LM-C20, the import/filter/statistics/export line after LM-C19 (run
 beside LX), walked with Playwright (Berlin time zone, German locale) on
 LM-C18's order logs (orders_lmc18.csv, 3,000 cases; big_lmc18.csv, 100,000

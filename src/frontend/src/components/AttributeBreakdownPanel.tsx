@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdowns, breakdownTable, columnSteps, dueDateRows, dueDateTable, durationStandOuts, durationStandOutTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
-  otherCases, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
+  inWorkingHours, otherCases, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
   type WholeLogCounts, type WholeShares,
 } from "../attribute-breakdown";
 import { formatDuration, type Trace } from "../types";
+import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -32,7 +33,7 @@ const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case 
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId }: {
+export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working }: {
   traces: readonly Trace[];
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
@@ -43,8 +44,15 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   onFilter?: (request: BreakdownFilterRequest) => void;
   busy?: boolean;
   fileBase?: string;
+  /**
+   * Round LM-C21: durations and waits in working hours, as the Timing view,
+   * the Process map and the case list below count them when asked to.
+   */
+  working?: { schedule: WorkingSchedule; words: string };
 }) {
-  const breakdowns = useMemo(() => attributeBreakdowns(traces), [traces]);
+  const measure = working?.schedule.measure;
+  const breakdowns = useMemo(() => attributeBreakdowns(traces, { measure }), [traces, measure]);
+  const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : formatDuration(seconds ?? null);
   // Round LM-C18: the log as opened is counted once, so its filtered views say how common each value is in all cases.
   // Counted when the browser is idle after the panel shows (half a second on 100,000 cases), or at once when a Keep comes first.
   const countsWhole = !filtered && wholeId !== undefined && traces.length > 0;
@@ -64,22 +72,22 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const outstanding = useMemo(() => all ? standOuts(traces, breakdowns, all, activities) : [], [all, traces, breakdowns, activities]);
   // Round LM-C19: the values whose cases take notably longer or shorter than the others, worked out
   // once the table shows (0.2 s on 100,000 cases).
-  const [slower, setSlower] = useState<{ traces: readonly Trace[]; items: DurationStandOut[] } | null>(null);
+  const [slower, setSlower] = useState<{ traces: readonly Trace[]; breakdowns: readonly AttributeBreakdown[]; items: DurationStandOut[] } | null>(null);
   useEffect(() => {
-    if (slower?.traces === traces) return;
-    const handle = window.setTimeout(() => setSlower({ traces, items: durationStandOuts(traces, breakdowns, activities) }), 0);
+    if (slower?.breakdowns === breakdowns) return;
+    const handle = window.setTimeout(() => setSlower({ traces, breakdowns, items: durationStandOuts(traces, breakdowns, activities, 5, measure) }), 0);
     return () => window.clearTimeout(handle);
   }, [traces, breakdowns, activities]); // eslint-disable-line react-hooks/exhaustive-deps
-  const longer = slower?.traces === traces ? slower.items : null;
+  const longer = slower?.breakdowns === breakdowns ? slower.items : null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
-  const [waiting, setWaiting] = useState<{ traces: readonly Trace[]; items: WaitStandOut[] } | null>(null);
+  const [waiting, setWaiting] = useState<{ breakdowns: readonly AttributeBreakdown[]; items: WaitStandOut[] } | null>(null);
   useEffect(() => {
-    if (waiting?.traces === traces || slower?.traces !== traces) return;
-    const handle = window.setTimeout(() => setWaiting({ traces, items: waitStandOuts(traces, breakdowns, activities) }), 0);
+    if (waiting?.breakdowns === breakdowns || slower?.breakdowns !== breakdowns) return;
+    const handle = window.setTimeout(() => setWaiting({ breakdowns, items: waitStandOuts(traces, breakdowns, activities, 5, measure) }), 0);
     return () => window.clearTimeout(handle);
   }, [traces, breakdowns, activities, slower]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waits = waiting?.traces === traces ? waiting.items : null;
+  const waits = waiting?.breakdowns === breakdowns ? waiting.items : null;
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
@@ -89,29 +97,33 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const setStep = (value: number | null) => { remembered.step = value; setStepState(value); };
   const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns[0];
   // Round LM-C20: a column with one value per case too, to read the waits around one step by its values.
-  const steps = useMemo(() => whole && whole.level === "event" && (!whole.perCase || (whole.values.length > 0 && !whole.dates)) ? columnSteps(traces, whole.key) : [], [traces, whole]);
+  // Round LM-C21: a case attribute (an XES trace attribute) too.
+  const steps = useMemo(() => whole && (whole.level === "event" && !whole.perCase || (whole.values.length > 0 && !whole.dates)) ? columnSteps(traces, whole.key, whole.level) : [], [traces, whole]);
   const stepShown = step !== null && steps.some((item) => item.activity === step) ? step : null;
-  const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown })[0] ?? null : null, [traces, whole, stepShown]);
+  const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown, measure })[0] ?? null : null, [traces, whole, stepShown, measure]);
   // Round LM-C17: a date per case read as a deadline (met or missed by the case's last event).
-  const due = useMemo(() => whole && whole.dates ? dueDateRows(traces, whole) : null, [traces, whole]);
+  const due = useMemo(() => whole && whole.dates ? dueDateRows(traces, whole, measure) : null, [traces, whole, measure]);
   if (breakdowns.length === 0 || !whole) return null;
   const entry = stepped ?? whole;
   const stepName = stepShown !== null ? activities[stepShown] ?? `step ${stepShown + 1}` : null;
   const total = traces.length;
-  const allOf = (row: AttributeValueRow) => all ? wholeCases(all, entry, row, stepShown) : null;
+  // A case attribute read on a step: the log as opened is not counted per step for it.
+  const caseOnStep = entry.level === "case" && stepShown !== null;
+  const allOf = (row: AttributeValueRow) => all && !caseOnStep ? wholeCases(all, entry, row, stepShown) : null;
   const wholeShares = (target: AttributeBreakdown, step: number | null): WholeShares | undefined => all ? { cases: all.cases, count: (row) => wholeCases(all, target, row, step) } : undefined;
   // Round LM-C17: on one step's view Keep and Leave out decide by that step's events only.
   const filterable = onFilter;
-  const send = (row: AttributeValueRow, keep: boolean) => { keepWhole(); onFilter?.({ key: entry.key, level: entry.level, keep, row, shown: traces, ...(stepName !== null && stepShown !== null ? { activity: stepName, activityIndex: stepShown } : {}) }); };
+  const send = (row: AttributeValueRow, keep: boolean) => { keepWhole(); onFilter?.({ key: entry.key, level: entry.level, keep, row, shown: traces, ...(stepName !== null && stepShown !== null && !caseOnStep ? { activity: stepName, activityIndex: stepShown } : {}) }); };
   const keepBlocked = (row: AttributeValueRow) => row.cases === total ? "Every case has it"
-    : row.band && stepName !== null ? `Ranges keep cases by a value on any step: pick “every step” to keep or leave out ${row.label}`
+    : row.band && stepName !== null && !caseOnStep ? `Ranges keep cases by a value on any step: pick “every step” to keep or leave out ${row.label}`
     : row.period && row.period.members.length > PERIOD_KEEP_VALUES ? `${count(row.period.members.length)} different dates in ${row.label}: too many to filter by (at most ${count(PERIOD_KEEP_VALUES)})` : null;
   // Round LM-C20: a stand-out's Keep, right in its line (the value, on its step when read on one).
   const stepOf = (step: number | null) => step !== null ? activities[step] ?? `step ${step + 1}` : null;
-  const keepStandOut = (item: { key: string; level: "case" | "event"; row: AttributeValueRow }, step: number | null) => {
+  // Round LM-C21: and its Leave out (a value that makes cases late, left out to see the rest).
+  const keepStandOut = (item: { key: string; level: "case" | "event"; row: AttributeValueRow }, step: number | null, keep = true) => {
     keepWhole();
     const name = stepOf(step);
-    onFilter?.({ key: item.key, level: item.level, keep: true, row: item.row, shown: traces, ...(name !== null && step !== null ? { activity: name, activityIndex: step } : {}) });
+    onFilter?.({ key: item.key, level: item.level, keep, row: item.row, shown: traces, ...(name !== null && step !== null ? { activity: name, activityIndex: step } : {}) });
   };
   const standOutKeep = (item: { key: string; level: "case" | "event"; row: AttributeValueRow; label: string }, step: number | null) => {
     if (!onFilter) return null;
@@ -120,10 +132,12 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
     const words = `${item.label.replace(/ on “[^”]*”$/u, "")}${step !== null ? ` on “${stepOf(step)}”` : ""}`;
     return (
       <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null}
-        title={blocked ?? `Keep only the cases with ${words}`} aria-label={`Keep the cases with ${words}`} onClick={() => keepStandOut(item, step)}>Keep</button></>
+        title={blocked ?? `Keep only the cases with ${words}`} aria-label={`Keep the cases with ${words}`} onClick={() => keepStandOut(item, step)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy || blocked !== null}
+          title={blocked ?? `Leave out the cases with ${words}`} aria-label={`Leave out the cases with ${words}`} onClick={() => keepStandOut(item, step, false)}>Leave out</button></>
     );
   };
-  const casesWith = (row: AttributeValueRow) => stepName !== null ? `cases where “${stepName}” had ${entry.key} ${valueText(row)}` : `cases with ${entry.key} ${valueText(row)}`;
+  const casesWith = (row: AttributeValueRow) => stepName !== null && !caseOnStep ? `cases where “${stepName}” had ${entry.key} ${valueText(row)}` : `cases with ${entry.key} ${valueText(row)}`;
   // A year of months reads whole.
   const shownRows = entry.datePeriod ? 12 : SHOWN;
   const valueText = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
@@ -134,7 +148,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : [])]} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
         )}
       </div>
       {all && (
@@ -167,7 +181,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
               <li key={`${item.level}:${item.key}:${item.step ?? ""}:${item.label}`}>
                 <button type="button" className="link-button" title={`Show ${item.key}${item.step !== null ? ` on “${activities[item.step] ?? `step ${item.step + 1}`}”` : ""}`}
                   onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
-                {": typically "}<strong>{formatDuration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {formatDuration(item.othersMedian)} ({count(item.others)})
+                {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+                {": typically "}<strong>{duration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {duration(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {standOutKeep(item, item.step)}
               </li>
@@ -181,9 +196,10 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
           <ul>
             {waits.map((item) => (
               <li key={`${item.level}:${item.key}:${item.step}:${item.direction}:${item.label}`}>
-                <button type="button" className="link-button" title={`Show ${item.key}${item.level === "event" ? ` on “${stepOf(item.step)}”` : ""}`}
-                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.level === "event" ? item.step : null); }}>{item.label}</button>
-                {": typically "}<strong>{formatDuration(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {formatDuration(item.othersMedian)} ({count(item.others)})
+                <button type="button" className="link-button" title={`Show ${item.key} on “${stepOf(item.step)}”`}
+                  onClick={() => { setPicked(`${item.level}:${item.key}`); setAll(false); setStep(item.step); }}>{item.label}</button>
+                {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+                {": typically "}<strong>{duration(item.median)}</strong> {waitWords(item, activities)} ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"} {duration(item.othersMedian)} ({count(item.others)})
                 <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
                 {standOutKeep(item, item.onStep ? item.step : null)}
               </li>
@@ -215,13 +231,14 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
       )}
       <p className="filters-hint">
         {stepName !== null
-          ? <>{entry.key} on “{stepName}”: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in the {count(entry.cases)} cases with that step. Each row counts the cases where “{stepName}” had the value; durations are of the whole case; “Before it” and “To the next step” are the typical waits around “{stepName}” (its first time in each case).</>
+          ? <>{entry.key} on “{stepName}”: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in the {count(entry.cases)} cases with that step. Each row counts the cases {caseOnStep ? "with the step and the value" : `where “${stepName}” had the value`}; durations are of the whole case; “Before it” and “To the next step” are the typical waits around “{stepName}” (its first time in each case).</>
           : <>{entry.key}: {count(entry.distinct)} different value{entry.distinct === 1 ? "" : "s"} in {count(entry.cases)} of {count(total)} cases ({scopeText(entry)})
             {entry.values.length > 0 && entry.values[0].band ? ", grouped into ranges of about as many cases each."
               : entry.datePeriod ? `, dates counted per ${entry.datePeriod} they fall in (as written, on their own clock).` : "."}
             {entry.values.length === 0 && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
             {steps.length > 1 && (entry.perCase ? " Pick a step to see how long each value waits around it." : " Pick a step to see which values it had, and how long each waits around it.")}</>}
-        {stepName !== null && onFilter && ` Keep and Leave out pick the cases by what “${stepName}” had.`}
+        {stepName !== null && onFilter && (caseOnStep ? ` Keep and Leave out pick the cases by their ${entry.key}, with or without “${stepName}”.` : ` Keep and Leave out pick the cases by what “${stepName}” had.`)}
+        {working && ` Durations and waits count working hours only (${working.words}; “wh” working hours, “wd” working days of ${Math.round(working.schedule.dayHours * 10) / 10} h), as Timing does.`}
       </p>
       {entry.values.length > 0 && (
         <div className="activity-table-scroll">
@@ -239,16 +256,16 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                   <ShareCell cases={row.cases} total={total} all={all ? allOf(row) : null} whole={all?.cases ?? 0} />
                   {all && <WholeShareCell cases={allOf(row)} whole={all.cases} />}
                   <td className="num">{count(row.events)}</td>
-                  <td className="num">{formatDuration(row.median)}</td>
-                  <td className="num">{formatDuration(row.mean)}</td>
-                  {stepName !== null && <><td className="num">{formatDuration(row.before ?? null)}</td><td className="num">{formatDuration(row.after ?? null)}</td></>}
+                  <td className="num">{duration(row.median)}</td>
+                  <td className="num">{duration(row.mean)}</td>
+                  {stepName !== null && <><td className="num">{duration(row.before ?? null)}</td><td className="num">{duration(row.after ?? null)}</td></>}
                   {filterable && (
                     <td className="attribute-breakdown-actions">
                       <button type="button" className="btn-ghost" disabled={busy || keepBlocked(row) !== null}
-                        title={keepBlocked(row) ?? `Keep only the ${count(row.cases)} ${casesWith(row)}`}
+                        title={keepBlocked(row) ?? `Keep only the ${caseOnStep ? "" : `${count(row.cases)} `}${casesWith(row)}`}
                         onClick={() => send(row, true)}>Keep</button>
                       <button type="button" className="btn-ghost" disabled={busy || keepBlocked(row) !== null}
-                        title={keepBlocked(row) ?? `Leave out the ${count(row.cases)} ${casesWith(row)}`}
+                        title={keepBlocked(row) ?? `Leave out the ${caseOnStep ? "" : `${count(row.cases)} `}${casesWith(row)}`}
                         onClick={() => send(row, false)}>Leave out</button>
                     </td>
                   )}
@@ -287,8 +304,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                     <td className="num">{count(row.cases)}</td>
                     <ShareCell cases={row.cases} total={total} all={all ? wholeCases(all, entry, row) : null} whole={all?.cases ?? 0} />
                     {all && <WholeShareCell cases={wholeCases(all, entry, row)} whole={all.cases} />}
-                    <td className="num">{formatDuration(row.median)}</td>
-                    <td className="num">{formatDuration(row.mean)}</td>
+                    <td className="num">{duration(row.median)}</td>
+                    <td className="num">{duration(row.mean)}</td>
                     <td className="num">{row.value === "after" ? formatDuration(row.lateBy ?? null) : "—"}</td>
                     {filterable && (
                       <td className="attribute-breakdown-actions">
