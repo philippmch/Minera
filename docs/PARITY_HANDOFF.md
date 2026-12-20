@@ -16398,6 +16398,84 @@ attributes; label split / link analysis answers; DuckDB copy; XES frame
 column typing; Declare's `frame_case_np_unique_groups`.
 
 
+Round LY, the forty-fifth usability round: big CSV logs read faster and
+every cell is smaller again (OCEL/performance line, beside LM-C23/C24).
+LX's CI run 50661364469: parity verifier, frontend and Python jobs green,
+the three native builds still running when LY started.
+
+- The CSV reader (`csv_event_log_importer.cpp`) took about 4.2 s of Road
+  Traffic Fines' open: building the rows 1.3 s, placing them into cases
+  1.2 s on one thread, typing the further columns 0.6 s, sorting 0.4 s.
+  Now about 3.0 s:
+  - `parse_csv_row` takes an unquoted field whole up to the next delimiter
+    (it pushed one character at a time and grew the list from empty) and
+    trims as a view; a quoted field decodes as before. Fuzzed against the
+    old function: 12 million rows of quotes, delimiters, spaces and line
+    ends, no difference. The batch import's trim pass rewrites only a field
+    with white space at either end (it copied every field).
+  - The kept rows' times are read on up to four threads before the rows are
+    placed (`detail::in_parallel_parts`, each worker in the column's
+    day-first scope; whether read_csv keeps the column as text is decided
+    first, once); the cases' events are ordered by time on four threads.
+  - Cases are sorted by an index and each moved once (a stable sort of
+    `Trace`s moved each about log2(cases) times), the case map uses
+    `try_emplace`, the cases and table rows are reserved, and the typed
+    case id and activity are written only where they differ from the cell.
+  - A blank further cell is one byte in `blank_cells` instead of an
+    `na_cells` entry (Road Traffic: four million entries of a string each);
+    `na_cells` keeps the NA spellings only (round IU's literal columns).
+  - `infer_reference_column(..., texts = false)` types a further column (and
+    a case: column) without printing every number again: those callers read
+    the kind and which cells are present, never the texts.
+- Every attribute and table cell is 24 bytes smaller: `NativeDate::value`
+  is a `HeapString` (event_log.hpp), one pointer to its own copy, so
+  `NativeAttributeValue` is 40 bytes instead of 64 whether it holds a date
+  or not. `EventAttribute` 152 -> 128 bytes, a table cell 160 -> 136.
+  - `HeapString` is CompactString's reading interface without the name
+    pool (never shared, compares by text, empty holds nothing). Its
+    constructors from strings are explicit, so a ternary between it and a
+    std::string reads it as `const std::string&` (no `.str()` needed, unlike
+    CompactString); assignment from strings stays implicit. Code that wrote
+    a date's text through a `std::string&` callback uses `value.edit(f)`
+    (the five workbench `attribute_strings` helpers); a `const std::string*`
+    to it is `&date.value.str()`.
+  - `NativeDate` has a constructor `NativeDate(text, resolution, zone)` in
+    place of aggregate initialization, so every `NativeDate{...}` reads as
+    before (syntax pass over all 995 sources: six sites to fix, all in core).
+- `NativeAttributeValue::next_identity` takes identities in blocks of 4,096
+  per thread instead of one atomic increment per value (the reader's
+  threads shared one counter's cache line for each of millions of cells).
+  Identities stay unique; only equality is ever read.
+- Plans (`mine_limits.hpp`) unchanged: they now overestimate a further
+  column by about 48 bytes an event and an empty cell by 24.
+
+Old -> new (one fresh server each, same answers byte for byte but the run
+id): Road Traffic Fines CSV open 9.5 -> 8.0-8.4 s ("Reading the event log"
+3.8-3.9 -> 2.85-2.9 s), held 2.42 -> 1.96 GB, peak 3.27 -> 2.85-3.1 GB;
+150,000 cases x 6 steps 10.2 -> 8.6 s (read 3.2 -> 2.6), held 1.15 ->
+1.06 GB; the same with five further columns 12.6 -> 12.2 s (read 4.7 ->
+3.9), held 2.56 -> 2.26 GB, peak 4.74 -> 4.34 GB; BPIC 2017 applications
+XES 24.2 -> 23.5 s, held 1.48 -> 1.44 GB (a date attribute's text is now
+behind its own pointer, so XES gains little).
+
+Checks: `minera_review_ly_tests` (sizes on libstdc++ x86-64: an attribute
+128 bytes, a table cell 136, a typed value 40, a date 24; HeapString reads,
+copies, moves, orders, edits, binds, prints and works in a ternary; dates
+built as before and held in attributes; CSV quoted fields, doubled quotes,
+text after a closing quote, literal quotes, padded and blank cells, an
+unterminated quote refused; 36,000 rows out of order in time and case
+sorted and typed; a literal column's blank cell); LW/LX size checks now "at
+most". Full build, ctest, fixture replay (2,673 answers).
+
+Next round (LZ): the reader's row building is still about 1 s (each row's
+fields are a vector of strings and the table row a fresh 2 KB block;
+glibc grows a thread's heap a page at a time); reading the records off the
+stream 0.2-0.3 s on one thread; the table still holds a whole cell for
+each blank (Road Traffic: four of its nine million cells); Temporal
+profile and transition system 2.1 s and Declare 1.1 s of Road Traffic's
+open; label split / link analysis answers; DuckDB copy; XES frame column
+typing; Declare's `frame_case_np_unique_groups`.
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

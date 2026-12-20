@@ -94,7 +94,7 @@ const std::string* timestamp_text(const Event& event,
   }
   if (!attribute || attribute->is_null) return nullptr;
   if (const auto* native = std::get_if<NativeDate>(&attribute->typed_value))
-    return &native->value;
+    return &native->value.str();
   return &attribute->value;
 }
 

@@ -711,6 +711,233 @@ class CompactString {
   std::uintptr_t bits_ = 0;
 };
 
+// A text kept behind one pointer (8 bytes instead of std::string's 32), its
+// own copy, never shared: CompactString's reading interface without its
+// name pool, for values that are seldom set but sit in every attribute's
+// typed value (round LY: a date's text, which made every attribute 24 bytes
+// larger whether it held a date or not). Empty holds no allocation.
+class HeapString {
+ public:
+  using size_type = std::string::size_type;
+  static constexpr size_type npos = std::string::npos;
+
+  HeapString() noexcept = default;
+  // Implicit like std::string's (round LX: attribute keys are built from
+  // strings everywhere). A ternary between a HeapString and a std::string
+  // is therefore ambiguous: write `.str()` on the HeapString side.
+  // Explicit, unlike CompactString's, so a ternary between a HeapString and
+  // a std::string reads the HeapString as its text.
+  explicit HeapString(const std::string& text) { assign(std::string_view(text)); }
+  explicit HeapString(std::string&& text) { assign(std::move(text)); }
+  explicit HeapString(std::string_view text) { assign(text); }
+  explicit HeapString(const char* text) { assign(std::string_view(text)); }
+  HeapString(const HeapString& other) : bits_(other.copy_bits()) {}
+  HeapString(HeapString&& other) noexcept : bits_(other.bits_) { other.bits_ = 0; }
+  HeapString& operator=(const HeapString& other) {
+    if (this != &other) reset(other.copy_bits());
+    return *this;
+  }
+  HeapString& operator=(HeapString&& other) noexcept {
+    if (this != &other) {
+      reset(other.bits_);
+      other.bits_ = 0;
+    }
+    return *this;
+  }
+  ~HeapString() { release(); }
+  HeapString& operator=(const std::string& text) {
+    assign(std::string_view(text));
+    return *this;
+  }
+  HeapString& operator=(std::string&& text) {
+    assign(std::move(text));
+    return *this;
+  }
+  HeapString& operator=(const char* text) {
+    assign(std::string_view(text));
+    return *this;
+  }
+  HeapString& operator=(std::string_view text) {
+    assign(text);
+    return *this;
+  }
+
+  [[nodiscard]] const std::string& str() const noexcept { return bits_ ? *text() : none(); }
+  operator const std::string&() const noexcept { return str(); }  // NOLINT
+  operator std::string_view() const noexcept { return str(); }    // NOLINT
+
+  [[nodiscard]] bool empty() const noexcept { return bits_ == 0; }
+  [[nodiscard]] std::size_t size() const noexcept { return bits_ ? text()->size() : 0; }
+  [[nodiscard]] std::size_t length() const noexcept { return size(); }
+  [[nodiscard]] const char* c_str() const noexcept { return str().c_str(); }
+  [[nodiscard]] const char* data() const noexcept { return str().data(); }
+  [[nodiscard]] auto begin() const noexcept { return str().begin(); }
+  [[nodiscard]] auto end() const noexcept { return str().end(); }
+  [[nodiscard]] auto rbegin() const noexcept { return str().rbegin(); }
+  [[nodiscard]] auto rend() const noexcept { return str().rend(); }
+  [[nodiscard]] char front() const { return str().front(); }
+  [[nodiscard]] char back() const { return str().back(); }
+  [[nodiscard]] char operator[](std::size_t index) const { return str()[index]; }
+  [[nodiscard]] char at(std::size_t index) const { return str().at(index); }
+  [[nodiscard]] std::size_t find(std::string_view text, std::size_t from = 0) const noexcept {
+    return str().find(text, from);
+  }
+  [[nodiscard]] std::size_t find(char c, std::size_t from = 0) const noexcept { return str().find(c, from); }
+  [[nodiscard]] std::size_t rfind(std::string_view text, std::size_t from = npos) const noexcept {
+    return str().rfind(text, from);
+  }
+  [[nodiscard]] std::size_t rfind(char c, std::size_t from = npos) const noexcept { return str().rfind(c, from); }
+  [[nodiscard]] std::size_t find_first_of(std::string_view chars, std::size_t from = 0) const noexcept {
+    return str().find_first_of(chars, from);
+  }
+  [[nodiscard]] std::size_t find_first_of(char c, std::size_t from = 0) const noexcept {
+    return str().find_first_of(c, from);
+  }
+  [[nodiscard]] std::size_t find_last_of(std::string_view chars, std::size_t from = npos) const noexcept {
+    return str().find_last_of(chars, from);
+  }
+  [[nodiscard]] std::size_t find_last_of(char c, std::size_t from = npos) const noexcept {
+    return str().find_last_of(c, from);
+  }
+  [[nodiscard]] std::size_t find_first_not_of(std::string_view chars, std::size_t from = 0) const noexcept {
+    return str().find_first_not_of(chars, from);
+  }
+  [[nodiscard]] std::size_t find_last_not_of(std::string_view chars, std::size_t from = npos) const noexcept {
+    return str().find_last_not_of(chars, from);
+  }
+  [[nodiscard]] std::string substr(std::size_t from = 0, std::size_t count = std::string::npos) const {
+    return str().substr(from, count);
+  }
+  [[nodiscard]] bool starts_with(std::string_view text) const noexcept { return str().starts_with(text); }
+  [[nodiscard]] bool starts_with(char c) const noexcept { return str().starts_with(c); }
+  [[nodiscard]] bool ends_with(std::string_view text) const noexcept { return str().ends_with(text); }
+  [[nodiscard]] bool ends_with(char c) const noexcept { return str().ends_with(c); }
+  [[nodiscard]] bool contains(std::string_view text) const noexcept {
+    return str().find(text) != std::string::npos;
+  }
+  [[nodiscard]] bool contains(char c) const noexcept { return str().find(c) != std::string::npos; }
+  [[nodiscard]] int compare(std::string_view text) const noexcept { return str().compare(text); }
+  [[nodiscard]] int compare(std::size_t from, std::size_t count, std::string_view text) const {
+    return str().compare(from, count, text);
+  }
+  void clear() noexcept { reset(0); }
+  HeapString& erase(std::size_t from = 0, std::size_t count = npos) {
+    edit([&](std::string& text) { text.erase(from, count); });
+    return *this;
+  }
+  // Rewrites the text through a callback taking std::string&.
+  template <class F>
+  void edit(F&& rewrite) {
+    std::string text = str();
+    rewrite(text);
+    assign(std::move(text));
+  }
+  void swap(HeapString& other) noexcept { std::swap(bits_, other.bits_); }
+  friend void swap(HeapString& left, HeapString& right) noexcept { left.swap(right); }
+
+  friend bool operator==(const HeapString& left, const HeapString& right) noexcept {
+    if (left.bits_ == right.bits_) return true;
+    if (!left.owned() && !right.owned()) return false;  // one shared copy per text
+    return left.str() == right.str();
+  }
+  friend bool operator==(const HeapString& left, std::string_view right) noexcept {
+    return std::string_view(left.str()) == right;
+  }
+  friend bool operator==(const HeapString& left, const std::string& right) noexcept {
+    return left.str() == right;
+  }
+  friend bool operator==(const HeapString& left, const char* right) noexcept {
+    return std::string_view(left.str()) == right;
+  }
+  friend auto operator<=>(const HeapString& left, const HeapString& right) noexcept {
+    return left.str() <=> right.str();
+  }
+  friend auto operator<=>(const HeapString& left, std::string_view right) noexcept {
+    return std::string_view(left.str()) <=> right;
+  }
+  friend auto operator<=>(const HeapString& left, const std::string& right) noexcept {
+    return left.str() <=> right;
+  }
+  friend auto operator<=>(const HeapString& left, const char* right) noexcept {
+    return std::string_view(left.str()) <=> std::string_view(right);
+  }
+  friend std::string operator+(const HeapString& left, std::string_view right) {
+    std::string out(left.str());
+    out.append(right);
+    return out;
+  }
+  friend std::string operator+(const HeapString& left, const std::string& right) {
+    return left.str() + right;
+  }
+  friend std::string operator+(const HeapString& left, const char* right) {
+    return left.str() + right;
+  }
+  friend std::string operator+(const HeapString& left, char right) {
+    return left.str() + right;
+  }
+  friend std::string operator+(const HeapString& left, const HeapString& right) {
+    return left.str() + right.str();
+  }
+  friend std::string operator+(const std::string& left, const HeapString& right) {
+    return left + right.str();
+  }
+  friend std::string operator+(std::string&& left, const HeapString& right) {
+    left += right.str();
+    return std::move(left);
+  }
+  friend std::string operator+(const char* left, const HeapString& right) {
+    return left + right.str();
+  }
+  friend std::string operator+(char left, const HeapString& right) {
+    return left + right.str();
+  }
+  friend std::string operator+(std::string_view left, const HeapString& right) {
+    std::string out(left);
+    out += right.str();
+    return out;
+  }
+  friend std::ostream& operator<<(std::ostream& out, const HeapString& text) {
+    return out << text.str();
+  }
+
+ private:
+  [[nodiscard]] bool owned() const noexcept { return (bits_ & 1u) != 0; }
+  [[nodiscard]] const std::string* text() const noexcept {
+    return reinterpret_cast<const std::string*>(bits_ & ~std::uintptr_t{1});
+  }
+  [[nodiscard]] std::uintptr_t copy_bits() const {
+    if (!owned()) return bits_;
+    return reinterpret_cast<std::uintptr_t>(new std::string(*text())) | 1u;
+  }
+  void release() noexcept {
+    if (owned()) delete text();
+    bits_ = 0;
+  }
+  void reset(std::uintptr_t bits) noexcept {
+    release();
+    bits_ = bits;
+  }
+  void assign(std::string_view text) {
+    if (text.empty()) {
+      reset(0);
+      return;
+    }
+    reset(reinterpret_cast<std::uintptr_t>(new std::string(text)) | 1u);
+  }
+  void assign(std::string&& text) {
+    if (text.empty()) {
+      reset(0);
+      return;
+    }
+    reset(reinterpret_cast<std::uintptr_t>(new std::string(std::move(text))) | 1u);
+  }
+  static const std::string& none() noexcept {
+    static const std::string empty;
+    return empty;
+  }
+  std::uintptr_t bits_ = 0;
+};
+
 // Dates are kept as a validated, normalized lexical instant.  Keeping a
 // distinct wrapper (rather than a bare string) means a date cannot be
 // confused with a regular string when an attribute is copied between
@@ -718,7 +945,14 @@ class CompactString {
 enum class NativeDateResolution { kMicrosecond, kNanosecond };
 
 struct NativeDate {
-  std::string value;
+  NativeDate() = default;
+  // Built like the aggregate it was: NativeDate{text, resolution, zone}.
+  NativeDate(std::string value_text,  // NOLINT: implicit, as the aggregate was
+             NativeDateResolution resolution_kind = NativeDateResolution::kMicrosecond,
+             HeapOptional<std::string> zone = std::nullopt)
+      : value(std::move(value_text)), resolution(resolution_kind), timezone(std::move(zone)) {}
+
+  HeapString value;
   // Source precision is transport metadata; value equality ignores it.
   NativeDateResolution resolution = NativeDateResolution::kMicrosecond;
   // Optional named timezone identity carried by dataframe datetime columns.
@@ -846,9 +1080,19 @@ class NativeAttributeValue
     }
   }
 
+  // Every value takes a new identity, so readers building cells on several
+  // threads shared one counter's cache line for each (round LY: millions of
+  // cells on Road Traffic Fines). Each thread now takes a block of 4,096 at a
+  // time; identities stay unique, which is all that is compared.
   static std::uint64_t next_identity() noexcept {
     static std::atomic<std::uint64_t> sequence{1};
-    return sequence.fetch_add(1, std::memory_order_relaxed);
+    constexpr std::uint64_t kBlock = 4096;
+    thread_local std::uint64_t next = 0, end = 0;
+    if (next == end) {
+      next = sequence.fetch_add(kBlock, std::memory_order_relaxed);
+      end = next + kBlock;
+    }
+    return next++;
   }
   std::uint64_t scalar_identity_ = next_identity();
 };

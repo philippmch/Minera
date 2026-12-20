@@ -37,8 +37,9 @@ void check(bool condition, const std::string& what) {
 
 void sizes() {
 #if defined(__GLIBCXX__) && defined(__x86_64__)
-  check(sizeof(EventAttribute) == 152, "an attribute is 152 bytes: " + std::to_string(sizeof(EventAttribute)));
-  check(sizeof(std::optional<EventAttribute>) == 160, "a table cell is 160 bytes");
+  // Round LY shrank them further (test_review_ly.cpp checks the sizes now).
+  check(sizeof(EventAttribute) <= 152, "an attribute is at most 152 bytes: " + std::to_string(sizeof(EventAttribute)));
+  check(sizeof(std::optional<EventAttribute>) <= 160, "a table cell is at most 160 bytes");
   check(sizeof(Event) == 320, "an event is 320 bytes");
 #endif
   check(sizeof(HeapVector<EventAttribute>) == sizeof(void*), "children are one pointer");

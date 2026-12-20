@@ -38,7 +38,7 @@ void sizes() {
   // Round LX shrank them further (test_review_lx.cpp checks the sizes now).
   check(sizeof(EventAttribute) <= 200, "an attribute is at most 200 bytes: " + std::to_string(sizeof(EventAttribute)));
   check(sizeof(Event) == 320, "an event is 320 bytes: " + std::to_string(sizeof(Event)));
-  check(sizeof(NativeAttributeValue) == 64, "a typed value is 64 bytes");
+  check(sizeof(NativeAttributeValue) <= 64, "a typed value is at most 64 bytes");
   check(sizeof(std::optional<EventAttribute>) <= 208, "a table cell is at most 208 bytes");
 #endif
   check(sizeof(CompactString) == sizeof(void*), "a compact string is one pointer");
