@@ -16445,6 +16445,60 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C22, the import/filter/statistics/export line after LM-C21 (run
+beside LX), walked with Playwright (Berlin time zone, German locale) on
+LM-C18's order logs with optional steps added (orders_rework.csv, 3,000
+cases: 8 % escalated after Approve, 15 % credit-checked twice;
+big_rework.csv, 100,000 cases; plain_rework.csv, the same without other
+columns) and pm4py's receipt.xes and roadtraffic100traces.xes. LM-C20 and
+LM-C21 CI at the start: parity, frontend and Python green, natives running.
+
+- Which steps go with long cases. The Event log named the values that go
+  with long cases, but not the most common reason in process mining: an
+  extra step (an escalation, a reminder, a collection) or a step done again.
+  Cases by attribute now also says "Cases take notably longer or shorter by
+  the steps they take:" (`stepStandOuts`): "Through “Escalate”: typically
+  7.1d (236 cases), the other cases 4.2d (2,764) longer", "“Check credit”
+  more than once: typically 5.1d (457 cases), the other cases 4.3d longer"
+  (a repeated step is compared with the other cases that have the step,
+  "with “T06 …”" when some lack it). On Road Traffic: through “Send for
+  Credit Collection” 598d against 84d, through “Add penalty” (also through
+  “Insert Fine Notification”) 529d against 33d. On receipt.xes: through “T03
+  Adjust confirmation of receipt” 11.9d against 0.6h, “T06 …” more than once
+  6.1d against 2.0h. Steps go by Mood's test and the 10 % / one minute gap
+  alone (the medians' spread test dropped receipt's T11 cases, 44 cases of
+  6.9d against 0.6h, as their days spread wide). A step through (nearly, 90
+  %) the same cases as one named before it is named in its line ("also");
+  one that differs only through another (paying is the other side of being
+  collected; penalty cases not collected take as long as the rest) is left
+  out: each is tested again without the leader's cases; of two splitting the
+  cases alike the rarer step leads. Keep / Leave out in each line: through a
+  step by the activity filter ("cases with “Escalate”" / "cases without"), or
+  by id when that filter holds a column (`valueStep` on the request), a
+  repeated step by id ("cases with “Check credit” more than once"). Copy /
+  Excel add a "Longer or shorter by step" sheet. A log without other columns
+  shows the same block as "Longer and shorter cases" (that panel showed
+  nothing before). 100,000 cases: 65 ms warm (140 ms with finds).
+- "Count working hours only" on the Event log. The case list and Cases by
+  attribute counted working hours only when Timing or the Process map turned
+  it on; the switch (with its schedule) is now at the top of the Event log
+  too, saying "Durations and waits below run on the calendar, nights and
+  weekends included" when off. On 100,000 cases the panel redraws in 2.5 s.
+- One value on two steps named once. After keeping the escalated cases,
+  "Team “Risk” on “Approve”" and "on “Escalate”" (the same cases) were two
+  lines; now one, with the other in "also" (`sameCasesOnce` merges one value
+  of a column on two steps, not only two columns).
+
+Checks: vitest 11,277/11,277 incl. `tests/usability-lmc22.test.ts` (7), tsc
+clean. No C++
+change. Harness: `review-harness/round-lm-c22/round-lm-c22.tgz`.
+
+Ideas for LM-C23: per-step deadlines (a planned date per step); the step
+stand-outs on waits ("cases through “Escalate” wait 2 days before Ship");
+"Due date in January 2025: shorter" is the log's end cutting open cases
+short (cases still open at the end could be left out of duration
+comparisons, or named as open).
+
 Round LM-C21, the import/filter/statistics/export line after LM-C20 (run
 beside LX), walked with Playwright (Berlin time zone, German locale) on
 LM-C18's order logs (orders_lmc18.csv, 3,000 cases; big_lmc18.csv, 100,000

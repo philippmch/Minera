@@ -522,17 +522,24 @@ export type BreakdownFilterRequest = {
    * instead, so the first filter stays.
    */
   shown?: readonly Trace[];
+  /**
+   * Round LM-C22: the value is a step's name (key "concept:name"): the cases
+   * going through that step (by its index, how events name it).
+   */
+  valueStep?: number;
 };
 
 /** Round LM-C17: the value of a request in words ("cases with Team “Risk” on “Approve”"). */
 export function requestText(request: BreakdownFilterRequest): string {
-  const { key, row, activity } = request;
+  const { key, row, activity, valueStep } = request;
+  if (valueStep !== undefined) return `cases through “${row.label}”`;
   return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
 }
 
 /** Round LM-C17: the ids of the shown cases a request's value picks (a case with the value on any step, or on its step). */
 export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilterRequest): string[] {
-  const { key, level, row, activityIndex: step } = request;
+  const { key, level, row, activityIndex: step, valueStep } = request;
+  if (valueStep !== undefined) return traces.filter((trace) => trace.events.some((event) => event.activity === valueStep)).map((trace) => trace.case_id);
   const members = new Set(row.period ? row.period.members : [row.value]);
   const hit = (value: string | null | undefined) => {
     if (value === null || value === undefined || value === "") return false;
@@ -970,13 +977,15 @@ const DURATION_CASES = 10;
  * apart, at least a minute, and beyond chance (three standard errors of the
  * two medians, from their spreads); else null.
  */
-function compareMedians(all: Float64Array, part: Float64Array | undefined): { cases: number; median: number; others: number; othersMedian: number } | null {
+function compareMedians(all: Float64Array, part: Float64Array | undefined, spreads = true): { cases: number; median: number; others: number; othersMedian: number } | null {
   if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return null;
   const others = othersQuartiles(all, part);
   if (!others) return null;
   const valueMedian = median(part)!, othersMedian = others[1];
   const gap = valueMedian - othersMedian;
   if (Math.abs(gap) < 60 || Math.abs(gap) < 0.1 * Math.max(valueMedian, othersMedian)) return null;
+  // Round LM-C22: steps go by Mood's test alone (a rare step's cases spread over weeks, yet nearly all lie above the typical case).
+  if (!spreads) return { cases: part.length, median: valueMedian, others: all.length - part.length, othersMedian };
   const spread = (q1: number, q3: number, size: number) => 1.2533 * ((q3 - q1) / 1.349) / Math.sqrt(size);
   const error = Math.hypot(spread(quantile(part, 0.25), quantile(part, 0.75), part.length), spread(others[0], others[2], all.length - part.length));
   if (Math.abs(gap) < 3 * error) return null;
@@ -1146,13 +1155,14 @@ const withAlso = (item: { label: string; also?: string[] }) => item.also ? `${it
  * "enddate_planned in December 2010") are one finding: the first is named,
  * the others listed in its line.
  */
-function sameCasesOnce<T extends { key: string; level: "case" | "event"; label: string; cases: number; median: number; others: number; othersMedian: number; also?: string[] }>(items: T[], where: (item: T) => string = () => ""): T[] {
+function sameCasesOnce<T extends { key: string; level: "case" | "event"; label: string; value?: string; cases: number; median: number; others: number; othersMedian: number; also?: string[] }>(items: T[], where: (item: T) => string = () => ""): T[] {
   const first = new Map<string, T>();
   const out: T[] = [];
   for (const item of items) {
     const id = `${where(item)}\u0000${item.cases}\u0000${item.median}\u0000${item.others}\u0000${item.othersMedian}`;
     const lead = first.get(id);
-    if (lead && lead.key !== item.key) { (lead.also ??= []).push(item.label); continue; }
+    // Round LM-C22: or one value on two steps of the same cases (Team “Risk” on “Approve” and on “Escalate”).
+    if (lead && (lead.key !== item.key || (lead.value === item.value && lead.label !== item.label))) { (lead.also ??= []).push(item.label); continue; }
     if (!lead) first.set(id, item);
     out.push(item);
   }
@@ -1445,4 +1455,118 @@ export function waitStandOutTable(items: readonly WaitStandOut[], activities: re
  */
 export function inWorkingHours(table: SheetTable): SheetTable {
   return { ...table, columns: table.columns.map((column) => column.kind === "hours" && !/past the date/u.test(column.header) ? { ...column, header: column.header.replace(/\(hours\)$/u, "(working hours)") } : column) };
+}
+
+/**
+ * Round LM-C22: a step that goes with notably longer (or shorter) cases: the
+ * cases going through it against those that do not ("through “Send for
+ * Credit Collection”"), or the cases taking it more than once against those
+ * taking it once ("“Check credit” more than once", rework).
+ */
+export interface StepStandOut {
+  step: number;
+  kind: "through" | "again";
+  /** "through “Send for Credit Collection”", "“Check credit” more than once". */
+  label: string;
+  cases: number;
+  median: number;
+  others: number;
+  othersMedian: number;
+  /** "with “Check credit”": the other cases are only those with the step (for "more than once"). */
+  among?: string;
+  /** Steps whose cases are (nearly) the same, named once in this line. */
+  also?: string[];
+  /** The ids of its cases (a Keep or Leave out of a repeated step sends them). */
+  ids: string[];
+}
+
+/** Round LM-C22: two case sets this alike (shared over either's size) are one finding. */
+const SAME_STEP_CASES = 0.9;
+
+/**
+ * Round LM-C22: the steps whose cases typically take notably longer or
+ * shorter than the others (the same test as the columns' values: medians 10 %
+ * or more and a minute apart, beyond chance by Mood's test and the medians'
+ * spreads). A step is told apart from those named before it: cases through
+ * "Add penalty" are long because most of them are then sent for collection,
+ * so it is named only if its cases are still long without those sent; a step
+ * through nearly the same cases is named in the line of the first.
+ */
+export function stepStandOuts(traces: readonly Trace[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): StepStandOut[] {
+  const durations = caseDurations(traces, measure);
+  const timed: number[] = [];
+  durations.forEach((value, index) => { if (value !== null) timed.push(index); });
+  if (timed.length < 2 * DURATION_CASES) return [];
+  const all = Float64Array.from(timed, (index) => durations[index]!).sort();
+  // The (timed) cases through each step, and those taking it more than once, by position in `traces`.
+  const through = new Map<number, number[]>(), again = new Map<number, number[]>();
+  const seen = new Map<number, number>();
+  for (const index of timed) {
+    seen.clear();
+    for (const event of traces[index].events) seen.set(event.activity, (seen.get(event.activity) ?? 0) + 1);
+    for (const [step, times] of seen) {
+      const list = through.get(step);
+      if (list) list.push(index); else through.set(step, [index]);
+      if (times > 1) { const twice = again.get(step); if (twice) twice.push(index); else again.set(step, [index]); }
+    }
+  }
+  const sortedOf = (members: readonly number[]) => Float64Array.from(members, (index) => durations[index]!).sort();
+  type Found = StepStandOut & { members: readonly number[]; base: readonly number[] | null };
+  const found: Found[] = [];
+  const name = (step: number) => `“${activities[step] ?? `step ${step + 1}`}”`;
+  for (const [step, members] of through) {
+    if (members.length < DURATION_CASES || timed.length - members.length < DURATION_CASES) continue;
+    const part = sortedOf(members);
+    const compared = apart(all, part) ? compareMedians(all, part, false) : null;
+    if (compared) found.push({ step, kind: "through", label: `through ${name(step)}`, ...compared, ids: [], members, base: null });
+  }
+  for (const [step, members] of again) {
+    const base = through.get(step)!;
+    if (members.length < DURATION_CASES || base.length - members.length < DURATION_CASES) continue;
+    const baseSorted = sortedOf(base), part = sortedOf(members);
+    const compared = apart(baseSorted, part) ? compareMedians(baseSorted, part, false) : null;
+    if (compared) found.push({ step, kind: "again", label: `${name(step)} more than once`, ...compared, ...(base.length < timed.length ? { among: `with ${name(step)}` } : {}), ids: [], members, base });
+  }
+  const gap = (item: Found) => item.median - item.othersMedian;
+  // Of two steps splitting the cases alike (collected or paid), the one with fewer cases leads: the rarer step tells more.
+  found.sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || a.cases - b.cases || (a.label < b.label ? -1 : 1));
+  const kept: Found[] = [];
+  const marks = new Uint8Array(traces.length);
+  for (const item of found) {
+    if (kept.length >= limit) break;
+    let echo = false;
+    for (const lead of kept) {
+      // Nearly the same cases (through "Insert Fine Notification" and through "Add penalty"): one line.
+      marks.fill(0);
+      for (const index of lead.members) marks[index] = 1;
+      let shared = 0;
+      for (const index of item.members) shared += marks[index];
+      if (item.kind === lead.kind && Math.sign(gap(item)) === Math.sign(gap(lead)) && shared >= SAME_STEP_CASES * Math.max(item.members.length, lead.members.length)) {
+        (lead.also ??= []).push(item.label); echo = true; break;
+      }
+      if (lead.kind !== "through" || shared === 0 && item.kind === "again") continue;
+      // Still apart once the lead's cases are set aside, and the same way?
+      const rest = Float64Array.from((item.base ?? timed).filter((index) => !marks[index]), (index) => durations[index]!).sort();
+      const part = Float64Array.from(item.members.filter((index) => !marks[index]), (index) => durations[index]!).sort();
+      const again2 = apart(rest, part) ? compareMedians(rest, part, false) : null;
+      if (!again2 || Math.sign(again2.median - again2.othersMedian) !== Math.sign(gap(item))) { echo = true; break; }
+    }
+    if (!echo) kept.push(item);
+  }
+  return kept
+    .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(gap(b)) - Math.abs(gap(a)))
+    .map(({ members, base: _base, ...item }) => ({ ...item, ids: members.map((index) => traces[index].case_id) }));
+}
+
+/** Round LM-C22: the steps' stand-outs as a sheet (durations in hours). */
+export function stepStandOutTable(items: readonly StepStandOut[]): SheetTable {
+  return {
+    name: "Longer or shorter by step",
+    columns: [
+      { header: "Cases" }, { header: "How many", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" },
+      { header: "Other cases", kind: "count" }, { header: "Their median duration (hours)", kind: "hours" }, { header: "Longer or shorter" }, { header: "Compared with" },
+    ],
+    rows: items.map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
+      item.among ? `the other cases ${item.among}` : "the other cases"]),
+  };
 }

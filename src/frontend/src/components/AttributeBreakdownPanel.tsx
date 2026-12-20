@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdowns, breakdownTable, columnSteps, dueDateRows, dueDateTable, durationStandOuts, durationStandOutTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
-  inWorkingHours, otherCases, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
+  inWorkingHours, otherCases, stepStandOuts, stepStandOutTable, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
   type WholeLogCounts, type WholeShares,
 } from "../attribute-breakdown";
 import { formatDuration, type Trace } from "../types";
@@ -72,13 +72,15 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const outstanding = useMemo(() => all ? standOuts(traces, breakdowns, all, activities) : [], [all, traces, breakdowns, activities]);
   // Round LM-C19: the values whose cases take notably longer or shorter than the others, worked out
   // once the table shows (0.2 s on 100,000 cases).
-  const [slower, setSlower] = useState<{ traces: readonly Trace[]; breakdowns: readonly AttributeBreakdown[]; items: DurationStandOut[] } | null>(null);
+  // Round LM-C22: and the steps that go with longer or shorter cases (through a step, a step more than once).
+  const [slower, setSlower] = useState<{ traces: readonly Trace[]; breakdowns: readonly AttributeBreakdown[]; items: DurationStandOut[]; steps: StepStandOut[] } | null>(null);
   useEffect(() => {
     if (slower?.breakdowns === breakdowns) return;
-    const handle = window.setTimeout(() => setSlower({ traces, breakdowns, items: durationStandOuts(traces, breakdowns, activities, 5, measure) }), 0);
+    const handle = window.setTimeout(() => setSlower({ traces, breakdowns, items: durationStandOuts(traces, breakdowns, activities, 5, measure), steps: stepStandOuts(traces, activities, 5, measure) }), 0);
     return () => window.clearTimeout(handle);
   }, [traces, breakdowns, activities]); // eslint-disable-line react-hooks/exhaustive-deps
   const longer = slower?.breakdowns === breakdowns ? slower.items : null;
+  const byStep = slower?.breakdowns === breakdowns ? slower.steps : null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
   const [waiting, setWaiting] = useState<{ breakdowns: readonly AttributeBreakdown[]; items: WaitStandOut[] } | null>(null);
@@ -103,7 +105,52 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown, measure })[0] ?? null : null, [traces, whole, stepShown, measure]);
   // Round LM-C17: a date per case read as a deadline (met or missed by the case's last event).
   const due = useMemo(() => whole && whole.dates ? dueDateRows(traces, whole, measure) : null, [traces, whole, measure]);
-  if (breakdowns.length === 0 || !whole) return null;
+  const stepOfName = (step: number) => activities[step] ?? `step ${step + 1}`;
+  // Round LM-C22: a Keep / Leave out of a step's stand-out: the cases through the step (by the
+  // activity filter), or those taking it more than once (by id).
+  const stepKeep = (item: StepStandOut) => {
+    if (!onFilter) return null;
+    const words = item.kind === "through" ? `going through “${stepOfName(item.step)}”` : `taking “${stepOfName(item.step)}” more than once`;
+    const send = (keep: boolean) => {
+      keepWhole();
+      const label = stepOfName(item.step);
+      const row: AttributeValueRow = { label, value: label, cases: item.cases, events: 0, median: null, mean: null,
+        ...(item.kind === "again" ? { picked: { ids: item.ids, text: `cases with “${label}” more than once` } } : {}) };
+      onFilter({ key: "concept:name", level: "event", keep, row, shown: traces, ...(item.kind === "through" ? { valueStep: item.step } : {}) });
+    };
+    return (
+      <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the cases ${words}`} aria-label={`Keep the cases ${words}`} onClick={() => send(true)}>Keep</button>
+        <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the cases ${words}`} aria-label={`Leave out the cases ${words}`} onClick={() => send(false)}>Leave out</button></>
+    );
+  };
+  // Round LM-C22: a log without other columns still says which steps go with longer or shorter cases.
+  const stepsBlock = byStep && byStep.length > 0 && (
+    <div className="attribute-breakdown-standout attribute-breakdown-steps">
+      <p className="filters-hint">Cases take notably longer or shorter by the steps they take{filtered ? " (among these cases)" : ""}:</p>
+      <ul>
+        {byStep.map((item) => (
+          <li key={`${item.kind}:${item.step}`}>
+            <span className="attribute-breakdown-step-label">{item.label.charAt(0).toUpperCase() + item.label.slice(1)}</span>
+            {item.also && <span className="attribute-breakdown-also">{` (also ${item.also.join(", ")})`}</span>}
+            {": typically "}<strong>{duration(item.median)}</strong> ({count(item.cases)} case{item.cases === 1 ? "" : "s"}), the other {filtered ? "cases shown" : "cases"}{item.among ? ` ${item.among}` : ""} {duration(item.othersMedian)} ({count(item.others)})
+            <span className={item.median > item.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{item.median > item.othersMedian ? " longer" : " shorter"}</span>
+            {stepKeep(item)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+  if (breakdowns.length === 0 || !whole) return stepsBlock ? (
+    <section className="panel attribute-breakdown reveal" aria-label="Longer and shorter cases">
+      <div className="panel-head">
+        <h2>Longer and shorter cases</h2>
+        <span className="panel-meta">by the steps they take</span>
+        <TableExport label="the longer and shorter cases by step" file={`${fileBase ?? "log"} - by step`} tables={() => [stepStandOutTable(byStep!)].map((table) => working ? inWorkingHours(table) : table)} />
+      </div>
+      {stepsBlock}
+      {working && <p className="filters-hint">Durations count working hours only ({working.words}; “wh” working hours, “wd” working days of {Math.round(working.schedule.dayHours * 10) / 10} h), as Timing does.</p>}
+    </section>
+  ) : null;
   const entry = stepped ?? whole;
   const stepName = stepShown !== null ? activities[stepShown] ?? `step ${stepShown + 1}` : null;
   const total = traces.length;
@@ -148,7 +195,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
         )}
       </div>
       {all && (
@@ -190,6 +237,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
           </ul>
         </div>
       )}
+      {stepsBlock}
       {waits && waits.length > 0 && (
         <div className="attribute-breakdown-standout attribute-breakdown-waits">
           <p className="filters-hint">Cases wait notably longer or shorter between steps with{filtered ? " (among these cases)" : ""}:</p>

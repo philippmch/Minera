@@ -2794,6 +2794,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-working-hours .business-hours-note { flex-basis: 100%; margin-top: 0; }
 .map-working { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; padding: .35rem 1rem 0; }
 .map-working .timing-working-hours { margin: 0; }
+.event-log-working { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; margin: 0 0 .75rem; }
+.event-log-working .timing-working-hours { margin: 0; }
+.event-log-working > .business-hours-note { margin: 0; }
 .timing-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
 .timing-figures > div { display: flex; flex-direction: column; gap: .2rem; }
 .timing-figures strong { font-size: 1.6rem; font-weight: 600; }

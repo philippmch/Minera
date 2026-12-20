@@ -8,6 +8,7 @@ import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "..
 import { loadedTraces, useTraces } from "../mine-traces";
 import { dataClock, parseInstant } from "../log-clock";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
+import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvText, logSheet } from "../log-csv";
@@ -430,7 +431,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const deferredQuery = useDeferredValue(query);
   const found = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
   // Round LM-C11: with "Count working hours only" on (Timing, Process map), durations and the longest-first order count working time.
-  const [workingSetting] = useWorkingHours();
+  const [workingSetting, setWorkingSetting] = useWorkingHours();
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
   const working = useMemo(() => {
     const schedule = workingSchedule(workingSetting, clock);
@@ -459,6 +460,13 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
 
   return (
     <>
+    {/* Round LM-C22: the switch is on this page too (it was only in Timing and on the Process map). */}
+    {load.status === "ready" && timeSpan && (
+      <div className="event-log-working reveal">
+        <WorkingHoursControl working={workingSetting} setWorking={setWorkingSetting} schedule={working?.schedule ?? null} clock={clock} />
+        {!workingSetting.on && <small className="business-hours-note">Durations and waits below run on the calendar, nights and weekends included.</small>}
+      </div>
+    )}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} />}
     <section className="panel log-panel reveal">
       <div className="panel-head">
