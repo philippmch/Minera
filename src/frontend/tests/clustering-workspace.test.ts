@@ -27,7 +27,7 @@ describe("clustering workflow",()=>{
     expect(()=>profileClusteringQuery(profileOptions({...DEFAULT_PROFILE,eventStrings:"resource\nresource"}))).toThrow(/duplicates/);
   });
   it("enforces profile bounds and the browser exact integer seed range",()=>{
-    for(const [key,value] of [["clusters","0"],["iterations","10001"],["traces","100001"],["features","10001"],["seed","9007199254740992"],["tolerance","Infinity"]])expect(()=>profileOptions({...DEFAULT_PROFILE,[key]:value})).toThrow();
+    for(const [key,value] of [["clusters","0"],["iterations","10001"],["traces","1000001"],["features","10001"],["seed","9007199254740992"],["tolerance","Infinity"]])expect(()=>profileOptions({...DEFAULT_PROFILE,[key]:value})).toThrow();
     expect(profileOptions({...DEFAULT_PROFILE,seed:"9007199254740991",tolerance:"0"})).toMatchObject({profile_seed:9007199254740991,profile_tolerance:0});
   });
   it("validates source positions and complete group memberships despite repeated case IDs",()=>{

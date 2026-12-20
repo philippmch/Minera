@@ -27,6 +27,8 @@ RootCauseNanosecondDates::RootCauseNanosecondDates(bool enabled) : saved_(nanose
 }
 
 RootCauseNanosecondDates::~RootCauseNanosecondDates() { nanosecond_dates = saved_; }
+
+bool root_cause_nanosecond_dates() { return nanosecond_dates; }
 }  // namespace detail
 
 namespace {

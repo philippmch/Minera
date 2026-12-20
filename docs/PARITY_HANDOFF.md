@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LS (2026-11-05 to 2026-12-20, cloud container)
+## Review-fix loop, rounds T–LT (2026-11-05 to 2026-12-20, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16013,6 +16013,75 @@ number); untouched LR leads: XES frame column typing
 (`check_xes_frame_columns`, `xes_typed_column`), Declare's
 `frame_case_np_unique_groups`, Road Traffic's open spending 2 s grouping
 and sorting cases.
+
+Round LT, the fortieth usability round: grouping the cases of a big log
+(OCEL/performance line, beside LM-C8). LS's CI run 50579164707: see the
+commit list in project memory.
+
+- Grouping cases (Clustering, case profiles) refused logs over 100,000
+  cases, and on 100,000 of Road Traffic Fines' cases took 20.7 s and 4.3 GB
+  beside the session. The trace-based features behind it
+  (`log_to_features`) now:
+  - gather what the default selection reads of every event key in one pass
+    for both kinds (`infer_event_keys`; the string and numeric selections
+    each walked every event for every key) and type each frame column by
+    its set of cells once instead of three times, the columns on up to four
+    threads, a column of texts alone without hashing a cell, each distinct
+    text hashed once (`cells_set_numeric`);
+  - name attribute values and successions on up to four threads, reading
+    each event's cell once (`distinct_event_values`, `successions`), fill
+    each case's row on up to four threads (the first failing case in log
+    order still raises), and free the frame view on four;
+  - give plain numbers to case profiles (`LogToFeaturesOptions::numbers_only`,
+    `trace_numbers`): a `trace_rows` cell holds a whole attribute beside its
+    number, 2.7 GB for 100,000 cases against 80 MB.
+  `dataframe_frame_event_log` copies and frames the traces on up to four
+  threads (every route reading a frame view gains). Worker threads take the
+  caller's CSV date scope (`detail::in_parallel_parts` in
+  `parallel_parts.hpp`, `root_cause_nanosecond_dates`).
+- Measured on one fresh server (open, then the app's grouping): Road Traffic
+  Fines' first 100,000 cases 20.7 -> 4.1 s, peak beside the session 5.1 ->
+  2.2 GB; the feature table route 24 -> 6.8 s; BPIC 2012 grouping 4.1 ->
+  1.3 s. Every answer byte-identical to the old server (open, two groupings,
+  features, handover) on Road Traffic 100k, BPIC 2012, Road Traffic 10,000
+  and receipt.
+- The app asks to group up to 1,000,000 cases (`PROFILE_CASE_LIMIT`, the
+  server's `kServerProfileMaxTraces`): all 150,370 cases of Road Traffic
+  Fines group in 7 s, +3.5 GB (round LS measured 41 s, +7.6 GB uncapped). A
+  log whose frame view would not fit the mining memory budget (400 bytes a
+  cell, `kProfileBytesPerFrameCell`) is refused before anything is built
+  ("memory bound exceeded (N cases, M events)", worded by
+  `memoryLimitNotice`; `profileClusteringQuery` checks the case bound at
+  1,000,000, the others at 100,000 as before). The status line says a big
+  log takes several seconds.
+- The handover and other resource networks named Road Traffic's staff
+  "561.0" (pandas reads a staff-number column with gaps as floats) while the
+  rest of the app says "561": when every name is a whole number written
+  with ".0" the network shows it without (`plainResourceNames`); the
+  downloaded JSON keeps the computed names.
+
+Checks: `minera_review_lt_tests` (a log of 120 copies of a small CSV
+frame's cases, 70 of an XES frame's and the plain log, past every thread
+threshold, selects the small log's features and gives each copy its
+original's row, also with explicit date attributes named with nanoseconds,
+which fails without the date scope on the workers; `numbers_only` equals the
+cells; the threaded frame view equals the restricted one; case profiles
+give every copy of a case the same group); `minera_server_review_lt_tests`
+(a sparse 83-column log refused under a 60 MiB budget with its counts,
+grouped under 200 MiB with a 1,000,000-case bound); on the tree merged
+with LM-C8 to LM-C10: ctest 818/818 (the cancellation timing test failed
+once under ctest -j3 load and passes alone), fixture replay 2,673
+unchanged, vitest 11,158/11,158 incl. `tests/usability-lt.test.ts`, tsc
+clean. Harness: `review-harness/round-lt/round-lt.tgz`.
+
+Next round (LU): the handover network's remaining +2.4 GB on Road Traffic
+(3 framed columns should cost about 0.7 GB); the frame view still copies
+every event's attributes before reframing them (build framed events
+straight from the source's cells); query and active-source preview routes
+still build the filtered table; k-means on a million cases (0.7 s at
+100k); untouched LR leads: XES frame column typing, Declare's
+`frame_case_np_unique_groups`, Road Traffic's open spending 2 s grouping and
+sorting cases.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

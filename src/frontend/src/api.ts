@@ -3248,14 +3248,16 @@ export function profileClusteringQuery(options: ProfileClusteringOptions = {}): 
   if (options.profile_activity_attribute !== undefined && !options.profile_activity_attribute) {
     throw new Error("profile_activity_attribute must be non-empty");
   }
+  // Round LT: the server groups up to a million cases (its memory check
+  // refuses a log too big for it); the other bounds stay.
   const positive = [
-    ["profile_cluster_count", options.profile_cluster_count],
-    ["profile_max_iterations", options.profile_max_iterations],
-    ["profile_max_traces", options.profile_max_traces],
-    ["profile_max_features", options.profile_max_features],
+    ["profile_cluster_count", options.profile_cluster_count, 100000],
+    ["profile_max_iterations", options.profile_max_iterations, 100000],
+    ["profile_max_traces", options.profile_max_traces, 1000000],
+    ["profile_max_features", options.profile_max_features, 100000],
   ] as const;
-  for (const [name, value] of positive) {
-    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0 || value > 100000))
+  for (const [name, value, limit] of positive) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0 || value > limit))
       throw new Error(`${name} must be a positive integer within the safety limit`);
   }
   if (options.profile_seed !== undefined && (!Number.isSafeInteger(options.profile_seed) || options.profile_seed < 0))

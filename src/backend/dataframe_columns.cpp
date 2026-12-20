@@ -1,5 +1,6 @@
 #include "minera/dataframe_columns.hpp"
 #include "dataframe_frame_in_place.hpp"
+#include "parallel_parts.hpp"
 #include "minera/csv_event_log_importer.hpp"
 #include "minera/timestamp.hpp"
 
@@ -362,14 +363,21 @@ namespace {
 
 // frame_event_log_in_place, with `event_keys` set only the event cells of
 // those keys.
-void frame_in_place(EventLog& result, const std::set<std::string>* event_keys) {
+// With `source`, each trace is first copied from source's trace of the same
+// index, on the thread that frames it (round LT).
+void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, const EventLog* source = nullptr) {
   if (!result.dataframe_columns) return;
   const auto wanted = [event_keys](const std::string& key) {
     return !event_keys || event_keys->contains(key);
   };
   const auto columns_holder = result.dataframe_columns;
   const auto& frame = *columns_holder;
-  for (auto& trace : result.traces) {
+  // Each trace is framed on its own: up to four threads share the traces
+  // (round LT; Road Traffic Fines' 150,000 cases took 2 s on one).
+  detail::in_parallel_parts(result.traces.size(), 4096, [&](std::size_t first_trace, std::size_t last_trace) {
+  for (std::size_t trace_index = first_trace; trace_index < last_trace; ++trace_index) {
+    auto& trace = result.traces[trace_index];
+    if (source) trace = source->traces[trace_index];
     // A trace holds every case: column too (typed by the column, a missing
     // one NaN or NaT), in place of its own attribute of that key.
     if (!frame.trace_columns.empty() || frame.csv_text) {
@@ -462,14 +470,18 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys) {
       event.attributes = std::move(attributes);
     }
   }
+  });
 }
 
 }  // namespace
 
 EventLog dataframe_frame_event_log(const EventLog& log) {
   if (!log.dataframe_columns) return log;
-  EventLog result = log;
-  frame_in_place(result, nullptr);
+  EventLog result;
+  copy_event_log_context(log, result);
+  // The traces are copied on the threads that frame them.
+  result.traces.resize(log.traces.size());
+  frame_in_place(result, nullptr, &log);
   return result;
 }
 

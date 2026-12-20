@@ -56,6 +56,12 @@ struct LogToFeaturesOptions {
   bool enable_all_extra_features = false;
   bool enable_case_duration = false;
   bool add_case_identifier_column = false;
+  // TRACE_BASED only: the rows go to trace_numbers as plain numbers (the
+  // case identifier cell, when asked for, stays 0) instead of trace_rows. A
+  // trace_rows cell holds a whole attribute beside its number: 100,000
+  // cases of Road Traffic Fines took 2.7 GB there, 80 MB as numbers (round
+  // LT, case profiles).
+  bool numbers_only = false;
   bool enable_times_from_first_occurrence = false;
   bool enable_times_from_last_occurrence = false;
   bool enable_direct_paths_times_last_occ = false;
@@ -135,6 +141,7 @@ struct LogToFeaturesResult {
   std::vector<std::string> case_ids;
   std::vector<std::vector<std::vector<double>>> event_rows;
   std::vector<std::vector<LogToFeaturesCell>> trace_rows;
+  std::vector<std::vector<double>> trace_numbers;  // with numbers_only
   std::vector<TemporalFeatureRow> temporal_rows;
 };
 

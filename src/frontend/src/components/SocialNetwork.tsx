@@ -12,6 +12,17 @@ export function socialNetworkError(message:string):string{
   return message;
 }
 
+/** A resource column read as numbers (pandas reads a column of staff
+ * numbers with gaps as floats) names each person "561.0" in the network
+ * while the rest of the app says "561": when every name is a whole number
+ * written with ".0", the network shows them without it (round LT, Road
+ * Traffic Fines). The downloaded JSON keeps the names as computed. */
+export function plainResourceNames(names:string[]):string[]{
+  const numbered=names.filter(name=>name!=="nan");
+  if(!numbered.length||!numbered.every(name=>/^-?\d+\.0$/.test(name)))return names;
+  return names.map(name=>name==="nan"?name:name.slice(0,-2));
+}
+
 export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true }: {available:boolean;mining:boolean;resourceKey?:string;
   /** False when the log records no resources: the network waits for a field. */
   buildOnOpen?:boolean}) {
@@ -33,13 +44,15 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true }:
     catch(cause){if(request.current===controller && !controller.signal.aborted)setError(socialNetworkError(cause instanceof Error?cause.message:String(cause)));}
     finally{if(request.current===controller){request.current=null;setPending(false);}}
   };
-  const graph=useMemo(()=>result?socialNetworkGraph(result):null,[result]);
+  const raw=result;
+  const shown=useMemo(()=>raw?{...raw,resources:plainResourceNames(raw.resources)}:null,[raw]);
+  const graph=useMemo(()=>shown?socialNetworkGraph(shown):null,[shown]);
   // Strongest ties first; the entry number keeps the native order.
   const ranked=useMemo(()=>result?result.edges.map((edge,index)=>({edge,index})).sort((a,b)=>Math.abs(Number(b.edge.weight??0))-Math.abs(Number(a.edge.weight??0))||a.index-b.index):[],[result]);
   // The handover network builds on its own the first time the view opens.
   const opened=useRef(false);
   useEffect(()=>{if(buildOnOpen&&available&&!mining&&!opened.current){opened.current=true;void run();}},[available,mining]);
-  const resource=selected&&result?result.resources[Number(selected.slice(1))]:undefined;
+  const resource=selected&&shown?shown.resources[Number(selected.slice(1))]:undefined;
   const incident=selected&&result?result.edges.filter(edge=>`r${edge.source}`===selected || `r${edge.target}`===selected):[];
   return <section className="panel social-network-section">
     <div className="panel-head"><h2>Social network discovery</h2><span className="panel-meta">Resource relationships</span></div>
@@ -66,7 +79,7 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true }:
       {graph&&<ModelGraph graph={graph} title="Resource network" style="network" selected={selected} onSelect={setSelected} actions={<button className="btn-ghost" onClick={()=>downloadModelJson(result,"minera-social-network.json")}>Download JSON</button>} />}
       {resource!==undefined&&<div className="model-resource-inspector"><h3>{resource}</h3><p>{incident.length} incident native entries. All entries appear in the table below.</p></div>}
       {!result.edges.length?<p className="model-empty">No relationships for this metric. Try another metric or check the resource field and event sequences.</p>:<>
-        <div className="model-table-wrap"><table className="activity-table"><thead><tr><th>Native entry</th><th>From</th><th>To</th><th>Weight</th></tr></thead><tbody>{ranked.slice(page*20,page*20+20).map(({edge,index})=><tr key={index}><td>{index}</td><td><button className="btn-ghost" onClick={()=>setSelected(`r${edge.source}`)}>{result.resources[edge.source]}</button></td><td><button className="btn-ghost" onClick={()=>setSelected(`r${edge.target}`)}>{result.resources[edge.target]}</button></td><td>{edge.weight ?? "NaN"}</td></tr>)}</tbody></table></div>
+        <div className="model-table-wrap"><table className="activity-table"><thead><tr><th>Native entry</th><th>From</th><th>To</th><th>Weight</th></tr></thead><tbody>{ranked.slice(page*20,page*20+20).map(({edge,index})=><tr key={index}><td>{index}</td><td><button className="btn-ghost" onClick={()=>setSelected(`r${edge.source}`)}>{shown!.resources[edge.source]}</button></td><td><button className="btn-ghost" onClick={()=>setSelected(`r${edge.target}`)}>{shown!.resources[edge.target]}</button></td><td>{edge.weight ?? "NaN"}</td></tr>)}</tbody></table></div>
         {result.edges.length>20&&<div className="model-pagination"><button className="btn-ghost" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page+1} of {Math.ceil(result.edges.length/20)}</span><button className="btn-ghost" disabled={(page+1)*20>=result.edges.length} onClick={()=>setPage(page+1)}>Next</button></div>}
       </>}
     </>}

@@ -1272,11 +1272,11 @@ void drop_identifier_features(LogToFeaturesResult& features, std::vector<std::st
       drop[j] = 1;
       continue;
     }
-    if (key.find('@') != std::string::npos || features.trace_rows.size() < 20) continue;
+    if (key.find('@') != std::string::npos || features.trace_numbers.size() < 20) continue;
     std::unordered_set<double> seen;
     bool identifier = true;
-    for (const auto& row : features.trace_rows) {
-      const auto* value = j < row.size() ? std::get_if<double>(&row[j]) : nullptr;
+    for (const auto& row : features.trace_numbers) {
+      const auto* value = j < row.size() ? &row[j] : nullptr;
       if (!value || !std::isfinite(*value) || *value != std::floor(*value) || !seen.insert(*value).second) {
         identifier = false;
         break;
@@ -1290,10 +1290,10 @@ void drop_identifier_features(LogToFeaturesResult& features, std::vector<std::st
     if (drop[j]) dropped.push_back(names[j].substr(names[j].find(':') + 1));
     else kept_names.push_back(names[j]);
   }
-  for (auto& row : features.trace_rows) {
+  for (auto& row : features.trace_numbers) {
     std::size_t out = 0;
     for (std::size_t j = 0; j < row.size(); ++j)
-      if (j >= drop.size() || !drop[j]) row[out++] = std::move(row[j]);
+      if (j >= drop.size() || !drop[j]) row[out++] = row[j];
     row.resize(out);
   }
   features.feature_names = std::move(kept_names);
@@ -1307,10 +1307,9 @@ void drop_identifier_features(LogToFeaturesResult& features, std::vector<std::st
 void drop_gapped_features(LogToFeaturesResult& features, std::vector<std::string>& dropped) {
   const auto& names = features.feature_names;
   std::vector<char> drop(names.size(), 0);
-  for (const auto& row : features.trace_rows)
+  for (const auto& row : features.trace_numbers)
     for (std::size_t j = 0; j < row.size() && j < drop.size(); ++j) {
-      const auto* value = std::get_if<double>(&row[j]);
-      if (value && !std::isfinite(*value)) drop[j] = 1;
+      if (!std::isfinite(row[j])) drop[j] = 1;
     }
   if (std::none_of(drop.begin(), drop.end(), [](char d) { return d != 0; })) return;
   std::vector<std::string> kept_names;
@@ -1322,10 +1321,10 @@ void drop_gapped_features(LogToFeaturesResult& features, std::vector<std::string
     const auto colon = names[j].find(':');
     dropped.push_back(colon == std::string::npos ? names[j] : names[j].substr(colon + 1));
   }
-  for (auto& row : features.trace_rows) {
+  for (auto& row : features.trace_numbers) {
     std::size_t out = 0;
     for (std::size_t j = 0; j < row.size(); ++j)
-      if (j >= drop.size() || !drop[j]) row[out++] = std::move(row[j]);
+      if (j >= drop.size() || !drop[j]) row[out++] = row[j];
     row.resize(out);
   }
   features.feature_names = std::move(kept_names);
@@ -1352,7 +1351,9 @@ ProfileClusteringResult reference_profile_clustering_result(
     throw std::invalid_argument("profile clustering: trace bound exceeded");
   if (log.traces.size() < kmeans.cluster_count)
     throw std::invalid_argument("profile clustering: fewer traces than clusters");
-  auto features = log_to_features(log, reference_profile_features(options));
+  auto feature_options = reference_profile_features(options);
+  feature_options.numbers_only = true;
+  auto features = log_to_features(log, feature_options);
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
   std::vector<std::string> identifiers;
@@ -1361,20 +1362,12 @@ ProfileClusteringResult reference_profile_clustering_result(
     drop_identifier_features(features, identifiers);
     drop_gapped_features(features, gapped);
   }
-  std::vector<std::vector<double>> rows;
-  rows.reserve(features.trace_rows.size());
-  for (const auto& trace : features.trace_rows) {
-    std::vector<double> row;
-    row.reserve(trace.size());
-    for (const auto& cell : trace) {
-      const double value = std::holds_alternative<double>(cell) ? std::get<double>(cell) : 0.0;
+  std::vector<std::vector<double>> rows = std::move(features.trace_numbers);
+  for (const auto& row : rows)
+    for (const double value : row)
       // scikit-learn rejects such input with ValueError.
       if (!std::isfinite(value))
         throw std::invalid_argument("profile clustering: features contain NaN or infinity");
-      row.push_back(value);
-    }
-    rows.push_back(std::move(row));
-  }
   if (options.scale_numeric) {
     // Numeric attribute features carry no "@value" part; presence features
     // are already 0/1.

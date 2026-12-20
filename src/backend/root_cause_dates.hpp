@@ -19,4 +19,8 @@ class RootCauseNanosecondDates {
   bool saved_;
 };
 
+// Whether the calling thread holds that scope (a worker thread a caller
+// starts takes the caller's value, round LT).
+[[nodiscard]] bool root_cause_nanosecond_dates();
+
 }  // namespace minera::detail
