@@ -2153,6 +2153,8 @@ export function Filters({
     if (!mapFilterRequest || mapFilterRequest.serial === lastMapRequest.current) return;
     lastMapRequest.current = mapFilterRequest.serial;
     const request = mapFilterRequest.request;
+    // Round LM-C25: cases by id go straight to the filters (App), not through this form.
+    if (request.kind === "cases") return;
     // The hours of a working day of the shared schedule (whatever unit the form shows now).
     const schedule = workingFilterSchedule(workingSetting.text);
     const workingDayHours = "error" in schedule ? 8 : schedule.dayHours;

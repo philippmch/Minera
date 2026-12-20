@@ -1036,7 +1036,7 @@ function othersQuartiles(all: Float64Array, part: Float64Array): [number, number
 }
 
 /** Cases a value needs (and the other cases) before its typical duration is compared. */
-const DURATION_CASES = 10;
+export const DURATION_CASES = 10;
 
 /**
  * The typical times of `part` against those of the rest of `all` (both
@@ -1044,7 +1044,7 @@ const DURATION_CASES = 10;
  * apart, at least a minute, and beyond chance (three standard errors of the
  * two medians, from their spreads); else null.
  */
-function compareMedians(all: Float64Array, part: Float64Array | undefined, spreads = true): { cases: number; median: number; others: number; othersMedian: number } | null {
+export function compareMedians(all: Float64Array, part: Float64Array | undefined, spreads = true): { cases: number; median: number; others: number; othersMedian: number } | null {
   if (!part || part.length < DURATION_CASES || all.length - part.length < DURATION_CASES) return null;
   const others = othersQuartiles(all, part);
   if (!others) return null;
@@ -1289,7 +1289,7 @@ export interface WaitStandOut {
  * and at a night, so a median alone can jump from one to the other on a
  * few cases; this also spares sorting the values that do not differ.
  */
-function apart(all: Float64Array, part: ArrayLike<number>): boolean {
+export function apart(all: Float64Array, part: ArrayLike<number>): boolean {
   return moodScore(all, part) >= 3;
 }
 

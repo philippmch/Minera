@@ -16516,6 +16516,70 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C25, the import/filter/statistics/export line after LM-C24 (run
+beside LY), walked with Playwright (Berlin time zone, German locale) on
+pm4py's receipt.xes and its compressed test logs 03_repairExample,
+05_bpic2017 (offers, 42,995 cases) and 07_bpic2013 incidents, and an orders
+log (orders_lmc25.csv, 3,000 cases: Partner orders and Risk approvals wait
+longer before Ship, 8 % escalated, 3 % stop at Check credit). LM-C21..C24 CI
+at the start: parity, frontend, Python and macOS green; Linux and Windows
+natives still running.
+
+- Why a path of the Process map waits. A click on a path showed how long
+  cases wait between the two steps, but not what the wait depends on, the
+  question that click asks. Its details now say, once the cases are loaded
+  (on the click; 0.6-0.7 s on BPIC 2017's offers), "The wait depends on:"
+  with up to three lines (`pathWaitReasons` in `path-reasons.ts`,
+  `PathWhy`): the steps the case took before the path's first step, who did
+  that step and the columns it carries, and the case's own columns, each
+  compared with the other times the path was taken (the same test as the
+  Event log's stand-outs: Mood's test, medians 10 % and a minute apart).
+  receipt "T04 → T05": "Resource “Resource10”: typically 23.1h (205 times),
+  otherwise 24s", "After “T10 Determine necessity to stop indication”:
+  typically 6.0h (302 times), otherwise 23s", "department “Experts”: 3.8d
+  (13 times)"; orders "Approve → Ship": Team “Risk” 2.2d (539) against 4.9h,
+  Channel “Partner” 1.2d (809) against 4.5h (2.0 wd in working hours);
+  BPIC 2017 "O_Returned → O_Accepted": User_123 4.9d (1,687) against 4.0d,
+  after “O_Sent (online only)” 18.7h (929) against 4.2d; BPIC 2013
+  "Completed → Accepted": resource country “0” 5.4d (84) against 2.1h.
+  Comparing on the same path keeps the way in apart from the history (all
+  waits before "T05" mix up which step came right before it, and the map
+  shows that already). Ranked by the time a finding accounts for (its gap
+  over the smaller side's times: a resource on 42 of 17,228 times with a
+  four-day gap tells less than a step on 929 with three); the weightiest 12
+  are told apart widest gap first, so Finance approvals, quick only beside
+  Risk's, and Web orders, the other side of Partner, are left out; one on
+  nearly the same times is named in its line ("also after “Notify”").
+  Keep / Leave out in each line: a step by the activity filter, a value by
+  id ("only cases with Resource “Resource10” on “T04 …” (205)", a new map
+  filter kind `cases` the App sends to the shared id filter). Columns with
+  more than 100 values on the path, and the step's name, time and lifecycle,
+  are not compared. org:resource / org:group / org:role read "Resource",
+  "Group", "Role".
+- How the cases ending at a step end, on the map. A path to END from a step
+  most cases go on from now says so ("Most cases go on from “Confirmation of
+  receipt”: only 116 of the 1,434 cases with it (8%) end here. 115 of them
+  stop long before the log ends: they may have been closed outside the log,
+  cancelled or left unfinished; 1 was probably still running when the log
+  ends.", `EndingWhy`, `stepEnding` over LM-C24's `caseEndings`), next to
+  its Keep / Remove cases that end here. repairExample "Inform User → END":
+  "only 27 of the 1,102 ... All of them stop long before the log ends";
+  "Repair (Complex) → END": 2 of 659, both probably still running. A path
+  from START to a step most cases come to from another says that too (BPIC
+  2013 "Queued": 1,156 of the 4,511 cases with it, 26 %), with the cases
+  already running when the log begins. The cases load only for such a step;
+  the first sentence needs only the map's counts.
+
+Checks: vitest incl. `tests/usability-lmc25.test.ts` (9), tsc clean. No C++
+change. Harness: `review-harness/round-lm-c25/round-lm-c25.tgz` (gen_orders.py,
+walk25.js, reasons-bench.ts).
+
+Ideas for LM-C26: the same "depends on" for an activity's own duration (a
+node click, start/complete logs) and for the Timing view's longest waits;
+the reasons in the paths table's Excel sheet; a step of the map in the
+Event log's stand-outs ("cases through Escalate wait 2 days before Ship",
+across paths).
+
 Round LM-C24, the import/filter/statistics/export line after LM-C23 (run
 beside LY), walked with Playwright (Berlin time zone, German locale) on
 pm4py's receipt.xes, roadtraffic100traces.xes and its compressed test logs

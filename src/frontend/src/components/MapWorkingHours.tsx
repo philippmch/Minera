@@ -39,6 +39,7 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
     caseDuration,
     label: seconds => shortWorking(seconds, dayHours),
     dayHours,
+    ...(counted ? { measure: counted.measure } : {}),
     note,
   };
 }

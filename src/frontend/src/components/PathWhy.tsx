@@ -1,0 +1,107 @@
+import { useMemo } from "react";
+import type { SpanMeasure } from "../attribute-breakdown";
+import { loadedTraces, useTraces } from "../mine-traces";
+import { caseEndings } from "../open-cases";
+import { pathWaitReasons, stepEnding } from "../path-reasons";
+import { formatDuration, numberFormat, type MineraExport } from "../types";
+import type { MapFilterRequest } from "./ProcessMap";
+
+/** Round LM-C25: the log behind the Process map, whose cases a click on it loads. */
+export interface MapCases {
+  /** The analysis as mined (its activities number the cases' steps). */
+  data: MineraExport;
+  /** The first and last time (ms) of the log as opened, so a filtered view reads its ends against the whole log. */
+  logSpan?: readonly [number, number] | null;
+}
+
+const percent = (part: number, whole: number) => {
+  const share = (100 * part) / Math.max(1, whole);
+  return share < 1 ? "under 1%" : `${Math.round(share)}%`;
+};
+
+/**
+ * Round LM-C25: in the details of a path, the earlier steps and the values
+ * (who did its first step, a team, a channel) with which its wait is notably
+ * longer or shorter ("After “T10 …”: typically 6.0h (302 times), otherwise
+ * 23s"), each with Keep and Leave out.
+ */
+export function PathWhy({ cases, from, to, format = formatDuration, measure, onFilter, busy }: {
+  cases: MapCases; from: string; to: string;
+  format?: (seconds: number) => string;
+  measure?: SpanMeasure;
+  onFilter?: (request: MapFilterRequest) => void;
+  busy?: boolean;
+}) {
+  const load = useTraces(cases.data);
+  const traces = loadedTraces(load);
+  const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
+  const reasons = useMemo(() => {
+    if (load.status !== "ready") return null;
+    const source = names.indexOf(from), target = names.indexOf(to);
+    return source < 0 || target < 0 ? [] : pathWaitReasons(traces, names, source, target, measure);
+  }, [load.status, traces, names, from, to, measure]);
+  if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what the wait depends on…</p>;
+  if (!reasons || reasons.length === 0) return null;
+  return (
+    <div className="map-details-why" aria-label="What the wait depends on">
+      <p className="map-details-note">The wait depends on:</p>
+      <ul>
+        {reasons.map((reason) => {
+          const text = `cases with ${reason.kind === "step" ? `“${reason.name}”` : reason.label}`;
+          const filter = (keep: boolean) => onFilter?.(reason.kind === "step" ? { kind: "activity", name: reason.name, keep } : { kind: "cases", ids: reason.ids, keep, text });
+          // The card names the path: a value of its first step is said without the step's name.
+          const label = reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short;
+          return (
+            <li key={reason.label}>
+              <span title={`The ${numberFormat.format(reason.times)} times this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.label}`} against the ${numberFormat.format(reason.others)} other times`}>
+                {label}{reason.also?.length ? <> (also {reason.also.join(", ")})</> : null}: typically <strong>{format(reason.median)}</strong> ({numberFormat.format(reason.times)} times), otherwise {format(reason.othersMedian)}
+              </span>
+              {onFilter && <span className="map-details-why-actions">
+                <button type="button" className="btn-ghost" disabled={busy} title={`Keep only the ${text}`} onClick={() => filter(true)}>Keep</button>
+                <button type="button" className="btn-ghost" disabled={busy} title={`Leave out the ${text}`} onClick={() => filter(false)}>Leave out</button>
+              </span>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Round LM-C25: in the details of a path to END (from START), whether the
+ * step is one most cases go on from (come to from another), and then how
+ * many of the cases ending (starting) there stop early or were cut short by
+ * the log's time frame.
+ */
+export function EndingWhy({ cases, name, end, here, withStep }: {
+  cases: MapCases; name: string; end: boolean;
+  /** Cases ending (starting) here, as the map counts them. */
+  here: number;
+  /** Cases with the step, or null when unknown. */
+  withStep: number | null;
+}) {
+  const unusual = withStep !== null && here > 0 && 2 * here < withStep;
+  const load = useTraces(cases.data, unusual);
+  const traces = loadedTraces(load);
+  const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
+  const split = useMemo(() => {
+    if (!unusual || load.status !== "ready") return null;
+    const step = names.indexOf(name);
+    return step < 0 ? null : stepEnding(traces, step, end, caseEndings(traces, names, cases.logSpan));
+  }, [unusual, load.status, traces, names, name, end, cases.logSpan]);
+  if (!unusual || withStep === null) return null;
+  const count = numberFormat.format;
+  const parts: string[] = [];
+  const lead = (part: number) => part === here && here > 1 && split?.open === 0 ? (here === 2 ? "Both" : "All of them") : `${count(part)} of them`;
+  if (split && end && split.stopped) parts.push(`${lead(split.stopped)} stop long before the log ends: they may have been closed outside the log, cancelled or left unfinished`);
+  if (split && split.open) parts.push(`${count(split.open)} ${split.open === 1 ? "was" : "were"} probably ${end ? "still running when the log ends" : "already running when the log begins"}`);
+  return (
+    <p className="map-details-note map-details-ending">
+      {end ? <>Most cases go on from “{name}”: only {count(here)} of the {count(withStep)} cases with it ({percent(here, withStep)}) end here.</>
+        : <>Most cases come to “{name}” from another step: only {count(here)} of the {count(withStep)} cases with it ({percent(here, withStep)}) start here.</>}
+      {parts.length > 0 && <> {parts.join("; ")}.</>}
+      {(load.status === "loading" || load.status === "idle") && <> <span className="map-details-loading">Looking at when they {end ? "end" : "start"}…</span></>}
+    </p>
+  );
+}

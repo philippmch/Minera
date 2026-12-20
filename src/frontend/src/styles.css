@@ -987,6 +987,12 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .map-details-note { margin: 8px 0 0; color: var(--ink-70); font-size: 12px; }
 .map-details-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .map-details-actions .btn-ghost { font-size: 11px; padding: 5px 8px; }
+/* Round LM-C25: why a path waits, and how the cases ending at a step end. */
+.map-details-why ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12px; }
+.map-details-why li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.map-details-why-actions { display: inline-flex; gap: 4px; }
+.map-details-why-actions .btn-ghost { font-size: 11px; padding: 2px 6px; }
+.map-details-loading { color: var(--ink-45); font-style: italic; }
 .map-details-close { position: absolute; top: 6px; right: 8px; border: 0; background: none; font-size: 18px; line-height: 1; color: var(--ink-45); cursor: pointer; }
 .map-details-close:hover { color: var(--ink); }
 

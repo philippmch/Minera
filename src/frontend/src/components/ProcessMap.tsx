@@ -5,6 +5,8 @@ import { type DurationStats, formatDuration, numberFormat, START, END } from "..
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeEdgeLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
+import type { SpanMeasure } from "../attribute-breakdown";
+import { EndingWhy, PathWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
   edges: Set<string>;
@@ -26,6 +28,8 @@ export interface MapWorking {
   label: (seconds: number) => string;
   /** Hours of a working day of the schedule (the "wd" of the labels). */
   dayHours: number;
+  /** Round LM-C25: how the waits are counted while working hours are (for the reasons a path waits). */
+  measure?: SpanMeasure;
   /** Said beside the case figures ("in working hours, a working day is 8 h"), or while the cases load. */
   note?: ReactNode;
 }
@@ -40,7 +44,9 @@ export type MapFilterRequest =
   /** Round LM-C10: the cases of a duration band of the Timing view (seconds; working time when `working`). */
   | { kind: "duration"; min?: number; max?: number; working: boolean }
   /** Round LM-C11: the cases whose wait from `from` directly to `to` is in the bounds (seconds; working time when `working`). */
-  | { kind: "pathWait"; from: string; to: string; min?: number; max?: number; working: boolean };
+  | { kind: "pathWait"; from: string; to: string; min?: number; max?: number; working: boolean }
+  /** Round LM-C25: the cases picked by id (those with a value on a path's first step), with the filter's words. */
+  | { kind: "cases"; ids: string[]; keep: boolean; text: string };
 
 /** What a click on an activity or a path shows, and the filters it offers (when the log can be filtered). */
 export interface MapDetailsSource {
@@ -48,6 +54,8 @@ export interface MapDetailsSource {
   path: (source: number, target: number) => PathDetails;
   onFilter?: (request: MapFilterRequest) => void;
   busy?: boolean;
+  /** Round LM-C25: the log's cases, loaded on a click, to say why a path waits and how the cases ending at a step end. */
+  cases?: MapCases;
 }
 
 export type Picked = { kind: "node"; id: number } | { kind: "edge"; source: number; target: number };
@@ -56,7 +64,8 @@ const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 
 /** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
 const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
 
-export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number }) {
+export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
+  /** Round LM-C25: how the waits shown are counted (working hours), for the reasons a path waits. */ measure?: SpanMeasure }) {
   const filter = source.onFilter;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
@@ -93,6 +102,14 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         {info.wait && <><dt>Wait</dt><dd>{format(info.wait.median)} typically, {format(info.wait.mean)} on average, at most {format(info.wait.max)}</dd></>}
       </dl>
       {!info.direct && <p className="map-details-note">Drawn through hidden activities: in the log, other steps happen between these two.</p>}
+      {source.cases && real && info.direct && info.wait && info.wait.max > 0 && <PathWhy cases={source.cases} from={info.from} to={info.to} format={format} measure={measure} onFilter={filter} busy={source.busy} />}
+      {source.cases && !real && (() => {
+        const end = picked.source !== START;
+        const step = end ? picked.source : picked.target;
+        if (step === START || step === END) return null;
+        const node = source.activity(step);
+        return <EndingWhy cases={source.cases} name={node.name} end={end} here={info.times} withStep={node.cases} />;
+      })()}
       {filter && real && info.direct && pathFilterable(info.from, info.to) && (
         <div className="map-details-actions">
           <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "path", from: info.from, to: info.to, keep: true })}>Keep cases with this path</button>
@@ -496,7 +513,7 @@ export function ProcessMap({
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
           const {wait: _calendar, ...rest} = info;
           return from === START || to === END || !wait ? rest : {...rest, wait};
-        }} : details} format={formatTime} workingDayHours={waits && working ? working.dayHours : undefined} onClose={() => setPicked(null)} />}
+        }} : details} format={formatTime} workingDayHours={waits && working ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined} onClose={() => setPicked(null)} />}
       </div>
     </section>
   );

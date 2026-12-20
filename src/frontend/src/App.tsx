@@ -954,6 +954,8 @@ export default function App() {
   };
   // Round LM-C15: keep or leave out the cases of a value in "Cases by attribute"; LM-C24: also cases by id from Timing.
   const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
+  // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
+  const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
 
   useEffect(() => {
     let depth = 0;
@@ -1027,10 +1029,12 @@ export default function App() {
   const mapDetails = useMemo<MapDetailsSource | undefined>(() => data && mapActivities ? {
     activity: (id) => activityDetails(mapActivities.data, id, mapActivities.hidden),
     path: (from, to) => pathDetails(mapActivities.data, data, from, to, mapActivities.hidden),
-    onFilter: source ? filterFromMap : undefined,
+    onFilter: source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined,
     busy: mining,
+    // Round LM-C25: the cases, loaded on a click, say why a path waits and how the cases ending at a step end.
+    cases: { data, logSpan: source?.span },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  } : undefined, [data, mapActivities, Boolean(source), mining]);
+  } : undefined, [data, mapActivities, Boolean(source), mining, source?.span]);
   const mapPaths = useMemo(() => mapActivities ? pathsAtDetail(mapActivities.data, mapDetail, selection?.edges) : null, [mapActivities, mapDetail, selection]);
   // Round LM-C9: the performance view in working hours (the cases load only when that is asked for).
   const [mapPerformance, setMapPerformance] = useState(false);
@@ -1514,7 +1518,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined} fileBase={tableFileBase}
-        logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? (ids, keep, text) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined}/>}
+        logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">
