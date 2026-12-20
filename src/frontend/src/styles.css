@@ -1843,6 +1843,12 @@ main p, main li, main summary { overflow-wrap: break-word; }
 
 .activity-table .bar-col { width: 26%; }
 .activity-table.compact { margin-top: 10px; }
+.attribute-breakdown-keys { margin: 4px 0 8px; }
+.attribute-breakdown-distinct { margin-left: 6px; color: var(--ink-45); font-variant-numeric: tabular-nums; }
+.attribute-breakdown-table td.attribute-breakdown-value { overflow-wrap: anywhere; max-width: 40ch; }
+.attribute-breakdown-actions { white-space: nowrap; text-align: right; }
+.attribute-breakdown-actions .btn-ghost { font-size: 12px; padding: 2px 8px; }
+.attribute-breakdown-more td { color: var(--ink-45); font-weight: 400 !important; }
 .activity-table.compact th, .activity-table.compact td { padding-top: 6px; padding-bottom: 6px; }
 .dfg-variant-list { display: grid; gap: 10px; }
 .dfg-variant-card {
@@ -2215,6 +2221,23 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-summary-count { font-weight: 600; }
 .filters-summary-what { color: var(--ink-45); }
 .filters-summary-clear { font-size: 12px; }
+.saved-filters { display: contents; }
+.saved-filters-toggle { font-size: 12px; margin-left: auto; }
+.saved-filters-panel { flex-basis: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius, 6px); background: var(--paper-raised); font-size: 13px; color: var(--ink); }
+.saved-filters-save { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.saved-filters-save label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 320px; }
+.saved-filters-save label span { color: var(--ink-70); }
+.saved-filters-save input { width: 100%; }
+.saved-filters-note { margin: 0; color: var(--ink-70); }
+.saved-filters-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.saved-filters-item { display: flex; align-items: center; gap: 16px; padding: 8px 0; border-top: 1px solid var(--line); }
+.saved-filters-what { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.saved-filters-what > span { color: var(--ink-70); overflow-wrap: anywhere; }
+.saved-filters-origin { font-size: 12px; color: var(--ink-45) !important; }
+.saved-filters-missing { color: var(--poor) !important; }
+.saved-filters-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.saved-filters-applied { font-size: 12px; color: var(--ink-45); }
+@media (max-width: 720px) { .saved-filters-item { flex-direction: column; align-items: flex-start; } }
 .filters-dot {
   width: 7px;
   height: 7px;

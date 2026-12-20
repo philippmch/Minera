@@ -1,5 +1,7 @@
 import { describeFilters } from "./filter-summary";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
+import { SavedFilters } from "./components/SavedFilters";
+import { breakdownFilters } from "./attribute-breakdown";
 import type { CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
 import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
@@ -1471,13 +1473,16 @@ export default function App() {
           mapFilterRequest={mapFilterRequest}
           clock={source.clock ?? dataClock(data)}
           span={source.span ?? logSpan(data)}
+          barExtra={<SavedFilters dataset={source.file.name} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} span={source.span}
+            mining={mining} onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }} />}
         />
       )}
     </>,
     <>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} />
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase}
+            onFilterAttribute={source ? (request) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); } : undefined} />
         </main>
       )}
       {shownTab === "model" && (

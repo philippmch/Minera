@@ -8,7 +8,7 @@ import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, 
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Advanced } from "./ui";
 import {
   type AttributeFilterMode,
@@ -192,6 +192,8 @@ interface FiltersProps {
   variantRequest?: { serial: number; activities: string[]; keep: boolean };
   /** An activity or path clicked on the Process map to keep or remove its cases; each new serial applies it. */
   mapFilterRequest?: { serial: number; request: MapFilterRequest };
+  /** Round LM-C15: shown at the end of the bar (the saved filter sets). */
+  barExtra?: ReactNode;
 }
 
 /**
@@ -789,6 +791,7 @@ export function Filters({
   summary,
   variantRequest,
   mapFilterRequest,
+  barExtra,
   clock = UTC_CLOCK,
   span = null,
 }: FiltersProps) {
@@ -2509,13 +2512,14 @@ export function Filters({
             <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>
           </div>
         )}
+        {barExtra}
       </div>
 
       {open && (
         <div className="filters-body" ref={body}>
           {carriedPhrases.length > 0 && (
             <div className="filters-carried" role="note">
-              <span>Also applied (kept from before the page was reloaded, not shown below): {carriedPhrases.join(" · ")}</span>
+              <span>Also applied (these filters have no field below): {carriedPhrases.join(" · ")}</span>
               <button type="button" className="btn-ghost" disabled={mining} onClick={() => { setCarried((current) => carriedWithoutFilters(current)); setClearPending(true); }}>Remove these</button>
             </div>
           )}

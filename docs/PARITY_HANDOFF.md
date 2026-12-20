@@ -16283,6 +16283,71 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C15, the import/filter/statistics/export line after LM-C14 (run
+beside LU), walked with Playwright (Berlin time zone, German locale) against
+a server with a 3 GB mining budget (8 GB for the large log) on LM-C8's order
+log with five columns added (Region, Channel, Amount and Order No per case,
+Team per step: orders_attr.csv, 3,000 cases), pm4py's receipt.xes and
+roadtraffic100traces.xes, and the same columns on 150,000 cases (900,000
+events, opened as its 67 % sample).
+
+- Cases by attribute. A log's other columns (region, channel, amount,
+  department) could only be read event by event in the case list: how many
+  cases came from each region, and whether one region's cases take longer,
+  meant a query or a spreadsheet. The Event log now opens with **Cases by
+  attribute** (`AttributeBreakdownPanel`, `attribute-breakdown.ts`): one chip
+  per column (with its number of values), and for the picked one each value
+  with its cases, share of cases, events, and median and mean case duration
+  (first to last event), eight rows then "Show all"; columns with a value per
+  case first, then numbers, then columns that change within cases. Numbers
+  with more than 12 values are grouped into five ranges of about as many
+  cases (bounded by values the column holds; a value most cases hold, such as
+  0, gets a range of its own); whole numbers different in nearly every case
+  (order numbers), dates (receipt's deadline, startdate) and free text are
+  named but not broken down. **Keep** / **Leave out** on each row filter the
+  log through the same re-mine as the Filters panel, on top of the filters
+  applied (`breakdownFilters`: event columns by `attributeKey` +
+  keep/remove values in cases mode, case attributes by `caseAttributeKey`,
+  ranges by the numeric attribute filter; a second value of the same column
+  joins the first). The filter summary says "only cases with Region “North”"
+  (`describeFilters` gained the keep phrases). **Copy** / **Excel**: the
+  picked column first, every column with a breakdown as a sheet.
+- Saved filters. LM-C14 offered the filters of the log opened just before;
+  a second report, a reload or a week in between lost them. **Saved filters**
+  at the end of the Filters bar (`SavedFilters`, `saved-filters.ts`) keeps the
+  filters applied now under a name in this browser (localStorage
+  `minera.savedFilters`, 40 sets, newest first; the name starts from the
+  filters in words; saving an existing name replaces it), lists every set
+  with its filters in words, where and when it was saved, and what the open
+  log lacks (`carriedFiltersOffer`: "orders_next.csv has no events in that
+  time frame ..."), and applies one in a click ("Apply without the time
+  frame" when only the time frame misses). A set equal to the applied filters
+  shows "Applied". Other tabs see changes (storage event).
+- The Filters panel note for filters without a form field no longer says
+  they were "kept from before the page was reloaded" (they now also come
+  from saved sets and the attribute rows): "Also applied (these filters have
+  no field below)".
+
+Checked: the North cases' median and mean duration (78.72 h / 88.04 h over
+1,380 cases) equal an independent Python computation from orders_attr.csv;
+the breakdown workbook opens in openpyxl; a set saved on orders_attr.csv
+applies to the next export (1,380 of 3,000 cases). 100,728 cases: the panel
+shows 3.2 s after the tab opens (with the case load), a column switch takes
+10 ms, Leave out re-filters in 8 s.
+
+For LU (performance line): the 150,000-case log with five extra columns
+(72 MB CSV, 900,000 events) is refused under an 8 GB budget as needing about
+9,668 MiB (10.7 KiB an event), where the same log without them opens in 10 s;
+worth checking whether the estimate or the per-attribute memory is too high.
+
+Checks: vitest 11,207/11,207 (incl. `tests/usability-lmc15.test.ts`, 9); tsc clean. No C++
+change. Harness: `review-harness/round-lm-c15/round-lm-c15.tgz`.
+
+Ideas for LM-C16: dates in the breakdown by month; the breakdown for a
+picked activity's events (which teams do "Approve"); a saved set exported to
+a file to share with a colleague; the log workbook could keep each time's
+offset for DST logs; a backlog line on Work over time.
+
 Round LM-C14, the import/filter/statistics/export line after LM-C13 (run
 beside LU), walked with Playwright (Berlin time zone, German locale) against
 a server with a 3 GB mining budget (8 GB for the large log) on LM-C8's

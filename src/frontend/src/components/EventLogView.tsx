@@ -1,3 +1,5 @@
+import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
+import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
@@ -390,7 +392,13 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false }: { data: MineraExport; available?: boolean; filtered?: boolean }) {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase }: {
+  data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C15: keep or leave out the cases of a value in "Cases by attribute". */
+  onFilterAttribute?: (request: BreakdownFilterRequest) => void;
+  busy?: boolean;
+  fileBase?: string;
+}) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   // "unavailable" with a summary: a file saved without its cases.
@@ -448,6 +456,8 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   }, [traces]);
 
   return (
+    <>
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} />}
     <section className="panel log-panel reveal">
       <div className="panel-head">
         <h2>Cases</h2>
@@ -502,5 +512,6 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         <div className="case-empty">No case has “{deferredQuery.trim()}” in its ID, activities or case attributes.</div>
       )}
     </section>
+    </>
   );
 }
