@@ -139,8 +139,10 @@ struct MineSizeEstimate {
   // table is not planned as if every cell were filled.
   bool cells_counted = false;
   std::uint64_t filled_cells = 0;
-  // CSV only: the bytes of the data rows (round LM-C7), for long text cells.
+  // The bytes of the data rows (round LM-C7), for long text cells; for an XES
+  // log (round LM-C8) the text of its events' attribute values.
   std::uint64_t text_bytes = 0;
+  bool text_counted = false;
   // Further columns a row fills on average (rounded up); every column without counted cells.
   std::uint64_t extra_columns() const {
     if (cells_counted && events != 0) {
@@ -155,7 +157,7 @@ struct MineSizeEstimate {
     std::uint64_t bytes = kMineBytesPerExtraColumn * extra_columns();
     if (cells_counted && events != 0 && columns * events > filled_cells)
       bytes += (kMineBytesPerEmptyCell * (columns * events - filled_cells) + events - 1) / events;
-    if (cells_counted && events != 0) {
+    if ((cells_counted || text_counted) && events != 0) {
       const auto row = text_bytes / events, covered = kMineRowBytesCovered + kMineCellBytesCovered * extra_columns();
       if (row > covered) bytes += kMineBytesPerLongTextByte * (row - covered);
     }
@@ -262,16 +264,31 @@ class XesMineScanner {
     while ((at = text.find('<', at)) != std::string::npos) {
       const auto tag = std::string_view(text).substr(at);
       const bool in_first = state_ == kInFirstTrace || state_ == kInFirstEvent;
-      // Inside the first trace a whole tag is needed to see its key.
-      if (tag.size() < 8 || (in_first && tag.find('>') == std::string_view::npos)) {pending = at; break;}
+      // Inside the first trace a whole tag is needed to see its key, inside
+      // an event to measure its value.
+      if (tag.size() < 8 || ((in_first || in_event_) && tag.find('>') == std::string_view::npos)) {pending = at; break;}
       const auto boundary = [&](std::size_t n) {
         const char c = tag[n];
         return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '>' || c == '/';
       };
       if (tag.starts_with("<event") && boundary(6)) {
         ++events_;
+        in_event_ = true;
         if (state_ == kInFirstTrace) state_ = kInFirstEvent;
-      } else if (tag.starts_with("<trace") && boundary(6)) {
+      } else if (tag.starts_with("</event")) {
+        in_event_ = false;
+      } else if (in_event_ && tag[1] != '/') {
+        // Round LM-C8: an event's attribute values, for long text (comments,
+        // descriptions) that costs more than the KB a column is planned at.
+        const auto end = tag.find('>');
+        const auto value = tag.substr(0, end).find("value=");
+        if (value != std::string_view::npos && value + 7 < end) {
+          const char quote = tag[value + 6];
+          const auto close = tag.substr(0, end).find(quote, value + 7);
+          if ((quote == '"' || quote == '\'') && close != std::string_view::npos) text_bytes_ += close - value - 7;
+        }
+      }
+      if (tag.starts_with("<trace") && boundary(6)) {
         if (++traces_ > max_traces_) {full_ = true; carry_.clear(); return;}
         if (state_ == kBeforeTrace) state_ = kInFirstTrace;
       } else if (tag.starts_with("</event") && state_ == kInFirstEvent) {
@@ -290,13 +307,16 @@ class XesMineScanner {
     estimate.known = true;
     estimate.events = events_;
     estimate.columns = keys_;
+    estimate.text_bytes = text_bytes_;
+    estimate.text_counted = true;
     return estimate;
   }
 
  private:
   enum State {kBeforeTrace, kInFirstTrace, kInFirstEvent, kDone};
   std::string carry_;
-  std::uint64_t events_ = 0, keys_ = 0;
+  std::uint64_t events_ = 0, keys_ = 0, text_bytes_ = 0;
+  bool in_event_ = false;
   std::size_t traces_ = 0, max_traces_;
   bool full_ = false;
   State state_ = kBeforeTrace;

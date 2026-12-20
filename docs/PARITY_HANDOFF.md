@@ -16132,6 +16132,81 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C8, the import/filter/statistics/export line after LM-C7 (run
+beside LS), walked with Playwright against a server with a 2.9 GB mining
+budget on a generated order log in Berlin time (3,000 cases, events in
+office hours, +01:00/+02:00; and 300,000 cases, 1.8 M rows), LM-C7's
+1.8 M-event .xes.gz, and XES logs of 300,000 events with and without three
+130-character text attributes.
+
+- Working hours in the Timing view. Every duration was calendar time, so a
+  wait from Friday afternoon to Monday morning read "2.7 days" and steps
+  that wait overnight looked slow. **Count working hours only** (remembered
+  for the next log) measures the case durations, the cases-by-duration bars,
+  the step durations and the waits in a weekly schedule, each instant read on
+  the log's own clock (`workingSeconds` in `business-hours.ts` with
+  `clockOffset`: a Berlin log works 09:00-17:00 in winter and in summer), and
+  says them in working hours and working days of the schedule's day ("4.6
+  working hours", "3 working days"; `workingDuration`, `workingBuckets`).
+  Without start times the waits come from the cases themselves
+  (`traceWaits`) instead of the server's calendar figures. Walk: the order
+  log's waits 15-17 hours on the calendar are 4-5 working hours.
+- Business hours written as they are said. The Filters panel's three
+  business-hour fields (DFG performance, Heuristics Miner, temporal profile)
+  took weekly seconds ("25200-61200,111600-147600"). They now read "Mon-Fri
+  09:00-17:00", "Mo-Fr 8-12, 13-17; Sa 10-14", "weekdays 8:30-17:30",
+  "9am-5pm", German day names and "bis", hours past midnight ("Sun 22-6" runs
+  into Monday), and still weekly seconds and "none"; the field says what it
+  read ("Counts Mon-Fri 09:00-17:00 (40 h a week).") or what it cannot, and
+  the request carries the weekly seconds (`parseBusinessHours`,
+  `businessHoursField`, `businessHoursWire`). "9-17" is hours (weekly seconds
+  need a number past 24).
+- The most recent cases of a log too large for the server. LM-C7's refusal
+  offered a spread of the cases only; an analyst usually wants the latest
+  period. It now also offers **Open the most recent cases (about 414,000
+  events)**: a first read of the log notes each case's earliest readable time
+  and size (CSV rows by the chosen time column, XES traces by their events'
+  `time:timestamp`, also .xes.gz), the cases are taken from the latest start
+  back while their events fit the share (cases starting at the same moment
+  together), and the second read keeps them (`recentCases`, `caseStarts`).
+  The file is named "big (cases from 2024-07-17).csv" and the Event log says
+  "This is the most recent part of the log: the 69,000 of its 300,000 cases
+  that started from 2024-07-17 15:37 on (414,000 of 1,800,000 events) ...".
+  Times that do not read as dates (most cases without one) say so and point
+  to the spread sample. Walk: the 1.8 M-row CSV in 16 s, the 1.8 M-event
+  .xes.gz in 19 s.
+- XES text in the mining plan. LM-C7 measured long text in CSV rows only; an
+  XES event's attribute values are now counted the same way
+  (`XesMineScanner` sums the values of every tag inside an `<event>`; 6 bytes
+  a byte beyond 96 + 48 a further attribute). Measured on 300,000 events
+  (fresh server, the app's open): 1.60 GB for activity/time/resource (planned
+  1.84 GB) and 2.62 GB with three 130-character text attributes (planned
+  3.09 GB now, 2.76 GB before: 5% in hand where the short log keeps 15%).
+
+Checked, not changed: the backend's business hours read UTC hours on an
+uploaded CSV and on XES frames (pm4py's DataFrame behaviour), so a log at
+-05:00 with a working day 08:00-18:00 counts 4 business hours, not 9. A flag
+reading each time's own clock fixed the CSV performance DFG but not the
+Heuristics Miner's or the temporal profile's frame paths (each file shape
+and miner reads its times its own way), and was left out rather than ship
+answers that disagree; the Timing view's working hours are the user-facing
+answer on the log's clock.
+
+A "most recent" open of a log whose times do not read as dates (a column of
+"week 8", which browsers read as a date of 2001: a time must name its year)
+says so and offers the spread of the cases instead.
+
+Checks: vitest 11,130/11,130 (284 files) incl. `tests/usability-lmc8.test.ts`
+(the files touched after it re-run, 201 tests); tsc clean; full build + ctest
+813/813 incl. `minera_server_review_lmc8_tests`; fixture replay 2,673
+unchanged. Harness: `review-harness/round-lm-c8/round-lm-c8.tgz`.
+
+Ideas for LM-C9: working hours on the Process map's performance view and
+the Timeline (they read the server's calendar figures), the backend's
+business hours on the log's clock across all file shapes (see above), the
+sample offers for JSON tables, a time frame picked before opening a log too
+large ("cases from 2024 on").
+
 Round LM-C7, the import/filter/statistics/export line after LM-C6 (run
 beside LS), walked with Playwright against a server with a 3.8 GB mining
 budget on LM-C6's 2.1 M-row CSV with separate date and time columns, a

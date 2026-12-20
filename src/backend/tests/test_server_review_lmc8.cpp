@@ -1,0 +1,154 @@
+#undef NDEBUG
+// Round LM-C8 on /api/mine's size plan: LM-C7 counted the long text of CSV
+// rows only, so an XES log whose events carry comments or descriptions was
+// planned at a KB an attribute whatever its length. Its events' attribute
+// values are now measured as a CSV row is (6 bytes for every byte beyond 96
+// for the base attributes and 48 for each further one); short values plan as
+// before.
+//
+// Usage: minera_server_review_lmc8_tests <minera_server>
+
+#include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "httplib.h"
+
+extern char** environ;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const std::string& what) {
+  if (condition) return;
+  ++g_failures;
+  std::cerr << "FAIL: " << what << '\n';
+}
+
+int free_port() {
+  if (const char* pinned = std::getenv("MINERA_TEST_SERVER_PORT"); pinned && *pinned)
+    return std::atoi(pinned);
+  const int socket_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  address.sin_port = 0;
+  if (::bind(socket_fd, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) std::abort();
+  socklen_t length = sizeof address;
+  ::getsockname(socket_fd, reinterpret_cast<sockaddr*>(&address), &length);
+  const int port = ntohs(address.sin_port);
+  ::close(socket_fd);
+  return port;
+}
+
+// The number after "\"key\": " (or "\"key\":") in the body, or -1.
+long long number_after(const std::string& body, const std::string& key) {
+  auto at = body.find("\"" + key + "\":");
+  if (at == std::string::npos) return -1;
+  at += key.size() + 3;
+  while (at < body.size() && body[at] == ' ') ++at;
+  return std::atoll(body.c_str() + at);
+}
+
+std::string mine(httplib::Client& client, const std::string& log, const std::string& name,
+                 const std::vector<std::pair<std::string, std::string>>& fields = {}) {
+  httplib::MultipartFormDataItems items = {{"include_traces", "false", "", ""}};
+  for (const auto& [key, value] : fields) items.push_back({key, value, "", ""});
+  items.push_back({"log", log, name, "application/octet-stream"});
+  const auto result = client.Post("/api/mine", items);
+  return result ? result->body : std::string("no response");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::cerr << "usage: " << argv[0] << " <minera_server>\n";
+    return 2;
+  }
+  const int port = free_port();
+  const std::string port_text = std::to_string(port);
+  // A budget of 1 byte: every mine is refused with its plan, nothing is mined.
+  std::vector<std::string> args = {argv[1], "--port", port_text, "--frontend", "/nonexistent-minera-frontend",
+                                   "--mine-memory-budget", "1"};
+  std::vector<char*> raw;
+  for (auto& arg : args) raw.push_back(arg.data());
+  raw.push_back(nullptr);
+  pid_t server = 0;
+  if (::posix_spawn(&server, argv[1], nullptr, nullptr, raw.data(), environ) != 0) {
+    std::cerr << "cannot start " << argv[1] << '\n';
+    return 2;
+  }
+  httplib::Client client("127.0.0.1", port);
+  client.set_read_timeout(120, 0);
+  bool ready = false;
+  for (int attempt = 0; attempt < 200 && !ready; ++attempt) {
+    if (auto result = client.Get("/api/version"); result && result->status == 200) ready = true;
+    else std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  if (!ready) {
+    std::cerr << "FAIL: server answers /api/version\n";
+    ::kill(server, SIGTERM);
+    return 1;
+  }
+
+  // 100 traces of 3 events; `extra` attributes on every event. Returns the XES and the bytes of its events' values.
+  const auto xes = [](const std::vector<std::pair<std::string, std::string>>& extra) {
+    std::string log = "<?xml version=\"1.0\"?>\n<log xes.version=\"1.0\">\n";
+    long long values = 0;
+    for (int c = 0; c < 100; ++c) {
+      log += "<trace><string key=\"concept:name\" value=\"c" + std::to_string(c) + "\"/>";
+      for (int e = 0; e < 3; ++e) {
+        const std::string activity = "A" + std::to_string(e), time = "2024-01-01T0" + std::to_string(e) + ":00:00";
+        log += "<event><string key=\"concept:name\" value=\"" + activity + "\"/><date key=\"time:timestamp\" value=\"" + time + "\"/>";
+        values += static_cast<long long>(activity.size() + time.size());
+        for (const auto& [key, value] : extra) {
+          // Either attribute order.
+          log += "<string value='" + value + "' key='" + key + "'/>";
+          values += static_cast<long long>(value.size());
+        }
+        log += "</event>";
+      }
+      log += "</trace>\n";
+    }
+    return std::pair{log + "</log>\n", values};
+  };
+  // Short values: a KB a further attribute, as before.
+  const auto [short_log, short_values] = xes({{"amount", "123.45"}});
+  (void)short_values;
+  const auto short_plan = mine(client, short_log, "short.xes", {{"xes_keep_offsets", "true"}});
+  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * 6 * 1024,
+        "short values plan as before: " + short_plan.substr(0, 400));
+  // Two comments of 400 characters: about 821 bytes of values an event, 144 planned for (96 for the four base
+  // columns, of which the case, activity and time are filled, and 48 for the one further).
+  const std::string text(400, 'x');
+  const auto [long_log, long_values] = xes({{"comment", text}, {"note", text}});
+  const auto long_plan = mine(client, long_log, "long.xes", {{"xes_keep_offsets", "true"}});
+  const long long per_event = long_values / 300, covered = 96 + 48 * 1;
+  check(per_event > 815 && per_event < 830, "value bytes " + std::to_string(per_event));
+  check(number_after(long_plan, "extra_columns") == 1 &&
+            number_after(long_plan, "estimated_bytes") == 300LL * (6 * 1024 + 1024 + 6 * (per_event - covered)),
+        "long values plan 6 bytes for every byte beyond: " + long_plan.substr(0, 400));
+  check(long_plan.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_plan.substr(0, 200));
+
+  ::kill(server, SIGTERM);
+  int status = 0;
+  ::waitpid(server, &status, 0);
+  if (g_failures) {
+    std::cerr << g_failures << " check(s) failed\n";
+    return 1;
+  }
+  std::cout << "minera_server review LM-C8 tests passed\n";
+  return 0;
+}

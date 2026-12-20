@@ -9,6 +9,7 @@
 
 import {csvHeaderNames, csvRecords} from "./app-logic";
 import {fileRewrittenInPieces} from "./csv-date-time";
+import {parseInstant} from "./log-clock";
 
 /** What the backend said when it refused a log for its size (413 MINE_LIMIT). */
 export interface MineLimitEstimate {
@@ -37,7 +38,16 @@ export interface LogSample {
   keptEvents: number;
   /** Why the sample was taken: the backend's refusal of the whole log. */
   estimate: MineLimitEstimate;
+  /**
+   * Round LM-C8: the most recent cases rather than a spread of them: the
+   * cases that started at or after this time text (the first event of the
+   * earliest kept case, as the log writes it).
+   */
+  recentFrom?: string;
 }
+
+/** Which cases a sample keeps: a spread of them, or the latest to start. */
+export type SampleKind = "spread" | "recent";
 
 const samples = new WeakMap<File, LogSample>();
 
@@ -75,10 +85,13 @@ export function caseHash(id: string): number {
 /** Whether the case of this id is in a sample of `share` of the cases. */
 export const caseInSample = (id: string, share: number): boolean => caseHash(id) < share;
 
-/** "orders.csv" becomes "orders (40% of cases).csv", "log.xes.gz" becomes "log (40% of cases).xes". */
-export function sampleName(name: string, share: number): string {
-  const label = ` (${Math.round(share * 100)}% of cases)`;
-  const plain = name.replace(/\.gz$/i, "").replace(/ \(\d+% of cases\)(?=\.[^.]+$)/, "");
+/**
+ * "orders.csv" becomes "orders (40% of cases).csv", "log.xes.gz" becomes "log (40% of cases).xes";
+ * the most recent cases name their first day: "orders (cases from 2017-06-03).csv".
+ */
+export function sampleName(name: string, share: number, recentFrom?: string): string {
+  const label = recentFrom !== undefined ? ` (cases from ${startText(recentFrom).split(/[T ]/)[0].replace(/[\\/:*?"<>|]/g, "-")})` : ` (${Math.round(share * 100)}% of cases)`;
+  const plain = name.replace(/\.gz$/i, "").replace(/ \((?:\d+% of cases|cases from [^)]*)\)(?=\.[^.]+$)/, "");
   const dot = plain.lastIndexOf(".");
   return dot > 0 ? `${plain.slice(0, dot)}${label}${plain.slice(dot)}` : `${plain}${label}`;
 }
@@ -87,8 +100,9 @@ export function sampleName(name: string, share: number): string {
  * The rows of whole cases of a CSV text (its header first) whose case id is in
  * the sample, with counts of the rows and cases read and kept.
  */
-export function sampledCsvText(text: string, delimiter: string, caseColumn: string, share: number,
+export function sampledCsvText(text: string, delimiter: string, caseColumn: string, share: number | ((id: string) => boolean),
                                seen: Set<string>, kept: Set<string>, counts: {rows: number; keptRows: number}): string {
+  const keeps = typeof share === "number" ? (id: string) => caseInSample(id, share) : share;
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
   const index = csvHeaderNames(records[0], delimiter).indexOf(caseColumn);
@@ -98,7 +112,7 @@ export function sampledCsvText(text: string, delimiter: string, caseColumn: stri
     const id = csvHeaderNames(records[row], delimiter)[index] ?? "";
     counts.rows += 1;
     seen.add(id);
-    if (!caseInSample(id, share)) continue;
+    if (!keeps(id)) continue;
     kept.add(id);
     counts.keptRows += 1;
     lines.push(records[row]);
@@ -131,7 +145,8 @@ async function textPieces(file: File): Promise<ReadableStreamDefaultReader<strin
  * last is written as it was, a trace at a time, so a log of gigabytes is never
  * one string.
  */
-async function sampledXesFile(file: File, share: number, name: string): Promise<{file: File; cases: number; keptCases: number; events: number; keptEvents: number}> {
+async function sampledXesFile(file: File, share: number | ((id: string, block: string) => boolean), name: string): Promise<{file: File; cases: number; keptCases: number; events: number; keptEvents: number}> {
+  const keeps = typeof share === "number" ? (id: string) => caseInSample(id, share) : share;
   const reader = await textPieces(file);
   const parts: string[] = [];
   let carry = "", inTraces = false, cases = 0, keptCases = 0, events = 0, keptEvents = 0;
@@ -149,7 +164,7 @@ async function sampledXesFile(file: File, share: number, name: string): Promise<
       if (end < 0) return start.index;
       const block = carry.slice(start.index, end), size = eventCount(block);
       cases += 1; events += size;
-      if (caseInSample(traceId(block, cases - 1), share)) { keptCases += 1; keptEvents += size; parts.push(block, "\n"); }
+      if (keeps(traceId(block, cases - 1), block)) { keptCases += 1; keptEvents += size; parts.push(block, "\n"); }
       at = end;
     }
   };
@@ -170,29 +185,126 @@ async function sampledXesFile(file: File, share: number, name: string): Promise<
   return {file: new File(parts, name, {type: "application/xml", lastModified: file.lastModified}), cases, keptCases, events, keptEvents};
 }
 
+/** When a case started and how many events it has, as the scan of a log found it. */
+export interface CaseStart {
+  /** Epoch ms of its earliest readable time; NaN when none of its times reads as a date. */
+  start: number;
+  /** That time as the log writes it. */
+  text: string;
+  events: number;
+}
+
+const YEAR = /(?:^|\D)(?:1[89]|2\d)\d\d(?:\D|$)/;
+
+/** Notes an event of a case (its time text, possibly unreadable) in `starts`. */
+function noteCaseEvent(starts: Map<string, CaseStart>, id: string, time: string | undefined, events = 1): void {
+  // A time names its year: browsers read "week 8" or "Q3" as dates of 2001.
+  const instant = time && YEAR.test(time) ? parseInstant(time) : null;
+  const known = starts.get(id);
+  if (!known) { starts.set(id, {start: instant ?? Number.NaN, text: instant === null ? "" : time ?? "", events}); return; }
+  known.events += events;
+  if (instant !== null && !(instant >= known.start)) { known.start = instant; known.text = time ?? ""; }
+}
+
+/**
+ * The most recent cases that fit `share` of the log's events: the cases are
+ * taken from the latest to start backwards while their events fit, cases
+ * starting at the same moment together, so "the cases from this time on" is
+ * exactly what is kept. Cases without a readable time are left out. Null when
+ * not even the latest cases fit, or fewer than half the cases have a readable time.
+ */
+export function recentCases(starts: ReadonlyMap<string, CaseStart>, share: number): {ids: Set<string>; from: string} | null {
+  let total = 0, timed = 0;
+  const order: Array<[string, CaseStart]> = [];
+  for (const entry of starts) {
+    total += entry[1].events;
+    if (Number.isFinite(entry[1].start)) { timed += 1; order.push(entry); }
+  }
+  if (!order.length || timed * 2 < starts.size) return null;
+  order.sort((a, b) => b[1].start - a[1].start);
+  const budget = total * share, ids = new Set<string>();
+  let used = 0, from = "";
+  for (let at = 0; at < order.length;) {
+    let end = at, events = 0;
+    while (end < order.length && order[end][1].start === order[at][1].start) events += order[end++][1].events;
+    if (used + events > budget) break;
+    for (let i = at; i < end; i += 1) ids.add(order[i][0]);
+    used += events; from = order[at][1].text; at = end;
+  }
+  return ids.size ? {ids, from} : null;
+}
+
+/** The value of a `key` attribute in an XES tag ("<date key=... value=.../>"), in either attribute order. */
+const tagValue = (tag: string): string | undefined => VALUE.exec(tag)?.[2];
+
+/** The case starts of an XES log (its traces' earliest `timeKey` dates) and of a CSV (its rows' times). */
+async function caseStarts(file: File, options: {delimiter?: string; caseColumn?: string; timestampColumn?: string; xesTimestampAttribute?: string}): Promise<Map<string, CaseStart>> {
+  const starts = new Map<string, CaseStart>();
+  if (/\.xes(?:\.gz)?$/i.test(file.name)) {
+    const key = options.xesTimestampAttribute || "time:timestamp";
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const dates = new RegExp(`<date\\s[^>]*?key\\s*=\\s*["']${escaped}["'][^>]*>|<date\\s[^>]*?value\\s*=\\s*["'][^"']*["'][^>]*?key\\s*=\\s*["']${escaped}["'][^>]*>`, "g");
+    await sampledXesFile(file, (id, block) => {
+      const first = block.search(/<event[\s>/]/);
+      let earliest: string | undefined, instant = Number.POSITIVE_INFINITY;
+      for (const tag of first < 0 ? [] : block.slice(first).match(dates) ?? []) {
+        const text = tagValue(tag), time = text ? parseInstant(text) : null;
+        if (time !== null && time < instant) { instant = time; earliest = text; }
+      }
+      noteCaseEvent(starts, id, earliest, (block.match(/<event[\s>/]/g) ?? []).length);
+      return false;
+    }, file.name);
+    return starts;
+  }
+  const delimiter = options.delimiter ?? ",", caseColumn = options.caseColumn ?? "case_id", timeColumn = options.timestampColumn ?? "timestamp";
+  await fileRewrittenInPieces(file, text => {
+    const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
+    if (!records.length) return text;
+    const names = csvHeaderNames(records[0], delimiter);
+    const caseAt = names.indexOf(caseColumn), timeAt = names.indexOf(timeColumn);
+    if (caseAt < 0) throw new Error(`The file has no "${caseColumn}" column.`);
+    if (timeAt < 0) throw new Error(`The file has no "${timeColumn}" column.`);
+    for (let row = 1; row < records.length; row += 1) {
+      const cells = csvHeaderNames(records[row], delimiter);
+      noteCaseEvent(starts, cells[caseAt] ?? "", cells[timeAt]);
+    }
+    return `${records[0]}\n`;
+  });
+  return starts;
+}
+
 /**
  * A sample of `share` of the log's cases, as a file of the same kind (CSV
  * rows under the header, or XES traces in the log) named for the sample;
  * `logSampleOf` tells it apart later. A sample of a sample is drawn from the
  * whole log again, at the product of the two shares.
  */
-export async function sampledLogFile(file: File, options: {delimiter?: string; caseColumn?: string}, share: number,
-                                     estimate: MineLimitEstimate): Promise<File> {
+export async function sampledLogFile(file: File, options: {delimiter?: string; caseColumn?: string; timestampColumn?: string; xesTimestampAttribute?: string}, share: number,
+                                     estimate: MineLimitEstimate, kind: SampleKind = "spread"): Promise<File> {
   const earlier = samples.get(file);
   const whole = earlier?.whole ?? file;
   const total = earlier ? Math.max(0.01, Math.floor(earlier.share * share * 100) / 100) : share;
-  const name = sampleName(whole.name, total);
+  // Round LM-C8: the most recent cases are found by a first read of the log (when each case started).
+  let keeps: number | ((id: string) => boolean) = total, recentFrom: string | undefined;
+  if (kind === "recent") {
+    const recent = recentCases(await caseStarts(whole, options), total);
+    if (!recent) throw new Error(`The times of ${whole.name} could not be read as dates, so its most recent cases cannot be told apart; open a sample of the cases instead.`);
+    keeps = (id: string) => recent.ids.has(id);
+    recentFrom = recent.from;
+  }
+  const name = sampleName(whole.name, total, recentFrom);
   let sample: LogSample, result: File;
   if (/\.xes(?:\.gz)?$/i.test(whole.name)) {
-    const xes = await sampledXesFile(whole, total, name);
+    const xes = await sampledXesFile(whole, keeps, name);
     result = xes.file;
     sample = {whole, share: total, cases: xes.cases, keptCases: xes.keptCases, events: xes.events, keptEvents: xes.keptEvents, estimate: earlier?.estimate ?? estimate};
   } else {
     const delimiter = options.delimiter ?? ",", caseColumn = options.caseColumn ?? "case_id";
     const seen = new Set<string>(), kept = new Set<string>(), counts = {rows: 0, keptRows: 0};
-    result = await fileRewrittenInPieces(whole, text => sampledCsvText(text, delimiter, caseColumn, total, seen, kept, counts), name);
+    result = await fileRewrittenInPieces(whole, text => sampledCsvText(text, delimiter, caseColumn, keeps, seen, kept, counts), name);
     sample = {whole, share: total, cases: seen.size, keptCases: kept.size, events: counts.rows, keptEvents: counts.keptRows, estimate: earlier?.estimate ?? estimate};
   }
+  if (recentFrom !== undefined) sample.recentFrom = recentFrom;
   samples.set(result, sample);
   return result;
 }
@@ -204,8 +316,9 @@ const count = (value: number) => value.toLocaleString("en-US");
 const gigabytes = (bytes: number) => `${(bytes / 2 ** 30).toFixed(1)} GB`;
 
 /** "Open 40% of the cases (about 840,000 of the 2,100,000 events)", the offer's button. */
-export function sampleOfferLabel(estimate: MineLimitEstimate, share: number): string {
+export function sampleOfferLabel(estimate: MineLimitEstimate, share: number, kind: SampleKind = "spread"): string {
   const percent = Math.round(share * 100);
+  if (kind === "recent") return estimate.events ? `Open the most recent cases (about ${count(Math.round(estimate.events * share))} events)` : "Open the most recent cases";
   return estimate.events ? `Open ${percent}% of the cases (about ${count(Math.round(estimate.events * share))} of the ${count(estimate.events)} events)` : `Open ${percent}% of the cases`;
 }
 
@@ -217,5 +330,13 @@ export function sampleNotice(sample: LogSample): string {
     : estimate.bytes && estimate.budgetBytes
       ? `mining the whole log would need about ${gigabytes(estimate.bytes)} and this server mines up to ${gigabytes(estimate.budgetBytes)}`
       : "the whole log is too large for this server";
+  if (sample.recentFrom !== undefined)
+    return `This is the most recent part of the log: the ${count(sample.keptCases)} of its ${count(sample.cases)} cases that started from ${startText(sample.recentFrom)} on (${count(sample.keptEvents)} of ${count(sample.events)} events), each case with all its events, because ${why}. Counts, frequencies and times describe these cases; cases that started earlier are not in it.`;
   return `This is a sample: ${count(sample.keptCases)} of the ${count(sample.cases)} cases (${count(sample.keptEvents)} of ${count(sample.events)} events), each case with all its events, because ${why}. Counts, frequencies and times describe the sample; shares and averages are close to the whole log's.`;
+}
+
+/** "2017-06-03 14:20" from "2017-06-03T14:20:11.000+02:00" (as the log writes it, to the minute). */
+function startText(text: string): string {
+  const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)/.exec(text.trim());
+  return match ? `${match[1]} ${match[2]}` : text.trim();
 }

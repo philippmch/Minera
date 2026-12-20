@@ -2454,6 +2454,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-validation { margin: .5rem 0 0; color: var(--danger); font-size: .82rem; }
 /* Round LM-C4: the log's first and last time above the time frame inputs. */
 .time-frame-span { margin: 0 0 .35rem; color: var(--ink-muted); font-size: .82rem; }
+.business-hours-note { display: block; margin-top: .2rem; color: var(--ink-muted); font-size: .78rem; line-height: 1.3; }
+.business-hours-note[role="alert"] { color: var(--danger, #b42318); }
 .time-frame-span .link-button {
   padding: 0; border: 0; background: none; color: var(--accent, inherit);
   font: inherit; text-decoration: underline dotted; cursor: pointer;
@@ -2759,6 +2761,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .model-comparison-table tr.best td { font-weight: 600; }
 .model-comparison-best { font: 11px var(--font-mono); text-transform: uppercase; color: var(--copper, var(--accent)); margin-left: .4rem; font-weight: 500; }
 /* Timing opens on case durations and the longest waits (round KP). */
+.timing-working-hours { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin: 0 0 .75rem; font-size: .86rem; }
+.timing-working-hours input[type="text"] { min-width: 16rem; padding: .25rem .45rem; }
+.timing-working-hours .business-hours-note { flex-basis: 100%; margin-top: 0; }
 .timing-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: .8rem; margin: .4rem 0 1rem; }
 .timing-figures > div { display: flex; flex-direction: column; gap: .2rem; }
 .timing-figures strong { font-size: 1.6rem; font-weight: 600; }

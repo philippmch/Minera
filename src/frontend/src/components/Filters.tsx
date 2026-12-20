@@ -1,4 +1,5 @@
 import { numericAttributes } from "../numeric-attributes";
+import { businessHoursField } from "../business-hours";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
@@ -739,9 +740,27 @@ export function heuristicBusinessHourSlotsValidationMessage(
     return Number.isFinite(start) && Number.isFinite(end) &&
       start >= 0 && start < end && end <= 604800;
   });
-  return valid
-    ? null
+  if (valid) return null;
+  // Round LM-C8: or hours in words ("Mon-Fri 09:00-17:00").
+  const field = businessHoursField(slots);
+  if (!field.error) return null;
+  return /[a-z]/i.test(slots.replace(/^none$/i, ""))
+    ? `Business hours: ${field.error}`
     : "Heuristic business-hour slots must be `none` or start-end pairs within one week.";
+}
+
+/** Round LM-C8: a schedule field's text as the weekly seconds the request takes (words become seconds). */
+export function businessHoursWire(text: string): string | undefined {
+  const value = text.trim();
+  if (!value) return undefined;
+  return businessHoursField(value).wire ?? value;
+}
+
+/** The business hours a schedule field holds, in words, under the field. */
+function BusinessHoursNote({value, enabled}: {value: string; enabled: boolean}) {
+  if (!enabled) return null;
+  const field = businessHoursField(value);
+  return <small className="filters-hint business-hours-note" role={field.error ? "alert" : undefined}>{field.error ?? `Counts ${field.words}.`}</small>;
 }
 
 // A compact, collapsible bar for the log filters and the miner settings.
@@ -1418,11 +1437,16 @@ export function Filters({
     removeUnconnected: alphaRemoveUnconnected,
     maxRowsToMaterialize: alphaMaxRowsToMaterialize,
   });
-  const heuristicBusinessHourSlotsValidationError = heuristicFullExact ? null :
+  const scheduleError = (text: string, enabled: boolean) => {
+    const error = enabled && text.trim() ? businessHoursField(text).error : undefined;
+    return error ? `Business hours: ${error}` : null;
+  };
+  const heuristicBusinessHourSlotsValidationError = (heuristicFullExact ? null :
     heuristicBusinessHourSlotsValidationMessage(
       heuristicBusinessHourSlots,
       heuristicBusinessHoursOptionsActive && heuristicBusinessHours,
-    );
+    )) || scheduleError(dfgBusinessHourSlots, dfgPerformanceOptionsActive && dfgBusinessHours) ||
+    scheduleError(temporalBusinessHourSlots, temporalBusinessHours);
   const powlValidationError = powlValidationMessage({
     filteringThreshold: powlFilteringThreshold,
     orderFrequencyRatio: powlOrderFrequencyRatio,
@@ -1686,7 +1710,7 @@ export function Filters({
           ? true : undefined,
       heuristicBusinessHourSlots:
         heuristicBusinessHoursOptionsActive && heuristicBusinessHours
-          ? heuristicBusinessHourSlots.trim() || undefined : undefined,
+          ? businessHoursWire(heuristicBusinessHourSlots) : undefined,
       heuristicDfgPreCleaningNoiseThreshold: toFloat(
         heuristicDfgPreCleaningNoiseThreshold,
       ),
@@ -1805,7 +1829,7 @@ export function Filters({
         dfgPerformanceOptionsActive && dfgBusinessHours ? true : undefined,
       dfgBusinessHourSlots:
         dfgPerformanceOptionsActive && dfgBusinessHours
-          ? dfgBusinessHourSlots.trim() || undefined : undefined,
+          ? businessHoursWire(dfgBusinessHourSlots) : undefined,
       dfgCaseAttributes: dfgCaseAttributeOptionsActive && dfgAttributesMode === "legacy"
         ? dfgCaseAttributes.split(",").map((name) => name.trim()).filter(Boolean)
         : undefined,
@@ -1851,8 +1875,7 @@ export function Filters({
       temporalTargetTimestampAttribute:
         temporalTargetTimestampAttribute.trim() || undefined,
       temporalBusinessHours: temporalBusinessHours || undefined,
-      temporalBusinessHourSlots:
-        temporalBusinessHourSlots.trim() || undefined,
+      temporalBusinessHourSlots: businessHoursWire(temporalBusinessHourSlots),
       temporalStrictAttributes: temporalStrictAttributes ? true : undefined,
       transitionActivityKey:
         transitionActivityKey.trim() !== "concept:name"
@@ -3974,11 +3997,12 @@ export function Filters({
           </div>
           <div className="filters-row">
             <label className="filters-field filters-field-wide">
-              <span>Business-hour slots <small>(weekly seconds, start-end pairs)</small></span>
-              <input type="text" placeholder="25200-61200,111600-147600"
+              <span>Business hours <small>(like “Mon-Fri 09:00-17:00; Sat 10-14”, or weekly seconds)</small></span>
+              <input type="text" placeholder="Mon-Fri 07:00-17:00"
                 value={dfgBusinessHourSlots}
                 disabled={!dfgPerformanceOptionsActive || !dfgBusinessHours}
                 onChange={(event) => setDfgBusinessHourSlots(event.target.value)} />
+              <BusinessHoursNote value={dfgBusinessHourSlots} enabled={dfgPerformanceOptionsActive && dfgBusinessHours} />
             </label>
             <label className="filters-field">
               <span>DFG flags</span>
@@ -4300,14 +4324,15 @@ export function Filters({
               <span>Use business hours for performance/sojourn</span>
             </label>
             <label className="filters-field filters-field-wide">
-              <span>Heuristic business-hour slots <small>(weekly seconds, start-end pairs)</small></span>
+              <span>Heuristic business hours <small>(like “Mon-Fri 09:00-17:00”, “none”, or weekly seconds)</small></span>
               <input
                 type="text"
-                placeholder="none or 25200-61200,..."
+                placeholder="Mon-Fri 07:00-17:00"
                 value={heuristicBusinessHourSlots}
                 disabled={!heuristicBusinessHoursOptionsActive || !heuristicBusinessHours}
                 onChange={(e) => setHeuristicBusinessHourSlots(e.target.value)}
               />
+              <BusinessHoursNote value={heuristicBusinessHourSlots} enabled={heuristicBusinessHoursOptionsActive && heuristicBusinessHours && !heuristicFullExact} />
             </label>
             <label className="filters-field">
               <span>Heuristic: start-time attribute</span>
@@ -4450,12 +4475,13 @@ export function Filters({
                 onChange={(e) => setTemporalBusinessHours(e.target.checked)} />
               <span>Use temporal business hours</span>
             </label>
-            <label className="filters-field">
-              <span>Temporal business-hour slots</span>
-              <input type="text" placeholder="none or 25200-61200,..."
+            <label className="filters-field filters-field-wide">
+              <span>Temporal business hours <small>(like “Mon-Fri 09:00-17:00”)</small></span>
+              <input type="text" placeholder="Mon-Fri 07:00-17:00"
                 value={temporalBusinessHourSlots}
                 disabled={!temporalBusinessHours}
                 onChange={(e) => setTemporalBusinessHourSlots(e.target.value)} />
+              <BusinessHoursNote value={temporalBusinessHourSlots} enabled={temporalBusinessHours} />
             </label>
             <label className="filters-field filters-check">
               <input type="checkbox" checked={temporalStrictAttributes}

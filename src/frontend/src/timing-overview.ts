@@ -10,8 +10,12 @@ export function parseTime(text: string): number {
 
 export interface CaseDuration { caseId: string; seconds: number; events: number; }
 
+/** Seconds from one instant (epoch ms) to a later one: on the calendar, or (round LM-C8) in working hours only. */
+export type Measure = (start: number, end: number) => number;
+export const calendarSeconds: Measure = (start, end) => (end - start) / 1000;
+
 /** First-to-last event duration of every case with at least one readable time. */
-export function caseDurations(traces: readonly Trace[]): CaseDuration[] {
+export function caseDurations(traces: readonly Trace[], measure: Measure = calendarSeconds): CaseDuration[] {
   const out: CaseDuration[] = [];
   for (const trace of traces) {
     let first = Infinity, last = -Infinity;
@@ -21,7 +25,7 @@ export function caseDurations(traces: readonly Trace[]): CaseDuration[] {
       if (t < first) first = t;
       if (t > last) last = t;
     }
-    if (Number.isFinite(first)) out.push({ caseId: trace.case_id, seconds: (last - first) / 1000, events: trace.events.length });
+    if (Number.isFinite(first)) out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
   }
   return out;
 }
@@ -122,6 +126,36 @@ export function waitingSteps(data: MineraExport, limit = 8): WaitingStep[] {
     .sort((a, b) => b.total - a.total || a.from.localeCompare(b.from)).slice(0, limit);
 }
 
+/**
+ * Round LM-C8: the waits between steps that follow each other directly,
+ * from the cases themselves (in working hours, say), ranked like
+ * waitingSteps' server figures: a step back in time waits 0.
+ */
+export function traceWaits(data: MineraExport, traces: readonly Trace[], measure: Measure, limit = 8): WaitingStep[] {
+  const pairs = new Map<string, {from: number; to: number; values: number[]}>();
+  for (const trace of traces) {
+    let previous: {activity: number; time: number} | null = null;
+    for (const event of trace.events) {
+      const time = parseTime(event.timestamp);
+      if (!Number.isFinite(time)) continue;
+      if (previous) {
+        const key = `${previous.activity}\u0000${event.activity}`;
+        let entry = pairs.get(key);
+        if (!entry) pairs.set(key, entry = {from: previous.activity, to: event.activity, values: []});
+        entry.values.push(time > previous.time ? measure(previous.time, time) : 0);
+      }
+      previous = {activity: event.activity, time};
+    }
+  }
+  const rows = [...pairs.values()].map(entry => ({...entry, total: entry.values.reduce((a, b) => a + b, 0)}));
+  const all = rows.reduce((sum, row) => sum + row.total, 0);
+  return rows.filter(row => row.total > 0).map(row => {
+    const sorted = [...row.values].sort((a, b) => a - b), mid = sorted.length >> 1;
+    return {from: data.activities[row.from]?.name ?? "?", to: data.activities[row.to]?.name ?? "?", count: row.values.length,
+      median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, mean: row.total / row.values.length, total: row.total, share: all > 0 ? row.total / all : 0};
+  }).sort((a, b) => b.total - a.total || a.from.localeCompare(b.from)).slice(0, limit);
+}
+
 /** The slowest cases, longest first. */
 export function slowestCases(durations: readonly CaseDuration[], limit = 10): CaseDuration[] {
   return [...durations].sort((a, b) => b.seconds - a.seconds || a.caseId.localeCompare(b.caseId)).slice(0, limit);
@@ -138,4 +172,38 @@ export function longDuration(seconds: number): string {
   const value = seconds / size;
   const shown = value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
   return `${shown} ${name}${shown === "1" ? "" : "s"}`;
+}
+
+/**
+ * Round LM-C8: a working-time duration in words: minutes, then "working
+ * hours", then "working days" of the schedule's day (`dayHours`, 8 for
+ * Mon-Fri 09:00-17:00), so 70 working hours read "8.8 working days", not the
+ * "2.9 days" of the calendar.
+ */
+export function workingDuration(seconds: number, dayHours: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  if (seconds < 2 * 3600) return longDuration(seconds);
+  const round = (value: number) => value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
+  const hours = seconds / 3600;
+  if (!(dayHours > 0) || hours < 2 * dayHours) return `${round(hours)} working hours`;
+  const days = round(hours / dayHours);
+  return `${days} working day${days === "1" ? "" : "s"}`;
+}
+
+const WORKING_STEPS = [60, 5 * 60, 15 * 60, 30 * 60, 3600, 2 * 3600, 4 * 3600, 8 * 3600, 16 * 3600, 40 * 3600, 80 * 3600, 160 * 3600, 400 * 3600, 800 * 3600, 2000 * 3600, 4000 * 3600];
+
+/** Cases per band of working time, at most twelve bands of one round width ("8 – 16 working hours"). */
+export function workingBuckets(durations: readonly CaseDuration[]): DurationBucket[] {
+  if (!durations.length) return [];
+  let min = Infinity, max = -Infinity;
+  for (const d of durations) { if (d.seconds < min) min = d.seconds; if (d.seconds > max) max = d.seconds; }
+  const step = WORKING_STEPS.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? WORKING_STEPS[WORKING_STEPS.length - 1];
+  const start = Math.floor(min / step) * step, bins = Math.floor(max / step) - Math.floor(min / step) + 1;
+  const label = (seconds: number) => step < 3600 ? `${Math.round(seconds / 60)} min` : `${Math.round(seconds / 3600)} h`;
+  const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
+    const from = start + i * step, to = from + step;
+    return {label: `${label(from)} – ${label(to)}${step < 3600 ? "" : " of work"}`, from, to, count: 0};
+  });
+  for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
+  return out;
 }

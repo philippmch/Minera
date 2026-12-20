@@ -420,7 +420,13 @@ BYTES` (suffix K, M, G or T) sets it and `--max-mine-events N` adds an event
 cap. A log over either gets 413 with `{"family":"MINE_LIMIT", "error",
 "limit" ("mine_memory_budget" or "max_mine_events"), "estimated_events",
 "estimated_bytes", "extra_columns", "memory_budget_bytes", "max_mine_events",
-"hint"}`, and the app shows its message. Sampling and filter controls do not
+"hint"}`, and the app shows its message with two ways in: **Open N% of the
+cases** (whole cases chosen by a hash of their case id) and **Open the most
+recent cases** (the cases that started last, as many as fit, drawn after a
+first read of the case starts; the Event log names the first start kept).
+Long text counts: a CSV row's bytes, or an XES event's attribute values,
+beyond 96 for the base columns and 48 for each further one add 6 bytes each
+to the plan. Sampling and filter controls do not
 change the estimate: the whole upload is imported and retained as the source,
 and they trim only the mined view. JSON event tables
 (`mining_input_format=table`) are not pre-scanned. Only one `/api/mine` runs
@@ -490,6 +496,12 @@ An opened log shows the raw events first; the views are:
   **eventually-follows matrix** — a heatmap of how often each activity is
   eventually followed by each other, exposing long-range order the map's
   local edges don't show,
+- **Timing** — how long cases take (median, nine in ten, average, longest,
+  and the cases by duration), how long each step takes when the log has start
+  times, and where cases wait longest; **Count working hours only** measures
+  all of it in a weekly schedule written as it is said ("Mon-Fri 09:00-17:00",
+  "Mo-Fr 8-12, 13-17; Sa 10-14"), each time read on the log's own clock, so a
+  wait from Friday 16:00 to Monday 10:00 counts 2 working hours,
 - **Process models** — pick a discovery algorithm (the Inductive Miner's
   process tree, the Alpha Miner's Petri net, or the Heuristic Miner's dependency
   graph) and explore the resulting model; the tree and dependency-graph

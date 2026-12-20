@@ -5,7 +5,7 @@
 // 2012). Without start times a log only tells the time between two ends,
 // which mixes the work of the next step into the wait before it.
 import type { MineraExport, Trace } from "./types";
-import { parseTime, type CaseDuration } from "./timing-overview";
+import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
 import { plannedColumnName } from "./csv-column-guess";
 
 /** Where a log's step start times come from. */
@@ -174,7 +174,7 @@ const median = (values: number[]) => {
 };
 
 /** Step durations, waits between steps and how much of the case time is work, from the log's start times. */
-export function stepTiming(data: MineraExport, traces: readonly Trace[], source: StartSource, limit = 8): StepTiming {
+export function stepTiming(data: MineraExport, traces: readonly Trace[], source: StartSource, limit = 8, measure: Measure = calendarSeconds): StepTiming {
   const name = (activity: number) => data.activities[activity]?.name ?? "?";
   const byActivity = new Map<number, number[]>();
   const byPair = new Map<string, { from: number; to: number; values: number[] }>();
@@ -188,23 +188,23 @@ export function stepTiming(data: MineraExport, traces: readonly Trace[], source:
       first = Math.min(first, step.start); last = Math.max(last, step.end);
       if (step.end > step.start) measured++;
       const list = byActivity.get(step.activity);
-      const seconds = (step.end - step.start) / 1000;
+      const seconds = measure(step.start, step.end);
       if (list) list.push(seconds); else byActivity.set(step.activity, [seconds]);
     }
-    open += last - first;
+    open += measure(first, last);
     // Busy time: the union of the steps' intervals (parallel work counts once).
     const ordered = [...instances].sort((a, b) => a.start - b.start);
     let from = ordered[0].start, to = ordered[0].end;
     for (const step of ordered.slice(1)) {
-      if (step.start > to) { busy += to - from; from = step.start; to = step.end; } else to = Math.max(to, step.end);
+      if (step.start > to) { busy += measure(from, to); from = step.start; to = step.end; } else to = Math.max(to, step.end);
     }
-    busy += to - from;
+    busy += measure(from, to);
     for (let i = 1; i < instances.length; i++) {
       const prev = instances[i - 1], next = instances[i];
       const key = `${prev.activity}\u0000${next.activity}`;
       let entry = byPair.get(key);
       if (!entry) byPair.set(key, entry = { from: prev.activity, to: next.activity, values: [] });
-      entry.values.push(Math.max(0, next.start - prev.end) / 1000);
+      entry.values.push(next.start > prev.end ? measure(prev.end, next.start) : 0);
     }
   }
   const workTotal = [...byActivity.values()].reduce((sum, list) => sum + list.reduce((a, b) => a + b, 0), 0);
@@ -225,14 +225,14 @@ export function stepTiming(data: MineraExport, traces: readonly Trace[], source:
 }
 
 /** First start to last end of every case, for a log with start times. */
-export function caseDurationsWithStarts(traces: readonly Trace[], source: StartSource): CaseDuration[] {
+export function caseDurationsWithStarts(traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): CaseDuration[] {
   const out: CaseDuration[] = [];
   for (const trace of traces) {
     const instances = caseSteps(trace, source);
     if (!instances.length) continue;
     let first = Infinity, last = -Infinity;
     for (const step of instances) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
-    out.push({ caseId: trace.case_id, seconds: (last - first) / 1000, events: trace.events.length });
+    out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
   }
   return out;
 }

@@ -3,7 +3,7 @@ import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { untimedRowsText } from "./untimed-rows";
-import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate } from "./log-sample";
+import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
@@ -13,7 +13,7 @@ import {OriginalFeaturesWorkspace} from "./components/OriginalFeaturesWorkspace"
 import {OwnedExactFilterResult,exactFilterRun,type ExactFilterRun} from "./exact-filter-controls";
 import {sourceImportOptions} from "./source-import-options";
 import {ExactFilterInspection} from "./components/OriginalLtlFilter";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   type Alignments,
   type AlignmentOptions,
@@ -216,8 +216,8 @@ export default function App() {
   const [ocelDataset, setOcelDataset] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Round LM-C7: a log the backend refused for its size offers a sample of its cases (shown with that error only).
-  const [sampleOffer, setSampleOffer] = useState<{error: string; label: string; open: () => void} | null>(null);
-  const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions} | null>(null);
+  const [sampleOffer, setSampleOffer] = useState<{error: string; offers: Array<{label: string; open: () => void}>} | null>(null);
+  const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; kind: SampleKind} | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
@@ -575,7 +575,7 @@ export default function App() {
     setTool(null);
     setColumnChoice(null);
     setPendingSourceFile(picked);
-    setMiningLabel(sampling ? `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
+    setMiningLabel(sampling ? sampling.kind === "recent" ? `Opening the most recent cases of ${picked.name}…` : `Opening ${Math.round(sampling.share * 100)}% of the cases of ${picked.name}…` : `Opening ${picked.name}…`);
     const {ticket, controller, cancelsSettled} = beginSourceLoad();
     const accepts = () => sourceRequest.current?.controller === controller && sourceGate.current.accepts(ticket, controller.signal);
     let csvHeader: string | null = null, usedDelimiter: string | undefined;
@@ -588,7 +588,7 @@ export default function App() {
       // pm4py's OCEL XML/SQLite files become OCEL JSON and gzip CSV is
       // decompressed first, so neither reaches the CSV/XES path.
       let file = opened = sampling
-        ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate)
+        ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind)
         : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
@@ -733,11 +733,20 @@ export default function App() {
             const estimate: MineLimitEstimate = {events: cause.estimatedEvents, bytes: cause.estimatedBytes, budgetBytes: cause.memoryBudgetBytes, maxEvents: cause.maxMineEvents, limit: cause.limit};
             const share = sampleShare(estimate);
             const {miningRequestId: _request, ...options} = upload.options;
-            if (share !== null) setSampleOffer({error: shown, label: sampleOfferLabel(estimate, share), open: () => {
-              pendingSample.current = {whole: upload.file, share, estimate, options};
+            // Round LM-C8: beside a spread of the cases, the most recent ones (when the log has times to tell them by).
+            const offer = (kind: SampleKind) => ({label: sampleOfferLabel(estimate, share ?? 0, kind), open: () => {
+              pendingSample.current = {whole: upload.file, share: share ?? 0, estimate, options, kind};
               setError(null);
               loadFile(upload.file, xesActivityAttribute, xesOptions, options);
             }});
+            if (share !== null) setSampleOffer({error: shown, offers: [offer("spread"), offer("recent")]});
+          } else if (sampling?.kind === "recent") {
+            // The most recent cases could not be told apart (no readable times): the spread of the cases still opens.
+            setSampleOffer({error: shown, offers: [{label: sampleOfferLabel(sampling.estimate, sampling.share), open: () => {
+              pendingSample.current = {...sampling, kind: "spread"};
+              setError(null);
+              loadFile(picked, xesActivityAttribute, xesOptions, miningOptions);
+            }}]});
           }}
       })
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; ocelRequest.current = null; setMining(false);}});
@@ -1302,7 +1311,7 @@ export default function App() {
       ocelWorkspace,
     );
   }
-  const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <> <button className="btn-ghost landing-inspect" onClick={sampleOffer.open}>{sampleOffer.label}</button></> : null;
+  const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <>{sampleOffer.offers.map(offer => <Fragment key={offer.label}> <button className="btn-ghost landing-inspect" onClick={offer.open}>{offer.label}</button></Fragment>)}</> : null;
   const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} /> : null;
   if (!data || !layouts) {
     return (
