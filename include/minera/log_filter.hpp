@@ -87,6 +87,11 @@ struct AdmittedVariantFilterOptions {
 struct CasePerformanceFilterOptions {
   std::optional<double> min_duration_seconds;
   std::optional<double> max_duration_seconds;
+  // Round LM-C10: when non-empty, the duration counts only these weekly
+  // working slots (seconds from Monday 00:00, start < end <= 604800), each
+  // endpoint read on the clock its own timestamp is written in (a naive
+  // time as written), so "over 3 working days" means what it says.
+  std::vector<std::pair<double, double>> working_slots;
 };
 
 // Inclusive event-count bounds for complete traces. The standalone case-size
@@ -184,6 +189,9 @@ struct LogFilterOptions {
   // whenever either bound is active.
   std::optional<double> min_case_duration_seconds;
   std::optional<double> max_case_duration_seconds;
+  // Weekly working slots the case duration bounds count in (round LM-C10;
+  // see CasePerformanceFilterOptions::working_slots). Empty: calendar time.
+  std::vector<std::pair<double, double>> case_duration_working_slots;
   // Activity projection. When `keep_activities` is non-empty, only events whose
   // activity appears in it survive; `remove_activities` then drops any listed
   // activity. An empty list means "no constraint" for that field.
@@ -439,6 +447,13 @@ struct LogFilterOptions {
 
 [[nodiscard]] EventLog filter_case_performance(
     const EventLog& event_log, const CasePerformanceFilterOptions& options);
+
+// Working seconds between two timestamp texts in a weekly schedule (round
+// LM-C10), each read on its own written offset; nullopt when either does not
+// parse. Zero when the end is not after the start.
+[[nodiscard]] std::optional<double> working_seconds_between(
+    std::string_view start, std::string_view end,
+    const std::vector<std::pair<double, double>>& slots);
 
 [[nodiscard]] EventLog filter_case_size(
     const EventLog& event_log, const CaseSizeFilterOptions& options);

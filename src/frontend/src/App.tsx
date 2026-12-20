@@ -3,6 +3,7 @@ import { csvNeedsColumnChoice, guessLifecycleColumn } from "./csv-column-guess";
 import { fileWithReadableTimes, timeColumnRewrite } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { untimedRowsText } from "./untimed-rows";
+import { SampleFrameChooser } from "./components/SampleFrameChooser";
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CsvColumnPicker } from "./components/CsvColumnPicker";
@@ -219,7 +220,9 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   // Round LM-C7: a log the backend refused for its size offers a sample of its cases (shown with that error only).
   const [sampleOffer, setSampleOffer] = useState<{error: string; offers: Array<{label: string; open: () => void}>} | null>(null);
-  const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; kind: SampleKind} | null>(null);
+  const pendingSample = useRef<{whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; kind: SampleKind; frame?: {from: string; to: string}} | null>(null);
+  // Round LM-C10: the time frame a refused log's cases are picked by, while it is being chosen.
+  const [frameChoice, setFrameChoice] = useState<{error: string; whole: File; share: number; estimate: MineLimitEstimate; options: MineOptions; xesActivityAttribute?: string; xesOptions?: CsvOptions} | null>(null);
   /** A CSV whose columns did not match: the load error offers to open it in Source inspector. */
   const [inspectableFile, setInspectableFile] = useState<File | null>(null);
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
@@ -599,7 +602,7 @@ export default function App() {
         setPendingSourceFile(picked);
       }
       let file = opened = sampling
-        ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind)
+        ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind, sampling.frame)
         : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
@@ -751,7 +754,9 @@ export default function App() {
               setError(null);
               loadFile(upload.file, xesActivityAttribute, xesOptions, options);
             }});
-            if (share !== null) setSampleOffer({error: shown, offers: [offer("spread"), offer("recent")]});
+            // Round LM-C10: or the cases started in a time frame the user picks.
+            const frame = {label: "Choose a time frame…", open: () => setFrameChoice({error: shown, whole: upload.file, share: share ?? 0, estimate, options, xesActivityAttribute, xesOptions})};
+            if (share !== null) setSampleOffer({error: shown, offers: estimate.events ? [offer("spread"), offer("recent"), frame] : [offer("spread"), offer("recent")]});
           } else if (sampling?.kind === "recent") {
             // The most recent cases could not be told apart (no readable times): the spread of the cases still opens.
             setSampleOffer({error: shown, offers: [{label: sampleOfferLabel(sampling.estimate, sampling.share), open: () => {
@@ -1328,7 +1333,11 @@ export default function App() {
       ocelWorkspace,
     );
   }
-  const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <>{sampleOffer.offers.map(offer => <Fragment key={offer.label}> <button className="btn-ghost landing-inspect" onClick={offer.open}>{offer.label}</button></Fragment>)}</> : null;
+  const chosenFrame = frameChoice && frameChoice.error === error && !mining ? frameChoice : null;
+  const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <>{sampleOffer.offers.map(offer => <Fragment key={offer.label}> <button className="btn-ghost landing-inspect" onClick={offer.open}>{offer.label}</button></Fragment>)}
+    {chosenFrame && <SampleFrameChooser key={chosenFrame.whole.name} file={logSampleOf(chosenFrame.whole)?.whole ?? chosenFrame.whole} options={chosenFrame.options} budgetEvents={Math.round((chosenFrame.estimate.events ?? 0) * chosenFrame.share)}
+      onCancel={() => setFrameChoice(null)}
+      onOpen={frame => { const chosen = chosenFrame; pendingSample.current = {whole: chosen.whole, share: chosen.share, estimate: chosen.estimate, options: chosen.options, kind: "frame", frame}; setFrameChoice(null); setError(null); loadFile(chosen.whole, chosen.xesActivityAttribute, chosen.xesOptions, chosen.options); }} />}</> : null;
   const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} /> : null;
   if (!data || !layouts) {
     return (
@@ -1448,7 +1457,7 @@ export default function App() {
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
-      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
+      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? filterFromMap : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">

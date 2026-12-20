@@ -2,7 +2,7 @@
 // Process map's performance view. One remembered setting (on/off and the
 // schedule), so turning it on in one view shows the other in working hours too.
 import { useSyncExternalStore } from "react";
-import { parseBusinessHours, workingSeconds } from "./business-hours";
+import { businessHoursText, parseBusinessHours, weeklySecondsText, workingSeconds, type WeeklySlots } from "./business-hours";
 import { clockOffset, type LogClock } from "./log-clock";
 import { readStored, writeStored } from "./storage";
 import { parseTime, type Measure } from "./timing-overview";
@@ -48,14 +48,32 @@ export interface WorkingSchedule {
   dayHours: number;
 }
 
+/** Hours of a working day of a schedule: its weekly hours over the days it works (8 for Mon-Fri 09:00-17:00). */
+export function scheduleDayHours(slots: WeeklySlots): number {
+  const days = new Set(slots.flatMap(([from, to]) => { const out: number[] = []; for (let at = from; at < to; at += 3600) out.push(Math.floor(at / 86400)); return out; })).size;
+  const weekly = slots.reduce((sum, [from, to]) => sum + to - from, 0) / 3600;
+  return days ? weekly / days : 8;
+}
+
 /** The schedule a setting puts in effect, read on the log's clock; null when off or unreadable. */
 export function workingSchedule(setting: WorkingSetting, clock: LogClock): WorkingSchedule | null {
   if (!setting.on) return null;
   const parsed = parseBusinessHours(setting.text);
   if ("error" in parsed || !parsed.slots.length) return null;
-  const days = new Set(parsed.slots.flatMap(([from, to]) => { const out: number[] = []; for (let at = from; at < to; at += 3600) out.push(Math.floor(at / 86400)); return out; })).size;
-  const weekly = parsed.slots.reduce((sum, [from, to]) => sum + to - from, 0) / 3600;
-  return { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: days ? weekly / days : 8 };
+  return { measure: workingSeconds(parsed.slots, time => clockOffset(clock, time)), dayHours: scheduleDayHours(parsed.slots) };
+}
+
+/**
+ * The schedule the case-duration filter counts in (round LM-C10): the weekly
+ * seconds the server takes, the hours of a working day and the schedule in
+ * words, or why the text is no schedule (whether or not the views count
+ * working hours: the filter's unit asks for it).
+ */
+export function workingFilterSchedule(text: string): { wire: string; dayHours: number; words: string } | { error: string } {
+  const parsed = parseBusinessHours(text.trim() ? text : DEFAULT_WORKING_HOURS);
+  if ("error" in parsed) return { error: parsed.error };
+  if (!parsed.slots.length) return { error: "The working hours are empty, so every case would last 0 working hours." };
+  return { wire: weeklySecondsText(parsed.slots), dayHours: scheduleDayHours(parsed.slots), words: businessHoursText(parsed.slots) };
 }
 
 /** Count, total, mean, median (middle of two), min and max of some durations; null for none. */

@@ -422,6 +422,15 @@ export interface FilterOptions extends LtlFilterOptions {
   /** Inclusive complete-case duration bounds, in seconds. */
   caseDurationMin?: number;
   caseDurationMax?: number;
+  /**
+   * Round LM-C10: the duration bounds count only these weekly working slots
+   * (the weekly seconds the server takes), each time on the log's own clock;
+   * with the hours of a working day, so the bounds read back in working days.
+   */
+  caseDurationWorkingSlots?: string;
+  caseDurationWorkingDayHours?: number;
+  /** The schedule as it was typed (shown again when the filter is edited; not sent). */
+  caseDurationWorkingText?: string;
   /** Generic event-attribute filter: the key, its value constraints, and
    * whether it filters events or whole cases. */
   attributeKey?: string;
@@ -934,6 +943,8 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     add("case_duration_min", String(options.caseDurationMin));
   if (options.caseDurationMax !== undefined)
     add("case_duration_max", String(options.caseDurationMax));
+  if (options.caseDurationWorkingSlots && (options.caseDurationMin !== undefined || options.caseDurationMax !== undefined))
+    add("case_duration_business_hour_slots", options.caseDurationWorkingSlots);
   if (options.attributeKey) {
     add("attribute_key", options.attributeKey);
     if (options.keepAttributeValues?.length)

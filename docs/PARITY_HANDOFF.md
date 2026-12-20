@@ -16132,6 +16132,63 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C10, the import/filter/statistics/export line after LM-C9 (run
+beside LT), walked with Playwright against a server with a 3 GB mining
+budget on LM-C8's Berlin-time order log (3,000 cases, +01:00/+02:00) and its
+300,000-case log (1.8 M rows, 82 MB).
+
+- Case duration bounds in working time. The Filters panel's **Duration at
+  least / at most** took calendar time only, so "cases over 3 days" kept a
+  case opened on Friday afternoon and closed on Monday morning while the
+  Timing view (LM-C8) said it took 2 working hours. **Duration in** now also
+  offers *working hours* and *working days*; the schedule is the one the
+  Timing view and the Process map share (`useWorkingHours`, editable beside
+  the unit, `workingFilterSchedule`; a working day is the schedule's weekly
+  hours over its days). The request carries the weekly seconds
+  (`case_duration_business_hour_slots`), and the server measures each case's
+  first to last event in that schedule with each endpoint read on the offset
+  its own timestamp is written in (`working_seconds_between` in
+  `log_filter.cpp`, `LogFilterOptions::case_duration_working_slots`), so a
+  Berlin log works 09:00-17:00 in winter and summer and a naive time counts
+  as written. The filter summary reads "duration at least 3 working days",
+  and a reopened form shows the bounds back in working days (or hours) with
+  the schedule they counted. Walk: on the order log "at least 3 days" keeps
+  1,822 cases and "at least 3 working days" 1,487, exactly the cases the
+  Timing view's working-hours bands put at 24 h of work or more.
+- Keep a duration band from the Timing view. Each band of **How long cases
+  take** has a **Keep** button that applies its bounds as the case duration
+  filter (in working time when working hours are on, bounds included), so
+  "show me the slow ones" is one click. Not offered when a start-time column
+  sets the first start (the filter measures first to last event).
+- A time frame for a log too large for the server. Beside LM-C7/C8's spread
+  and most recent cases, the refusal offers **Choose a time frame...**: one
+  read of the log notes when each case started (`logCaseStarts`, kept per
+  file so the open reuses it), the chooser says "Its 300,000 cases started
+  from 2023-01-02 to 2025-01-01. This server mines about 414,000 events.",
+  starts on the latest whole days that fit (`recentFrame`) and counts the
+  cases and events of the typed frame as it changes (`framedCases`, days as
+  the log writes them), refusing a frame over the server's share. The open
+  keeps those cases (`sampledLogFile(..., "frame", {from, to})`), named
+  "big (cases from 2024-01-01 to 2024-03-31).csv", with the Event log note
+  "This is part of the log: the 37,298 of its 300,000 cases that started
+  from 2024-01-01 to 2024-03-31 (223,788 of 1,800,000 events) ...". Walk:
+  refusal 1.4 s, chooser ready 3 s later, the quarter opens in 5 s.
+
+Not done: the sample offers for native EventTable JSON (Minera's own table
+format, rarely an import; its refusal still names the limit), working hours
+in the performance spectrum (it colours lines by flow-time thirds, which
+working time would only reorder).
+
+Checks: vitest 11,152/11,152 (incl. `tests/usability-lmc10.test.ts`, 11);
+tsc clean; `minera_review_lmc10_tests` (new), `minera_core_tests`,
+`minera_request_params_tests` pass; server walk as above. Full ctest left to
+CI (one header field added). Harness: `review-harness/round-lm-c10/round-lm-c10.tgz`.
+
+Ideas for LM-C11: working hours in the Process map's path filter ("waits
+over 1 working day") and in the case table's sort; several OCEL files as
+one (coordinate with the OCEL line); a time frame for the most recent offer
+too when no times read as dates (say which column was read).
+
 Round LM-C9, the import/filter/statistics/export line after LM-C8 (run
 beside LT), walked with Playwright against a server with the default mining
 budget (7.9 GB) on LM-C8's Berlin-time order log (3,000 cases, 18,000

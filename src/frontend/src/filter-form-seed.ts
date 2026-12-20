@@ -35,6 +35,8 @@ export interface FilterFormSeed {
   caseDurationMin?: string;
   caseDurationMax?: string;
   caseDurationUnit?: DurationUnit;
+  /** The working-hours schedule a working-time duration filter counted (round LM-C10). */
+  caseDurationWorkingText?: string;
   maxCases?: string;
   minLength?: string;
   maxLength?: string;
@@ -50,7 +52,7 @@ export interface FilterFormSeed {
   batchTimeOrder?: boolean;
 }
 
-const UNIT_SECONDS: Record<DurationUnit, number> = {
+const UNIT_SECONDS: Record<Exclude<DurationUnit, "working hours" | "working days">, number> = {
   seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800,
 };
 
@@ -60,7 +62,7 @@ function formNumber(value: number): string {
 }
 
 /** The largest unit that shows both durations as numbers with at most two decimals. */
-export function durationFormUnit(seconds: Array<number | undefined>): DurationUnit {
+export function durationFormUnit(seconds: Array<number | undefined>): Exclude<DurationUnit, "working hours" | "working days"> {
   const given = seconds.filter((value): value is number => value !== undefined && Number.isFinite(value));
   for (const unit of ["weeks", "days", "hours", "minutes"] as const) {
     const factor = UNIT_SECONDS[unit];
@@ -160,7 +162,19 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
     seed.timeTo = take("timeTo") ?? "";
     seed.timeMode = take("timeMode") ?? "events";
   }
-  if (applied.caseDurationMin !== undefined || applied.caseDurationMax !== undefined) {
+  if ((applied.caseDurationMin !== undefined || applied.caseDurationMax !== undefined) && applied.caseDurationWorkingSlots) {
+    // Working time reads back in working days when whole-ish, else working hours.
+    const day = (applied.caseDurationWorkingDayHours ?? 8) * 3600;
+    const given = [applied.caseDurationMin, applied.caseDurationMax].filter((value): value is number => value !== undefined);
+    const unit: DurationUnit = given.every((value) => Math.abs(value / day * 100 - Math.round(value / day * 100)) < 1e-6) ? "working days" : "working hours";
+    const size = unit === "working days" ? day : 3600;
+    const shown = (value: number | undefined) => value === undefined ? "" : formNumber(value / size);
+    seed.caseDurationMin = shown(take("caseDurationMin"));
+    seed.caseDurationMax = shown(take("caseDurationMax"));
+    seed.caseDurationUnit = unit;
+    take("caseDurationWorkingSlots"); take("caseDurationWorkingDayHours");
+    seed.caseDurationWorkingText = take("caseDurationWorkingText");
+  } else if (applied.caseDurationMin !== undefined || applied.caseDurationMax !== undefined) {
     const unit = durationFormUnit([applied.caseDurationMin, applied.caseDurationMax]);
     const shown = (value: number | undefined) => value === undefined ? "" : formNumber(value / UNIT_SECONDS[unit]);
     seed.caseDurationMin = shown(take("caseDurationMin"));

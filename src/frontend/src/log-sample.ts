@@ -44,10 +44,12 @@ export interface LogSample {
    * earliest kept case, as the log writes it).
    */
   recentFrom?: string;
+  /** Round LM-C10: the cases that started in a time frame the user picked (days as "YYYY-MM-DD", both included). */
+  frame?: {from: string; to: string};
 }
 
-/** Which cases a sample keeps: a spread of them, or the latest to start. */
-export type SampleKind = "spread" | "recent";
+/** Which cases a sample keeps: a spread of them, the latest to start, or those started in a picked time frame. */
+export type SampleKind = "spread" | "recent" | "frame";
 
 const samples = new WeakMap<File, LogSample>();
 
@@ -89,8 +91,9 @@ export const caseInSample = (id: string, share: number): boolean => caseHash(id)
  * "orders.csv" becomes "orders (40% of cases).csv", "log.xes.gz" becomes "log (40% of cases).xes";
  * the most recent cases name their first day: "orders (cases from 2017-06-03).csv".
  */
-export function sampleName(name: string, share: number, recentFrom?: string): string {
-  const label = recentFrom !== undefined ? ` (cases from ${startText(recentFrom).split(/[T ]/)[0].replace(/[\\/:*?"<>|]/g, "-")})` : ` (${Math.round(share * 100)}% of cases)`;
+export function sampleName(name: string, share: number, recentFrom?: string, frame?: {from: string; to: string}): string {
+  const label = frame ? ` (cases from ${frame.from} to ${frame.to})`
+    : recentFrom !== undefined ? ` (cases from ${startText(recentFrom).split(/[T ]/)[0].replace(/[\\/:*?"<>|]/g, "-")})` : ` (${Math.round(share * 100)}% of cases)`;
   const plain = name.replace(/\.gz$/i, "").replace(/ \((?:\d+% of cases|cases from [^)]*)\)(?=\.[^.]+$)/, "");
   const dot = plain.lastIndexOf(".");
   return dot > 0 ? `${plain.slice(0, dot)}${label}${plain.slice(dot)}` : `${plain}${label}`;
@@ -237,6 +240,75 @@ export function recentCases(starts: ReadonlyMap<string, CaseStart>, share: numbe
 /** The value of a `key` attribute in an XES tag ("<date key=... value=.../>"), in either attribute order. */
 const tagValue = (tag: string): string | undefined => VALUE.exec(tag)?.[2];
 
+/** The day a case started, as the log writes it ("2024-03-15"); "" when its start does not read as a date. */
+export function startDay(start: CaseStart): string {
+  if (!Number.isFinite(start.start)) return "";
+  const written = /^(\d{4}-\d\d-\d\d)/.exec(start.text.trim());
+  return written ? written[1] : new Date(start.start).toISOString().slice(0, 10);
+}
+
+/** What a log's case starts span: the first and last start day, and the cases and events with and without one. */
+export interface StartSpan { first: string; last: string; cases: number; timedCases: number; events: number }
+
+export function startSpan(starts: ReadonlyMap<string, CaseStart>): StartSpan | null {
+  let first = "", last = "", timedCases = 0, events = 0;
+  for (const start of starts.values()) {
+    events += start.events;
+    const day = startDay(start);
+    if (!day) continue;
+    timedCases += 1;
+    if (!first || day < first) first = day;
+    if (!last || day > last) last = day;
+  }
+  return timedCases ? {first, last, cases: starts.size, timedCases, events} : null;
+}
+
+/** The cases that started from day `from` to day `to` (both included; either may be ""), with their events. */
+export function framedCases(starts: ReadonlyMap<string, CaseStart>, from: string, to: string): {ids: Set<string>; events: number} {
+  const ids = new Set<string>();
+  let events = 0;
+  for (const [id, start] of starts) {
+    const day = startDay(start);
+    if (!day || (from && day < from) || (to && day > to)) continue;
+    ids.add(id);
+    events += start.events;
+  }
+  return {ids, events};
+}
+
+/**
+ * The latest time frame of whole days that fits `budget` events, ending on the
+ * last start day: the frame the time-frame offer starts from. The last day
+ * alone when even that does not fit.
+ */
+export function recentFrame(starts: ReadonlyMap<string, CaseStart>, budget: number): {from: string; to: string} | null {
+  const span = startSpan(starts);
+  if (!span) return null;
+  const perDay = new Map<string, number>();
+  for (const start of starts.values()) { const day = startDay(start); if (day) perDay.set(day, (perDay.get(day) ?? 0) + start.events); }
+  const days = [...perDay.keys()].sort().reverse();
+  let used = 0, from = span.last;
+  for (const day of days) {
+    used += perDay.get(day)!;
+    if (used > budget) break;
+    from = day;
+  }
+  return {from, to: span.last};
+}
+
+const startsRead = new WeakMap<File, {key: string; starts: Promise<Map<string, CaseStart>>}>();
+
+/** When each case of a log started, read once per file and columns (the time-frame offer reads it, the open reuses it). */
+export function logCaseStarts(file: File, options: {delimiter?: string; caseColumn?: string; timestampColumn?: string; xesTimestampAttribute?: string}): Promise<Map<string, CaseStart>> {
+  const key = JSON.stringify([options.delimiter, options.caseColumn, options.timestampColumn, options.xesTimestampAttribute]);
+  const known = startsRead.get(file);
+  if (known?.key === key) return known.starts;
+  const starts = caseStarts(file, options);
+  startsRead.set(file, {key, starts});
+  starts.catch(() => { if (startsRead.get(file)?.starts === starts) startsRead.delete(file); });
+  return starts;
+}
+
 /** The case starts of an XES log (its traces' earliest `timeKey` dates) and of a CSV (its rows' times). */
 async function caseStarts(file: File, options: {delimiter?: string; caseColumn?: string; timestampColumn?: string; xesTimestampAttribute?: string}): Promise<Map<string, CaseStart>> {
   const starts = new Map<string, CaseStart>();
@@ -280,19 +352,25 @@ async function caseStarts(file: File, options: {delimiter?: string; caseColumn?:
  * whole log again, at the product of the two shares.
  */
 export async function sampledLogFile(file: File, options: {delimiter?: string; caseColumn?: string; timestampColumn?: string; xesTimestampAttribute?: string}, share: number,
-                                     estimate: MineLimitEstimate, kind: SampleKind = "spread"): Promise<File> {
+                                     estimate: MineLimitEstimate, kind: SampleKind = "spread", frame?: {from: string; to: string}): Promise<File> {
   const earlier = samples.get(file);
   const whole = earlier?.whole ?? file;
   const total = earlier ? Math.max(0.01, Math.floor(earlier.share * share * 100) / 100) : share;
   // Round LM-C8: the most recent cases are found by a first read of the log (when each case started).
   let keeps: number | ((id: string) => boolean) = total, recentFrom: string | undefined;
-  if (kind === "recent") {
-    const recent = recentCases(await caseStarts(whole, options), total);
+  if (kind === "frame" && frame) {
+    // Round LM-C10: the cases started in the picked time frame.
+    const {ids} = framedCases(await logCaseStarts(whole, options), frame.from, frame.to);
+    if (!ids.size) throw new Error(`No case of ${whole.name} started from ${frame.from} to ${frame.to}.`);
+    keeps = (id: string) => ids.has(id);
+  } else if (kind === "recent") {
+    const recent = recentCases(await logCaseStarts(whole, options), total);
     if (!recent) throw new Error(`The times of ${whole.name} could not be read as dates, so its most recent cases cannot be told apart; open a sample of the cases instead.`);
     keeps = (id: string) => recent.ids.has(id);
     recentFrom = recent.from;
   }
-  const name = sampleName(whole.name, total, recentFrom);
+  const framed = kind === "frame" ? frame : undefined;
+  const name = sampleName(whole.name, total, recentFrom, framed);
   let sample: LogSample, result: File;
   if (/\.xes(?:\.gz)?$/i.test(whole.name)) {
     const xes = await sampledXesFile(whole, keeps, name);
@@ -305,6 +383,7 @@ export async function sampledLogFile(file: File, options: {delimiter?: string; c
     sample = {whole, share: total, cases: seen.size, keptCases: kept.size, events: counts.rows, keptEvents: counts.keptRows, estimate: earlier?.estimate ?? estimate};
   }
   if (recentFrom !== undefined) sample.recentFrom = recentFrom;
+  if (framed) sample.frame = {...framed};
   samples.set(result, sample);
   return result;
 }
@@ -330,6 +409,8 @@ export function sampleNotice(sample: LogSample): string {
     : estimate.bytes && estimate.budgetBytes
       ? `mining the whole log would need about ${gigabytes(estimate.bytes)} and this server mines up to ${gigabytes(estimate.budgetBytes)}`
       : "the whole log is too large for this server";
+  if (sample.frame)
+    return `This is part of the log: the ${count(sample.keptCases)} of its ${count(sample.cases)} cases that started from ${sample.frame.from} to ${sample.frame.to} (${count(sample.keptEvents)} of ${count(sample.events)} events), each case with all its events, because ${why}. Counts, frequencies and times describe these cases; cases that started outside this time frame are not in it.`;
   if (sample.recentFrom !== undefined)
     return `This is the most recent part of the log: the ${count(sample.keptCases)} of its ${count(sample.cases)} cases that started from ${startText(sample.recentFrom)} on (${count(sample.keptEvents)} of ${count(sample.events)} events), each case with all its events, because ${why}. Counts, frequencies and times describe these cases; cases that started earlier are not in it.`;
   return `This is a sample: ${count(sample.keptCases)} of the ${count(sample.cases)} cases (${count(sample.keptEvents)} of ${count(sample.events)} events), each case with all its events, because ${why}. Counts, frequencies and times describe the sample; shares and averages are close to the whole log's.`;

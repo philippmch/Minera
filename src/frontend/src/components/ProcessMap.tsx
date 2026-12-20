@@ -32,7 +32,9 @@ export type MapFilterRequest =
   | { kind: "path"; from: string; to: string; keep: boolean }
   /** Cases that start (or end) with the activity: from a START (or END) path. */
   | { kind: "start"; name: string; keep: boolean }
-  | { kind: "end"; name: string; keep: boolean };
+  | { kind: "end"; name: string; keep: boolean }
+  /** Round LM-C10: the cases of a duration band of the Timing view (seconds; working time when `working`). */
+  | { kind: "duration"; min?: number; max?: number; working: boolean };
 
 /** What a click on an activity or a path shows, and the filters it offers (when the log can be filtered). */
 export interface MapDetailsSource {

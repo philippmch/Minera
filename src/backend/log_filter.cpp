@@ -406,6 +406,42 @@ void validate_admitted_variants(
   }
 }
 
+}  // namespace
+
+std::optional<double> working_seconds_between(
+    std::string_view start, std::string_view end,
+    const std::vector<std::pair<double, double>>& slots) {
+  const auto first = parse_timestamp_exact(start);
+  const auto last = parse_timestamp_exact(end);
+  if (!first || !last) return std::nullopt;
+  const auto instant = [](const ParsedExactTimestamp& t) {
+    return static_cast<double>(t.seconds) + t.nanoseconds * 1e-9;
+  };
+  if (!(instant(*last) > instant(*first)) || slots.empty()) return 0.0;
+  constexpr double kDay = 86400.0, kWeek = 7 * kDay;
+  double weekly = 0.0;
+  for (const auto& [from, to] : slots) weekly += to - from;
+  const auto prefix = [&](double at) {
+    double sum = 0.0;
+    for (const auto& [from, to] : slots) sum += std::max(0.0, std::min(to, at) - from);
+    return sum;
+  };
+  // The instant on its own wall clock; 1970-01-01 was a Thursday, so three
+  // days on, weeks start on Monday (as the client's workingSeconds).
+  const auto place = [&](const ParsedExactTimestamp& t) {
+    const double local = instant(t) +
+        (t.timezone_aware ? t.offset_minutes * 60.0 : 0.0) + 3 * kDay;
+    const double week = std::floor(local / kWeek);
+    return std::pair<double, double>{week, local - week * kWeek};
+  };
+  const auto [start_week, start_at] = place(*first);
+  const auto [end_week, end_at] = place(*last);
+  return std::max(0.0, weekly * (end_week - start_week) + prefix(end_at) -
+                           prefix(start_at));
+}
+
+namespace {
+
 std::optional<double> case_duration_seconds(const Trace& trace) {
   if (trace.events.empty()) return std::nullopt;
   const auto first = parse_timestamp(trace.events.front().timestamp);
@@ -416,6 +452,14 @@ std::optional<double> case_duration_seconds(const Trace& trace) {
 
 void validate_case_performance_options(
     const CasePerformanceFilterOptions& options) {
+  for (const auto& [start, end] : options.working_slots) {
+    if (!std::isfinite(start) || !std::isfinite(end) || start < 0.0 ||
+        start >= end || end > 604800.0) {
+      throw std::invalid_argument(
+          "case duration working hours: slots must satisfy "
+          "0 <= start < end <= 604800");
+    }
+  }
   if (options.min_duration_seconds &&
       !std::isfinite(*options.min_duration_seconds)) {
     throw std::invalid_argument("case duration minimum must be finite");
@@ -434,7 +478,11 @@ void validate_case_performance_options(
 
 bool case_duration_matches(const Trace& trace,
                            const CasePerformanceFilterOptions& options) {
-  const auto duration = case_duration_seconds(trace);
+  const auto duration = options.working_slots.empty() || trace.events.empty()
+      ? case_duration_seconds(trace)
+      : working_seconds_between(trace.events.front().timestamp,
+                                trace.events.back().timestamp,
+                                options.working_slots);
   if (!duration) return false;
   if (options.min_duration_seconds &&
       *duration < *options.min_duration_seconds)
@@ -1198,7 +1246,8 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   const double time_to = parse_time_bound(
       options.time_to, std::numeric_limits<double>::infinity());
   const CasePerformanceFilterOptions case_performance{
-      options.min_case_duration_seconds, options.max_case_duration_seconds};
+      options.min_case_duration_seconds, options.max_case_duration_seconds,
+      options.case_duration_working_slots};
   validate_case_performance_options(case_performance);
   const bool by_case_performance =
       case_performance.min_duration_seconds.has_value() ||

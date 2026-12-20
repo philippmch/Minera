@@ -12,6 +12,7 @@ import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { PerformanceSpectrumView } from "./PerformanceSpectrum";
 import { Batches } from "./Batches";
 import { TimingOverview } from "./TimingOverview";
+import type { MapFilterRequest } from "./ProcessMap";
 // The first steps of the most frequent variant, so the spectrum runs on a
 // path the log actually takes without typing one first.
 function suggestedSpectrumPattern(data:MineraExport):string {
@@ -19,7 +20,7 @@ function suggestedSpectrumPattern(data:MineraExport):string {
   const names=(top?.activities??[]).slice(0,3).map(id=>data.activities[id]?.name);
   return names.length>=2&&names.every(name=>name!==undefined&&name.trim()!==''&&!name.includes(','))?names.join(','):'';
 }
-export function TimingDiscovery({data,available,mining}:{data:MineraExport;available:boolean;mining:boolean}) {
+export function TimingDiscovery({data,available,mining,onFilter}:{data:MineraExport;available:boolean;mining:boolean;onFilter?:(request:MapFilterRequest)=>void}) {
   const [family,setFamily]=useState<TimingFamily>('spectrum'),[form,setForm]=useState(()=>({...defaultTimingForm('spectrum'),pattern:suggestedSpectrumPattern(data)}));
   const [source,setSource]=useState<LogQuerySchema|null>(null),[run,setRun]=useState<TimingRun|null>(null),[pending,setPending]=useState(false),[error,setError]=useState<string|null>(null);
   const request=useRef<AbortController|null>(null),schemaRequest=useRef<AbortController|null>(null),sequence=useRef(0);
@@ -38,7 +39,7 @@ export function TimingDiscovery({data,available,mining}:{data:MineraExport;avail
   const steps=form.pattern?form.pattern.split(','):[];
   const setSteps=(next:string[])=>change('pattern',next.filter(Boolean).join(','));
   return <main className="layout-log">
-    <TimingOverview data={data}/>
+    <TimingOverview data={data} onFilter={onFilter} busy={mining}/>
     <section className="panel" aria-label="Configured timing discovery"><div className="panel-head"><h2>{family==='spectrum'?'Compare steps over time':'Work done in batches'}</h2><span className="panel-meta">{data.dataset}</span></div>
       <p>{family==='spectrum'?'Every case that passes through the chosen steps is a line from one step to the next: steep lines are quick, slanted ones slow. Colour marks the fastest and slowest thirds.':'Finds work a resource does on several cases together: at the same time, back to back or overlapping.'}</p>
       {!available&&<p>Open a CSV or XES log to analyse its timing.</p>}

@@ -2373,6 +2373,15 @@ MineParams parse_mine_params(const FieldLookup& field,
           "case_duration_min: must not exceed case_duration_max");
     }
   }
+  // Round LM-C10: the case duration bounds in working time ("cases over 3
+  // working days"), the weekly slots as the miners' business hours take them.
+  if (const auto value = trim_text(field("case_duration_business_hour_slots"));
+      !value.empty() && value != "none") {
+    for (const auto& slot :
+         parse_business_hour_slots(value, "case_duration_business_hour_slots"))
+      params.filter.case_duration_working_slots.emplace_back(
+          slot.start_seconds, slot.end_seconds);
+  }
   const bool max_cases_supplied = supplied("max_cases") ||
                                   supplied("max_no_cases") ||
                                   supplied("case_limit");

@@ -9,7 +9,7 @@ import { hasActiveFilters } from "../src/app-logic";
 
 describe("case durations typed in a unit", () => {
   it("turns the typed bound into the seconds the backend filters by", () => {
-    expect(DURATION_UNITS).toEqual(["seconds", "minutes", "hours", "days", "weeks"]);
+    expect(DURATION_UNITS).toEqual(["seconds", "minutes", "hours", "days", "weeks", "working hours", "working days"]);
     expect(durationSeconds("1", "days")).toBe(86400);
     expect(durationSeconds("1.5", "hours")).toBe(5400);
     expect(durationSeconds("0.1", "hours")).toBe(360);

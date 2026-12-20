@@ -6,12 +6,13 @@ import { dataClock } from "../log-clock";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
+import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** Case durations and the steps where cases wait longest, shown on open. */
-export function TimingOverview({ data }: { data: MineraExport }) {
+export function TimingOverview({ data, onFilter, busy }: { data: MineraExport; onFilter?: (request: MapFilterRequest) => void; busy?: boolean }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   // Round LM-C8: durations in working hours; LM-C9: the setting is shared with the Process map.
@@ -30,6 +31,11 @@ export function TimingOverview({ data }: { data: MineraExport }) {
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
   const waits = steps ? steps.waits : serverWaits;
   const peak = Math.max(1, ...buckets.map(b => b.count));
+  // Round LM-C10: keep a band's cases. The filter measures first to last
+  // event, as these bands do unless a start column sets the first start.
+  const bandFilter = onFilter && startSource?.kind !== "column"
+    ? (b: { from: number; to: number }) => onFilter({ kind: "duration", min: b.from > 0 ? b.from : undefined, max: Number.isFinite(b.to) ? b.to : undefined, working: Boolean(schedule) })
+    : undefined;
   const workingControl = <WorkingHoursControl working={working} setWorking={setWorking} schedule={schedule} clock={clock} />;
   if (data.performance && data.performance.timed_traces === 0)
     return <section className="panel timing-overview"><div className="panel-head"><h2>How long cases take</h2></div><p className="model-empty">This log has no readable timestamps, so there are no durations to show.</p></section>;
@@ -45,7 +51,7 @@ export function TimingOverview({ data }: { data: MineraExport }) {
         <div><strong title={`${Math.round(summary.max)} s`}>{shown(summary.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events at the same moment (duration 0), often cases with a single event.</p>}
-      <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span></div>)}</div>
+      <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
     </>}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

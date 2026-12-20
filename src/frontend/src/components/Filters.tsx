@@ -1,9 +1,10 @@
 import { numericAttributes } from "../numeric-attributes";
 import { businessHoursField } from "../business-hours";
+import { useWorkingHours, workingFilterSchedule } from "../working-hours";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
-import { carriedWithoutFilters, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
+import { carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
@@ -348,16 +349,22 @@ export function pathValidationMessage(input: {
 }
 
 /** Complete-case duration bounds use zero as the implicit lower bound. */
-/** The units the case-duration bounds are typed in. */
-export const DURATION_UNITS = ["seconds", "minutes", "hours", "days", "weeks"] as const;
+/**
+ * The units the case-duration bounds are typed in. Round LM-C10: working
+ * hours and working days count only the working-hours schedule (the one the
+ * Timing view and the Process map use), each time on the log's own clock.
+ */
+export const DURATION_UNITS = ["seconds", "minutes", "hours", "days", "weeks", "working hours", "working days"] as const;
 export type DurationUnit = (typeof DURATION_UNITS)[number];
 const DURATION_UNIT_SECONDS: Record<DurationUnit, number> = {
-  seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800,
+  seconds: 1, minutes: 60, hours: 3600, days: 86400, weeks: 604800, "working hours": 3600, "working days": 8 * 3600,
 };
 
-/** A bound typed in `unit` as the seconds the backend filters by. */
-export function durationSeconds(value: string, unit: DurationUnit): number {
-  const seconds = Number(value) * DURATION_UNIT_SECONDS[unit];
+export const isWorkingUnit = (unit: DurationUnit): boolean => unit === "working hours" || unit === "working days";
+
+/** A bound typed in `unit` as the seconds the backend filters by (a working day of `dayHours`). */
+export function durationSeconds(value: string, unit: DurationUnit, dayHours = 8): number {
+  const seconds = Number(value) * (unit === "working days" ? dayHours * 3600 : DURATION_UNIT_SECONDS[unit]);
   // 0.1 hours is 360 s, not 360.00000000000006.
   return Number.isFinite(seconds) ? Math.round(seconds * 1e6) / 1e6 : seconds;
 }
@@ -1391,10 +1398,15 @@ export function Filters({
     picked: removed.size,
     attributeValuesDropped: Boolean(selectedAttribute?.values.some((v) => removedValues.has(v.value))),
   });
+  // Round LM-C10: bounds in working hours or days count the shared working-hours schedule.
+  const [workingSetting, setWorkingSetting] = useWorkingHours();
+  const durationWorking = isWorkingUnit(caseDurationUnit) ? workingFilterSchedule(workingSetting.text) : null;
+  const durationSchedule = durationWorking && !("error" in durationWorking) ? durationWorking : null;
   const caseDurationValidationError = caseDurationValidationMessage({
     min: caseDurationMin,
     max: caseDurationMax,
-  });
+  }) ?? ((caseDurationMin.trim() || caseDurationMax.trim()) && durationWorking && "error" in durationWorking
+    ? `Working hours: ${durationWorking.error}` : null);
   const caseSelectionValidationError = caseSelectionValidationMessage({
     maxCases,
     minLength,
@@ -1601,8 +1613,13 @@ export function Filters({
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
       timeMode: timeFrom || timeTo ? timeMode : undefined,
-      caseDurationMin: caseDurationMin.trim() ? durationSeconds(caseDurationMin, caseDurationUnit) : undefined,
-      caseDurationMax: caseDurationMax.trim() ? durationSeconds(caseDurationMax, caseDurationUnit) : undefined,
+      caseDurationMin: caseDurationMin.trim() ? durationSeconds(caseDurationMin, caseDurationUnit, durationSchedule?.dayHours) : undefined,
+      caseDurationMax: caseDurationMax.trim() ? durationSeconds(caseDurationMax, caseDurationUnit, durationSchedule?.dayHours) : undefined,
+      ...(durationSchedule && (caseDurationMin.trim() || caseDurationMax.trim()) ? {
+        caseDurationWorkingSlots: durationSchedule.wire,
+        caseDurationWorkingDayHours: durationSchedule.dayHours,
+        caseDurationWorkingText: workingSetting.text,
+      } : {}),
       maxCases: maxCases.trim() ? Number(maxCases) : undefined,
       minLength: minLength.trim() ? Number(minLength) : undefined,
       maxLength: maxLength.trim() ? Number(maxLength) : undefined,
@@ -2063,6 +2080,8 @@ export function Filters({
     if (seed.activityWithLifecycle !== undefined) setActivityWithLifecycle(seed.activityWithLifecycle);
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
+    // A working-time filter applied under another schedule brings its schedule back.
+    if (seed.caseDurationWorkingText !== undefined && seed.caseDurationWorkingText !== workingSetting.text) setWorkingSetting({ ...workingSetting, text: seed.caseDurationWorkingText });
     if (seed.maxCases !== undefined) setMaxCases(seed.maxCases);
     if (seed.minLength !== undefined) setMinLength(seed.minLength);
     if (seed.maxLength !== undefined) setMaxLength(seed.maxLength);
@@ -2123,6 +2142,18 @@ export function Filters({
     } else if (request.kind === "end") {
       setEndActivities(request.name);
       setEndActivitiesPositive(request.keep);
+    } else if (request.kind === "duration") {
+      // In the band's own unit: working hours (or days when whole), else the largest fitting unit.
+      const given = [request.min, request.max].filter((value): value is number => value !== undefined);
+      const day = (durationSchedule?.dayHours ?? 8) * 3600;
+      const unit: DurationUnit = request.working
+        ? (given.every((value) => Number.isInteger(Math.round(value / day * 1e6) / 1e6)) ? "working days" : "working hours")
+        : durationFormUnit(given);
+      const size = unit === "working days" ? day : unit === "working hours" ? 3600 : durationSeconds("1", unit);
+      const shown = (value: number | undefined) => value === undefined ? "" : String(Number((value / size).toPrecision(12)));
+      setCaseDurationMin(shown(request.min));
+      setCaseDurationMax(shown(request.max));
+      setCaseDurationUnit(unit);
     } else {
       setSuccessionAction(request.keep ? "keep" : "remove");
       setSuccessionRelation("directly");
@@ -2572,6 +2603,15 @@ export function Filters({
                 {DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
               </select>
             </label>
+            {isWorkingUnit(caseDurationUnit) && <label className="filters-field case-duration-working">
+              <span>Working hours</span>
+              <input type="text" aria-label="Working hours for the case duration" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00"
+                onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />
+              <small className="filters-hint business-hours-note" role={durationWorking && "error" in durationWorking ? "alert" : undefined}>
+                {durationWorking && "error" in durationWorking ? durationWorking.error
+                  : `Counts ${durationSchedule?.words ?? ""}, each time on the log's own clock${durationSchedule ? `; a working day is ${Math.round(durationSchedule.dayHours * 10) / 10} h` : ""}. The Timing view and the Process map use the same hours.`}
+              </small>
+            </label>}
             <label className="filters-field">
               <span>Min events per case</span>
               <input

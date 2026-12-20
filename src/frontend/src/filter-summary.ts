@@ -24,6 +24,14 @@ export function plainDuration(seconds: number): string {
   return `${seconds} seconds`;
 }
 
+/** A working-time bound: 86400 at 8 h a day -> "3 working days", 9000 -> "2.5 working hours". */
+export function workingDuration(seconds: number, dayHours: number): string {
+  const days = seconds / (dayHours * 3600), hours = seconds / 3600;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  if (days >= 1 && Math.abs(days * 10 - Math.round(days * 10)) < 1e-6) return `${count(round(days))} working day${round(days) === 1 ? "" : "s"}`;
+  return `${count(round(hours))} working hour${round(hours) === 1 ? "" : "s"}`;
+}
+
 const names = (values: readonly string[], noun: string) =>
   values.length <= 2 ? values.map((value) => `“${value}”`).join(" and ") : `${count(values.length)} ${noun}`;
 
@@ -47,8 +55,10 @@ export function describeFilters(filters: FilterOptions): string[] {
     const mode = f.timeMode === "traces_contained" ? "cases fully inside " : f.timeMode === "traces_intersecting" ? "cases touching " : "events ";
     phrases.push(mode + span);
   }
-  if (f.caseDurationMin !== undefined && f.caseDurationMin > 0) phrases.push(`duration at least ${plainDuration(f.caseDurationMin)}`);
-  if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${plainDuration(f.caseDurationMax)}`);
+  // Round LM-C10: bounds in working time read in working days or hours.
+  const span = (seconds: number) => f.caseDurationWorkingSlots ? workingDuration(seconds, f.caseDurationWorkingDayHours ?? 8) : plainDuration(seconds);
+  if (f.caseDurationMin !== undefined && f.caseDurationMin > 0) phrases.push(`duration at least ${span(f.caseDurationMin)}`);
+  if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${span(f.caseDurationMax)}`);
   if (f.minLength) phrases.push(`at least ${count(f.minLength)} events per case`);
   if (f.maxLength) phrases.push(`at most ${count(f.maxLength)} events per case`);
   if (f.startActivities?.length)

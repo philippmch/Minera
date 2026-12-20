@@ -2775,6 +2775,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .timing-bucket-bar { height: .8rem; background: var(--line-soft); border-radius: .2rem; overflow: hidden; }
 .timing-bucket-bar i { display: block; height: 100%; background: var(--copper, var(--accent)); }
 .timing-bucket-count { text-align: right; font-variant-numeric: tabular-nums; }
+.timing-buckets:has(.timing-bucket-keep) .timing-bucket { grid-template-columns: 9.5rem 1fr 4.5rem 3.5rem; }
+.timing-bucket-keep { padding: .05rem .4rem; font-size: .75rem; }
+.case-duration-working input { min-width: 14rem; }
 .timing-overview h3 { margin: 1rem 0 .3rem; font-size: 1rem; }
 .timing-slowest { margin-top: .8rem; }
 .timing-slowest > summary { cursor: pointer; font-weight: 600; }
@@ -2891,3 +2894,10 @@ details.batch-card > summary { cursor: pointer; display: grid; grid-template-col
 details.batch-card > summary::-webkit-details-marker { display: none; }
 details.batch-card > summary::before { content: "▸"; color: var(--ink-muted); }
 details.batch-card[open] > summary::before { content: "▾"; }
+
+/* Round LM-C10: the cases of a refused log picked by a time frame. */
+.sample-frame { margin: .6rem 0 0; padding: .6rem .8rem; border: 1px solid var(--line-soft); border-radius: .4rem; background: var(--paper-raised); color: var(--ink); font-size: .85rem; }
+.sample-frame p { margin: 0 0 .45rem; }
+.sample-frame label { display: inline-flex; gap: .35rem; align-items: center; margin-right: .6rem; }
+.sample-frame-count { font-variant-numeric: tabular-nums; }
+.sample-frame-over { color: var(--danger, #b42318); }
