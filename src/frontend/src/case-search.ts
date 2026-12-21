@@ -13,14 +13,18 @@
 import type { Trace } from "./types";
 import type { StartSource } from "./step-durations";
 import type { LogColumnNames } from "./log-csv";
-import { caseSpan } from "./attribute-breakdown";
+import { caseSpan, eventTimes } from "./attribute-breakdown";
+import { stepToStep } from "./case-table";
 import { timeLike, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
+import type { FilterOptions } from "./api";
 
 export type QueryColumn =
   | { kind: "case-id" } | { kind: "activity" } | { kind: "resource" } | { kind: "duration" } | { kind: "events" }
   | { kind: "started" } | { kind: "ended" }
-  | { kind: "attribute"; key: string };
+  | { kind: "attribute"; key: string }
+  /** Round LM-C55: the time from one step to another ("Triage → Resolved > 2d"), the steps lower-cased. */
+  | { kind: "between"; from: string; to: string };
 
 export type QueryOp = ":" | "=" | "!=" | ">" | ">=" | "<" | "<=";
 
@@ -148,9 +152,33 @@ export function queryPeriod(text: string): readonly [number, number] | null {
 }
 
 /** Whether `text` at `at` starts a column term: a known name, spaces, an operator. */
-function columnAt(text: string, at: number, columns: readonly QueryColumnName[]): { entry: QueryColumnName; op: QueryOp; end: number } | null {
+function columnAt(text: string, at: number, columns: readonly QueryColumnName[], steps?: ReadonlySet<string>): { entry: QueryColumnName; op: QueryOp; end: number } | null {
   const lower = text.toLowerCase();
   let best: { entry: QueryColumnName; op: QueryOp; end: number } | null = null;
+  // Round LM-C55: "Triage → Resolved > 2d", "Triage to Resolved", "Triage -> Resolved": the time between two steps.
+  if (steps?.size) {
+    const stepAt = (position: number): Array<{ name: string; end: number }> => {
+      const out: Array<{ name: string; end: number }> = [];
+      for (const name of steps) {
+        if (lower.startsWith(name, position)) out.push({ name, end: position + name.length });
+        else if (text[position] === '"' && lower.startsWith(name + '"', position + 1)) out.push({ name, end: position + name.length + 2 });
+      }
+      return out;
+    };
+    for (const from of stepAt(at)) {
+      const joint = /^\s*(?:→|->|\bto\b)\s*/i.exec(text.slice(from.end));
+      if (!joint) continue;
+      for (const to of stepAt(from.end + joint[0].length)) {
+        let position = to.end;
+        while (text[position] === " ") position++;
+        const op = OPS.find((candidate) => text.startsWith(candidate, position));
+        if (!op || op === "!=") continue;
+        const name = text.slice(at, to.end).replace(/"/g, "");
+        if (!best || name.length > best.entry.name.length) best = { entry: { name, column: { kind: "between", from: from.name, to: to.name } }, op, end: position + op.length };
+      }
+    }
+    if (best) return best;
+  }
   for (const entry of columns) {
     const name = entry.name.toLowerCase();
     let position: number;
@@ -175,6 +203,7 @@ export function parseCaseQuery(query: string, columns: readonly QueryColumnName[
   const terms: QueryTerm[] = [], unknown: string[] = [];
   let at = 0;
   const length = query.length;
+  const steps = values?.({ kind: "activity" });
   const skipSpace = () => { while (at < length && /\s/.test(query[at])) at++; };
   const word = (): string => {
     if (query[at] === '"') {
@@ -192,14 +221,14 @@ export function parseCaseQuery(query: string, columns: readonly QueryColumnName[
   while (at < length) {
     let not = false;
     if (query[at] === "-" && at + 1 < length && /[\p{L}"]/u.test(query[at + 1])) { not = true; at++; }
-    const column = columnAt(query, at, columns);
+    const column = columnAt(query, at, columns, steps);
     if (column) {
       at = column.end;
       skipSpace();
       let value: string;
       const { entry, op } = column;
       const kind = entry.column.kind;
-      const numeric = kind === "duration" || kind === "events" || kind === "started" || kind === "ended" || (op !== ":" && op !== "=" && op !== "!=");
+      const numeric = kind === "duration" || kind === "between" || kind === "events" || kind === "started" || kind === "ended" || (op !== ":" && op !== "=" && op !== "!=");
       if (query[at] === '"' || numeric || !values) {
         value = word();
         // "Started >= 2025-02-18 14:00": the time after the date belongs to it.
@@ -212,7 +241,7 @@ export function parseCaseQuery(query: string, columns: readonly QueryColumnName[
         const ends: number[] = [];
         let probe = at;
         for (let count = 0; count < 8 && probe < length; count++) {
-          if (count > 0 && (query[probe] === '"' || query[probe] === "-" || columnAt(query, probe, columns))) break;
+          if (count > 0 && (query[probe] === '"' || query[probe] === "-" || columnAt(query, probe, columns, steps))) break;
           while (probe < length && !/\s/.test(query[probe])) probe++;
           ends.push(probe);
           while (probe < length && /\s/.test(query[probe])) probe++;
@@ -226,7 +255,7 @@ export function parseCaseQuery(query: string, columns: readonly QueryColumnName[
       }
       const lower = value.toLowerCase();
       const whole = !numeric && !!values && values(entry.column).has(lower);
-      const number = entry.column.kind === "duration" ? queryDuration(value) : queryNumber(value);
+      const number = entry.column.kind === "duration" || entry.column.kind === "between" ? queryDuration(value) : queryNumber(value);
       const period = kind === "started" || kind === "ended" ? queryPeriod(value) : undefined;
       if (value !== "") terms.push({ kind: "column", column: entry.column, name: entry.name, op, value, not, whole, number, ...(period !== undefined ? { period } : {}) });
     } else {
@@ -309,6 +338,12 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
       case "!=": met = wall < period[0] || wall >= period[1]; break;
       default: met = wall >= period[0] && wall < period[1];
     }
+  } else if (term.column.kind === "between") {
+    // Round LM-C55: from the first time the case reached the first step to the first time it reached the second after it.
+    const from = stepNumber(context.activities, term.column.from), to = stepNumber(context.activities, term.column.to);
+    const between = term.number === null || from < 0 || to < 0 ? null : stepToStep(trace.events, eventTimes(trace), from, to);
+    const seconds = between === null ? null : between[1] > between[0] ? (context.measure ? context.measure(between[0], between[1]) : (between[1] - between[0]) / 1000) : 0;
+    met = seconds !== null && compare(seconds, term.op === ":" || term.op === "=" ? ">=" : term.op, term.number!);
   } else if (term.column.kind === "duration" || term.column.kind === "events") {
     if (term.number === null) met = false;
     else if (term.column.kind === "events") met = compare(trace.events.length, term.op === ":" ? "=" : term.op, term.number);
@@ -321,6 +356,18 @@ export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: 
   } else if (term.op === "!=") met = !textMatch(caseValues(trace, term.column, context.activities), term);
   else met = textMatch(caseValues(trace, term.column, context.activities), term);
   return met !== term.not;
+}
+
+const stepNumbers = new WeakMap<readonly string[], Map<string, number>>();
+/** The index of a step named in any case (-1 when the log has none). */
+function stepNumber(activities: readonly string[], lower: string): number {
+  let map = stepNumbers.get(activities);
+  if (!map) {
+    map = new Map();
+    activities.forEach((name, index) => { if (!map!.has(name.toLowerCase())) map!.set(name.toLowerCase(), index); });
+    stepNumbers.set(activities, map);
+  }
+  return map.get(lower) ?? -1;
 }
 
 const OP_WORDS: Record<QueryOp, string> = { ":": "is", "=": "is", "!=": "is not", ">": "over", ">=": "at least", "<": "under", "<=": "at most" };
@@ -342,6 +389,7 @@ export function queryReading(parsed: ParsedCaseQuery): string {
     if ((term.op === ":" || term.op === "=") && kind !== "events" && kind !== "duration" && !term.whole && term.number === null) op = "has";
     let phrase: string;
     if (kind === "duration") phrase = `taking ${term.op === ":" || term.op === "=" ? "at least" : op} ${term.value}`;
+    else if (kind === "between") phrase = `${term.name} taking ${term.op === ":" || term.op === "=" ? "at least" : op} ${term.value}`;
     else if (kind === "events") phrase = `${term.op === ":" || term.op === "=" ? "" : `${op} `}${term.value} events`;
     else phrase = `${term.name} ${op} “${term.value}”`;
     return term.not ? `not (${phrase})` : phrase;
@@ -364,4 +412,146 @@ export function findCases<T extends Trace>(index: ReadonlyArray<{ key: number; t
     else other.push(row);
   }
   return byId.length ? byId.concat(other) : other;
+}
+
+// Round LM-C55: Keep / Leave out after a search set a filter of the cases'
+// ids ("only cases found by “Category: VPN” (726)"). It worked on that log,
+// but a saved filter set or the filters carried to next month's export kept
+// those ids, which the next log does not have, and the Filters panel could
+// not show or change it. A search of column terms the filters can say
+// themselves now becomes those filters: "Category: VPN" the attribute filter
+// (only cases with Category “VPN”), "Step: Reopened" the cases through the
+// step, "Resource: Dan Evans" the cases Dan worked on, "Duration > 10d" the
+// case duration filter, "Events >= 12" the case length; a second column
+// ("Category: VPN Priority: P1", or "Step: Reopened" left out once VPN is
+// kept) one more condition beside the first. Words, a part of a value,
+// numbers compared, dates, the time between two steps, or a duration or
+// length the filters already bound still go by id.
+
+export interface SearchFilterContext {
+  traces: readonly Trace[];
+  activities: readonly string[];
+  /** Working hours on: the search's Duration counts working time, which the duration filter is not given here. */
+  working: boolean;
+}
+
+/** The log's own spellings of a value typed in any case ("vpn" -> "VPN", and "Vpn" where the log has both). */
+function spellings(column: QueryColumn, lower: string, context: SearchFilterContext): string[] {
+  const found = new Set<string>();
+  const add = (value: string | null | undefined) => { if (value && value.toLowerCase() === lower) found.add(value); };
+  if (column.kind === "activity") for (const name of context.activities) add(name);
+  else if (column.kind === "resource") { for (const trace of context.traces) for (const event of trace.events) add(event.resource); }
+  else if (column.kind === "attribute") {
+    for (const trace of context.traces) {
+      add(trace.attributes?.[column.key]);
+      for (const event of trace.events) add(event.attributes?.[column.key]);
+    }
+  }
+  return [...found];
+}
+
+/** Where a column's values are written: on the cases (XES trace attributes), on the events, or both. */
+function columnLevel(key: string, traces: readonly Trace[]): "case" | "event" | "both" | null {
+  let onCase = false, onEvent = false;
+  for (const trace of traces) {
+    if (!onCase && trace.attributes && trace.attributes[key] !== undefined) onCase = true;
+    if (!onEvent) for (const event of trace.events) if (event.attributes && event.attributes[key] !== undefined) { onEvent = true; break; }
+    if (onCase && onEvent) return "both";
+  }
+  return onCase ? "case" : onEvent ? "event" : null;
+}
+
+const FLIPPED: Partial<Record<QueryOp, QueryOp>> = { ">": "<=", ">=": "<", "<": ">=", "<=": ">", ":": "<", "=": "<" };
+
+/**
+ * The filters (on top of `applied`) that keep (or leave out) the cases a search finds, when every term of it is one
+ * the filters say themselves; null when the cases must go by id. Leave out takes one term only (leaving out cases
+ * that meet two terms at once is no single filter).
+ */
+export function searchFilters(applied: FilterOptions | null | undefined, parsed: ParsedCaseQuery, keep: boolean, context: SearchFilterContext): FilterOptions | null {
+  const { terms } = parsed;
+  if (!terms.length || parsed.unknown.length || (!keep && terms.length !== 1)) return null;
+  const out: FilterOptions = { ...(applied ?? {}) };
+  let attributeFree = !out.attributeKey && !out.keepAttributeValues?.length && !out.removeAttributeValues?.length;
+  let caseFree = !out.caseAttributeKey && !out.keepCaseAttributeValues?.length && !out.removeCaseAttributeValues?.length;
+  const durationFree = out.caseDurationMin === undefined && out.caseDurationMax === undefined && !out.caseDurationWorkingSlots;
+  const lengthFree = !out.minLength && !out.maxLength;
+  let durationMin: number | undefined, durationMax: number | undefined, lengthMin: number | undefined, lengthMax: number | undefined;
+  for (const term of terms) {
+    if (term.kind !== "column") return null;
+    const kind = term.column.kind;
+    // The cases the term finds are left out, or the term itself says "not".
+    const negate = term.not !== !keep;
+    if (kind === "attribute" || kind === "activity" || kind === "resource") {
+      if (!term.whole || (term.op !== ":" && term.op !== "=" && term.op !== "!=")) return null;
+      const values = spellings(term.column, term.value.toLowerCase(), context);
+      if (!values.length) return null;
+      // Keep the cases with the value, or leave them out.
+      const withValue = (term.op !== "!=") !== negate;
+      let level: "case" | "event";
+      if (term.column.kind === "attribute") {
+        const where = columnLevel(term.column.key, context.traces);
+        if (where === null || where === "both") return null;
+        level = where;
+      } else level = "event";
+      const key = term.column.kind === "attribute" ? term.column.key : kind === "activity" ? "concept:name" : "org:resource";
+      if (level === "case" && caseFree) {
+        caseFree = false;
+        out.caseAttributeKey = key;
+        if (withValue) out.keepCaseAttributeValues = values; else out.removeCaseAttributeValues = values;
+      } else if (level === "event" && attributeFree) {
+        attributeFree = false;
+        out.attributeKey = key;
+        out.attributeMode = "traces";
+        if (withValue) out.keepAttributeValues = values; else out.removeAttributeValues = values;
+      } else {
+        // The filter for this kind of value holds a column already: one more condition beside it (a case attribute under its "case:" name).
+        out.attributeConditions = [...out.attributeConditions ?? [], { key: level === "case" ? `case:${key}` : key, ...(withValue ? { keep: values } : { remove: values }) }];
+      }
+      continue;
+    }
+    if (kind === "duration") {
+      if (context.working || !durationFree || term.number === null || term.number < 0) return null;
+      const op = negate ? FLIPPED[term.op] : term.op;
+      const seconds = term.number;
+      if (op === ":" || op === "=" || op === ">=" || op === ">") {
+        if (durationMin !== undefined) return null;
+        // ">" and ">=" read the same (a case of exactly 10 days is no real case for "> 10d"): the bound reads as typed.
+        durationMin = seconds;
+      } else if (op === "<" || op === "<=") {
+        if (durationMax !== undefined) return null;
+        durationMax = seconds;
+      } else return null;
+      continue;
+    }
+    if (kind === "events") {
+      const n = term.number;
+      if (!lengthFree || n === null || !Number.isInteger(n) || n < 0) return null;
+      const op = term.op === ":" ? "=" : term.op;
+      if (op === "=" || op === "!=") {
+        if (negate || op === "!=" || lengthMin !== undefined || lengthMax !== undefined || n < 1) return null;
+        lengthMin = n; lengthMax = n;
+        continue;
+      }
+      const flipped = negate ? FLIPPED[op]! : op;
+      if (flipped === ">" || flipped === ">=") {
+        if (lengthMin !== undefined) return null;
+        lengthMin = flipped === ">" ? n + 1 : n;
+      } else {
+        if (lengthMax !== undefined) return null;
+        lengthMax = flipped === "<" ? n - 1 : n;
+        // A most of 0 events means no bound to the filter.
+        if (lengthMax < 1) return null;
+      }
+      continue;
+    }
+    return null;
+  }
+  if (durationMin !== undefined && durationMax !== undefined && durationMin > durationMax) return null;
+  if (lengthMin !== undefined && lengthMax !== undefined && lengthMin > lengthMax) return null;
+  if (durationMin !== undefined) out.caseDurationMin = durationMin;
+  if (durationMax !== undefined) out.caseDurationMax = durationMax;
+  if (lengthMin !== undefined && lengthMin > 0) out.minLength = lengthMin;
+  if (lengthMax !== undefined) out.maxLength = lengthMax;
+  return out;
 }

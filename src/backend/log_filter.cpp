@@ -319,6 +319,27 @@ bool has_directly_follows(const Trace& trace,
   return false;
 }
 
+// Round LM-C55: the further attribute conditions as matchers; a condition
+// without a key or without values is a caller error.
+std::vector<AttributeMatcher> condition_matchers(const std::vector<AttributeCondition>& conditions) {
+  std::vector<AttributeMatcher> matchers;
+  matchers.reserve(conditions.size());
+  for (const auto& condition : conditions) {
+    if (condition.key.empty())
+      throw std::invalid_argument("attribute condition: a condition needs an attribute key");
+    if (condition.keep_values.empty() && condition.remove_values.empty())
+      throw std::invalid_argument("attribute condition: \"" + condition.key + "\" needs values to keep or leave out");
+    matchers.push_back(AttributeMatcher{condition.key, to_set(condition.keep_values), to_set(condition.remove_values), condition.activity});
+  }
+  return matchers;
+}
+
+bool meets_conditions(const Trace& trace, const std::vector<AttributeMatcher>& conditions) {
+  for (const auto& condition : conditions)
+    if (!condition.keeps_trace(trace)) return false;
+  return true;
+}
+
 // Round LM-C46: the handovers asked about, one key per (from, to) pair.
 std::unordered_set<std::string> handover_keys(
     const std::vector<std::pair<std::string, std::string>>& pairs) {
@@ -1498,6 +1519,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   const auto remove_case_ids = to_set(options.remove_case_ids);
   const auto keep_handovers = handover_keys(options.keep_handovers);
   const auto remove_handovers = handover_keys(options.remove_handovers);
+  const auto conditions = condition_matchers(options.attribute_conditions);
   const AttributeMatcher* event_attribute =
       attribute.active() && options.attribute_mode == AttributeFilterMode::events
           ? &attribute
@@ -1766,6 +1788,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
         !attribute.keeps_trace(projected)) {
       continue;
     }
+    if (!meets_conditions(projected, conditions)) continue;
 
     if (!options.rework_activity.empty()) {
       std::uint64_t occurrences = 0;
@@ -2079,6 +2102,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
   rest.remove_case_attribute_values.clear();
   rest.keep_handovers.clear();
   rest.remove_handovers.clear();
+  rest.attribute_conditions.clear();
   const bool by_attribute = !options.attribute_key.empty() && options.attribute_mode == AttributeFilterMode::traces;
   if (by_attribute) {
     rest.attribute_key.clear();
@@ -2096,11 +2120,14 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     AttributeMatcher case_attribute, attribute;
     bool by_attribute = false;
     std::unordered_set<std::string> keep_handovers, remove_handovers;
+    std::vector<AttributeMatcher> conditions;
   };
   std::unordered_set<std::string> keep_handovers, remove_handovers;
+  std::vector<AttributeMatcher> conditions;
   try {
     keep_handovers = handover_keys(options.keep_handovers);
     remove_handovers = handover_keys(options.remove_handovers);
+    conditions = condition_matchers(options.attribute_conditions);
   } catch (const std::invalid_argument&) {
     return {};  // refused by the filter itself
   }
@@ -2110,7 +2137,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
                        to_set(options.remove_case_attribute_values), {}},
       AttributeMatcher{by_attribute ? options.attribute_key : std::string(), to_set(options.keep_attribute_values),
                        to_set(options.remove_attribute_values), by_attribute ? options.attribute_activity : std::string()},
-      by_attribute, std::move(keep_handovers), std::move(remove_handovers)});
+      by_attribute, std::move(keep_handovers), std::move(remove_handovers), std::move(conditions)});
   return [test](const Trace& trace) {
     if (!test->keep_ids.empty() && !test->keep_ids.count(trace.case_id)) return false;
     if (!test->remove_ids.empty() && test->remove_ids.count(trace.case_id)) return false;
@@ -2118,6 +2145,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     if (test->by_attribute && !test->attribute.keeps_trace(trace)) return false;
     if (!test->keep_handovers.empty() && !has_handover(trace, test->keep_handovers)) return false;
     if (!test->remove_handovers.empty() && has_handover(trace, test->remove_handovers)) return false;
+    if (!meets_conditions(trace, test->conditions)) return false;
     return true;
   };
 }

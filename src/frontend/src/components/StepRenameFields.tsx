@@ -1,6 +1,8 @@
 import { useId, useState } from "react";
 import { lookalikeSteps, renamedSteps, resourceSpelling, type LookalikeSteps } from "../step-names";
 import { numberFormat } from "../types";
+import type { AttributeCondition } from "../api";
+import { conditionPhrases } from "../filter-summary";
 
 /** Round LM-C44: what the rows and notes call the names they rename: steps, or the resources doing them. */
 export type RenamedKind = "step" | "resource";
@@ -171,5 +173,27 @@ export function HandoverFilterList({ kept, left, onChange }: {
     {kept.map((pair, index) => row(pair, index, true))}
     {kept.length > 1 && <small className="filters-chip-note">Cases with any of these handovers stay.</small>}
     {left.map((pair, index) => row(pair, index, false))}
+  </div>;
+}
+
+/**
+ * Round LM-C55: the further columns' values kept or left out on whole cases (from a search of two columns, or a second
+ * column kept from Cases by attribute or the Resources view), each with × to drop it.
+ */
+export function ConditionFilterList({ conditions, onChange }: {
+  conditions: AttributeCondition[];
+  onChange: (conditions: AttributeCondition[]) => void;
+}) {
+  if (!conditions.length) return null;
+  return <div className="filters-activities step-renames condition-filters">
+    <span className="filters-field-label">More columns <small>(kept or left out from a search, Cases by attribute or Resources; every one must hold)</small></span>
+    {conditions.map((condition, index) => {
+      const text = conditionPhrases(condition).join(", ");
+      return <div className="step-rename-row" key={index}>
+        <span>{text}</span>
+        <button type="button" className="btn-ghost" aria-label={`Drop the filter: ${text}`} title="Drop this filter"
+          onClick={() => onChange(conditions.filter((_, at) => at !== index))}>×</button>
+      </div>;
+    })}
   </div>;
 }

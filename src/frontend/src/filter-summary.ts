@@ -4,7 +4,7 @@
 
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
-import { type FilterOptions } from "./api";
+import { type AttributeCondition, type FilterOptions } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
 
@@ -90,10 +90,13 @@ export function describeFilters(filters: FilterOptions): string[] {
     if (kept) phrases.push(f.attributeValuesText ? `only ${unit} with ${f.attributeKey} in ${f.attributeValuesText}${on}`
       : `only ${unit} with ${f.attributeKey} ${kept === 1 ? names(f.keepAttributeValues!, "") : `any of ${names(f.keepAttributeValues!, "values")}`}${on}`);
     if (dropped) phrases.push(f.attributeValuesText && !kept ? `${unit} with ${f.attributeKey} in ${f.attributeValuesText}${on} left out`
-      : on ? `cases with ${f.attributeKey} ${dropped === 1 ? names(f.removeAttributeValues!, "") : `any of ${names(f.removeAttributeValues!, "values")}`}${on} left out`
+      // Round LM-C55: whole cases left out read so ("cases with Category “VPN” left out").
+      : on || f.attributeMode === "traces" ? `cases with ${f.attributeKey} ${dropped === 1 ? names(f.removeAttributeValues!, "") : `any of ${names(f.removeAttributeValues!, "values")}`}${on} left out`
       : `${f.attributeKey}: ${names(f.removeAttributeValues!, "values")} ${unit} removed`);
     if (!kept && !dropped) phrases.push(`${f.attributeKey} filtered`);
   }
+  // Round LM-C55: more columns' values on whole cases, as the attribute filter on whole cases reads.
+  for (const condition of f.attributeConditions ?? []) phrases.push(...conditionPhrases(condition));
   if (f.admittedVariantLists?.length) {
     const keep = f.admittedVariantsPositive !== false;
     phrases.push(f.admittedVariantLists.length === 1
@@ -187,4 +190,24 @@ export function handoversPhrase(pairs: readonly (readonly [string, string])[] | 
   const shown = pairs.slice(0, 3).map(([from, to], at) => from === to ? `“${from}” did two steps in a row` : `${at === 0 || pairs[at - 1][0] === pairs[at - 1][1] ? "work went " : ""}from “${from}” to “${to}”`);
   const more = pairs.length - shown.length;
   return `${shown.join(" or ")}${more > 0 ? ` or ${more} more handover${more === 1 ? "" : "s"}` : ""}`;
+}
+
+/** Round LM-C55: a further column's values on whole cases in words, as the attribute filter on whole cases says them. */
+export function conditionPhrases(condition: AttributeCondition): string[] {
+  const out: string[] = [];
+  const keep = condition.keep ?? [], remove = condition.remove ?? [];
+  const on = condition.activity ? ` on “${condition.activity}”` : "";
+  const any = (values: readonly string[], unit: string) => values.length === 1 ? names(values, "") : `any of ${names(values, unit)}`;
+  if (condition.key === "concept:name" && !on) {
+    if (keep.length) out.push(`cases with ${any(keep, "activities")}`);
+    if (remove.length) out.push(`cases without ${names(remove, "activities")}`);
+  } else if (condition.key === "org:resource" && !on) {
+    const who = (values: readonly string[]) => values.length <= 2 ? values.map((value) => `“${value}”`).join(" or ") : `any of ${names(values, "resources")}`;
+    if (keep.length) out.push(`only cases ${who(keep)} worked on`);
+    if (remove.length) out.push(`cases ${who(remove)} worked on left out`);
+  } else {
+    if (keep.length) out.push(`only cases with ${condition.key} ${any(keep, "values")}${on}`);
+    if (remove.length) out.push(`cases with ${condition.key} ${any(remove, "values")}${on} left out`);
+  }
+  return out;
 }

@@ -115,9 +115,13 @@ describe("a resource's cases kept or left out from the Resources view (round LM-
     expect(again.keepAttributeValues).toEqual(["Huber", "Kaya"]);
     expect(again.removeAttributeValues).toBeUndefined();
     // The attribute filter on another column (or on one step): the app goes by id.
-    expect(resourceCaseFilters({ attributeKey: "Region", attributeMode: "traces", keepAttributeValues: ["Nord"] }, "Huber", true)).toBeNull();
-    expect(resourceCaseFilters({ attributeKey: "org:resource", attributeMode: "traces", attributeActivity: "Prüfung", keepAttributeValues: ["Huber"] }, "Kaya", true)).toBeNull();
-    expect(resourceCaseFilters({ attributeKey: "org:resource", attributeMode: "events", removeAttributeValues: ["Huber"] }, "Kaya", true)).toBeNull();
+    // Round LM-C55: beside another column, a further condition on the resource (was: null, the cases by id).
+    expect(resourceCaseFilters({ attributeKey: "Region", attributeMode: "traces", keepAttributeValues: ["Nord"] }, "Huber", true))
+      .toEqual({ attributeKey: "Region", attributeMode: "traces", keepAttributeValues: ["Nord"], attributeConditions: [{ key: "org:resource", keep: ["Huber"] }] });
+    expect(resourceCaseFilters({ attributeKey: "org:resource", attributeMode: "traces", attributeActivity: "Prüfung", keepAttributeValues: ["Huber"] }, "Kaya", true)?.attributeConditions)
+      .toEqual([{ key: "org:resource", keep: ["Kaya"] }]);
+    expect(resourceCaseFilters({ attributeKey: "org:resource", attributeMode: "events", removeAttributeValues: ["Huber"] }, "Kaya", false)?.attributeConditions)
+      .toEqual([{ key: "org:resource", remove: ["Kaya"] }]);
   });
 
   it("says the filter as the cases a resource worked on", () => {

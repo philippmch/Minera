@@ -890,20 +890,42 @@ export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilte
 export function breakdownFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
   const result = slotFilters(applied, request);
   if (result.replaces === null || !request.shown || request.row.picked) return result;
+  // Round LM-C55: a value (not a band or a period) beside the column that filter holds: one more condition, which a
+  // saved filter set and the next log keep (case ids belong to this log).
+  if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, {
+    key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined }, [request.row.value], request.keep), replaces: null };
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
 }
 
 /**
+ * Round LM-C55: `values` of a column kept (or left out) as a further condition on whole cases: joined to a condition
+ * on the same column and step (kept values join the kept ones, as the attribute filter joins them; a value kept is no
+ * longer left out), else one more condition.
+ */
+export function withCondition(applied: FilterOptions, where: { key: string; activity?: string }, values: readonly string[], keep: boolean): FilterOptions {
+  const conditions = [...applied.attributeConditions ?? []];
+  const at = conditions.findIndex((condition) => condition.key === where.key && (condition.activity || undefined) === (where.activity || undefined));
+  const before = at >= 0 ? conditions[at] : { key: where.key, ...(where.activity ? { activity: where.activity } : {}) };
+  const kept = keep ? [...new Set([...before.keep ?? [], ...values])] : (before.keep ?? []).filter((value) => !values.includes(value));
+  const removed = keep ? (before.remove ?? []).filter((value) => !values.includes(value)) : [...new Set([...before.remove ?? [], ...values])];
+  const next = { key: before.key, ...(before.activity ? { activity: before.activity } : {}), ...(kept.length ? { keep: kept } : {}), ...(removed.length ? { remove: removed } : {}) };
+  if (at >= 0) conditions[at] = next; else conditions.push(next);
+  return { ...applied, attributeConditions: conditions.filter((condition) => condition.keep?.length || condition.remove?.length) };
+}
+
+/**
  * Round LM-C45: the attribute filter that keeps (or leaves out) the cases a resource worked on, from its row on the
  * Resources view; kept and left-out resources stand side by side ("only cases “Huber” worked on", "cases “Kaya” worked
- * on left out"), a resource kept again no longer left out. Null when the attribute filter holds another column (or one
- * step's resource): the app then picks the cases by id.
+ * on left out"), a resource kept again no longer left out. When the attribute filter holds another column (or one step's
+ * resource), a further condition on the resource (round LM-C55; the app picked the cases by id before).
  */
 export function resourceCaseFilters(applied: FilterOptions | null | undefined, name: string, keep: boolean): FilterOptions | null {
   const base = applied ?? {};
-  if (base.attributeKey && (base.attributeKey !== "org:resource" || base.attributeMode !== "traces" || base.attributeActivity || base.attributeValuesText)) return null;
+  // Round LM-C55: beside another column there, a further condition on the resource (was: the cases by id).
+  if (base.attributeKey && (base.attributeKey !== "org:resource" || base.attributeMode !== "traces" || base.attributeActivity || base.attributeValuesText))
+    return withCondition(base, { key: "org:resource" }, [name], keep);
   const kept = keep ? [...new Set([...(base.keepAttributeValues ?? []), name])] : (base.keepAttributeValues ?? []).filter((other) => other !== name);
   const removed = keep ? (base.removeAttributeValues ?? []).filter((other) => other !== name) : [...new Set([...(base.removeAttributeValues ?? []), name])];
   return { ...base, attributeKey: "org:resource", attributeMode: "traces", keepAttributeValues: kept.length ? kept : undefined, removeAttributeValues: removed.length ? removed : undefined };

@@ -86,7 +86,7 @@ describe("Steps that go with longer or shorter cases (round LM-C22)", () => {
     expect(escalate.median - escalate.othersMedian).toBeLessThanOrEqual(24 * 3600 + 60);
   });
 
-  it("keeps or leaves out the cases through a step by the activity filter, or by id when that filter holds a column", () => {
+  it("keeps or leaves out the cases through a step by the activity filter, or by one more condition when that filter holds a column", () => {
     const row = { label: "Escalate", value: "Escalate", cases: 40, events: 0, median: null, mean: null };
     const request: BreakdownFilterRequest = { key: "concept:name", level: "event", keep: true, row, shown: orders, valueStep: 2 };
     expect(breakdownFilters(null, request).filters).toMatchObject({ attributeKey: "concept:name", attributeMode: "traces", keepAttributeValues: ["Escalate"] });
@@ -94,11 +94,12 @@ describe("Steps that go with longer or shorter cases (round LM-C22)", () => {
     const left = breakdownFilters(null, { ...request, keep: false }).filters;
     expect(left.removeAttributeValues).toEqual(["Escalate"]);
     expect(describeFilters(left).join("; ")).toContain("cases without “Escalate”");
-    // Team already kept: the cases through Escalate go by id, named in words.
+    // Team already kept: the cases through Escalate are one more condition (round LM-C55; by id before).
     const { filters } = breakdownFilters({ attributeKey: "Team", attributeMode: "traces", keepAttributeValues: ["Risk"] }, request);
     expect(filters.keepAttributeValues).toEqual(["Risk"]);
-    expect(filters.keepCaseIds).toHaveLength(40);
-    expect(filters.keepCaseIdsText).toBe("cases through “Escalate”");
+    expect(filters.keepCaseIds).toBeUndefined();
+    expect(filters.attributeConditions).toEqual([{ key: "concept:name", keep: ["Escalate"] }]);
+    expect(describeFilters(filters)).toContain("cases with “Escalate”");
     expect(requestText(request)).toBe("cases through “Escalate”");
     expect(requestCaseIds(orders, request)).toEqual(stepStandOuts(orders, activities).find((item) => item.step === 2)!.ids);
   });

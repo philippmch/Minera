@@ -184,6 +184,17 @@ struct PrefixSuffixFilterOptions {
 // between-extraction, then trace length, then endpoints, then the variant
 // filters (frequency, rank, coverage, and percentage), and finally the
 // optional case-count limit.
+// Round LM-C55: one more condition on a column's values, beside the attribute
+// filter (which holds one column): keep the cases with one of `keep_values`
+// on some event (on `activity`'s events alone when given), or leave out the
+// cases with one of `remove_values`, as attribute_mode traces reads them.
+struct AttributeCondition {
+  std::string key;
+  std::vector<std::string> keep_values;
+  std::vector<std::string> remove_values;
+  std::string activity;
+};
+
 struct LogFilterOptions {
   // Time-range bounds as ISO-8601 timestamps (a bare date reads as midnight
   // UTC); an empty string leaves that side unbounded. Both bounds are
@@ -305,6 +316,13 @@ struct LogFilterOptions {
   // cases with any. Judged on the projected traces, after the renames.
   std::vector<std::pair<std::string, std::string>> keep_handovers;
   std::vector<std::pair<std::string, std::string>> remove_handovers;
+
+  // Round LM-C55: more columns' values on whole cases, each as the attribute
+  // filter in traces mode (see AttributeCondition), all of them met: a search
+  // of two columns ("Category: VPN Priority: P1"), or a second column kept
+  // from Cases by attribute, is a filter of its own rather than case ids.
+  // Judged on the projected traces, after the renames.
+  std::vector<AttributeCondition> attribute_conditions;
 
   // Trace-pattern filtering. Any admitted pattern may match. A positive
   // filter keeps matching traces; a negative filter keeps non-matching ones.
@@ -459,6 +477,7 @@ struct LogFilterOptions {
            !keep_eventually_follows.empty() ||
            !remove_eventually_follows.empty() ||
            !keep_handovers.empty() || !remove_handovers.empty() ||
+           !attribute_conditions.empty() ||
            !trace_patterns.empty() ||
            !admitted_variants.empty() ||
            min_case_duration_seconds.has_value() ||

@@ -1082,6 +1082,8 @@ export default function App() {
   };
   // Round LM-C15: keep or leave out the cases of a value in "Cases by attribute"; LM-C24: also cases by id from Timing.
   const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
+  // Round LM-C55: the Event log's search kept or left out as the filters it reads as ("Category: VPN", "Duration > 10d").
+  const applySearchFilters = (filters: FilterOptions & MinerOptions) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
   // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
@@ -1764,7 +1766,8 @@ export default function App() {
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
-            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} columnNames={exportNames} />
+            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} columnNames={exportNames}
+            appliedFilters={appliedFilters} onApplyFilters={source ? applySearchFilters : undefined} />
         </main>
       )}
       {shownTab === "model" && (

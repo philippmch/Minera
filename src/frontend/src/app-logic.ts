@@ -230,6 +230,7 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.removeEventuallyFollows?.length ||
       filters.keepHandovers?.length ||
       filters.removeHandovers?.length ||
+      filters.attributeConditions?.length ||
       filters.tracePatterns?.length ||
       filters.admittedVariants?.length ||
       filters.admittedVariantLists?.length ||

@@ -10,9 +10,10 @@ import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, renameShownStep, valuesAfterRenames } from "../step-names";
-import { HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
+import { ConditionFilterList, HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
+  type AttributeCondition,
   type AttributeFilterMode,
   type FilterOptions,
   type LtlVariant,
@@ -916,6 +917,8 @@ export function Filters({
   const [valueRenames, setValueRenames] = useState<[string, string, string][]>([]);
   const [keptHandovers, setKeptHandovers] = useState<[string, string][]>([]);
   const [leftHandovers, setLeftHandovers] = useState<[string, string][]>([]);
+  // Round LM-C55: more columns' values on whole cases (a search of two columns, a second column kept).
+  const [conditions, setConditions] = useState<AttributeCondition[]>([]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1644,6 +1647,7 @@ export function Filters({
       renameValues: valueRenames.length ? valueRenames : undefined,
       keepHandovers: keptHandovers.length ? keptHandovers : undefined,
       removeHandovers: leftHandovers.length ? leftHandovers : undefined,
+      attributeConditions: conditions.length ? conditions : undefined,
       // Typed on the log's clock; sent with its offset there (round LM-C3).
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
@@ -2052,6 +2056,7 @@ export function Filters({
     setValueRenames([]);
     setKeptHandovers([]);
     setLeftHandovers([]);
+    setConditions([]);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2124,6 +2129,7 @@ export function Filters({
     if (seed.renameValues !== undefined) setValueRenames(seed.renameValues);
     if (seed.keepHandovers !== undefined) setKeptHandovers(seed.keepHandovers);
     if (seed.removeHandovers !== undefined) setLeftHandovers(seed.removeHandovers);
+    if (seed.attributeConditions !== undefined) setConditions(seed.attributeConditions);
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
@@ -2780,6 +2786,8 @@ export function Filters({
           <ValueRenameList renames={valueRenames} onChange={setValueRenames} />
 
           <HandoverFilterList kept={keptHandovers} left={leftHandovers} onChange={(kept, left) => { setKeptHandovers(kept); setLeftHandovers(left); }} />
+
+          <ConditionFilterList conditions={conditions} onChange={setConditions} />
 
           {lifecycles.length > 0 && (
             <div className="filters-activities">

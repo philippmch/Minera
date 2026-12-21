@@ -45,7 +45,7 @@ describe("Keep or leave out by one step's value (round LM-C17)", () => {
     expect(everyStep.filters.attributeActivity).toBeUndefined();
     expect(everyStep.filters.keepAttributeValues).toEqual(["South"]);
   });
-  it("keeps a first filter when a second column's value is kept: the shown cases go by id", () => {
+  it("keeps a first filter when a second column's value is kept: one more condition (round LM-C55; by id before)", () => {
     const [onApprove] = attributeBreakdowns(teams, { key: "Team", activity: 1 });
     const [onPay] = attributeBreakdowns(teams, { key: "Team", activity: 2 });
     const first = breakdownFilters(null, { key: "Team", level: "event", keep: false, row: onApprove.values.find((row) => row.value === "North")!, activity: "Approve", activityIndex: 1, shown: teams }).filters;
@@ -54,13 +54,14 @@ describe("Keep or leave out by one step's value (round LM-C17)", () => {
     const south = onPay.values.find((row) => row.value === "South")!;
     const second = breakdownFilters(first, { key: "Team", level: "event", keep: true, row: south, activity: "Pay", activityIndex: 2, shown });
     expect(second.replaces).toBeNull();
-    expect(second.filters).toMatchObject({ attributeActivity: "Approve", removeAttributeValues: ["North"], keepCaseIds: ["c3"], keepCaseIdsText: "cases with Team “South” on “Pay”" });
-    expect(describeFilters(second.filters)).toEqual(["cases with Team “North” on “Approve” left out", "only cases with Team “South” on “Pay” (1)"]);
-    // A third keeps within them, its words joining.
+    // Round LM-C55: one more condition beside the first (was: the shown cases by id).
+    expect(second.filters).toMatchObject({ attributeActivity: "Approve", removeAttributeValues: ["North"], attributeConditions: [{ key: "Team", activity: "Pay", keep: ["South"] }] });
+    expect(second.filters.keepCaseIds).toBeUndefined();
+    expect(describeFilters(second.filters)).toEqual(["cases with Team “North” on “Approve” left out", "only cases with Team “South” on “Pay”"]);
+    // A third, on another step (any), is one more.
     const north = attributeBreakdowns(shown, { key: "Team" })[0].values.find((row) => row.value === "North")!;
     const third = breakdownFilters(second.filters, { key: "Team", level: "event", keep: true, row: north, shown: [teams[2]] });
-    expect(third.filters.keepCaseIds).toEqual(["c3"]);
-    expect(third.filters.keepCaseIdsText).toBe("cases with Team “South” on “Pay”, with Team “North”");
+    expect(third.filters.attributeConditions).toEqual([{ key: "Team", activity: "Pay", keep: ["South"] }, { key: "Team", keep: ["North"] }]);
     // Without the shown cases the old filter gives way, as before.
     expect(breakdownFilters(first, { key: "Team", level: "event", keep: true, row: south, activity: "Pay" }).replaces).toBe("Team on Approve");
   });

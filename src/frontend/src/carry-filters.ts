@@ -49,6 +49,8 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     f.reworkActivity, f.attributeActivity, f.betweenStart, f.betweenEnd, f.prefixActivity, f.suffixActivity, f.pathPredecessor, f.pathSuccessor,
     ...(f.keepDirectlyFollows ?? []).flatMap((pair) => pair.split(" -> ")), ...(f.keepEventuallyFollows ?? []).flatMap((pair) => pair.split(" -> ")),
     ...(f.admittedVariantLists ?? []).flat(),
+    // Round LM-C55: the steps of a further condition, and the steps it is read on.
+    ...(f.attributeConditions ?? []).flatMap((condition) => [...(condition.key === "concept:name" ? [...condition.keep ?? [], ...condition.remove ?? []] : []), condition.activity]),
   ];
   if (!f.activityWithLifecycle && log.activities.length)
     for (const [from] of f.renameActivities ?? []) if (!log.activities.includes(from)) unknownActivities.add(from);
@@ -60,6 +62,12 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   // Round LM-C46: the resources of a handover kept or left out; a kept handover between resources the log lacks keeps nothing.
   if (log.resources.length) for (const [from, to] of [...(f.keepHandovers ?? []), ...(f.removeHandovers ?? [])]) for (const name of [from, to]) if (!resources.has(name)) unknownResources.add(name);
   if (log.resources.length && f.keepHandovers?.length && f.keepHandovers.every(([from, to]) => !resources.has(from) || !resources.has(to))) keepsNothing = true;
+  // Round LM-C55: a further condition keeping only steps or resources this log lacks keeps nothing.
+  for (const condition of f.attributeConditions ?? []) {
+    if (condition.key === "org:resource" && log.resources.length) for (const name of [...condition.keep ?? [], ...condition.remove ?? []]) if (!resources.has(name)) unknownResources.add(name);
+    if (condition.keep?.length && condition.key === "concept:name" && !f.activityWithLifecycle && log.activities.length && condition.keep.every((name) => !activities.has(name))) keepsNothing = true;
+    if (condition.keep?.length && condition.key === "org:resource" && log.resources.length && condition.keep.every((name) => !resources.has(name))) keepsNothing = true;
+  }
   if (!f.activityWithLifecycle && log.activities.length && f.keepActivities?.length && f.keepActivities.every((name) => !activities.has(name))) keepsNothing = true;
   if (log.resources.length && f.keepResources?.length && f.keepResources.every((name) => !resources.has(name))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.startActivities?.length && f.startActivitiesPositive !== false && f.startActivities.every((name) => !activities.has(name))) keepsNothing = true;

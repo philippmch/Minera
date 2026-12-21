@@ -319,6 +319,18 @@ export interface LtlFilterOptions extends ExactFilterControls {
 }
 
 /** Log-preprocessing filters applied by the backend before discovery. */
+/**
+ * Round LM-C55: one more column's values on whole cases, beside the attribute
+ * filter (which holds one column): the cases with one of `keep` on some event
+ * (of `activity` alone when given), without any of `remove`.
+ */
+export interface AttributeCondition {
+  key: string;
+  activity?: string;
+  keep?: string[];
+  remove?: string[];
+}
+
 export interface FilterOptions extends LtlFilterOptions {
   topVariants?: number;
   minVariantFrequency?: number;
@@ -367,6 +379,8 @@ export interface FilterOptions extends LtlFilterOptions {
    * by the first is directly followed by one done by the second (as the Resources view counts handovers), or leave
    * those cases out. */
   keepHandovers?: [string, string][];
+  /** Round LM-C55: more columns' values on whole cases, all of them met (a search of two columns, a second column kept). */
+  attributeConditions?: AttributeCondition[];
   removeHandovers?: [string, string][];
   /** Exact/prefix/suffix/infix activity patterns; `...` matches any span. */
   tracePatterns?: string[];
@@ -883,6 +897,14 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     add("remove_eventually_follows", options.removeEventuallyFollows.join(","));
   if (options.keepHandovers?.length) add("keep_handovers_json", JSON.stringify(options.keepHandovers));
   if (options.removeHandovers?.length) add("remove_handovers_json", JSON.stringify(options.removeHandovers));
+  if (options.attributeConditions?.length) {
+    const rows: string[][] = [];
+    for (const condition of options.attributeConditions) {
+      if (condition.keep?.length) rows.push([condition.key, condition.activity ?? "", "keep", ...condition.keep]);
+      if (condition.remove?.length) rows.push([condition.key, condition.activity ?? "", "remove", ...condition.remove]);
+    }
+    if (rows.length) add("attribute_conditions_json", JSON.stringify(rows));
+  }
   if (options.tracePatterns?.length) {
     add("trace_patterns", options.tracePatterns.join(";"));
     if (options.tracePatternPositive === false)

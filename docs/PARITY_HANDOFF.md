@@ -17194,6 +17194,78 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C55, the import/filter/statistics/export line after LM-C54 (run
+beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 and 40,000 tickets), every count checked against the CSV in Python:
+
+- Keep these cases / Leave them out after a search set a filter of the
+  cases' ids ("only cases found by “Category: VPN” (726)"). Right on that
+  log, but the Filters panel could not show or change it, and a saved
+  filter set or the filters offered on next month's export kept ids the
+  next log does not have: VPN tickets without a reopen over 10 days, kept
+  on the 4,000 and applied to the 40,000, gave 1,269 (the reopened ones of
+  the new log were not left out) instead of 1,082. A search of column terms
+  the filters say themselves now becomes those filters (`searchFilters` in
+  `case-search.ts`): "Category: VPN" the attribute filter (every spelling
+  of the value the log has), "Step: Reopened" the cases with or without the
+  step, "Agent: Dan Evans" the cases Dan worked on, "Duration > 10d" the
+  case duration filter, "Events >= 12" the case length; Leave out takes one
+  term. Words, a part of a value, numbers compared, dates, the time between
+  two steps, or a bound the filters already hold still go by id. The
+  buttons' titles say which ("the filter “only cases with Category “VPN””,
+  which you can change in Filters, save, or use on another log"). Now
+  1,082 of 40,000 (Python 1,082).
+- The attribute filter holds one column, so a second one (a search of two
+  columns, "Category: VPN Priority: P1"; a step left out once VPN is kept;
+  a second column kept in Cases by attribute, LM-C17; a person kept on the
+  Resources view beside another column, LM-C45) went by id. The server
+  takes `attribute_conditions_json` ([column, step or "", "keep" or
+  "remove", value, ...] rows; LogFilterOptions::attribute_conditions):
+  each condition read as the attribute filter in traces mode reads its
+  column (a case attribute as "case:Region"), all of them met, after the
+  renames and on the projected trace, also in whole_case_filter. The app
+  adds one there when the attribute filter holds another column
+  (`withCondition`: values of the same column and step join, a value kept
+  is no longer left out), says each in the Filters bar ("only cases with
+  Priority “P1”", "cases without “Reopened”", "cases “Dan Evans” worked on
+  left out"), lists them under "More columns" in the Filters panel (× to
+  drop), carries them to the next log (a step or person it lacks named) and
+  sends them with saved sets. VPN, then P1 from Cases by attribute (47),
+  then Dan left out on Resources (10): Python 47 and 10. Whole cases left
+  out by the attribute filter read "cases with Category “VPN” left out"
+  (was "Category: “VPN” cases removed").
+- The case table's Columns adds the time between two steps ("Time between
+  steps": From, To, Add): "Hours from Triage to Resolved" (working hours
+  when that is on), from the first time a case reached the first step to
+  the first time it reached the second after it, empty when it did not;
+  remembered with the other choices (`stepToStep`, `spanHeader` in
+  `case-table.ts`). 105 cases checked against Python, 0 differences.
+- The search reads the same: "Triage → Resolved > 2d" (also "Triage to
+  Resolved", "->", quoted names; s/min/h/d/w, a bare number is hours,
+  working time when on): 3,109 of 4,000, "Triage → Resolved > 2d
+  Category: VPN" 570 (Python both); the line under it says "Triage →
+  Resolved taking over 2d".
+- CI: LM-C54's run 50818319133 green on Linux, macOS, frontend, Python and
+  reference; Windows was still running when this round started (the ME
+  test fix).
+
+Checks: new `tests/usability-lmc55.test.ts` (15; the search's filters
+compared with the search on 25 queries, kept and left out); LM-C17, LM-C22 and
+LM-C45 tests take the conditions in place of ids; vitest 11,595 and tsc. New
+`minera_review_lmc55_tests` (conditions, case attribute, renames,
+projection, whole-case test, request parsing); the targets that include
+log_filter.hpp or request_params.hpp rebuilt and run. Harness:
+`review-harness/round-lm-c55/round-lm-c55.tgz` (walk55a.js FILE [NEXT]:
+search filters, Keep / Leave out, step-to-step column, next log;
+walk55b.js FILE: Cases by attribute and Resources beside a search's filter;
+h55check.py FILE: the counts; data from LM-C50's gen50.py).
+
+Ideas for LM-C56: a search's dates ("Started: 2025-02") as the time frame
+filter (cases started in), a part of a value ("Priority: p") as a filter;
+the time between two steps as a band in Timing with Keep; the handover
+between groups as a column in Cases by attribute; a person's own waits per
+step in the map's details card.
+
 Round LM-C54, the import/filter/statistics/export line after LM-C53 (run
 beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 and 40,000 tickets), every count checked against the CSV in Python:

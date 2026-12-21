@@ -2636,6 +2636,28 @@ MineParams parse_mine_params(const FieldLookup& field,
     }
     return handovers;
   };
+  // Round LM-C55: more columns' values on whole cases, each as [column, step
+  // or "", "keep" or "remove", value, ...] ([["Priority","","keep","P1"]]).
+  if (const auto value = trim_text(field("attribute_conditions_json")); !value.empty()) {
+    const std::string shape =
+        "attribute_conditions_json: expected a JSON array of [column, step or \"\", \"keep\" or \"remove\", value, ...] arrays";
+    std::vector<std::vector<std::string>> rows;
+    try {
+      rows = parse_admitted_variants_json(value);
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument(shape);
+    }
+    for (auto& row : rows) {
+      if (row.size() < 4 || (row[2] != "keep" && row[2] != "remove")) throw std::invalid_argument(shape);
+      if (row[0].empty()) throw std::invalid_argument("attribute_conditions_json: a condition needs a column");
+      AttributeCondition condition;
+      condition.key = std::move(row[0]);
+      condition.activity = std::move(row[1]);
+      auto& values = row[2] == "keep" ? condition.keep_values : condition.remove_values;
+      values.assign(std::make_move_iterator(row.begin() + 3), std::make_move_iterator(row.end()));
+      params.filter.attribute_conditions.push_back(std::move(condition));
+    }
+  }
   params.filter.keep_handovers = handover_pairs("keep_handovers_json");
   params.filter.remove_handovers = handover_pairs("remove_handovers_json");
   params.filter.rename_resources = rename_pairs("rename_resources_json", "resource");

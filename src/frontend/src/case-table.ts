@@ -37,6 +37,31 @@ export interface CaseTableOptions {
   hidden?: ReadonlySet<string>;
   /** Round LM-C54: steps whose time is a column each: when the case first reached it, and how long after its start. */
   steps?: readonly string[];
+  /**
+   * Round LM-C55: pairs of steps whose time between is a column each ("Hours from Triage to Resolved"): from the first
+   * time the case reached the first step to the first time it reached the second after it.
+   */
+  spans?: ReadonlyArray<readonly [string, string]>;
+}
+
+/** Round LM-C55: the header of the column of the time between two steps. */
+export function spanHeader(from: string, to: string, working: boolean): string {
+  return `${working ? "Working hours" : "Hours"} from ${from} to ${to}`;
+}
+
+/**
+ * Round LM-C55: the time (ms) a case first reached step `from`, and the first time at or after it that it reached
+ * step `to`; null when it never reached them in that order.
+ */
+export function stepToStep(events: Trace["events"], at: Float64Array, from: number, to: number): [number, number] | null {
+  let start = NaN;
+  for (let index = 0; index < events.length; index++)
+    if (events[index].activity === from && !Number.isNaN(at[index]) && !(at[index] >= start)) start = at[index];
+  if (Number.isNaN(start)) return null;
+  let end = NaN;
+  for (let index = 0; index < events.length; index++)
+    if (events[index].activity === to && at[index] >= start && !(at[index] >= end)) end = at[index];
+  return Number.isNaN(end) ? null : [start, end];
 }
 
 /** Round LM-C54: the headers of a step's two columns. */
@@ -106,12 +131,14 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
   // Round LM-C54: the steps asked for that the log has, each with its first time and the hours from the case's start.
   const stepIndex = new Map(activities.map((name, index) => [name, index] as const));
   const steps = (options.steps ?? []).filter((step) => stepIndex.has(step));
+  const spans = (options.spans ?? []).filter(([from, to]) => stepIndex.has(from) && stepIndex.has(to) && from !== to);
   const columns: SheetColumn[] = [
     { header: "Case ID" }, { header: "Started", kind: "date" }, { header: "Ended", kind: "date" },
     { header: "Duration (hours)", kind: "hours" },
     ...(measure ? [{ header: "Working hours", kind: "hours" as const }] : []),
     { header: "Events", kind: "count" }, { header: "First step" }, { header: "Last step" }, { header: "Path" },
     ...steps.flatMap((step) => { const [at, to] = stepHeaders(step, !!measure); return [{ header: at, kind: "date" as const }, { header: to, kind: "hours" as const }]; }),
+    ...spans.map(([from, to]) => ({ header: spanHeader(from, to, !!measure), kind: "hours" as const })),
     ...(hasResource ? [{ header: "Resources" }] : []),
     ...(hasEndings ? [{ header: "Cut short" }] : []),
     ...ownKeys.map((header) => ({ header })), ...eventKeys.map((header) => ({ header })),
@@ -148,6 +175,10 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
         if (Number.isNaN(reached)) { row.push(null, null); continue; }
         const from = span?.first ?? reached;
         row.push(dateCell(reached, sample, clock), hours(reached > from ? (measure ? measure(from, reached) : (reached - from) / 1000) : 0));
+      }
+      for (const [from, to] of spans) {
+        const between = stepToStep(events, at, stepIndex.get(from)!, stepIndex.get(to)!);
+        row.push(between === null ? null : hours(between[1] > between[0] ? (measure ? measure(between[0], between[1]) : (between[1] - between[0]) / 1000) : 0));
       }
       if (hasResource) {
         const who = new Set<string>();

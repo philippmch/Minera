@@ -5,7 +5,9 @@ import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, u
 import { readStored, writeStored } from "../storage";
 import { downloadBlob } from "../download";
 import { caseSearchIndex } from "../app-logic";
-import { columnValues, findCases, parseCaseQuery, queryColumnNames, queryReading } from "../case-search";
+import { columnValues, findCases, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
+import type { FilterOptions } from "../api";
+import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -24,7 +26,7 @@ import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } 
 import { TraceLoadNote } from "./TraceLoadNote";
 import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
-import { caseTable, stepHeaders } from "../case-table";
+import { caseTable, spanHeader, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
 import { type CaseRequest, ShowCaseOnChartContext } from "./CaseLink";
 import {
@@ -497,10 +499,13 @@ function fileSafe(text: string): string {
  * Round LM-C53: above the case list, the cases it shows as a table (Copy / Excel, one row per case), and with a
  * search, Keep the cases it found or Leave them out.
  */
-function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilter, picker }: {
+function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilter, picker, lasting }: {
   shown: readonly unknown[]; total: number; query: string; order: CaseOrder; busy: boolean;
   tables: () => SheetTable[]; file: string; onFilter?: (keep: boolean) => void; picker?: ReactNode;
+  /** Round LM-C55: the filter Keep / Leave out set, in words, when the search is one the filters say themselves. */
+  lasting?: { keep: string | null; leave: string | null };
 }) {
+  const how = (phrase: string | null | undefined) => phrase ? `the filter “${phrase}”, which you can change in Filters, save, or use on another log` : "a filter of these cases by their ID, which you can remove";
   const count = shown.length, all = !query || count === total;
   const ordered = order === "log" ? "" : ` (${CASE_ORDERS.find((entry) => entry.value === order)?.label.toLowerCase()})`;
   const what = all ? `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`}` : `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`} found`;
@@ -513,9 +518,9 @@ function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilte
       {!all && onFilter && (
         <>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(true)}
-            title={`Keep only the ${numberFormat.format(count)} cases with “${query}” (a filter you can remove)`}>Keep these cases</button>
+            title={`Keep only the ${numberFormat.format(count)} cases found by “${query}”: ${how(lasting?.keep)}`}>Keep these cases</button>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(false)}
-            title={`Leave out the ${numberFormat.format(count)} cases with “${query}” (a filter you can remove)`}>Leave them out</button>
+            title={`Leave out the ${numberFormat.format(count)} cases found by “${query}”: ${how(lasting?.leave)}`}>Leave them out</button>
         </>
       )}
     </div>
@@ -523,16 +528,20 @@ function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilte
 }
 
 /** Round LM-C54: the case table's columns, as the reader chose them last (any log). */
-export interface CaseTableChoice { hidden: string[]; steps: string[] }
+export interface CaseTableChoice { hidden: string[]; steps: string[];
+  /** Round LM-C55: pairs of steps whose time between is a column ("Hours from Triage to Resolved"). */
+  spans?: Array<[string, string]> }
 const CASE_TABLE_KEY = "minera.caseTableColumns";
 
 export function readCaseTableChoice(): CaseTableChoice {
   try {
     const stored = JSON.parse(readStored(CASE_TABLE_KEY) ?? "null") as Partial<CaseTableChoice> | null;
     const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
-    return { hidden: strings(stored?.hidden), steps: strings(stored?.steps) };
+    const spans = Array.isArray(stored?.spans) ? stored.spans.filter((pair): pair is [string, string] =>
+      Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && typeof pair[1] === "string") : [];
+    return { hidden: strings(stored?.hidden), steps: strings(stored?.steps), spans };
   } catch {
-    return { hidden: [], steps: [] };
+    return { hidden: [], steps: [], spans: [] };
   }
 }
 
@@ -548,16 +557,19 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
   const all = useMemo(() => open ? headers() : [], [open, headers]);
   const present = new Set(activities);
   const steps = choice.steps.filter((step) => present.has(step));
-  const stepColumns = new Set(steps.flatMap((step) => stepHeaders(step, working)));
+  // Round LM-C55: the time between two steps.
+  const spans = (choice.spans ?? []).filter(([from, to]) => present.has(from) && present.has(to) && from !== to);
+  const [spanFrom, setSpanFrom] = useState(""), [spanTo, setSpanTo] = useState("");
+  const stepColumns = new Set([...steps.flatMap((step) => stepHeaders(step, working)), ...spans.map(([from, to]) => spanHeader(from, to, working))]);
   const plain = all.filter((header) => !stepColumns.has(header));
   const hidden = new Set(choice.hidden);
-  const shownCount = plain.filter((header) => header === "Case ID" || !hidden.has(header)).length + steps.length * 2;
+  const shownCount = plain.filter((header) => header === "Case ID" || !hidden.has(header)).length + steps.length * 2 + spans.length;
   const toggle = (header: string, on: boolean) =>
     onChoose({ ...choice, hidden: on ? choice.hidden.filter((name) => name !== header) : [...choice.hidden, header] });
   return (
     <details className="case-columns" onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
       <summary title="Choose the table's columns and add the time each case reached a step">
-        Columns{open && all.length ? ` (${shownCount} of ${plain.length + steps.length * 2})` : choice.hidden.length || steps.length ? " (chosen)" : ""}
+        Columns{open && all.length ? ` (${shownCount} of ${plain.length + steps.length * 2 + spans.length})` : choice.hidden.length || steps.length || spans.length ? " (chosen)" : ""}
       </summary>
       {open && (
         <div className="case-columns-body">
@@ -586,8 +598,32 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
             </select>
             <small>When each case first reached the step, and {working ? "the working hours" : "the hours"} from its start.</small>
           </div>
-          {(choice.hidden.length > 0 || steps.length > 0) && (
-            <button type="button" className="btn-ghost" onClick={() => onChoose({ hidden: [], steps: [] })}>All columns, no step times</button>
+          <div className="case-columns-steps case-columns-spans">
+            <span>Time between steps:</span>
+            {spans.map(([from, to]) => (
+              <span className="case-columns-step" key={`${from}\u0000${to}`}>
+                {from} → {to}
+                <button type="button" className="btn-ghost" aria-label={`Remove the time from ${from} to ${to}`}
+                  onClick={() => onChoose({ ...choice, spans: (choice.spans ?? []).filter(([a, b]) => a !== from || b !== to) })}>×</button>
+              </span>
+            ))}
+            <select aria-label="From step" value={spanFrom} onChange={(event) => setSpanFrom(event.target.value)}>
+              <option value="">From…</option>
+              {activities.map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <select aria-label="To step" value={spanTo} onChange={(event) => setSpanTo(event.target.value)}>
+              <option value="">To…</option>
+              {activities.filter((name) => name !== spanFrom).map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <button type="button" className="btn-ghost" disabled={!spanFrom || !spanTo || spanFrom === spanTo}
+              onClick={() => {
+                onChoose({ ...choice, spans: [...(choice.spans ?? []).filter(([a, b]) => a !== spanFrom || b !== spanTo), [spanFrom, spanTo]] });
+                setSpanFrom(""); setSpanTo("");
+              }}>Add</button>
+            <small>{working ? "The working hours" : "The hours"} from the first time each case reached the first step to the first time it reached the second after it (empty when it did not).</small>
+          </div>
+          {(choice.hidden.length > 0 || steps.length > 0 || spans.length > 0) && (
+            <button type="button" className="btn-ghost" onClick={() => onChoose({ hidden: [], steps: [], spans: [] })}>All columns, no step times</button>
           )}
         </div>
       )}
@@ -599,8 +635,11 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
+  appliedFilters?: FilterOptions | null;
+  onApplyFilters?: (filters: FilterOptions) => void;
   /** Round LM-C53: the log's own names for its case, activity, time and resource columns, for its CSV and Excel downloads. */
   columnNames?: LogColumnNames | null;
   /** Round LM-C50: Work over time split by a column of Cases by attribute (one value alone when given). */
@@ -690,11 +729,21 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock }),
     [index, parsedQuery, activityNames, startSource, working, clock]);
   const reading = queryReading(parsedQuery);
+  // Round LM-C55: a search of column terms kept or left out as the filters themselves ("Category: VPN"), not by id.
+  const searchFilterFor = useCallback((keep: boolean) => onApplyFilters && deferredQuery.trim()
+    ? searchFilters(appliedFilters, parsedQuery, keep, { traces, activities: activityNames, working: !!working }) : null,
+  [onApplyFilters, deferredQuery, appliedFilters, parsedQuery, traces, activityNames, working]);
+  const lasting = useMemo(() => {
+    if (!onApplyFilters || !deferredQuery.trim() || load.status !== "ready") return undefined;
+    const before = new Set(describeFilters(appliedFilters ?? {}));
+    const phrase = (filters: FilterOptions | null) => filters ? describeFilters(filters).filter((text) => !before.has(text)).join(", ") || null : null;
+    return { keep: phrase(searchFilterFor(true)), leave: phrase(searchFilterFor(false)) };
+  }, [onApplyFilters, deferredQuery, load.status, appliedFilters, searchFilterFor]);
   // Round LM-C54: the case table's columns and step times, as chosen last.
   const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
   const tableHeaders = useCallback(() => caseTable(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
-    endings: runningIdsRef.current, steps: tableChoice.steps }).columns.map((column) => column.header), [traces, activityNames, clock, startSource, working, tableChoice.steps]);
+    endings: runningIdsRef.current, steps: tableChoice.steps, spans: tableChoice.spans }).columns.map((column) => column.header), [traces, activityNames, clock, startSource, working, tableChoice.steps, tableChoice.spans]);
   const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource), [found, order, working, startSource]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
   const filtered = pinnedRows ?? ordered;
@@ -775,7 +824,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           type="search"
           placeholder="Find cases: VPN high · Category: VPN · Duration > 5d"
           aria-label="Find cases by ID, activity, resource or a column's value"
-          title={"Every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates."}
+          title={"Every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates.\nTriage → Resolved > 2d: the time from one step to the next (also \"Triage to Resolved\").\nKeep these cases turns column searches into filters you can save and use on another log."}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -802,12 +851,15 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
       {load.status === "ready" && !pinned && filtered.length > 0 && (
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={order} busy={busy}
           tables={() => [caseTable(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
-            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps })]}
+            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps, spans: tableChoice.spans })]}
           picker={<CaseColumnsPicker headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
           file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
+          lasting={lasting}
           onFilter={onFilterAttribute ? (keep) => {
+            const own = searchFilterFor(keep);
             const ids = filtered.map((row) => row.trace.case_id), text = `cases found by “${deferredQuery.trim()}”`;
-            onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+            if (own && onApplyFilters) onApplyFilters(own);
+            else onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
             // The filter holds them now: the search would only repeat it (or, after Leave them out, find none).
             setQuery("");
             setLimit(PAGE_SIZE);
