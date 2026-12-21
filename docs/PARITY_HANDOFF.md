@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MA (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–MB (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16625,6 +16625,88 @@ Next round (MB): token replay is now the biggest CPU user of a big open
 precision walk 3.3 s single-threaded with collect_token_prefixes 1.1 s of
 hash lookups), POWL discovery 3.9 s beside the stages, footprints 2.3 s;
 Road Traffic's reading 2.7 s (CSV), temporal profile 1 s.
+
+
+Round MB, the forty-eighth usability round: a big log's opening stages
+beside each other (OCEL/performance line, beside LM-C34). MA's CI run
+50710659280: see the round's memory note.
+
+A timeline of BPIC 2017's applications (perf with timestamps, samples per
+half second by stage) showed the open's four cores busy at the start and
+in the decorations, but two idle while the Inductive and POWL miners
+finished (1.5 s), and three idle while the performance stage, the log
+skeleton and Declare ran one after another on the request's thread (about
+3 s), with the four model checks waiting behind them; then the answer was
+written on one core.
+
+- The log skeleton and Declare run on threads of their own from the start
+  of the performance stage (under the side-by-side budget, as the
+  footprints and decorations already did) and are taken at their own
+  stages; the labels they name join the process map there, on the
+  request's thread, in the old order. Out of the budget they run where
+  they ran (deferred).
+- The replay logs (the Alpha and heuristics keyed logs), the decorations
+  and the four model checks start there too (`start_replays`), each check
+  and the heuristics decoration first waiting for the replay logs
+  (`replay_prep`, a shared future). They are taken where they were: the
+  replay logs' errors first (`replay_prep.get()` after the overlap stage),
+  then the checks' in their order. Two at a time or one after another
+  everything starts where it started.
+- The Alpha net and the heuristics net (but a CSV upload's Heuristics++,
+  which may come from its typed frame) are mined on the request's thread
+  while the Inductive and POWL miners finish; their errors are kept and
+  raised at their own stages, after the Inductive miner's.
+- The Inductive miner's preparation of a log on its own keys returned the
+  log unchanged: the opening copied every event to find that out (BPIC
+  2017's applications: 0.95 s of copying and 0.5 s freeing it, on the
+  miner's thread, and a log's worth of memory at the open's peak).
+  `detail::inductive_event_log_is_prepared` (mine_shared_logs_internal.hpp)
+  answers true only when every selected field already holds what the
+  preparation would set and every trace it would sort is in order, after
+  the preparation's own checks; otherwise the opening prepares and
+  compares as before (errors unchanged).
+- POWL's activity-concurrent fall-through knew each remainder's activities
+  (the log's but the candidate) and still scanned the remainder twice to
+  list them; it passes them on (`remainder_has_normal_cut`,
+  `relations_after_projection`, `compute_relations`).
+
+Same answers: fixture replay 2,673 unchanged; the 27 pm4py test XES logs
+and 7 test CSVs, BPIC 2017's applications, BPIC 2013 incidents and Road
+Traffic Fines open byte for byte as before (without run_id); POWL models
+of the 27 logs equal in a driver.
+
+Measured (fresh server per open, the app's form, three alternating runs
+on a quiet container; base = main at MA):
+- BPIC 2017 applications XES: 13.6-14.9 s -> 10.8-11.2 s, CPU 30.5-32.7
+  -> 29.4-30.2 s, peak 3.32-3.55 -> 3.28-3.29 GB, held 1.44 GB both.
+- BPIC 2013 incidents XES: 1.64-1.76 s -> 1.38-1.60 s, peak 0.54-0.57
+  -> 0.50 GB.
+- Road Traffic Fines CSV: 7.0-8.2 s -> 6.7-7.2 s, CPU 14.6-16.3 ->
+  13.9-15.0 s, peak 2.85 -> 2.73-2.87 GB, held 1.96 -> 2.03-2.05 GB (the
+  threads' arenas keep a little more).
+
+Full build, ctest 832/832, fixture replay 2,673 unchanged; no frontend
+change (vitest not rerun).
+
+Checks: `minera_review_mb_tests` (the preparation's verdict against
+inductive_event_log_is_prepared on CSV and XES logs, out of time order,
+equal times out of input order, unreadable and missing times, missing
+activities, absent keys, custom case and time keys, and 400 random logs
+under four keys: a true answer only where the copy equals the log; a
+planted bug that skips the order check fails 35 checks);
+`minera_server_review_mb_tests` (side by side, two at a time and one
+after another: the default and a keyed open answer alike, and the first
+error when the log skeleton and Declare, Declare alone, the Alpha miner
+and Declare, or the heuristics miner, the log skeleton and Declare fail
+is the same, the earlier stage's).
+
+Next round (MC): POWL is now the longest miner of a big open (BPIC 2017
+3.1 s on one thread; its activity-concurrent fall-through projects the
+whole log for every candidate, a probe's make_loop reads the remainder
+too), then the Inductive miner's fall-throughs; the decorations replay
+each net a second time (2 s of CPU on BPIC 2017; the checks' replay could
+hand them their firing sequences where options and logs agree); the
+answer is written on one thread (about 1.5 s).
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

@@ -3098,6 +3098,65 @@ EventLog prepare_inductive_event_log(const EventDataView& data,
   return event_data_to_log(data, options);
 }
 
+bool detail::inductive_event_log_is_prepared(const EventLog& event_log, const InductiveMinerOptions& options) {
+  // Only the log's own case grouping and time key: a custom one projects.
+  if (options.case_id_key != "case:concept:name" || options.timestamp_key != "time:timestamp") return false;
+  // prepare_inductive_event_log's checks before the selection; whatever
+  // they raise, the caller prepares and raises it.
+  try {
+    validate_options(options);
+    (void)legacy_inductive_outcome(event_log, options);
+    if (const auto keyed = frame_keyed_activities(event_log, options.activity_key); keyed && keyed->non_text)
+      return false;
+  } catch (const OperationCancelled&) {
+    throw;
+  } catch (const std::exception&) {
+    return false;
+  }
+  // select_event_log_fields keeps each trace and copies each event with its
+  // activity selected by the key and its trace's case, then (sorting) orders
+  // a trace whose events all carry a time by it, raising on one it cannot
+  // read: the copy equals the log when every selected field already holds
+  // what it would be set to and every such trace is already in order.
+  const bool native_key = options.activity_key == "concept:name" || options.activity_key == "activity";
+  for (const auto& trace : event_log.traces) {
+    for (const auto& event : trace.events) {
+      if (event.case_id != trace.case_id || event.case_id_state != trace.case_id_state ||
+          event.case_id_source_key != trace.case_id_source_key || event.activity_source_key != options.activity_key)
+        return false;
+      if (native_key) {
+        if (!event.has_activity()) return false;
+        if (event.activity_state == FirstClassAttributeState::kNull ? !event.activity.empty()
+                                                                     : event.activity_state != FirstClassAttributeState::kPresent)
+          return false;
+      } else {
+        const auto activity = selected_event_activity(event, trace, options.activity_key);
+        if (!activity || event.activity != activity->value ||
+            event.activity_state != (activity->is_null ? FirstClassAttributeState::kNull : FirstClassAttributeState::kPresent) ||
+            !(event.activity_attribute == activity->attribute))
+          return false;
+      }
+    }
+    if (!options.sort_events_by_timestamp || trace.events.empty()) continue;
+    bool timed = true;
+    for (const auto& event : trace.events) timed = timed && !event.timestamp.empty();
+    if (!timed) continue;
+    // order_events_by_time on instants that all parse: by instant, then
+    // input order; a stable sort leaves an ordered trace as it is.
+    std::optional<double> previous;
+    std::size_t previous_order = 0;
+    for (const auto& event : trace.events) {
+      const auto instant = parse_timestamp(event.timestamp);
+      if (!instant) return false;
+      if (previous && (*instant < *previous || (*instant == *previous && event.input_order < previous_order)))
+        return false;
+      previous = instant;
+      previous_order = event.input_order;
+    }
+  }
+  return true;
+}
+
 ProcessTree discover_process_tree(const EventLog& event_log,
                                   const InductiveMinerOptions& options) {
   validate_options(options);

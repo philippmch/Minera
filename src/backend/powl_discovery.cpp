@@ -493,9 +493,10 @@ class FollowCounter {
   std::vector<std::uint64_t> before_, pairs_;
 };
 
-Relations compute_relations(const UVCL& log) {
+// `acts`, when given, is activities(log), known to the caller.
+Relations compute_relations(const UVCL& log, const std::vector<std::string>* acts = nullptr) {
   Relations r;
-  r.acts = activities(log);
+  r.acts = acts ? *acts : activities(log);
   for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
   FollowCounter counter;
   for (const auto& [seq, count] : log) {
@@ -1693,9 +1694,10 @@ std::optional<PowlNode> activity_once_fall_through(const UVCL& log,
 // starts, ends and the trace count are recomputed from the projected log in
 // the same order as compute_relations.
 Relations relations_after_projection(const Relations& parent,
-                                     const UVCL& projected) {
+                                     const UVCL& projected,
+                                     const std::vector<std::string>* acts = nullptr) {
   Relations r;
-  r.acts = activities(projected);
+  r.acts = acts ? *acts : activities(projected);
   for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
   FollowCounter counter;
   for (const auto& [seq, count] : projected) {
@@ -1720,13 +1722,15 @@ Relations relations_after_projection(const Relations& parent,
   return r;
 }
 
+// `acts`, when given, is activities(log), known to the caller.
 bool remainder_has_normal_cut(const UVCL& log, const State& state,
-                              const Relations* parent = nullptr) {
-  if (activities(log).size() < 2) return false;
+                              const Relations* parent = nullptr,
+                              const std::vector<std::string>* acts = nullptr) {
+  if ((acts ? acts->size() : activities(log).size()) < 2) return false;
   State probe = state;
   probe.probe_only = true;
   const auto relations =
-      parent ? relations_after_projection(*parent, log) : compute_relations(log);
+      parent ? relations_after_projection(*parent, log, acts) : compute_relations(log, acts);
   if (make_xor(log, probe, &relations)) return true;
   if (make_sequence(log, probe, &relations)) return true;
   if (make_concurrency(log, probe, &relations)) return true;
@@ -1751,12 +1755,20 @@ std::optional<PowlNode> activity_concurrent_fall_through(const UVCL& log,
     if (!parent_tried && rest.size() >= 2) {
       parent_tried = true;
       try {
-        parent = compute_relations(log);
+        parent = compute_relations(log, &acts);
       } catch (const std::overflow_error&) {
         parent.reset();
       }
     }
-    if (!remainder_has_normal_cut(remainder, s, parent ? &*parent : nullptr))
+    // The projection keeps every occurrence of the other activities, so its
+    // activities are the log's but the candidate (round MB: two scans of
+    // each remainder's events per candidate, a sixth of POWL's time on BPIC
+    // 2017's applications).
+    std::vector<std::string> remainder_acts;
+    remainder_acts.reserve(acts.size());
+    for (const auto& activity : acts)
+      if (activity != candidate) remainder_acts.push_back(activity);
+    if (!remainder_has_normal_cut(remainder, s, parent ? &*parent : nullptr, &remainder_acts))
       continue;
     std::vector<PowlNode> children;
     children.push_back(recurse(project(log, {candidate}), s));

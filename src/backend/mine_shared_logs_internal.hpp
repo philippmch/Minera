@@ -19,6 +19,14 @@ namespace minera::detail {
 [[nodiscard]] bool alpha_event_log_is_normalized(const EventLog& log,
                                                  const AlphaMinerOptions& options);
 
+// Whether prepare_inductive_event_log(log, options) would return `log`
+// unchanged in every field (round MB: the opening mine copied BPIC 2017's
+// applications whole only to find the copy equal, ~1.4 s of CPU on the
+// Inductive miner's thread and a log's worth of memory). False on anything
+// else, including a log the preparation raises on: the caller then
+// prepares, and compares, as before.
+[[nodiscard]] bool inductive_event_log_is_prepared(const EventLog& log, const InductiveMinerOptions& options);
+
 // discover_process_tree(event_log, options) when `prepared` is
 // prepare_inductive_event_log(event_log, options) (or the log itself where
 // that preparation changes nothing): the tree, without preparing again.

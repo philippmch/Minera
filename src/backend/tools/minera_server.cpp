@@ -6297,10 +6297,15 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       const minera::LiteralActivityKeyScope scope(literal);
       InductiveMined mined;
       // A preparation that changed nothing is dropped and the checked log
-      // shared, so the session keeps one copy instead of three.
-      mined.prepared = minera::prepare_inductive_event_log(log, params.inductive);
-      mined.is_log = prepared_log_is_identity(mined.prepared, log);
-      if (mined.is_log) mined.prepared = minera::EventLog{};
+      // shared, so the session keeps one copy instead of three. One that
+      // would change nothing is not made (round MB: BPIC 2017's applications
+      // were copied whole and compared, 1.4 s of this thread).
+      mined.is_log = minera::detail::inductive_event_log_is_prepared(log, params.inductive);
+      if (!mined.is_log) {
+        mined.prepared = minera::prepare_inductive_event_log(log, params.inductive);
+        mined.is_log = prepared_log_is_identity(mined.prepared, log);
+        if (mined.is_log) mined.prepared = minera::EventLog{};
+      }
       // Its activity-concurrency fall-through tries every activity of a
       // sublog in turn (minutes on logs with hundreds of activities), so a
       // disconnect stops it.
@@ -6416,6 +6421,35 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       for (const auto& activity : state.payload)
         if (const auto shown = minera::transition_activity_shown(activity)) graph.ensure_activity(*shown);
     checkpoint("Inductive miner");
+    // Round MB: while the Inductive and POWL miners finish on their threads
+    // (about 1.5 s of BPIC 2017's open with two cores idle), this thread
+    // mines the Alpha net and the heuristics net, which read the log and
+    // their settings alone. Their errors are kept and raised at their own
+    // stages, after the Inductive miner's, as before.
+    const auto mine_early = [&](auto work) {
+      using Mined = decltype(work());
+      std::pair<std::optional<Mined>, std::exception_ptr> early;
+      if (!powl_beside) return early;
+      try {
+        early.first.emplace(work());
+      } catch (const minera::OperationCancelled&) {
+        throw;
+      } catch (...) {
+        early.second = std::current_exception();
+      }
+      return early;
+    };
+    const auto take_early = [](auto& early, auto work) {
+      if (early.second) std::rethrow_exception(early.second);
+      return early.first ? std::move(*early.first) : work();
+    };
+    auto alpha_early = mine_early([&] { return minera::discover_petri_net(log, params.alpha); });
+    // A Heuristics++ net of a CSV upload may come from its typed frame
+    // (below): that one is mined at its stage.
+    const bool heuristics_from_log = xes_input || params.heuristic.variant != minera::HeuristicMinerVariant::kPlusPlus;
+    auto heuristics_early = heuristics_from_log
+        ? mine_early([&] { return minera::discover_heuristics_net(log, params.heuristic); })
+        : decltype(mine_early([&] { return minera::discover_heuristics_net(log, params.heuristic); })){};
     auto inductive_mined = inductive_job.get();
     auto inductive_prepared = std::move(inductive_mined.prepared);
     const bool inductive_is_log = inductive_mined.is_log;
@@ -6427,7 +6461,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }
     const auto inductive_graph =
         minera::discover_directly_follows_graph(inductive_log);
-    const auto net = minera::discover_petri_net(log, params.alpha);
+    const auto net = take_early(alpha_early, [&] { return minera::discover_petri_net(log, params.alpha); });
     checkpoint("Heuristics miner");
     // The Alpha projection of a log on its own activities is the log: it is
     // read in place, not copied and compared (round LQ: 0.9 s of BPIC 2017's
@@ -6467,7 +6501,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
           heuristics_typed = minera::discover_heuristics_net_xes_frame(minera::EventDataView(*frame), plus_options);
         }
       }
-    const auto heuristics = heuristics_typed ? *heuristics_typed : minera::discover_heuristics_net(log, params.heuristic);
+    const auto heuristics = heuristics_typed ? *heuristics_typed : take_early(heuristics_early, [&] {
+      return minera::discover_heuristics_net(log, params.heuristic);
+    });
     checkpoint("POWL miner");
     const auto powl = powl_job.get();
     checkpoint("Model footprints");
@@ -6565,226 +6601,66 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
             powl_replay ? powl_replay->place_outgoing : std::nullopt);
       });
     }
-    checkpoint("Performance and resources");
-    // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
-    // the process map's edges and their timings take its order.
-    const auto frame_dfg_order = session_frame_dfg_order(active_source.get(), log);
-    const auto performance = minera::compute_performance_metrics(
-        log, frame_dfg_order ? minera::frame_dfg_graph(graph, log, *frame_dfg_order) : graph,
-        dataframe_performance_source(active_source.get()), frame_dfg_order ? &*frame_dfg_order : nullptr);
-    const auto variant_durations =
-        minera::compute_variant_durations(log, graph);
-    const auto resources = minera::discover_resource_network(log);
-    // pm4py's eventually-follows graph on an upload's pandas frame reads its
-    // start_timestamp column (round GW); its errors leave the graph empty.
-    auto frame_eventually = frame_eventually_follows(active_source.get(), log, graph, params.eventually_follows);
-    const auto eventually = frame_eventually
-                                ? std::move(frame_eventually->edges)
-                                : minera::discover_eventually_follows(log, graph, params.eventually_follows);
-    const std::string eventually_error = frame_eventually ? frame_eventually->error : std::string{};
-    std::optional<minera::PerformanceSpectrum> spectrum;
-    if (!params.spectrum_activities.empty()) {
-      spectrum = discover_selected_performance_spectrum(
-          log, params.spectrum_activities, params.spectrum);
-    }
-    std::optional<minera::BatchDiscovery> batch_discovery;
-    if (params.batches) {
-      batch_discovery = discover_selected_batches(log, params.batch_options);
-    }
-    checkpoint("Log skeleton");
-    // pm4py's DataFrame log skeleton and Declare meet an XES frame's cases in
-    // case-id order and list their conformance in it (a CSV log is already
-    // in that order); the native results stay indexed by trace.
-    const auto constraint_order = constraint_case_order(*active_source, log);
-    // On an XES upload's log shape pm4py reads every event's key first: an
-    // event without it raises KeyError, then a dict value TypeError
-    // unhashable (round HF, observed black-box).
-    if (xes_input)
-      if (const auto legacy = legacy_keyed_family(log, params.log_skeleton.activity_key, true)) {
-        if (legacy->any_absent)
-          throw std::invalid_argument("KeyError: " +
-                                      minera::detail::frame_python_str_repr(params.log_skeleton.activity_key));
-        if (legacy->any_dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
-      }
-    if (!xes_input) check_csv_log_absent_key(log, params.log_skeleton.activity_key, 1, true);
-    const auto skeleton_keyed = xes_input ? legacy_keyed_family(log, params.log_skeleton.activity_key)
-                                          : csv_keyed_family(log, params.log_skeleton.activity_key);
-    auto skeleton_options = params.log_skeleton;
-    if (skeleton_keyed) skeleton_options.activity_key = "concept:name";
-    const auto& skeleton_log = skeleton_keyed ? skeleton_keyed->log : log;
-    // Keyed by typed objects, pm4py's EventLog log skeleton meets and lists
-    // the merged log's traces in log order (round JJ, observed black-box on
-    // uploads whose traces share a name); text keys keep the frame's order.
-    const auto skeleton_case_order = xes_input && skeleton_keyed ? std::nullopt : constraint_order;
-    auto log_skeleton = skeleton_case_order
-        ? minera::discover_log_skeleton(skeleton_log, skeleton_options, *skeleton_case_order)
-        : minera::discover_log_skeleton(skeleton_log, skeleton_options);
-    // pm4py pairs two activities a != b: a NaN or NaT is unequal to itself,
-    // so each is its own equivalence (round GR, observed black-box).
-    if (skeleton_keyed) {
-      std::set<std::string> missing;
-      for (std::size_t t = 0; t < skeleton_keyed->log.traces.size(); ++t)
-        for (std::size_t e = 0; e < skeleton_keyed->log.traces[t].events.size(); ++e)
-          if (skeleton_keyed->missing[t][e]) missing.insert(skeleton_keyed->log.traces[t].events[e].activity);
-      for (const auto& label : missing) log_skeleton.equivalence.push_back({label, label});
-      add_missing_self_never_together(log_skeleton, *skeleton_keyed, skeleton_options.noise_threshold);
-    }
-    // A trace's deviations sort as Python's list: activities Python cannot
-    // order raise TypeError (round HH).
-    std::map<std::string, std::string> skeleton_types;
-    std::vector<std::string> skeleton_order;
-    if (skeleton_keyed)
-      for (std::size_t t = 0; t < skeleton_keyed->log.traces.size() && t < skeleton_keyed->types.size(); ++t)
-        for (std::size_t e = 0; e < skeleton_keyed->log.traces[t].events.size() && e < skeleton_keyed->types[t].size(); ++e)
-          if (skeleton_types.try_emplace(skeleton_keyed->log.traces[t].events[e].activity, skeleton_keyed->types[t][e]).second)
-            skeleton_order.push_back(skeleton_keyed->log.traces[t].events[e].activity);
-    auto log_skeleton_conformance = skeleton_keyed
-        ? minera::detail::check_log_skeleton_conformance_typed(skeleton_log, log_skeleton, skeleton_options,
-                                                                skeleton_types, skeleton_types, skeleton_order)
-        : minera::check_log_skeleton_conformance(skeleton_log, log_skeleton, skeleton_options);
-    if (skeleton_keyed)
-      keep_missing_self_equivalence(log_skeleton_conformance, *skeleton_keyed,
-                                    log_skeleton_considers(skeleton_options, "never_together") ? &log_skeleton : nullptr);
-    // Pairs of equal objects printed apart take the first pair met (round HO).
-    if (skeleton_keyed)
-      name_log_skeleton_pairs_as_met(log_skeleton, log_skeleton_conformance, skeleton_keyed->log,
-                                     skeleton_keyed->printed, skeleton_case_order, skeleton_keyed->missing);
-    // A custom key's labels (round GR).
-    for (const auto* relation : {&log_skeleton.equivalence, &log_skeleton.always_after, &log_skeleton.always_before,
-                                 &log_skeleton.never_together, &log_skeleton.directly_follows})
-      for (const auto& pair : *relation) {
-        graph.ensure_activity(pair.source);
-        graph.ensure_activity(pair.target);
-      }
-    for (const auto& [activity, counts] : log_skeleton.activ_freq) {
-      (void)counts;
-      graph.ensure_activity(activity);
-    }
-    // A never_together deviation may name the trace's objects (round HO).
-    if (skeleton_keyed)
-      for (const auto& result : log_skeleton_conformance)
-        for (const auto& deviation : result.deviations)
-          if (deviation.constraint == "never_together") {
-            graph.ensure_activity(deviation.relation.source);
-            graph.ensure_activity(deviation.relation.target);
-          }
-    checkpoint("Declare constraints");
-    // Declare keyed by a text column with gaps sorts its rule columns, a str
-    // beside the gap's NaN: TypeError, its operands in an order that follows
-    // the NaN's address-based hash (Minera names 'str' first, as on frames;
-    // round GT). A typed column with gaps keeps its rules with a NaN or NaT
-    // second activity under act alone, which the conformance fails on
-    // (check_csv_keyed_declare_keys). Minera counts the gaps as one activity
-    // (closer to pm4py's supports than one per float64 gap, measured), where
-    // pm4py's rule sets can also hold equal NaN keys apart (declared).
-    // Round HB: a column of other values than text, or with gaps, keys
-    // pm4py's rules frame by its objects (convert_to_event_log of
-    // format_dataframe's frame holds them as the frame does): the typed
-    // model and its conformance (discover_declare_typed_frame), whose errors
-    // fail the mine.
-    const auto declare_legacy = keyed_legacy_declare(log, *active_source, params);
-    // numpy's TypeError would fail every family of the mine (the GU1-2
-    // whole-mine rule), so the mine keeps the constraint order there
-    // (declared); /api/discover-constraints raises it.
-    const auto declare_order = [&]() -> std::optional<std::vector<std::size_t>> {
-      if (!xes_input || declare_legacy) return std::nullopt;
-      try {
-        return declare_np_unique_order(*active_source, log);
-      } catch (const std::invalid_argument&) {
-        return std::nullopt;
-      }
-    }();
-    auto declare = declare_legacy ? declare_legacy->model
-                                  : minera::discover_declare_as_uploaded(log, params.declare_options);
-    auto declare_conformance = declare_legacy
-        ? declare_legacy->conformance
-        : minera::check_declare_conformance_as_uploaded(log, declare, params.declare_conformance_options);
-    for (const auto& [family, rules] : declare.rules) {
-      (void)family;
-      for (const auto& rule : rules) {
-        graph.ensure_activity(rule.first);
-        if (rule.binary) graph.ensure_activity(rule.second);
-      }
-    }
-    for (const auto& result : declare_conformance) {
-      for (const auto& deviation : result.deviations) {
-        graph.ensure_activity(deviation.first);
-        if (deviation.binary) graph.ensure_activity(deviation.second);
-      }
-    }
-
-    if (!footprints_ready) footprints_ready.emplace(footprints_pending.get());
-    const auto& footprints = *footprints_ready;
-    checkpoint("Overlap analysis");
-    std::optional<minera::IntervalEventOverlapCounts> overlap_interval_events;
-    std::optional<minera::CaseOverlapCounts> overlap_cases;
-    std::optional<minera::ConcurrentActivityOverlapResult>
-        overlap_concurrent_activities;
-    if (params.overlap) {
-      overlap_interval_events = minera::discover_interval_event_overlap_counts(
-          log, params.overlap_options);
-      overlap_cases = minera::discover_case_overlap_counts(
-          log, params.overlap_options);
-      overlap_concurrent_activities =
-          minera::discover_concurrent_activity_overlap(log,
-                                                       params.overlap_options);
-    }
-
-    // The Alpha net's replay keyed by such a column reads the same cells
-    // (round GR, as round GO's heuristics replay).
+    // The replay logs keyed as the nets' miners keyed them, made by
+    // prepare_replay_logs below.
     const auto& alpha_key = params.alpha.activity_attribute;
-    std::optional<minera::EventLog> alpha_keyed_log;
-    std::optional<minera::FrameKeyedActivities> alpha_csv_keyed;
-    if (!params.token_replay_activity_attribute_supplied && csv_keyed_family_log(log, alpha_key)) {
-      check_csv_keyed_alpha_transition_names(log, alpha_key, net);
-      alpha_keyed_log = minera::detail::csv_log_keyed_replay_log(log, alpha_key);
-      if (alpha_keyed_log) alpha_csv_keyed = csv_keyed_family(log, alpha_key);
-    }
-    // An XES upload's log shape replays the legacy objects (round HF). An
-    // event without the key in a trace of one event (Alpha leaves it out; in
-    // a pair the older path's KeyError stands) raises KeyError once the
-    // transitions are sorted.
-    const auto single_absent = [](const minera::FrameKeyedActivities& keyed) {
-      for (const auto& trace : keyed.absent)
-        if (trace.size() > 1 && std::find(trace.begin(), trace.end(), true) != trace.end()) return false;
-      return true;
-    };
-    // Their precision reads the objects too (legacy_precision_error), as on a
-    // CSV upload's log shape (convert_to_event_log's cells, round HG).
-    std::optional<minera::FrameKeyedActivities> alpha_legacy = alpha_csv_keyed, heuristic_legacy;
-    if (xes_input && !params.token_replay_activity_attribute_supplied)
-      if (auto legacy = legacy_keyed_family(log, alpha_key, true);
-          legacy && !legacy->any_dict && single_absent(*legacy)) {
-        // The classic net names each class as its pairs meet it (round JJ).
-        const auto names = params.alpha.short_loops ? std::map<std::string, std::string>{}
-                                                    : minera::alpha_pair_labels(*legacy);
-        minera::rename_keyed_activities(legacy->log, names);
-        check_legacy_alpha_transition_names(*legacy, net);
-        if (legacy->any_absent)
-          throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(alpha_key));
-        alpha_keyed_log = minera::detail::legacy_log_keyed_replay_log(log, alpha_key);
-        if (alpha_keyed_log) minera::rename_keyed_activities(*alpha_keyed_log, names);
-        alpha_legacy = legacy;
-      }
-    // With another replay key the Alpha miner's own KeyError stands: it reads
-    // every event of a trace of two or more (round HG, observed black-box).
-    if (xes_input && params.token_replay_activity_attribute_supplied)
-      if (const auto legacy = legacy_keyed_family(log, alpha_key, true);
-          legacy && !legacy->any_dict && !single_absent(*legacy))
-        throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(alpha_key));
     const auto& heuristic_key = params.heuristic.activity_attribute;
-    auto heuristic_keyed_log = !heuristic_key.empty() && heuristic_key != "concept:name" && !minera::activity_alias_key(heuristic_key)
-        ? minera::detail::csv_log_keyed_replay_log(log, heuristic_key, &heuristics, &heuristic_net)
-        : std::nullopt;
-    if (heuristic_keyed_log) heuristic_legacy = csv_keyed_family(log, heuristic_key);
-    // An XES upload's log shape replays the legacy objects (round HF): the
-    // converted net's transitions are named by them, as the Alpha net's.
-    if (xes_input && !heuristic_keyed_log && !params.token_replay_activity_attribute_supplied)
-      if (const auto legacy = legacy_keyed_family(log, heuristic_key)) {
-        check_legacy_alpha_transition_names(*legacy, heuristic_net);
-        heuristic_keyed_log = minera::detail::legacy_log_keyed_replay_log(log, heuristic_key);
-        heuristic_legacy = legacy;
+    std::optional<minera::EventLog> alpha_keyed_log, heuristic_keyed_log;
+    std::optional<minera::FrameKeyedActivities> alpha_legacy, heuristic_legacy;
+    const auto prepare_replay_logs = [&] {
+      // The Alpha net's replay keyed by such a column reads the same cells
+      // (round GR, as round GO's heuristics replay).
+      std::optional<minera::FrameKeyedActivities> alpha_csv_keyed;
+      if (!params.token_replay_activity_attribute_supplied && csv_keyed_family_log(log, alpha_key)) {
+        check_csv_keyed_alpha_transition_names(log, alpha_key, net);
+        alpha_keyed_log = minera::detail::csv_log_keyed_replay_log(log, alpha_key);
+        if (alpha_keyed_log) alpha_csv_keyed = csv_keyed_family(log, alpha_key);
       }
+      // An XES upload's log shape replays the legacy objects (round HF). An
+      // event without the key in a trace of one event (Alpha leaves it out; in
+      // a pair the older path's KeyError stands) raises KeyError once the
+      // transitions are sorted.
+      const auto single_absent = [](const minera::FrameKeyedActivities& keyed) {
+        for (const auto& trace : keyed.absent)
+          if (trace.size() > 1 && std::find(trace.begin(), trace.end(), true) != trace.end()) return false;
+        return true;
+      };
+      // Their precision reads the objects too (legacy_precision_error), as on a
+      // CSV upload's log shape (convert_to_event_log's cells, round HG).
+      alpha_legacy = alpha_csv_keyed;
+      if (xes_input && !params.token_replay_activity_attribute_supplied)
+        if (auto legacy = legacy_keyed_family(log, alpha_key, true);
+            legacy && !legacy->any_dict && single_absent(*legacy)) {
+          // The classic net names each class as its pairs meet it (round JJ).
+          const auto names = params.alpha.short_loops ? std::map<std::string, std::string>{}
+                                                      : minera::alpha_pair_labels(*legacy);
+          minera::rename_keyed_activities(legacy->log, names);
+          check_legacy_alpha_transition_names(*legacy, net);
+          if (legacy->any_absent)
+            throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(alpha_key));
+          alpha_keyed_log = minera::detail::legacy_log_keyed_replay_log(log, alpha_key);
+          if (alpha_keyed_log) minera::rename_keyed_activities(*alpha_keyed_log, names);
+          alpha_legacy = legacy;
+        }
+      // With another replay key the Alpha miner's own KeyError stands: it reads
+      // every event of a trace of two or more (round HG, observed black-box).
+      if (xes_input && params.token_replay_activity_attribute_supplied)
+        if (const auto legacy = legacy_keyed_family(log, alpha_key, true);
+            legacy && !legacy->any_dict && !single_absent(*legacy))
+          throw std::invalid_argument("KeyError: " + minera::detail::frame_python_str_repr(alpha_key));
+      heuristic_keyed_log = !heuristic_key.empty() && heuristic_key != "concept:name" && !minera::activity_alias_key(heuristic_key)
+          ? minera::detail::csv_log_keyed_replay_log(log, heuristic_key, &heuristics, &heuristic_net)
+          : std::nullopt;
+      if (heuristic_keyed_log) heuristic_legacy = csv_keyed_family(log, heuristic_key);
+      // An XES upload's log shape replays the legacy objects (round HF): the
+      // converted net's transitions are named by them, as the Alpha net's.
+      if (xes_input && !heuristic_keyed_log && !params.token_replay_activity_attribute_supplied)
+        if (const auto legacy = legacy_keyed_family(log, heuristic_key)) {
+          check_legacy_alpha_transition_names(*legacy, heuristic_net);
+          heuristic_keyed_log = minera::detail::legacy_log_keyed_replay_log(log, heuristic_key);
+          heuristic_legacy = legacy;
+        }
+    };
     // Frequency/performance annotations for every miner's Petri-net view:
     // one more token replay per net. They read the logs and nets only, so
     // they run on threads of their own beside the conformance checks below
@@ -6818,27 +6694,6 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         return work();
       });
     };
-    auto petri_decoration_job = petri_decoration_early.valid() ? std::move(petri_decoration_early) : run_async([&] {
-      return minera::decorate_model(alpha_log, net, "concept:name", "time:timestamp", cancelled);
-    });
-    auto inductive_decoration_job = inductive_decoration_early.valid() ? std::move(inductive_decoration_early) : run_async([&] {
-      return minera::decorate_model(inductive_log, inductive_net, "concept:name", "time:timestamp", cancelled);
-    });
-    // The heuristics and POWL nets replay under pm4py's names (round GF).
-    auto heuristic_decoration_job = run_async([&] {
-      return minera::detail::decorate_model(
-          heuristic_keyed_log ? *heuristic_keyed_log : log, heuristic_replay ? heuristic_replay->net : heuristic_net,
-          heuristic_keyed_log ? std::string("concept:name") : params.heuristic.activity_attribute,
-          params.heuristic.timestamp_attribute, cancelled,
-          heuristic_replay ? heuristic_replay->place_outgoing : std::nullopt);
-    });
-    auto powl_decoration_job = powl_decoration_early.valid() ? std::move(powl_decoration_early) : run_async([&] {
-      return minera::detail::decorate_model(
-          powl_log, powl_replay ? powl_replay->net : powl_net,
-          minera::powl_keyed_by_log_objects(log, params.powl) ? std::string("concept:name") : params.powl.activity_key,
-          params.powl.timestamp_key, cancelled,
-          powl_replay ? powl_replay->place_outgoing : std::nullopt);
-    });
     // Token replay is cheap and robust, so run it for every model now; defer the
     // costlier alignment to POST /api/align, which reuses the cached nets below.
     const auto model = [&](std::string id, const minera::PetriNet& petri) {
@@ -7041,13 +6896,269 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       minera::set_model_soundness(result, reachability);
       return result;
     };
-    // The four models' checks read the same logs and nets and write only
-    // their own results, so they run side by side too; the first error in
-    // the old order (inductive, alpha, heuristic, POWL) is the one raised.
-    auto inductive_check = run_async([&] { return model("inductive", inductive_net); });
-    auto alpha_check = run_async([&] { return model("alpha", net); });
-    auto heuristic_check = run_async([&] { return model("heuristic", heuristic_net); });
-    auto powl_check = run_async([&] { return model("powl", powl_net); });
+    // Round MB: side by side the replay logs, the decorations and the four
+    // models' checks start here, beside the performance, log skeleton and
+    // Declare stages (BPIC 2017's open left three cores idle there for about
+    // 3 s, then ran the checks on all four for 1.5 s); they are taken where
+    // they were, after those stages, with the replay logs' errors first.
+    // Otherwise everything starts there, as before.
+    auto replay_prep = std::async(side_by_side ? std::launch::async : std::launch::deferred,
+                                  [&, literal = literal_activity_key] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      prepare_replay_logs();
+    }).share();
+    std::future<minera::ModelDecoration> petri_decoration_job, inductive_decoration_job, heuristic_decoration_job,
+        powl_decoration_job;
+    std::future<minera::ModelConformance> inductive_check, alpha_check, heuristic_check, powl_check;
+    const auto start_replays = [&] {
+      petri_decoration_job = petri_decoration_early.valid() ? std::move(petri_decoration_early) : run_async([&] {
+        return minera::decorate_model(alpha_log, net, "concept:name", "time:timestamp", cancelled);
+      });
+      inductive_decoration_job = inductive_decoration_early.valid() ? std::move(inductive_decoration_early) : run_async([&] {
+        return minera::decorate_model(inductive_log, inductive_net, "concept:name", "time:timestamp", cancelled);
+      });
+      // The heuristics and POWL nets replay under pm4py's names (round GF).
+      heuristic_decoration_job = run_async([&, prep = replay_prep] {
+        prep.get();
+        return minera::detail::decorate_model(
+            heuristic_keyed_log ? *heuristic_keyed_log : log, heuristic_replay ? heuristic_replay->net : heuristic_net,
+            heuristic_keyed_log ? std::string("concept:name") : params.heuristic.activity_attribute,
+            params.heuristic.timestamp_attribute, cancelled,
+            heuristic_replay ? heuristic_replay->place_outgoing : std::nullopt);
+      });
+      powl_decoration_job = powl_decoration_early.valid() ? std::move(powl_decoration_early) : run_async([&] {
+        return minera::detail::decorate_model(
+            powl_log, powl_replay ? powl_replay->net : powl_net,
+            minera::powl_keyed_by_log_objects(log, params.powl) ? std::string("concept:name") : params.powl.activity_key,
+            params.powl.timestamp_key, cancelled,
+            powl_replay ? powl_replay->place_outgoing : std::nullopt);
+      });
+      // The four models' checks read the same logs and nets and write only
+      // their own results, so they run side by side too; the first error in
+      // the old order (inductive, alpha, heuristic, POWL) is the one raised.
+      const auto check = [&](std::string id, const minera::PetriNet& petri) {
+        return run_async([&, id = std::move(id), net = &petri, prep = replay_prep] {
+          prep.get();
+          return model(id, *net);
+        });
+      };
+      inductive_check = check("inductive", inductive_net);
+      alpha_check = check("alpha", net);
+      heuristic_check = check("heuristic", heuristic_net);
+      powl_check = check("powl", powl_net);
+    };
+    if (side_by_side) start_replays();
+    // Round MB: the log skeleton and Declare read the log, the source and
+    // their own settings alone, so under the side-by-side budget they run
+    // beside the performance stage (one core for about 4 s of BPIC 2017's
+    // open, the four model checks waiting behind them) and are taken at
+    // their own stages; the labels they name join the process map there, on
+    // this thread, in the old order. An earlier stage's error still comes
+    // first (a later job is taken after it, or waited for and dropped).
+    struct SkeletonMined {
+      std::optional<std::vector<std::size_t>> constraint_order;
+      std::optional<minera::FrameKeyedActivities> keyed;
+      std::optional<std::vector<std::size_t>> case_order;
+      minera::LogSkeletonModel skeleton;
+      std::vector<minera::LogSkeletonConformance> conformance;
+    };
+    auto skeleton_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+                                   [&, literal = minera::literal_activity_key_flag()] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      SkeletonMined mined;
+      // pm4py's DataFrame log skeleton and Declare meet an XES frame's cases in
+      // case-id order and list their conformance in it (a CSV log is already
+      // in that order); the native results stay indexed by trace.
+      mined.constraint_order = constraint_case_order(*active_source, log);
+      // On an XES upload's log shape pm4py reads every event's key first: an
+      // event without it raises KeyError, then a dict value TypeError
+      // unhashable (round HF, observed black-box).
+      if (xes_input)
+        if (const auto legacy = legacy_keyed_family(log, params.log_skeleton.activity_key, true)) {
+          if (legacy->any_absent)
+            throw std::invalid_argument("KeyError: " +
+                                        minera::detail::frame_python_str_repr(params.log_skeleton.activity_key));
+          if (legacy->any_dict) throw std::invalid_argument("TypeError: unhashable type: 'dict'");
+        }
+      if (!xes_input) check_csv_log_absent_key(log, params.log_skeleton.activity_key, 1, true);
+      mined.keyed = xes_input ? legacy_keyed_family(log, params.log_skeleton.activity_key)
+                              : csv_keyed_family(log, params.log_skeleton.activity_key);
+      auto skeleton_options = params.log_skeleton;
+      if (mined.keyed) skeleton_options.activity_key = "concept:name";
+      const auto& skeleton_log = mined.keyed ? mined.keyed->log : log;
+      // Keyed by typed objects, pm4py's EventLog log skeleton meets and lists
+      // the merged log's traces in log order (round JJ, observed black-box on
+      // uploads whose traces share a name); text keys keep the frame's order.
+      mined.case_order = xes_input && mined.keyed ? std::nullopt : mined.constraint_order;
+      mined.skeleton = mined.case_order
+          ? minera::discover_log_skeleton(skeleton_log, skeleton_options, *mined.case_order)
+          : minera::discover_log_skeleton(skeleton_log, skeleton_options);
+      // pm4py pairs two activities a != b: a NaN or NaT is unequal to itself,
+      // so each is its own equivalence (round GR, observed black-box).
+      if (mined.keyed) {
+        std::set<std::string> missing;
+        for (std::size_t t = 0; t < mined.keyed->log.traces.size(); ++t)
+          for (std::size_t e = 0; e < mined.keyed->log.traces[t].events.size(); ++e)
+            if (mined.keyed->missing[t][e]) missing.insert(mined.keyed->log.traces[t].events[e].activity);
+        for (const auto& label : missing) mined.skeleton.equivalence.push_back({label, label});
+        add_missing_self_never_together(mined.skeleton, *mined.keyed, skeleton_options.noise_threshold);
+      }
+      // A trace's deviations sort as Python's list: activities Python cannot
+      // order raise TypeError (round HH).
+      std::map<std::string, std::string> skeleton_types;
+      std::vector<std::string> skeleton_order;
+      if (mined.keyed)
+        for (std::size_t t = 0; t < mined.keyed->log.traces.size() && t < mined.keyed->types.size(); ++t)
+          for (std::size_t e = 0; e < mined.keyed->log.traces[t].events.size() && e < mined.keyed->types[t].size(); ++e)
+            if (skeleton_types.try_emplace(mined.keyed->log.traces[t].events[e].activity, mined.keyed->types[t][e]).second)
+              skeleton_order.push_back(mined.keyed->log.traces[t].events[e].activity);
+      mined.conformance = mined.keyed
+          ? minera::detail::check_log_skeleton_conformance_typed(skeleton_log, mined.skeleton, skeleton_options,
+                                                                  skeleton_types, skeleton_types, skeleton_order)
+          : minera::check_log_skeleton_conformance(skeleton_log, mined.skeleton, skeleton_options);
+      if (mined.keyed)
+        keep_missing_self_equivalence(mined.conformance, *mined.keyed,
+                                      log_skeleton_considers(skeleton_options, "never_together") ? &mined.skeleton : nullptr);
+      // Pairs of equal objects printed apart take the first pair met (round HO).
+      if (mined.keyed)
+        name_log_skeleton_pairs_as_met(mined.skeleton, mined.conformance, mined.keyed->log,
+                                       mined.keyed->printed, mined.case_order, mined.keyed->missing);
+      return mined;
+    });
+    struct DeclareMined {
+      std::optional<KeyedLegacyDeclare> legacy;
+      std::optional<std::vector<std::size_t>> order;
+      minera::DeclareModel model;
+      std::vector<minera::DeclareConformance> conformance;
+    };
+    auto declare_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
+                                  [&, literal = minera::literal_activity_key_flag()] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      DeclareMined mined;
+      // Declare keyed by a text column with gaps sorts its rule columns, a str
+      // beside the gap's NaN: TypeError, its operands in an order that follows
+      // the NaN's address-based hash (Minera names 'str' first, as on frames;
+      // round GT). A typed column with gaps keeps its rules with a NaN or NaT
+      // second activity under act alone, which the conformance fails on
+      // (check_csv_keyed_declare_keys). Minera counts the gaps as one activity
+      // (closer to pm4py's supports than one per float64 gap, measured), where
+      // pm4py's rule sets can also hold equal NaN keys apart (declared).
+      // Round HB: a column of other values than text, or with gaps, keys
+      // pm4py's rules frame by its objects (convert_to_event_log of
+      // format_dataframe's frame holds them as the frame does): the typed
+      // model and its conformance (discover_declare_typed_frame), whose errors
+      // fail the mine.
+      mined.legacy = keyed_legacy_declare(log, *active_source, params);
+      // numpy's TypeError would fail every family of the mine (the GU1-2
+      // whole-mine rule), so the mine keeps the constraint order there
+      // (declared); /api/discover-constraints raises it.
+      mined.order = [&]() -> std::optional<std::vector<std::size_t>> {
+        if (!xes_input || mined.legacy) return std::nullopt;
+        try {
+          return declare_np_unique_order(*active_source, log);
+        } catch (const std::invalid_argument&) {
+          return std::nullopt;
+        }
+      }();
+      mined.model = mined.legacy ? mined.legacy->model
+                                 : minera::discover_declare_as_uploaded(log, params.declare_options);
+      mined.conformance = mined.legacy
+          ? mined.legacy->conformance
+          : minera::check_declare_conformance_as_uploaded(log, mined.model, params.declare_conformance_options);
+      return mined;
+    });
+    checkpoint("Performance and resources");
+    // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
+    // the process map's edges and their timings take its order.
+    const auto frame_dfg_order = session_frame_dfg_order(active_source.get(), log);
+    const auto performance = minera::compute_performance_metrics(
+        log, frame_dfg_order ? minera::frame_dfg_graph(graph, log, *frame_dfg_order) : graph,
+        dataframe_performance_source(active_source.get()), frame_dfg_order ? &*frame_dfg_order : nullptr);
+    const auto variant_durations =
+        minera::compute_variant_durations(log, graph);
+    const auto resources = minera::discover_resource_network(log);
+    // pm4py's eventually-follows graph on an upload's pandas frame reads its
+    // start_timestamp column (round GW); its errors leave the graph empty.
+    auto frame_eventually = frame_eventually_follows(active_source.get(), log, graph, params.eventually_follows);
+    const auto eventually = frame_eventually
+                                ? std::move(frame_eventually->edges)
+                                : minera::discover_eventually_follows(log, graph, params.eventually_follows);
+    const std::string eventually_error = frame_eventually ? frame_eventually->error : std::string{};
+    std::optional<minera::PerformanceSpectrum> spectrum;
+    if (!params.spectrum_activities.empty()) {
+      spectrum = discover_selected_performance_spectrum(
+          log, params.spectrum_activities, params.spectrum);
+    }
+    std::optional<minera::BatchDiscovery> batch_discovery;
+    if (params.batches) {
+      batch_discovery = discover_selected_batches(log, params.batch_options);
+    }
+    checkpoint("Log skeleton");
+    auto skeleton_mined = skeleton_job.get();
+    const auto& constraint_order = skeleton_mined.constraint_order;
+    const auto& skeleton_keyed = skeleton_mined.keyed;
+    const auto& skeleton_case_order = skeleton_mined.case_order;
+    auto& log_skeleton = skeleton_mined.skeleton;
+    auto& log_skeleton_conformance = skeleton_mined.conformance;
+    // A custom key's labels (round GR).
+    for (const auto* relation : {&log_skeleton.equivalence, &log_skeleton.always_after, &log_skeleton.always_before,
+                                 &log_skeleton.never_together, &log_skeleton.directly_follows})
+      for (const auto& pair : *relation) {
+        graph.ensure_activity(pair.source);
+        graph.ensure_activity(pair.target);
+      }
+    for (const auto& [activity, counts] : log_skeleton.activ_freq) {
+      (void)counts;
+      graph.ensure_activity(activity);
+    }
+    // A never_together deviation may name the trace's objects (round HO).
+    if (skeleton_keyed)
+      for (const auto& result : log_skeleton_conformance)
+        for (const auto& deviation : result.deviations)
+          if (deviation.constraint == "never_together") {
+            graph.ensure_activity(deviation.relation.source);
+            graph.ensure_activity(deviation.relation.target);
+          }
+    checkpoint("Declare constraints");
+    auto declare_mined = declare_job.get();
+    const auto& declare_legacy = declare_mined.legacy;
+    const auto& declare_order = declare_mined.order;
+    auto& declare = declare_mined.model;
+    auto& declare_conformance = declare_mined.conformance;
+    for (const auto& [family, rules] : declare.rules) {
+      (void)family;
+      for (const auto& rule : rules) {
+        graph.ensure_activity(rule.first);
+        if (rule.binary) graph.ensure_activity(rule.second);
+      }
+    }
+    for (const auto& result : declare_conformance) {
+      for (const auto& deviation : result.deviations) {
+        graph.ensure_activity(deviation.first);
+        if (deviation.binary) graph.ensure_activity(deviation.second);
+      }
+    }
+
+    if (!footprints_ready) footprints_ready.emplace(footprints_pending.get());
+    const auto& footprints = *footprints_ready;
+    checkpoint("Overlap analysis");
+    std::optional<minera::IntervalEventOverlapCounts> overlap_interval_events;
+    std::optional<minera::CaseOverlapCounts> overlap_cases;
+    std::optional<minera::ConcurrentActivityOverlapResult>
+        overlap_concurrent_activities;
+    if (params.overlap) {
+      overlap_interval_events = minera::discover_interval_event_overlap_counts(
+          log, params.overlap_options);
+      overlap_cases = minera::discover_case_overlap_counts(
+          log, params.overlap_options);
+      overlap_concurrent_activities =
+          minera::discover_concurrent_activity_overlap(log,
+                                                       params.overlap_options);
+    }
+
+    // The replay logs' errors come first, then the checks' in their order.
+    replay_prep.get();
+    if (!side_by_side) start_replays();
     std::vector<minera::ModelConformance> conformance;
     conformance.reserve(4);
     const auto collect = [&](std::future<minera::ModelConformance>& check, const std::string& net_name) {
