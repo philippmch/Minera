@@ -1,6 +1,7 @@
 import {hasExactFilters} from "./exact-filter-controls";
 import { type FilterOptions, type MinerOptions } from "./api";
-import { type MineraExport } from "./types";
+import { type MineraExport, type Trace } from "./types";
+import { findCases, parseCaseQuery } from "./case-search";
 import { traceFacts } from "./mine-traces";
 import {
   DECLARE_TEMPLATES,
@@ -596,16 +597,13 @@ const SEARCH_VALUE_LENGTH = 60;
 /** Round LM-C53: an event value that is a date or a time ("2025-01-06 08:00", "03/21/2025 11:07 PM") is not searched. */
 const SEARCH_TIME = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}(?:[T ]\d|$)/;
 
-/** The indexed cases whose id, activity or case attribute contains `query` (any case); ids first, then the rest. */
+/**
+ * The indexed cases that have every word of `query` in their id, steps, case attributes, resources or values (round
+ * LM-C54: several words, "a phrase", -word; see case-search.ts for column terms); ids first, then the rest.
+ */
 export function searchCases<T extends { case_id: string }>(index: ReadonlyArray<CaseSearchRow<T>>, query: string): Array<CaseSearchRow<T>> {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return index as Array<CaseSearchRow<T>>;
-  const byId: Array<CaseSearchRow<T>> = [], other: Array<CaseSearchRow<T>> = [];
-  for (const row of index) {
-    if (row.trace.case_id.toLowerCase().includes(needle)) byId.push(row);
-    else if (row.text.includes(needle)) other.push(row);
-  }
-  return byId.length ? byId.concat(other) : other;
+  const parsed = parseCaseQuery(query, []);
+  return findCases(index as unknown as ReadonlyArray<CaseSearchRow<Trace>>, parsed, { activities: [] }) as unknown as Array<CaseSearchRow<T>>;
 }
 
 export function caseRowEntries<T extends { case_id: string }>(traces: readonly T[], query: string): Array<{ key: number; trace: T }> {

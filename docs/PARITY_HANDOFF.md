@@ -17106,6 +17106,58 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C54, the import/filter/statistics/export line after LM-C53 (run
+beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 and 40,000 tickets), every count checked against the CSV in Python:
+
+- The Event log's search read the whole text as one piece: "VPN P1" found
+  nothing (no single value holds both), and "VPN" also found tickets whose
+  note or group mentions VPN. Now every word must be found, in any order
+  ("VPN P1": 47 of 4,000), "quoted words" are one phrase, -word leaves out
+  the cases with it ("Category: VPN -Phone": 577). A column's name and a
+  colon reads that column alone: "Category: VPN" (726), "Priority: P1" (a
+  whole value is matched whole: P1 is not P10, "Priority: p" any part),
+  "Assignment Group: Service Desk" (a value of several words is read as one
+  when it is a value of that column, the words after it stay words), "Step:
+  Reopened", "Resource: Dan Evans", the file's own names too ("Agent: Dan
+  Evans Step: Reopened": 100), "Priority != P1", "Amount > 1000" (decimal
+  comma and thousands read). "Duration > 10d" (s, min, h, d, w; a bare
+  number is hours; working hours when that is on) and "Events >= 12"
+  compare each case; "Started: 2025-02", "Started >= 2025-02-18 Started <
+  2025-02-22 Category: VPN", "Ended: 2025-01-07" (a day, month or year, on
+  the log's own clock). A line under the search says what it understood
+  ("435 cases: Category is “VPN”, Priority is “P1”."), and a name before a
+  colon that is no column says so with the columns it has ("No column is
+  called “Categry”. Columns: ..."). 30-130 ms on 40,000 tickets
+  (`case-search.ts`: parseCaseQuery, findCases, queryReading).
+- The case table (LM-C53) took every column. "Columns" beside "Cases as
+  Excel" ticks the columns it has (Case ID always) and adds step times: a
+  step picked gives two columns, when each case first reached it ("Resolved
+  at") and how long after the case's start ("Hours to Resolved", "Working
+  hours to Resolved" when that is on; empty when the case never reached
+  it). The choice is remembered (local storage, by column name) and the
+  Excel file is named after the search ("tickets50 - cases with Category
+  VPN Priority P1.xlsx"). Checked against the CSV: INC100007 Resolved
+  2025-02-15 02:20, 34.9 h after creation.
+
+- CI: Windows failed minera_review_me_tests since ME (runs 50798235322,
+  50801683833, 50805461735: "pinned values of random log" for every seed but
+  those whose labels go missing). The pins hash fitness values written with
+  "%a", which MSVC writes with all 13 hex digits ("0x1.8000000000000p+1")
+  where glibc writes "0x1.8p+1"; the test's number() now drops the trailing
+  zeros (and MSVC's "(ind)" after a NaN), the same text on every platform,
+  pins unchanged (passes on Linux).
+
+Checks: new `tests/usability-lmc54.test.ts` (9); vitest 11,580 and tsc;
+minera_review_me_tests. Harness: `review-harness/round-lm-c54/round-lm-c54.tgz` (walk54a.js
+FILE: the searches, the column picker, Excel, reload; time54.js FILE:
+search timings and screenshots; data from LM-C50's gen50.py).
+
+Ideas for LM-C55: the search's column terms as a filter chip that survives
+(Keep sends case ids today); "Hours from Triage to Resolved" (between two
+steps) in the case table; the handover between groups as a column in Cases
+by attribute; a person's own waits per step in the map's details card.
+
 Round LM-C53, the import/filter/statistics/export line after LM-C52 (run
 beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 and 40,000 tickets), LM-C39's German start/end exports (rueck.csv

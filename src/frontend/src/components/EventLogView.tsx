@@ -1,10 +1,11 @@
 import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
-import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
 import { downloadBlob } from "../download";
-import { caseSearchIndex, searchCases } from "../app-logic";
+import { caseSearchIndex } from "../app-logic";
+import { columnValues, findCases, parseCaseQuery, queryColumnNames, queryReading } from "../case-search";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -23,7 +24,7 @@ import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } 
 import { TraceLoadNote } from "./TraceLoadNote";
 import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
 import { xlsxBlob, type SheetTable } from "../sheet-export";
-import { caseTable } from "../case-table";
+import { caseTable, stepHeaders } from "../case-table";
 import { TableExport } from "./TableExport";
 import { type CaseRequest, ShowCaseOnChartContext } from "./CaseLink";
 import {
@@ -488,16 +489,17 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 
 /** Round LM-C53: a file name part from a search ("VPN" stays, "a/b" -> "a-b"). */
 function fileSafe(text: string): string {
-  return text.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 40).trim();
+  // Round LM-C54: "Category: VPN" names the file "Category VPN".
+  return text.replace(/\s*:\s*/g, " ").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 40).trim();
 }
 
 /**
  * Round LM-C53: above the case list, the cases it shows as a table (Copy / Excel, one row per case), and with a
  * search, Keep the cases it found or Leave them out.
  */
-function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilter }: {
+function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilter, picker }: {
   shown: readonly unknown[]; total: number; query: string; order: CaseOrder; busy: boolean;
-  tables: () => SheetTable[]; file: string; onFilter?: (keep: boolean) => void;
+  tables: () => SheetTable[]; file: string; onFilter?: (keep: boolean) => void; picker?: ReactNode;
 }) {
   const count = shown.length, all = !query || count === total;
   const ordered = order === "log" ? "" : ` (${CASE_ORDERS.find((entry) => entry.value === order)?.label.toLowerCase()})`;
@@ -507,6 +509,7 @@ function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilte
       <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}, one row each:</span>
       <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`}
         names={{ copy: "Copy cases", excel: "Cases as Excel" }} />
+      {picker}
       {!all && onFilter && (
         <>
           <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(true)}
@@ -516,6 +519,79 @@ function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilte
         </>
       )}
     </div>
+  );
+}
+
+/** Round LM-C54: the case table's columns, as the reader chose them last (any log). */
+export interface CaseTableChoice { hidden: string[]; steps: string[] }
+const CASE_TABLE_KEY = "minera.caseTableColumns";
+
+export function readCaseTableChoice(): CaseTableChoice {
+  try {
+    const stored = JSON.parse(readStored(CASE_TABLE_KEY) ?? "null") as Partial<CaseTableChoice> | null;
+    const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+    return { hidden: strings(stored?.hidden), steps: strings(stored?.steps) };
+  } catch {
+    return { hidden: [], steps: [] };
+  }
+}
+
+/**
+ * Round LM-C54: which columns the case table has (a tick each, Case ID always) and the steps whose time it adds as
+ * two columns ("Resolved at", "Hours to Resolved"): when the case first reached the step and how long after its start.
+ */
+export function CaseColumnsPicker({ headers, activities, choice, onChoose, working }: {
+  /** The table's columns with every column shown (step columns included). */
+  headers: () => string[]; activities: readonly string[]; choice: CaseTableChoice; onChoose: (choice: CaseTableChoice) => void; working: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const all = useMemo(() => open ? headers() : [], [open, headers]);
+  const present = new Set(activities);
+  const steps = choice.steps.filter((step) => present.has(step));
+  const stepColumns = new Set(steps.flatMap((step) => stepHeaders(step, working)));
+  const plain = all.filter((header) => !stepColumns.has(header));
+  const hidden = new Set(choice.hidden);
+  const shownCount = plain.filter((header) => header === "Case ID" || !hidden.has(header)).length + steps.length * 2;
+  const toggle = (header: string, on: boolean) =>
+    onChoose({ ...choice, hidden: on ? choice.hidden.filter((name) => name !== header) : [...choice.hidden, header] });
+  return (
+    <details className="case-columns" onToggle={(event) => setOpen((event.currentTarget as HTMLDetailsElement).open)}>
+      <summary title="Choose the table's columns and add the time each case reached a step">
+        Columns{open && all.length ? ` (${shownCount} of ${plain.length + steps.length * 2})` : choice.hidden.length || steps.length ? " (chosen)" : ""}
+      </summary>
+      {open && (
+        <div className="case-columns-body">
+          <div className="case-columns-list" role="group" aria-label="Columns of the case table">
+            {plain.map((header) => (
+              <label key={header}>
+                <input type="checkbox" checked={header === "Case ID" || !hidden.has(header)} disabled={header === "Case ID"}
+                  onChange={(event) => toggle(header, event.target.checked)} />
+                {header}
+              </label>
+            ))}
+          </div>
+          <div className="case-columns-steps">
+            <span>Step times:</span>
+            {steps.map((step) => (
+              <span className="case-columns-step" key={step}>
+                {step}
+                <button type="button" className="btn-ghost" aria-label={`Remove the time of ${step}`}
+                  onClick={() => onChoose({ ...choice, steps: choice.steps.filter((name) => name !== step) })}>×</button>
+              </span>
+            ))}
+            <select aria-label="Add a step's time to the table" value=""
+              onChange={(event) => { if (event.target.value) onChoose({ ...choice, steps: [...choice.steps.filter((name) => name !== event.target.value), event.target.value] }); }}>
+              <option value="">Add a step's time…</option>
+              {activities.filter((name) => !steps.includes(name)).map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+            <small>When each case first reached the step, and {working ? "the working hours" : "the hours"} from its start.</small>
+          </div>
+          {(choice.hidden.length > 0 || steps.length > 0) && (
+            <button type="button" className="btn-ghost" onClick={() => onChoose({ hidden: [], steps: [] })}>All columns, no step times</button>
+          )}
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -597,7 +673,6 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const index = useMemo(() => caseSearchIndex(traces, activityNames), [traces, activityNames]);
   const deferredQuery = useDeferredValue(query);
-  const found = useMemo(() => searchCases(index, deferredQuery), [index, deferredQuery]);
   // Round LM-C11: with "Count working hours only" on (Timing, Process map), durations and the longest-first order count working time.
   const [workingSetting, setWorkingSetting] = useWorkingHours();
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
@@ -608,6 +683,18 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   }, [workingSetting, clock]);
   // Round LM-C39: a log with a start column (see findStartSource) measures its cases from the first step's start.
   const startSource = useMemo(() => load.status === "ready" ? logStartSource(traces) : null, [load.status, traces]);
+  // Round LM-C54: several words, "a phrase", -word, and a column's value ("Category: VPN", "Duration > 5d").
+  const queryColumns = useMemo(() => queryColumnNames(traces, columnNames), [traces, columnNames]);
+  const valuesOf = useMemo(() => columnValues(traces, activityNames), [traces, activityNames]);
+  const parsedQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf), [deferredQuery, queryColumns, valuesOf]);
+  const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock }),
+    [index, parsedQuery, activityNames, startSource, working, clock]);
+  const reading = queryReading(parsedQuery);
+  // Round LM-C54: the case table's columns and step times, as chosen last.
+  const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
+  const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };
+  const tableHeaders = useCallback(() => caseTable(traces, { activities: activityNames, clock, startSource, measure: working?.schedule.measure,
+    endings: runningIdsRef.current, steps: tableChoice.steps }).columns.map((column) => column.header), [traces, activityNames, clock, startSource, working, tableChoice.steps]);
   const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource), [found, order, working, startSource]);
   const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
   const filtered = pinnedRows ?? ordered;
@@ -623,6 +710,8 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     for (const id of endings?.open?.end?.ids ?? []) kinds.set(id, "end");
     return kinds;
   }, [endings]);
+  const runningIdsRef = useRef(runningIds);
+  runningIdsRef.current = runningIds;
   const shownDuration = working ? (seconds: number | null) => shortWorking(seconds, working.schedule.dayHours) : undefined;
 
   // Round LM-C4: the first and last time by instant, each shown as written
@@ -684,8 +773,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         <input
           className="case-search"
           type="search"
-          placeholder="Find cases by ID, activity, resource or value…"
+          placeholder="Find cases: VPN high · Category: VPN · Duration > 5d"
           aria-label="Find cases by ID, activity, resource or a column's value"
+          title={"Every word must be found (in the ID, steps, resources or values). \"Two words\" is one phrase, -word leaves out cases with it.\nA column's name and a colon reads that column alone: Category: VPN, Priority: P1, Amount > 1000, Step: Reopened, Resource: Dan Evans.\nDuration > 5d (or 12h, 2w) and Events >= 10 compare each case; Started: 2025-02, Ended < 2025-03-01 its dates."}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -699,10 +789,21 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </select>
       </div>
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
+      {/* Round LM-C54: what the search understood, and a name before a colon that is no column. */}
+      {load.status === "ready" && !pinned && deferredQuery.trim() && (reading || (filtered.length === 0 && parsedQuery.unknown.length > 0)) && (
+        <p className="case-search-reading" role="status">
+          {reading && <>{filtered.length === 1 ? "1 case" : `${numberFormat.format(filtered.length)} cases`}: {reading}.</>}
+          {filtered.length === 0 && parsedQuery.unknown.length > 0 && (
+            <> No column is called “{parsedQuery.unknown[0]}”. Columns: {queryColumns.filter((entry) => entry.name !== "Case" && entry.name !== "ID").slice(0, 14).map((entry) => entry.name).join(", ")}.</>
+          )}
+        </p>
+      )}
       {/* Round LM-C53: the cases shown as a table (one row per case), and Keep / Leave out the cases a search found. */}
       {load.status === "ready" && !pinned && filtered.length > 0 && (
         <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={order} busy={busy}
-          tables={() => [caseTable(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds })]}
+          tables={() => [caseTable(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds,
+            hidden: new Set(tableChoice.hidden), steps: tableChoice.steps })]}
+          picker={<CaseColumnsPicker headers={tableHeaders} activities={activityNames} choice={tableChoice} onChoose={chooseTable} working={!!working} />}
           file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
           onFilter={onFilterAttribute ? (keep) => {
             const ids = filtered.map((row) => row.trace.case_id), text = `cases found by “${deferredQuery.trim()}”`;
@@ -745,7 +846,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </button>
       )}
       {filtered.length === 0 && !waiting && !pinned && (
-        <div className="case-empty">No case has “{deferredQuery.trim()}” in its ID, activities, resources or values.</div>
+        <div className="case-empty">{reading ? "No case meets the search." : <>No case has “{deferredQuery.trim()}” in its ID, activities, resources or values.</>}</div>
       )}
     </section>
     </>

@@ -1,0 +1,367 @@
+// Round LM-C54: the Event log's search reads several words and a column's
+// value. One word found the cases with it anywhere (LM-C53), but "VPN high"
+// found nothing (no value holds both words), and "VPN" found the tickets whose
+// category is VPN and also those whose note or group mentions it. Now each
+// word must be found (in any order), "quoted words" are one phrase, a word
+// with a minus in front must not be found, and a column's name with a colon
+// reads that column alone: "Category: VPN", "Assignment Group: Service Desk",
+// "Priority: P1", "Amount > 1000", "Duration > 5d", "Events >= 10",
+// "Step: Reopened", "Resource: Dan Evans", the file's own names ("Agent: Dan")
+// too. What the search understood is written under it, so "Categry: VPN"
+// finding nothing says that no column has that name.
+
+import type { Trace } from "./types";
+import type { StartSource } from "./step-durations";
+import type { LogColumnNames } from "./log-csv";
+import { caseSpan } from "./attribute-breakdown";
+import { timeLike, type LogClock } from "./log-clock";
+import { wallClockMs } from "./sheet-export";
+
+export type QueryColumn =
+  | { kind: "case-id" } | { kind: "activity" } | { kind: "resource" } | { kind: "duration" } | { kind: "events" }
+  | { kind: "started" } | { kind: "ended" }
+  | { kind: "attribute"; key: string };
+
+export type QueryOp = ":" | "=" | "!=" | ">" | ">=" | "<" | "<=";
+
+export type QueryTerm =
+  | { kind: "text"; text: string; not: boolean }
+  | { kind: "column"; column: QueryColumn; name: string; op: QueryOp; value: string; not: boolean;
+      /** The value is a whole value of the column (any case): matched as it is, not as a part ("P1" is not "P10"). */
+      whole: boolean;
+      /** The value as a number (a count, an amount) or, for Duration, as seconds; null when it is none. */
+      number: number | null;
+      /** Started / Ended: the day, month or year typed, as wall-clock ms [from, to). */
+      period?: readonly [number, number] | null };
+
+export interface ParsedCaseQuery {
+  terms: QueryTerm[];
+  /** Names written before a colon that are no column of the log ("Categry: VPN"). */
+  unknown: string[];
+}
+
+/** A column the search can read, as typed (any case) and what it reads. */
+export interface QueryColumnName { name: string; column: QueryColumn }
+
+const BUILT_IN: ReadonlyArray<QueryColumnName> = [
+  { name: "Case ID", column: { kind: "case-id" } }, { name: "Case", column: { kind: "case-id" } }, { name: "ID", column: { kind: "case-id" } },
+  { name: "Activity", column: { kind: "activity" } }, { name: "Step", column: { kind: "activity" } },
+  { name: "Resource", column: { kind: "resource" } },
+  { name: "Duration", column: { kind: "duration" } }, { name: "Events", column: { kind: "events" } },
+  { name: "Started", column: { kind: "started" } }, { name: "Ended", column: { kind: "ended" } },
+];
+
+/**
+ * The names the search reads before a colon: the log's case and event columns (first), the file's own names of its
+ * case, activity and resource columns ("Ticket ID", "Action", "Agent"), then Case ID, Activity / Step, Resource,
+ * Duration and Events.
+ */
+export function queryColumnNames(traces: readonly Trace[], names?: LogColumnNames | null): QueryColumnName[] {
+  const out: QueryColumnName[] = [], seen = new Set<string>();
+  const add = (name: string, column: QueryColumn) => {
+    const lower = name.trim().toLowerCase();
+    if (!lower || seen.has(lower)) return;
+    seen.add(lower);
+    out.push({ name, column });
+  };
+  for (const trace of traces) for (const key in trace.attributes ?? {}) add(key, { kind: "attribute", key });
+  const eventKeys = new Set<string>();
+  for (const trace of traces) for (const event of trace.events) {
+    const attributes = event.attributes;
+    if (attributes) for (const key in attributes) if (!eventKeys.has(key)) { eventKeys.add(key); add(key, { kind: "attribute", key }); }
+  }
+  if (names?.case_id) add(names.case_id, { kind: "case-id" });
+  if (names?.activity) add(names.activity, { kind: "activity" });
+  if (names?.resource) add(names.resource, { kind: "resource" });
+  for (const entry of BUILT_IN) add(entry.name, entry.column);
+  return out;
+}
+
+const OPS: readonly QueryOp[] = [">=", "<=", "!=", ">", "<", "=", ":"];
+
+/** The values of a column in the log, lower-cased (for "Assignment Group: Service Desk" read as one value). */
+export type ColumnValues = (column: QueryColumn) => ReadonlySet<string>;
+
+/** Every value of `column` in `traces`, lower-cased. */
+export function columnValues(traces: readonly Trace[], activities: readonly string[]): ColumnValues {
+  const cache = new Map<string, Set<string>>();
+  return (column) => {
+    const id = column.kind === "attribute" ? `a:${column.key}` : column.kind;
+    let values = cache.get(id);
+    if (values) return values;
+    values = new Set<string>();
+    if (column.kind === "activity") for (const name of activities) values.add(name.toLowerCase());
+    else if (column.kind === "case-id") for (const trace of traces) values.add(trace.case_id.toLowerCase());
+    else if (column.kind === "resource") { for (const trace of traces) for (const event of trace.events) if (event.resource) values.add(event.resource.toLowerCase()); }
+    else if (column.kind === "attribute") {
+      const key = column.key;
+      for (const trace of traces) {
+        const own = trace.attributes?.[key];
+        if (own) values.add(own.toLowerCase());
+        for (const event of trace.events) { const value = event.attributes?.[key]; if (value) values.add(value.toLowerCase()); }
+      }
+    }
+    cache.set(id, values);
+    return values;
+  };
+}
+
+/** A number as people type it: "1000", "-2.5", "1,5" (a decimal comma), "1,234.50". */
+export function queryNumber(text: string): number | null {
+  const trimmed = text.trim();
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (/^[+-]?\d+,\d+$/.test(trimmed)) return Number(trimmed.replace(",", "."));
+  if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed.replace(/,/g, ""));
+  return null;
+}
+
+const DURATION_UNITS: ReadonlyArray<[RegExp, number]> = [
+  [/^(?:s|sec|secs|seconds?)$/, 1], [/^(?:m|min|mins|minutes?)$/, 60], [/^(?:h|hr|hrs|hours?)$/, 3600],
+  [/^(?:d|days?)$/, 86400], [/^(?:w|wk|wks|weeks?)$/, 604800],
+];
+
+/** "5d", "3 days", "12h", "90 min", "2w" as seconds; a bare number is hours. Null when it reads as none. */
+export function queryDuration(text: string): number | null {
+  const match = /^\s*([+-]?\d+(?:[.,]\d+)?)\s*([a-z]*)\s*$/i.exec(text);
+  if (!match) return null;
+  const amount = Number(match[1].replace(",", "."));
+  if (!match[2]) return amount * 3600;
+  const unit = DURATION_UNITS.find(([pattern]) => pattern.test(match[2].toLowerCase()));
+  return unit ? amount * unit[1] : null;
+}
+
+/**
+ * A day, month or year as people type it ("2025-02-18", "2025-02-18 14:00", "2025-02", "2025") as wall-clock ms
+ * [from, to); null when it reads as none.
+ */
+export function queryPeriod(text: string): readonly [number, number] | null {
+  const match = /^\s*(\d{4})(?:-(\d{1,2})(?:-(\d{1,2})(?:[T ](\d{1,2}):(\d{2}))?)?)?\s*$/.exec(text);
+  if (!match) return null;
+  const year = Number(match[1]), month = match[2] ? Number(match[2]) : null, day = match[3] ? Number(match[3]) : null;
+  if (month !== null && (month < 1 || month > 12)) return null;
+  if (day !== null && (day < 1 || day > 31)) return null;
+  if (month === null) return [Date.UTC(year, 0, 1), Date.UTC(year + 1, 0, 1)];
+  if (day === null) return [Date.UTC(year, month - 1, 1), Date.UTC(year, month, 1)];
+  if (match[4] === undefined) return [Date.UTC(year, month - 1, day), Date.UTC(year, month - 1, day + 1)];
+  const from = Date.UTC(year, month - 1, day, Number(match[4]), Number(match[5]));
+  return [from, from + 60000];
+}
+
+/** Whether `text` at `at` starts a column term: a known name, spaces, an operator. */
+function columnAt(text: string, at: number, columns: readonly QueryColumnName[]): { entry: QueryColumnName; op: QueryOp; end: number } | null {
+  const lower = text.toLowerCase();
+  let best: { entry: QueryColumnName; op: QueryOp; end: number } | null = null;
+  for (const entry of columns) {
+    const name = entry.name.toLowerCase();
+    let position: number;
+    if (lower.startsWith(name, at)) position = at + name.length;
+    // A quoted name: "Assignment Group": Network.
+    else if (text[at] === '"' && lower.startsWith(name + '"', at + 1)) position = at + name.length + 2;
+    else continue;
+    while (text[position] === " ") position++;
+    const op = OPS.find((candidate) => text.startsWith(candidate, position));
+    if (!op) continue;
+    if (!best || entry.name.length > best.entry.name.length) best = { entry, op, end: position + op.length };
+  }
+  return best;
+}
+
+/**
+ * The search as terms: words and "quoted phrases" (each must be found; with a minus in front, must not), and column
+ * terms ("Category: VPN", "Amount > 1000"). A column's value runs over several words when together they are a value
+ * of that column ("Assignment Group: Service Desk"), else it is the next word or "quoted words".
+ */
+export function parseCaseQuery(query: string, columns: readonly QueryColumnName[], values?: ColumnValues): ParsedCaseQuery {
+  const terms: QueryTerm[] = [], unknown: string[] = [];
+  let at = 0;
+  const length = query.length;
+  const skipSpace = () => { while (at < length && /\s/.test(query[at])) at++; };
+  const word = (): string => {
+    if (query[at] === '"') {
+      const close = query.indexOf('"', at + 1);
+      const end = close < 0 ? length : close;
+      const text = query.slice(at + 1, end);
+      at = close < 0 ? length : close + 1;
+      return text;
+    }
+    const start = at;
+    while (at < length && !/\s/.test(query[at])) at++;
+    return query.slice(start, at);
+  };
+  skipSpace();
+  while (at < length) {
+    let not = false;
+    if (query[at] === "-" && at + 1 < length && /[\p{L}"]/u.test(query[at + 1])) { not = true; at++; }
+    const column = columnAt(query, at, columns);
+    if (column) {
+      at = column.end;
+      skipSpace();
+      let value: string;
+      const { entry, op } = column;
+      const kind = entry.column.kind;
+      const numeric = kind === "duration" || kind === "events" || kind === "started" || kind === "ended" || (op !== ":" && op !== "=" && op !== "!=");
+      if (query[at] === '"' || numeric || !values) {
+        value = word();
+        // "Started >= 2025-02-18 14:00": the time after the date belongs to it.
+        const time = /^\s+(\d{1,2}:\d{2})(?=\s|$)/.exec(query.slice(at));
+        if ((kind === "started" || kind === "ended") && time && /^\d{4}-\d{1,2}-\d{1,2}$/.test(value)) { value += ` ${time[1]}`; at += time[0].length; }
+      }
+      else {
+        // The longest run of the next words that is a whole value of the column; else the next word.
+        const start = at, known = values(entry.column);
+        const ends: number[] = [];
+        let probe = at;
+        for (let count = 0; count < 8 && probe < length; count++) {
+          if (count > 0 && (query[probe] === '"' || query[probe] === "-" || columnAt(query, probe, columns))) break;
+          while (probe < length && !/\s/.test(query[probe])) probe++;
+          ends.push(probe);
+          while (probe < length && /\s/.test(query[probe])) probe++;
+        }
+        let chosen = ends[0] ?? at;
+        for (let index = ends.length - 1; index > 0; index--) {
+          if (known.has(query.slice(start, ends[index]).toLowerCase())) { chosen = ends[index]; break; }
+        }
+        value = query.slice(start, chosen);
+        at = chosen;
+      }
+      const lower = value.toLowerCase();
+      const whole = !numeric && !!values && values(entry.column).has(lower);
+      const number = entry.column.kind === "duration" ? queryDuration(value) : queryNumber(value);
+      const period = kind === "started" || kind === "ended" ? queryPeriod(value) : undefined;
+      if (value !== "") terms.push({ kind: "column", column: entry.column, name: entry.name, op, value, not, whole, number, ...(period !== undefined ? { period } : {}) });
+    } else {
+      const text = word();
+      // "Categry:VPN" or "Categry: VPN": a name and a colon that is no column of the log.
+      const named = /^([\p{L}][\p{L}\p{N} _-]*):(.*)$/u.exec(text);
+      if (named && !/^\d/.test(named[2]) && columns.length) unknown.push(named[1]);
+      if (text.trim()) terms.push({ kind: "text", text: text.toLowerCase(), not });
+    }
+    skipSpace();
+  }
+  return { terms, unknown };
+}
+
+export interface CaseQueryContext {
+  activities: readonly string[];
+  startSource?: StartSource | null;
+  /** Working hours on: a case's Duration counts working time. */
+  measure?: (start: number, end: number) => number;
+  /** The log's clock: Started / Ended compare the case's times as the log writes them. */
+  clock?: LogClock;
+}
+
+function compare(value: number, op: QueryOp, bound: number): boolean {
+  switch (op) {
+    case ">": return value > bound;
+    case ">=": return value >= bound;
+    case "<": return value < bound;
+    case "<=": return value <= bound;
+    case "!=": return value !== bound;
+    default: return value === bound;
+  }
+}
+
+/** Whether a case's text values (any of them) meet a column term. */
+function textMatch(values: Iterable<string | null | undefined>, term: Extract<QueryTerm, { kind: "column" }>): boolean {
+  const needle = term.value.toLowerCase();
+  const ordered = term.op !== ":" && term.op !== "=" && term.op !== "!=";
+  for (const raw of values) {
+    if (raw === null || raw === undefined || raw === "") continue;
+    if (ordered) {
+      const number = queryNumber(raw);
+      if (number !== null && term.number !== null && compare(number, term.op, term.number)) return true;
+      continue;
+    }
+    const lower = raw.toLowerCase();
+    if (term.op === "!=" ? lower === needle : term.whole || term.number !== null ? lower === needle : lower.includes(needle)) return true;
+  }
+  return false;
+}
+
+function* caseValues(trace: Trace, column: QueryColumn, activities: readonly string[]): Generator<string | null | undefined> {
+  switch (column.kind) {
+    case "case-id": yield trace.case_id; return;
+    case "activity": for (const event of trace.events) yield activities[event.activity]; return;
+    case "resource": for (const event of trace.events) yield event.resource; return;
+    case "attribute":
+      yield trace.attributes?.[column.key];
+      for (const event of trace.events) yield event.attributes?.[column.key];
+      return;
+    default: return;
+  }
+}
+
+/** Whether a case meets one term. `text` is its search text (see caseSearchIndex). */
+export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: CaseQueryContext): boolean {
+  if (term.kind === "text") return text.includes(term.text) !== term.not;
+  let met: boolean;
+  if (term.column.kind === "started" || term.column.kind === "ended") {
+    const span = caseSpan(trace, context.startSource), period = term.period;
+    const sample = trace.events.find((event) => event.timestamp)?.timestamp;
+    const instant = span ? term.column.kind === "started" ? span.first : span.last : null;
+    const wall = instant === null || !period ? null : context.clock && sample ? wallClockMs(timeLike(instant, sample, context.clock)) : instant;
+    if (wall === null || !period) met = false;
+    else switch (term.op) {
+      case ">": met = wall >= period[1]; break;
+      case ">=": met = wall >= period[0]; break;
+      case "<": met = wall < period[0]; break;
+      case "<=": met = wall < period[1]; break;
+      case "!=": met = wall < period[0] || wall >= period[1]; break;
+      default: met = wall >= period[0] && wall < period[1];
+    }
+  } else if (term.column.kind === "duration" || term.column.kind === "events") {
+    if (term.number === null) met = false;
+    else if (term.column.kind === "events") met = compare(trace.events.length, term.op === ":" ? "=" : term.op, term.number);
+    else {
+      const span = caseSpan(trace, context.startSource);
+      const seconds = !span ? null : context.measure && span.last > span.first ? context.measure(span.first, span.last) : (span.last - span.first) / 1000;
+      // "Duration: 5d" reads as at least 5 days.
+      met = seconds !== null && compare(seconds, term.op === ":" || term.op === "=" ? ">=" : term.op, term.number);
+    }
+  } else if (term.op === "!=") met = !textMatch(caseValues(trace, term.column, context.activities), term);
+  else met = textMatch(caseValues(trace, term.column, context.activities), term);
+  return met !== term.not;
+}
+
+const OP_WORDS: Record<QueryOp, string> = { ":": "is", "=": "is", "!=": "is not", ">": "over", ">=": "at least", "<": "under", "<=": "at most" };
+const DATE_WORDS: Record<QueryOp, string> = { ":": "in", "=": "in", "!=": "not in", ">": "after", ">=": "from", "<": "before", "<=": "up to" };
+
+/** What the search understood, in words: "Category is “VPN”, with “high”, without “closed”". Empty for one plain word. */
+export function queryReading(parsed: ParsedCaseQuery): string {
+  const { terms } = parsed;
+  if (!terms.length || (terms.length === 1 && terms[0].kind === "text" && !terms[0].not)) return "";
+  return terms.map((term) => {
+    if (term.kind === "text") return `${term.not ? "without" : "with"} “${term.text}”`;
+    const kind = term.column.kind;
+    if (kind === "started" || kind === "ended") {
+      const day = /^\d{4}-\d{1,2}-\d{1,2}/.test(term.value);
+      const phrase = term.period ? `${kind} ${day && (term.op === ":" || term.op === "=") ? "on" : DATE_WORDS[term.op]} ${term.value}` : `${kind} “${term.value}” (no date: write 2025-02-18, 2025-02 or 2025)`;
+      return term.not ? `not (${phrase})` : phrase;
+    }
+    let op = OP_WORDS[term.op];
+    if ((term.op === ":" || term.op === "=") && kind !== "events" && kind !== "duration" && !term.whole && term.number === null) op = "has";
+    let phrase: string;
+    if (kind === "duration") phrase = `taking ${term.op === ":" || term.op === "=" ? "at least" : op} ${term.value}`;
+    else if (kind === "events") phrase = `${term.op === ":" || term.op === "=" ? "" : `${op} `}${term.value} events`;
+    else phrase = `${term.name} ${op} “${term.value}”`;
+    return term.not ? `not (${phrase})` : phrase;
+  }).join(", ");
+}
+
+/** The indexed cases that meet every term; with a word, the cases whose id has it first (as before). */
+export function findCases<T extends Trace>(index: ReadonlyArray<{ key: number; trace: T; text: string }>, parsed: ParsedCaseQuery,
+  context: CaseQueryContext): Array<{ key: number; trace: T; text: string }> {
+  type Row = { key: number; trace: T; text: string };
+  const { terms } = parsed;
+  if (!terms.length) return index as Row[];
+  const word = terms.find((term): term is Extract<QueryTerm, { kind: "text" }> => term.kind === "text" && !term.not)?.text;
+  const byId: Row[] = [], other: Row[] = [];
+  for (const row of index) {
+    let meets = true;
+    for (const term of terms) if (!caseMeets(row.trace, row.text, term, context)) { meets = false; break; }
+    if (!meets) continue;
+    if (word !== undefined && row.trace.case_id.toLowerCase().includes(word)) byId.push(row);
+    else other.push(row);
+  }
+  return byId.length ? byId.concat(other) : other;
+}

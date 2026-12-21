@@ -86,10 +86,22 @@ std::string two_digits(unsigned value) {
   return (value < 10 ? "0" : "") + std::to_string(value);
 }
 
+// A double as glibc writes "%a" ("0x1.8p+1", "0x1p+0", "-nan"), which the pins
+// were made with: MSVC writes all 13 hex digits ("0x1.8000000000000p+1") and
+// NaN as "-nan(ind)", so the trailing zeros and the brackets go.
 std::string number(double value) {
   char text[64];
   std::snprintf(text, sizeof text, "%a", value);
-  return text;
+  std::string out(text);
+  if (const auto bracket = out.find('('); bracket != std::string::npos) out.erase(bracket);
+  const auto exponent = out.find('p'), dot = out.find('.');
+  if (exponent != std::string::npos && dot != std::string::npos && dot < exponent) {
+    auto end = exponent;
+    while (end > dot + 1 && out[end - 1] == '0') --end;
+    if (end == dot + 1) end = dot;
+    out.erase(end, exponent - end);
+  }
+  return out;
 }
 
 enum class Labels { kText, kNumbers, kEmpty, kMissing };

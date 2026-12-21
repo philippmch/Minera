@@ -33,6 +33,15 @@ export interface CaseTableOptions {
   endings?: ReadonlyMap<string, CaseEnding>;
   /** The sheet's name. */
   name?: string;
+  /** Round LM-C54: the columns left out (by header; Case ID always stays). */
+  hidden?: ReadonlySet<string>;
+  /** Round LM-C54: steps whose time is a column each: when the case first reached it, and how long after its start. */
+  steps?: readonly string[];
+}
+
+/** Round LM-C54: the headers of a step's two columns. */
+export function stepHeaders(step: string, working: boolean): [string, string] {
+  return [`${step} at`, `${working ? "Working hours" : "Hours"} to ${step}`];
 }
 
 /**
@@ -94,15 +103,22 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
   const eventKeys = perCaseEventKeys(traces, skip);
   const hasResource = traces.some((trace) => trace.events.some((event) => event.resource));
   const hasEndings = !!endings && endings.size > 0;
+  // Round LM-C54: the steps asked for that the log has, each with its first time and the hours from the case's start.
+  const stepIndex = new Map(activities.map((name, index) => [name, index] as const));
+  const steps = (options.steps ?? []).filter((step) => stepIndex.has(step));
   const columns: SheetColumn[] = [
     { header: "Case ID" }, { header: "Started", kind: "date" }, { header: "Ended", kind: "date" },
     { header: "Duration (hours)", kind: "hours" },
     ...(measure ? [{ header: "Working hours", kind: "hours" as const }] : []),
     { header: "Events", kind: "count" }, { header: "First step" }, { header: "Last step" }, { header: "Path" },
+    ...steps.flatMap((step) => { const [at, to] = stepHeaders(step, !!measure); return [{ header: at, kind: "date" as const }, { header: to, kind: "hours" as const }]; }),
     ...(hasResource ? [{ header: "Resources" }] : []),
     ...(hasEndings ? [{ header: "Cut short" }] : []),
     ...ownKeys.map((header) => ({ header })), ...eventKeys.map((header) => ({ header })),
   ];
+  const hidden = options.hidden;
+  const kept = columns.map((column, index) => index === 0 || !hidden?.has(column.header));
+  const allKept = kept.every(Boolean);
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {
       const events = trace.events, span = caseSpan(trace, startSource);
@@ -123,6 +139,16 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
       row.push(events.length, firstIndex >= 0 ? activities[events[firstIndex].activity] ?? "" : null,
         lastIndex >= 0 ? activities[events[lastIndex].activity] ?? "" : null,
         events.map((event) => activities[event.activity] ?? "").join(" → "));
+      for (const step of steps) {
+        const wanted = stepIndex.get(step)!;
+        let reached = NaN;
+        for (let index = 0; index < events.length; index++) {
+          if (events[index].activity === wanted && !Number.isNaN(at[index]) && !(at[index] >= reached)) reached = at[index];
+        }
+        if (Number.isNaN(reached)) { row.push(null, null); continue; }
+        const from = span?.first ?? reached;
+        row.push(dateCell(reached, sample, clock), hours(reached > from ? (measure ? measure(from, reached) : (reached - from) / 1000) : 0));
+      }
       if (hasResource) {
         const who = new Set<string>();
         for (const event of events) if (event.resource) who.add(event.resource);
@@ -131,8 +157,8 @@ export function caseTable(traces: readonly Trace[], options: CaseTableOptions): 
       if (hasEndings) { const ending = endings!.get(trace.case_id); row.push(ending ? CASE_ENDING_TEXT[ending] : null); }
       for (const key of ownKeys) row.push(attributeCell(trace.attributes?.[key]));
       for (const key of eventKeys) row.push(attributeCell(firstValue(trace, key)));
-      yield row;
+      yield allKept ? row : row.filter((_, index) => kept[index]);
     }
   }
-  return { name: options.name ?? "Cases", columns, rows: { [Symbol.iterator]: rows }, size: traces.length };
+  return { name: options.name ?? "Cases", columns: allKept ? columns : columns.filter((_, index) => kept[index]), rows: { [Symbol.iterator]: rows }, size: traces.length };
 }
