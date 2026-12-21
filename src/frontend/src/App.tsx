@@ -1205,7 +1205,7 @@ export default function App() {
   const [mapPerformance, setMapPerformance] = useState(false);
   const mapWorking = useMapWorking(data, mapActivities?.hidden, mapPerformance);
 
-  const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
+  const renderActiveSource = () => <main className="layout-log active-mining-source-workspace">{error&&<div className="error-banner" role="alert">{error}</div>}{exactInspection&&<details><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}<ActiveMiningSource source={source} initialFile={pendingSourceFile} data={data} outcome={sourceOutcome} available={sourceAvailable} mining={mining} onOpen={(file,options)=>{loadFile(file,undefined,undefined,options);setTool("active-source");}} onOpenLog={(file,options)=>loadFile(file,undefined,undefined,options)} onCancel={cancelSourceLoad}/>{source&&<QueryWorkspace key={cacheGeneration.current} data={data} sourceId={source.source_id} dataset={source.file.name} sourceOptions={{miningInputShape:source.shape,miningSelectors:source.selectors}} available={sourceAvailable} mining={mining} onOpenFiltered={(file,options)=>loadFile(file,undefined,undefined,options)}/>}</main>;
   const closeTool = () => setTool(null);
   const openTool = (id: ToolId) => { setTool(id); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
   // "Simulate this model" on Model files and the soundness check: Monte Carlo opens with that model.
@@ -1752,7 +1752,7 @@ export default function App() {
       {shownTab === "dotted" && (
         <main className="layout-log">
           <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} busy={mining} />
-          <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} busy={mining} />
+          <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining} />
           <PerformanceSpectrumView data={data} />
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>

@@ -141,3 +141,53 @@ export function sessionQueryRoles(data: { active_source?: { source_selectors?: P
   const text = (key: string) => { const value = selectors[key]; return typeof value === "string" && value.trim() !== "" ? value : undefined; };
   return { case: text("case_id_key"), activity: text("activity_key"), timestamp: text("timestamp_key"), resource: text("resource_key") };
 }
+
+/** Round LM-C48: what "between two days" looks at: the case's first event, its last, or any day it was open. */
+export type CaseTimeFrame = "start" | "end" | "open";
+
+/** Round LM-C48: a time column's day as written on the log's own clock ("2024-03-01" of "2024-03-01T11:13:00+01:00"). */
+const dayOf = (expression: string) => `substr(CAST(${expression} AS TEXT), 1, 10)`;
+
+/** Round LM-C48: the first and last day of the log's time column, for the time frame's defaults. */
+export function logDaysSql(roles: QueryRoles, table: string): string | null {
+  if (!roles.timestamp) return null;
+  const t = quoteName(roles.timestamp);
+  return `SELECT ${dayOf(`MIN(${t})`)} AS first_day, ${dayOf(`MAX(${t})`)} AS last_day\nFROM ${quoteName(table)}\nWHERE ${t} IS NOT NULL AND ${t} <> ''`;
+}
+
+/** Round LM-C48: a day typed as YYYY-MM-DD (what a date input gives), or null. */
+export function queryDay(text: string): string | null {
+  const day = text.trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
+}
+
+/**
+ * Round LM-C48: every event of the cases that start (or end, or are open) between two days, both included, on the
+ * log's own clock; either day may be left empty. Without a case column, the events on those days.
+ */
+export function casesInTimeFrameSql(roles: QueryRoles, table: string, from: string, to: string, frame: CaseTimeFrame = "start"): string | null {
+  if (!roles.timestamp) return null;
+  const low = queryDay(from), high = queryDay(to);
+  if ((from.trim() && !low) || (to.trim() && !high) || (!low && !high)) return null;
+  const t = quoteName(roles.timestamp), from_ = quoteName(table);
+  const bounds = (expression: string, side: "low" | "high" | "both") => [
+    ...(low && side !== "high" ? [`${expression} >= ${quoteText(low)}`] : []),
+    ...(high && side !== "low" ? [`${expression} <= ${quoteText(high)}`] : [])];
+  if (!roles.case) return `SELECT *\nFROM ${from_}\nWHERE ${bounds(dayOf(t), "both").join(" AND ")}`;
+  const c = quoteName(roles.case);
+  const tests = frame === "open"
+    ? [...bounds(dayOf(`MAX(${t})`), "low"), ...bounds(dayOf(`MIN(${t})`), "high")]
+    : bounds(dayOf(`${frame === "start" ? "MIN" : "MAX"}(${t})`), "both");
+  return `SELECT *\nFROM ${from_}\nWHERE ${c} IN (${timeFrameCases(c, t, from_, tests)})`;
+}
+
+const timeFrameCases = (c: string, t: string, from: string, tests: string[]) => `SELECT ${c} FROM ${from} WHERE ${t} IS NOT NULL AND ${t} <> '' GROUP BY ${c} HAVING ${tests.join(" AND ")}`;
+
+/** Round LM-C48: how many cases (or events) `casesInTimeFrameSql` keeps, for the row to say before it runs. */
+export function timeFrameCountSql(roles: QueryRoles, table: string, from: string, to: string, frame: CaseTimeFrame = "start"): string | null {
+  const sql = casesInTimeFrameSql(roles, table, from, to, frame);
+  if (!sql || !roles.timestamp) return null;
+  if (!roles.case) return sql.replace(/^SELECT \*/, "SELECT COUNT(*) AS events");
+  const inner = sql.slice(sql.indexOf(" IN (") + 5, -1);
+  return `SELECT COUNT(*) AS cases\nFROM (${inner})`;
+}

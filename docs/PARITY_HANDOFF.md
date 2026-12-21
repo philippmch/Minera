@@ -17007,6 +17007,66 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C48, the import/filter/statistics/export line after LM-C47 (run
+beside ME), walked with Playwright on 3,000 and 12,000 invoices
+(gen48.py: "Rechnung,Schritt,Zeitpunkt,Bearbeiter,Team,Priorität,Betrag",
+payment runs on Fridays, none over Christmas, "Rückfrage" loops mostly in
+Team West) and on LM-C45's messy45.xes:
+
+- The dotted chart could only colour dots by step and only put the cases in
+  start order on a calendar axis, so "which team is slow", "who works when"
+  and "how long until payment" could not be read from it. It now has three
+  pickers above the plot:
+  - "Colour by": Step, Resource, or any case or event attribute with 2 to 60
+    values (`dottedColorColumns`; dates and times left out, a column the case
+    and its events both hold offered once, as the case's). The eight most
+    frequent values get the colour-blind-safe set as steps did, the rest
+    grey ("4 other values"); an event without a value reads "(none)". Keys
+    go by the values' sorted order (`dottedKeys`), so a value keeps its
+    colour when the rows are reordered.
+  - "Cases by": when they started (as before), how long they took (longest
+    on top) or when they ended.
+  - "Time": by date, or since each case started (axis "start · +14.6d ·
+    …"), which lines every case up at its start; the drag-a-time-frame pick
+    is offered on dates only.
+- Picking a legend entry shows "Team “West”: 7,756 events in 1,294 of 3,000
+  cases" with "Keep these 1,294 cases" / "Leave them out": a step through
+  the Cases by attribute step filter (`valueStep`), a resource through the
+  Resources view's Keep (LM-C45), an attribute's value through the
+  attribute filter (case or event level). The picked colour's dots are
+  drawn over the grey ones in the SVG too (the image already did). The
+  pickers stay as they were after the re-mine.
+- The case under the pointer is named below the plot ("Case R01517: 13
+  events, 2024-11-13 07:44 to 2025-01-10 14:00 (58.3d)") with a dashed line
+  across its row.
+- The Query page has "Keep cases that start / end / are open between [day]
+  and [day]" (`QueryTimeStarter`, `casesInTimeFrameSql`): the days start as
+  the log's first and last day (one MIN/MAX query), either may be left
+  empty, both are included, and they are compared with the time column's
+  day as the log writes it (`substr(CAST(MIN(t) AS TEXT), 1, 10)`, so an
+  XES "+01:00" time counts on its own clock). The button says how many
+  cases the days hold before it runs ("Show these 530 cases", a COUNT a
+  quarter second after the days change). Without a case column it keeps the
+  events on those days. The Query page opened from the source page now also
+  gets the log's columns (case, step, time) from the open.
+
+Counts (all as the source counts): Team West 1,294 cases / 7,756 events;
+then "Rückfrage" left out 425 → 869; then "Wolf" kept 475; each re-mine
+~2.6 s. Invoices started in October 2024: 530, ended 495, open 700, started
+from October on 2,545; messy45.xes in April 2024: 229 / 237 / 249 / 1,764.
+On 12,000 invoices (67,628 events, drawn as one image) a colouring, order
+or time switch redraws in 0.23-0.4 s.
+
+Checks: new `tests/usability-lmc48.test.ts`; vitest 11,528/11,528 and tsc.
+No C++ change. Harness: `review-harness/round-lm-c48/round-lm-c48.tgz`
+(gen48.py, walk48.js: colourings, orders, relative time, hover, Keep /
+Leave out on Team, step and resource; walk48b.js: the 12,000-invoice image;
+walk48q.js FILE FROM TO: the Query page's time frame).
+
+Ideas for LM-C49: a click on the dotted chart's case under the pointer
+opening that case in the Event log; Work over time split by the same
+"Colour by" columns.
+
 Round LM-C47, the import/filter/statistics/export line after LM-C46 (run
 beside ME), walked with Playwright on LM-C45's 2,000 orders (messy45.csv
 and messy45.xes: a Bearbeiter per step, Region written "Nord", "nord",

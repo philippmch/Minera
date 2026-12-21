@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type MineraExport, numberFormat } from "../types";
-import { buildDottedChart, type DottedChart } from "../dotted-chart";
+import { buildDottedChart, parseInstant, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
+import type { AttributeValueRow, BreakdownFilterRequest } from "../attribute-breakdown";
+import { formatDuration } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { clockCaption, clockDay, clockInputValue, clockText, dataClock, wallInputWithOffset } from "../log-clock";
@@ -33,10 +35,13 @@ export interface DottedPalette {
   other: { events: number; steps: number };
 }
 
-/** Colours by event count: the most frequent steps first, ties by first appearance. */
-export function dottedPalette(chart: DottedChart): DottedPalette {
+/**
+ * Colours by event count: the most frequent steps first, ties by first appearance. Round LM-C48: `keys` colours by
+ * something else (a resource, an attribute's value), one key per plotted event.
+ */
+export function dottedPalette(chart: DottedChart, keys?: ArrayLike<number>): DottedPalette {
   const counts = new Map<number, number>();
-  for (const event of chart.events) counts.set(event.activity, (counts.get(event.activity) ?? 0) + 1);
+  chart.events.forEach((event, i) => { const key = keys ? keys[i] : event.activity; counts.set(key, (counts.get(key) ?? 0) + 1); });
   const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   const legend = ranked.slice(0, DOTTED_COLORED_STEPS);
   const colors = new Map(legend.map(([id], i) => [id, OBJECT_TYPE_COLORS[i]] as [number, string]));
@@ -62,43 +67,44 @@ export const DOTTED_SVG_LIMIT = 20_000;
 const DOT_RADIUS = 1.5;
 const DOT_OPACITY = 0.78;
 
-/** The plot's height and the mapping of an event to its dot's centre. */
-function dottedGeometry(chart: DottedChart) {
-  const span = Math.max(1, chart.maxTime - chart.minTime);
+/** The plot's height and the mapping of an event to its dot's centre; Round LM-C48: `relative` places it by the time since its case started. */
+function dottedGeometry(chart: DottedChart, relative = false) {
+  const span = Math.max(1, relative ? chart.maxOffset ?? 0 : chart.maxTime - chart.minTime);
   const plotW = WIDTH - 2 * PAD;
   const plotH = Math.min(
     MAX_PLOT_HEIGHT,
     Math.max(MIN_PLOT_HEIGHT, chart.rowCount * ROW_STEP),
   );
   const height = plotH + 2 * PAD;
-  const x = (time: number) => PAD + ((time - chart.minTime) / span) * plotW;
+  const x = (time: number) => PAD + ((time - (relative ? 0 : chart.minTime)) / span) * plotW;
   const y = (row: number) =>
     PAD + (chart.rowCount <= 1 ? plotH / 2 : (row / (chart.rowCount - 1)) * plotH);
-  return { height, x, y };
+  const at = (event: { time: number; offset?: number }) => x(relative ? event.offset ?? 0 : event.time);
+  return { height, x, y, at, plotH };
 }
 
 /**
  * The dots of a large chart as a PNG data URL: undefined while it is drawn,
  * null when this browser could not draw it.
  */
-function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | null, focus: number | null): string | null | undefined {
-  const [image, setImage] = useState<{ chart: DottedChart; focus: number | null; url: string | null } | null>(null);
+function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | null, focus: number | null, keys: Int32Array | null = null, relative = false): string | null | undefined {
+  const [image, setImage] = useState<{ chart: DottedChart; palette: DottedPalette; focus: number | null; relative: boolean; url: string | null } | null>(null);
   useEffect(() => {
     if (!chart || !palette || typeof document === "undefined") return;
-    const { height, x, y } = dottedGeometry(chart);
+    const { height, at, y } = dottedGeometry(chart, relative);
     const scale = 2;
     const canvas = document.createElement("canvas");
     canvas.width = WIDTH * scale;
     canvas.height = Math.ceil(height * scale);
     const context = canvas.getContext("2d");
-    if (!context) { setImage({ chart, focus, url: null }); return; }
+    if (!context) { setImage({ chart, palette, focus, relative, url: null }); return; }
     context.scale(scale, scale);
     context.globalAlpha = DOT_OPACITY;
     // One path per colour: hundreds of thousands of separate fills are slow.
     // Muted dots first, so the focused step draws on top.
     const byColor = new Map<string, number[]>();
     chart.events.forEach((event, index) => {
-      const color = dotColor(palette, event.activity, focus);
+      const color = dotColor(palette, keys ? keys[index] : event.activity, focus);
       const list = byColor.get(color);
       if (list) list.push(index); else byColor.set(color, [index]);
     });
@@ -108,7 +114,7 @@ function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | nul
       context.beginPath();
       for (const index of indices) {
         const event = chart.events[index];
-        const cx = x(event.time), cy = y(event.row);
+        const cx = at(event), cy = y(event.row);
         context.moveTo(cx + DOT_RADIUS, cy);
         context.arc(cx, cy, DOT_RADIUS, 0, 2 * Math.PI);
       }
@@ -116,9 +122,9 @@ function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | nul
     }
     let url: string | null;
     try { url = canvas.toDataURL("image/png"); } catch { url = null; }
-    setImage({ chart, focus, url });
-  }, [chart, palette, focus]);
-  return chart && image?.chart === chart && image.focus === focus ? image.url : undefined;
+    setImage({ chart, palette, focus, relative, url });
+  }, [chart, palette, focus, keys, relative]);
+  return chart && image?.chart === chart && image.palette === palette && image.focus === focus && image.relative === relative ? image.url : undefined;
 }
 
 /**
@@ -162,23 +168,66 @@ interface DottedChartViewProps {
    * the Filters panel's time frame (From/To on the log's clock) and what it keeps.
    */
   onKeep?: (from: string, to: string, mode: TimeFilterMode) => void;
+  /** Round LM-C48: keep or leave out the cases of a picked legend entry: a step or an attribute's value. */
+  onFilter?: (request: BreakdownFilterRequest) => void;
+  /** Round LM-C48: keep or leave out the cases a resource worked on (the Resources view's Keep). */
+  onKeepResource?: (name: string, keep: boolean) => void;
   busy?: boolean;
 }
 
-export function DottedChartView({ data, onKeep, busy = false }: DottedChartViewProps) {
+/** Round LM-C48: a colouring's id for the picker. */
+const colorId = (by: DottedColorBy) => by.kind === "step" || by.kind === "resource" ? by.kind : `${by.kind}\u0000${by.key}`;
+
+/** Round LM-C48: the legend entry's cases in words, and what keeps them ("cases through “Rückfrage”"). */
+export function dottedEntryText(by: DottedColorBy, label: string): string {
+  if (by.kind === "step") return `cases through “${label}”`;
+  if (by.kind === "resource") return `cases “${label}” worked on`;
+  return `cases with ${by.key} “${label}”`;
+}
+
+/** Round LM-C48: the events and cases (rows) of one colour key. */
+export function dottedKeyCounts(chart: Pick<DottedChart, "events">, keys: ArrayLike<number>, key: number): { events: number; cases: number } {
+  const rows = new Set<number>();
+  let events = 0;
+  chart.events.forEach((event, i) => { if (keys[i] === key) { events++; rows.add(event.row); } });
+  return { events, cases: rows.size };
+}
+
+const ORDERS: Array<[DottedOrder, string]> = [["start", "when they started"], ["duration", "how long they took"], ["end", "when they ended"]];
+
+export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy = false }: DottedChartViewProps) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
-  const chart = useMemo(() => buildDottedChart(traces), [traces]);
+  // Round LM-C48: rows by start, length or end; time as dates or since each case started; dots coloured by a column.
+  const [order, setOrder] = useState<DottedOrder>("start");
+  const [relative, setRelative] = useState(false);
+  const chart = useMemo(() => buildDottedChart(traces, order), [traces, order]);
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
-  const palette = useMemo(() => dottedPalette(chart), [chart]);
+  const columns = useMemo(() => dottedColorColumns(traces), [traces]);
+  const [colorBy, setColorBy] = useState("step");
+  const column = columns.find((entry) => colorId(entry.by) === colorBy) ?? columns[0];
+  const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
+  const coloring = useMemo(() => dottedKeys(chart, traces, column.by, activityNames), [chart, traces, column, activityNames]);
+  const palette = useMemo(() => dottedPalette(chart, coloring.keys), [chart, coloring]);
   const [focus, setFocus] = useState<number | null>(null);
-  useEffect(() => setFocus(null), [chart]);
+  useEffect(() => setFocus(null), [traces, colorBy]);
   const raster = chart.events.length > DOTTED_SVG_LIMIT;
-  const image = useDottedRaster(raster ? chart : null, palette, focus);
+  const image = useDottedRaster(raster ? chart : null, palette, focus, coloring.keys, relative);
   // Round LM-C6: a press and drag across the dots picks a time frame (shares of the plot's width).
   const [picked, setPicked] = useState<readonly [number, number] | null>(null);
   const dragging = useRef(false);
-  useEffect(() => setPicked(null), [chart]);
+  useEffect(() => setPicked(null), [chart, relative]);
+  // Round LM-C48: the case under the pointer.
+  const [hoverRow, setHoverRow] = useState<number | null>(null);
+  useEffect(() => setHoverRow(null), [chart]);
+  // A picked colour's dots are drawn after the muted ones, so none hides under grey (the image does the same).
+  const drawOrder = useMemo(() => {
+    const all = chart.events.map((_, i) => i);
+    if (raster || focus === null) return all;
+    const muted = (i: number) => dotColor(palette, coloring.keys[i], focus) === MUTED_COLOR;
+    return [...all.filter(muted), ...all.filter((i) => !muted(i))];
+  }, [chart, raster, focus, palette, coloring]);
+  const focused = useMemo(() => focus === null || focus === OTHER_STEPS ? null : dottedKeyCounts(chart, coloring.keys, focus), [chart, coloring, focus]);
 
   if (load.status === "loading" || load.status === "error" || (load.status === "unavailable" && !!data.trace_summary)) {
     return (
@@ -205,33 +254,41 @@ export function DottedChartView({ data, onKeep, busy = false }: DottedChartViewP
     );
   }
 
-  const { height, x, y } = dottedGeometry(chart);
+  const { height, at, y, plotH } = dottedGeometry(chart, relative);
   const day = (time: number) => clockDay(clock, time);
+  const pickable = onKeep && !relative ? onKeep : undefined;
   const shareAt = (event: ReactPointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     const svgX = box.width > 0 ? ((event.clientX - box.left) / box.width) * WIDTH : PAD;
     return (svgX - PAD) / (WIDTH - 2 * PAD);
   };
-  const press = onKeep ? (event: ReactPointerEvent<SVGSVGElement>) => {
+  const rowAt = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.height <= 0) return null;
+    const svgY = ((event.clientY - box.top) / box.height) * height;
+    const row = chart.rowCount <= 1 ? 0 : Math.round(((svgY - PAD) / plotH) * (chart.rowCount - 1));
+    return Math.min(chart.rowCount - 1, Math.max(0, row));
+  };
+  const press = pickable ? (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
     const share = Math.min(1, Math.max(0, shareAt(event)));
     dragging.current = true;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     setPicked([share, share]);
   } : undefined;
-  const move = onKeep ? (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (!dragging.current) return;
+  const move = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (!dragging.current) { setHoverRow(rowAt(event)); return; }
     const share = Math.min(1, Math.max(0, shareAt(event)));
     setPicked(current => current ? [current[0], share] : [share, share]);
-  } : undefined;
-  const release = onKeep ? () => {
+  };
+  const release = pickable ? () => {
     if (!dragging.current) return;
     dragging.current = false;
     // A click (no real drag) lets the pick go.
     // A new tuple, so the pick shows even when the last move left it as it was.
     setPicked(current => current && Math.abs(current[1] - current[0]) * (WIDTH - 2 * PAD) >= 3 ? [current[0], current[1]] : null);
   } : undefined;
-  const pick = picked && !dragging.current && onKeep ? (() => {
+  const pick = picked && !dragging.current && pickable ? (() => {
     // Whole minutes, as the time frame goes to the Filters panel, so the counts are what it keeps.
     const low = Math.floor(dottedTimeAt(chart, Math.min(...picked)) / 60_000) * 60_000;
     const high = Math.ceil(dottedTimeAt(chart, Math.max(...picked)) / 60_000) * 60_000;
@@ -239,6 +296,25 @@ export function DottedChartView({ data, onKeep, busy = false }: DottedChartViewP
     const from = clockInputValue(clock, low, "down"), to = clockInputValue(clock, high, "up");
     return { counts, from, to, label: `${clockText(clock, low, "minute")} to ${clockText(clock, high, "minute")}` };
   })() : null;
+  const hovered = hoverRow !== null && !pick ? (() => {
+    const trace = traces[chart.rowTraces?.[hoverRow] ?? -1];
+    if (!trace) return null;
+    let first = Infinity, last = -Infinity;
+    for (const event of trace.events) { const time = parseInstant(event.timestamp); if (time !== null) { first = Math.min(first, time); last = Math.max(last, time); } }
+    return `Case ${trace.case_id}: ${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})`;
+  })() : null;
+  const by = column.by;
+  const valueWord = by.kind === "step" ? "step" : "value";
+  const focusLabel = focus === null || focus === OTHER_STEPS ? null : coloring.labels[focus] ?? null;
+  const keepable = focusLabel !== null && focusLabel !== DOTTED_NONE && (by.kind === "resource" ? !!onKeepResource : !!onFilter);
+  const sendKeep = (keep: boolean) => {
+    if (focusLabel === null || !focused) return;
+    if (by.kind === "resource") { onKeepResource?.(focusLabel, keep); return; }
+    const row: AttributeValueRow = { label: focusLabel, value: focusLabel, cases: focused.cases, events: focused.events, median: null, mean: null };
+    if (by.kind === "step") onFilter?.({ key: "concept:name", level: "event", keep, row, shown: traces, valueStep: focus! });
+    else onFilter?.({ key: by.key, level: by.kind, keep, row, shown: traces });
+  };
+  const nameOf = (key: number) => by.kind === "step" ? data.activities[key]?.name ?? `Activity ${key}` : coloring.labels[key] ?? "";
 
   return (
     <section className="panel reveal dotted-panel">
@@ -246,52 +322,80 @@ export function DottedChartView({ data, onKeep, busy = false }: DottedChartViewP
         <h2>Dotted Chart</h2>
         <span className="panel-meta">
           {numberFormat.format(chart.rowCount)} cases ·{" "}
-          {numberFormat.format(chart.events.length)} events · sorted by start · {clockCaption(clock)}
+          {numberFormat.format(chart.events.length)} events · {relative ? "time since each case started" : clockCaption(clock)}
         </span>
       </div>
+      <div className="dotted-controls">
+        <label>Colour by{" "}
+          <select aria-label="Colour by" value={colorId(by)} onChange={(event) => setColorBy(event.target.value)}>
+            {columns.map((entry) => <option key={colorId(entry.by)} value={colorId(entry.by)}>{entry.label}{entry.values ? ` (${entry.values} values)` : ""}</option>)}
+          </select>
+        </label>
+        <label>Cases by{" "}
+          <select aria-label="Cases by" value={order} onChange={(event) => setOrder(event.target.value as DottedOrder)}>
+            {ORDERS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+          </select>
+        </label>
+        <label>Time{" "}
+          <select aria-label="Time" value={relative ? "relative" : "date"} onChange={(event) => setRelative(event.target.value === "relative")}>
+            <option value="date">by date</option>
+            <option value="relative">since each case started</option>
+          </select>
+        </label>
+      </div>
       <svg
-        className={onKeep ? "dotted-chart dotted-pickable" : "dotted-chart"}
+        className={pickable ? "dotted-chart dotted-pickable" : "dotted-chart"}
         viewBox={`0 0 ${WIDTH} ${height}`}
         role="img"
-        aria-label="Events plotted over time, one row per case"
+        aria-label={`Events plotted over ${relative ? "the time since each case started" : "time"}, one row per case, ${order === "duration" ? "the longest on top" : order === "end" ? "the first to end on top" : "the first to start on top"}`}
         onPointerDown={press}
         onPointerMove={move}
         onPointerUp={release}
         onPointerCancel={release}
+        onPointerLeave={() => setHoverRow(null)}
       >
         {raster
           ? image && <image href={image} x={0} y={0} width={WIDTH} height={height} preserveAspectRatio="none" />
-          : chart.events.map((event, i) => (
-              <circle
-                key={i}
-                cx={x(event.time).toFixed(1)}
-                cy={y(event.row).toFixed(1)}
-                r={DOT_RADIUS}
-                fill={dotColor(palette, event.activity, focus)}
-                fillOpacity={DOT_OPACITY}
-              />
-            ))}
+          : drawOrder.map((i) => {
+              const event = chart.events[i];
+              return (
+                <circle
+                  key={i}
+                  cx={at(event).toFixed(1)}
+                  cy={y(event.row).toFixed(1)}
+                  r={DOT_RADIUS}
+                  fill={dotColor(palette, coloring.keys[i], focus)}
+                  fillOpacity={DOT_OPACITY}
+                />
+              );
+            })}
+        {hoverRow !== null && !pick && !dragging.current && (
+          <line className="dotted-hover" x1={PAD} x2={WIDTH - PAD} y1={y(hoverRow)} y2={y(hoverRow)} />
+        )}
         {picked && (
           <rect className="work-selection" x={PAD + Math.min(...picked) * (WIDTH - 2 * PAD)} y={0}
             width={Math.max(1, Math.abs(picked[1] - picked[0]) * (WIDTH - 2 * PAD))} height={height} />
         )}
       </svg>
       <div className="dotted-axis">
-        {[0, 0.25, 0.5, 0.75, 1].map((share) => day(chart.minTime + share * (chart.maxTime - chart.minTime)))
+        {[0, 0.25, 0.5, 0.75, 1].map((share) => relative
+            ? share === 0 ? "start" : `+${formatDuration((share * (chart.maxOffset ?? 0)) / 1000)}`
+            : day(chart.minTime + share * (chart.maxTime - chart.minTime)))
           .filter((label, i, all) => i === 0 || label !== all[i - 1])
           .map((label, i) => <span key={i}>{label}</span>)}
       </div>
-      {onKeep && !pick && <p className="work-readout">Press and drag across the dots to keep only that time.</p>}
-      {pick && onKeep && (
+      {hovered && <p className="work-readout dotted-hover-readout" role="status">{hovered}</p>}
+      {pickable && !pick && !hovered && <p className="work-readout">Press and drag across the dots to keep only that time.</p>}
+      {pick && pickable && (
         <div className="work-pick" role="region" aria-label="Picked time frame">
           <p>
             <strong>{pick.label}</strong>: {counted(pick.counts.events, "event")}, {counted(pick.counts.touching, "case")} active
             {pick.counts.inside !== pick.counts.touching ? <> ({numberFormat.format(pick.counts.inside)} of them started and finished in it)</> : null}.
           </p>
           <div className="query-actions">
-            <button className="btn-open" disabled={busy || pick.counts.touching === 0} onClick={() => onKeep(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "traces_intersecting")}
+            <button className="btn-open" disabled={busy || pick.counts.touching === 0} onClick={() => pickable(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "traces_intersecting")}
               title="Keep every case with an event in this time frame, with all its events">Keep the {numberFormat.format(pick.counts.touching)} cases active in it</button>
-            <button className="btn-ghost" disabled={busy || pick.counts.events === 0} onClick={() => onKeep(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "events")}
+            <button className="btn-ghost" disabled={busy || pick.counts.events === 0} onClick={() => pickable(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "events")}
               title="Keep only the events in this time frame (cases are cut at its edges)">Keep only the events in it</button>
             <button className="btn-ghost" onClick={() => setPicked(null)}>Clear</button>
           </div>
@@ -306,26 +410,42 @@ export function DottedChartView({ data, onKeep, busy = false }: DottedChartViewP
               : `Drawing ${numberFormat.format(chart.events.length)} events…`}
         </p>
       )}
-      <ul className="dotted-legend" aria-label="Steps by colour; click one to show it alone">
+      <ul className="dotted-legend" aria-label={`${column.label} by colour; click one to show it alone`}>
         {palette.legend.map(([id, events]) => (
           <li key={id}>
             <button type="button" className={focus === id ? "dotted-key on" : "dotted-key"} aria-pressed={focus === id}
-              onClick={() => setFocus(focus === id ? null : id)} title={`${numberFormat.format(events)} events; click to show only this step`}>
+              onClick={() => setFocus(focus === id ? null : id)} title={`${numberFormat.format(events)} events; click to show only this ${valueWord}`}>
               <i style={{ background: palette.colors.get(id) }} />
-              {data.activities[id]?.name ?? `Activity ${id}`}
+              {nameOf(id)}
             </button>
           </li>
         ))}
         {palette.other.steps > 0 && (
           <li>
             <button type="button" className={focus === OTHER_STEPS ? "dotted-key on" : "dotted-key"} aria-pressed={focus === OTHER_STEPS}
-              onClick={() => setFocus(focus === OTHER_STEPS ? null : OTHER_STEPS)} title={`${numberFormat.format(palette.other.events)} events; click to show only these steps`}>
+              onClick={() => setFocus(focus === OTHER_STEPS ? null : OTHER_STEPS)} title={`${numberFormat.format(palette.other.events)} events; click to show only these ${valueWord}s`}>
               <i style={{ background: OTHER_COLOR }} />
-              {numberFormat.format(palette.other.steps)} other {palette.other.steps === 1 ? "step" : "steps"}
+              {numberFormat.format(palette.other.steps)} other {palette.other.steps === 1 ? valueWord : `${valueWord}s`}
             </button>
           </li>
         )}
       </ul>
+      {focused && focusLabel !== null && (
+        <div className="dotted-focus" role="region" aria-label="Picked colour">
+          <p>
+            <strong>{by.kind === "step" ? `“${focusLabel}”` : focusLabel === DOTTED_NONE ? `No ${column.label.toLowerCase() === "resource" ? "resource" : column.label}` : `${column.label} “${focusLabel}”`}</strong>:{" "}
+            {counted(focused.events, "event")} in {numberFormat.format(focused.cases)} of {counted(chart.rowCount, "case")}.
+          </p>
+          {keepable && (
+            <div className="query-actions">
+              <button className="btn-open" disabled={busy} onClick={() => sendKeep(true)} title={`Keep only the ${dottedEntryText(by, focusLabel)}`}
+                aria-label={`Keep the ${dottedEntryText(by, focusLabel)}`}>Keep these {numberFormat.format(focused.cases)} cases</button>
+              <button className="btn-ghost" disabled={busy || focused.cases >= chart.rowCount} onClick={() => sendKeep(false)} title={`Leave out the ${dottedEntryText(by, focusLabel)}`}
+                aria-label={`Leave out the ${dottedEntryText(by, focusLabel)}`}>Leave them out</button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

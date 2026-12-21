@@ -11,6 +11,7 @@ import { explainQueryError,requestLogQuerySchema,requestLogQuery,requestQueryFil
 import { downloadModelJson } from "../model-view-data";
 import type {MiningInputOptions} from "../active-mining-source";
 import {QueryValueStarter} from "./QueryValueStarter";
+import {QueryTimeStarter} from "./QueryTimeStarter";
 import {sessionQueryRoles,queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName} from "../query-starters";
 
 export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mining,onOpenFiltered}:{data?:MineraExport|null;sourceId?:string;dataset?:string;sourceOptions?:MiningInputOptions;available:boolean;mining:boolean;onOpenFiltered:(file:File,options?:MiningInputOptions)=>void}){
@@ -55,6 +56,7 @@ export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mi
     {starters.length>0&&<div className="query-starter-row"><span>Ask</span>{starters.map(item=><button key={item.id} type="button" className="btn-ghost" onClick={()=>ask(item.sql)}>{item.label}</button>)}</div>}
     {roles.case&&roles.activity&&activityNames.length>0&&<div className="query-starter-row"><span>Keep cases that</span><select aria-label="Contain or lack" value={caseWithout?"without":"with"} onChange={event=>setCaseWithout(event.target.value==="without")}><option value="with">contain</option><option value="without">never contain</option></select><select aria-label="Activity" value={chosenActivity} onChange={event=>setCaseActivity(event.target.value)}>{activityNames.map(name=><option key={name} value={name}>{name}</option>)}</select><button type="button" className="btn-ghost" onClick={()=>ask(casesWithActivitySql(roles,table,chosenActivity,caseWithout))}>Show these cases</button></div>}
     <QueryValueStarter schema={schema} engine={engine} roles={roles} table={table} disabled={disabled} onAsk={ask}/>
+    <QueryTimeStarter schema={schema} engine={engine} roles={roles} table={table} disabled={disabled} onAsk={ask}/>
     {roles.case&&roles.timestamp&&<div className="query-starter-row"><span>Keep cases that take longer than</span><input aria-label="Days" type="number" min="0" step="any" value={minimumDays} onChange={event=>setMinimumDays(event.target.value)}/><span>days</span><button type="button" className="btn-ghost" disabled={minimumDays.trim()===""||!Number.isFinite(Number(minimumDays))} onClick={()=>ask(longCasesSql(roles,table,engine,Number(minimumDays)))}>Show these cases</button></div>}
    </div>}
    {schema&&<div className="query-columns"><span>Columns (click to insert)</span>{schema.columns.filter(name=>name!==schema.event_index_column).map(name=><button key={name} type="button" className="query-column" onClick={()=>insertColumn(name)}>{name}</button>)}</div>}
