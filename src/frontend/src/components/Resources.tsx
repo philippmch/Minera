@@ -23,12 +23,14 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
   /** Round LM-C44: give a resource another name, or another resource's name to merge the two ("Schulz" into "Anna Schulz"). */
   onRenameResource?: (name: string, to: string) => void;
+  /** Round LM-C45: keep only the cases a resource worked on, or leave them out. */
+  onKeepResource?: (name: string, keep: boolean) => void;
 }) {
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
@@ -84,6 +86,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               <th>Resource</th>
               <th className="num">Events</th>
               <th className="bar-col"></th>
+              {onKeepResource && <th aria-label="Filter" />}
             </tr>
           </thead>
           <tbody>
@@ -102,8 +105,14 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                     />
                   </div>
                 </td>
+                {onKeepResource && <td className="attribute-breakdown-actions">
+                  <button type="button" className="btn-ghost" disabled={mining || resources.length < 2} title={`Keep only the cases “${resource.name}” worked on`}
+                    aria-label={`Keep the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, true)}>Keep</button>
+                  <button type="button" className="btn-ghost" disabled={mining || resources.length < 2} title={`Leave out the cases “${resource.name}” worked on`}
+                    aria-label={`Leave out the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, false)}>Leave out</button>
+                </td>}
               </tr>
-              {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={3}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
+              {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={onKeepResource ? 4 : 3}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
                 onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onRenameResource(resource.name, to); }} /></td></tr>}
               </Fragment>
             ))}

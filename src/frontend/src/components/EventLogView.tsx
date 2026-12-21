@@ -473,12 +473,16 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
   /** Round LM-C43: merge steps written in more than one way ("Prüfung", "Pruefung"). */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"). */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
+  /** Round LM-C45: merge another column's values written in more than one way (Cases by attribute). */
+  onMergeValues?: (key: string, groups: LookalikeSteps[]) => void;
+  /** Round LM-C45: give another column's value another name, or merge it into another value. */
+  onRenameValue?: (key: string, value: string, to: string) => void;
   /** Round LM-C23: the first and last time (ms) of the log as opened, for the cases its time frame cuts short in a filtered view. */
   logSpan?: readonly [number, number] | null;
   /** Round LM-C24: the filters already keep or leave out the cases that stop early. */
@@ -583,7 +587,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} />}
     <section className="panel log-panel reveal">
       <div className="panel-head">
         <h2>Cases</h2>

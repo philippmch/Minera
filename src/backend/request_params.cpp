@@ -2616,6 +2616,27 @@ MineParams parse_mine_params(const FieldLookup& field,
   };
   params.filter.rename_activities = rename_pairs("rename_activities_json", "step");
   params.filter.rename_resources = rename_pairs("rename_resources_json", "resource");
+  // Round LM-C45: other columns' values the same way, as [column, old value,
+  // new value] triples ([["Region","nord","Nord"]]).
+  if (const auto value = trim_text(field("rename_values_json")); !value.empty()) {
+    const std::string shape = "rename_values_json: expected a JSON array of [column, old value, new value] triples";
+    std::vector<std::vector<std::string>> triples;
+    try {
+      triples = parse_admitted_variants_json(value);
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument(shape);
+    }
+    std::set<std::pair<std::string, std::string>> seen;
+    for (auto& triple : triples) {
+      if (triple.size() != 3) throw std::invalid_argument(shape);
+      if (triple[0].empty()) throw std::invalid_argument("rename_values_json: a column must be named");
+      if (triple[1].empty() || triple[2].empty())
+        throw std::invalid_argument("rename_values_json: a value's old and new text must not be empty");
+      if (!seen.emplace(triple[0], triple[1]).second)
+        throw std::invalid_argument("rename_values_json: \"" + triple[1] + "\" in " + triple[0] + " is named twice");
+      params.filter.rename_values.push_back({std::move(triple[0]), std::move(triple[1]), std::move(triple[2])});
+    }
+  }
   if (const auto value = field("attribute_key"); !value.empty()) {
     params.filter.attribute_key = value;
   }

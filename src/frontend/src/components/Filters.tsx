@@ -10,7 +10,7 @@ import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cleanRenames, renamedSteps, renameShownStep } from "../step-names";
-import { StepRenameFields } from "./StepRenameFields";
+import { StepRenameFields, ValueRenameList } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
   type AttributeFilterMode,
@@ -912,6 +912,8 @@ export function Filters({
   // Round LM-C44: resources given another name the same way ("huber" as "Huber"); the chips offer the new names.
   const [resourceRenames, setResourceRenames] = useState<[string, string][]>([]);
   const resources = useMemo(() => renamedSteps(baseResources, resourceRenames), [baseResources, resourceRenames]);
+  // Round LM-C45: other columns' values given another name (merged from Cases by attribute), listed to keep or undo.
+  const [valueRenames, setValueRenames] = useState<[string, string, string][]>([]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1636,6 +1638,7 @@ export function Filters({
       activityWithLifecycle: activityWithLifecycle || undefined,
       renameActivities: cleanRenames(renames).length ? cleanRenames(renames) : undefined,
       renameResources: cleanRenames(resourceRenames).length ? cleanRenames(resourceRenames) : undefined,
+      renameValues: valueRenames.length ? valueRenames : undefined,
       // Typed on the log's clock; sent with its offset there (round LM-C3).
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
@@ -2041,6 +2044,7 @@ export function Filters({
     setActivityWithLifecycle(false);
     setRenames([]);
     setResourceRenames([]);
+    setValueRenames([]);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2110,6 +2114,7 @@ export function Filters({
     if (seed.activityWithLifecycle !== undefined) setActivityWithLifecycle(seed.activityWithLifecycle);
     if (seed.renameActivities !== undefined) setRenames(seed.renameActivities);
     if (seed.renameResources !== undefined) setResourceRenames(seed.renameResources);
+    if (seed.renameValues !== undefined) setValueRenames(seed.renameValues);
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
@@ -2762,6 +2767,8 @@ export function Filters({
           )}
 
           <StepRenameFields kind="resource" base={baseResources} renames={resourceRenames} onChange={setResourceRenames} />
+
+          <ValueRenameList renames={valueRenames} onChange={setValueRenames} />
 
           {lifecycles.length > 0 && (
             <div className="filters-activities">

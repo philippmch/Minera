@@ -4,6 +4,8 @@ import { numberFormat } from "../types";
 
 /** Round LM-C44: what the rows and notes call the names they rename: steps, or the resources doing them. */
 export type RenamedKind = "step" | "resource";
+/** Round LM-C45: the lookalike note also on another column's values (Cases by attribute). */
+export type LookalikeKind = RenamedKind | "value";
 const WORDS: Record<RenamedKind, { label: string; hint: string; pick: string; choose: string; placeholder: string; add: string }> = {
   step: {
     label: "Rename or merge steps", hint: "give two steps one name to merge them; every filter, view and download then uses the new names",
@@ -87,34 +89,58 @@ export function StepRenameAction({ name, names, busy, onRename, startOpen = fals
  * Round LM-C44: resources the same way ("Huber" 1,180 events, "huber" 40, "Huber, Anna" ...), on the Resources view
  * and the Event log; and on Timing, whose step and wait tables split such a step too.
  */
-export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "step", where }: {
+export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "step", where, column }: {
   activities: readonly { name: string; count: number }[];
   onMerge?: (groups: LookalikeSteps[]) => void;
   busy?: boolean;
-  kind?: RenamedKind;
+  kind?: LookalikeKind;
   /** What counts them apart now ("The map and Timing"), said before "count them as separate steps". */
   where?: string;
+  /** Round LM-C45: the column whose values these are ("A value of Region seems ..."). */
+  column?: string;
 }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const groups = lookalikeSteps(activities.map(activity => ({ name: activity.name, count: activity.count })), kind === "resource" ? resourceSpelling : undefined);
-  const key = groups.map(group => group.names.join("\u0000")).join("\u0001");
+  const key = `${column ?? ""}\u0002${groups.map(group => group.names.join("\u0000")).join("\u0001")}`;
   if (!groups.length || dismissed === key) return null;
   const counts = new Map(activities.map(activity => [activity.name, activity.count]));
   const shown = groups.slice(0, 4), more = groups.length - shown.length;
   const one = groups.length === 1;
-  const noun = kind === "resource" ? "resource" : "step";
-  const counter = where ?? (kind === "resource" ? "The Resources view and the handover network" : "The map and Timing");
-  return <div className={`lifecycle-steps-notice lookalike-steps-note lookalike-${kind}s-note reveal`} role="note" aria-label={`${kind === "resource" ? "Resources" : "Steps"} written in more than one way`}>
+  const noun = kind === "resource" ? "resource" : kind === "value" ? "value" : "step";
+  const of = kind === "value" && column ? ` of ${column}` : "";
+  const counter = where ?? (kind === "resource" ? "The Resources view and the handover network" : kind === "value" ? "This table, Keep and Leave out" : "The map and Timing");
+  const unit = kind === "value" ? " cases" : "";
+  return <div className={`lifecycle-steps-notice lookalike-steps-note lookalike-${kind}s-note reveal`} role="note" aria-label={`${kind === "resource" ? "Resources" : kind === "value" ? "Values" : "Steps"} written in more than one way`}>
     <p>
-      <strong>{one ? `A ${noun} seems` : `${groups.length} ${noun}s seem`} to be written in more than one way</strong>:{" "}
-      {shown.map((group, index) => <span key={group.target}>{index > 0 ? "; " : ""}{group.names.map(name => `“${name}” (${numberFormat.format(counts.get(name) ?? 0)})`).join(", ")}</span>)}
+      <strong>{one ? `A ${noun}${of} seems` : `${groups.length} ${noun}s${of} seem`} to be written in more than one way</strong>:{" "}
+      {shown.map((group, index) => <span key={group.target}>{index > 0 ? "; " : ""}{group.names.map((name, at) => `“${name}” (${numberFormat.format(counts.get(name) ?? 0)}${at === 0 ? unit : ""})`).join(", ")}</span>)}
       {more > 0 ? ` and ${more} more` : ""}.
       {" "}{counter} count {one ? "them" : "each"} as separate {noun}s; merged, {one ? "they take" : "each takes"} the name used most{one ? ` (“${groups[0].target}”)` : ""}.
     </p>
     <span className="carried-filters-actions">
       {onMerge && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onMerge(groups)}
-        title={`Merge them in the filters (Rename or merge ${noun}s), where the merge can be changed or removed`}>Merge {one ? "them" : "each"}</button>}
+        title={kind === "value" ? "Merge them in the filters (Values renamed or merged), where the merge can be removed" : `Merge them in the filters (Rename or merge ${noun}s), where the merge can be changed or removed`}>Merge {one ? "them" : "each"}</button>}
       <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
     </span>
+  </div>;
+}
+
+/**
+ * Round LM-C45: the values of other columns given another name (merged from Cases by attribute), listed in the
+ * Filters form by column with × to keep a value's own name again.
+ */
+export function ValueRenameList({ renames, onChange }: {
+  renames: [string, string, string][];
+  onChange: (renames: [string, string, string][]) => void;
+}) {
+  if (!renames.length) return null;
+  return <div className="filters-activities step-renames value-renames">
+    <span className="filters-field-label">Values renamed or merged <small>(from Cases by attribute; every filter, view and download uses the new values)</small></span>
+    {renames.map(([key, from, to], index) => <div className="step-rename-row" key={`${key}\u0000${from}`}>
+      <span className="value-rename-column">{key}:</span> <span>“{from}”</span>
+      <span aria-hidden="true">→</span>
+      <span>“{to}”</span>
+      <button type="button" className="btn-ghost" aria-label={`Keep the value ${from} of ${key}`} title="Keep its own value" onClick={() => onChange(renames.filter((_, at) => at !== index))}>×</button>
+    </div>)}
   </div>;
 }

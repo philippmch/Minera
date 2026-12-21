@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
@@ -12,6 +12,8 @@ import { formatDuration, type Trace } from "../types";
 import { dayDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
+import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
+import type { LookalikeSteps } from "../step-names";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const share = (part: number, whole: number) => {
@@ -42,7 +44,7 @@ const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case 
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false }: {
+export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue }: {
   traces: readonly Trace[];
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
@@ -60,6 +62,10 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   working?: { schedule: WorkingSchedule; words: string };
   /** Round LM-C38: every time of the log is at midnight: durations in days ("8 days", "same day"), not "8.0d" and "0s". */
   dateOnly?: boolean;
+  /** Round LM-C45: merge a column's values written in more than one way ("Nord", "nord") under the one used most. */
+  onMergeValues?: (key: string, groups: LookalikeSteps[]) => void;
+  /** Round LM-C45: give a column's value another name, or another value's name to merge the two ("N" into "Nord"). */
+  onRenameValue?: (key: string, value: string, to: string) => void;
 }) {
   const measure = working?.schedule.measure;
   const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
@@ -112,6 +118,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
   const [showAll, setAll] = useState(false);
+  // Round LM-C45: the value whose "Rename…" is open (its column's key and the value).
+  const [renaming, setRenaming] = useState<string | null>(null);
   // Round LM-C16: a column that changes within cases (a team, a channel per step) read for one step.
   const [step, setStepState] = useState<number | null>(() => remembered.step);
   const setStep = (value: number | null) => { remembered.step = value; setStepState(value); };
@@ -264,6 +272,10 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // A year of months reads whole.
   const shownRows = entry.datePeriod ? 12 : SHOWN;
   const valueText = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
+  // Round LM-C45: a text value (not a range, a period or numbers) can be named anew or merged into another.
+  const renamable = (row: AttributeValueRow) => onRenameValue !== undefined && !row.band && !row.period && !row.picked && !entry.numeric && !entry.dates;
+  const renameId = (row: AttributeValueRow) => `${entry.level}:${entry.key}\u0000${row.value}`;
+  const columns = (filterable ? 7 : 6) + (all ? 1 : 0) + (stepName !== null ? 2 : 0);
   return (
     <section className="panel attribute-breakdown reveal" aria-label="Cases by attribute">
       <div className="panel-head">
@@ -365,6 +377,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         {stepName !== null && onFilter && (caseOnStep ? ` Keep and Leave out pick the cases by their ${entry.key}, with or without “${stepName}”.` : ` Keep and Leave out pick the cases by what “${stepName}” had.`)}
         {working && ` Durations and waits count working hours only (${working.words}; “wh” working hours, “wd” working days of ${Math.round(working.schedule.dayHours * 10) / 10} h), as Timing does.`}
       </p>
+      {whole.lookalikes && <LookalikeStepsNote kind="value" column={whole.key} activities={whole.lookalikes} busy={busy}
+        onMerge={onMergeValues ? (groups) => onMergeValues(whole.key, groups) : undefined} />}
       {entry.values.length > 0 && (
         <div className="activity-table-scroll">
           <table className="activity-table attribute-breakdown-table">
@@ -375,8 +389,11 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
             </thead>
             <tbody>
               {(showAll ? entry.values : entry.values.slice(0, shownRows)).map((row) => (
-                <tr key={row.value} className={row.period ? "attribute-breakdown-period" : undefined}>
-                  <td className="attribute-breakdown-value">{row.label}</td>
+                <Fragment key={row.value}><tr className={row.period ? "attribute-breakdown-period" : undefined}>
+                  <td className="attribute-breakdown-value">{row.label}{renamable(row) && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy}
+                    aria-expanded={renaming === renameId(row)} aria-label={`Rename or merge “${row.label}”`}
+                    title={`Give the value another name, or another value's name to merge the two (every view, filter and download then uses it)`}
+                    onClick={() => setRenaming(renaming === renameId(row) ? null : renameId(row))}>Rename…</button>}</td>
                   <td className="num">{count(row.cases)}</td>
                   <ShareCell cases={row.cases} total={total} all={all ? allOf(row) : null} whole={all?.cases ?? 0} />
                   {all && <WholeShareCell cases={allOf(row)} whole={all.cases} />}
@@ -395,6 +412,10 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                     </td>
                   )}
                 </tr>
+                {renamable(row) && renaming === renameId(row) && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction name={row.value}
+                  names={entry.values.map((other) => other.value)} busy={busy} startOpen onCancel={() => setRenaming(null)}
+                  onRename={(to) => { setRenaming(null); onRenameValue!(entry.key, row.value, to); }} /></td></tr>}
+                </Fragment>
               ))}
               {!showAll && entry.values.length > shownRows && (
                 <tr className="attribute-breakdown-more"><td colSpan={(filterable ? 7 : 6) + (all ? 1 : 0) + (stepName !== null ? 2 : 0)}>

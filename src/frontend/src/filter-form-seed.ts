@@ -33,6 +33,8 @@ export interface FilterFormSeed {
   renameActivities?: [string, string][];
   /** Round LM-C44: resources given another name. */
   renameResources?: [string, string][];
+  /** Round LM-C45: other columns' values given another name. */
+  renameValues?: [string, string, string][];
   timeFrom?: string;
   timeTo?: string;
   timeMode?: NonNullable<FilterOptions["timeMode"]>;
@@ -183,6 +185,7 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   if (applied.activityWithLifecycle !== undefined) seed.activityWithLifecycle = take("activityWithLifecycle");
   if (applied.renameActivities !== undefined) seed.renameActivities = take("renameActivities")?.map(([from, to]) => [from, to] as [string, string]);
   if (applied.renameResources !== undefined) seed.renameResources = take("renameResources")?.map(([from, to]) => [from, to] as [string, string]);
+  if (applied.renameValues !== undefined) seed.renameValues = take("renameValues")?.map(([key, from, to]) => [key, from, to] as [string, string, string]);
 
   if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {
     seed.timeFrom = take("timeFrom") ?? "";

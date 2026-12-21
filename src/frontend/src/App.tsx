@@ -1,8 +1,8 @@
 import { describeFilters } from "./filter-summary";
-import { mergeLookalikes, renameShownStep, type LookalikeSteps } from "./step-names";
+import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
-import { breakdownFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
+import { breakdownFilters, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
 import type { CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
@@ -951,6 +951,20 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
+  // Round LM-C45: another column's values written in more than one way ("Nord", "nord"), merged from Cases by attribute.
+  const mergeValues = (key: string, groups: LookalikeSteps[]) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameValues: mergeLookalikeValues(appliedFilters?.renameValues, key, groups)};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
+  // Round LM-C45: one value named anew from Cases by attribute, or merged into another ("N" into "Nord").
+  const renameValue = (key: string, value: string, to: string) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameValues: renameShownValue(appliedFilters?.renameValues, key, value, to)};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
   // A log whose transitions are statuses (BPIC 2013) offers steps named by
   // activity and status instead.
   const statusState = source && !stepsState ? lifecycleStatusState(source.lifecycles, appliedFilters) : null;
@@ -1053,6 +1067,30 @@ export default function App() {
   const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
   // Round LM-C24/C25: keep or leave out cases by id (the cases that stop early, those with a value on a path), the filter saying it in words.
   const filterCases = (ids: string[], keep: boolean, text: string) => filterAttribute({ key: "", level: "case", keep, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+  // Round LM-C45: the cases a resource worked on, kept or left out from its row on the Resources view: through the
+  // attribute filter on the resource (beside other resources kept there), or by id when that filter holds another column.
+  const keepResource = (name: string, keep: boolean) => {
+    if (!source || !data) return;
+    const direct = resourceCaseFilters(appliedFilters, name, keep);
+    if (direct) {
+      const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), ...direct};
+      setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+      applyFilters(filters);
+      return;
+    }
+    const shown = data, ticket = sourceGate.current.issue();
+    setMining(true); setError(null);
+    setMiningLabel(`Finding the cases “${name}” worked on…`);
+    loadTraces(shown).then(() => {
+      if (!sourceGate.current.accepts(ticket)) return;
+      const ids = loadedTraces(traceLoad(shown)).filter((trace) => trace.events.some((event) => event.resource === name)).map((trace) => trace.case_id);
+      filterCases(ids, keep, `cases “${name}” worked on`);
+    }, (cause: unknown) => {
+      if (!sourceGate.current.accepts(ticket)) return;
+      setMining(false);
+      setError(`Could not read the cases of ${source.file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    });
+  };
 
   useEffect(() => {
     let depth = 0;
@@ -1670,7 +1708,7 @@ export default function App() {
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
-            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} />
+            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined} />
         </main>
       )}
       {shownTab === "model" && (
@@ -1727,7 +1765,7 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} />
         </main>
       )}
       {shownTab === "embeddings" && (

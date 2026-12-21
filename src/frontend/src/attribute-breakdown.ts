@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { lookalikeSteps } from "./step-names";
 import { clockWall, logClock, parseInstant, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
@@ -63,6 +64,11 @@ export interface AttributeBreakdown {
   values: AttributeValueRow[];
   /** Values beyond those listed, and the cases they hold. */
   more: { values: number; cases: number } | null;
+  /**
+   * Round LM-C45: the values that look like one value written differently ("Nord", "nord", "Nord "), with their
+   * cases, among all the column's values (listed or not); absent when there are none.
+   */
+  lookalikes?: { name: string; count: number }[];
 }
 
 export type DatePeriod = "month" | "quarter" | "year";
@@ -336,9 +342,12 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
       const more = tallies.length > BREAKDOWN_VALUES ? { values: tallies.length - BREAKDOWN_VALUES, cases: tallies.slice(BREAKDOWN_VALUES).reduce((sum, [, tally]) => sum + tally.cases, 0) } : null;
       build = () => { const { tallies: counted, sorted } = grouped(); return { values: withDurations(listed.map(([value], index) => ({ label: value, value, ...counted[index] })), sorted), more }; };
     }
+    // Round LM-C45: text values written in more than one way, among all of them (not numbers, dates or ids).
+    const lookalikes = numeric || dates || many ? [] : lookalikeSteps(tallies.map(([value, tally]) => ({ name: value, count: tally.cases })))
+      .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more };
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}) };
     });
   }
   yield* groups.run();
@@ -884,6 +893,20 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
+}
+
+/**
+ * Round LM-C45: the attribute filter that keeps (or leaves out) the cases a resource worked on, from its row on the
+ * Resources view; kept and left-out resources stand side by side ("only cases “Huber” worked on", "cases “Kaya” worked
+ * on left out"), a resource kept again no longer left out. Null when the attribute filter holds another column (or one
+ * step's resource): the app then picks the cases by id.
+ */
+export function resourceCaseFilters(applied: FilterOptions | null | undefined, name: string, keep: boolean): FilterOptions | null {
+  const base = applied ?? {};
+  if (base.attributeKey && (base.attributeKey !== "org:resource" || base.attributeMode !== "traces" || base.attributeActivity || base.attributeValuesText)) return null;
+  const kept = keep ? [...new Set([...(base.keepAttributeValues ?? []), name])] : (base.keepAttributeValues ?? []).filter((other) => other !== name);
+  const removed = keep ? (base.removeAttributeValues ?? []).filter((other) => other !== name) : [...new Set([...(base.removeAttributeValues ?? []), name])];
+  return { ...base, attributeKey: "org:resource", attributeMode: "traces", keepAttributeValues: kept.length ? kept : undefined, removeAttributeValues: removed.length ? removed : undefined };
 }
 
 function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {

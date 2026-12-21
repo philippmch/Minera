@@ -346,6 +346,10 @@ export interface FilterOptions extends LtlFilterOptions {
   /** Round LM-C44: resources given another name the same way ("huber" and "Huber " named "Huber"), applied right
    * after the step renames, so the resource filters and the Resources view use the new names. */
   renameResources?: [string, string][];
+  /** Round LM-C45: other columns' values given another name, as [column, old value, new value] triples ("nord" and
+   * "Nord " in "Region" named "Nord"), applied right after the resource renames, so Cases by attribute, the attribute
+   * filters and the downloads use the new values. */
+  renameValues?: [string, string, string][];
   startActivities?: string[];
   endActivities?: string[];
   startActivitiesPositive?: boolean;
@@ -848,6 +852,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
   if (options.activityWithLifecycle) add("activity_with_lifecycle", "true");
   if (options.renameActivities?.length) add("rename_activities_json", JSON.stringify(options.renameActivities));
   if (options.renameResources?.length) add("rename_resources_json", JSON.stringify(options.renameResources));
+  if (options.renameValues?.length) add("rename_values_json", JSON.stringify(options.renameValues));
   if (options.startActivities?.length) {
     add("start_activities_json", JSON.stringify(options.startActivities));
     if (options.startActivitiesPositive !== undefined)

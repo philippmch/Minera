@@ -52,7 +52,7 @@ export function renameShownStep(renames: StepRenames | undefined, base: readonly
  * How the summary says the renames: "“Reminder 1”, “Reminder 2” as “Reminder”", or a count past three. Round LM-C44:
  * resources the same way ("“huber” named “Huber”", "4 resources renamed").
  */
-export function renamesPhrase(renames: StepRenames | undefined, noun: "steps" | "resources" = "steps"): string | null {
+export function renamesPhrase(renames: StepRenames | undefined, noun: "steps" | "resources" | "values" = "steps"): string | null {
   const map = renameMap(renames);
   if (!map.size) return null;
   const groups = new Map<string, string[]>();
@@ -119,4 +119,49 @@ export function mergeLookalikes(renames: StepRenames | undefined, base: readonly
   let current = cleanRenames(renames);
   for (const group of groups) for (const name of group.names) if (name !== group.target) current = renameShownStep(current, base, name, group.target);
   return current;
+}
+
+/**
+ * Round LM-C45: values of another column given another name ("nord" and "Nord " in "Region" as "Nord"), as
+ * [column, old value, new value] triples; the server renames them right after the resources (`rename_values_json`).
+ */
+export type ValueRenames = readonly (readonly [string, string, string])[];
+
+/** One column's renames as [old value, new value] pairs. */
+export function columnRenames(renames: ValueRenames | undefined, key: string): [string, string][] {
+  return (renames ?? []).filter(([column]) => column === key).map(([, from, to]) => [from, to]);
+}
+
+/** The renames with one column's pairs replaced (the other columns' kept, in their order). */
+export function withColumnRenames(renames: ValueRenames | undefined, key: string, pairs: StepRenames): [string, string, string][] {
+  const others = (renames ?? []).filter(([column]) => column !== key).map(([column, from, to]) => [column, from, to] as [string, string, string]);
+  return [...others, ...cleanRenames(pairs).map(([from, to]) => [key, from, to] as [string, string, string])];
+}
+
+/**
+ * The renames after a column's value shown as `shown` is named `to` (Cases by attribute's "Rename…"): the old values
+ * behind it take the new name too, so a merged value renames as one, and naming it back drops the pairs.
+ */
+export function renameShownValue(renames: ValueRenames | undefined, key: string, shown: string, to: string): [string, string, string][] {
+  return withColumnRenames(renames, key, renameShownStep(columnRenames(renames, key), [], shown, to));
+}
+
+/** The renames that merge a column's lookalike values (as shown now) into the value used most. */
+export function mergeLookalikeValues(renames: ValueRenames | undefined, key: string, groups: readonly LookalikeSteps[]): [string, string, string][] {
+  return withColumnRenames(renames, key, mergeLookalikes(columnRenames(renames, key), [], groups));
+}
+
+/** How the summary says them: "“nord”, “Nord ” merged as “Nord” in Region", or a count past three. */
+export function valueRenamesPhrase(renames: ValueRenames | undefined): string | null {
+  const keys = [...new Set((renames ?? []).map(([key]) => key))];
+  const phrases: string[] = [];
+  let count = 0;
+  for (const key of keys) {
+    const pairs = columnRenames(renames, key);
+    count += renameMap(pairs).size;
+    const phrase = renamesPhrase(pairs, "values");
+    if (phrase) phrases.push(`${phrase} in ${key}`);
+  }
+  if (!phrases.length) return null;
+  return phrases.length > 2 ? `${count} values renamed in ${keys.length} columns` : phrases.join("; ");
 }

@@ -17007,6 +17007,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C45, the import/filter/statistics/export line after LM-C44 (run
+beside MD), walked with Playwright on 2,000 orders written messy
+(messy45.py: "Auftrag;Tätigkeit;Beginn;Ende;Bearbeiter;Region;Kanal;Produkt",
+Region "Nord" (634 cases) beside "nord" (40) and "NORD" (11), "Süd" (456)
+beside "Sued" (33), "Ost " (29, XES only: the CSV reader trims it); Kanal
+"E-Mail" (462) beside "Email" (113) and "email" (26), "Web" beside "web"),
+as CSV and as XES with Region and Kanal as trace attributes:
+
+- Values of any other column can be renamed or merged, as steps (LM-C43)
+  and resources (LM-C44) are. Cases by attribute, its Keep and Leave out,
+  the stand-out lines and the attribute filters counted "Nord" and "nord" as
+  two regions. The server takes `rename_values_json` ([column, old value,
+  new value] triples, `LogFilterOptions::rename_values`, applied in
+  `filter_event_log` right after the resource renames, so every filter, view
+  and download sees the new values): the event cells, the case attributes
+  (XES trace attributes) and a flat row's `case:` cells of that column that
+  hold the old text; numbers, dates, nulls, lists and the case id, step,
+  time and resource cells are left alone; no chains; a (column, value)
+  listed twice, or an empty column or value, refused with 400.
+- Cases by attribute says when a column's values look like one value
+  written differently (compared as steps are, among all the column's
+  values, listed or not; not for numbers, dates or ids): "2 values of
+  Region seem to be written in more than one way: “Nord” (634 cases),
+  “nord” (40), “NORD” (11); “Süd” (456 cases), “Sued” (33)" with "Merge
+  each" (2.6 s re-mine on 2,000 orders: Nord 685, Süd 489, as the source
+  counts). A value's row has "Rename…" (on the row under the pointer, as on
+  the Resources view) to name it anew or merge it into another value the
+  spelling test cannot see ("Telefon" as "Phone"). The Filters form lists
+  the value renames by column ("Region: “nord” → “Nord” ×") to undo one;
+  the summary says "“nord”, “NORD” merged as “Nord”; “Sued” named “Süd” in
+  Region".
+- A resource's row on the Resources view has Keep and Leave out: the cases
+  that resource worked on (the attribute filter on `org:resource` in case
+  mode, which reads the resource whatever the CSV column is called). Kept
+  and left-out resources stand side by side ("only cases “Huber” worked on
+  · cases “Kaya” worked on left out": 190 of the 685 Nord orders, as the
+  source counts); when the attribute filter holds another column the cases
+  go by id. Leave out after Keep on the same column used to drop the Keep
+  (`breakdownFilters` keeps one list per column); the resource rows keep
+  both (`resourceCaseFilters`).
+
+Checks: new `minera_review_lmc45_tests` (event cells, case attributes,
+flat-row case cells, other columns untouched, attribute/case filters on the
+new values, a moved log, a swap, non-text cells, every rename together, the
+refusals, the request and its messages) and
+`minera_server_review_lmc45_tests` (the app's request on a CSV: no old
+value left, the XES download, keep/leave out on the new value, all three
+renames, the resource Keep / Leave out on a "Bearbeiter" column, five
+refusals); new `tests/usability-lmc45.test.ts`. The CSV download after the
+merges carries the new values; the XES download (API) too. Harness:
+`review-harness/round-lm-c45/round-lm-c45.tgz` (messy45.py, toxes.py,
+walk45.js: the notes, Merge each, a row's Rename…, the form, Resources
+Keep / Leave out, the CSV download; walk45b.js: the XES log).
+
+Ideas for LM-C46: a "values written in more than one way" hint on the
+Filters form's attribute picker; Keep / Leave out on the handover rows
+(cases where A handed over to B).
+
 Round LM-C44, the import/filter/statistics/export line after LM-C43 (run
 beside MD), walked with Playwright on LM-C39's "Auftrag;Tätigkeit;Beginn;Ende;
 Bearbeiter" made messy (messy44.py: "Prüfung" written three ways as in

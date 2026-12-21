@@ -406,6 +406,22 @@ struct LogFilterOptions {
   // after the step renames; events without a resource are left alone.
   std::vector<std::pair<std::string, std::string>> rename_resources;
 
+  // Round LM-C45: values of another column given another name, as (column,
+  // old value, new value) triples, the same way ("nord" and "Nord " in
+  // "Region" named "Nord"). Runs right after the resource renames, on the
+  // case attributes (XES trace attributes, CSV `case:` cells) and the event
+  // cells of that column holding that text; numbers, dates, lists and empty
+  // cells are left alone, as are the case id, step, time and resource
+  // columns (their own renames above). A (column, value) listed twice, or an
+  // empty column or value, is refused.
+  struct ValueRename {
+    std::string key;
+    std::string from;
+    std::string to;
+    bool operator==(const ValueRename&) const = default;
+  };
+  std::vector<ValueRename> rename_values;
+
   // Optional seeded sampling (pm4py.sample_cases / sample_events, see
   // minera/sampling.hpp). It runs before every other filter, on the log as
   // imported, so a seeded request reproduces the reference call on the
@@ -453,7 +469,7 @@ struct LogFilterOptions {
            consecutive_activity_grouping.has_value() ||
            timestamp_case_grouping.has_value() || sampling.has_value() ||
            activity_with_lifecycle || !rename_activities.empty() ||
-           !rename_resources.empty();
+           !rename_resources.empty() || !rename_values.empty();
   }
 };
 

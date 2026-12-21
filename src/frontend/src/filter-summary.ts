@@ -2,7 +2,7 @@
 // under the Filters bar once a filter is applied ("Showing 546 of 1,434 cases
 // · duration at least 1 day"), so a smaller log never looks like the whole one.
 
-import { renamesPhrase } from "./step-names";
+import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
 import { type FilterOptions } from "./api";
 
@@ -74,6 +74,12 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.attributeKey === "concept:name" && f.attributeMode === "traces" && (f.keepAttributeValues?.length || f.removeAttributeValues?.length)) {
     if (f.keepAttributeValues?.length) phrases.push(`cases with ${f.keepAttributeValues.length === 1 ? names(f.keepAttributeValues, "") : `any of ${names(f.keepAttributeValues, "activities")}`}`);
     if (f.removeAttributeValues?.length) phrases.push(`cases without ${names(f.removeAttributeValues, "activities")}`);
+  } else if (f.attributeKey === "org:resource" && f.attributeMode === "traces" && !f.attributeActivity && !f.attributeValuesText
+    && (f.keepAttributeValues?.length || f.removeAttributeValues?.length)) {
+    // Round LM-C45: a resource's cases kept or left out from its row on the Resources view.
+    const who = (values: readonly string[]) => values.length <= 2 ? values.map((value) => `“${value}”`).join(" or ") : `any of ${names(values, "resources")}`;
+    if (f.keepAttributeValues?.length) phrases.push(`only cases ${who(f.keepAttributeValues)} worked on`);
+    if (f.removeAttributeValues?.length) phrases.push(`cases ${who(f.removeAttributeValues)} worked on left out`);
   } else if (f.attributeKey) {
     const dropped = f.removeAttributeValues?.length ?? 0, kept = f.keepAttributeValues?.length ?? 0;
     // Round LM-C15: values kept from the Attributes breakdown read as what is kept.
@@ -104,6 +110,9 @@ export function describeFilters(filters: FilterOptions): string[] {
   // Round LM-C44: resources the same way ("“huber”, “Huber ” merged as “Huber”").
   const people = renamesPhrase(f.renameResources, "resources");
   if (people) phrases.push(people);
+  // Round LM-C45: other columns' values ("“nord”, “Nord ” merged as “Nord” in Region").
+  const values = valueRenamesPhrase(f.renameValues);
+  if (values) phrases.push(values);
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} in ${f.caseAttributeValuesText}`
       : `only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);

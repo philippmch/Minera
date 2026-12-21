@@ -1362,6 +1362,62 @@ EventLog rename_resources(EventLog log, const std::vector<std::pair<std::string,
   return log;
 }
 
+// Round LM-C45: the text cells of other columns renamed the same way ("nord"
+// and "Nord " in "Region" both "Nord"): the case attributes, a flat row's
+// `case:` cells and the event cells under the column that hold the old text.
+// Numbers, dates, lists, nulls and the case id, step, time, resource and
+// lifecycle cells are left alone; one lookup per cell, no chains.
+EventLog rename_values(EventLog log, const std::vector<LogFilterOptions::ValueRename>& renames) {
+  std::unordered_map<std::string, std::unordered_map<std::string, std::string>> columns;
+  for (const auto& rename : renames) {
+    if (rename.key.empty())
+      throw std::invalid_argument("rename_values: a column must be named");
+    if (rename.from.empty() || rename.to.empty())
+      throw std::invalid_argument("rename_values: a value's old and new text must not be empty");
+    if (!columns[rename.key].emplace(rename.from, rename.to).second)
+      throw std::invalid_argument("rename_values: \"" + rename.from + "\" in " + rename.key + " is named twice");
+  }
+  // The new text of a cell, or null when it keeps its own.
+  const auto renamed = [&](const EventAttribute& cell) -> const std::string* {
+    if (cell.is_null || cell.container != AttributeContainerKind::kScalar || !cell.children.empty() ||
+        cell.first_class_role != FirstClassAttributeRole::kNone ||
+        (cell.kind != AttributeKind::kString && cell.kind != AttributeKind::kId))
+      return nullptr;
+    const auto column = columns.find(cell.key.str());
+    if (column == columns.end()) return nullptr;
+    const auto found = column->second.find(cell.value);
+    return found == column->second.end() || found->second == cell.value ? nullptr : &found->second;
+  };
+  const auto rename = [&](EventAttribute& cell) {
+    const auto* to = renamed(cell);
+    if (!to) return false;
+    cell.value = *to;
+    cell.scalar_wrapper = false;
+    cell.scalar_children_list = false;
+    cell.typed_value = std::monostate{};
+    return true;
+  };
+  for (auto& trace : log.traces) {
+    for (auto& cell : trace.attributes) {
+      // The case id among the trace attributes keeps its text (the case column is not renamed here).
+      if (cell.key.str() == "concept:name") continue;
+      rename(cell);
+    }
+    for (auto& event : trace.events) {
+      for (auto& cell : event.attributes) rename(cell);
+      // A flat row's own `case:` cells, shared between rows: copied only when one changes.
+      if (event.case_row_attributes.empty()) continue;
+      const auto& cells = event.case_row_attributes.cells();
+      if (std::none_of(cells.begin(), cells.end(), [&](const EventAttribute& cell) { return renamed(cell) != nullptr; }))
+        continue;
+      std::vector<EventAttribute> copy = cells;
+      for (auto& cell : copy) rename(cell);
+      event.case_row_attributes = std::move(copy);
+    }
+  }
+  return log;
+}
+
 namespace {
 
 // `owned` is `input` when the caller gave the log up (or null): a trace that
@@ -1379,6 +1435,9 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   if (!options.rename_resources.empty())
     sampled = owned && !sampled ? rename_resources(std::move(*owned), options.rename_resources)
                                 : rename_resources(sampled ? std::move(*sampled) : input, options.rename_resources);
+  if (!options.rename_values.empty())
+    sampled = owned && !sampled ? rename_values(std::move(*owned), options.rename_values)
+                                : rename_values(sampled ? std::move(*sampled) : input, options.rename_values);
   const EventLog& log = sampled ? *sampled : input;
   EventLog* const movable_log = sampled ? &*sampled : owned;
   const auto keep = to_set(options.keep_activities);
