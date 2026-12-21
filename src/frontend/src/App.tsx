@@ -78,7 +78,8 @@ import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
 import { BehaviorAnalysis } from "./components/BehaviorAnalysis";
-import { retainTraces, traceFacts, useHasTimestamps } from "./mine-traces";
+import { loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
+import { boundsCaseDuration, durationStartColumn, type DurationStartColumn, withDurationStart } from "./start-durations";
 import { ActivityTable } from "./components/ActivityTable";
 import { Landing, MiningStatusBar } from "./components/Landing";
 import { useMineProgress, watchMineProgress } from "./mine-progress";
@@ -958,7 +959,29 @@ export default function App() {
 
   // Re-mines the original upload with the given filters and miner settings,
   // keeping the active tab. Always mines from source.file so nothing compounds.
+  // Round LM-C41: the case duration bounds count from each case's first step start on a log with a start column, as
+  // Timing's bands and the Event log measure it (the column read once per log, from the cases shown, loaded if need be).
+  const durationStarts = useRef(new Map<string, DurationStartColumn | null>());
   const applyFilters = (filters: FilterOptions & MinerOptions) => {
+    if (!source) return;
+    const id = `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}`;
+    const known = durationStarts.current.get(id);
+    if (!boundsCaseDuration(filters) || known !== undefined || !data) {
+      applyFiltersNow(withDurationStart(filters, known ?? null));
+      return;
+    }
+    // Stop, or another log opened meanwhile, invalidates the ticket.
+    const shown = data, ticket = sourceGate.current.issue();
+    setMining(true); setError(null);
+    setMiningLabel(`Reading when each step started in ${source.file.name}…`);
+    loadTraces(shown).then(() => {
+      const traces = loadedTraces(traceLoad(shown));
+      const column = durationStartColumn(traces);
+      if (traces.length) durationStarts.current.set(id, column);
+      return column;
+    }, () => null).then((column) => { if (sourceGate.current.accepts(ticket)) applyFiltersNow(withDurationStart(filters, column)); });
+  };
+  const applyFiltersNow = (filters: FilterOptions & MinerOptions) => {
     if (!source) return;
     setMiningLabel(`Re-mining ${source.file.name} with the new settings…`);
     // Only the import settings carry over; filters and miner settings come
@@ -1708,7 +1731,8 @@ export default function App() {
             onModeChange={mode => setMapPerformance(mode === "performance")}
           />
           <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
-          <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits} />
+          <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits}
+            waitUnit={mapWorking?.starts ? `${mapWorking.measure ? "working hours" : "hours"}, to the next step's start` : undefined} />
           <DfgVariants data={data} />
           <CorrelationMining data={data} />
           <EventuallyFollows data={data} />

@@ -37,7 +37,8 @@ export function activityTable(data: MineraExport): SheetTable {
  * frequent first, with its wait; `working` adds the waits in working hours
  * when the map counts them.
  */
-export function pathTable(data: MineraExport, working?: ReadonlyMap<string, DurationStats> | null): SheetTable {
+/** Round LM-C41: `unit` names how the case-measured waits count ("working hours", or to the next step's start). */
+export function pathTable(data: MineraExport, working?: ReadonlyMap<string, DurationStats> | null, unit = "working hours"): SheetTable {
   const waits = new Map((data.performance?.edges ?? []).map((edge) => [`${edge.source}->${edge.target}`, edge.stats]));
   const timed = waits.size > 0;
   const workingTimed = !!working && working.size > 0;
@@ -47,7 +48,7 @@ export function pathTable(data: MineraExport, working?: ReadonlyMap<string, Dura
     columns: [
       { header: "From" }, { header: "To" }, { header: "Times", kind: "count" },
       ...(timed ? [{ header: "Median wait (hours)", kind: "hours" as const }, { header: "Mean wait (hours)", kind: "hours" as const }, { header: "Longest wait (hours)", kind: "hours" as const }] : []),
-      ...(workingTimed ? [{ header: "Median wait (working hours)", kind: "hours" as const }, { header: "Mean wait (working hours)", kind: "hours" as const }] : []),
+      ...(workingTimed ? [{ header: `Median wait (${unit})`, kind: "hours" as const }, { header: `Mean wait (${unit})`, kind: "hours" as const }] : []),
     ],
     rows: edges.map((edge) => {
       const stats = waits.get(`${edge.source}->${edge.target}`);

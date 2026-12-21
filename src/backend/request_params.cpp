@@ -2392,6 +2392,18 @@ MineParams parse_mine_params(const FieldLookup& field,
       params.filter.case_duration_working_slots.emplace_back(
           slot.start_seconds, slot.end_seconds);
   }
+  // Round LM-C41: the step-start column a case's duration counts from (a CSV
+  // log's "Start Time" or "Beginn"), and whether its numeric dates are
+  // day-first, as the app's Timing reads it.
+  params.filter.case_duration_start_key =
+      std::string(field("case_duration_start_column"));
+  if (const auto value = trim_text(field("case_duration_start_day_first"));
+      !value.empty()) {
+    if (value != "true" && value != "false")
+      throw std::invalid_argument(
+          "case_duration_start_day_first: expected true or false");
+    params.filter.case_duration_start_day_first = value == "true";
+  }
   const bool max_cases_supplied = supplied("max_cases") ||
                                   supplied("max_no_cases") ||
                                   supplied("case_limit");

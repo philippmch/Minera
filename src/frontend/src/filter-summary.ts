@@ -57,8 +57,11 @@ export function describeFilters(filters: FilterOptions): string[] {
   }
   // Round LM-C10: bounds in working time read in working days or hours.
   const span = (seconds: number) => f.caseDurationWorkingSlots ? workingDuration(seconds, f.caseDurationWorkingDayHours ?? 8) : plainDuration(seconds);
-  if (f.caseDurationMin !== undefined && f.caseDurationMin > 0) phrases.push(`duration at least ${span(f.caseDurationMin)}`);
-  if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${span(f.caseDurationMax)}`);
+  // Round LM-C41: on a log with a step-start column the duration runs from the first step's start.
+  const from = f.caseDurationStartColumn ? " from the first step's start" : "";
+  const atLeast = f.caseDurationMin !== undefined && f.caseDurationMin > 0;
+  if (atLeast) phrases.push(`duration at least ${span(f.caseDurationMin!)}${f.caseDurationMax === undefined ? from : ""}`);
+  if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${span(f.caseDurationMax)}${from}`);
   if (f.minLength) phrases.push(`at least ${count(f.minLength)} events per case`);
   if (f.maxLength) phrases.push(`at most ${count(f.maxLength)} events per case`);
   if (f.startActivities?.length)

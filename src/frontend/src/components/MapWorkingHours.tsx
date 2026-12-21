@@ -2,7 +2,10 @@ import { useMemo } from "react";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseDurations } from "../timing-overview";
-import { startCaseDurationStats } from "../start-durations";
+import { mayHaveStartColumn, startCaseDurationStats, startPathWaits, startPathWaitCases } from "../start-durations";
+import { logStartSource } from "../attribute-breakdown";
+import { calendarSeconds } from "../timing-overview";
+import { formatDuration } from "../types";
 import type { MineraExport } from "../types";
 import { durationStats, pathWaits, shortWorking, useWorkingHours, workingSchedule } from "../working-hours";
 import type { MapWorking } from "./ProcessMap";
@@ -17,17 +20,27 @@ import { WorkingHoursControl } from "./WorkingHoursControl";
 export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<number> | undefined, performance: boolean): MapWorking | undefined {
   const [working, setWorking] = useWorkingHours();
   const known = data ?? EMPTY;
-  const load = useTraces(known, Boolean(data) && performance && working.on);
+  // Round LM-C41: a log with a column named like a step start loads its cases for the performance view too, so its
+  // paths wait from one step's end to the next one's start, as Timing measures them.
+  const named = useMemo(() => mayHaveStartColumn((data?.event_attributes ?? []).map((attribute) => attribute.key)), [data]);
+  const load = useTraces(known, Boolean(data) && performance && (working.on || named));
   const traces = loadedTraces(load);
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
   const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const counted = schedule && traces.length ? schedule : null;
-  const waits = useMemo(() => counted ? pathWaits(traces, counted.measure, hidden) : null, [traces, counted, hidden]);
+  const starts = useMemo(() => {
+    const source = named && traces.length ? logStartSource(traces) : null;
+    return source?.kind === "column" ? source : null;
+  }, [named, traces]);
+  const measure = counted?.measure ?? (starts ? calendarSeconds : null);
+  const waits = useMemo(() => !measure ? null : starts ? startPathWaits(traces, starts, measure, hidden) : pathWaits(traces, measure, hidden), [traces, measure, starts, hidden]);
   // Round LM-C13: every path's working wait for the paths table (the map's own leave out hidden activities).
-  const allWaits = useMemo(() => counted ? (hidden?.size ? pathWaits(traces, counted.measure) : waits) : null, [traces, counted, hidden, waits]);
+  const allWaits = useMemo(() => !measure ? null : !hidden?.size ? waits : starts ? startPathWaits(traces, starts, measure) : pathWaits(traces, measure), [traces, measure, starts, hidden, waits]);
   // Round LM-C40: a log with a start column measures its cases from their first step's start, as Timing does.
-  const caseDuration = useMemo(() => counted ? (startCaseDurationStats(traces, counted.measure) ?? durationStats(caseDurations(traces, counted.measure).map(entry => entry.seconds))) ?? undefined : undefined, [traces, counted]);
   const startCaseDuration = useMemo(() => startCaseDurationStats(traces) ?? undefined, [traces]);
+  const caseDuration = useMemo(() => counted ? (startCaseDurationStats(traces, counted.measure) ?? durationStats(caseDurations(traces, counted.measure).map(entry => entry.seconds))) ?? undefined : startCaseDuration, [traces, counted, startCaseDuration]);
+  const waitCases = useMemo(() => starts && measure
+    ? (from: number, to: number, bounds: { min?: number; max?: number }) => startPathWaitCases(traces, starts, from, to, bounds, measure) : undefined, [traces, starts, measure]);
   if (!data) return undefined;
   const dayHours = schedule?.dayHours ?? 8;
   const note = !working.on || !schedule ? undefined
@@ -41,9 +54,10 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
     allWaits,
     caseDuration,
     startCaseDuration,
-    label: seconds => shortWorking(seconds, dayHours),
+    label: counted ? (seconds => shortWorking(seconds, dayHours)) : formatDuration,
     dayHours,
     ...(counted ? { measure: counted.measure } : {}),
+    ...(starts ? { starts, waitCases } : {}),
     note,
   };
 }

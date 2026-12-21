@@ -16919,6 +16919,70 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C41, the import/filter/statistics/export line after LM-C40 (run
+beside MD), walked with Playwright on LM-C39's logs ("Auftrag;Tätigkeit;
+Beginn;Ende", "Von;Bis", "Startdatum;Startzeit;Enddatum;Endzeit" and
+"Order,Step,Start,Finish") and LM-C40's 100,000 orders (470,000 events):
+
+- The Filters panel's case duration counts from each case's first step
+  start on a log with a start column, as Timing, the Event log and the
+  overview do. "Duration at least 40 hours" kept 1,186 of 2,000 cases
+  (first end to last end) while Timing counted 1,478 at 40 hours or more;
+  now it keeps those 1,478 (100,000 orders: 73,673, the same count as the
+  CSV read in Python), and the summary says "duration at least 40 hours
+  from the first step's start". The server takes
+  `case_duration_start_column` (and `case_duration_start_day_first` for
+  "23.03.2024 13:55"; `LogFilterOptions::case_duration_start_key`,
+  `CasePerformanceFilterOptions::start_key`): the case counts from its
+  earliest start no later than its own step's end (else its first event),
+  a start without an offset read on its event's own clock, numeric dates
+  read as the app's `parseStartTime` reads them (day past the month's end
+  runs on, 24:00 is the next midnight, "1:10 PM"), ISO with or without
+  seconds; working-hours bounds count from the start too. The app names the
+  column on every apply (`withDurationStart`, the column read once per log
+  from the cases shown, loaded first if need be with "Reading when each
+  step started in ..."); a column carried from another log is dropped, and
+  the form leaves it out of its fields.
+- The Process map's paths wait from one step's end to the next one's start
+  on such a log, as Timing's "Where cases wait longest" measures them
+  (`startPathWaits`): Aufnahme → Prüfung said 11.4h (end to end, Prüfung's
+  own four hours of work included) beside Timing's 7.3 hours; now 7.4h on
+  average, 7.3h typically. A path's details show that wait, the reasons it
+  depends on are read from the starts (as Timing's Why?), and its "Keep
+  cases waiting 7.3h or more" keeps the cases by id
+  (`startPathWaitCases`: "only cases waiting 7.3h or more from the end of
+  “Aufnahme” to the start of “Prüfung”", 1,006 of 2,000), since the
+  server's path filter measures end to end. Working hours count the same
+  waits. The cases load for the performance view when a column is named
+  like a start (`mayHaveStartColumn`); 100,000 orders: labels in 0.2 s. The
+  paths sheet of the Excel download names those waits ("Median wait (hours,
+  to the next step's start)").
+- The XES download's "start + complete events" tick is remembered in the
+  browser (`minera.xesStepEvents`), as one who imports into ProM or Disco
+  wants it every time.
+
+Looked at, not changed: the Process map's variant durations (1.9d) and the
+server's path filter in the Filters form still go from the first end and
+end to end; the CSV/Excel downloads keep one row per step with its start
+column (start/complete rows only matter to tools that need lifecycle
+events, which the XES download now gives).
+
+Checks: new `minera_review_lmc41_tests` (bounds from starts, late and
+unreadable starts, month-first, ISO without seconds, offsets, working
+hours, 31.02 24:00, the request) and `minera_server_review_lmc41_tests`
+(the app's request on a "Beginn" CSV: 0 cases from the ends, 1 from the
+starts, the column alone accepted, day-first checked); new
+`tests/usability-lmc41.test.ts`; vitest 11,461 of 11,461, tsc clean; core,
+LM-C10, LM-C17, LM-C35, LS, LR and parameter-contract tests pass (the rest
+of ctest left to CI). Harness:
+`review-harness/round-lm-c41/round-lm-c41.tgz` (walk41.js: Filters
+duration against Timing; map41.js/edge41.js/edgebig.js: map labels, a
+path's card and its Keep, label time on 100,000 orders).
+
+Ideas for LM-C42: the variant durations from the starts (Process map
+variants panel, the Variants sheet); the Filters form's path wait filter
+from the starts (a server option like this round's).
+
 Round LM-C40, the import/filter/statistics/export line after LM-C39 (run
 beside MC's successors), walked with Playwright (old and new app side by
 side) on LM-C39's logs ("Auftrag;Tätigkeit;Beginn;Ende", "Order,Step,

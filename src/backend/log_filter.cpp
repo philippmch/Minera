@@ -412,16 +412,24 @@ void validate_admitted_variants(
 
 }  // namespace
 
-std::optional<double> working_seconds_between(
-    std::string_view start, std::string_view end,
+namespace {
+
+// A moment as an instant (seconds since the epoch) and the wall-clock time it
+// was written in (the instant plus its offset; a naive time as written).
+struct ClockPoint {
+  double instant = 0.0;
+  double wall = 0.0;
+};
+
+ClockPoint clock_point(const ParsedExactTimestamp& t) {
+  const double instant = static_cast<double>(t.seconds) + t.nanoseconds * 1e-9;
+  return {instant, instant + (t.timezone_aware ? t.offset_minutes * 60.0 : 0.0)};
+}
+
+double working_seconds_between_points(
+    const ClockPoint& first, const ClockPoint& last,
     const std::vector<std::pair<double, double>>& slots) {
-  const auto first = parse_timestamp_exact(start);
-  const auto last = parse_timestamp_exact(end);
-  if (!first || !last) return std::nullopt;
-  const auto instant = [](const ParsedExactTimestamp& t) {
-    return static_cast<double>(t.seconds) + t.nanoseconds * 1e-9;
-  };
-  if (!(instant(*last) > instant(*first)) || slots.empty()) return 0.0;
+  if (!(last.instant > first.instant) || slots.empty()) return 0.0;
   constexpr double kDay = 86400.0, kWeek = 7 * kDay;
   double weekly = 0.0;
   for (const auto& [from, to] : slots) weekly += to - from;
@@ -432,16 +440,138 @@ std::optional<double> working_seconds_between(
   };
   // The instant on its own wall clock; 1970-01-01 was a Thursday, so three
   // days on, weeks start on Monday (as the client's workingSeconds).
-  const auto place = [&](const ParsedExactTimestamp& t) {
-    const double local = instant(t) +
-        (t.timezone_aware ? t.offset_minutes * 60.0 : 0.0) + 3 * kDay;
+  const auto place = [&](const ClockPoint& point) {
+    const double local = point.wall + 3 * kDay;
     const double week = std::floor(local / kWeek);
     return std::pair<double, double>{week, local - week * kWeek};
   };
-  const auto [start_week, start_at] = place(*first);
-  const auto [end_week, end_at] = place(*last);
+  const auto [start_week, start_at] = place(first);
+  const auto [end_week, end_at] = place(last);
   return std::max(0.0, weekly * (end_week - start_week) + prefix(end_at) -
                            prefix(start_at));
+}
+
+std::int64_t civil_days(std::int64_t year, unsigned month, unsigned day) {
+  year -= month <= 2;
+  const std::int64_t era = (year >= 0 ? year : year - 399) / 400;
+  const unsigned yoe = static_cast<unsigned>(year - era * 400);
+  const int shifted = month > 2 ? static_cast<int>(month) - 3 : static_cast<int>(month) + 9;
+  const unsigned doy = static_cast<unsigned>((153 * shifted + 2) / 5) + day - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
+}
+
+bool read_digits(std::string_view text, std::size_t& at, std::size_t min,
+                 std::size_t max, int& value) {
+  std::size_t count = 0;
+  value = 0;
+  while (at < text.size() && count < max && text[at] >= '0' && text[at] <= '9') {
+    value = value * 10 + (text[at] - '0');
+    ++at;
+    ++count;
+  }
+  return count >= min;
+}
+
+// A numeric date other than year-first ("05.03.2024 14:10", "3/5/2024 2:10
+// PM", "05-03-24"), as wall-clock seconds; the app's parseStartTime rules (a
+// day past the month's end runs on into the next, 24:00 is the next midnight).
+std::optional<double> numeric_date_wall(std::string_view text, bool day_first) {
+  std::size_t at = 0;
+  int a = 0, b = 0, y = 0;
+  if (!read_digits(text, at, 1, 2, a) || at >= text.size()) return std::nullopt;
+  const char separator = text[at];
+  if (separator != '.' && separator != '/' && separator != '-') return std::nullopt;
+  ++at;
+  if (!read_digits(text, at, 1, 2, b) || at >= text.size() || text[at] != separator)
+    return std::nullopt;
+  ++at;
+  const std::size_t year_at = at;
+  if (!read_digits(text, at, 2, 4, y) || at - year_at == 3) return std::nullopt;
+  if (at - year_at == 2) y += y < 70 ? 2000 : 1900;
+  int hour = 0, minute = 0, second = 0;
+  if (at < text.size()) {
+    const std::size_t gap = at;
+    while (at < text.size() && (text[at] == ' ' || text[at] == 'T' || text[at] == ','))
+      ++at;
+    if (at == gap) return std::nullopt;
+    if (!read_digits(text, at, 1, 2, hour) || at >= text.size() || text[at] != ':')
+      return std::nullopt;
+    ++at;
+    if (!read_digits(text, at, 2, 2, minute)) return std::nullopt;
+    if (at < text.size() && text[at] == ':') {
+      ++at;
+      if (!read_digits(text, at, 2, 2, second)) return std::nullopt;
+      if (at < text.size() && (text[at] == '.' || text[at] == ',')) {
+        ++at;
+        int ignored = 0;
+        if (!read_digits(text, at, 1, 64, ignored)) return std::nullopt;
+      }
+    }
+    while (at < text.size() && text[at] == ' ') ++at;
+    if (at < text.size()) {
+      const char marker = text[at];
+      if (marker != 'a' && marker != 'A' && marker != 'p' && marker != 'P')
+        return std::nullopt;
+      ++at;
+      if (at < text.size() && text[at] == '.') ++at;
+      if (at < text.size() && (text[at] == 'm' || text[at] == 'M')) ++at;
+      if (at < text.size() && text[at] == '.') ++at;
+      if (at != text.size() || hour > 12) return std::nullopt;
+      hour = hour % 12 + (marker == 'p' || marker == 'P' ? 12 : 0);
+    }
+  }
+  const int day = day_first ? a : b, month = day_first ? b : a;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return std::nullopt;
+  if (minute > 59 || second > 59 || hour > 24 || (hour == 24 && (minute || second)))
+    return std::nullopt;
+  const std::int64_t days = civil_days(y, static_cast<unsigned>(month), 1) + day - 1;
+  return static_cast<double>(days * 86400 + hour * 3600 + minute * 60 + second);
+}
+
+std::string_view trimmed(std::string_view text) {
+  while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r'))
+    text.remove_suffix(1);
+  return text;
+}
+
+// A step's start cell on the clock of its own event: a time with an offset is
+// that instant (written on the event's offset), one without is read on the
+// event's own clock.
+std::optional<ClockPoint> step_start_point(std::string_view cell, bool day_first,
+                                           const ParsedExactTimestamp& own) {
+  cell = trimmed(cell);
+  if (cell.empty()) return std::nullopt;
+  const double own_offset = own.timezone_aware ? own.offset_minutes * 60.0 : 0.0;
+  if (const auto wall = numeric_date_wall(cell, day_first))
+    return ClockPoint{*wall - own_offset, *wall};
+  auto parsed = parse_timestamp_exact(cell);
+  if (!parsed && cell.size() >= 16 && cell[4] == '-' && cell[13] == ':' &&
+      (cell.size() == 16 || cell[16] != ':')) {
+    // "2024-03-23 13:55" (no seconds), with or without an offset after it.
+    std::string with_seconds(cell.substr(0, 16));
+    with_seconds += ":00";
+    with_seconds += cell.substr(16);
+    parsed = parse_timestamp_exact(with_seconds);
+  }
+  if (!parsed) return std::nullopt;
+  const double instant =
+      static_cast<double>(parsed->seconds) + parsed->nanoseconds * 1e-9;
+  if (parsed->timezone_aware) return ClockPoint{instant, instant + own_offset};
+  return ClockPoint{instant - own_offset, instant};
+}
+
+}  // namespace
+
+std::optional<double> working_seconds_between(
+    std::string_view start, std::string_view end,
+    const std::vector<std::pair<double, double>>& slots) {
+  const auto first = parse_timestamp_exact(start);
+  const auto last = parse_timestamp_exact(end);
+  if (!first || !last) return std::nullopt;
+  return working_seconds_between_points(clock_point(*first), clock_point(*last),
+                                        slots);
 }
 
 namespace {
@@ -482,11 +612,36 @@ void validate_case_performance_options(
 
 bool case_duration_matches(const Trace& trace,
                            const CasePerformanceFilterOptions& options) {
-  const auto duration = options.working_slots.empty() || trace.events.empty()
-      ? case_duration_seconds(trace)
-      : working_seconds_between(trace.events.front().timestamp,
-                                trace.events.back().timestamp,
-                                options.working_slots);
+  std::optional<double> duration;
+  if (!options.start_key.empty() && !trace.events.empty()) {
+    // Round LM-C41: from the case's earliest step start no later than its
+    // own step's end (else its first event) to its last event.
+    const auto front = parse_timestamp_exact(trace.events.front().timestamp);
+    const auto back = parse_timestamp_exact(trace.events.back().timestamp);
+    if (front && back) {
+      ClockPoint first = clock_point(*front);
+      for (const auto& event : trace.events) {
+        const auto* cell = event.attribute(options.start_key);
+        if (!cell || cell->empty()) continue;
+        const auto own = parse_timestamp_exact(event.timestamp);
+        if (!own) continue;
+        const auto start = step_start_point(*cell, options.start_day_first, *own);
+        if (start && start->instant < first.instant &&
+            start->instant <= clock_point(*own).instant)
+          first = *start;
+      }
+      const ClockPoint last = clock_point(*back);
+      duration = options.working_slots.empty()
+          ? last.instant - first.instant
+          : working_seconds_between_points(first, last, options.working_slots);
+    }
+  } else {
+    duration = options.working_slots.empty() || trace.events.empty()
+        ? case_duration_seconds(trace)
+        : working_seconds_between(trace.events.front().timestamp,
+                                  trace.events.back().timestamp,
+                                  options.working_slots);
+  }
   if (!duration) return false;
   if (options.min_duration_seconds &&
       *duration < *options.min_duration_seconds)
@@ -1261,7 +1416,8 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
       options.time_to, std::numeric_limits<double>::infinity());
   const CasePerformanceFilterOptions case_performance{
       options.min_case_duration_seconds, options.max_case_duration_seconds,
-      options.case_duration_working_slots};
+      options.case_duration_working_slots, options.case_duration_start_key,
+      options.case_duration_start_day_first};
   validate_case_performance_options(case_performance);
   const bool by_case_performance =
       case_performance.min_duration_seconds.has_value() ||

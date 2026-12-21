@@ -93,6 +93,14 @@ struct CasePerformanceFilterOptions {
   // endpoint read on the clock its own timestamp is written in (a naive
   // time as written), so "over 3 working days" means what it says.
   std::vector<std::pair<double, double>> working_slots;
+  // Round LM-C41: when non-empty, the event attribute holding when each step
+  // started (a CSV log's "Start Time" or "Beginn" beside the end time). The
+  // case then counts from its earliest step start no later than that step's
+  // own timestamp (else its first event), as the app's Timing measures it.
+  // A start without an offset is read on its event's own clock; numeric
+  // dates such as "05.03.2024 14:10" are day-first when start_day_first.
+  std::string start_key;
+  bool start_day_first = false;
 };
 
 // Inclusive event-count bounds for complete traces. The standalone case-size
@@ -193,6 +201,10 @@ struct LogFilterOptions {
   // Weekly working slots the case duration bounds count in (round LM-C10;
   // see CasePerformanceFilterOptions::working_slots). Empty: calendar time.
   std::vector<std::pair<double, double>> case_duration_working_slots;
+  // Round LM-C41: the step-start column the case duration bounds count from
+  // (see CasePerformanceFilterOptions::start_key). Empty: the first event.
+  std::string case_duration_start_key;
+  bool case_duration_start_day_first = false;
   // Activity projection. When `keep_activities` is non-empty, only events whose
   // activity appears in it survive; `remove_activities` then drops any listed
   // activity. An empty list means "no constraint" for that field.

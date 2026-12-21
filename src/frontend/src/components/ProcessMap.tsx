@@ -6,6 +6,7 @@ import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeEdgeLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 import type { SpanMeasure } from "../attribute-breakdown";
+import type { StartSource } from "../step-durations";
 import { EndingWhy, PathWhy, StepCounts, StepWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
@@ -19,7 +20,7 @@ export type MapMode = "frequency" | "performance";
 export interface MapWorking {
   /** The "Count working hours only" control, shown in the performance view. */
   control: ReactNode;
-  /** Waits by edge key while working hours are counted; null for calendar time (the server's figures). */
+  /** Waits by edge key while working hours are counted, or (round LM-C41) to the next step's start on a log with a start column; null for the server's figures. */
   waits: Map<string, DurationStats> | null;
   /** Round LM-C13: the working waits of every path, hidden activities kept (for the paths table). */
   allWaits?: Map<string, DurationStats> | null;
@@ -32,6 +33,9 @@ export interface MapWorking {
   dayHours: number;
   /** Round LM-C25: how the waits are counted while working hours are (for the reasons a path waits). */
   measure?: SpanMeasure;
+  /** Round LM-C41: the start column the waits run to, and the cases waiting so long on a path (its Keep). */
+  starts?: StartSource;
+  waitCases?: (from: number, to: number, bounds: { min?: number; max?: number }) => string[];
   /** Said beside the case figures ("in working hours, a working day is 8 h"), or while the cases load. */
   note?: ReactNode;
 }
@@ -66,8 +70,10 @@ const share = (part: number, whole: number) => whole > 0 ? ` (${part / whole >= 
 /** The succession filter takes "a -> b" pairs joined by commas, so names holding either cannot be sent. */
 const pathFilterable = (from: string, to: string) => ![from, to].some((name) => name.includes(",") || name.includes("->"));
 
-export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
-  /** Round LM-C25: how the waits shown are counted (working hours), for the reasons a path waits. */ measure?: SpanMeasure }) {
+export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure, starts }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
+  /** Round LM-C25: how the waits shown are counted (working hours), for the reasons a path waits. */ measure?: SpanMeasure;
+  /** Round LM-C41: the waits shown run to the next step's start (a start column); its Keep goes by the cases' ids. */
+  starts?: { source: StartSource; cases: (from: number, to: number, bounds: { min?: number; max?: number }) => string[] } }) {
   const filter = source.onFilter;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
@@ -107,7 +113,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         {info.wait && <><dt>Wait</dt><dd>{format(info.wait.median)} typically, {format(info.wait.mean)} on average, at most {format(info.wait.max)}</dd></>}
       </dl>
       {!info.direct && <p className="map-details-note">Drawn through hidden activities: in the log, other steps happen between these two.</p>}
-      {source.cases && real && info.direct && info.wait && info.wait.max > 0 && <PathWhy cases={source.cases} from={info.from} to={info.to} format={format} measure={measure} onFilter={filter} busy={source.busy} />}
+      {source.cases && real && info.direct && info.wait && info.wait.max > 0 && <PathWhy cases={source.cases} from={info.from} to={info.to} format={format} measure={measure} onFilter={filter} busy={source.busy} starts={starts?.source} />}
       {source.cases && !real && (() => {
         const end = picked.source !== START;
         const step = end ? picked.source : picked.target;
@@ -127,12 +133,16 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         const typical = waitBound(info.wait.median, workingDayHours);
         if (!(typical > 0)) return null;
         const shown = format(typical);
+        // Round LM-C41: from the end of one step to the start of the next, as shown; the server's path filter goes end to end.
+        const keep = (bounds: { min?: number; max?: number }, words: string) => starts
+          ? filter({ kind: "cases", ids: starts.cases(picked.source, picked.target, bounds), keep: true, text: `cases waiting ${words} from the end of “${info.from}” to the start of “${info.to}”` })
+          : filter({ kind: "pathWait", from: info.from, to: info.to, ...bounds, working });
         return (
           <div className="map-details-actions">
             <button className="btn-ghost" disabled={source.busy} title="Cases in which this step directly follows the other after at least this wait"
-              onClick={() => filter({ kind: "pathWait", from: info.from, to: info.to, min: typical, working })}>Keep cases waiting {shown} or more</button>
+              onClick={() => keep({ min: typical }, `${shown} or more`)}>Keep cases waiting {shown} or more</button>
             <button className="btn-ghost" disabled={source.busy} title="Cases in which this step directly follows the other within this wait"
-              onClick={() => filter({ kind: "pathWait", from: info.from, to: info.to, max: typical, working })}>Keep cases waiting up to {shown}</button>
+              onClick={() => keep({ max: typical }, `up to ${shown}`)}>Keep cases waiting up to {shown}</button>
           </div>
         );
       })()}
@@ -333,12 +343,12 @@ export function ProcessMap({
             </div>
           )}
           {showTime && shownCaseDuration && (
-            <span className="map-stat" title={`Median / mean case throughput time${waits ? ", in working hours" : ""}${working?.startCaseDuration ? ", from each case's first step start to its last event" : ""}`}>
+            <span className="map-stat" title={`Median / mean case throughput time${working?.measure ? ", in working hours" : ""}${working?.startCaseDuration ? ", from each case's first step start to its last event" : ""}`}>
               cases take {formatTime(shownCaseDuration.median)} typically,{" "}
               {formatTime(shownCaseDuration.mean)} on average
             </span>
           )}
-          {showTime && !waits && (caseArrival?.count ?? 0) > 0 && caseArrival && (
+          {showTime && !working?.measure && (caseArrival?.count ?? 0) > 0 && caseArrival && (
             <span
               className="map-stat"
               title="Mean gap between consecutive case starts (case arrival rate)"
@@ -518,7 +528,8 @@ export function ProcessMap({
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
           const {wait: _calendar, ...rest} = info;
           return from === START || to === END || !wait ? rest : {...rest, wait};
-        }} : details} format={formatTime} workingDayHours={waits && working ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined} onClose={() => setPicked(null)} />}
+        }} : details} format={formatTime} workingDayHours={waits && working?.measure ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined}
+          starts={waits && working?.starts && working.waitCases ? { source: working.starts, cases: working.waitCases } : undefined} onClose={() => setPicked(null)} />}
       </div>
     </section>
   );

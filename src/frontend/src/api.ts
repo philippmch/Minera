@@ -440,6 +440,14 @@ export interface FilterOptions extends LtlFilterOptions {
   caseDurationWorkingDayHours?: number;
   /** The schedule as it was typed (shown again when the filter is edited; not sent). */
   caseDurationWorkingText?: string;
+  /**
+   * Round LM-C41: the column holding when each step started ("Start Time",
+   * "Beginn"): the duration bounds count from a case's first step start, as
+   * Timing and the Event log measure it; numeric dates in it day-first when
+   * caseDurationStartDayFirst. Set by the app on a log with such a column.
+   */
+  caseDurationStartColumn?: string;
+  caseDurationStartDayFirst?: boolean;
   /** Generic event-attribute filter: the key, its value constraints, and
    * whether it filters events or whole cases. */
   attributeKey?: string;
@@ -974,6 +982,10 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     add("case_duration_max", String(options.caseDurationMax));
   if (options.caseDurationWorkingSlots && (options.caseDurationMin !== undefined || options.caseDurationMax !== undefined))
     add("case_duration_business_hour_slots", options.caseDurationWorkingSlots);
+  if (options.caseDurationStartColumn && (options.caseDurationMin !== undefined || options.caseDurationMax !== undefined)) {
+    add("case_duration_start_column", options.caseDurationStartColumn);
+    if (options.caseDurationStartDayFirst) add("case_duration_start_day_first", "true");
+  }
   if (options.attributeKey) {
     add("attribute_key", options.attributeKey);
     if (options.keepAttributeValues?.length)

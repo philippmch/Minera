@@ -2,6 +2,7 @@ import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { readStored, writeStored } from "../storage";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
@@ -192,6 +193,9 @@ export function buildXesExportOptions(
 // million events: 580 MB of XES, 21 MB compressed, in the same time).
 export const XES_GZIP_DEFAULT_EVENTS = 100_000;
 
+/** Round LM-C41: the browser's choice of the XES download's "start + complete events". */
+export const XES_STEP_EVENTS_KEY = "minera.xesStepEvents";
+
 export function XesButton({ dataset, available = true, filtered = false, events = 0, startSource = null }: { dataset: string; available?: boolean; filtered?: boolean; events?: number; startSource?: StartSource | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -200,7 +204,9 @@ export function XesButton({ dataset, available = true, filtered = false, events 
   const [inferMetadata, setInferMetadata] = useState(false);
   const [preserveNulls, setPreserveNulls] = useState(false);
   // Round LM-C40: a start column goes out as a date, or each step as a start and a complete event.
-  const [stepEvents, setStepEvents] = useState(false);
+  // Round LM-C41: remembered in this browser, as one who imports into ProM or Disco wants it each time.
+  const [stepEvents, setStepEvents] = useState(() => readStored(XES_STEP_EVENTS_KEY) === "true");
+  const chooseStepEvents = (on: boolean) => { setStepEvents(on); writeStored(XES_STEP_EVENTS_KEY, String(on)); };
   const startColumn = startSource?.kind === "column" ? startSource.key : null;
 
   const download = () => {
@@ -221,7 +227,7 @@ export function XesButton({ dataset, available = true, filtered = false, events 
   return (
     <span className="pnml-export">
       <label title="Download a .xes.gz: ProM, Disco and pm4py read it as it is, at a 20th of the size"><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
-      {startColumn !== null && <label title={`Each step as a start event at “${startColumn}” and a complete event at its timestamp, the form ProM and Disco measure how long a step took from. Unticked, each event carries “${startColumn}” as a date.`}><input type="checkbox" checked={stepEvents} onChange={(event) => setStepEvents(event.target.checked)} /> start + complete events</label>}
+      {startColumn !== null && <label title={`Each step as a start event at “${startColumn}” and a complete event at its timestamp, the form ProM and Disco measure how long a step took from. Unticked, each event carries “${startColumn}” as a date.`}><input type="checkbox" checked={stepEvents} onChange={(event) => chooseStepEvents(event.target.checked)} /> start + complete events</label>}
       {/* The writer's own settings rarely matter; they stay folded beside the download. */}
       <details className="dfg-options">
         <summary>XES options</summary>
