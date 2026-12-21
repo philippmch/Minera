@@ -9,7 +9,7 @@ import { completeRecordsEnd } from "./csv-date-time";
 import { withoutPreamble } from "./csv-preamble";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
-import { LOOKUP_LIMIT, choosePlanColumns, headedTable, joinedTableFile, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
+import { LOOKUP_LIMIT, headedTable, joinedTableFile, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { openableLogFile } from "./opened-log-file";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 
@@ -25,23 +25,7 @@ export interface CombinedLog {
   lookups?: LookupInfo;
   /** Round LM-C30: the event table's own files (one, or the parts of one export), to open without the added columns. */
   eventFiles?: File[];
-  /** Round LM-C30: the files the log was joined from (the events and the tables added), to join again with other columns. */
-  sources?: File[];
 }
-
-const chosenColumns = new WeakMap<File, readonly string[]>();
-/**
- * Round LM-C30: the files of a joined log, to open again with only the added
- * columns named (a wide order table's columns that the server cannot all hold
- * for a million events).
- */
-export function withAddedColumns(log: CombinedLog, columns: readonly string[]): File | undefined {
-  if (!log.sources?.length) return undefined;
-  const stand = combinedStandIn(log.sources);
-  for (const file of log.sources) chosenColumns.set(file, columns);
-  return stand;
-}
-
 
 const combined = new WeakMap<File, CombinedLog>();
 /** What a combined log was made of, for the Event log's note. */
@@ -252,11 +236,7 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     if (!best || plan.steps.length > best.plan.steps.length) best = {group, plan, delimiter: sample.delimiter};
     if (!plan.skipped.length) break;
   }
-  const {group, plan: planned, delimiter} = best!;
-  // Round LM-C30: the added columns the user chose (all, unless they did).
-  const chosen = given.map(file => chosenColumns.get(file)).find(Boolean);
-  for (const file of given) chosenColumns.delete(file);
-  const plan = chosen ? choosePlanColumns(planned, new Set(chosen)) : planned;
+  const {group, plan, delimiter} = best!;
   if (!mode && plan.skipped.length) {
     const skipped = plan.skipped[0], at = given.findIndex(file => file.name === skipped.name);
     if (skipped.part || at < 0) {
@@ -274,7 +254,6 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   info.lookups = lookupInfo(plan, eventsName(group), joined.rows, joined.matched);
   info.eventFiles = group.map(index => given[index]);
   const used = new Set(plan.steps.map(step => step.table.name));
-  info.sources = given.filter((file, index) => group.includes(index) || used.has(file.name));
   if (mode?.annotate) {
     info.lookups.skipped = [];
     mode.annotate(joined.file, given.filter((file, index) => !group.includes(index) && !used.has(file.name)));
@@ -362,7 +341,7 @@ export function eventsOnlyFile(log: CombinedLog): File | undefined {
 }
 
 /** The Event log's note on a log opened from several files. */
-export function combinedNotice(log: CombinedLog): string {
+export function combinedNotice(log: CombinedLog, left: readonly string[] = []): string {
   const unit = log.kind === "xes" ? "events" : "rows";
   const one = (n: number, what: string) => `${count(n)} ${n === 1 ? what.slice(0, -1) : what}`;
   const listed = (file: {name: string; rows: number}) => `${file.name} (${one(file.rows, unit)})`;
@@ -372,7 +351,10 @@ export function combinedNotice(log: CombinedLog): string {
     : log.files.map(listed).join(", ");
   const kept = log.duplicates ? ` ${one(log.duplicates, unit)} that an earlier file held as well ${log.duplicates === 1 ? "was" : "were"} kept once.` : "";
   const joined = log.joinedCases ? ` ${count(log.joinedCases)} ${log.joinedCases === 1 ? "case runs" : "cases run"} across files and ${log.joinedCases === 1 ? "is" : "are"} one case here.` : "";
-  const added = log.lookups ? ` ${lookupNoticeText(log.lookups)}` : "";
+  // Round LM-C32: columns left out when the log's columns were chosen are not named as added.
+  const out = new Set(left);
+  const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
+  const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}`;
 }

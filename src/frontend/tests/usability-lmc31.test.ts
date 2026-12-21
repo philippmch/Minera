@@ -174,21 +174,24 @@ describe("round LM-C31: a JSON export read once", () => {
   });
 });
 
-// The server's plan of an XES log (mine_limits.hpp XesMineScanner): its events, the keys of its first trace up to the
-// end of its first event, and the value text of its events.
+// The server's plan of an XES log (mine_limits.hpp XesMineScanner): its events, the keys an event carries on average
+// (its own and its trace's, rounded up; round LM-C32), each 512 bytes, and the value text of its events.
 function serverXesPlan(text: string): { events: number; bytes: number } {
-  let events = 0, keys = 0, textBytes = 0, state: "before" | "trace" | "event" | "done" = "before", inEvent = false;
+  let events = 0, keys = 0, textBytes = 0, inEvent = false, inTrace = false, traceKeys = 0, traceEvents = 0;
   for (const match of text.matchAll(/<[^>]*>/g)) {
     const tag = match[0];
-    if (/^<event[\s>/]/.test(tag)) { events += 1; inEvent = true; if (state === "trace") state = "event"; }
+    if (/^<event[\s>/]/.test(tag)) { events += 1; if (inTrace) traceEvents += 1; inEvent = !tag.endsWith("/>"); }
     else if (tag.startsWith("</event")) inEvent = false;
-    else if (inEvent && tag[1] !== "/") { const value = /value=(["'])([\s\S]*?)\1/.exec(tag); if (value) textBytes += new TextEncoder().encode(value[2]).length; }
-    if (/^<trace[\s>/]/.test(tag)) { if (state === "before") state = "trace"; }
-    else if (tag.startsWith("</event") && state === "event") state = "done";
-    else if ((state === "trace" || state === "event") && tag[1] !== "/" && /key=/.test(tag)) keys += 1;
+    else if (/^<trace[\s>/]/.test(tag)) { inTrace = true; traceKeys = traceEvents = 0; }
+    else if (tag.startsWith("</trace")) { if (inTrace) keys += traceKeys * traceEvents; inTrace = false; }
+    else if ((inTrace || inEvent) && !/^<[/!?]/.test(tag)) {
+      if (/key=/.test(tag)) { if (inEvent) keys += 1; else traceKeys += 1; }
+      const value = /value=(["'])([\s\S]*?)\1/.exec(tag);
+      if (inEvent && value) textBytes += new TextEncoder().encode(value[2]).length;
+    }
   }
-  const extra = Math.max(0, keys - 4);
-  let perEvent = 640 * extra;
+  const extra = Math.max(0, Math.ceil(keys / events) - 4);
+  let perEvent = 512 * extra;
   const row = Math.floor(textBytes / events), covered = 96 + 48 * extra;
   if (row > covered) perEvent += 6 * (row - covered);
   return { events, bytes: events * (4608 + perEvent) };

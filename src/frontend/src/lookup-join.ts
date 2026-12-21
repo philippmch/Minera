@@ -304,15 +304,6 @@ export function lookupValues(plan: LookupPlan, fields: readonly string[], matche
 /** The names of the columns the plan adds, in order. */
 export const lookupNames = (plan: LookupPlan): string[] => plan.steps.flatMap((step) => step.added.filter((column) => !column.hidden).map((column) => column.name));
 
-/**
- * Round LM-C30: the plan with only the added columns named in `keep` (the
- * user's choice of a wide case table's columns, which a large log cannot all
- * carry); a column left out still lends its ids to a table added through it.
- */
-export function choosePlanColumns(plan: LookupPlan, keep: ReadonlySet<string>): LookupPlan {
-  return { ...plan, steps: plan.steps.map((step) => ({ ...step, added: step.added.map((column) => ({ ...column, hidden: !keep.has(column.name) })) })) };
-}
-
 /** What was added to an opened log, for the Event log's note. */
 export interface LookupInfo {
   events: string;

@@ -5,6 +5,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { findStartSource } from "../step-durations";
 import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } from "../app-logic";
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
+import { wideLogText } from "../own-columns";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -29,7 +30,11 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   return parts.length ? `Read with ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";
 }
 
-export function LogColumnsLine({ file, options, onChange, data }: { file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport }) {
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept }: {
+  file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
+  /** Round LM-C32: a wide table of many events offers to leave out columns (see wideLogText). */
+  onChooseKept?: () => void;
+}) {
   const [names, setNames] = useState<string[] | null>(null);
   // The Event log loads the cases anyway; their start column (the Timing view's step durations) is named too.
   const traces = loadedTraces(useTraces(data ?? NO_DATA, Boolean(data)));
@@ -48,9 +53,12 @@ export function LogColumnsLine({ file, options, onChange, data }: { file: File; 
   const roles = logColumnRoles(names, options);
   const text = logColumnsText(roles, start);
   if (!text) return null;
+  const used = new Set([...Object.values(roles), start].filter(Boolean));
+  const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";
   return (
     <p className="log-columns-line">
       {text} <button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
+      {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>
   );
 }

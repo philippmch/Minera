@@ -12,6 +12,7 @@ import { csvHeaderNames, csvRecords } from "./app-logic";
 import { fileRewrittenInPieces } from "./csv-date-time";
 import { sampledXesFile, textPieces, type MineLimitEstimate } from "./log-sample";
 import { keepLeftOutColumns } from "./opened-log-file";
+import { type LookupInfo } from "./lookup-join";
 
 /** What the first rows of a table say about one of its columns. */
 export interface ColumnStat {
@@ -33,10 +34,10 @@ export interface ColumnStat {
   role?: string;
   /** An earlier column whose values it follows one to one (a vendor's name beside its number): it tells nothing more. */
   same?: string;
-  /** XES: the attribute's key, whether it belongs to the trace (a case attribute) or its events, and its tags in the first trace. */
+  /** XES: the attribute's key, whether it belongs to the trace (a case attribute) or its events, and the events that carry it (a trace's: each of its events). */
   key?: string;
   level?: "case" | "event";
-  firstTrace?: number;
+  covered?: number;
 }
 
 /** The columns of a table and what each costs, read from its first rows. */
@@ -47,7 +48,7 @@ export interface TableColumns {
   /** Mean bytes a row ends with (1 for "\n", 2 for "\r\n"). */
   newline: number;
   delimiter: string;
-  /** Round LM-C31: an XES log's attributes, with the keys of its first trace and its events' value text (as the server counts them). */
+  /** Round LM-C31: an XES log's attributes, with the keys its events carry (round LM-C32: in all, an event's own and its trace's, over `rows` events) and its events' value text (a mean), as the server counts them. */
   xes?: { keys: number; text: number };
 }
 
@@ -204,42 +205,40 @@ const xesName = (level: "case" | "event", key: string) => level === "case" && !k
  * Round LM-C31: what each attribute of an XES log costs and holds, from the
  * traces of the start of its text (a last trace cut short left out). Trace
  * attributes are columns of every event of their case; the server plans the
- * log by the keys of its first trace and its first event, and the value text
- * of its events.
+ * log by the keys an event carries on average, its own and its trace's (round
+ * LM-C32; the keys of its first trace and first event before), and the value
+ * text of its events.
  */
 export function xesColumns(text: string, options: Record<string, unknown>): TableColumns | null {
-  type Seen = { level: "case" | "event"; key: string; tag: string; count: number; bytes: number; chars: number; dates: number; numbers: number; decimals: number; values: Set<string>; first: number };
+  type Seen = { level: "case" | "event"; key: string; tag: string; count: number; bytes: number; chars: number; dates: number; numbers: number; decimals: number; values: Set<string>; covered: number };
   const seen = new Map<string, Seen>();
   let traces = 0, events = 0, keys = 0, text_ = 0;
-  const note = (level: "case" | "event", tag: string, body: string, first: boolean) => {
+  const note = (level: "case" | "event", tag: string, body: string, covers: number) => {
     const key = XES_KEY.exec(body)?.[2];
     if (key === undefined) return;
     const value = XES_VALUE.exec(body)?.[2] ?? "";
     const id = `${level}\u0000${key}`;
     let entry = seen.get(id);
-    if (!entry) { entry = { level, key, tag, count: 0, bytes: 0, chars: 0, dates: 0, numbers: 0, decimals: 0, values: new Set(), first: 0 }; seen.set(id, entry); }
+    if (!entry) { entry = { level, key, tag, count: 0, bytes: 0, chars: 0, dates: 0, numbers: 0, decimals: 0, values: new Set(), covered: 0 }; seen.set(id, entry); }
     entry.count += 1;
     if (level === "event") entry.bytes += utf8Bytes(value);
     entry.chars += value.length;
     if (tag === "date") entry.dates += 1;
     else if (tag === "int" || tag === "float") { entry.numbers += 1; if (tag === "float") entry.decimals += 1; }
     if (entry.values.size <= DISTINCT_CAP) entry.values.add(value);
-    if (first) entry.first += 1;
+    entry.covered += covers;
   };
   for (const trace of text.match(XES_TRACE) ?? []) {
-    const firstEvent = trace.search(/<event[\s>]/);
-    const header = firstEvent < 0 ? trace : trace.slice(0, firstEvent);
-    const isFirst = traces === 0;
     traces += 1;
-    for (const match of header.matchAll(XES_ATTRIBUTE)) note("case", match[1], match[2], isFirst);
-    if (isFirst) keys += (header.match(XES_ANY_KEY) ?? []).length;
-    let eventIndex = 0;
-    for (const event of firstEvent < 0 ? [] : trace.slice(firstEvent).match(XES_EVENT) ?? []) {
+    // The trace's own attributes (wherever they stand among its events) are columns of each of its events.
+    const traceEvents = trace.match(XES_EVENT) ?? [];
+    const own = trace.replace(XES_EVENT, "");
+    for (const match of own.matchAll(XES_ATTRIBUTE)) note("case", match[1], match[2], traceEvents.length);
+    keys += (own.match(XES_ANY_KEY) ?? []).length * traceEvents.length;
+    for (const event of traceEvents) {
       events += 1;
-      const firstOne = isFirst && eventIndex === 0;
-      eventIndex += 1;
-      for (const match of event.matchAll(XES_ATTRIBUTE)) note("event", match[1], match[2], firstOne);
-      if (firstOne) keys += (event.match(XES_ANY_KEY) ?? []).length;
+      for (const match of event.matchAll(XES_ATTRIBUTE)) note("event", match[1], match[2], 1);
+      keys += (event.match(XES_ANY_KEY) ?? []).length;
       for (const tag of event.match(/<[a-z]+\b[^>]*>/g) ?? []) { const value = XES_VALUE.exec(tag)?.[2]; if (value !== undefined) text_ += utf8Bytes(value); }
     }
   }
@@ -254,7 +253,7 @@ export function xesColumns(text: string, options: Record<string, unknown>): Tabl
       : unique ? "id"
       : "category";
     const name = xesName(entry.level, entry.key);
-    const stat: ColumnStat = { name, index, fill: Math.min(1, count / per), bytes: entry.bytes / events, chars: mean, distinct, kind, key: entry.key, level: entry.level, firstTrace: entry.first };
+    const stat: ColumnStat = { name, index, fill: Math.min(1, count / per), bytes: entry.bytes / events, chars: mean, distinct, kind, key: entry.key, level: entry.level, covered: entry.covered };
     if (distinct === 1) stat.single = [...entry.values][0];
     const role = xesRole(entry.level, entry.key, options);
     if (role) stat.role = role;
@@ -293,17 +292,17 @@ function withoutAttributes(block: string, caseKeys: ReadonlySet<string>, eventKe
 }
 
 /** The server's plan for the columns of an event (mine_limits.hpp column_bytes_per_event), from the kept columns' means. */
-const BYTES_PER_COLUMN = 640, BYTES_PER_EMPTY_CELL = 192, BYTES_PER_LONG_TEXT = 6, ROW_COVERED = 96, CELL_COVERED = 48, BASE_COLUMNS = 4;
+const BYTES_PER_COLUMN = 640, BYTES_PER_XES_ATTRIBUTE = 512, BYTES_PER_EMPTY_CELL = 192, BYTES_PER_LONG_TEXT = 6, ROW_COVERED = 96, CELL_COVERED = 48, BASE_COLUMNS = 4;
 
 /** What the kept columns add to each event in the server's plan. */
 export function columnBytesPerEvent(table: TableColumns, kept: ReadonlySet<number>): number {
   if (table.xes) {
-    // An XES log is planned by the keys of its first trace and the value text of its events.
+    // An XES log is planned by the keys an event carries on average (rounded up) and the value text of its events.
     const left = table.columns.filter(column => !kept.has(column.index));
-    const keys = table.xes.keys - left.reduce((sum, column) => sum + (column.firstTrace ?? 0), 0);
+    const keys = Math.ceil((table.xes.keys - left.reduce((sum, column) => sum + (column.covered ?? 0), 0)) / table.rows);
     const row = table.xes.text - left.reduce((sum, column) => sum + (column.level === "event" ? column.bytes : 0), 0);
     const extra = Math.max(0, keys - BASE_COLUMNS), covered = ROW_COVERED + CELL_COVERED * extra;
-    return BYTES_PER_COLUMN * extra + (row > covered ? BYTES_PER_LONG_TEXT * (row - covered) : 0);
+    return BYTES_PER_XES_ATTRIBUTE * extra + (row > covered ? BYTES_PER_LONG_TEXT * (row - covered) : 0);
   }
   const columns = table.columns.filter(column => kept.has(column.index));
   if (!columns.length) return 0;
@@ -368,6 +367,49 @@ export function columnsFit(table: TableColumns, estimate: MineLimitEstimate | un
     initial.add(column.index);
   }
   return { events, budget, refusedBytes, base, initial, planned };
+}
+
+/**
+ * Round LM-C32: a joined log's columns by the table they come from (the event
+ * table's own first, then each added table with the column it joins by); any
+ * other table's columns under one heading.
+ */
+export function columnGroups(choices: readonly ColumnStat[], lookups: LookupInfo | undefined): Array<{ title: string; by?: string; columns: ColumnStat[] }> {
+  const added = lookups?.added.filter(table => table.columns.length) ?? [];
+  if (!lookups || !added.length) return [{ title: "Further columns", columns: [...choices] }];
+  const from = new Map<string, number>();
+  added.forEach((table, at) => { for (const name of table.choices?.map(choice => choice.name) ?? table.columns) if (!from.has(name)) from.set(name, at); });
+  const own = choices.filter(column => !from.has(column.name));
+  return [
+    { title: `${lookups.events}'s own columns`, columns: own },
+    ...added.map((table, at) => ({ title: `From ${table.name}`, by: `by “${table.column}”${table.via ? ` from ${table.via}` : ""}`, columns: choices.filter(column => from.get(column.name) === at) })),
+  ].filter(group => group.columns.length);
+}
+
+/** The server's plan of a mine one step after another (kMineSequentialBytesPerEvent), its smallest. */
+const BYTES_PER_EVENT = 4608;
+
+/**
+ * Round LM-C32: the plan for any choice of a table's columns on a log that
+ * opened (no refusal to start from): the server's smallest plan for its
+ * events with those columns and the role columns.
+ */
+export function columnsPlan(table: TableColumns, events: number): (kept: ReadonlySet<number>) => number {
+  const roles = table.columns.filter(column => column.role).map(column => column.index);
+  return kept => events * (BYTES_PER_EVENT + columnBytesPerEvent(table, new Set([...kept, ...roles])));
+}
+
+/** Columns beyond those a log is read by from which a log of many events is offered fewer (round LM-C32). */
+export const WIDE_LOG_COLUMNS = 12, WIDE_LOG_EVENTS = 100_000;
+
+/**
+ * Round LM-C32: a wide table that opened (no refusal) is slow too: 200,000
+ * purchase-to-pay events opened in 7.8 s with their 42 columns and 3.1 s with
+ * 10 (3.5 GB against 1.2 GB at the peak), and every filter mines it again.
+ */
+export function wideLogText(further: number, events: number): string {
+  if (further < WIDE_LOG_COLUMNS || events < WIDE_LOG_EVENTS) return "";
+  return `It has ${count(further)} further columns, each held for every one of its ${count(events)} events: leaving out those you do not need makes it open and filter faster.`;
 }
 
 /** The columns a log is read by, from its open options, with the role each plays. */

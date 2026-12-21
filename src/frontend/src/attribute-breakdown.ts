@@ -214,9 +214,13 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
     }
   });
 
-  const result: AttributeBreakdown[] = [];
+  // Round LM-C32: the durations of every column's values counted in one more pass over the events, not one a
+  // column (a 42-column export's 200,000 events: 2.4 s -> see the handoff, the Event log no longer stalls).
+  const groups = new GroupPass(traces, durations, activity, measure);
+  const built: Array<() => AttributeBreakdown> = [];
   for (const entry of [...caseColumns.values(), ...eventColumns.values()]) {
     const key = entry.key;
+    const defer = (size: number, groupOf: (text: string) => number | null) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
     const numeric = tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
     const many = tallies.length > Math.max(50, entry.cases / 2);
@@ -225,20 +229,25 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
     // Whole numbers different in (nearly) every case are numbers of orders or tickets, not amounts.
     const perCase = entry.level === "case" || !entry.varies;
     const idLike = numeric && perCase && tallies.length >= 0.9 * entry.cases && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
-    let values: AttributeValueRow[] = [], more: AttributeBreakdown["more"] = null, datePeriod: DatePeriod | undefined;
-    if (numeric && !idLike && tallies.length > 12) values = numberBands(key, entry.level, tallies.map(([value, tally]) => [Number(value), tally]), traces, durations, activity, measure);
-    else if (dates) ({ values, more, period: datePeriod } = datePeriods(key, entry.level, tallies.map(([value]) => value), traces, durations, activity, measure));
+    let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
+    if (numeric && !idLike && tallies.length > 12) { const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer); build = () => ({ values: bands(), more: null }); }
+    else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
       tallies.sort((a, b) => b[1].cases - a[1].cases || b[1].events - a[1].events || (a[0] < b[0] ? -1 : 1));
       const listed = tallies.slice(0, BREAKDOWN_VALUES);
-      // Durations of the values listed only, in one more pass over the column.
+      // Durations of the values listed only, in the one more pass over the events.
       const slot = new Map(listed.map(([value], index) => [value, index]));
-      const groups = groupTallies(key, entry.level, listed.length, (text) => slot.get(text) ?? null, traces, durations, activity, measure);
-      values = withDurations(listed.map(([value], index) => ({ label: value, value, ...groups.tallies[index] })), groups.sorted);
-      if (tallies.length > BREAKDOWN_VALUES) more = { values: tallies.length - BREAKDOWN_VALUES, cases: tallies.slice(BREAKDOWN_VALUES).reduce((sum, [, tally]) => sum + tally.cases, 0) };
+      const grouped = defer(listed.length, (text) => slot.get(text) ?? null);
+      const more = tallies.length > BREAKDOWN_VALUES ? { values: tallies.length - BREAKDOWN_VALUES, cases: tallies.slice(BREAKDOWN_VALUES).reduce((sum, [, tally]) => sum + tally.cases, 0) } : null;
+      build = () => { const { tallies: counted, sorted } = grouped(); return { values: withDurations(listed.map(([value], index) => ({ label: value, value, ...counted[index] })), sorted), more }; };
     }
-    result.push({ key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more });
+    built.push(() => {
+      const { values, more, period: datePeriod } = build();
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more };
+    });
   }
+  groups.run();
+  const result = built.map((make) => make());
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
@@ -251,7 +260,7 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
  * A case with values in two bands (a column that changes within cases)
  * counts in each.
  */
-function numberBands(key: string, level: "case" | "event", values: Array<[number, Tally]>, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number, measure: SpanMeasure = calendar): AttributeValueRow[] {
+function numberBands(values: Array<[number, Tally]>, defer: DeferGroups): () => AttributeValueRow[] {
   values.sort((a, b) => a[0] - b[0]);
   const total = values.reduce((sum, [, tally]) => sum + tally.cases, 0);
   const bounds: Array<[number, number]> = [];
@@ -270,11 +279,14 @@ function numberBands(key: string, level: "case" | "event", values: Array<[number
     for (let index = 0; index < bounds.length; index++) if (value <= bounds[index][1]) return index;
     return bounds.length - 1;
   };
-  const groups = groupTallies(key, level, bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null, traces, durations, activity, measure);
-  return withDurations(bounds.map(([min, max], index) => ({
-    label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
-    value: `${min}..${max}`, band: { min, max }, ...groups.tallies[index],
-  })), groups.sorted);
+  const grouped = defer(bounds.length, (text) => NUMBER.test(text.trim()) ? bandOf(Number(text)) : null);
+  return () => {
+    const groups = grouped();
+    return withDurations(bounds.map(([min, max], index) => ({
+      label: min === max ? numberText(min) : `${numberText(min)} – ${numberText(max)}`,
+      value: `${min}..${max}`, band: { min, max }, ...groups.tallies[index],
+    })), groups.sorted);
+  };
 }
 
 /**
@@ -288,61 +300,106 @@ function withDurations(rows: AttributeValueRow[], sorted: readonly Float64Array[
   return rows;
 }
 
+type Grouped = { tallies: Array<{ cases: number; events: number; median: number | null; mean: number | null; before?: number | null; after?: number | null }>; sorted: Float64Array[] };
+/** Asks for a column's values counted by group (`groupOf` names a value's group, or null for none); the answer once the pass has run. */
+type DeferGroups = (size: number, groupOf: (text: string) => number | null) => () => Grouped;
+
 /**
- * Cases, events and durations per group of a column's values (`groupOf` names
- * a value's group, or null for none): a case with values in two groups
- * counts in each, once.
+ * Cases, events and durations per group of a column's values: a case with
+ * values in two groups counts in each, once. Round LM-C32: the columns asked
+ * for are counted together in one pass over the events (one pass a column
+ * read every event's attributes by name again for each column).
  */
-function groupTallies(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null, traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number, measure: SpanMeasure = calendar) {
-  const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[] }));
-  // Round LM-C19: each value's group read once (an amount is written on every event of its case).
-  const known = new Map<string, number | null>();
-  let lastText = "", lastGroup: number | null = null;
-  const take = (text: string | null | undefined, events: number, index: number, trace?: Trace, position = -1) => {
-    if (text === null || text === undefined || text === "") return;
-    let group: number | null | undefined = text === lastText ? lastGroup : known.get(text);
-    if (group === undefined) known.set(text, group = groupOf(text));
-    lastText = text; lastGroup = group;
-    if (group === null) return;
-    const tally = tallies[group];
-    tally.events += events;
-    if (tally.lastCase === index) return;
-    tally.lastCase = index; tally.cases += 1;
-    const duration = durations[index];
-    if (duration !== null) tally.durations.push(duration);
-    // Round LM-C20: on one step's view, the waits around the step's first time in the case with the value.
-    if (trace && position >= 0) {
-      const at = eventTimes(trace);
-      const before = waitAt(at, position, false, measure), after = waitAt(at, position, true, measure);
-      if (!Number.isNaN(before)) tally.before.push(before);
-      if (!Number.isNaN(after)) tally.after.push(after);
-    }
-  };
-  traces.forEach((trace, index) => {
-    if (level === "case" && activity === undefined) take(trace.attributes?.[key], trace.events.length, index);
-    else if (level === "case") {
-      // Round LM-C21: a case attribute on one step: the cases with the step, the waits around its first time.
-      let first = -1, events = 0;
-      trace.events.forEach((event, position) => { if (event.activity === activity) { events += 1; if (first < 0) first = position; } });
-      if (first >= 0) take(trace.attributes?.[key], events, index, trace, first);
-    }
-    else if (activity === undefined) for (const event of trace.events) take(event.attributes?.[key], 1, index);
-    else trace.events.forEach((event, position) => { if (event.activity === activity) take(event.attributes?.[key], 1, index, trace, position); });
-  });
-  // A typed array sorts numbers without a comparator (several times faster).
-  const sorted = tallies.map((tally) => Float64Array.from(tally.durations).sort());
-  const typical = (values: number[]) => median(Float64Array.from(values).sort());
-  return {
-    tallies: tallies.map((tally, index) => {
-      let sum = 0;
-      for (const item of sorted[index]) sum += item;
+class GroupPass {
+  private readonly counters: Array<{ key: string; level: "case" | "event"; take: (text: string | null | undefined, events: number, index: number, trace?: Trace, position?: number) => void; result: Grouped | null; finish: () => Grouped }> = [];
+  constructor(private readonly traces: readonly Trace[], private readonly durations: ReadonlyArray<number | null>, private readonly activity: number | undefined, private readonly measure: SpanMeasure = calendar) {}
+
+  add(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null): () => Grouped {
+    const { durations, activity, measure } = this;
+    const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[] }));
+    // Round LM-C19: each value's group read once (an amount is written on every event of its case).
+    const known = new Map<string, number | null>();
+    let lastText = "", lastGroup: number | null = null;
+    const take = (text: string | null | undefined, events: number, index: number, trace?: Trace, position = -1) => {
+      if (text === null || text === undefined || text === "") return;
+      let group: number | null | undefined = text === lastText ? lastGroup : known.get(text);
+      if (group === undefined) known.set(text, group = groupOf(text));
+      lastText = text; lastGroup = group;
+      if (group === null) return;
+      const tally = tallies[group];
+      tally.events += events;
+      if (tally.lastCase === index) return;
+      tally.lastCase = index; tally.cases += 1;
+      const duration = durations[index];
+      if (duration !== null) tally.durations.push(duration);
+      // Round LM-C20: on one step's view, the waits around the step's first time in the case with the value.
+      if (trace && position >= 0) {
+        const at = eventTimes(trace);
+        const before = waitAt(at, position, false, measure), after = waitAt(at, position, true, measure);
+        if (!Number.isNaN(before)) tally.before.push(before);
+        if (!Number.isNaN(after)) tally.after.push(after);
+      }
+    };
+    const finish = (): Grouped => {
+      // A typed array sorts numbers without a comparator (several times faster).
+      const sorted = tallies.map((tally) => Float64Array.from(tally.durations).sort());
+      const typical = (values: number[]) => median(Float64Array.from(values).sort());
       return {
-        cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null,
-        ...(activity !== undefined ? { before: typical(tally.before), after: typical(tally.after) } : {}),
+        tallies: tallies.map((tally, index) => {
+          let sum = 0;
+          for (const item of sorted[index]) sum += item;
+          return {
+            cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null,
+            ...(activity !== undefined ? { before: typical(tally.before), after: typical(tally.after) } : {}),
+          };
+        }),
+        sorted,
       };
-    }),
-    sorted,
-  };
+    };
+    const counter = { key, level, take, result: null as Grouped | null, finish };
+    this.counters.push(counter);
+    return () => {
+      if (!counter.result) throw new Error("The values were asked for before they were counted.");
+      return counter.result;
+    };
+  }
+
+  /** Counts every column asked for, in one pass over the cases and their events. */
+  run(): void {
+    const { traces, activity } = this;
+    const caseCounters = this.counters.filter((counter) => counter.level === "case");
+    const byKey = new Map<string, Array<(typeof this.counters)[number]>>();
+    for (const counter of this.counters) if (counter.level === "event") byKey.set(counter.key, [...byKey.get(counter.key) ?? [], counter]);
+    const one = byKey.size === 1 ? [...byKey][0] : null;
+    traces.forEach((trace, index) => {
+      if (caseCounters.length) {
+        if (activity === undefined) for (const counter of caseCounters) counter.take(trace.attributes?.[counter.key], trace.events.length, index);
+        else {
+          // Round LM-C21: a case attribute on one step: the cases with the step, the waits around its first time.
+          let first = -1, events = 0;
+          trace.events.forEach((event, position) => { if (event.activity === activity) { events += 1; if (first < 0) first = position; } });
+          if (first >= 0) for (const counter of caseCounters) counter.take(trace.attributes?.[counter.key], events, index, trace, first);
+        }
+      }
+      if (!byKey.size) return;
+      const events = trace.events;
+      for (let position = 0; position < events.length; position += 1) {
+        const event = events[position];
+        if (activity !== undefined && event.activity !== activity) continue;
+        const attributes = event.attributes;
+        if (!attributes) continue;
+        const at = activity === undefined ? -1 : position;
+        const of = activity === undefined ? undefined : trace;
+        // One column (a breakdown for one key): read by name; several: each of the event's attributes once.
+        if (one) { const value = attributes[one[0]]; if (value !== undefined) for (const counter of one[1]) counter.take(value, 1, index, of, at); continue; }
+        for (const key in attributes) {
+          const counters = byKey.get(key);
+          if (counters) for (const counter of counters) counter.take(attributes[key], 1, index, of, at);
+        }
+      }
+    });
+    for (const counter of this.counters) counter.result = counter.finish();
+  }
 }
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -383,7 +440,7 @@ export const PERIOD_KEEP_VALUES = 2_000;
  * by month, or by quarter past three years, or by year past ten, in time
  * order: how many cases were due each month, and how long they took.
  */
-function datePeriods(key: string, level: "case" | "event", texts: readonly string[], traces: readonly Trace[], durations: ReadonlyArray<number | null>, activity?: number, measure: SpanMeasure = calendar): { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period: DatePeriod | undefined } {
+function datePeriods(texts: readonly string[], defer: DeferGroups): () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period: DatePeriod | undefined } {
   // Slashed dates are day first when any first number is past 12 (31/12/2024).
   const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
   const months = new Map<string, number>();
@@ -396,7 +453,7 @@ function datePeriods(key: string, level: "case" | "event", texts: readonly strin
     if (index < low) low = index;
     if (index > high) high = index;
   }
-  if (months.size === 0) return { values: [], more: null, period: undefined };
+  if (months.size === 0) return () => ({ values: [], more: null, period: undefined });
   const span = high - low + 1;
   const period: DatePeriod = span <= 36 ? "month" : span <= 120 ? "quarter" : "year";
   const size = period === "month" ? 1 : period === "quarter" ? 3 : 12;
@@ -411,24 +468,24 @@ function datePeriods(key: string, level: "case" | "event", texts: readonly strin
   for (const start of [...slot.keys()].sort((a, b) => a - b)) { slot.set(start, groups.length); groups.push(start); }
   const members = groups.map(() => [] as string[]);
   for (const [text, index] of months) members[slot.get(startOf(index))!].push(text);
-  const tallies = groupTallies(key, level, groups.length, (text) => {
+  const grouped = defer(groups.length, (text) => {
     const index = months.get(text);
     return index === undefined ? null : slot.get(startOf(index))!;
-  }, traces, durations, activity, measure);
-  const values = withDurations(groups.map((start, group) => ({
-    label: datePeriodLabel(Math.floor(start / 12), (start % 12) + 1, period),
-    value: `${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, "0")}/${period}`,
-    period: { members: members[group].sort() }, ...tallies.tallies[group],
-  })), tallies.sorted);
+  });
   // Values that are not dates (a "n/a" among the deadlines) are counted on one line.
   const others = texts.filter((text) => !months.has(text));
-  let more: AttributeBreakdown["more"] = null;
-  if (others.length) {
-    const other = new Set(others);
-    const [tally] = groupTallies(key, level, 1, (text) => other.has(text) ? 0 : null, traces, durations, activity, measure).tallies;
-    more = { values: others.length, cases: tally.cases };
-  }
-  return { values, more, period };
+  const other = new Set(others);
+  const otherGrouped = others.length ? defer(1, (text) => other.has(text) ? 0 : null) : null;
+  return () => {
+    const tallies = grouped();
+    const values = withDurations(groups.map((start, group) => ({
+      label: datePeriodLabel(Math.floor(start / 12), (start % 12) + 1, period),
+      value: `${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, "0")}/${period}`,
+      period: { members: members[group].sort() }, ...tallies.tallies[group],
+    })), tallies.sorted);
+    const more: AttributeBreakdown["more"] = otherGrouped ? { values: others.length, cases: otherGrouped().tallies[0].cases } : null;
+    return { values, more, period };
+  };
 }
 
 /**

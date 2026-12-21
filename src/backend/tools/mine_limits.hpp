@@ -66,6 +66,14 @@ constexpr std::uint64_t kMineSequentialBytesPerEvent = 4608;
 // and typed dict key behind a pointer): 0.47 KiB a further filled column at
 // the peak (4.73 GB against 2.62 GB), planned at 640 bytes.
 constexpr std::uint64_t kMineBytesPerExtraColumn = 640;
+// Round LM-C32: an XES attribute costs less than a CSV column (no table cell
+// beside the event's): 350,000 events with 0, 6, 12 and 24 further
+// attributes on every event peaked 397-414 bytes apart for each, side by side
+// and one after another alike, against the 640 a column is planned at (a log
+// of 210,000 events with 24 short attributes peaked at 2.9 GB and was refused
+// at a planned 4.7 GB). An event without an attribute that others carry costs
+// about 30 bytes, not an empty cell's 192. Planned at 512, a quarter in hand.
+constexpr std::uint64_t kMineBytesPerXesAttribute = 512;
 // A CSV cell left empty costs far less than a filled one (round LM-C: Road
 // Traffic Fines, 16 columns of which 8.8 are filled a row, peaked at 11.6 KB
 // an event; BPIC 2017 offers, 10 filled columns, at 13.3 KB). A CSV is
@@ -156,6 +164,10 @@ struct MineSizeEstimate {
   // log (round LM-C8) the text of its events' attribute values.
   std::uint64_t text_bytes = 0;
   bool text_counted = false;
+  // Round LM-C32: an XES log, whose `columns` are the attributes an event
+  // carries on average (its own and its trace's, rounded up), each planned at
+  // kMineBytesPerXesAttribute.
+  bool xes = false;
   // Further columns a row fills on average (rounded up); every column without counted cells.
   std::uint64_t extra_columns() const {
     if (cells_counted && events != 0) {
@@ -167,7 +179,7 @@ struct MineSizeEstimate {
   // What the further columns add to an event: a KB a filled column, a quarter
   // KB an empty cell.
   std::uint64_t column_bytes_per_event() const {
-    std::uint64_t bytes = kMineBytesPerExtraColumn * extra_columns();
+    std::uint64_t bytes = (xes ? kMineBytesPerXesAttribute : kMineBytesPerExtraColumn) * extra_columns();
     if (cells_counted && events != 0 && columns * events > filled_cells)
       bytes += (kMineBytesPerEmptyCell * (columns * events - filled_cells) + events - 1) / events;
     if ((cells_counted || text_counted) && events != 0) {
@@ -257,10 +269,14 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
   return estimate;
 }
 
-// XES: <event> elements and the attribute keys of the first trace and its
-// first event (each a column of the flattened log). With xes_max_traces the
-// importer stops after that many traces, so events past them are not counted
-// (as reader_estimated_events does).
+// XES: <event> elements and the attribute keys an event carries on average,
+// its own and its trace's (each a column of the flattened log). Round LM-C32:
+// counted over every trace, not the first trace and its first event alone (a
+// log whose first event is a bare "Create" with the status changes after it
+// carrying a dozen fields was planned without them, one whose first event
+// carried a field the others rarely do as if all did). With xes_max_traces
+// the importer stops after that many traces, so events past them are not
+// counted (as reader_estimated_events does).
 class XesMineScanner {
  public:
   explicit XesMineScanner(std::size_t max_traces = std::numeric_limits<std::size_t>::max())
@@ -276,39 +292,43 @@ class XesMineScanner {
     std::size_t at = 0, pending = std::string::npos;
     while ((at = text.find('<', at)) != std::string::npos) {
       const auto tag = std::string_view(text).substr(at);
-      const bool in_first = state_ == kInFirstTrace || state_ == kInFirstEvent;
-      // Inside the first trace a whole tag is needed to see its key, inside
-      // an event to measure its value.
-      if (tag.size() < 8 || ((in_first || in_event_) && tag.find('>') == std::string_view::npos)) {pending = at; break;}
+      // Inside a trace a whole tag is needed to see its key, inside an event
+      // to measure its value too.
+      if (tag.size() < 8 || ((in_trace_ || in_event_) && tag.find('>') == std::string_view::npos)) {pending = at; break;}
       const auto boundary = [&](std::size_t n) {
         const char c = tag[n];
         return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '>' || c == '/';
       };
+      const auto end = tag.find('>');
       if (tag.starts_with("<event") && boundary(6)) {
         ++events_;
-        in_event_ = true;
-        if (state_ == kInFirstTrace) state_ = kInFirstEvent;
+        if (in_trace_) ++trace_events_;
+        // <event/> holds nothing.
+        in_event_ = end == std::string_view::npos || end == 0 || tag[end - 1] != '/';
       } else if (tag.starts_with("</event")) {
         in_event_ = false;
-      } else if (in_event_ && tag[1] != '/') {
+      } else if (tag.starts_with("<trace") && boundary(6)) {
+        if (++traces_ > max_traces_) {full_ = true; carry_.clear(); return;}
+        in_trace_ = true;
+        trace_keys_ = trace_events_ = 0;
+      } else if (tag.starts_with("</trace")) {
+        // The trace's own attributes are columns of each of its events.
+        if (in_trace_) keys_ += trace_keys_ * trace_events_;
+        in_trace_ = false;
+      } else if ((in_trace_ || in_event_) && tag[1] != '/' && tag[1] != '!' && tag[1] != '?') {
+        const auto head = tag.substr(0, end);
+        const auto key = head.find("key=");
+        if (key != std::string_view::npos) {
+          if (in_event_) ++keys_; else ++trace_keys_;
+        }
         // Round LM-C8: an event's attribute values, for long text (comments,
         // descriptions) that costs more than the KB a column is planned at.
-        const auto end = tag.find('>');
-        const auto value = tag.substr(0, end).find("value=");
-        if (value != std::string_view::npos && value + 7 < end) {
+        const auto value = head.find("value=");
+        if (in_event_ && value != std::string_view::npos && value + 7 < end) {
           const char quote = tag[value + 6];
-          const auto close = tag.substr(0, end).find(quote, value + 7);
+          const auto close = head.find(quote, value + 7);
           if ((quote == '"' || quote == '\'') && close != std::string_view::npos) text_bytes_ += close - value - 7;
         }
-      }
-      if (tag.starts_with("<trace") && boundary(6)) {
-        if (++traces_ > max_traces_) {full_ = true; carry_.clear(); return;}
-        if (state_ == kBeforeTrace) state_ = kInFirstTrace;
-      } else if (tag.starts_with("</event") && state_ == kInFirstEvent) {
-        state_ = kDone;
-      } else if (in_first && tag[1] != '/') {
-        const auto key = tag.find("key=");
-        if (key != std::string_view::npos && key < tag.find('>')) ++keys_;
       }
       ++at;
     }
@@ -318,21 +338,22 @@ class XesMineScanner {
   MineSizeEstimate result() const {
     MineSizeEstimate estimate;
     estimate.known = true;
+    estimate.xes = true;
     estimate.events = events_;
-    estimate.columns = keys_;
+    // A trace the file ends in (cut short) counts the keys seen so far.
+    const auto keys = keys_ + (in_trace_ ? trace_keys_ * trace_events_ : 0);
+    estimate.columns = events_ != 0 ? (keys + events_ - 1) / events_ : 0;
     estimate.text_bytes = text_bytes_;
     estimate.text_counted = true;
     return estimate;
   }
 
  private:
-  enum State {kBeforeTrace, kInFirstTrace, kInFirstEvent, kDone};
   std::string carry_;
-  std::uint64_t events_ = 0, keys_ = 0, text_bytes_ = 0;
-  bool in_event_ = false;
+  std::uint64_t events_ = 0, keys_ = 0, text_bytes_ = 0, trace_keys_ = 0, trace_events_ = 0;
+  bool in_event_ = false, in_trace_ = false;
   std::size_t traces_ = 0, max_traces_;
   bool full_ = false;
-  State state_ = kBeforeTrace;
 };
 
 // A gzip XES is counted as it inflates, up to the request's decompressed

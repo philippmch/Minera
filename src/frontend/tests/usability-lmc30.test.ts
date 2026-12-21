@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Trace } from "../src/types";
-import { addedColumnBytes, addedColumnsFit, addedTablesOf } from "../src/added-columns";
 import { dateColumnKind, dueDateTable, startDateRows } from "../src/attribute-breakdown";
-import { combinedLogFile, combinedLogOf, combinedNotice, eventsOnlyFile, standInFiles, withAddedColumns } from "../src/combined-log";
+import { combinedLogFile, combinedLogOf, combinedNotice, eventsOnlyFile, standInFiles } from "../src/combined-log";
 import { LOOKUP_LIMIT, fieldsAt, readTable, rowCount } from "../src/lookup-join";
 import { csvHeaderNames } from "../src/app-logic";
 
@@ -40,42 +39,18 @@ describe("round LM-C30: the columns a joined log adds, chosen", () => {
     expect(await lines(await combinedLogFile(standInFiles(alone)!))).toEqual(["order_id,activity,timestamp", "1001,Create order,2024-01-02 08:00:00", "1002,Create order,2024-01-04 08:00:00"]);
   });
 
-  it("joins again with only the chosen columns; a column left out still adds the table joined through it", async () => {
+  it("names every column a table can add; the note leaves out the columns left out of the log (round LM-C32)", async () => {
     const log = combinedLogOf(await combinedLogFile([CUSTOMERS, EVENTS, ORDERS]))!;
-    const tables = addedTablesOf(log.lookups);
-    expect(tables.map((table) => [table.name, table.choices.map((choice) => choice.name)])).toEqual([
+    expect(log.lookups!.added.map((table) => [table.name, table.choices!.map((choice) => choice.name)])).toEqual([
       ["orders.csv", ["customer_id", "amount", "currency", "channel"]],
       ["customers.csv", ["name", "segment"]],
     ]);
     // "currency" is EUR on every event.
-    expect(tables[0].choices.find((choice) => choice.name === "currency")!.single).toBe("EUR");
-    const again = withAddedColumns(log, ["amount", "segment"])!;
-    const file = await combinedLogFile(standInFiles(again)!);
-    expect(await lines(file)).toEqual([
-      "order_id,activity,timestamp,user,amount,segment",
-      "1001,Create order,2024-01-02 08:00:00,ann,120.50,Enterprise",
-      "1001,Ship,2024-01-03 09:00:00,bob,120.50,Enterprise",
-      "1002,Create order,2024-01-04 08:00:00,ann,80,SMB",
-      "1003,Create order,2024-01-05 08:00:00,cid,15,Enterprise",
-    ]);
-    const note = combinedNotice(combinedLogOf(file)!);
+    expect(log.lookups!.added[0].choices!.find((choice) => choice.name === "currency")!.single).toBe("EUR");
+    const note = combinedNotice(log, ["customer_id", "currency", "channel", "name"]);
     expect(note).toContain("orders.csv (“amount”; 3 of its columns left out) by “order_id”");
     expect(note).toContain("customers.csv (“segment”; one of its columns left out) by “customer_id” from orders.csv");
-    // The choice is offered again with every column.
-    expect(addedTablesOf(combinedLogOf(file)!.lookups)[0].choices).toHaveLength(4);
-  });
-
-  it("starts the choice after a refusal with the columns that fit, leaving out one-value columns", () => {
-    const tables = [{ name: "orders.csv", column: "order_id", columns: ["a", "b", "c", "d"], choices: [{ name: "a", chars: 6 }, { name: "b", chars: 3, single: "EUR" }, { name: "c", chars: 148 }, { name: "d", chars: 8 }] }];
-    const events = 1_000_000;
-    const all = tables[0].choices.reduce((sum, choice) => sum + addedColumnBytes(choice.chars, events), 0);
-    expect(addedColumnBytes(148, events)).toBe(events * (640 + 600));
-    const base = 4_500 * events;
-    const fit = addedColumnsFit(tables, { events, bytes: base + all, budgetBytes: Math.ceil((base + 2 * 640 * events) / 0.95) + 100, limit: "mine_memory_budget" })!;
-    expect(fit.base).toBe(base);
-    // a and d fit (640 B an event each); b is one value, c too long for what is left.
-    expect([...fit.initial]).toEqual(["a", "d"]);
-    expect(addedColumnsFit(tables, { events, maxEvents: 10, limit: "max_mine_events" })).toBeNull();
+    expect(combinedNotice(log)).toContain("orders.csv (“customer_id”, “amount”, “currency”, “channel”) by “order_id”");
   });
 });
 

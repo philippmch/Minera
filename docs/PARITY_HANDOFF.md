@@ -16678,6 +16678,82 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C32, the import/filter/statistics/export line after LM-C31 (run
+beside MA), walked with Playwright (Berlin time zone, German locale) on the
+LM-C30 ERP export with a wider event table (events.csv with a document
+number, a source system, a long note on 40% of the rows, a workstation and a
+UUID beside 300,000 events, and the 124 MB orders.csv), the LM-C31 wide
+purchase-to-pay export (200,000 events x 42 columns) and XES logs of
+350,000 events whose events carry 0 to 24 further attributes, some with a
+bare first event.
+
+- One column chooser for a joined log. LM-C30's "Choose the added columns…"
+  listed only the order table's columns, priced each at 640 bytes and its
+  long text (no empty cells for events without an order row, no row text)
+  and could not leave out the event table's own wide columns. A joined log
+  the server refuses now offers LM-C31's "Choose the columns…" on the whole
+  joined table: the event table's own columns first ("events.csv's own
+  columns"), then each added table's ("From orders.csv by “order_id”"), all
+  on the server's own plan (`columnGroups`). The ERP export, refused at
+  4,282 MiB on 2,048, opened with 7 of its 20 columns (workstation, channel,
+  plant) in about 5 s; the Event log's join note names only the added
+  columns kept ("orders.csv (“channel”, “plant”; 9 of its columns left
+  out)", `combinedNotice(log, left)`), and its "Choose the columns…" (no
+  refusal) opens the same chooser. `AddedColumnsChooser`, `added-columns.ts`,
+  `withAddedColumns` and `choosePlanColumns` are gone.
+- XES planned by every event's attributes. The server planned an XES log by
+  the keys of its first trace and first event, at 640 bytes each. Measured
+  on 350,000 events with 0, 6, 12 and 24 further attributes on every event,
+  an XES attribute peaks at 397-414 bytes (side by side and one after
+  another alike), and an event without an attribute others carry costs
+  about 30 bytes, not an empty cell's 192: a 210,000-event log with 24
+  attributes peaked at 2.8 GB and was refused at a planned 4.7 GB, and a
+  log whose first event was a bare "Create" (the status changes after it
+  carrying twelve fields) was planned without the fields. `XesMineScanner`
+  now counts the keys of every event and its trace's keys once for each of
+  the trace's events (a trace attribute after the events too; `<event/>`
+  carries none), the plan takes their mean per event rounded up, and an
+  XES attribute costs `kMineBytesPerXesAttribute` = 512: the 24-attribute
+  log is planned at 4.0 GB (4.7), the 12-attribute one at 4.5 (5.2), the
+  bare-first-event one at 4.3 (2.5, under its 2.9 GB peak). The column
+  chooser's XES plan follows (`xesColumns` keeps the events each attribute
+  covers; tests port the scanner and compare within 8 bytes an event).
+- Fewer columns for a wide log that opened. A wide table that fits is slow
+  too: 200,000 purchase-to-pay events opened in 7.8 s with their 42 columns
+  (3.5 GB peak) and 3.1 s with 10 (1.2 GB), and every filter mines it again.
+  The Event log's columns line now says so for a table of at least 100,000
+  events with at least 12 further columns ("It has 38 further columns, each
+  held for every one of its 199,484 events: leaving out those you do not
+  need makes it open and filter faster.") with "Choose the columns to
+  keep…", which opens the chooser with the server's plan for the log's
+  events ("6 of 38 further columns: the server plans about 1,607 MiB for its
+  199,484 events (5,014 MiB with all of them)", `columnsPlan`) and the
+  columns that tell nothing (empty, one value, a copy of another) unticked;
+  the choice reopened in 5.4 s (1.8 s of it writing the table). The chooser
+  takes the posted options, so a resource guessed from "user" stays kept.
+- Cases by attribute in one pass. Right after such a log opened the browser
+  stalled 3.5 s: the Event log's Cases by attribute counted each column's
+  values in a pass of its own over every event (a 42-column log: 38 passes
+  of 200,000 events, each reading the column by name). `GroupPass` counts
+  every column's groups in one pass over the events' attributes:
+  `attributeBreakdowns` 2.4 -> 1.4 s on that log (the stall 3.5 -> 2.4 s),
+  same breakdowns byte for byte (also for one step and one column).
+
+Checks: vitest incl. `tests/usability-lmc32.test.ts` (6); LM-C30/LM-C31
+tests follow the chooser and the XES plan; tsc clean. C++:
+`mine_limits.hpp` (server only); `minera_server_review_lmc8_tests` (512 and
+two new XES plans), `_lmc7_`, `_lmc_` and `minera_server_parameter_contract_tests`
+pass on the rebuilt server; the rest of ctest left to CI. Harness:
+`review-harness/round-lm-c32/round-lm-c32.tgz` (genxes.py, xm.sh, wide.js,
+joined.js, kept.js, busy/busyprof.js, the breakdown bench).
+
+Ideas for LM-C33: wholeLogCounts (0.8 s idle task on the 42-column log) and
+the stand-out passes (0.4-0.8 s each) as one pass too, or off the main
+thread; the 1.4 s Cases by attribute pass shown after the Event log paints;
+the CSV plan's empty-cell and per-column costs measured again as for XES
+(the 4.5 KiB base still doubles the peak of simple logs); the chooser for
+XES logs on the Event log (the columns line reads CSV only).
+
 Round LM-C31, the import/filter/statistics/export line after LM-C30 (run
 beside LZ), walked with Playwright (Berlin time zone, German locale) on a
 wide purchase-to-pay export as an ERP table extract writes it (42 columns:
