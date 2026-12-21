@@ -205,7 +205,11 @@ export type WorkSplitBy = { kind: "step" } | { kind: "resource" } | { kind: "eve
 const SPLIT_SHOWN = 8;
 const SPLIT_NONE = "(none)";
 
-export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock): WorkSplit {
+/**
+ * `pinned` (round LM-C52): a value to show on its own even when it is not among the eight with the most events (one
+ * person of forty, asked for from the Resources view): it takes the eighth place.
+ */
+export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string): WorkSplit {
   const starts = work.buckets.map((bucket) => bucket.start);
   const bucketOf = (time: number) => {
     let low = 0, high = starts.length - 1;
@@ -255,7 +259,9 @@ export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "bu
   if (by.kind === "step") values.forEach((value, key) => { const id = activities.indexOf(value); sortedPlace[key] = id < 0 ? activities.length + key : id; });
   else values.map((value, key) => ({ value, key })).sort((a, b) => a.value.localeCompare(b.value)).forEach((entry, place) => { sortedPlace[entry.key] = place; });
   const ranked = values.map((_, key) => key).sort((a, b) => counts[b] - counts[a] || sortedPlace[a] - sortedPlace[b]);
-  const shown = ranked.slice(0, SPLIT_SHOWN), others = ranked.length - shown.length;
+  const pinnedKey = pinned === undefined ? undefined : valueKey.get(pinned);
+  const shown = pinnedKey !== undefined && ranked.indexOf(pinnedKey) >= SPLIT_SHOWN ? [...ranked.slice(0, SPLIT_SHOWN - 1), pinnedKey] : ranked.slice(0, SPLIT_SHOWN);
+  const others = ranked.length - shown.length;
   const parts = shown.length + (others > 0 ? 1 : 0);
   const partOf = new Int32Array(values.length).fill(shown.length);
   shown.forEach((key, part) => { partOf[key] = part; });

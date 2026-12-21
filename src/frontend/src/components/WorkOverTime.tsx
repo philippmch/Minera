@@ -185,8 +185,11 @@ const OTHER_COLOR = "#9a9a9a";
 const splitColor = (split: WorkSplit, part: number) => part < split.labels.length ? OBJECT_TYPE_COLORS[part] : OTHER_COLOR;
 const splitId = (by: WorkSplitBy) => by.kind === "step" || by.kind === "resource" ? by.kind : `${by.kind}\u0000${by.key}`;
 
-/** Round LM-C50: a split asked for from Cases by attribute: the column, and the value to show alone (numbered, so asking again applies it again). */
-export interface WorkSplitRequest { level: "case" | "event"; key: string; value?: string; serial: number; }
+/**
+ * Round LM-C50: a split asked for from Cases by attribute: the column, and the value to show alone (numbered, so asking
+ * again applies it again). Round LM-C52: "resource" splits by resource (key unused), asked for from the Resources view.
+ */
+export interface WorkSplitRequest { level: "case" | "event" | "resource"; key: string; value?: string; serial: number; }
 
 export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMergeSteps, onMergeResources, onMergeValues, busy = false, splitRequest = null }: {
   data: MineraExport;
@@ -219,10 +222,13 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const work = other ?? auto;
   // Round LM-C49: split by a column (the dotted chart's "Colour by" columns): "" = not split.
   const columns = useMemo(() => dottedColorColumns(traces), [traces]);
-  const [splitBy, setSplitBy] = useState("");
+  const [splitBy, setSplitByState] = useState("");
+  // Round LM-C52: a value asked for that is not among the eight shown (one person of forty) takes the eighth place.
+  const [pinned, setPinned] = useState<string | undefined>(undefined);
+  const setSplitBy = (id: string) => { setSplitByState(id); setPinned(undefined); };
   const column = columns.find((entry) => splitId(entry.by) === splitBy) ?? null;
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
-  const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock) : null, [traces, work, column, activityNames, clock]);
+  const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock, pinned) : null, [traces, work, column, activityNames, clock, pinned]);
   const [focus, setFocus] = useState<number | null>(null);
   // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.
   const wantFocus = useRef<string | null>(null);
@@ -240,18 +246,20 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   useEffect(() => {
     if (!splitRequest || !columns.length || appliedSplit.current === splitRequest.serial) return;
     appliedSplit.current = splitRequest.serial;
-    const asked = columns.find((entry) => entry.by.kind === splitRequest.level && entry.by.key === splitRequest.key)
+    const asked = splitRequest.level === "resource" ? columns.find((entry) => entry.by.kind === "resource")
+      : columns.find((entry) => (entry.by.kind === "case" || entry.by.kind === "event") && entry.by.kind === splitRequest.level && entry.by.key === splitRequest.key)
       // A column held by cases and events alike is offered once, as the case's.
       ?? columns.find((entry) => (entry.by.kind === "case" || entry.by.kind === "event") && entry.by.key === splitRequest.key);
     if (!asked) return;
     const id = splitId(asked.by);
-    if (id === splitBy && split) {
+    if (id === splitBy && split && (splitRequest.value === undefined || split.labels.includes(splitRequest.value))) {
       const index = splitRequest.value === undefined ? -1 : split.labels.indexOf(splitRequest.value);
       setFocus(index >= 0 ? index : null);
       return;
     }
     wantFocus.current = splitRequest.value ?? null;
-    setSplitBy(id);
+    setSplitByState(id);
+    setPinned(splitRequest.value);
   }, [splitRequest?.serial, columns]);
   const [hover, setHover] = useState<number | null>(null);
   const [selected, setSelected] = useState<readonly [number, number] | null>(null);

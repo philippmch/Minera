@@ -3065,3 +3065,10 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .resource-table .resource-steps { font-size: 12px; color: var(--muted); }
 .resource-table td.num { white-space: nowrap; }
 .resource-table td.num .tag, .group-work td.num .tag { margin-left: 6px; }
+
+/* Round LM-C52: a person's or group's work lit on the Process map. */
+.map-focus { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; margin: .4rem 1rem 0; padding: .45rem .7rem; border-left: 3px solid var(--copper); background: var(--paper-raised); font-size: 13px; }
+.map-focus p { margin: 0; flex: 1 1 32rem; }
+.map-focus-actions { display: inline-flex; gap: .3rem; white-space: nowrap; }
+.map-focus-step { white-space: nowrap; }
+.map-focus-aside { margin: .2rem 1rem 0; font-size: 12px; color: var(--ink-45); }

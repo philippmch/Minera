@@ -6,6 +6,7 @@ import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { SheetTable } from "../sheet-export";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import type { MapWho } from "../work-on-map";
 
 const SHOWN = 10;
 /** XES's standard group and role keys read as words ("org:group" as "Group"). */
@@ -37,12 +38,16 @@ export function groupWorkTables(work: GroupWork): SheetTable[] {
  * "org:group"): each group's events, cases and people, the handovers between groups with the typical wait at each,
  * and the cases that went back to a group they had handed on, each with Keep / Leave out.
  */
-export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKeepCases }: {
+export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKeepCases, onShowOnMap, onShowOverTime }: {
   data: MineraExport; mining?: boolean; fileBase?: string;
   /** Keep or leave out the cases a group worked on (the attribute filter on the column, as Cases by attribute does). */
   onFilter?: (request: BreakdownFilterRequest) => void;
   /** Keep or leave out the cases that pass a test (a handover between two groups, a return), by id. */
   onKeepCases?: (test: (trace: Trace) => boolean, keep: boolean, text: string) => void;
+  /** Round LM-C52: light a group's steps on the Process map. */
+  onShowOnMap?: (who: MapWho, value: string) => void;
+  /** Round LM-C52: Work over time split by the group's column with this group alone. */
+  onShowOverTime?: (level: "event", key: string, value: string) => void;
 }) {
   const candidates = useMemo(() => groupColumnCandidates(data), [data]);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -95,12 +100,11 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
   const maxEvents = work.groups[0]?.events ?? 1, maxTimes = work.handovers[0]?.times ?? 1;
   const groups = allGroups ? work.groups : work.groups.slice(0, SHOWN);
   const handovers = allHandovers ? work.handovers : work.handovers.slice(0, SHOWN);
-  const filterButtons = (title: string, onKeep: (keep: boolean) => void, all = false) => (
-    <td className="attribute-breakdown-actions">
-      <button type="button" className="btn-ghost" disabled={mining || all} title={all ? "Every case is in it" : `Keep only the ${title}`} aria-label={`Keep the ${title}`} onClick={() => onKeep(true)}>Keep</button>
-      <button type="button" className="btn-ghost" disabled={mining || all} title={all ? "Every case is in it" : `Leave out the ${title}`} aria-label={`Leave out the ${title}`} onClick={() => onKeep(false)}>Leave out</button>
-    </td>
-  );
+  const filterButtonsInline = (title: string, onKeep: (keep: boolean) => void, all = false) => <>
+    <button type="button" className="btn-ghost" disabled={mining || all} title={all ? "Every case is in it" : `Keep only the ${title}`} aria-label={`Keep the ${title}`} onClick={() => onKeep(true)}>Keep</button>
+    <button type="button" className="btn-ghost" disabled={mining || all} title={all ? "Every case is in it" : `Leave out the ${title}`} aria-label={`Leave out the ${title}`} onClick={() => onKeep(false)}>Leave out</button>
+  </>;
+  const filterButtons = (title: string, onKeep: (keep: boolean) => void, all = false) => <td className="attribute-breakdown-actions">{filterButtonsInline(title, onKeep, all)}</td>;
   const { bounces } = work;
   // Round LM-C51: the handover whose cases take longest beside those without it (a wrong first group, a reassignment).
   const longer = work.handovers.filter((handover) => handover.othersTime !== null && handover.caseTime !== null && handover.caseTime > handover.othersTime);
@@ -123,7 +127,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
       <table className="activity-table group-work-groups">
         <thead>
           <tr><th>{label}</th><th className="num">Events</th><th className="num">Cases</th><th className="num" title="Different resources who did the group's steps">People</th>
-            <th className="num" title="Typical (median) time a case spent with the group: from the step that handed it the work (or its own first step) to its last step, each turn of a case added up">Typical time with it</th><th className="bar-col" />{onFilter && <th aria-label="Filter" />}</tr>
+            <th className="num" title="Typical (median) time a case spent with the group: from the step that handed it the work (or its own first step) to its last step, each turn of a case added up">Typical time with it</th><th className="bar-col" />{(onFilter || onShowOnMap || onShowOverTime) && <th aria-label="Actions" />}</tr>
         </thead>
         <tbody>
           {groups.map((group) => (
@@ -134,7 +138,13 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
               <td className="num">{group.people ? count(group.people) : "—"}</td>
               <td className="num">{formatDuration(group.time)}</td>
               <td className="bar-col"><div className="freq-bar"><i style={{ width: `${(group.events / maxEvents * 100).toFixed(1)}%` }} /></div></td>
-              {onFilter && filterButtons(groupText(group.name), (keep) => keepGroup(group.name, group.cases, group.events, keep), group.cases >= work.cases)}
+              {(onFilter || onShowOnMap || onShowOverTime) && <td className="attribute-breakdown-actions">
+                {onShowOnMap && <button type="button" className="btn-ghost" title={`Light the steps of ${label} “${group.name}” on the Process map, with the wait before work handed to it`}
+                  aria-label={`Show the work of ${label} “${group.name}” on the Process map`} onClick={() => onShowOnMap({ kind: "event", key: work.key }, group.name)}>Map</button>}
+                {onShowOverTime && <button type="button" className="btn-ghost" title={`Work over time split by ${label}, with “${group.name}” alone`}
+                  aria-label={`Show the work of ${label} “${group.name}” over time`} onClick={() => onShowOverTime("event", work.key, group.name)}>Over time</button>}
+                {onFilter && filterButtonsInline(groupText(group.name), (keep) => keepGroup(group.name, group.cases, group.events, keep), group.cases >= work.cases)}
+              </td>}
             </tr>
           ))}
         </tbody>

@@ -75,6 +75,8 @@ import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
 import { DottedChartView } from "./components/DottedChart";
 import { WorkOverTimeView, type WorkSplitRequest } from "./components/WorkOverTime";
+import { MapWorkNote, useWorkOnMap } from "./components/MapWorkFocus";
+import type { MapFocusRequest, MapWho } from "./work-on-map";
 import { OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
@@ -277,6 +279,8 @@ export default function App() {
   const [chartCase, setChartCase] = useState<ChartCaseRequest | null>(null);
   // Round LM-C50: Work over time split by a column, asked for from Cases by attribute.
   const [splitRequest, setSplitRequest] = useState<WorkSplitRequest | null>(null);
+  // Round LM-C52: a person's or group's work lit on the Process map, asked for from the Resources view.
+  const [mapFocus, setMapFocus] = useState<MapFocusRequest | null>(null);
   const reopenTab = useRef<Tab | null>(null);
   const [mining, setMining] = useState(false);
   // The mining_request_id of the load in progress, whose stages the overlay polls (GET /api/mine-progress).
@@ -1190,12 +1194,13 @@ export default function App() {
   // The paths the Process map draws: the chosen detail, plus the route of a picked variant.
   const mapActivities = useMemo(() => data ? activitiesAtDetail(data, activityDetail) : null, [data, activityDetail]);
   // A picked variant runs through the shown activities only, as its cases do on a map with hidden activities.
+  const focusOnMap = useWorkOnMap(data, mapFocus, mapActivities?.hidden);
   const selection = useMemo(
     () =>
       data && selectedVariant !== null && data.variants[selectedVariant]
         ? variantHighlight(variantStepsOnMap(data.variants[selectedVariant].activities, mapActivities?.hidden))
-        : null,
-    [data, selectedVariant, mapActivities],
+        : focusOnMap.work?.events ? { nodes: focusOnMap.work.nodes, edges: focusOnMap.work.edges } : null,
+    [data, selectedVariant, mapActivities, focusOnMap.work],
   );
   const mapDetail = pathDetail ?? (mapActivities ? defaultPathDetail(mapActivities.data) : 100);
   const mapDetails = useMemo<MapDetailsSource | undefined>(() => data && mapActivities ? {
@@ -1253,8 +1258,16 @@ export default function App() {
   const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
   const showOnChart: ShowCaseOnChart | null = data ? (id) => { setChartCase({ id, serial: ++caseSerial.current }); selectView("dotted"); } : null;
   // A mark names a case of the log that was open: another log lets it go.
-  useEffect(() => { setChartCase(null); setSplitRequest(null); }, [source?.file]);
-  const showOverTime = (level: "case" | "event", key: string, value?: string) => { setSplitRequest({ level, key, value, serial: ++caseSerial.current }); selectView("dotted"); };
+  useEffect(() => { setChartCase(null); setSplitRequest(null); setMapFocus(null); }, [source?.file]);
+  const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level, key, value, serial: ++caseSerial.current }); selectView("dotted"); };
+  // Round LM-C52: a person's or group's work on the Process map (a picked variant gives way to it).
+  const showOnMap = (who: MapWho, value: string) => { setSelectedVariant(null); setMapFocus({ who, value, serial: ++caseSerial.current }); selectView("dfg"); };
+  const keepMapFocus = (focus: MapFocusRequest, keep: boolean) => {
+    if (focus.who.kind === "resource") { keepResource(focus.value, keep); return; }
+    const work = focusOnMap.work, key = focus.who.key;
+    if (!work) return;
+    filterAttribute({ key, level: "event", keep, row: { label: focus.value, value: focus.value, cases: work.cases, events: work.events, median: null, mean: null }, shown: focusOnMap.traces });
+  };
   // The backend let the log that was open go to make room for the one that
   // failed or was canceled: back to the start page, which offers it again.
   const previousLogClosed = useRef(() => {});
@@ -1807,7 +1820,8 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined}
+            onShowOnMap={showOnMap} onShowOverTime={showOverTime} />
         </main>
       )}
       {shownTab === "embeddings" && (
@@ -1830,13 +1844,20 @@ export default function App() {
             paths={mapPaths ? {percent: mapDetail, shown: mapPaths.shown.size, total: mapPaths.total, onChange: setPathDetail} : undefined}
             activities={mapActivities && mapActivities.total > 2 ? {percent: activityDetail, shown: mapActivities.shown, total: mapActivities.total, onChange: (percent) => {setActivityDetail(percent); setPathDetail(null);}} : undefined}
             selection={selection}
+            focus={mapFocus && selectedVariant === null ? {
+              counts: focusOnMap.work ? new Map(focusOnMap.work.steps.map((step) => [step.activity, step.events])) : null,
+              edgeCounts: focusOnMap.work?.edgeCounts ?? null,
+              edgeWaits: focusOnMap.work?.edgeWaits ?? null,
+              note: <MapWorkNote focus={mapFocus} work={focusOnMap.work} load={focusOnMap.load} stepNames={data.activities.map((activity) => activity.name)} busy={mining}
+                onKeep={source ? (keep) => keepMapFocus(mapFocus, keep) : undefined} onClear={() => setMapFocus(null)} />,
+            } : undefined}
             details={mapDetails}
             caseDuration={data.performance?.case_duration}
             caseArrival={data.performance?.case_arrival}
             working={mapWorking}
             onModeChange={mode => setMapPerformance(mode === "performance")}
           />
-          <VariantList data={data} selected={selectedVariant} onSelect={setSelectedVariant} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
+          <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
           <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits}
             waitUnit={mapWorking?.starts ? `${mapWorking.measure ? "working hours" : "hours"}, to the next step's start` : undefined} />
           <DfgVariants data={data} />

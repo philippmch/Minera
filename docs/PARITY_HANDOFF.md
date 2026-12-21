@@ -17106,6 +17106,46 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C52, the import/filter/statistics/export line after LM-C51 (run
+beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 and 40,000 tickets; the 4,000 also as XES with org:group):
+
+- A person's or a group's work on the Process map. The Resources view said
+  how much someone did and how long their cases take, but not where in the
+  process they work, nor how long work waits before they pick it up. Each
+  resource row and each group row of "Work between groups" has "Map": the
+  Process map opens with the steps they did and the paths into and out of
+  their steps lit (the rest dimmed, a step hidden at the activity detail
+  passed through as the map draws its cases), each lit step reading "701 of
+  4,000" (theirs of all, or theirs alone where the box is too narrow), each
+  lit path counting the times it led into or out of their steps, and in
+  Performance the mean wait along those times (in working hours every path
+  keeps all cases' waits, and a line says so). A note above the map names
+  them, their steps and cases ("Dan Evans: 1,766 steps in 1,234 of 4,000
+  cases", the main four steps with their share), how long work handed to
+  them typically waited for their next step (Dan 1.1d, 1,374 times; Network
+  1.7d), with Keep their cases / Leave them out (a person through the
+  resource filter, a group through the attribute filter on its column, as
+  the rows' own Keep) and Clear. The cases load once (0.23 s on 4,000
+  tickets, 0.33 s on 40,000). A picked variant replaces the lit work; the
+  lit work stays through a Keep and goes when another log opens
+  (`work-on-map.ts`, `components/MapWorkFocus.tsx`, ProcessMap `focus`).
+- "Over time" on each resource row and each group row: the Timeline opens
+  Work over time split by Resource (or the group's column) with that one
+  alone on its own scale and its Keep ("Resource “Jill King”: 338 events in
+  165 cases"). A person outside the eight with the most events takes the
+  eighth place of the split (`workSplit(..., pinned)`), so one of forty
+  people can still be looked at alone.
+
+Checks: new `tests/usability-lmc52.test.ts`; vitest 11,560 and tsc. No C++
+change. Harness: `review-harness/round-lm-c52/round-lm-c52.tgz` (walk52a.js
+FILE: Map for a person and a group, Keep from the note, Over time for a
+person; data from LM-C50's gen50.py / toxes.py).
+
+Ideas for LM-C53: the handover between groups as a column in Cases by
+attribute; a person's own waits per step in the map's details card; the
+Resources table per period (who worked in the outage week).
+
 Round LM-C51, the import/filter/statistics/export line after LM-C50 (run
 beside ME), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 and 40,000 tickets; the 4,000 also as XES with org:group):

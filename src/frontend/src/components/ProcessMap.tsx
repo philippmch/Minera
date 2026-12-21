@@ -187,6 +187,8 @@ interface ProcessMapProps {
   working?: MapWorking;
   /** Told when the view switches between frequency and performance. */
   onModeChange?: (mode: MapMode) => void;
+  /** Round LM-C52: a person's or group's work lit on the map: what it stands for, and their events of each lit step. */
+  focus?: { note: ReactNode; counts: ReadonlyMap<number, number> | null; edgeCounts?: ReadonlyMap<string, number> | null; edgeWaits?: ReadonlyMap<string, number> | null };
 }
 
 export function ProcessMap({
@@ -202,6 +204,7 @@ export function ProcessMap({
   details,
   working,
   onModeChange,
+  focus,
 }: ProcessMapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [view, setView] = useState<ViewBox>(layout.fit);
@@ -230,21 +233,25 @@ export function ProcessMap({
   // Performance mode colours each edge by its wait and labels the slow ones, also on maps too dense to label every edge.
   // Round LM-C9: in working hours, each path's wait comes from the cases (paths through hidden activities too).
   const waits = showTime ? working?.waits ?? null : null;
-  const durationOf = (edge: GraphLayout["edges"][number]) => waits ? waits.get(edge.key)?.mean : edge.duration;
+  // Round LM-C52: a lit path waits as it did into or out of the lit person's or group's steps (calendar time; in working
+  // hours every path keeps the waits of all cases, and says so).
+  const focusWaits = waits ? null : focus?.edgeWaits ?? null;
+  const durationOf = (edge: GraphLayout["edges"][number]) => waits ? waits.get(edge.key)?.mean : focusWaits?.get(edge.key) ?? edge.duration;
   const formatTime = waits && working ? working.label : formatDuration;
   const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold).map((edge) => ({key: edge.key, count: edge.count, duration: durationOf(edge)})), layout.showLabels) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [showTime, layout, threshold, waits]);
+  [showTime, layout, threshold, waits, focusWaits]);
   const shownCaseDuration = waits ? working?.caseDuration : working?.startCaseDuration ?? caseDuration;
 
-  const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(edge.count);
+  // Round LM-C52: a lit path counts the times it led into or out of the lit person's or group's steps.
+  const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(focus?.edgeCounts?.get(edge.key) ?? edge.count);
   const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && durationOf(edge) !== undefined : layout.showLabels);
   // Labels moved apart where paths run side by side.
   const labelSpots = useMemo(() => placeEdgeLabels(
     layout.edges.filter(labelShown).map((edge) => ({key: edge.key, x: edge.label.x, y: edge.label.y, text: labelText(edge), weight: edge.count})),
     [...layout.nodes, ...layout.terminals],
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [layout, heat, showTime, threshold, waits]);
+  ), [layout, heat, showTime, threshold, waits, focus?.edgeCounts, focusWaits]);
 
   // A long map opens on its start at a readable size; Fit shows all of it.
   useLayoutEffect(() => {
@@ -317,6 +324,14 @@ export function ProcessMap({
     }
     return ids;
   }, [layout, threshold]);
+
+  // Round LM-C52: a lit step names how many of its events were theirs ("412 of 1,200" where it fits, else "412").
+  const focusCount = (node: GraphLayout["nodes"][number]) => {
+    const theirs = focus?.counts?.get(node.id);
+    if (theirs === undefined) return numberFormat.format(node.count);
+    const full = `${numberFormat.format(theirs)} of ${numberFormat.format(node.count)}`;
+    return full.length * 6.4 <= node.w - 10 ? full : numberFormat.format(theirs);
+  };
 
   const edgeClass = (key: string) => {
     if (!highlight) return "edge";
@@ -406,6 +421,8 @@ export function ProcessMap({
         </div>
       </div>
       {showTime && working && <div className="map-working">{working.control}{working.note && <span className="map-stat">{working.note}</span>}</div>}
+      {focus?.note}
+      {focus?.note && showTime && waits && <p className="map-focus-aside">The waits on the paths are those of all cases, in working hours; the lit numbers in Frequency count theirs only.</p>}
       <div className="map-wrap">
         <svg
           ref={svgRef}
@@ -500,7 +517,7 @@ export function ProcessMap({
                     {node.name}
                   </text>
                   <text className="node-count" x={node.x} y={node.y + 13} textAnchor="middle">
-                    {numberFormat.format(node.count)}
+                    {focusCount(node)}
                   </text>
                 </g>
               );

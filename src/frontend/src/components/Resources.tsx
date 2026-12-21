@@ -13,6 +13,7 @@ import { TableExport } from "./TableExport";
 import { handoverTable, resourceTable } from "../stat-tables";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
+import type { MapWho } from "../work-on-map";
 
 // Role discovery, resource profiles, local diagnostics and the attribute
 // network: every option exposed, so it starts folded below the overview.
@@ -28,7 +29,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases, onShowOnMap, onShowOverTime }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -46,8 +47,12 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   onFilterGroup?: (request: BreakdownFilterRequest) => void;
   /** Round LM-C50: keep or leave out the cases that pass a test (a handover between groups, a return), by id. */
   onKeepCases?: (test: (trace: Trace) => boolean, keep: boolean, text: string) => void;
+  /** Round LM-C52: light a person's or group's steps on the Process map. */
+  onShowOnMap?: (who: MapWho, value: string) => void;
+  /** Round LM-C52: Work over time split by resource (or a group's column) with this one alone. */
+  onShowOverTime?: (level: "event" | "resource", key: string, value: string) => void;
 }) {
-  const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} />;
+  const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} onShowOnMap={onShowOnMap} onShowOverTime={onShowOverTime} />;
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
   // 286 handovers): the first rows show, the rest on demand. Work a person
@@ -79,7 +84,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   const caseTime = (name: string) => work?.get(name)?.caseTime ?? -1;
   const resources = order === "events" || !work ? byEvents
     : [...byEvents].sort((a, b) => order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
-  const columns = (onKeepResource ? 4 : 3) + (work ? 3 : 0);
+  const actions = Boolean(onKeepResource || onShowOnMap || onShowOverTime);
+  const columns = (actions ? 4 : 3) + (work ? 3 : 0);
   const sortHead = (key: "events" | "cases" | "time", label: string, title: string) => (
     <th className="num" aria-sort={order === key ? "descending" : "none"}>
       <button type="button" className="btn-ghost resource-sort" title={`${title}; click to put the highest first`} aria-pressed={order === key} onClick={() => setOrder(key)}>{label}{order === key ? " ↓" : ""}</button>
@@ -126,7 +132,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               {work && sortHead("time", "Typical case", "Typical (median) time of the cases the resource worked on, first step to last")}
               {work && <th title="The steps the resource did most">Main steps</th>}
               <th className="bar-col"></th>
-              {onKeepResource && <th aria-label="Filter" />}
+              {actions && <th aria-label="Actions" />}
             </tr>
           </thead>
           <tbody>
@@ -148,11 +154,15 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                     />
                   </div>
                 </td>
-                {onKeepResource && <td className="attribute-breakdown-actions">
-                  <button type="button" className="btn-ghost" disabled={mining || resources.length < 2} title={`Keep only the cases “${resource.name}” worked on`}
+                {actions && <td className="attribute-breakdown-actions">
+                  {onShowOnMap && <button type="button" className="btn-ghost" title={`Light the steps “${resource.name}” did on the Process map, with the wait before work handed to them`}
+                    aria-label={`Show the work of “${resource.name}” on the Process map`} onClick={() => onShowOnMap({ kind: "resource" }, resource.name)}>Map</button>}
+                  {onShowOverTime && resources.length > 1 && <button type="button" className="btn-ghost" title={`Work over time with the events of “${resource.name}” alone (their workload per week or month)`}
+                    aria-label={`Show the work of “${resource.name}” over time`} onClick={() => onShowOverTime("resource", "", resource.name)}>Over time</button>}
+                  {onKeepResource && <><button type="button" className="btn-ghost" disabled={mining || resources.length < 2} title={`Keep only the cases “${resource.name}” worked on`}
                     aria-label={`Keep the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, true)}>Keep</button>
                   <button type="button" className="btn-ghost" disabled={mining || resources.length < 2} title={`Leave out the cases “${resource.name}” worked on`}
-                    aria-label={`Leave out the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, false)}>Leave out</button>
+                    aria-label={`Leave out the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, false)}>Leave out</button></>}
                 </td>}
               </tr>
               {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
