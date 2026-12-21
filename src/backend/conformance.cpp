@@ -629,6 +629,21 @@ class Replayer {
                                          const TokenReplayOptions& options) const {
     return forward_event(state, step, options, *forward_configuration_, nullptr, nullptr);
   }
+  // The same step, appending the transitions it fires to `fired` (round MD:
+  // the decorations' firing sequences walk shared prefixes once).
+  [[nodiscard]] bool advance_prefix_walk(ForwardState& state,
+                                         const std::optional<std::size_t>& step,
+                                         const TokenReplayOptions& options,
+                                         std::vector<std::size_t>& fired) const {
+    return forward_event(state, step, options, *forward_configuration_, nullptr, nullptr, &fired);
+  }
+  // What replay() does after a trace's last event (the routing to the final
+  // marking, appended to `fired`, and the final marking's tokens), on a
+  // walk's state: the counts replay() returns for a trace ending there.
+  [[nodiscard]] Counts finish_prefix_walk(ForwardState& state, const TokenReplayOptions& options,
+                                          std::vector<std::size_t>& fired) const {
+    return finish_forward(state, *forward_configuration_, options, nullptr, nullptr, &fired);
+  }
 
   // The trace fitness replay() would report for a trace ending at `state`
   // (forward options without final routing): the final marking is consumed
@@ -679,7 +694,8 @@ class Replayer {
                                    const TokenReplayOptions& options,
                                    const ForwardConfiguration& configuration,
                                    std::vector<std::uint64_t>* executions,
-                                   TokenReplayTraceDiagnostics* diagnostics) const {
+                                   TokenReplayTraceDiagnostics* diagnostics,
+                                   std::vector<std::size_t>* fired = nullptr) const {
     auto& marking = state.marking;
     auto& keys = state.keys;
     auto& order = state.order;
@@ -691,6 +707,7 @@ class Replayer {
     const auto emit = [&](std::size_t transition, bool event) {
       if (!forward_fire(marking, keys, transition, counts, &order)) return;
       if (executions) ++(*executions)[transition];
+      if (fired) fired->push_back(transition);
       if (diagnostics) {
         diagnostics->activated_transitions.push_back(transition);
         if (event) diagnostics->event_diagnostics.back().activated_transitions.push_back(transition);
@@ -799,23 +816,35 @@ class Replayer {
     if (!forward_configuration_) local_configuration = prepare_forward(options);
     const auto& configuration = forward_configuration_ ? *forward_configuration_ : *local_configuration;
     ForwardState state = initial_forward_state(configuration);
+    if (diagnostics) diagnostics->marking_domain = markings_.domain;
+    for (const auto& step : trace)
+      if (!forward_event(state, step, options, configuration, executions, diagnostics)) break;
+    return finish_forward(state, configuration, options, executions, diagnostics, nullptr);
+  }
+
+ private:
+  // replay() after the trace's last event: routing to the final marking
+  // through hidden transitions, then the final marking's tokens.
+  [[nodiscard]] Counts finish_forward(ForwardState& state, const ForwardConfiguration& configuration,
+                                      const TokenReplayOptions& options,
+                                      std::vector<std::uint64_t>* executions,
+                                      TokenReplayTraceDiagnostics* diagnostics,
+                                      std::vector<std::size_t>* fired) const {
     auto& marking = state.marking;
     auto& keys = state.keys;
     auto& order = state.order;
     auto& counts = state.counts;
     const auto& final_keys = configuration.final_keys;
     const auto& place_names = configuration.place_names;
-    if (diagnostics) diagnostics->marking_domain = markings_.domain;
     const auto emit = [&](std::size_t transition, bool event) {
       if (!forward_fire(marking, keys, transition, counts, &order)) return;
       if (executions) ++(*executions)[transition];
+      if (fired) fired->push_back(transition);
       if (diagnostics) {
         diagnostics->activated_transitions.push_back(transition);
         if (event) diagnostics->event_diagnostics.back().activated_transitions.push_back(transition);
       }
     };
-    for (const auto& step : trace)
-      if (!forward_event(state, step, options, configuration, executions, diagnostics)) break;
     const auto final_present = [&]() {
       for (std::size_t place = 0; place < keys.size(); ++place)
         if (final_keys[place] && !keys[place]) return false;
@@ -873,6 +902,7 @@ class Replayer {
     return counts;
   }
 
+ public:
   struct BackwardsOutcome {
     Counts counts;
     bool fitting = true;
@@ -6516,6 +6546,19 @@ detail::ScopedEnabledSearchBudget::~ScopedEnabledSearchBudget() {
   g_enabled_search_budget = previous_;
 }
 
+namespace {
+thread_local bool g_replay_prefix_walk = true;
+}  // namespace
+
+bool detail::replay_prefix_walk_enabled() noexcept { return g_replay_prefix_walk; }
+
+detail::ScopedReplayPrefixWalk::ScopedReplayPrefixWalk(bool enabled) noexcept
+    : previous_(g_replay_prefix_walk) {
+  g_replay_prefix_walk = enabled;
+}
+
+detail::ScopedReplayPrefixWalk::~ScopedReplayPrefixWalk() { g_replay_prefix_walk = previous_; }
+
 std::vector<std::size_t> detail::initial_enabled_token_activities(
     const PetriNet& net, const TokenReplayOptions& options) {
   // The reference scores the empty prefix with the same eventually-enabled
@@ -6533,6 +6576,172 @@ std::vector<std::size_t> detail::initial_enabled_token_activities(
 }
 
 namespace {
+
+// Round MD: forward replay reads a trace one event at a time from the state
+// the events before it left (Replayer::advance_prefix_walk, the step replay()
+// takes), so traces sharing a prefix share its replay. The prefix tree of a
+// set of activity-id sequences: node 0 is the empty prefix; a child is keyed
+// by its parent and its event's id (0 for an activity outside the model);
+// children are numbered after their parents.
+struct ReplayPrefixTree {
+  static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+  std::vector<std::uint32_t> code{0}, parent{kNone}, first_child{kNone}, next_sibling{kNone};
+  std::vector<bool> ends{false};
+  std::vector<std::uint32_t> end_of;  // each sequence's last node
+};
+
+// `ids_at(i)` is sequence i's activity ids. std::nullopt when a node or an
+// id would not fit 32 bits.
+template <typename IdsAt>
+std::optional<ReplayPrefixTree> build_replay_prefix_tree(std::size_t count, IdsAt ids_at) {
+  constexpr auto kNone = ReplayPrefixTree::kNone;
+  ReplayPrefixTree tree;
+  tree.end_of.assign(count, 0);
+  std::unordered_map<std::uint64_t, std::uint32_t> child_of;
+  for (std::size_t sequence = 0; sequence < count; ++sequence) {
+    std::uint32_t node = 0;
+    for (const auto& id : ids_at(sequence)) {
+      if (id && *id >= kNone - 1) return std::nullopt;
+      const std::uint32_t code = id ? static_cast<std::uint32_t>(*id) + 1 : 0;
+      const auto [it, inserted] = child_of.try_emplace((std::uint64_t{node} << 32) | code,
+                                                       static_cast<std::uint32_t>(tree.code.size()));
+      if (inserted) {
+        if (tree.code.size() >= kNone - 1) return std::nullopt;
+        tree.code.push_back(code);
+        tree.parent.push_back(node);
+        tree.next_sibling.push_back(tree.first_child[node]);
+        tree.first_child[node] = it->second;
+        tree.first_child.push_back(kNone);
+        tree.ends.push_back(false);
+      }
+      node = it->second;
+    }
+    tree.ends[node] = true;
+    tree.end_of[sequence] = node;
+  }
+  return tree;
+}
+
+// The replay of every sequence of the tree, each distinct prefix once: the
+// transitions a node's event fires are fired[fired_begin[node],
+// fired_end[node]); at a sequence's last node, on_end(node, counts, routing)
+// receives the counts replay() returns for it and the routing to the final
+// marking it fired (finish_prefix_walk, as replay() ends). False where a
+// replay stopped (stop_immediately_unfit; callers do not walk with it).
+template <typename OnEnd>
+bool walk_replay_prefix_tree(const Replayer& replayer, const ReplayPrefixTree& tree,
+                             const TokenReplayOptions& options, std::vector<std::size_t>& fired,
+                             std::vector<std::size_t>& fired_begin, std::vector<std::size_t>& fired_end,
+                             OnEnd on_end) {
+  constexpr auto kNone = ReplayPrefixTree::kNone;
+  const std::size_t nodes = tree.code.size();
+  fired.clear();
+  fired_begin.assign(nodes, 0);
+  fired_end.assign(nodes, 0);
+  std::vector<std::size_t> routing;
+  CancellationCheck cancelled(options.cancelled, "token replay was cancelled", 16);
+  struct Pending {
+    std::uint32_t node;
+    Replayer::ForwardState state;
+  };
+  std::vector<Pending> stack;
+  stack.push_back({0, replayer.start_prefix_walk()});
+  while (!stack.empty()) {
+    auto [node, state] = std::move(stack.back());
+    stack.pop_back();
+    cancelled();
+    if (node != 0) {
+      fired_begin[node] = fired.size();
+      const std::uint32_t code = tree.code[node];
+      if (!replayer.advance_prefix_walk(
+              state, code == 0 ? std::nullopt : std::optional<std::size_t>(code - 1), options, fired))
+        return false;
+      fired_end[node] = fired.size();
+    }
+    if (tree.ends[node]) {
+      auto finished = tree.first_child[node] == kNone ? std::move(state) : state;
+      routing.clear();
+      const auto counts = replayer.finish_prefix_walk(finished, options, routing);
+      on_end(node, counts, routing);
+      if (tree.first_child[node] == kNone) continue;
+    }
+    for (auto child = tree.first_child[node]; child != kNone; child = tree.next_sibling[child]) {
+      if (tree.next_sibling[child] == kNone) stack.push_back({child, std::move(state)});
+      else stack.push_back({child, state});
+    }
+  }
+  return true;
+}
+
+// What check_conformance_replay reads of a variant's replay.
+struct VariantReplayCounts {
+  TokenInteger produced, consumed, missing, remaining;
+  bool fitting = false;
+  bool unknown_activity = false;
+  double fitness = 0.0;
+};
+
+// check_conformance_replay's forward replay of its variants by the prefix
+// walk (BPIC 2017's applications: 280k prefixes for 771k events per net):
+// each variant's counts, and every transition's firings, weighted by the
+// variants' cases, added to `executions`. std::nullopt where the walk does
+// not apply or a replay raised: the caller then replays variant by variant,
+// which raises as it always did.
+template <typename IdsAt>
+std::optional<std::vector<VariantReplayCounts>> walk_variant_replays(
+    const Replayer& replayer, const std::vector<std::uint64_t>& cases, IdsAt ids_at,
+    const TokenReplayOptions& options, std::vector<std::uint64_t>& executions) {
+  if (options.variant != TokenReplayVariant::kForward || options.stop_immediately_unfit ||
+      !detail::replay_prefix_walk_enabled())
+    return std::nullopt;
+  try {
+    const auto tree = build_replay_prefix_tree(cases.size(), ids_at);
+    if (!tree) return std::nullopt;
+    const std::size_t nodes = tree->code.size();
+    // The cases of the variants ending at a node, and of those through it.
+    std::vector<std::uint64_t> ending(nodes, 0);
+    for (std::size_t v = 0; v < cases.size(); ++v) ending[tree->end_of[v]] += cases[v];
+    std::vector<std::uint64_t> through = ending;
+    for (std::size_t node = nodes; node-- > 1;) through[tree->parent[node]] += through[node];
+    std::vector<std::uint64_t> walked_executions(executions.size(), 0);
+    // The counts of each node a variant ends at, by slot.
+    std::vector<std::uint32_t> slot(nodes, ReplayPrefixTree::kNone);
+    std::vector<VariantReplayCounts> at_end;
+    for (std::size_t node = 0; node < nodes; ++node)
+      if (tree->ends[node]) {
+        slot[node] = static_cast<std::uint32_t>(at_end.size());
+        at_end.emplace_back();
+      }
+    std::vector<std::size_t> fired, fired_begin, fired_end;
+    const bool walked = walk_replay_prefix_tree(
+        replayer, *tree, options, fired, fired_begin, fired_end,
+        [&](std::uint32_t node, const Replayer::Counts& counts, const std::vector<std::size_t>& routing) {
+          auto& out = at_end[slot[node]];
+          out.produced = counts.produced;
+          out.consumed = counts.consumed;
+          out.missing = counts.missing;
+          out.remaining = counts.remaining;
+          out.fitting = counts.forward_fitting(options);
+          out.unknown_activity = counts.has_unknown_activity;
+          out.fitness = counts.fitness();
+          for (const auto transition : routing) walked_executions[transition] += ending[node];
+        });
+    if (!walked) return std::nullopt;
+    for (std::size_t node = 1; node < nodes; ++node)
+      for (auto k = fired_begin[node]; k < fired_end[node]; ++k) walked_executions[fired[k]] += through[node];
+    for (std::size_t t = 0; t < executions.size(); ++t) executions[t] += walked_executions[t];
+    std::vector<VariantReplayCounts> result;
+    result.reserve(cases.size());
+    for (std::size_t v = 0; v < cases.size(); ++v) result.push_back(at_end[slot[tree->end_of[v]]]);
+    return result;
+  } catch (const OperationCancelled&) {
+    throw;
+  } catch (const std::bad_alloc&) {
+    throw;
+  } catch (...) {
+    return std::nullopt;
+  }
+}
 
 ConformanceResult check_conformance_replay(const EventLog& event_log,
                                            const PetriNet& net,
@@ -6594,14 +6803,41 @@ ConformanceResult check_conformance_replay(const EventLog& event_log,
       return detail::token_etconformance_precision(sequences, net, options);
     });
   CancellationCheck cancelled(options.cancelled, "token replay was cancelled", 16);
-  for (const auto& variant : variants) {
-    cancelled();
+  const auto ids_of = [&](const ReplayVariant& variant) -> const std::vector<std::optional<std::size_t>>& {
     variant_ids.clear();
     for (const auto code : variant.steps) variant_ids.push_back(steps[code].id);
     // A null activity fires a silent transition, as the full replay's does.
     if (match_null_activity)
       for (const auto index : variant.null_activity_indices)
         variant_ids[index] = replayer.null_activity_id();
+    return variant_ids;
+  };
+  // Forward replay walks the variants' shared prefixes once (round MD).
+  std::vector<std::uint64_t> variant_cases;
+  variant_cases.reserve(variants.size());
+  for (const auto& variant : variants) variant_cases.push_back(variant.count);
+  const auto walked = walk_variant_replays(
+      replayer, variant_cases, [&](std::size_t v) -> const auto& { return ids_of(variants[v]); }, options,
+      executions);
+  for (std::size_t v = 0; v < variants.size(); ++v) {
+    const auto& variant = variants[v];
+    cancelled();
+    if (walked) {
+      const auto& counts = (*walked)[v];
+      result.produced += counts.produced * variant.count;
+      result.consumed += counts.consumed * variant.count;
+      result.missing += counts.missing * variant.count;
+      result.remaining += counts.remaining * variant.count;
+      if (counts.fitting) result.fitting_traces += variant.count;
+      variant_fit_unknown.emplace_back(counts.fitting, counts.unknown_activity);
+      std::vector<std::string> names;
+      names.reserve(variant.steps.size());
+      for (const auto code : variant.steps) names.push_back(name_of(code));
+      result.variants.push_back(
+          VariantConformance{std::move(names), variant.count, counts.fitness, variant.null_activity_indices});
+      continue;
+    }
+    (void)ids_of(variant);
     variant_executions.assign(net.transitions().size(), 0);
     const bool backwards = options.variant == TokenReplayVariant::kBackwards;
     const auto backwards_outcome =
@@ -7856,6 +8092,75 @@ token_replay_firing_sequences(const PetriNet& net,
   return detail::token_replay_firing_sequences(net, variants, cancelled, std::nullopt);
 }
 
+namespace {
+
+using VariantFirings = std::vector<std::optional<std::vector<std::vector<std::size_t>>>>;
+
+// Round MD: the variants' firing sequences by the prefix walk (BPIC 2017's
+// applications: 280k prefixes instead of 771k events per net, and no
+// variant logs or rows to read them from). std::nullopt where the walk does
+// not apply or a replay raised: the caller then replays trace by trace,
+// which raises as it always did.
+std::optional<VariantFirings> prefix_tree_firing_sequences(
+    const PetriNet& net, const std::vector<std::vector<std::string>>& variants,
+    const TokenReplayOptions& options) {
+  if (options.variant != TokenReplayVariant::kForward || options.max_rows_to_materialize ||
+      options.stop_immediately_unfit || !detail::replay_prefix_walk_enabled())
+    return std::nullopt;
+  try {
+    const Replayer replayer(net, options.initial_marking, options.final_marking, &options, false);
+    std::vector<std::optional<std::size_t>> ids;
+    const auto tree = build_replay_prefix_tree(variants.size(), [&](std::size_t v) -> const auto& {
+      ids.clear();
+      for (const auto& name : variants[v]) ids.push_back(replayer.activity_id(name));
+      return ids;
+    });
+    if (!tree) return std::nullopt;
+    // Each sequence's clean routing to the final marking as a range of `tail`.
+    const std::size_t nodes = tree->code.size();
+    std::vector<std::size_t> fired, fired_begin, fired_end, tail;
+    std::vector<std::size_t> tail_begin(nodes, 0), tail_end(nodes, 0);
+    std::vector<bool> clean(nodes, false);
+    const bool walked = walk_replay_prefix_tree(
+        replayer, *tree, options, fired, fired_begin, fired_end,
+        [&](std::uint32_t node, const Replayer::Counts& counts, const std::vector<std::size_t>& routing) {
+          (void)counts.fitness();  // raises as replay_token_trace_rows' fitness would
+          // An event outside the model fires nothing and does not make the
+          // trace deviate, as in replay_token_trace_rows' rows.
+          clean[node] = counts.forward_fitting(options) && counts.missing == 0 && counts.remaining == 0;
+          tail_begin[node] = tail.size();
+          tail.insert(tail.end(), routing.begin(), routing.end());
+          tail_end[node] = tail.size();
+        });
+    if (!walked) return std::nullopt;
+    VariantFirings result(variants.size());
+    std::vector<std::uint32_t> path;
+    for (std::size_t v = 0; v < variants.size(); ++v) {
+      const auto end = tree->end_of[v];
+      if (!clean[end]) continue;
+      path.clear();
+      for (auto node = end; node != 0; node = tree->parent[node]) path.push_back(node);
+      std::vector<std::vector<std::size_t>> steps;
+      steps.reserve(path.size() + 1);
+      for (auto it = path.rbegin(); it != path.rend(); ++it)
+        steps.emplace_back(fired.begin() + static_cast<std::ptrdiff_t>(fired_begin[*it]),
+                           fired.begin() + static_cast<std::ptrdiff_t>(fired_end[*it]));
+      steps.emplace_back(tail.begin() + static_cast<std::ptrdiff_t>(tail_begin[end]),
+                         tail.begin() + static_cast<std::ptrdiff_t>(tail_end[end]));
+      result[v] = std::move(steps);
+    }
+    return result;
+  } catch (const OperationCancelled&) {
+    throw;
+  } catch (const std::bad_alloc&) {
+    throw;
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+}  // namespace
+
 std::vector<std::optional<std::vector<std::vector<std::size_t>>>>
 detail::token_replay_firing_sequences(const PetriNet& net,
                                       const std::vector<std::vector<std::string>>& variants,
@@ -7863,14 +8168,15 @@ detail::token_replay_firing_sequences(const PetriNet& net,
                                       const PlaceOutgoingOrder& place_outgoing) {
   // One trace per variant, replayed exactly as replay_token_traces replays a
   // log of them with default options (forward, final routing through hidden
-  // transitions, activities outside the model skipped). Each trace replays
-  // on its own, so the variants go through in blocks: a block's diagnostics
-  // (markings and per-event lists) are dropped once its firings are read.
-  // All of them at once held 1.1 GB on BPIC 2012's 4,366 variants over the
-  // four nets (round KU).
+  // transitions, activities outside the model skipped).
   TokenReplayOptions options;
   options.cancelled = cancelled;
   options.place_outgoing_transition_order = place_outgoing;
+  if (auto walked = prefix_tree_firing_sequences(net, variants, options)) return std::move(*walked);
+  // Else trace by trace: each trace replays on its own, so the variants go
+  // through in blocks: a block's diagnostics (markings and per-event lists)
+  // are dropped once its firings are read. All of them at once held 1.1 GB
+  // on BPIC 2012's 4,366 variants over the four nets (round KU).
   std::vector<std::optional<std::vector<std::vector<std::size_t>>>> result(variants.size());
   constexpr std::size_t kBlock = 256;
   for (std::size_t first = 0; first < variants.size(); first += kBlock) {

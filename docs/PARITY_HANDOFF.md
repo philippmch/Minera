@@ -16801,6 +16801,94 @@ walk is serial (~2.3 s); the answer is written on one thread (~1.1 s);
 reference, exponential on deep models (not on a server path, but a
 driver hashing BPIC 2017's model ran 400 s).
 
+Round MD, the fiftieth usability round: the decorations' replay walks
+the cases' shared prefixes once, and a big open no longer runs on one core
+while the transition system finishes (OCEL/performance line, beside
+LM-C40). MC's CI runs 50739994243 and 50740284504: see the round's memory
+note.
+
+After MC, BPIC 2017's applications opened in 12.6-14.7 s here. A timeline
+of the open (perf, 0.5 s buckets) showed two stretches: 1.5-2.5 s on one
+core between the miners and the model checks (the transition system
+finishing alone, then the Alpha and heuristics nets and two process maps
+on the request thread), and the replay block (5 s on all four cores), in
+which the four decorations took 6.2 of about 20 CPU-seconds: 2.55 s of
+Replayer::replay, 1.7 s building the variant logs and rows it reads its
+firings from, the rest the token accounting.
+
+- The decorations' firings (`detail::token_replay_firing_sequences`) walk
+  the variants' prefix tree: each distinct prefix is replayed once from
+  its parent's state (`Replayer::advance_prefix_walk`, the step replay()
+  takes, now with the fired transitions appended), and each variant's
+  routing to the final marking starts from its prefix's state
+  (`finish_prefix_walk`: replay()'s end, split out as `finish_forward`).
+  BPIC 2017: 280k prefixes instead of 771k events per net, no variant
+  logs or rows. A replay that raises, other options or a tree past 2^32
+  nodes fall back on the trace-by-trace replay
+  (`detail::token_replay_firing_sequences_by_trace`), which raises as
+  before. Decorations 6.2 -> 4.3 CPU-s.
+- The four model checks' token replay (`check_conformance_replay`) walks
+  its variants' prefix tree the same way (`walk_variant_replays`): each
+  variant's counts come from its end node, and each transition's
+  executions are its firings weighted by the cases through the node. The
+  backwards replay, stop-immediately-unfit and any replay that raises keep
+  the replay of each variant, which raises as before. Tests switch the
+  walk off on a thread (`detail::ScopedReplayPrefixWalk`) to compare.
+- The Alpha and heuristics nets are mined on the request thread before it
+  waits for the transition system (round MB mined them after it), so the
+  transition system's last second no longer runs alone; their errors are
+  still raised at their own stages, after the transition system's.
+- Two process maps the open built and never read (the Inductive log's and
+  the POWL log's `discover_directly_follows_graph`, 0.5 s on the request
+  thread and their memory) are gone.
+- The transition system builds a window's state only when no root state
+  of its value exists (`lookup_state` takes a builder): on an event log
+  whose windows print (the common case) the key is the window's payload
+  and its printed name, and most steps meet known states; roots and edges
+  are looked up with try_emplace (no node built for a known key).
+  BPIC 2017: 2.6-2.95 -> 1.8-1.9 s in a driver, the same system.
+
+Same answers: the 28 XES and 7 CSV test logs open alike on the base and
+new server (without run_id), BPIC 2017's applications and BPIC 2013
+incidents too; firings and decorations equal on 12,000 nets mined from
+3,000 random logs (four miners, the logs' variants plus prefixes and
+unknown activities), and check_conformance's every value under seven
+option sets on 8,000 nets of 2,000 random logs (a planted weighting bug
+changes them); transition systems equal on 25 test logs under 72
+settings and on BPIC 2017.
+
+Measured (fresh server per open, the app's form, alternating runs; base =
+main at MC; this container's timings swing by one to two seconds):
+- BPIC 2017 applications XES: 13.8-15.4 s -> 10.9-13.8 s (six base and
+  nine new runs over the afternoon; medians 14.6 -> 12.1 s), CPU 37.7-42.4
+  -> 30.6-39.0 s, peak 3.12-3.27 -> 2.91-3.09 GB, held 2.02-2.25 ->
+  1.81-1.93 GB. The check walk added on top of the decorations' made no
+  difference this container could separate from its noise (11.3 s each
+  in the quietest pair).
+- BPIC 2013 incidents XES: 1.93-2.54 s -> 1.92-2.30 s (unchanged within
+  noise).
+
+Full build, ctest 841/841 under -j3 (the cancellation test also twice
+alone), fixture replay 2,673 unchanged; no frontend change (vitest not
+rerun).
+
+Checks: `minera_review_md_tests` (with and without the walk: firings,
+also with a reversed consumer order per place, and check_conformance under
+seven option sets, on the nets the four miners make of 300 random logs,
+errors included; a cancelled walk raises as the replay does; transition
+systems of 40 random logs, some labels as numbers, under 30 settings
+pinned from MC's build). Planted bugs (weights by the variants ending at a
+node instead of those through it; the routing tail dropped) fail 5,280 and
+1,684 checks.
+
+Next round (ME): in BPIC 2017's open the model footprints job now ends
+last in the replay block (its activity-log copy 0.5 s and that copy's
+destruction 0.25 s), then the answer is written on one thread (about 1.5
+s: Declare results, model conformance, trace summary times); the
+performance stage's variant durations (0.35 s) run serially; the
+transition system still builds every window's payload (1.8 s on one
+thread beside the temporal profile); the precision walk is serial per net.
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

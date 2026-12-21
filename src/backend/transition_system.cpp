@@ -684,7 +684,10 @@ TransitionSystem build_transition_system(
     }
   }
   if (!printed_model) printed.clear();
-  const auto lookup_state = [&](const StateKey& key, TransitionSystemState state, Origin origin) {
+  // `make_state` builds the window's state only when no root state of its
+  // value exists (round MD: most steps meet known states, and building each
+  // window's state and key twice per step was most of BPIC 2017's 2.5 s).
+  const auto lookup_state = [&](const StateKey& key, auto&& make_state, Origin origin) {
     if (printed_model) {
       if (const auto found = roots_with_value.find(key.payload); found != roots_with_value.end()) {
         auto best = found->second.front();
@@ -696,6 +699,7 @@ TransitionSystem build_transition_system(
       return found->second;
     }
     const auto identity = result_states.size();
+    TransitionSystemState state = make_state();
     state.in_root = false;
     state.id = identity;
     result_states.push_back(std::move(state));
@@ -729,21 +733,40 @@ TransitionSystem build_transition_system(
     const auto& activities = sequence.activities;
     const bool shown = sequence.shown.size() == activities.size();
     for (std::size_t index = 0; index < activities.size(); ++index) {
-      auto [source_key, source_state] = window_state(activities, index, options);
-      auto [target_key, target_state] = window_state(activities, index + 1, options);
+      StateKey source_key, target_key;
+      std::optional<TransitionSystemState> source_state, target_state;
       if (printed_model) {
+        // The key is the window's payload and its printed name; the state is
+        // window_state's, built if it is new.
+        const auto [source_begin, source_end] = window_bounds(index, activities.size(), options);
+        const auto [target_begin, target_end] = window_bounds(index + 1, activities.size(), options);
+        source_key.payload = make_payload(activities, source_begin, source_end, options.view);
+        target_key.payload = make_payload(activities, target_begin, target_end, options.view);
         source_key.representation_order = {printed[sequence_index][index]};
         target_key.representation_order = {printed[sequence_index][index + 1]};
-      } else if (shown) {
-        source_key.representation_order = shown_order(sequence, index, source_key.representation_order);
-        target_key.representation_order = shown_order(sequence, index + 1, target_key.representation_order);
+      } else {
+        auto source_window = window_state(activities, index, options);
+        auto target_window = window_state(activities, index + 1, options);
+        source_key = std::move(source_window.first);
+        target_key = std::move(target_window.first);
+        source_state = std::move(source_window.second);
+        target_state = std::move(target_window.second);
+        if (shown) {
+          source_key.representation_order = shown_order(sequence, index, source_key.representation_order);
+          target_key.representation_order = shown_order(sequence, index + 1, target_key.representation_order);
+        }
       }
+      const auto state_at = [&](std::optional<TransitionSystemState>& built, std::size_t at) {
+        return [&built, &activities, &options, at] {
+          return built ? std::move(*built) : window_state(activities, at, options).second;
+        };
+      };
       // Both lookups precede registration. A new equal-valued target remains
       // a distinct endpoint object when the source takes the root-set slot.
-      const auto source = lookup_state(source_key, std::move(source_state), Origin{sequence_index, index});
-      const auto target = lookup_state(target_key, std::move(target_state), Origin{sequence_index, index + 1});
+      const auto source = lookup_state(source_key, state_at(source_state, index), Origin{sequence_index, index});
+      const auto target = lookup_state(target_key, state_at(target_state, index + 1), Origin{sequence_index, index + 1});
       const auto register_root = [&](std::size_t identity) {
-        if (!roots.emplace(state_keys[identity], identity).second) return;
+        if (!roots.try_emplace(state_keys[identity], identity).second) return;
         result_states[identity].in_root = true;
         roots_by_value.emplace(state_keys[identity].payload, identity);
         if (printed_model) {
@@ -765,7 +788,7 @@ TransitionSystem build_transition_system(
       const bool never_equal = typed_labels ? label && !label->empty() && (label->front() == '\x1e' || label->front() == '\x1d')
                                             : distinct_missing_labels && !label;
       if (!never_equal) {
-        const auto found = edges.emplace(key, result_transitions.size());
+        const auto found = edges.try_emplace(std::move(key), result_transitions.size());
         edge_index = found.first->second;
         inserted = found.second;
       }

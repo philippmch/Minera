@@ -49,6 +49,22 @@ class ScopedEnabledSearchBudget {
   std::size_t previous_;
 };
 
+// Round MD: forward token replay of many traces (check_conformance's
+// variants, the decorations' firings) walks their shared prefixes once. Off
+// on the current thread while alive (tests compare the walk with replaying
+// each trace on its own).
+bool replay_prefix_walk_enabled() noexcept;
+class ScopedReplayPrefixWalk {
+ public:
+  explicit ScopedReplayPrefixWalk(bool enabled) noexcept;
+  ~ScopedReplayPrefixWalk();
+  ScopedReplayPrefixWalk(const ScopedReplayPrefixWalk&) = delete;
+  ScopedReplayPrefixWalk& operator=(const ScopedReplayPrefixWalk&) = delete;
+
+ private:
+  bool previous_;
+};
+
 // Visible activities reachable from the exact initial marking through hidden
 // transitions. This query does not calculate trace fitness. Throws
 // SilentSearchBudgetExhausted when the search cannot finish.

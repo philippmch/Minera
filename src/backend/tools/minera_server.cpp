@@ -6415,20 +6415,14 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       graph.ensure_activity(entry.source);
       graph.ensure_activity(entry.target);
     }
-    const auto transition_system = transition_job.get();
-    for (const auto& transition : transition_system.transitions()) {
-      if (const auto shown = minera::transition_activity_shown(transition.label)) graph.ensure_activity(*shown);
-    }
-    // A window names a state by its own objects, some of which name no step.
-    for (const auto& state : transition_system.states())
-      for (const auto& activity : state.payload)
-        if (const auto shown = minera::transition_activity_shown(activity)) graph.ensure_activity(*shown);
-    checkpoint("Inductive miner");
     // Round MB: while the Inductive and POWL miners finish on their threads
     // (about 1.5 s of BPIC 2017's open with two cores idle), this thread
     // mines the Alpha net and the heuristics net, which read the log and
     // their settings alone. Their errors are kept and raised at their own
-    // stages, after the Inductive miner's, as before.
+    // stages, after the Inductive miner's, as before. Round MD: they are
+    // mined before this thread waits for the transition system too, which
+    // ran on alone for 1-1.5 s of BPIC 2017's open (its errors still come
+    // first: it is taken right after).
     const auto mine_early = [&](auto work) {
       using Mined = decltype(work());
       std::pair<std::optional<Mined>, std::exception_ptr> early;
@@ -6453,6 +6447,15 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     auto heuristics_early = heuristics_from_log
         ? mine_early([&] { return minera::discover_heuristics_net(log, params.heuristic); })
         : decltype(mine_early([&] { return minera::discover_heuristics_net(log, params.heuristic); })){};
+    const auto transition_system = transition_job.get();
+    for (const auto& transition : transition_system.transitions()) {
+      if (const auto shown = minera::transition_activity_shown(transition.label)) graph.ensure_activity(*shown);
+    }
+    // A window names a state by its own objects, some of which name no step.
+    for (const auto& state : transition_system.states())
+      for (const auto& activity : state.payload)
+        if (const auto shown = minera::transition_activity_shown(activity)) graph.ensure_activity(*shown);
+    checkpoint("Inductive miner");
     auto inductive_mined = inductive_job.get();
     auto inductive_prepared = std::move(inductive_mined.prepared);
     const bool inductive_is_log = inductive_mined.is_log;
@@ -6462,8 +6465,6 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     for (const auto& activity : tree.activities()) {
       graph.ensure_activity(activity);
     }
-    const auto inductive_graph =
-        minera::discover_directly_follows_graph(inductive_log);
     const auto net = take_early(alpha_early, [&] { return minera::discover_petri_net(log, params.alpha); });
     checkpoint("Heuristics miner");
     // The Alpha projection of a log on its own activities is the log: it is
@@ -6519,8 +6520,6 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
             ? log
             : powl_log_storage.emplace(project_powl_activity(log, params.powl.activity_key,
                                                              params.powl.timestamp_key, params.powl.case_id_key));
-    const auto powl_graph =
-        minera::discover_directly_follows_graph(powl_log);
     const auto inductive_net = minera::to_petri_net(tree);
     const auto heuristic_net = minera::to_petri_net(heuristics);
     const auto powl_net = minera::to_petri_net(powl);
