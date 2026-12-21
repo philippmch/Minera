@@ -2615,6 +2615,29 @@ MineParams parse_mine_params(const FieldLookup& field,
     return renames;
   };
   params.filter.rename_activities = rename_pairs("rename_activities_json", "step");
+  // Round LM-C46: handovers of work kept or left out, as [from, to] resource
+  // pairs ([["Huber","Kaya"]]); JSON since names hold commas ("Schulz, Anna").
+  const auto handover_pairs = [&](const char* name) {
+    std::vector<std::pair<std::string, std::string>> handovers;
+    const auto value = trim_text(field(name));
+    if (value.empty()) return handovers;
+    const std::string shape = std::string(name) + ": expected a JSON array of [from resource, to resource] pairs";
+    std::vector<std::vector<std::string>> pairs;
+    try {
+      pairs = parse_admitted_variants_json(value);
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument(shape);
+    }
+    for (auto& pair : pairs) {
+      if (pair.size() != 2) throw std::invalid_argument(shape);
+      if (pair[0].empty() || pair[1].empty())
+        throw std::invalid_argument(std::string(name) + ": a handover needs both resources");
+      handovers.emplace_back(std::move(pair[0]), std::move(pair[1]));
+    }
+    return handovers;
+  };
+  params.filter.keep_handovers = handover_pairs("keep_handovers_json");
+  params.filter.remove_handovers = handover_pairs("remove_handovers_json");
   params.filter.rename_resources = rename_pairs("rename_resources_json", "resource");
   // Round LM-C45: other columns' values the same way, as [column, old value,
   // new value] triples ([["Region","nord","Nord"]]).

@@ -17007,6 +17007,58 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C46, the import/filter/statistics/export line after LM-C45 (run
+beside ME), walked with Playwright on LM-C45's 2,000 orders (messy45.csv
+and messy45.xes: a Bearbeiter per step, so 5,468 handovers between people
+and 1,392 to themselves; Region and Kanal written several ways):
+
+- The cases behind a handover of work can be kept or left out. The
+  Resources view listed "Huber → Kaya" (307 times) and nothing could keep
+  those cases; a resource's own Keep (LM-C45) keeps every case Huber or Kaya
+  touched. The server takes `keep_handovers_json` / `remove_handovers_json`
+  ([from, to] resource pairs, JSON since names hold commas: "Schulz, Anna";
+  `LogFilterOptions::keep_handovers` / `remove_handovers`): a case hands
+  work from A to B where an event done by A is directly followed by one done
+  by B, an event without a resource breaking the chain, as
+  `discover_resource_network` counts handovers. Judged on the projected
+  trace (after a dropped step) and after the renames, next to the
+  directly-follows filters; `whole_case_filter` tests them too, so a
+  handover Keep copies only the cases it keeps. A pair with an empty name is
+  refused with 400.
+- Each handover row on the Resources view has Keep and Leave out (work a
+  resource passes to itself reads "“Huber” did two steps in a row"); kept
+  and left-out handovers stand side by side ("only cases where work went
+  from “Huber” to “Kaya” · cases where work went from “Kaya” to “Huber” left
+  out": 297 and then 197 of 2,000, as the source counts; 2.6 s each), a
+  kept handover tagged "kept" on its row. The Filters form lists them under "Handovers of work" with × to drop one; a
+  filter set carried to the next log names a handover's resource that log
+  lacks.
+- The Filters form's attribute pickers (event and case attributes) say when
+  the picked column's values look like one value written differently, as
+  Cases by attribute does (LM-C45): "2 values of Region seem to be written
+  in more than one way: “Nord” (2,810 events), “nord” (173), “NORD” (49);
+  “Süd” (2,026 events), “Sued” (145)" with "Merge each", which sets the
+  value renames in the form (the chips then show "Nord" once, counts added;
+  Apply re-mines). Not on the case id, step, resource, time and status
+  columns (the value renames leave those alone), and numbers and dates are
+  not compared ("1.0" and "10" would read alike).
+
+Checks: new `minera_review_lmc46_tests` (kept and left-out cases, the gap
+rule, every handover the network counts found in the kept cases, renames,
+a dropped step, a moved log, `whole_case_filter`, the refusals, the request)
+and `minera_server_review_lmc46_tests` (the app's requests on a CSV with a
+"Bearbeiter" column: kept, left out, a name with a comma, both together,
+after a resource merge, beside a value Leave out, after a dropped step, a
+value merge with a value left out, six refusals); new
+`tests/usability-lmc46.test.ts`. Harness:
+`review-harness/round-lm-c46/round-lm-c46.tgz` (walk46.js on the CSV:
+handover Keep / Leave out, the form's list, the Region note, Merge each,
+Apply, dropping a handover; walk46b.js on the XES: the case attribute
+picker's Kanal note).
+
+Ideas for LM-C47: Keep / Leave out on the social network graph's edges; a
+lookalike hint on the Query page's value lists.
+
 Round LM-C45, the import/filter/statistics/export line after LM-C44 (run
 beside MD), walked with Playwright on 2,000 orders written messy
 (messy45.py: "Auftrag;Tätigkeit;Beginn;Ende;Bearbeiter;Region;Kanal;Produkt",

@@ -57,6 +57,9 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     for (const name of named) if (name && !activities.has(name)) unknownActivities.add(name);
   if (log.resources.length) for (const name of [...(f.removeResources ?? []), ...(f.keepResources ?? [])]) if (!resources.has(name)) unknownResources.add(name);
   if (log.resources.length) for (const [from] of f.renameResources ?? []) if (!log.resources.includes(from)) unknownResources.add(from);
+  // Round LM-C46: the resources of a handover kept or left out; a kept handover between resources the log lacks keeps nothing.
+  if (log.resources.length) for (const [from, to] of [...(f.keepHandovers ?? []), ...(f.removeHandovers ?? [])]) for (const name of [from, to]) if (!resources.has(name)) unknownResources.add(name);
+  if (log.resources.length && f.keepHandovers?.length && f.keepHandovers.every(([from, to]) => !resources.has(from) || !resources.has(to))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.keepActivities?.length && f.keepActivities.every((name) => !activities.has(name))) keepsNothing = true;
   if (log.resources.length && f.keepResources?.length && f.keepResources.every((name) => !resources.has(name))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.startActivities?.length && f.startActivitiesPositive !== false && f.startActivities.every((name) => !activities.has(name))) keepsNothing = true;

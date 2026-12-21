@@ -23,7 +23,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -31,6 +31,10 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   onRenameResource?: (name: string, to: string) => void;
   /** Round LM-C45: keep only the cases a resource worked on, or leave them out. */
   onKeepResource?: (name: string, keep: boolean) => void;
+  /** Round LM-C46: keep only the cases where work went from one resource to the other, or leave them out. */
+  onKeepHandover?: (from: string, to: string, keep: boolean) => void;
+  /** Round LM-C46: the handovers whose cases are kept now, tagged on their rows. */
+  keptHandovers?: readonly (readonly [string, string])[];
 }) {
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
@@ -141,6 +145,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                 <th>From → To</th>
                 <th className="num">Count</th>
                 <th className="bar-col"></th>
+                {onKeepHandover && <th aria-label="Filter" />}
               </tr>
             </thead>
             <tbody>
@@ -150,6 +155,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                     {handover.from} <span className="trail-sep">→</span>{" "}
                     {handover.to}
                     {handover.self && <span className="tag">self</span>}
+                    {keptHandovers?.some(([from, to]) => from === handover.from && to === handover.to) && <span className="tag" title="Only the cases with this handover are shown (Filters)">kept</span>}
                   </td>
                   <td className="num">{numberFormat.format(handover.count)}</td>
                   <td className="bar-col">
@@ -161,6 +167,12 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                       />
                     </div>
                   </td>
+                  {onKeepHandover && <td className="attribute-breakdown-actions">
+                    <button type="button" className="btn-ghost" disabled={mining} title={handover.self ? `Keep only the cases where “${handover.from}” did two steps in a row` : `Keep only the cases where work went from “${handover.from}” to “${handover.to}”`}
+                      aria-label={`Keep the cases where work went from “${handover.from}” to “${handover.to}”`} onClick={() => onKeepHandover(handover.from, handover.to, true)}>Keep</button>
+                    <button type="button" className="btn-ghost" disabled={mining} title={handover.self ? `Leave out the cases where “${handover.from}” did two steps in a row` : `Leave out the cases where work went from “${handover.from}” to “${handover.to}”`}
+                      aria-label={`Leave out the cases where work went from “${handover.from}” to “${handover.to}”`} onClick={() => onKeepHandover(handover.from, handover.to, false)}>Leave out</button>
+                  </td>}
                 </tr>
               ))}
             </tbody>

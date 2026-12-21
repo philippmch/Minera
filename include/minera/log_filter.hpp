@@ -297,6 +297,15 @@ struct LogFilterOptions {
   std::vector<ActivityPair> keep_eventually_follows;
   std::vector<ActivityPair> remove_eventually_follows;
 
+  // Round LM-C46: handovers of work, as (from, to) resource pairs: a case
+  // hands work from "Huber" to "Kaya" where an event done by Huber is
+  // directly followed by one done by Kaya (an event without a resource breaks
+  // the chain, as the resource network counts handovers). A keep-list keeps
+  // only cases with at least one listed handover; a remove-list then drops
+  // cases with any. Judged on the projected traces, after the renames.
+  std::vector<std::pair<std::string, std::string>> keep_handovers;
+  std::vector<std::pair<std::string, std::string>> remove_handovers;
+
   // Trace-pattern filtering. Any admitted pattern may match. A positive
   // filter keeps matching traces; a negative filter keeps non-matching ones.
   // Patterns are judged after the ordinary event projection and before the
@@ -449,6 +458,7 @@ struct LogFilterOptions {
            !remove_directly_follows.empty() ||
            !keep_eventually_follows.empty() ||
            !remove_eventually_follows.empty() ||
+           !keep_handovers.empty() || !remove_handovers.empty() ||
            !trace_patterns.empty() ||
            !admitted_variants.empty() ||
            min_case_duration_seconds.has_value() ||

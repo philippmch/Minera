@@ -9,8 +9,8 @@ import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filt
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { cleanRenames, renamedSteps, renameShownStep } from "../step-names";
-import { StepRenameFields, ValueRenameList } from "./StepRenameFields";
+import { cleanRenames, lookalikeValueChoices, mergeLookalikeValues, renamedSteps, renameShownStep, valuesAfterRenames } from "../step-names";
+import { HandoverFilterList, LookalikeStepsNote, StepRenameFields, ValueRenameList } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
   type AttributeFilterMode,
@@ -914,6 +914,8 @@ export function Filters({
   const resources = useMemo(() => renamedSteps(baseResources, resourceRenames), [baseResources, resourceRenames]);
   // Round LM-C45: other columns' values given another name (merged from Cases by attribute), listed to keep or undo.
   const [valueRenames, setValueRenames] = useState<[string, string, string][]>([]);
+  const [keptHandovers, setKeptHandovers] = useState<[string, string][]>([]);
+  const [leftHandovers, setLeftHandovers] = useState<[string, string][]>([]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1296,6 +1298,9 @@ export function Filters({
   const selectedCaseAttribute = caseAttributes.find(
     (a) => a.key === caseAttributeKey,
   );
+  // Round LM-C46: the picked column's values as they read after the value renames (merged lookalikes show once).
+  const attributeValuesShown = selectedAttribute ? valuesAfterRenames(selectedAttribute.values, valueRenames, selectedAttribute.key) : [];
+  const caseAttributeValuesShown = selectedCaseAttribute ? valuesAfterRenames(selectedCaseAttribute.values, valueRenames, selectedCaseAttribute.key) : [];
 
   const toInt = (value: string) => {
     const n = Number.parseInt(value, 10);
@@ -1545,14 +1550,12 @@ export function Filters({
     );
     // Only an actually dropped value activates the attribute filter; a picked
     // key alone is just browsing its values and must not change the mine.
-    const removeValueList =
-      selectedAttribute?.values
-        .map((v) => v.value)
-        .filter((v) => removedValues.has(v)) ?? [];
-    const removeCaseValueList =
-      selectedCaseAttribute?.values
-        .map((v) => v.value)
-        .filter((v) => removedCaseValues.has(v)) ?? [];
+    const removeValueList = attributeValuesShown
+      .map((v) => v.value)
+      .filter((v) => removedValues.has(v));
+    const removeCaseValueList = caseAttributeValuesShown
+      .map((v) => v.value)
+      .filter((v) => removedCaseValues.has(v));
     // The UI takes coverage as a percentage; the backend expects (0, 1].
     const coveragePercent = toFloat(variantCoverage);
     const coverage =
@@ -1639,6 +1642,8 @@ export function Filters({
       renameActivities: cleanRenames(renames).length ? cleanRenames(renames) : undefined,
       renameResources: cleanRenames(resourceRenames).length ? cleanRenames(resourceRenames) : undefined,
       renameValues: valueRenames.length ? valueRenames : undefined,
+      keepHandovers: keptHandovers.length ? keptHandovers : undefined,
+      removeHandovers: leftHandovers.length ? leftHandovers : undefined,
       // Typed on the log's clock; sent with its offset there (round LM-C3).
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
@@ -2045,6 +2050,8 @@ export function Filters({
     setRenames([]);
     setResourceRenames([]);
     setValueRenames([]);
+    setKeptHandovers([]);
+    setLeftHandovers([]);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2115,6 +2122,8 @@ export function Filters({
     if (seed.renameActivities !== undefined) setRenames(seed.renameActivities);
     if (seed.renameResources !== undefined) setResourceRenames(seed.renameResources);
     if (seed.renameValues !== undefined) setValueRenames(seed.renameValues);
+    if (seed.keepHandovers !== undefined) setKeptHandovers(seed.keepHandovers);
+    if (seed.removeHandovers !== undefined) setLeftHandovers(seed.removeHandovers);
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
@@ -2770,6 +2779,8 @@ export function Filters({
 
           <ValueRenameList renames={valueRenames} onChange={setValueRenames} />
 
+          <HandoverFilterList kept={keptHandovers} left={leftHandovers} onChange={(kept, left) => { setKeptHandovers(kept); setLeftHandovers(left); }} />
+
           {lifecycles.length > 0 && (
             <div className="filters-activities">
               <span className="filters-field-label">
@@ -2853,8 +2864,12 @@ export function Filters({
                       )
                     </small>
                   </span>
+                  <LookalikeStepsNote kind="value" column={selectedAttribute.key} activities={lookalikeValueChoices(selectedAttribute.key, attributeValuesShown)}
+                    unit=" events" where="These chips and the attribute filter" busy={mining}
+                    mergeTitle="Merge them here (Values renamed or merged below); Apply re-mines the log with them"
+                    onMerge={(groups) => setValueRenames(mergeLookalikeValues(valueRenames, selectedAttribute.key, groups))} />
                   <div className="filters-chips">
-                    {selectedAttribute.values.map(({ value, count }) => {
+                    {attributeValuesShown.map(({ value, count }) => {
                       const dropped = removedValues.has(value);
                       return (
                         <button
@@ -2974,8 +2989,12 @@ export function Filters({
                       )
                     </small>
                   </span>
+                  <LookalikeStepsNote kind="value" column={selectedCaseAttribute.key} activities={lookalikeValueChoices(selectedCaseAttribute.key, caseAttributeValuesShown)}
+                    where="These chips and the case attribute filter" busy={mining}
+                    mergeTitle="Merge them here (Values renamed or merged below); Apply re-mines the log with them"
+                    onMerge={(groups) => setValueRenames(mergeLookalikeValues(valueRenames, selectedCaseAttribute.key, groups))} />
                   <div className="filters-chips">
-                    {selectedCaseAttribute.values.map(({ value, count }) => {
+                    {caseAttributeValuesShown.map(({ value, count }) => {
                       const dropped = removedCaseValues.has(value);
                       return (
                         <button

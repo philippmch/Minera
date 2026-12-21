@@ -363,6 +363,11 @@ export interface FilterOptions extends LtlFilterOptions {
   removeDirectlyFollows?: string[];
   keepEventuallyFollows?: string[];
   removeEventuallyFollows?: string[];
+  /** Round LM-C46: handovers of work as [from resource, to resource] pairs: keep only the cases where an event done
+   * by the first is directly followed by one done by the second (as the Resources view counts handovers), or leave
+   * those cases out. */
+  keepHandovers?: [string, string][];
+  removeHandovers?: [string, string][];
   /** Exact/prefix/suffix/infix activity patterns; `...` matches any span. */
   tracePatterns?: string[];
   tracePatternPositive?: boolean;
@@ -876,6 +881,8 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     add("keep_eventually_follows", options.keepEventuallyFollows.join(","));
   if (options.removeEventuallyFollows?.length)
     add("remove_eventually_follows", options.removeEventuallyFollows.join(","));
+  if (options.keepHandovers?.length) add("keep_handovers_json", JSON.stringify(options.keepHandovers));
+  if (options.removeHandovers?.length) add("remove_handovers_json", JSON.stringify(options.removeHandovers));
   if (options.tracePatterns?.length) {
     add("trace_patterns", options.tracePatterns.join(";"));
     if (options.tracePatternPositive === false)

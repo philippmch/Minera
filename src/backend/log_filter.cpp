@@ -319,6 +319,35 @@ bool has_directly_follows(const Trace& trace,
   return false;
 }
 
+// Round LM-C46: the handovers asked about, one key per (from, to) pair.
+std::unordered_set<std::string> handover_keys(
+    const std::vector<std::pair<std::string, std::string>>& pairs) {
+  std::unordered_set<std::string> keys;
+  for (const auto& [from, to] : pairs) {
+    if (from.empty() || to.empty())
+      throw std::invalid_argument("handover filter: a handover needs both resources");
+    keys.insert(from + '\0' + to);
+  }
+  return keys;
+}
+
+// Whether the trace hands work over as one of `keys` says: an event with a
+// resource directly followed by one with a resource, an event without one
+// breaking the chain (discover_resource_network counts handovers so).
+bool has_handover(const Trace& trace, const std::unordered_set<std::string>& keys) {
+  std::string key;
+  for (std::size_t i = 0; i + 1 < trace.events.size(); ++i) {
+    const auto& from = trace.events[i].resource;
+    const auto& to = trace.events[i + 1].resource;
+    if (from.empty() || to.empty()) continue;
+    key.assign(from);
+    key.push_back('\0');
+    key.append(to);
+    if (keys.count(key)) return true;
+  }
+  return false;
+}
+
 // Whether some listed succession appears in the trace with the successor
 // anywhere after the predecessor. The predecessor is registered after the
 // successor check, so an event never follows itself — a pair (a, a) needs a
@@ -1467,6 +1496,8 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   }
   const auto keep_case_ids = to_set(options.keep_case_ids);
   const auto remove_case_ids = to_set(options.remove_case_ids);
+  const auto keep_handovers = handover_keys(options.keep_handovers);
+  const auto remove_handovers = handover_keys(options.remove_handovers);
   const AttributeMatcher* event_attribute =
       attribute.active() && options.attribute_mode == AttributeFilterMode::events
           ? &attribute
@@ -1760,6 +1791,8 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
         has_eventually_follows(projected, options.remove_eventually_follows)) {
       continue;
     }
+    if (!keep_handovers.empty() && !has_handover(projected, keep_handovers)) continue;
+    if (!remove_handovers.empty() && has_handover(projected, remove_handovers)) continue;
 
     // Prefix/suffix cuts anchor on the first occurrence; a case without the
     // anchor is dropped rather than passed through whole.
@@ -2044,6 +2077,8 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
   rest.case_attribute_key.clear();
   rest.keep_case_attribute_values.clear();
   rest.remove_case_attribute_values.clear();
+  rest.keep_handovers.clear();
+  rest.remove_handovers.clear();
   const bool by_attribute = !options.attribute_key.empty() && options.attribute_mode == AttributeFilterMode::traces;
   if (by_attribute) {
     rest.attribute_key.clear();
@@ -2060,19 +2095,29 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     std::unordered_set<std::string> keep_ids, remove_ids;
     AttributeMatcher case_attribute, attribute;
     bool by_attribute = false;
+    std::unordered_set<std::string> keep_handovers, remove_handovers;
   };
+  std::unordered_set<std::string> keep_handovers, remove_handovers;
+  try {
+    keep_handovers = handover_keys(options.keep_handovers);
+    remove_handovers = handover_keys(options.remove_handovers);
+  } catch (const std::invalid_argument&) {
+    return {};  // refused by the filter itself
+  }
   auto test = std::make_shared<const Test>(Test{
       to_set(options.keep_case_ids), to_set(options.remove_case_ids),
       AttributeMatcher{options.case_attribute_key, to_set(options.keep_case_attribute_values),
                        to_set(options.remove_case_attribute_values), {}},
       AttributeMatcher{by_attribute ? options.attribute_key : std::string(), to_set(options.keep_attribute_values),
                        to_set(options.remove_attribute_values), by_attribute ? options.attribute_activity : std::string()},
-      by_attribute});
+      by_attribute, std::move(keep_handovers), std::move(remove_handovers)});
   return [test](const Trace& trace) {
     if (!test->keep_ids.empty() && !test->keep_ids.count(trace.case_id)) return false;
     if (!test->remove_ids.empty() && test->remove_ids.count(trace.case_id)) return false;
     if (test->case_attribute.active() && !test->case_attribute.keeps_case(trace)) return false;
     if (test->by_attribute && !test->attribute.keeps_trace(trace)) return false;
+    if (!test->keep_handovers.empty() && !has_handover(trace, test->keep_handovers)) return false;
+    if (!test->remove_handovers.empty() && has_handover(trace, test->remove_handovers)) return false;
     return true;
   };
 }

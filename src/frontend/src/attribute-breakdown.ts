@@ -909,6 +909,20 @@ export function resourceCaseFilters(applied: FilterOptions | null | undefined, n
   return { ...base, attributeKey: "org:resource", attributeMode: "traces", keepAttributeValues: kept.length ? kept : undefined, removeAttributeValues: removed.length ? removed : undefined };
 }
 
+/**
+ * Round LM-C46: the cases where work went from one resource to another (a row of the Resources view's handovers),
+ * kept or left out beside the handovers kept or left out before; a handover kept is no longer left out, and the
+ * other way round.
+ */
+export function handoverCaseFilters(applied: FilterOptions | null | undefined, from: string, to: string, keep: boolean): FilterOptions {
+  const base = applied ?? {};
+  const same = ([a, b]: readonly [string, string]) => a === from && b === to;
+  const others = (pairs: readonly [string, string][] | undefined) => (pairs ?? []).filter((pair) => !same(pair));
+  const kept = keep ? [...others(base.keepHandovers), [from, to] as [string, string]] : others(base.keepHandovers);
+  const left = keep ? others(base.removeHandovers) : [...others(base.removeHandovers), [from, to] as [string, string]];
+  return { ...base, keepHandovers: kept.length ? kept : undefined, removeHandovers: left.length ? left : undefined };
+}
+
 function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequest): { filters: FilterOptions; replaces: string | null } {
   const base: FilterOptions = { ...(applied ?? {}) };
   const { key, row, keep } = request;

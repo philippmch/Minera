@@ -151,6 +151,34 @@ export function mergeLookalikeValues(renames: ValueRenames | undefined, key: str
   return withColumnRenames(renames, key, mergeLookalikes(columnRenames(renames, key), [], groups));
 }
 
+/**
+ * Round LM-C46: a column's most frequent values as they read after its renames (the Filters form's value chips):
+ * values merged into one show once, with their counts added, in the order the first of them came.
+ */
+export function valuesAfterRenames<T extends { value: string; count: number }>(values: readonly T[], renames: ValueRenames | undefined, key: string): { value: string; count: number }[] {
+  const map = renameMap(columnRenames(renames, key));
+  if (!map.size) return values.map(({ value, count }) => ({ value, count }));
+  const merged = new Map<string, number>();
+  for (const { value, count } of values) {
+    const shown = map.get(value) ?? value;
+    merged.set(shown, (merged.get(shown) ?? 0) + count);
+  }
+  return [...merged].map(([value, count]) => ({ value, count }));
+}
+
+// The columns the server's value renames leave alone (their own renames, or none).
+const FIRST_CLASS_KEYS = new Set(["concept:name", "org:resource", "time:timestamp", "lifecycle:transition", "case:concept:name", "start_timestamp", "time:start"]);
+
+/**
+ * Round LM-C46: the values of a column that may be one value written differently, as the lookalike note compares
+ * them: none for the case id, step, resource, time and status columns (the value renames do not touch those), and
+ * numbers and dates left out ("1.0" and "10" would compare alike).
+ */
+export function lookalikeValueChoices(key: string, values: readonly { value: string; count: number }[]): { name: string; count: number }[] {
+  if (FIRST_CLASS_KEYS.has(key)) return [];
+  return values.filter(({ value }) => !/^[\s\d.,:;+\-/T]*$/u.test(value)).map(({ value, count }) => ({ name: value, count }));
+}
+
 /** How the summary says them: "“nord”, “Nord ” merged as “Nord” in Region", or a count past three. */
 export function valueRenamesPhrase(renames: ValueRenames | undefined): string | null {
   const keys = [...new Set((renames ?? []).map(([key]) => key))];

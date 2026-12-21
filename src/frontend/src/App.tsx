@@ -2,7 +2,7 @@ import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
-import { breakdownFilters, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
+import { breakdownFilters, handoverCaseFilters, resourceCaseFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
 import { stoppedCasesFiltered } from "./open-cases";
 import type { CarriedFilters } from "./carry-filters";
 import { exportBaseName } from "./log-csv";
@@ -1092,6 +1092,14 @@ export default function App() {
     });
   };
 
+  // Round LM-C46: the cases where work went from one resource to another, kept or left out from a handover's row.
+  const keepHandover = (from: string, to: string, keep: boolean) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), ...handoverCaseFilters(appliedFilters, from, to, keep)};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
+
   useEffect(() => {
     let depth = 0;
     const enter = (event: DragEvent) => {
@@ -1765,7 +1773,7 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} />
         </main>
       )}
       {shownTab === "embeddings" && (

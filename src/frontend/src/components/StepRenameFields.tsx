@@ -89,7 +89,7 @@ export function StepRenameAction({ name, names, busy, onRename, startOpen = fals
  * Round LM-C44: resources the same way ("Huber" 1,180 events, "huber" 40, "Huber, Anna" ...), on the Resources view
  * and the Event log; and on Timing, whose step and wait tables split such a step too.
  */
-export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "step", where, column }: {
+export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "step", where, column, unit: unitWord, mergeTitle }: {
   activities: readonly { name: string; count: number }[];
   onMerge?: (groups: LookalikeSteps[]) => void;
   busy?: boolean;
@@ -98,6 +98,10 @@ export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "
   where?: string;
   /** Round LM-C45: the column whose values these are ("A value of Region seems ..."). */
   column?: string;
+  /** Round LM-C46: what the first count counts (" events" on the Filters form's event attribute chips). */
+  unit?: string;
+  /** Round LM-C46: the Merge button's title where the merge lands somewhere else (the Filters form, on Apply). */
+  mergeTitle?: string;
 }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const groups = lookalikeSteps(activities.map(activity => ({ name: activity.name, count: activity.count })), kind === "resource" ? resourceSpelling : undefined);
@@ -109,7 +113,7 @@ export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "
   const noun = kind === "resource" ? "resource" : kind === "value" ? "value" : "step";
   const of = kind === "value" && column ? ` of ${column}` : "";
   const counter = where ?? (kind === "resource" ? "The Resources view and the handover network" : kind === "value" ? "This table, Keep and Leave out" : "The map and Timing");
-  const unit = kind === "value" ? " cases" : "";
+  const unit = unitWord ?? (kind === "value" ? " cases" : "");
   return <div className={`lifecycle-steps-notice lookalike-steps-note lookalike-${kind}s-note reveal`} role="note" aria-label={`${kind === "resource" ? "Resources" : kind === "value" ? "Values" : "Steps"} written in more than one way`}>
     <p>
       <strong>{one ? `A ${noun}${of} seems` : `${groups.length} ${noun}s${of} seem`} to be written in more than one way</strong>:{" "}
@@ -119,7 +123,7 @@ export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "
     </p>
     <span className="carried-filters-actions">
       {onMerge && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onMerge(groups)}
-        title={kind === "value" ? "Merge them in the filters (Values renamed or merged), where the merge can be removed" : `Merge them in the filters (Rename or merge ${noun}s), where the merge can be changed or removed`}>Merge {one ? "them" : "each"}</button>}
+        title={mergeTitle ?? (kind === "value" ? "Merge them in the filters (Values renamed or merged), where the merge can be removed" : `Merge them in the filters (Rename or merge ${noun}s), where the merge can be changed or removed`)}>Merge {one ? "them" : "each"}</button>}
       <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
     </span>
   </div>;
@@ -135,12 +139,37 @@ export function ValueRenameList({ renames, onChange }: {
 }) {
   if (!renames.length) return null;
   return <div className="filters-activities step-renames value-renames">
-    <span className="filters-field-label">Values renamed or merged <small>(from Cases by attribute; every filter, view and download uses the new values)</small></span>
+    <span className="filters-field-label">Values renamed or merged <small>(every filter, view and download uses the new values)</small></span>
     {renames.map(([key, from, to], index) => <div className="step-rename-row" key={`${key}\u0000${from}`}>
       <span className="value-rename-column">{key}:</span> <span>“{from}”</span>
       <span aria-hidden="true">→</span>
       <span>“{to}”</span>
       <button type="button" className="btn-ghost" aria-label={`Keep the value ${from} of ${key}`} title="Keep its own value" onClick={() => onChange(renames.filter((_, at) => at !== index))}>×</button>
     </div>)}
+  </div>;
+}
+
+/**
+ * Round LM-C46: the handovers of work whose cases are kept or left out (from the Resources view's handover rows),
+ * listed in the Filters form with × to drop one.
+ */
+export function HandoverFilterList({ kept, left, onChange }: {
+  kept: [string, string][];
+  left: [string, string][];
+  onChange: (kept: [string, string][], left: [string, string][]) => void;
+}) {
+  if (!kept.length && !left.length) return null;
+  const row = ([from, to]: [string, string], index: number, keep: boolean) => <div className="step-rename-row" key={`${keep ? "k" : "l"}${index}`}>
+    <span>{keep ? "only cases where" : "leave out cases where"}</span> <span>“{from}”</span>
+    <span aria-hidden="true">→</span>
+    <span>“{to}”</span>
+    <button type="button" className="btn-ghost" aria-label={`Drop the handover filter ${from} to ${to}`} title="Drop this handover filter"
+      onClick={() => keep ? onChange(kept.filter((_, at) => at !== index), left) : onChange(kept, left.filter((_, at) => at !== index))}>×</button>
+  </div>;
+  return <div className="filters-activities step-renames handover-filters">
+    <span className="filters-field-label">Handovers of work <small>(from the Resources view: the cases where one resource's step is directly followed by the other's)</small></span>
+    {kept.map((pair, index) => row(pair, index, true))}
+    {kept.length > 1 && <small className="filters-chip-note">Cases with any of these handovers stay.</small>}
+    {left.map((pair, index) => row(pair, index, false))}
   </div>;
 }

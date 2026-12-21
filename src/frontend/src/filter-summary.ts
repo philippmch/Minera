@@ -149,6 +149,11 @@ export function describeFilters(filters: FilterOptions): string[] {
   const later = (text: string) => text.split(" -> ").join(" then later ");
   for (const text of f.keepEventuallyFollows ?? []) phrases.push(`cases with ${later(text)}`);
   for (const text of f.removeEventuallyFollows ?? []) phrases.push(`cases without ${later(text)}`);
+  // Round LM-C46: a handover picked on the Resources view ("only cases where work went from “Huber” to “Kaya”").
+  const handovers = handoversPhrase(f.keepHandovers);
+  if (handovers) phrases.push(`only cases where ${handovers}`);
+  const leftHandovers = handoversPhrase(f.removeHandovers);
+  if (leftHandovers) phrases.push(`cases where ${leftHandovers} left out`);
   for (const text of f.tracePatterns ?? []) phrases.push(`cases ${f.tracePatternPositive === false ? "not " : ""}matching “${text}”`);
   if (f.reworkActivity) phrases.push(`cases with ${names([f.reworkActivity], "")} at least ${count(f.reworkMin ?? 2)} times`);
   if (f.betweenStart && f.betweenEnd) phrases.push(`the steps from ${names([f.betweenStart], "")} to ${names([f.betweenEnd], "")}`);
@@ -173,4 +178,13 @@ export function shownCasesText(shown: number, total: number): string {
   const share = total > 0 ? shown / total * 100 : 0;
   const percent = share >= 10 ? Math.round(share) : share >= 1 ? Math.round(share * 10) / 10 : Math.round(share * 100) / 100;
   return `Showing ${count(shown)} of ${count(total)} cases (${percent}%)`;
+}
+
+/** Round LM-C46: handovers in words: "work went from “Huber” to “Kaya” or from “Huber” to “Anna Schulz”"; work a
+ * resource passes to itself reads "“Huber” did two steps in a row". */
+export function handoversPhrase(pairs: readonly (readonly [string, string])[] | undefined): string | null {
+  if (!pairs?.length) return null;
+  const shown = pairs.slice(0, 3).map(([from, to], at) => from === to ? `“${from}” did two steps in a row` : `${at === 0 || pairs[at - 1][0] === pairs[at - 1][1] ? "work went " : ""}from “${from}” to “${to}”`);
+  const more = pairs.length - shown.length;
+  return `${shown.join(" or ")}${more > 0 ? ` or ${more} more handover${more === 1 ? "" : "s"}` : ""}`;
 }

@@ -227,6 +227,8 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.removeDirectlyFollows?.length ||
       filters.keepEventuallyFollows?.length ||
       filters.removeEventuallyFollows?.length ||
+      filters.keepHandovers?.length ||
+      filters.removeHandovers?.length ||
       filters.tracePatterns?.length ||
       filters.admittedVariants?.length ||
       filters.admittedVariantLists?.length ||
