@@ -7,6 +7,7 @@ import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } 
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
 import { isXesName, wideLogText } from "../own-columns";
 import type { LogColumnNames } from "../log-csv";
+import { stepNames } from "../csv-milestones";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -26,9 +27,14 @@ export function logColumnRoles(names: readonly string[], options: Partial<MineOp
 
 /** Round LM-C13: `startColumn` names the column each step's start was taken from (a start/end export's "Start"). */
 /** Round LM-C59: `steps` names the date columns of a table of one row per case read as its steps. */
-export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, startColumn?: string | null, steps?: readonly string[]): string {
+/** Round LM-C60: `stepBy` names the column holding who did each step, and `stepResource` the resource picked for the others. */
+export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, startColumn?: string | null, steps?: readonly string[],
+  stepBy?: Readonly<Record<string, string>>, stepResource?: string): string {
+  const own = steps?.length && stepBy ? steps.filter(step => stepBy[step]) : [];
   const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && !(steps?.length && (role.key === "activityColumn" || role.key === "timestampColumn")))
-    .map(role => `${role.label.toLowerCase()} from “${roles[role.key]}”`);
+    .map(role => role.key === "resourceColumn" && own.length
+      ? `resource from ${own.map(step => `“${stepBy![step]}” for “${stepNames(steps!)[steps!.indexOf(step)]}”`).join(", ")}${stepResource && own.length < steps!.length ? ` and “${stepResource}” for the other steps` : ""}`
+      : `${role.label.toLowerCase()} from “${roles[role.key]}”`);
   if (steps?.length) {
     const listed = (items: readonly string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
     return `Read with ${listed(parts)}; the steps are the dates in ${listed(steps.map(name => `“${name}”`))}.`;
@@ -74,10 +80,12 @@ export function logExportNames(names: readonly string[] | null, options: Partial
   return Object.keys(out).length ? out : null;
 }
 
-export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps }: {
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource }: {
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
   /** Round LM-C59: the date columns a table of one row per case was read with as its steps. */
   steps?: readonly string[];
+  /** Round LM-C60: the column holding who did each step, and the resource picked for the others. */
+  stepBy?: Readonly<Record<string, string>>; stepResource?: string;
   /** Round LM-C32: a wide table of many events offers to leave out columns (see wideLogText). */
   onChooseKept?: () => void;
 }) {
@@ -94,7 +102,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   if (!names || names.length < 2) return null;
   const roles = logColumnRoles(names, options);
   // Round LM-C59: a table of one row per case names the date columns its steps came from, not the columns made of them.
-  const text = logColumnsText(roles, start, steps);
+  const text = logColumnsText(roles, start, steps, stepBy, stepResource);
   if (!text) return null;
   const used = new Set([...Object.values(roles), start].filter(Boolean));
   const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";

@@ -451,7 +451,7 @@ const CASE_ID_NOUNS = ["vorgang", "auftrag", "bestellung", "bestell", "purchaseo
 const CASE_ID_SUFFIX = "s?(?:nr|no|num|nummer|number|id|ident|key|ref|referenz|reference)";
 const CASE_ID_PATTERNS = CASE_ID_NOUNS.map(noun => new RegExp(`^${noun}${CASE_ID_SUFFIX}$`));
 
-const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
+export const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
   {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fallid", "fallnummer", "vorgangsid", "vorgangsnummer", "aktenzeichen", "auftragsnummer", "ticketid", "ticketnummer", "zaakid", "idcaso", "idcas", CASE_ID_NAMES, "fall", "akte", "auftrag", "ticket", "zaak", "caso", "cas", "dossier", "vorgang"]},
   {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation", "aktivitat", "tatigkeit", "ereignis", "schritt", "vorgangsschritt", "activiteit", "actividad", "activite", "vorgang"]},
   {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime", "zeitstempel", "zeitpunkt", "datumuhrzeit", "erfasstam", "erstelltam", "datum", "tijdstempel", "tijdstip", "fechahora", "fecha", "horodatage", "dateheure"]},

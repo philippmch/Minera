@@ -405,6 +405,8 @@ export interface JoinedFileChoice {
   join?: { second: string; only?: string; carry?: boolean; also?: string[] };
   /** Round LM-C59: a table of one row per case read with these date columns as steps. */
   steps?: string[];
+  /** Round LM-C60: with `steps`, the column holding who did each step (empty: the resource picked for every step). */
+  stepBy?: Record<string, string>;
 }
 const joinedFiles = new WeakMap<File, JoinedFileChoice>();
 

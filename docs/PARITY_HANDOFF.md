@@ -17365,6 +17365,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C60, the import/filter/statistics/export line after LM-C59 (run
+beside MI), walked with Playwright on tracker exports (gen60.py: a
+ServiceNow incident export "number, ..., assigned_to, opened_by,
+opened_at, resolved_by, resolved_at, closed_by, closed_at,
+sys_created_on, sys_updated_on", a Salesforce opportunity export "Id,
+StageName, OwnerId, CreatedById, CreatedDate, CloseDate,
+LastModifiedDate", LM-C59's Jira, order and German tables, and a Jira
+export with its repeated "Labels, Labels, Labels", "Sprint, Sprint",
+"Watchers, Watchers", "Component/s, Component/s"), every count checked
+in Python:
+
+- A table of one row per case named its steps after columns written for
+  a program ("opened_at", "resolved_at", "CreatedDate") and put every
+  step on the one resource picked ("assigned_to" opened, resolved and
+  closed each incident). Steps now read as words where the name was
+  written for a program (`stepNameOf`: "opened_at" -> "Opened",
+  "sys_created_on" -> "Created", "CreatedDate" -> "Created",
+  "u_approved_at" -> "Approved"; names with spaces as written, two that
+  would read the same keep their own), and a step's resource comes from
+  its own column where the table has one (`stepByColumns`: "opened_by"
+  for "opened_at", "Resolved By", "Approved by" for "Approval Date",
+  "Freigegeben von" for "Freigabe am", "CreatedById"; "Creator" or
+  "Reporter" for the step that opens a case), the resource picked for
+  the others, as a new "Resource" column (the picked one kept as a
+  column). The picker says so ("Who did each step: From its own column",
+  tags "Resource of Opened" in the preview), and so does the columns
+  line ("resource from “Reporter” for “Created” and “Assignee” for the
+  other steps"). ServiceNow: Opened 2,000, Resolved 1,721, Closed 1,360;
+  resources system 1,360, svc.desk3 687, ben.ko 306 (Python the same);
+  handovers desk -> agent -> system. A record's system dates
+  ("sys_created_on", "_created_at") are unticked like last-change dates.
+- The downloads of such a log (CSV, Excel, XES) reopen with the same
+  2,000 cases and times; the CSV keeps "Activity, Timestamp, Resource".
+- Jira writes a field of several values as several columns of one name;
+  they were "Labels", "Labels.1", "Labels.2", a label landing in
+  whichever column its place put it (Cases by attribute listed Labels 5
+  values, Labels.1 5, Labels.2 5; no search or Keep saw every issue with
+  "urgent"). Columns of one name holding text are now one column, a
+  row's values joined in order ("backend, urgent"; `csv-repeated.ts`,
+  applied to every opened table after the title-line step, picker or
+  not), the picker naming them; columns of one name holding dates or
+  numbers, and names read as case, activity, time or resource, stay as
+  before. The search's part-of-a-value Keep finds every issue with a
+  label.
+- LM-C59's idea of an open issue's current status as its last step: not
+  done, its time is unknown; Timing already says "639 cases (32%) stop
+  early ... Leave them out", which is the useful part.
+
+Checks: new `tests/usability-lmc60.test.ts` (7); vitest 11,671, tsc
+clean. Frontend only. Harness: `review-harness/round-lm-c60/` (gen60.py
+OUT N, walk60.js FILE (TAG, AGAIN=1), walk60b.js FILE (BUTTONS="Download
+log as CSV|...": downloads and reopens them)).
+
+Ideas for LM-C61: Cases by attribute reading a joined list ("backend,
+urgent") item by item, with Keep on one item; a per-step resource picked
+by hand in the picker; Jira's "Comment" columns (date;author;text) as
+steps of their own.
+
 Round LM-C59, the import/filter/statistics/export line after LM-C58 (run
 beside MH), walked with Playwright on tables kept by hand or exported from
 trackers (gen59.py: a Jira issue export of 2,000 issues with "Created,
