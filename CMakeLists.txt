@@ -2840,6 +2840,19 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc35_tests minera_server)
     add_test(NAME minera_server_review_lmc35_tests
              COMMAND minera_server_review_lmc35_tests $<TARGET_FILE:minera_server>)
+    # Round LM-C36: large answers as they are on this machine, gzipped on several threads behind a proxy.
+    add_executable(minera_server_review_lmc36_tests
+      src/backend/tests/test_server_review_lmc36.cpp)
+    target_include_directories(minera_server_review_lmc36_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc36_tests PRIVATE Threads::Threads)
+    if(ZLIB_FOUND)
+      target_link_libraries(minera_server_review_lmc36_tests PRIVATE ZLIB::ZLIB)
+      target_compile_definitions(minera_server_review_lmc36_tests PRIVATE MINERA_TEST_HAS_ZLIB=1)
+    endif()
+    target_compile_features(minera_server_review_lmc36_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc36_tests minera_server)
+    add_test(NAME minera_server_review_lmc36_tests
+             COMMAND minera_server_review_lmc36_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_mine_xes_frames_fz_tests
       src/backend/tests/test_server_mine_xes_frames_fz.cpp)
     target_include_directories(minera_server_mine_xes_frames_fz_tests PRIVATE third_party)

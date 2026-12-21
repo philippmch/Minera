@@ -15,8 +15,7 @@ void deliver_large_json(const httplib::Request& request, httplib::Response& resp
   const std::string type = "application/json";
 #if defined(CPPHTTPLIB_ZLIB_SUPPORT)
   response.set_header("Content-Type", type);
-  if (request.ranges.empty() &&
-      httplib::detail::encoding_type(request, response) == httplib::detail::EncodingType::Gzip) {
+  if (gzip_body_for(request, response, body.size())) {
     if (auto compressed = gzip_mining_body(body)) {
       body = std::move(*compressed);
       response.set_header("Content-Encoding", "gzip");

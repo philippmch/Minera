@@ -20644,14 +20644,106 @@ void report_out_of_memory(httplib::Response& response) {
       "application/json");
 }
 
+// Round LM-C36: a large text or JSON body for a client that accepts gzip and
+// is not on this machine (the server listens on 127.0.0.1, so one behind a
+// reverse proxy) is compressed here, in parts on up to four threads
+// (gzip_compress_parallel, level 6 as httplib's own), instead of by httplib
+// on one thread (a million events' full cases, 1.37 GB: 1.65 s more). A
+// client on this machine gets such a body as it is (httplib's
+// encoding_type); a Range request and a 206 stay identity.
+void encode_large_api_body(const httplib::Request& request, httplib::Response& response) {
+#if defined(CPPHTTPLIB_ZLIB_SUPPORT)
+  constexpr std::size_t large_body = std::size_t{8} << 20;
+  if (response.body.size() < large_body || response.status == 206 || !request.ranges.empty() ||
+      request.method == "HEAD" || response.has_header("Content-Encoding") ||
+      httplib::detail::is_local_client(request) ||
+      !httplib::detail::can_compress_content_type(response.get_header_value("Content-Type")) ||
+      !httplib::detail::accepts_content_coding(request.get_header_value("Accept-Encoding"), "gzip"))
+    return;
+  response.body = minera::detail::gzip_compress_parallel(response.body, 6);
+  response.set_header("Content-Encoding", "gzip");
+#else
+  (void)request;
+  (void)response;
+#endif
+}
+
+// Round LM-C36: the allocator's free pages are returned after a large answer
+// has been sent, on a thread of their own, instead of before it (0.06-0.28 s
+// on the response path of a million-event log). The route wrapper marks its
+// worker thread; the server's logger, which httplib calls once the body is
+// written, wakes the trimming thread. Trims asked for while one runs fold
+// into one more.
+thread_local bool g_trim_after_send = false;
+
+class DeferredMemoryRelease {
+ public:
+  void request() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+      pending_ = true;
+    }
+    wake_.notify_one();
+  }
+  ~DeferredMemoryRelease() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stop_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable()) thread_.join();
+  }
+
+ private:
+  void run() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    for (;;) {
+      wake_.wait(lock, [this] { return pending_ || stop_; });
+      if (stop_) return;
+      pending_ = false;
+      lock.unlock();
+      const auto started = std::chrono::steady_clock::now();
+      minera_release_free_memory();
+      if (std::getenv("MINERA_STAGE_LOG"))
+        std::fprintf(stderr, "[api] memory trim after the answer %.2f s\n",
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+      lock.lock();
+    }
+  }
+  std::mutex mutex_;
+  std::condition_variable wake_;
+  bool pending_ = false;
+  bool stop_ = false;
+  std::thread thread_;
+};
+
+DeferredMemoryRelease& deferred_memory_release() {
+  static DeferredMemoryRelease release;
+  return release;
+}
+
+// Called by httplib after a response is written (Server::set_logger).
+void release_memory_after_send() {
+  if (!g_trim_after_send) return;
+  g_trim_after_send = false;
+#if defined(__GLIBC__)
+  deferred_memory_release().request();  // other allocators keep nothing to trim (minera_release_free_memory)
+#endif
+}
+
 httplib::Server::Handler api_route_handler(std::string path,
                                            httplib::Server::Handler handler) {
   return [path = std::move(path), handler = std::move(handler)](
              const httplib::Request& request, httplib::Response& response) {
     struct RepairOnExit {
+      const httplib::Request& request;
       httplib::Response& response;
-      ~RepairOnExit() { try { report_out_of_memory(response); repair_api_json_body(response); } catch (...) {} }
-    } repair{response};
+      ~RepairOnExit() {
+        try { report_out_of_memory(response); repair_api_json_body(response); } catch (...) {}
+        try { encode_large_api_body(request, response); } catch (...) {}
+      }
+    } repair{request, response};
     if (!api_route_owns_repeated_controls(path, request)) {
       if (const auto repeated = repeated_request_control(request)) {
         response.status = 400;
@@ -20705,14 +20797,13 @@ httplib::Server::Handler api_route_handler(std::string path,
     constexpr std::size_t large_body = std::size_t{8} << 20;
     std::size_t uploaded = request.body.size();
     for (const auto& [name, file] : request.files) {(void)name; uploaded += file.content.size();}
+    // Round LM-C36: trimmed once the answer is sent (release_memory_after_send).
     if (uploaded >= large_body || response.body.size() >= large_body ||
         std::chrono::steady_clock::now() - started >= std::chrono::seconds(1)) {
-      const auto handled = std::chrono::steady_clock::now();
-      minera_release_free_memory();
+      g_trim_after_send = true;
       if (std::getenv("MINERA_STAGE_LOG"))
-        std::fprintf(stderr, "[api] %s: handler %.2f s, memory trim %.2f s\n", path.c_str(),
-                     std::chrono::duration<double>(handled - started).count(),
-                     std::chrono::duration<double>(std::chrono::steady_clock::now() - handled).count());
+        std::fprintf(stderr, "[api] %s: handler %.2f s\n", path.c_str(),
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
     }
   };
 }
@@ -20981,6 +21072,8 @@ int main(int argc, char** argv) {
   // ill-formed bytes is repaired and its Content-Length recomputed. A Range
   // response (Content-Range) is a slice of the already repaired body and may
   // end inside a character, so it is left exactly as sliced.
+  // Round LM-C36: httplib calls its logger once a response is written.
+  server.set_logger([](const httplib::Request&, const httplib::Response&) { release_memory_after_send(); });
   server.set_post_routing_handler([](const httplib::Request& request, httplib::Response& response) {
 #if defined(CPPHTTPLIB_ZLIB_SUPPORT)
     // Text and JSON bodies are gzipped for a client that asks, so the

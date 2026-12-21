@@ -111,7 +111,9 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // Round LM-C16: a column that changes within cases (a team, a channel per step) read for one step.
   const [step, setStepState] = useState<number | null>(() => remembered.step);
   const setStep = (value: number | null) => { remembered.step = value; setStepState(value); };
-  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns[0];
+  // Round LM-C36: until one is picked, the first column that splits the cases (Road Traffic Fines opened on
+  // "dismissal", one value in every case).
+  const whole = breakdowns.find((item) => `${item.level}:${item.key}` === picked) ?? breakdowns.find((item) => item.distinct > 1 && item.values.length > 1) ?? breakdowns[0];
   // Round LM-C20: a column with one value per case too, to read the waits around one step by its values.
   // Round LM-C21: a case attribute (an XES trace attribute) too.
   const steps = useMemo(() => whole && (whole.level === "event" && !whole.perCase || (whole.values.length > 0 && !whole.dates)) ? columnSteps(traces, whole.key, whole.level) : [], [traces, whole]);

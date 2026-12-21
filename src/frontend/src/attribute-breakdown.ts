@@ -173,6 +173,31 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
 }
 
 /** Round LM-C33: `attributeBreakdowns` in slices (see slices.ts). */
+/**
+ * Round LM-C36: whether `value` is its event's own date ("30.03.2023",
+ * "2023-03-30", "3/30/2023") or time of day ("16:29", "16:29:00") as the
+ * timestamp `time` ("2023-03-30T16:29:00") has it: the columns a date and a
+ * time were joined from to make the timestamp (an ERP export's Datum and
+ * Uhrzeit), or a log's separate date beside its timestamp.
+ */
+export function echoesTime(value: string, time: string): boolean {
+  const text = value.trim();
+  if (time.length < 10) return false;
+  const clock = /^(\d{1,2}):(\d\d)(?::(\d\d))?$/.exec(text);
+  if (clock) {
+    const at = time.slice(11, 19);
+    return at.slice(0, 5) === `${clock[1].padStart(2, "0")}:${clock[2]}` && (clock[3] === undefined || at.slice(6, 8) === clock[3]);
+  }
+  const day = time.slice(0, 10);
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(text);
+  if (iso) return day === `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+  const local = /^(\d{1,2})([./-])(\d{1,2})\2(\d{4})$/.exec(text);
+  if (!local) return false;
+  const [, first, mark, second, year] = local;
+  const dayFirst = `${year}-${second.padStart(2, "0")}-${first.padStart(2, "0")}`, monthFirst = `${year}-${first.padStart(2, "0")}-${second.padStart(2, "0")}`;
+  return day === dayFirst || (mark === "/" && day === monthFirst);
+}
+
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
   const { key: only, activity, measure = calendar } = options;
   const durations = yield* caseDurations(traces, measure);
@@ -183,9 +208,11 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   type Column = {
     level: "case" | "event"; key: string; values: Map<string, Tally>; cases: number; events: number; varies: boolean;
     caseIndex: number; caseFirst: string; lastValue: string; lastTally: Tally | null;
+    /** Round LM-C36: so far every value is its event's own date or time of day (see echoesTime). */
+    echo: boolean;
   };
   const caseColumns = new Map<string, Column>(), eventColumns = new Map<string, Column>();
-  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null });
+  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null, echo: level === "event" });
   const count = (target: Column, value: string, index: number, events: number) => {
     let tally = target.lastTally !== null && target.lastValue === value ? target.lastTally : target.values.get(value);
     if (!tally) target.values.set(value, tally = { cases: 0, events: 0, lastCase: -1 });
@@ -221,6 +248,7 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
         let target = eventColumns.get(key);
         if (!target) eventColumns.set(key, target = newColumn("event", key));
         target.events += 1;
+        if (target.echo && !echoesTime(value, event.timestamp)) target.echo = false;
         if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
         else if (target.caseFirst !== value) target.varies = true;
         count(target, value, index, 1);
@@ -234,6 +262,8 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   const built: Array<() => AttributeBreakdown> = [];
   for (const entry of [...caseColumns.values(), ...eventColumns.values()]) {
     yield;
+    // Round LM-C36: the date and time-of-day columns a timestamp was joined from say nothing the time does not.
+    if (entry.echo && entry.events > 0) continue;
     const key = entry.key;
     const defer = (size: number, groupOf: (text: string) => number | null) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];

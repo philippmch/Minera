@@ -16826,6 +16826,74 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C36, the import/filter/statistics/export line after LM-C35 (run
+beside MC), walked with Playwright on the LM-C33 order-to-cash CSV (130,000
+cases, 1,057,687 events), Road-Traffic-like fines (dates only) and a German
+ERP export written as Excel in Germany writes CSV (cp1252, semicolons,
+"Auftragsnummer;Vorgang;Datum;Uhrzeit;Sachbearbeiter;Betrag;Werk"):
+
+- Large answers reach the app sooner. The browser asks for gzip, so the
+  server deflated the cases on one thread before sending them over loopback,
+  where gzip saves nothing: the million events' cases (214 MB of JSON)
+  1.08 s plain against 1.62 s gzipped, in full (1.37 GB) 8.4 against
+  10.4 s, and the browser inflated them again. A body of 1 MiB or more now
+  goes as it is to a client on this machine talking to the server directly
+  (httplib `encoding_type` patch: `is_local_client`, loopback address and no
+  X-Forwarded-For/Forwarded/Via; `gzip_body_for` in active_source_route.hpp
+  for the cases and the mining body, which deflate their own). The app's
+  GET /api/traces after the open 2.0-2.08 -> 1.32-1.35 s (resource timing,
+  two runs each). A client behind a reverse proxy still gets gzip, now in
+  parts on up to four threads from 8 MiB (`gzip_mining_body` level 1 via
+  `gzip_compress_parallel`; a held body such as the plain XES download at
+  level 6 in `encode_large_api_body`; one member each): compact 1.62 ->
+  1.24 s, full 10.3 -> 9.2 s. A response that already names a
+  Content-Encoding is never compressed again; a Range request stays
+  identity; bodies under 1 MiB are gzipped as before.
+- The allocator's free pages are returned after a large answer has been
+  sent, on a thread of its own (`DeferredMemoryRelease`, woken by the
+  server's logger, which httplib calls once the body is written), instead of
+  on the response path (0.05-0.28 s). glibc only, as before.
+- A log of dates shows dates. Road Traffic Fines, hospital and many ERP
+  extracts record a day only; the Event log showed "2005-11-21 00:00:00 →
+  2005-12-11 00:00:00" on every case. When every time is at midnight on its
+  own clock (`atMidnight`), the cases, their events and the span read
+  "2005-11-21" (`formatTimestamp(value, dateOnly)`).
+- An ERP export opens with the right columns. "Vorgang" stood before
+  "Auftragsnummer" among the case names, so the steps were taken for the
+  cases and the plant column for the activity. Case names now list a
+  number or id before a bare noun and "Vorgang" last, and "Vorgang" is an
+  activity name too: Auftragsnummer is the case and Vorgang the step;
+  "Vorgang" beside "Tätigkeit" is still the case.
+- Cases by attribute leaves out the columns a timestamp was joined from:
+  Datum (360 values, by month) and Uhrzeit (1,440 values) beside the joined
+  "Datum Uhrzeit" said nothing the time does not. A column whose every
+  value is its event's own date or time of day (`echoesTime`: ISO, day-first
+  with dots, either order with slashes; "16:29" or "16:29:00") is not broken
+  down; a due date in the same format stays.
+- Cases by attribute opens on a column that splits the cases: the fines log
+  opened on "dismissal", one value ("NIL") in every case; the first column
+  with two or more values listed is shown until one is picked.
+
+Looked at, not changed: the app's .xes.gz download of the million events
+3.2 s with no long task (LM-C35's default); "Leave them out"'s table
+rebuild (MC's mine area).
+
+Checks: new `minera_server_review_lmc36_tests` (small cases still gzipped
+for a local client; 40,000 events' compact and full cases identity for a
+local client and one gzip member behind X-Forwarded-For or Via, inflating to
+the plain body; a Range request identity; the plain XES download identity
+locally, gzipped behind a proxy; the .xes.gz download not compressed again);
+traces_route, parameter_contract, mine_progress, lmc, lmc35, ls and lt
+server tests pass; vitest incl. `tests/usability-lmc36.test.ts`; tsc clean.
+The rest of ctest and the fixture replay left to CI. Harness:
+`review-harness/round-lm-c36/round-lm-c36.tgz` (load.js: the app's open with
+each request's resource timing; walk*.js; the ERP CSV generator).
+
+Ideas for LM-C37: the Timing and case-end notes' times on a date-only log
+("2013-12-25 00:00"); "Vorgang Nr."/"Belegnummer"-style id names; the joined
+date and time columns could be left out of the opened log altogether
+(exports keep them today).
+
 Round LM-C35, the import/filter/statistics/export line after LM-C34 (run
 beside MB), walked with Playwright on the LM-C33 order-to-cash CSV (130,000
 cases, 1,057,687 events, eight further columns), a BPIC-2017-like XES

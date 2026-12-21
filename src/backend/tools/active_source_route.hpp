@@ -1228,7 +1228,16 @@ void confirm_mining_source(const httplib::Request& request) {
 // One gzip member of the whole body. The mining body can pass 100 MB, so it
 // is deflated at zlib's fastest level: JSON still shrinks about tenfold, in a
 // fraction of the time the default level takes.
+// Round LM-C36: a body of 8 MiB or more is deflated in parts on up to four
+// threads (gzip_compress_parallel), still one member at the fastest level.
 std::optional<std::string> gzip_mining_body(const std::string& body) {
+  if (body.size() >= (std::size_t{8} << 20U)) {
+    try {
+      return minera::detail::gzip_compress_parallel(body, 1);
+    } catch (const std::bad_alloc&) {
+      return std::nullopt;
+    }
+  }
   z_stream stream{};
   if (deflateInit2(&stream, Z_BEST_SPEED, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
     return std::nullopt;
@@ -1257,6 +1266,17 @@ std::optional<std::string> gzip_mining_body(const std::string& body) {
   out.shrink_to_fit();
   return out;
 }
+
+// Round LM-C36: whether a body of `size` bytes goes gzipped to this client:
+// it accepts gzip, asks for no range, and is not a client on this machine
+// talking to the server directly when the body is 1 MiB or more (there gzip
+// only costs time: a million events' cases 1.08 -> 1.62 s, in full
+// 8.4 -> 10.4 s, and the browser's inflating on top).
+bool gzip_body_for(const httplib::Request& request, const httplib::Response& response, std::size_t size) {
+  return request.ranges.empty() &&
+         httplib::detail::encoding_type(request, response) == httplib::detail::EncodingType::Gzip &&
+         !(size >= httplib::detail::kLoopbackIdentityBytes && httplib::detail::is_local_client(request));
+}
 #endif
 
 void deliver_published_mining(const httplib::Request& request, httplib::Response& response) {
@@ -1277,9 +1297,7 @@ void deliver_published_mining(const httplib::Request& request, httplib::Response
   // so a client that accepts gzip gets the repaired body gzipped here. A
   // Range request keeps the identity body, so its byte offsets stay those
   // of the JSON (httplib honours Range on GET only, so a POST mine has none).
-  if (request.ranges.empty() &&
-      httplib::detail::encoding_type(request, response) == httplib::detail::EncodingType::Gzip &&
-      httplib::detail::can_compress_content_type(type)) {
+  if (gzip_body_for(request, response, body->size()) && httplib::detail::can_compress_content_type(type)) {
     if (auto compressed = gzip_mining_body(*body)) {
       *body = std::move(*compressed);
       response.set_header("Content-Encoding", "gzip");

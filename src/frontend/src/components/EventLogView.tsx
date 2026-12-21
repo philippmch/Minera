@@ -28,15 +28,29 @@ const PAGE_SIZE = 50;
 
 // "2011-01-01T10:00:00.000Z" reads "2011-01-01 10:00:00 UTC": all-zero
 // fractions go, the zone stays (as " UTC" or " +01:00").
-export function formatTimestamp(value: string): string {
+// Round LM-C36: `dateOnly` (every time of the log at midnight, see
+// atMidnight) shows the date alone: "2005-11-21", not "2005-11-21 00:00:00".
+export function formatTimestamp(value: string, dateOnly = false): string {
   if (!value) return "—";
   const match = /^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d(?::\d\d)?)(\.\d+)?(Z|[+-]\d\d:?\d\d)?$/.exec(value);
   // Only the date-time separator: "... CET" kept its T and lost its zone (round LM-C4).
   if (!match) return value.replace(/^(\d{4}-\d\d-\d\d)T/, "$1 ");
   const [, date, time, fraction = "", zone = ""] = match;
+  if (dateOnly && /^00:00(?::00)?$/.test(time) && /^(\.0+)?$/.test(fraction)) return date;
   const keptFraction = /^\.0+$/.test(fraction) ? "" : fraction.replace(/0+$/, "");
   const zoneLabel = zone === "Z" ? " UTC" : zone ? ` ${zone}` : "";
   return `${date} ${time}${keptFraction}${zoneLabel}`;
+}
+
+/**
+ * Round LM-C36: a time written at midnight on its own clock ("2005-11-21",
+ * "2005-11-21 00:00:00", "2006-07-24T00:00:00.000+02:00"). A log whose every
+ * time is one records dates only (fines, hospital and ERP extracts), so the
+ * Event log shows its dates without a row of "00:00:00".
+ */
+export function atMidnight(value: string): boolean {
+  if (value.length === 10) return /^\d{4}-\d\d-\d\d$/.test(value);
+  return /^\d{4}-\d\d-\d\d[T ]00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d\d:?\d\d)?$/.test(value);
 }
 
 function CaseRow({
@@ -47,6 +61,7 @@ function CaseRow({
   showAttributes,
   working,
   running,
+  dateOnly = false,
 }: {
   trace: Trace;
   data: MineraExport;
@@ -57,6 +72,8 @@ function CaseRow({
   working?: { schedule: WorkingSchedule; words: string };
   /** Round LM-C23: probably still running at the log's end, or already running at its start; LM-C24: stopped early. */
   running?: "end" | "start" | "stopped";
+  /** Round LM-C36: every time of the log is at midnight, so only dates are shown. */
+  dateOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const first = trace.events[0]?.timestamp;
@@ -73,8 +90,8 @@ function CaseRow({
           {numberFormat.format(trace.events.length)} {trace.events.length === 1 ? "event" : "events"}
         </span>
         <span className="case-span">
-          {formatTimestamp(first)}
-          {last && last !== first ? ` → ${formatTimestamp(last)}` : ""}
+          {formatTimestamp(first, dateOnly)}
+          {last && last !== first ? ` → ${formatTimestamp(last, dateOnly)}` : ""}
         </span>
         {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
           <span className="case-duration" title={`first to last event in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
@@ -124,7 +141,7 @@ function CaseRow({
                       : "—"}
                   </td>
                 )}
-                <td className="case-event-time">{formatTimestamp(event.timestamp)}</td>
+                <td className="case-event-time">{formatTimestamp(event.timestamp, dateOnly)}</td>
               </tr>
             ))}
           </tbody>
@@ -489,20 +506,22 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   // their instants).
   // Round LM-C33: read off each case's times as Cases by attribute reads them (parsed once), in slices on a big log.
   const timeSpan = useSliced(function* () {
-    let min = "", max = "", first = Infinity, last = -Infinity;
+    let min = "", max = "", first = Infinity, last = -Infinity, dateOnly = true;
     yield* inChunks(traces.length, (from, to) => {
       for (let index = from; index < to; index++) {
         const events = traces[index].events, at = eventTimes(traces[index]);
         for (let position = 0; position < events.length; position++) {
           const time = at[position];
           if (Number.isNaN(time) || !events[position].timestamp) continue;
+          if (dateOnly && !atMidnight(events[position].timestamp)) dateOnly = false;
           if (time < first) { first = time; min = events[position].timestamp; }
           if (time > last) { last = time; max = events[position].timestamp; }
         }
       }
     });
-    return min ? { min, max } : null;
+    return min ? { min, max, dateOnly } : null;
   }, [traces], small);
+  const dateOnly = timeSpan?.dateOnly ?? false;
 
   return (
     <>
@@ -523,7 +542,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
           {deferredQuery.trim() && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
           {timeSpan &&
-            ` · ${formatTimestamp(timeSpan.min)} — ${formatTimestamp(timeSpan.max)}`}
+            ` · ${formatTimestamp(timeSpan.min, dateOnly)} — ${formatTimestamp(timeSpan.max, dateOnly)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
@@ -559,6 +578,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             working={working}
             showAttributes={showAttributes}
             running={runningIds.get(trace.case_id)}
+            dateOnly={dateOnly}
           />
         ))}
       </ol>

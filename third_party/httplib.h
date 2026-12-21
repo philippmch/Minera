@@ -38,6 +38,9 @@
  *    its client has gone away (the upstream 0.20 name for the same check);
  *  - Accept-Encoding is parsed with its q-values (accepts_content_coding),
  *    so "gzip;q=0" or "identity" alone gets an uncompressed response.;
+ *  - a response that already names a Content-Encoding is not compressed
+ *    again, and a body of 1 MiB or more for a client on this machine (not
+ *    one behind a proxy) is sent as it is (encoding_type, is_local_client);
  *  - a Range header is honoured on GET only; other methods ignore it;
  *  - default_socket_options never sets SO_REUSEPORT (SO_REUSEADDR on POSIX,
  *    SO_EXCLUSIVEADDRUSE on Windows), so a port already listening cannot be
@@ -4023,10 +4026,37 @@ inline bool accepts_content_coding(const std::string &accept_encoding,
   return identity < 0 || chosen >= identity;
 }
 
+// MINERA PATCH: a client on this machine (127.0.0.0/8, ::1, ::ffff:127.x)
+// talking to the server directly: a reverse proxy on this machine names the
+// client it forwards for (X-Forwarded-For, Forwarded, Via), and that client
+// may be anywhere.
+inline bool is_loopback_address(const std::string &address) {
+  return address == "::1" || address.rfind("127.", 0) == 0 ||
+         address.rfind("::ffff:127.", 0) == 0;
+}
+
+inline bool is_local_client(const Request &req) {
+  return is_loopback_address(req.remote_addr) &&
+         !req.has_header("X-Forwarded-For") && !req.has_header("Forwarded") &&
+         !req.has_header("Via");
+}
+
+// MINERA PATCH: from this size a body for a client on this machine is sent
+// as it is: compressing it there costs the server and the browser time and
+// saves nothing (a million events' cases, 214 MB of JSON: 0.65 s more).
+constexpr size_t kLoopbackIdentityBytes = size_t{1} << 20;
+
 inline EncodingType encoding_type(const Request &req, const Response &res) {
   auto ret =
       detail::can_compress_content_type(res.get_header_value("Content-Type"));
   if (!ret) { return EncodingType::None; }
+  // MINERA PATCH: a body the handler already encoded is not encoded again,
+  // and a large body for a client on this machine goes as it is.
+  if (res.has_header("Content-Encoding")) { return EncodingType::None; }
+  if (res.body.size() >= kLoopbackIdentityBytes &&
+      is_local_client(req)) {
+    return EncodingType::None;
+  }
 
   const auto &s = req.get_header_value("Accept-Encoding");
   (void)(s);
