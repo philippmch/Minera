@@ -27,7 +27,7 @@
 // are short as well, and a filter by end activity is the usual first step of
 // an analysis that only these names.
 
-import { caseSpan, eventTimes, type SpanMeasure } from "./attribute-breakdown";
+import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
 
@@ -222,8 +222,10 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
   const ids: string[] = [], open: number[] = [], others: number[] = [];
   let total = 0;
+  // Round LM-C39: durations from the first step start when the log has a start column, as Timing measures them.
+  const source = logStartSource(traces);
   for (const trace of traces) {
-    const bounds = caseSpan(trace);
+    const bounds = caseSpan(trace, source);
     if (!bounds) continue;
     total++;
     const duration = length(bounds.first, bounds.last);
@@ -241,9 +243,10 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
   for (const c of early) marked[c] = 1;
   const ids: string[] = [], stopped: number[] = [], finished: number[] = [], others: number[] = [];
   let total = 0;
+  const source = logStartSource(traces);
   for (let c = 0; c < traces.length; c++) {
     if (marked[c]) ids.push(traces[c].case_id);
-    const bounds = caseSpan(traces[c]);
+    const bounds = caseSpan(traces[c], source);
     if (!bounds) continue;
     total++;
     const duration = length(bounds.first, bounds.last);

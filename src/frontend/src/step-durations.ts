@@ -7,7 +7,7 @@
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
 import { eventTimes } from "./attribute-breakdown";
-import { plannedColumnName } from "./csv-column-guess";
+import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
 
 /** Where a log's step start times come from. */
 export type StartSource =
@@ -21,7 +21,6 @@ const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
 const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*([AaPp])?\.?[Mm]?\.?)?$/;
 
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /**
  * A time cell as milliseconds on the same clock as parseTime reads the log's
@@ -46,7 +45,11 @@ export function parseStartTime(text: string, dayFirst: boolean): number {
     const pm = ampm.toLowerCase() === "p";
     hour = hour % 12 + (pm ? 12 : 0);
   }
-  return parseTime(`${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${m ?? "00"}:${s ? pad(Number(s)) : "00"}`);
+  // Round LM-C39: the instant at once, as parseTime reads the ISO text of these fields (a day past the month's end
+  // runs on into the next, 24:00 is the next midnight): a million starts 1.4 -> 0.3 s.
+  const minute = m ? Number(m) : 0, seconds = s ? Number(s) : 0;
+  if (minute > 59 || seconds > 59 || hour > 24 || (hour === 24 && (minute || seconds))) return NaN;
+  return Date.UTC(year, month - 1, day, hour, minute, seconds);
 }
 
 /** Whether numeric dates in these cells are day-first: dots ("05.03.2024"), or a first number over 12 somewhere. */
@@ -116,6 +119,53 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     if (checked >= 2000) break outer2;
   }
   return checked > 0 && before >= checked * 0.9 ? source : null;
+}
+
+/**
+ * Round LM-C39: of a CSV sample's columns (`rows` read under `names`), the
+ * one Timing will read as each step's start beside the timestamp column
+ * `timestamp`, as findStartSource reads it from the opened log: named like a
+ * start, its cells times no later than the timestamp's on the same row, not
+ * one date a case (with `caseColumn`). Null when none is.
+ */
+export function sampleStartColumn(names: readonly string[], rows: readonly string[][], timestamp: string | undefined, caseColumn?: string): string | null {
+  const at = timestamp === undefined ? -1 : names.indexOf(timestamp);
+  if (at < 0) return null;
+  const caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  const endDayFirst = dayFirstColumn(rows.map((row) => row[at] ?? ""));
+  let best: { name: string; score: number } | null = null;
+  names.forEach((name, index) => {
+    if (index === at || index === caseIndex || !START_NAME.test(name)) return;
+    const cells = rows.map((row) => (row[index] ?? "").trim());
+    const filled = cells.filter(Boolean).length;
+    if (!filled) return;
+    const dayFirst = dayFirstColumn(cells);
+    let readable = 0, checked = 0, before = 0;
+    rows.forEach((row, r) => {
+      const start = cells[r] ? parseStartTime(cells[r], dayFirst) : NaN;
+      if (!Number.isFinite(start)) return;
+      readable++;
+      const end = parseStartTime(row[at] ?? "", endDayFirst);
+      if (!Number.isFinite(end)) return;
+      checked++;
+      if (start <= end && end - start < 366 * 86400_000) before++;
+    });
+    if (readable < filled * 0.8 || !checked || before < checked * 0.9) return;
+    if (caseIndex >= 0 && caseLevelDate(rows, caseIndex, index)) return;
+    const score = readable + (/start/i.test(name) ? 1e9 : 0) - (plannedColumnName(name) ? 2e9 : 0);
+    if (!best || score > best.score) best = { name, score };
+  });
+  return (best as { name: string } | null)?.name ?? null;
+}
+
+/**
+ * Round LM-C39: the column whose step starts `start` holds, when `start` was
+ * picked as the timestamp: "Beginn" beside "Ende" gives "Ende". Null when no
+ * column reads `start` as its start.
+ */
+export function sampleEndColumn(names: readonly string[], rows: readonly string[][], start: string | undefined, caseColumn?: string): string | null {
+  if (start === undefined || !START_NAME.test(start)) return null;
+  return names.find((name) => name !== start && name !== caseColumn && sampleStartColumn(names, rows, name, caseColumn) === start) ?? null;
 }
 
 /**

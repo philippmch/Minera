@@ -10,7 +10,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
-import { findStartSource } from "./step-durations";
+import { findStartSource, parseStartTime, type StartSource } from "./step-durations";
 
 export interface AttributeValueRow {
   /** The value as written, or the band's label for numbers ("1,000 – 4,999"). */
@@ -96,7 +96,14 @@ const numberText = (value: number) => value.toLocaleString("en-US", { maximumFra
  */
 const spans = new WeakMap<Trace, { first: number; last: number } | null>();
 
-export function caseSpan(trace: Trace): { first: number; last: number } | null {
+/**
+ * Round LM-C39: with a log's step starts read from a column (`source`, see
+ * logStartSource), from the first step's start: the Event log measured a case
+ * from its first end while Timing measured it from its first start (19.6 hours
+ * against 26 on the same case).
+ */
+export function caseSpan(trace: Trace, source?: StartSource | null): { first: number; last: number } | null {
+  if (source?.kind === "column") return startSpan(trace, source);
   let span = spans.get(trace);
   if (span !== undefined) return span;
   let first = Infinity, last = -Infinity;
@@ -107,6 +114,29 @@ export function caseSpan(trace: Trace): { first: number; last: number } | null {
   }
   span = Number.isFinite(first) ? { first, last } : null;
   spans.set(trace, span);
+  return span;
+}
+
+const startSpans = new WeakMap<Trace, { first: number; last: number } | null>();
+
+function startSpan(trace: Trace, source: Extract<StartSource, { kind: "column" }>): { first: number; last: number } | null {
+  let span = startSpans.get(trace);
+  if (span !== undefined) return span;
+  const ends = caseSpan(trace);
+  span = ends;
+  if (ends) {
+    let first = ends.first;
+    const at = eventTimes(trace), events = trace.events;
+    for (let index = 0; index < events.length; index++) {
+      const raw = events[index].attributes?.[source.key];
+      if (!raw) continue;
+      // As Timing reads a step's start (caseSteps): only a start no later than its own end.
+      const start = parseStartTime(raw, source.dayFirst);
+      if (start < first && start <= at[index]) first = start;
+    }
+    span = first < ends.first ? { first, last: ends.last } : ends;
+  }
+  startSpans.set(trace, span);
   return span;
 }
 
@@ -156,9 +186,10 @@ function waitAt(at: Float64Array, index: number, after: boolean, measure: SpanMe
 
 function* caseDurations(traces: readonly Trace[], measure: SpanMeasure = calendar): Slices<Array<number | null>> {
   const durations = new Array<number | null>(traces.length);
+  const source = logStartSource(traces);
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
-      const span = caseSpan(traces[index]);
+      const span = caseSpan(traces[index], source);
       durations[index] = span ? measure === calendar ? (span.last - span.first) / 1000 : measure(span.first, span.last) : null;
     }
   });
@@ -199,15 +230,18 @@ export function echoesTime(value: string, time: string): boolean {
   return day === dayFirst || (mark === "/" && day === monthFirst);
 }
 
-const stepStarts = new WeakMap<readonly Trace[], string | null>();
+const startSources = new WeakMap<readonly Trace[], StartSource | null>();
+/** Round LM-C39: where a log's step starts come from (see findStartSource), once per log. */
+export function logStartSource(traces: readonly Trace[]): StartSource | null {
+  let source = startSources.get(traces);
+  if (source === undefined) startSources.set(traces, source = findStartSource(traces));
+  return source;
+}
+
 /** Round LM-C38: the event column a log's step starts are read from (see findStartSource), else null; once per log. */
 export function stepStartKey(traces: readonly Trace[]): string | null {
-  let key = stepStarts.get(traces);
-  if (key === undefined) {
-    const source = findStartSource(traces);
-    stepStarts.set(traces, key = source?.kind === "column" ? source.key : null);
-  }
-  return key;
+  const source = logStartSource(traces);
+  return source?.kind === "column" ? source.key : null;
 }
 
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
@@ -614,6 +648,7 @@ function stepTime(trace: Trace, step: number): number {
 export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, measure: SpanMeasure = calendar, step: number | null = null, stepName = step === null ? "" : `step ${step + 1}`): AttributeValueRow[] | null {
   if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
   const clock = logClock(traces);
+  const source = logStartSource(traces);
   const { texts, dayFirst } = dueTexts(traces, entry);
   type Group = { ids: string[]; events: number; durations: number[]; late: number[] };
   const group = (): Group => ({ ids: [], events: 0, durations: [], late: [] });
@@ -623,7 +658,7 @@ export function dueDateRows(traces: readonly Trace[], entry: Pick<AttributeBreak
     const text = texts[index];
     const due = text ? dateWall(text, dayFirst) : null;
     if (due === null) return;
-    const span = caseSpan(trace);
+    const span = caseSpan(trace, source);
     if (!span) return;
     const { first, last } = span;
     dated += 1;
@@ -686,13 +721,14 @@ export function dateColumnKind(traces: readonly Trace[], entry: Pick<AttributeBr
   if (DEADLINE_NAME.test(name)) return "deadline";
   if (START_NAME.test(name) && !END_NAME.test(name)) return "start";
   const clock = logClock(traces);
+  const source = logStartSource(traces);
   const { texts, dayFirst } = dueTexts(traces, entry);
   let dated = 0, onOrBefore = 0;
   const lags: number[] = [];
   traces.forEach((trace, index) => {
     const text = texts[index];
     const start = text ? dateStartWall(text, dayFirst) : null;
-    const span = start === null ? null : caseSpan(trace);
+    const span = start === null ? null : caseSpan(trace, source);
     if (start === null || !span) return;
     dated += 1;
     const first = clockWall(clock, span.first).getTime();
@@ -713,6 +749,7 @@ export function dateColumnKind(traces: readonly Trace[], entry: Pick<AttributeBr
 export function startDateRows(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, measure: SpanMeasure = calendar): { rows: AttributeValueRow[]; toEnd: number | null } | null {
   if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
   const clock = logClock(traces);
+  const source = logStartSource(traces);
   const { texts, dayFirst } = dueTexts(traces, entry);
   type Group = { ids: string[]; events: number; durations: number[]; lags: number[] };
   const group = (): Group => ({ ids: [], events: 0, durations: [], lags: [] });
@@ -721,7 +758,7 @@ export function startDateRows(traces: readonly Trace[], entry: Pick<AttributeBre
   traces.forEach((trace, index) => {
     const text = texts[index];
     const start = text ? dateStartWall(text, dayFirst) : null;
-    const span = start === null ? null : caseSpan(trace);
+    const span = start === null ? null : caseSpan(trace, source);
     if (start === null || !span) return;
     const first = clockWall(clock, span.first).getTime(), last = clockWall(clock, span.last).getTime();
     const day = Math.floor(start / 86_400_000), firstDay = Math.floor(first / 86_400_000);

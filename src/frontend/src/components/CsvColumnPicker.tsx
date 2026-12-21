@@ -4,6 +4,7 @@ import type {MineOptions} from "../api";
 import {shownLogName, utf8TableFile} from "../opened-log-file";
 import {guessCsvRoles} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
+import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 
 /** A skipped title line as read: its cells without the empty ones ("Ticket export;;;" reads "Ticket export"), cut at 80 characters. */
 const skippedText = (line: string) => {
@@ -36,6 +37,14 @@ export function joinedTimestampText(split: DateTimeColumns): string {
   if (split.start.date === split.date) return `The times in ${split.start.time} and ${split.time} are each joined with the date in ${split.date}: “${split.name}” is the timestamp (when each step ended) and “${split.start.name}” when it started, so Timing shows how long each step took; an end before its start is taken as the next day.`;
   return `${split.date} + ${split.time} are joined into the timestamp “${split.name}” (when each step ended) and ${split.start.date} + ${split.start.time} into “${split.start.name}” (when it started), so Timing shows how long each step took.`;
 }
+
+/** Round LM-C39: what the picker says of a start column beside the timestamp. */
+export const startTimestampText = (start: string, end: string) =>
+  `“${start}” is read as when each step started and “${end}” as when it ended, so Timing shows how long each step took.`;
+
+/** Round LM-C39: what the picker says when the timestamp picked is the steps' start and another column their end. */
+export const endTimestampText = (start: string, end: string) =>
+  `“${start}” holds when each step started and “${end}” when it ended: with “${end}” as the timestamp, Timing shows how long each step took and the waits between steps.`;
 
 /** The roles a CSV column can play when a log is opened, required ones first. */
 export const CSV_PICKER_ROLES = [
@@ -128,6 +137,8 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
   groupTitles?: {groups: readonly string[]; renamed: readonly string[]}}) {
   const [preview, setPreview] = useState<CsvPreview | null>(null), [picked, setPicked] = useState<Partial<Record<CsvPickerRole, string>>>({});
   const [split, setSplit] = useState<DateTimeColumns | null>(null), [joining, setJoining] = useState<string | null>(null);
+  // Round LM-C39: the sampled rows, to say which column Timing reads as each step's start.
+  const [sampleRows, setSampleRows] = useState<string[][]>([]);
   useEffect(() => {
     let live = true;
     setPreview(null);
@@ -140,6 +151,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
       const delimiter = result?.delimiter ?? ",";
       const rows = result ? csvDataRows(sample, readable.size > 1 << 16, 200).map(row => csvHeaderNames(row, delimiter)) : [];
       setSplit(result ? splitDateTimeColumns(result.names, rows) : null);
+      setSampleRows(rows);
       setPicked(result ? startingCsvRoles(guessedCsvRoles(result.names, rows), initial, result.names) : {});
     })().catch(() => {if (live) setPreview(null);});
     return () => {live = false;};
@@ -148,7 +160,11 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
   if (!isDelimitedTextName(file.name) || !preview || preview.names.length < 2) return null;
   const outcome = csvPickerOptions(picked, preview.delimiter, split), combined = !!split && picked.timestampColumn === COMBINED_TIMESTAMP;
   const roleOf = (name: string) => CSV_PICKER_ROLES.find(item => picked[item.key] === name || combined && item.key === "timestampColumn" && (name === split.date || name === split.time));
-  const startOf = (name: string) => combined && split.start && name !== split.date && (name === split.start.date || name === split.start.time);
+  // Round LM-C39: a start written as a full time ("Beginn" beside "Ende", "Start Time" beside "End Time") is tagged too,
+  // and a start picked as the timestamp names the end column that would give each step's duration.
+  const startColumn = !combined ? sampleStartColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
+  const endColumn = !combined && !startColumn ? sampleEndColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
+  const startOf = (name: string) => combined ? split.start && name !== split.date && (name === split.start.date || name === split.start.time) : name === startColumn;
   // The date and time columns are joined in the browser into a new column, which opens as the timestamp.
   const open = async () => {
     if (!("options" in outcome)) return;
@@ -176,6 +192,8 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
       <button className="btn-open" disabled={disabled || "missing" in outcome} onClick={() => void open()}>Open log with these columns</button>
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
       {combined && split && <span role="status">{joinedTimestampText(split)}</span>}
+      {startColumn && <span role="status">{startTimestampText(startColumn, picked.timestampColumn!)}</span>}
+      {endColumn && <span role="status">{endTimestampText(picked.timestampColumn!, endColumn)}</span>}
       {joining && <span role="alert">{joining}</span>}
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
     </div>

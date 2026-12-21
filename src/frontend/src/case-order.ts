@@ -2,6 +2,9 @@
 // many events they have or when they start, so the slowest or longest cases
 // (the ones people look for first) are a click away instead of a scroll.
 import { parseInstant } from "./log-clock";
+import { caseSpan } from "./attribute-breakdown";
+import type { StartSource } from "./step-durations";
+import type { Trace } from "./types";
 
 export type CaseOrder = "log" | "longest" | "shortest" | "most-events" | "earliest" | "latest";
 
@@ -26,20 +29,26 @@ function instant(text: string | undefined): number {
  * span between the two instants: working hours only when the Timing view's
  * setting is on); undefined when either time is missing or unreadable.
  */
-export function caseDurationSeconds(trace: TimedTrace, measure?: (start: number, end: number) => number): number | undefined {
+export function caseDurationSeconds(trace: TimedTrace, measure?: (start: number, end: number) => number, source?: StartSource | null): number | undefined {
+  // Round LM-C39: from the first step's start when the log has a start column, as Timing measures a case.
+  if (source?.kind === "column") {
+    const span = caseSpan(trace as Trace, source);
+    if (!span) return undefined;
+    return measure && span.last > span.first ? measure(span.first, span.last) : (span.last - span.first) / 1000;
+  }
   const first = instant(trace.events[0]?.timestamp), last = instant(trace.events[trace.events.length - 1]?.timestamp);
   if (!Number.isFinite(first) || !Number.isFinite(last)) return undefined;
   return measure && last > first ? measure(first, last) : (last - first) / 1000;
 }
 
 /** `rows` in `order` (a stable sort: ties keep the log's order); cases without the times sort last. */
-export function orderCases<R extends {trace: TimedTrace}>(rows: readonly R[], order: CaseOrder, measure?: (start: number, end: number) => number): R[] {
+export function orderCases<R extends {trace: TimedTrace}>(rows: readonly R[], order: CaseOrder, measure?: (start: number, end: number) => number, source?: StartSource | null): R[] {
   if (order === "log") return rows as R[];
   const key = (row: R): number => {
     switch (order) {
-      case "longest": case "shortest": return caseDurationSeconds(row.trace, measure) ?? NaN;
+      case "longest": case "shortest": return caseDurationSeconds(row.trace, measure, source) ?? NaN;
       case "most-events": return row.trace.events.length;
-      default: return instant(row.trace.events[0]?.timestamp);
+      default: return source?.kind === "column" ? caseSpan(row.trace as Trace, source)?.first ?? NaN : instant(row.trace.events[0]?.timestamp);
     }
   };
   const descending = order === "longest" || order === "most-events" || order === "latest";

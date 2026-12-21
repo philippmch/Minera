@@ -1,12 +1,13 @@
 import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
-import { eventTimes, type BreakdownFilterRequest } from "../attribute-breakdown";
+import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
+import type { StartSource } from "../step-durations";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { dataClock, sentenceTime } from "../log-clock";
+import { dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
 import { caseEndingSlices } from "../open-cases";
 import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
@@ -74,6 +75,8 @@ function CaseRow({
   running,
   dateOnly = false,
   wholeMinutes = false,
+  startSource,
+  clock,
 }: {
   trace: Trace;
   data: MineraExport;
@@ -88,12 +91,18 @@ function CaseRow({
   dateOnly?: boolean;
   /** Round LM-C38: every time of the log is on the minute, so no seconds are shown. */
   wholeMinutes?: boolean;
+  /** Round LM-C39: the log's step starts, from a start column: the case then runs from its first step's start, as in Timing. */
+  startSource?: StartSource | null;
+  clock?: LogClock;
 }) {
   const [open, setOpen] = useState(false);
-  const first = trace.events[0]?.timestamp;
   const last = trace.events[trace.events.length - 1]?.timestamp;
-  const duration = caseDurationSeconds(trace, working?.schedule.measure);
-  const calendar = working ? caseDurationSeconds(trace) : duration;
+  const started = startSource?.kind === "column" && clock ? caseSpan(trace, startSource) : null;
+  const firstEnd = trace.events[0]?.timestamp;
+  const first = started && firstEnd && started.first < (eventTimes(trace)[0] ?? NaN) ? timeLike(started.first, firstEnd, clock!) : firstEnd;
+  const duration = caseDurationSeconds(trace, working?.schedule.measure, startSource);
+  const calendar = working ? caseDurationSeconds(trace, undefined, startSource) : duration;
+  const spanWords = startSource?.kind === "column" ? "first step start to last event" : "first to last event";
 
   return (
     <li className={open ? "case open" : "case"}>
@@ -108,8 +117,8 @@ function CaseRow({
           {last && last !== first ? ` → ${formatTimestamp(last, dateOnly, wholeMinutes)}` : ""}
         </span>
         {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
-          <span className="case-duration" title={`first to last event in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
-        ) : duration !== undefined && duration > 0 && <span className="case-duration" title="first to last event">{dateOnly ? dayDuration(duration) : formatDuration(duration)}</span>}
+          <span className="case-duration" title={`${spanWords} in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
+        ) : duration !== undefined && duration > 0 && <span className="case-duration" title={spanWords}>{dateOnly ? dayDuration(duration) : formatDuration(duration)}</span>}
         {running && <span className={running === "stopped" ? "case-running case-stopped" : "case-running"} title={running === "end"
           ? "Probably still running when the log ends: it stopped at a step most cases go on from, less than its usual wait before the end, so its duration is cut short"
           : running === "start" ? "Probably already running when the log begins: it starts at a step most cases come to from an earlier one, less than its usual wait after the start, so its duration is cut short"
@@ -499,7 +508,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     const parsed = parseBusinessHours(workingSetting.text);
     return schedule && !("error" in parsed) ? { schedule, words: businessHoursText(parsed.slots) } : undefined;
   }, [workingSetting, clock]);
-  const filtered = useMemo(() => orderCases(found, order, working?.schedule.measure), [found, order, working]);
+  // Round LM-C39: a log with a start column (see findStartSource) measures its cases from the first step's start.
+  const startSource = useMemo(() => load.status === "ready" ? logStartSource(traces) : null, [load.status, traces]);
+  const filtered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource), [found, order, working, startSource]);
   // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
@@ -532,10 +543,13 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           if (time < first) { first = time; min = events[position].timestamp; }
           if (time > last) { last = time; max = events[position].timestamp; }
         }
+        // Round LM-C39: the log begins with its first step's start when a start column gives one.
+        const started = startSource?.kind === "column" ? caseSpan(traces[index], startSource) : null;
+        if (started && started.first < first && min) { first = started.first; min = timeLike(first, min, clock); }
       }
     });
     return min ? { min, max, dateOnly, wholeMinutes } : null;
-  }, [traces], small);
+  }, [traces, startSource, clock], small);
   const dateOnly = timeSpan?.dateOnly ?? false, wholeMinutes = timeSpan?.wholeMinutes ?? false;
 
   return (
@@ -595,6 +609,8 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             running={runningIds.get(trace.case_id)}
             dateOnly={dateOnly}
             wholeMinutes={wholeMinutes}
+            startSource={startSource}
+            clock={clock}
           />
         ))}
       </ol>

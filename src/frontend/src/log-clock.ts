@@ -255,3 +255,15 @@ export function clockInputValue(clock: LogClock, time: number, round: "down" | "
   const minute = round === "up" ? Math.ceil(time / 60_000) * 60_000 : Math.floor(time / 60_000) * 60_000;
   return clockText(clock, minute, "minute").replace(" ", "T");
 }
+
+/**
+ * Round LM-C39: an instant (a step's start read from a start column) written
+ * as the log's timestamps are (`sample`, one of them): on the log's clock,
+ * with "Z" or the offset when they carry one ("2024-03-23T13:55:00").
+ */
+export function timeLike(time: number, sample: string, clock: LogClock): string {
+  // With the sample's separator: "2024-03-23 13:55:00" beside "2024-03-23 17:27:00", as a CSV log's times come.
+  const text = sample.charAt(10) === " " ? clockText(clock, time) : clockText(clock, time).replace(" ", "T");
+  if (timestampOffset(sample) === null) return text;
+  return /z$/i.test(sample.trim()) ? `${text}Z` : `${text}${offsetText(clockOffset(clock, time))}`;
+}

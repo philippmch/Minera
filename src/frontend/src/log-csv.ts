@@ -7,6 +7,29 @@
 import { type Trace } from "./types";
 import { wallClockMs, type SheetCell, type SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
+import { logStartSource } from "./attribute-breakdown";
+import { logClock, timeLike } from "./log-clock";
+import { parseStartTime } from "./step-durations";
+
+/**
+ * Round LM-C39: the column a log's step starts are read from (see
+ * findStartSource) and its cells written as the timestamps are: "Startdatum
+ * Startzeit" joined from an ERP export's "23.03.2024" and "13:55" went out as
+ * that text beside timestamps such as "2024-03-23T17:27:00", so a spreadsheet
+ * or pm4py read the starts as text. A cell that reads as no time stays as is.
+ */
+function startCells(traces: readonly Trace[]): { key: string; text: (raw: string) => string } | null {
+  const source = logStartSource(traces);
+  if (source?.kind !== "column") return null;
+  let sample: string | undefined;
+  for (const trace of traces) { sample = trace.events.find((event) => event.timestamp)?.timestamp; if (sample) break; }
+  if (!sample) return null;
+  const clock = logClock(traces), like = sample;
+  return { key: source.key, text: (raw) => {
+    const time = parseStartTime(raw, source.dayFirst);
+    return Number.isFinite(time) ? timeLike(time, like, clock) : raw;
+  } };
+}
 
 const FIXED = ["case_id", "activity", "timestamp", "resource", "lifecycle"] as const;
 
@@ -53,6 +76,7 @@ export function logCsvText(traces: readonly Trace[], activityNames: readonly str
  */
 export function* logCsvSlices(traces: readonly Trace[], activityNames: readonly string[], progress?: (share: number) => void): Slices<string[]> {
   const { resource, lifecycle, eventKeys, caseKeys, header } = yield* logColumnSlices(traces);
+  const start = startCells(traces);
   const parts = [header.map(csvField).join(",") + "\r\n"];
   let percent = 0;
   yield* inChunks(traces.length, (from, to) => {
@@ -64,7 +88,10 @@ export function* logCsvSlices(traces: readonly Trace[], activityNames: readonly 
         const row = [csvField(trace.case_id), csvField(activityNames[event.activity] ?? ""), csvField(event.timestamp)];
         if (resource) row.push(csvField(event.resource));
         if (lifecycle) row.push(csvField(event.lifecycle));
-        for (const key of eventKeys) row.push(csvField(event.attributes?.[key]));
+        for (const key of eventKeys) {
+          const value = event.attributes?.[key];
+          row.push(csvField(value && key === start?.key ? start.text(value) : value));
+        }
         row.push(...caseCells);
         lines.push(row.join(","));
       }
@@ -113,6 +140,7 @@ export function attributeCell(value: string | null | undefined): SheetCell {
  */
 export function logSheet(traces: readonly Trace[], activityNames: readonly string[]): SheetTable {
   const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces);
+  const start = startCells(traces);
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {
       const caseCells = caseKeys.map((key) => attributeCell(trace.attributes?.[key]));
@@ -121,12 +149,15 @@ export function logSheet(traces: readonly Trace[], activityNames: readonly strin
         const row: SheetCell[] = [trace.case_id, activityNames[event.activity] ?? "", wall !== null ? { date: wall } : event.timestamp || null];
         if (resource) row.push(event.resource ?? null);
         if (lifecycle) row.push(event.lifecycle ?? null);
-        for (const key of eventKeys) row.push(attributeCell(event.attributes?.[key]));
+        for (const key of eventKeys) {
+          const value = event.attributes?.[key];
+          row.push(attributeCell(value && key === start?.key ? start.text(value) : value));
+        }
         row.push(...caseCells);
         yield row;
       }
     }
   }
   const size = traces.reduce((sum, trace) => sum + trace.events.length, 0);
-  return { name: "Events", columns: header.map((name, i) => ({ header: name, kind: i === 2 ? "date" as const : "text" as const })), rows: { [Symbol.iterator]: rows }, size };
+  return { name: "Events", columns: header.map((name, i) => ({ header: name, kind: i === 2 || (start !== null && name === start.key) ? "date" as const : "text" as const })), rows: { [Symbol.iterator]: rows }, size };
 }

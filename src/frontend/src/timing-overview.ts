@@ -66,6 +66,24 @@ const DAY_STEPS = STEPS.filter(([from]) => from === 0 || from >= 86400);
  * keeping only the bands from the first to the last one that has cases.
  * On a log of dates (`dateOnly`) the bands start with "same day", then whole days.
  */
+/**
+ * Round LM-C39: the cases of one of `buckets` (as durationBuckets,
+ * workingBuckets or the even bands counted them: from its lower bound up to
+ * the next band's, the longest in the last band).
+ */
+export function bandCaseIds(durations: readonly CaseDuration[], buckets: readonly DurationBucket[], band: DurationBucket): string[] {
+  const at = buckets.indexOf(band);
+  if (at < 0) return [];
+  const last = buckets.length - 1;
+  const ids: string[] = [];
+  for (const d of durations) {
+    let index = buckets.findIndex(b => d.seconds >= b.from && d.seconds < b.to);
+    if (index < 0) index = d.seconds >= buckets[last].from ? last : 0;
+    if (index === at) ids.push(d.caseId);
+  }
+  return ids;
+}
+
 export function durationBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] {
   const steps = dateOnly ? DAY_STEPS : STEPS;
   const bands: DurationBucket[] = steps.map(([from, name], i) => {
@@ -105,6 +123,22 @@ export function stepLabel(seconds: number, unitOf = seconds): string {
   return `${value} ${value === 1 ? one : many}`;
 }
 
+/**
+ * Round LM-C39: a band's bound in the step's unit, or past 99 of them with
+ * the hours (days) first: "18 h 30 min", not "1110 min", on cases of a day
+ * banded by half hours; "30 hours" stays.
+ */
+export function boundLabel(seconds: number, step: number): string {
+  for (const [big, bigName, small, smallName] of [[86400, "days", 3600, "h"], [3600, "h", 60, "min"]] as const) {
+    // Only where the step's unit would run past 99 ("30 hours" stays).
+    if (step >= big || step % small !== 0 || seconds / small < 100) continue;
+    const whole = Math.floor(seconds / big), rest = Math.round((seconds - whole * big) / small);
+    const head = bigName === "days" ? `${whole} ${whole === 1 ? "day" : "days"}` : `${whole} h`;
+    return rest ? `${head} ${rest} ${smallName}` : head;
+  }
+  return stepLabel(seconds, step);
+}
+
 /** At most twelve bins of one round width from the shortest case to the longest; null when all take the same time. */
 function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] | null {
   let min = Infinity, max = -Infinity;
@@ -118,7 +152,7 @@ function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): Dura
   const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
     const from = start + i * step, to = from + step;
     // One unit for every bar, the step's: "39 days – 42 days", not "39 days – 6 weeks".
-    return {label: `${stepLabel(from, step)} – ${stepLabel(to, step)}`, from, to, count: 0};
+    return {label: `${boundLabel(from, step)} – ${boundLabel(to, step)}`, from, to, count: 0};
   });
   for (const d of durations) out[Math.min(bins - 1, Math.floor((d.seconds - start) / step))].count++;
   return out;

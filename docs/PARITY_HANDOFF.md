@@ -16916,6 +16916,77 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C39, the import/filter/statistics/export line after LM-C38 (run
+beside MC), walked with Playwright (old and new app side by side) on German
+shop-floor confirmations ("Auftrag;Vorgang;Startdatum;Startzeit;Enddatum;
+Endzeit;Mitarbeiter"), the same steps with full times ("Auftrag;Tätigkeit;
+Beginn;Ende;Bearbeiter" and "...;Von;Bis;..." in "23.03.2024 13:55") and an
+English export ("Order,Step,Start,Finish,User" in ISO times):
+
+- The Event log measures a case from its first step's start when the log
+  has a start column, as Timing does. The case list showed "2024-03-23
+  17:27 → 2024-03-25 10:14, 1.7d" (first end to last end) while Timing
+  measured the same case from 13:55; Cases by attribute's durations, the
+  longest/earliest orders, the case-end notes' durations and the log's
+  first time in the Cases header went by the ends too. Now `caseSpan(trace,
+  source)` takes the earliest start no later than its own end
+  (`logStartSource(traces)`, once per log; cached per case), and
+  `caseDurationSeconds`/`orderCases` take the source: "13:55 → 10:14,
+  1.8d", "first step start to last event" in the tooltip, Cases by
+  attribute "Through Freigabe: typically 2.1d" (was 1.9d) as Timing's
+  medians. Lifecycle logs are unchanged (their starts are events).
+- Timing's duration bands keep their cases on a log with a start column.
+  The Keep buttons were hidden there (the server's duration filter measures
+  first to last event); now a band keeps its cases by id
+  (`bandCaseIds(durations, buckets, band)`, the cases as the bands count
+  them; "cases lasting 18 hours – 24 hours from their first step's start":
+  28 kept, 28 counted).
+- The CSV and Excel downloads write the start column as a time: the joined
+  "Startdatum Startzeit" (and "Beginn", "Von") went out as "23.03.2024
+  13:55" beside "2024-03-23 17:27:00", text in Excel. Now each start that
+  reads as a time is written as the timestamps are (`timeLike(time, sample,
+  clock)`: the log's clock, the sample's separator, "Z" or the offset when
+  they carry one) and as a date cell in the workbook (column kind date); a
+  cell that reads as no time stays as is. A downloaded CSV opens again with
+  the start read ("each step's start from “Beginn”", same durations).
+- A step's start and end written as two full times. "Von;Bis" took "Von"
+  for the timestamp (neither name is a time word; the first date column
+  won), so Timing measured start to start without step durations and Cases
+  by attribute listed "Bis" by month. `END_HINT` now also reads "bis",
+  "until" and "erledigt". The picker tags the column Timing will read as
+  the start ("Beginn · Step start") and says so ("“Beginn” is read as when
+  each step started and “Ende” as when it ended, ..."), and when the start
+  is picked as the timestamp it names the end column to pick instead
+  (`sampleStartColumn`, `sampleEndColumn`: findStartSource's rules on the
+  sampled rows, a date that stays the same through each case left out).
+- Step starts are read about five times faster: `parseStartTime` builds the
+  instant with Date.UTC instead of writing ISO text and parsing it (a
+  million "dd.mm.yyyy HH:MM" starts 1.4 -> 0.3 s; 600,000 random cells read
+  the same, NaN included). Timing's step durations gain the same.
+- Even duration bands past 99 of the step's unit say hours first: "18 h 30
+  min – 19 h", not "1110 min – 1140 min" (after keeping a band of
+  day-long cases); "30 hours" stays (`boundLabel`).
+
+Looked at, not changed: the XES download still writes the start column as
+the text read (the server does not know the start column; a typed
+start_timestamp needs an upload or export option); the server-side "Keep
+cases by duration" filter still measures first to last event; the Process
+map's case duration (server performance) likewise.
+
+Checks: new `tests/usability-lmc39.test.ts` (spans, orders, breakdown
+medians, band ids, CSV/Excel start cells, the picker's start and end
+columns, the name guess, band labels); vitest 11,440 of 11,440, tsc clean.
+Frontend only. Harness: `review-harness/round-lm-c39/round-lm-c39.tgz`
+(gen39.py: the four CSVs; walk39.js: picker, Event log rows and order,
+breakdown line, CSV/Excel download, Timing bands and a band's Keep;
+eq39.ts: parseStartTime old against new on random cells; bench39.ts:
+start spans on a million events).
+
+Ideas for LM-C40: the XES download with the start column as a date
+(start_timestamp, or start/complete events on request); the case duration
+filter in the Filters panel measuring from the first start; the Process
+map's case duration from the starts.
+
 Round LM-C38, the import/filter/statistics/export line after LM-C37 (run
 beside MC), walked with Playwright (old and new app side by side) on German
 shop-floor confirmations ("Auftrag;Vorgang;Arbeitsplatz;Startdatum;Startzeit;
