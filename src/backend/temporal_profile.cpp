@@ -1766,10 +1766,12 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
     bool known = false;
     std::optional<double> value;
   };
+  // The member's default is spelled out: MSVC cannot value-construct a local
+  // class whose initializer names the enclosing function's constant.
   struct Activity {
     bool known = false;
     const std::string* value = nullptr;
-    std::uint32_t name = kNoName;
+    std::uint32_t name = std::numeric_limits<std::uint32_t>::max();
   };
   const auto conform_trace = [&](std::size_t t, std::vector<TemporalDeviation>& deviations) {
     const auto& trace = log.traces[t];
