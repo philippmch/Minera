@@ -10,16 +10,18 @@
 // a label. Columns of the same name holding text are now one column, an
 // issue's values joined in order ("backend, urgent"), so the search and
 // "keeps a part of a value" find every issue with "urgent". Columns of the
-// same name holding dates or numbers are left as they are.
+// same name holding dates or numbers are left as they are. Round LM-C61: dated
+// entries (Jira's "Comment, Comment") are joined an entry a line (csv-notes.ts).
 
 import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, CSV_ROLE_NAMES, suggestCsvColumns } from "./app-logic";
 import { looksLikeDate } from "./csv-column-guess";
 import { fileRewrittenInPieces } from "./csv-date-time";
+import { areDatedNotes, NOTE_JOIN } from "./csv-notes";
 
 /** A name the header gives several columns, read as one, and how many. */
 export interface RepeatedColumn { name: string; count: number }
 
-interface RepeatedGroup { name: string; indices: number[] }
+interface RepeatedGroup { name: string; indices: number[]; notes?: boolean }
 
 const NUMBER = /^[-+]?(\d+([.,]\d+)*|\d*[.,]\d+)([eE][-+]?\d+)?%?$/;
 
@@ -41,7 +43,7 @@ export function repeatedColumnGroups(names: readonly string[], rows: readonly st
     const values = rows.flatMap((row) => indices.map((index) => (row[index] ?? "").trim())).filter(Boolean);
     // Two columns of one name holding dates or amounts (an export's mistake, or a start and an end) stay apart.
     if (values.length && values.filter((value) => looksLikeDate(value) || NUMBER.test(value)).length >= values.length * 0.8) continue;
-    groups.push({ name, indices });
+    groups.push({ name, indices, ...(areDatedNotes(values) ? { notes: true } : {}) });
   }
   return groups;
 }
@@ -53,7 +55,7 @@ export function withRepeatedColumnsJoined(text: string, delimiter: string, group
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length || !groups.length) return text;
   const later = new Set(groups.flatMap((group) => group.indices.slice(1)));
-  const firstOf = new Map(groups.map((group) => [group.indices[0], group.indices]));
+  const firstOf = new Map(groups.map((group) => [group.indices[0], group]));
   const lines: string[] = [];
   records.forEach((record, at) => {
     const values = csvHeaderNames(record, delimiter);
@@ -61,14 +63,14 @@ export function withRepeatedColumnsJoined(text: string, delimiter: string, group
     const out: string[] = [];
     values.forEach((value, index) => {
       if (later.has(index)) return;
-      const indices = firstOf.get(index);
-      if (!indices || at === 0) { out.push(cell(value, delimiter)); return; }
+      const group = firstOf.get(index);
+      if (!group || at === 0) { out.push(cell(value, delimiter)); return; }
       const seen = new Set<string>();
-      for (const column of indices) {
+      for (const column of group.indices) {
         const one = (values[column] ?? "").trim();
         if (one) seen.add(one);
       }
-      out.push(cell([...seen].join(", "), delimiter));
+      out.push(cell([...seen].join(group.notes ? NOTE_JOIN : ", "), delimiter));
     });
     lines.push(out.join(delimiter));
   });

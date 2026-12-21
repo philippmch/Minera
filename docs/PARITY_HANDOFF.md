@@ -17365,6 +17365,46 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C61, the import/filter/statistics/export line after LM-C60 (run
+beside MI), walked with Playwright on a Jira issue export with "Labels,
+Labels, Labels", "Component/s, Component/s" and four "Comment" columns
+("21/Mar/25 12:14 PM;5b10…;Can you attach logs?"), and a ticket log with a
+"tags" column ("vip; phone"), every count checked in Python (check61.py):
+
+- Cases by attribute read a column of lists by whole list (Labels: 212
+  different values, the first 25 combinations listed, "urgent" in none of
+  them as such). It now reads such a column item by item (`listSeparator`,
+  `listItems` in `attribute-breakdown.ts`): 8 labels, urgent 321 cases,
+  median 23.8 h; tags vip 515, refund 545 (Python the same). A list column
+  holds lists joined by ", ", "; ", " | ", ";", "|" or " / " in 5% of its
+  cases or more, and 80% of the items in them also stand alone somewhere:
+  "Berlin, Germany", "Smith, John" and sentences stay whole. Keep and Leave
+  out on an item send the values holding it and read "only cases with
+  Labels holding “urgent”"; longer/shorter stand-outs name items ("Labels
+  holding “urgent”: typically 1.4d, the other cases 3.6d"); items have no
+  Rename or Over time. The whole log's list columns are kept with its
+  counts (`WholeLogCounts.lists`), so a filtered view reads them alike (kept
+  to "urgent", no other label stands alone any more), and the other items
+  are no stand-outs of a filter on that list (`listFiltered`). The waits
+  between steps by value leave list columns out.
+- Jira's comments, joined with ", " since LM-C60 (one unreadable text), are
+  joined an entry a line, and a column of dated entries ("date;author;
+  text", also Jira's attachments; `csv-notes.ts`) is offered among "Steps
+  from" as "Comment (each entry a step)": each entry a step at its own
+  time, by its own author (Comment 2,809, by ben.ko's id 561; median case
+  72 h, as Python). Unticked at first, as comments add loops to the map;
+  ticked where a case has one other date only (an export of open issues).
+  The resource toggle, the preview and the columns line say so ("the author
+  of each “Comment”").
+
+Checks: new `tests/usability-lmc61.test.ts` (8); vitest 11,679, tsc
+clean. Frontend only. Harness: `review-harness/round-lm-c61/` (gen61.py OUT
+N, check61.py OUT, walk61.js FILE (NOTES=1, COLUMN, ITEM, TAG)).
+
+Ideas for LM-C62: Jira's "Log Work" columns ("text;date;author;seconds") as
+steps with a duration; the waits between steps by item of a list; Work over
+time split by a list's items; a per-step resource picked by hand.
+
 Round LM-C60, the import/filter/statistics/export line after LM-C59 (run
 beside MI), walked with Playwright on tracker exports (gen60.py: a
 ServiceNow incident export "number, ..., assigned_to, opened_by,

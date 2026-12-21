@@ -22,6 +22,11 @@ export interface AttributeValueRow {
   /** Round LM-C16: a month, quarter or year of a date column, and the values written in it (what Keep sends). */
   period?: { members: string[] };
   /**
+   * Round LM-C61: one item of a column holding lists ("urgent" of Labels "backend, urgent"), and the values that
+   * hold it (what Keep sends); `separator` splits a value into its items.
+   */
+  item?: { members: string[]; separator: string };
+  /**
    * Round LM-C17: cases picked from the cases themselves (those that ended
    * after their due date), sent by id; `text` names them ("cases that ended
    * after their Due date").
@@ -69,6 +74,11 @@ export interface AttributeBreakdown {
    * cases, among all the column's values (listed or not); absent when there are none.
    */
   lookalikes?: { name: string; count: number }[];
+  /**
+   * Round LM-C61: the column holds lists ("backend, urgent"): its rows are the items, a case counted under each item
+   * of its list; `items` is how many different items there are.
+   */
+  list?: { separator: string; items: number };
 }
 
 export type DatePeriod = "month" | "quarter" | "year";
@@ -80,6 +90,11 @@ export interface BreakdownOptions {
   activity?: number;
   /** Round LM-C21: durations and waits in working hours (default: on the calendar). */
   measure?: SpanMeasure;
+  /**
+   * Round LM-C61: the list columns and their separators ("event:Labels" -> ", "), as the whole log showed them: among
+   * the cases kept with "urgent" no other label may stand alone, and the column still reads by item.
+   */
+  lists?: ReadonlyMap<string, string>;
 }
 
 /** Values listed per column; the rest are counted in one line. */
@@ -266,7 +281,7 @@ export function stepStartKey(traces: readonly Trace[]): string | null {
 }
 
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
-  const { key: only, activity, measure = calendar } = options;
+  const { key: only, activity, measure = calendar, lists } = options;
   // Round LM-C38: the column each step's start is read from (Timing's step durations) is a time of the event like
   // its timestamp, not a value to split the cases by ("Startdatum Startzeit" opened the panel, 13,284 values by month).
   const startKey = stepStartKey(traces);
@@ -336,7 +351,7 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     if (entry.echo && entry.events > 0) continue;
     if (entry.level === "event" && entry.key === startKey) continue;
     const key = entry.key;
-    const defer = (size: number, groupOf: (text: string) => number | null) => groups.add(key, entry.level, size, groupOf);
+    const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
     const numeric = tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
     const many = tallies.length > Math.max(50, entry.cases / 2);
@@ -346,7 +361,10 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     const perCase = entry.level === "case" || !entry.varies;
     const idLike = numeric && perCase && tallies.length >= 0.9 * entry.cases && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
-    if (numeric && !idLike && tallies.length > 12) { const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer); build = () => ({ values: bands(), more: null }); }
+    // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
+    const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
+    if (list !== null) build = listItems(tallies.map(([value, tally]) => [value, tally.cases]), list, defer);
+    else if (numeric && !idLike && tallies.length > 12) { const bands = numberBands(tallies.map(([value, tally]) => [Number(value), tally]), defer); build = () => ({ values: bands(), more: null }); }
     else if (dates) build = datePeriods(tallies.map(([value]) => value), defer);
     else if (!many) {
       tallies.sort((a, b) => b[1].cases - a[1].cases || b[1].events - a[1].events || (a[0] < b[0] ? -1 : 1));
@@ -358,11 +376,12 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
       build = () => { const { tallies: counted, sorted } = grouped(); return { values: withDurations(listed.map(([value], index) => ({ label: value, value, ...counted[index] })), sorted), more }; };
     }
     // Round LM-C45: text values written in more than one way, among all of them (not numbers, dates or ids).
-    const lookalikes = numeric || dates || many ? [] : lookalikeSteps(tallies.map(([value, tally]) => ({ name: value, count: tally.cases })))
+    const lookalikes = numeric || dates || many || list !== null ? [] : lookalikeSteps(tallies.map(([value, tally]) => ({ name: value, count: tally.cases })))
       .flatMap((group) => group.names.map((name) => ({ name, count: entry.values.get(name)!.cases })));
     built.push(() => {
       const { values, more, period: datePeriod } = build();
-      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}) };
+      return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more, ...(lookalikes.length ? { lookalikes } : {}),
+        ...(list !== null && values.length ? { list: { separator: list, items: values.length + (more?.values ?? 0) } } : {}) };
     });
   }
   yield* groups.run();
@@ -372,6 +391,84 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   // numbers in bands, then values that change within cases, then those with too many values.
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
+}
+
+/** Round LM-C61: what a list in a cell is written with, most likely first (Jira's columns of one name joined with ", "). */
+const LIST_SEPARATORS = [", ", "; ", " | ", ";", "|", " / "];
+
+/** Round LM-C61: the items of a list, as written, each once. */
+export function listParts(value: string, separator: string): string[] {
+  const parts = value.split(separator).map((part) => part.trim()).filter(Boolean);
+  return parts.length > 1 ? [...new Set(parts)] : parts;
+}
+
+/**
+ * Round LM-C61: the separator of a column whose values are lists of a few items ("backend, urgent", "vip; phone"),
+ * or null. A list column holds lists in a good part of its cases, and the items of its lists stand alone too
+ * (an issue labelled "urgent" alone, another "backend, urgent"): a place ("Berlin, Germany"), a name written
+ * "Smith, John" or a sentence with a comma has parts that do not stand alone, and stays as written.
+ */
+export function listSeparator(values: ReadonlyArray<readonly [string, number]>): string | null {
+  if (values.length < 3) return null;
+  const total = values.reduce((sum, [, cases]) => sum + cases, 0);
+  for (const separator of LIST_SEPARATORS) {
+    let listCases = 0, lists = 0, partsSeen = 0, partsAlone = 0;
+    const alone = new Set<string>();
+    for (const [value] of values) if (!value.includes(separator)) alone.add(value.trim());
+    // No value without the separator, or parts that never stand alone in the first lists: no list column, said
+    // without reading 100,000 free texts to their end.
+    if (alone.size === 0 || alone.size === values.length) continue;
+    const items = new Set<string>();
+    let long = false;
+    for (const [value, cases] of values) {
+      if (!value.includes(separator)) { items.add(value.trim()); continue; }
+      const parts = listParts(value, separator);
+      if (parts.length < 2) continue;
+      lists += 1; listCases += cases;
+      for (const part of parts) {
+        items.add(part);
+        partsSeen += cases;
+        if (alone.has(part)) partsAlone += cases;
+        if (part.length > 40) long = true;
+      }
+      if (long || (lists === 500 && partsAlone < 0.5 * partsSeen)) break;
+    }
+    if (lists < 2 || listCases < 0.05 * total || long) continue;
+    // Most items of the lists stand alone too, and the items are fewer than the values written.
+    if (partsAlone < 0.8 * partsSeen || items.size >= values.length) continue;
+    return separator;
+  }
+  return null;
+}
+
+/**
+ * Round LM-C61: a list column's cases by item, most cases first: a case with "backend, urgent" counts under
+ * "backend" and under "urgent"; beyond the items listed, one line counts the cases with any other item.
+ */
+function listItems(values: ReadonlyArray<readonly [string, number]>, separator: string, defer: DeferGroups): () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"] } {
+  const members = new Map<string, string[]>();
+  const weight = new Map<string, number>();
+  for (const [value, cases] of values) for (const part of listParts(value, separator)) {
+    const list = members.get(part);
+    if (list) list.push(value); else members.set(part, [value]);
+    weight.set(part, (weight.get(part) ?? 0) + cases);
+  }
+  const order = [...members.keys()].sort((a, b) => weight.get(b)! - weight.get(a)! || (a < b ? -1 : 1));
+  const listed = order.slice(0, BREAKDOWN_VALUES);
+  const slot = new Map(listed.map((item, index) => [item, index]));
+  const others = order.length > listed.length ? listed.length : -1;
+  const grouped = defer(listed.length + (others >= 0 ? 1 : 0), (text) => {
+    const found = new Set<number>();
+    for (const part of listParts(text, separator)) found.add(slot.get(part) ?? others);
+    found.delete(-1);
+    return found.size === 0 ? null : found.size === 1 ? [...found][0] : [...found];
+  });
+  return () => {
+    const { tallies, sorted } = grouped();
+    const rows = withDurations(listed.map((item, index) => ({ label: item, value: item, item: { members: members.get(item)!.sort(), separator }, ...tallies[index] })), sorted.slice(0, listed.length));
+    rows.sort((a, b) => b.cases - a.cases || b.events - a.events || (a.value < b.value ? -1 : 1));
+    return { values: rows, more: others >= 0 ? { values: order.length - listed.length, cases: tallies[others].cases } : null };
+  };
 }
 
 /**
@@ -422,7 +519,9 @@ function withDurations(rows: AttributeValueRow[], sorted: readonly Float64Array[
 
 type Grouped = { tallies: Array<{ cases: number; events: number; median: number | null; mean: number | null; before?: number | null; after?: number | null }>; sorted: Float64Array[] };
 /** Asks for a column's values counted by group (`groupOf` names a value's group, or null for none); the answer once the pass has run. */
-type DeferGroups = (size: number, groupOf: (text: string) => number | null) => () => Grouped;
+type DeferGroups = (size: number, groupOf: (text: string) => GroupOf) => () => Grouped;
+/** A value's group, or (round LM-C61) its groups: a list ("backend, urgent") counts under each of its items. */
+type GroupOf = number | readonly number[] | null;
 
 /**
  * Cases, events and durations per group of a column's values: a case with
@@ -434,18 +533,22 @@ class GroupPass {
   private readonly counters: Array<{ key: string; level: "case" | "event"; take: (text: string | null | undefined, events: number, index: number, trace?: Trace, position?: number) => void; result: Grouped | null; finish: () => Grouped }> = [];
   constructor(private readonly traces: readonly Trace[], private readonly durations: ReadonlyArray<number | null>, private readonly activity: number | undefined, private readonly measure: SpanMeasure = calendar) {}
 
-  add(key: string, level: "case" | "event", size: number, groupOf: (text: string) => number | null): () => Grouped {
+  add(key: string, level: "case" | "event", size: number, groupOf: (text: string) => GroupOf): () => Grouped {
     const { durations, activity, measure } = this;
     const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[] }));
     // Round LM-C19: each value's group read once (an amount is written on every event of its case).
-    const known = new Map<string, number | null>();
-    let lastText = "", lastGroup: number | null = null;
+    const known = new Map<string, GroupOf>();
+    let lastText = "", lastGroup: GroupOf = null;
     const take = (text: string | null | undefined, events: number, index: number, trace?: Trace, position = -1) => {
       if (text === null || text === undefined || text === "") return;
-      let group: number | null | undefined = text === lastText ? lastGroup : known.get(text);
+      let group: GroupOf | undefined = text === lastText ? lastGroup : known.get(text);
       if (group === undefined) known.set(text, group = groupOf(text));
       lastText = text; lastGroup = group;
       if (group === null) return;
+      if (typeof group === "number") takeOne(group, events, index, trace, position);
+      else for (const one of group) takeOne(one, events, index, trace, position);
+    };
+    const takeOne = (group: number, events: number, index: number, trace: Trace | undefined, position: number) => {
       const tally = tallies[group];
       tally.events += events;
       if (tally.lastCase === index) return;
@@ -886,16 +989,17 @@ export type BreakdownFilterRequest = {
 export function requestText(request: BreakdownFilterRequest): string {
   const { key, row, activity, valueStep } = request;
   if (valueStep !== undefined) return `cases through “${row.label}”`;
-  return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
+  return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
 }
 
 /** Round LM-C17: the ids of the shown cases a request's value picks (a case with the value on any step, or on its step). */
 export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilterRequest): string[] {
   const { key, level, row, activityIndex: step, valueStep } = request;
   if (valueStep !== undefined) return traces.filter((trace) => trace.events.some((event) => event.activity === valueStep)).map((trace) => trace.case_id);
-  const members = new Set(row.period ? row.period.members : [row.value]);
+  const members = new Set(row.period ? row.period.members : row.item ? row.item.members : [row.value]);
   const hit = (value: string | null | undefined) => {
     if (value === null || value === undefined || value === "") return false;
+    if (row.item) return listParts(value, row.item.separator).includes(row.value);
     if (row.band) { const text = value.trim(); if (!NUMBER.test(text)) return false; const number = Number(text); return number >= row.band.min && number <= row.band.max; }
     return members.has(value);
   };
@@ -915,7 +1019,7 @@ export function breakdownFilters(applied: FilterOptions | null, request: Breakdo
   // Round LM-C55: a value (not a band or a period) beside the column that filter holds: one more condition, which a
   // saved filter set and the next log keep (case ids belong to this log).
   if (!request.row.band && !request.row.period) return { filters: withCondition(applied ?? {}, {
-    key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined }, [request.row.value], request.keep), replaces: null };
+    key: request.level === "case" ? `case:${request.key}` : request.key, activity: request.activity || undefined }, request.row.item ? request.row.item.members : [request.row.value], request.keep), replaces: null };
   // Round LM-C17: the filter for this kind of value already holds another column: the shown cases go by id.
   const ids = requestCaseIds(request.shown, request);
   return slotFilters(applied, { ...request, row: { ...request.row, picked: { ids, text: requestText(request) } } });
@@ -988,8 +1092,10 @@ function slotFilters(applied: FilterOptions | null, request: BreakdownFilterRequ
     };
   }
   // Round LM-C16: a period of a date column sends the values written in it, and says the period in words.
-  const values = row.period ? row.period.members : [row.value];
-  const phrase = (before: string | undefined, same: boolean) => row.period ? (same && before ? `${before} or ${row.label}` : row.label) : undefined;
+  // Round LM-C61: an item of a list column sends the values holding it, and says the item ("holding “urgent”").
+  const values = row.period ? row.period.members : row.item ? row.item.members : [row.value];
+  const words = row.item ? `holding “${row.label}”` : row.label;
+  const phrase = (before: string | undefined, same: boolean) => row.period || row.item ? (same && before ? `${before} or ${row.item ? `“${row.label}”` : row.label}` : words) : undefined;
   if (request.level === "case") {
     const same = base.caseAttributeKey === key;
     const replaces = base.caseAttributeKey && !same ? base.caseAttributeKey : null;
@@ -1110,6 +1216,8 @@ export interface WholeLogCounts {
   steps: Map<string, Map<number, Map<string, number>>>;
   /** Date columns read as deadlines: cases that ended by and after their date. */
   due: Map<string, { by: number; after: number }>;
+  /** Round LM-C61: the columns read as lists, and their separators (the filtered views read them alike). */
+  lists: Map<string, string>;
 }
 
 /** Columns with more values than this are not kept (ids, free text: never compared). */
@@ -1199,7 +1307,8 @@ export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: reado
     const rows = dueDateRows(traces, entry);
     if (rows) due.set(`${entry.level}:${entry.key}`, { by: rows[0].cases, after: rows[1].cases });
   }
-  return { cases: traces.length, columns, steps: yield* stepCounts(traces, varying), due };
+  const lists = new Map(breakdowns.flatMap((entry) => entry.list ? [[`${entry.level}:${entry.key}`, entry.list.separator] as const] : []));
+  return { cases: traces.length, columns, steps: yield* stepCounts(traces, varying), due, lists };
 }
 
 /**
@@ -1216,8 +1325,15 @@ export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown
   const column = whole.columns.get(id);
   if (!column) return null;
   if (step !== null) {
-    if (row.band || row.period) return null;
+    if (row.band || row.period || row.item) return null;
     return whole.steps.get(entry.key)?.get(step)?.get(row.value) ?? 0;
+  }
+  // Round LM-C61: an item sums the values holding it (each case holds one list when the column is one per case).
+  if (row.item) {
+    if (!column.perCase) return null;
+    let sum = 0;
+    for (const [value, cases] of column.values) if (listParts(value, row.item.separator).includes(row.value)) sum += cases;
+    return sum;
   }
   if (!row.band && !row.period) return column.values.get(row.value) ?? 0;
   // A range or a period sums its values: exact only when each case has one.
@@ -1273,6 +1389,19 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
   return wholly(standOutSlices(traces, breakdowns, whole, activities, limit));
 }
 
+/** Round LM-C61: whether the `total` cases shown are exactly those of the whole log holding one of the list's items, or not holding it. */
+function listFiltered(entry: AttributeBreakdown, values: ReadonlyMap<string, number>, total: number, wholeTotal: number): boolean {
+  const { separator } = entry.list!;
+  const wholeOf = new Map<string, number>();
+  for (const [value, cases] of values) for (const item of listParts(value, separator)) wholeOf.set(item, (wholeOf.get(item) ?? 0) + cases);
+  const here = new Map(entry.values.map((row) => [row.value, row.cases]));
+  for (const [item, cases] of wholeOf) {
+    if (cases === total && here.get(item) === total) return true;
+    if (cases === wholeTotal - total && !here.has(item) && !entry.more) return true;
+  }
+  return false;
+}
+
 /** Round LM-C33: `standOuts` in slices (see slices.ts). */
 export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5): Slices<StandOut[]> {
   const total = traces.length;
@@ -1287,7 +1416,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
     if (error > 0 && Math.abs(gap) < 3 * error) return;
     found.push({ key, level, step, label, value, cases, share, wholeCases: wholeCount, wholeShare, row });
   };
-  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
+  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   // Round LM-C21: columns (and steps) whose values none of these cases has hold exactly the cases
   // left out: the filter left out (or kept) by that column. Its other values now hold all their cases
   // here, which says only that the filter worked ("Finance on Approve: 86% of these, 0% of the other
@@ -1302,10 +1431,13 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   for (const entry of breakdowns) {
     yield;
     const column = whole.columns.get(`${entry.level}:${entry.key}`);
-    if (column && column.perCase && entry.distinct < column.values.size && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.more) {
+    if (column && column.perCase && entry.distinct < column.values.size && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list && !entry.more) {
       const present = new Set(entry.values.map((row) => row.value));
       filteredBy(`${entry.level}:${entry.key}:`, column.values, (value) => present.has(value));
     }
+    // Round LM-C61: the cases shown are those holding one item (or holding it no longer): the filter was on this list,
+    // and its other items are rarer (or more common) by that alone ("urgent" kept: fewer cases hold "backend").
+    if (entry.list && column && column.perCase && listFiltered(entry, column.values, total, whole.cases)) continue;
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, row.cases, wholeCases(whole, entry, row), row);
   }
   // Each step of a column that changes within cases (which team did Approve).
@@ -1492,13 +1624,14 @@ export function* durationStandOutSlices(traces: readonly Trace[], breakdowns: re
     const item: DurationStandOut = { key, level, step, label, value, ...compared, row, ...(base !== all && among ? { among } : {}) };
     found.push(item); parts.set(item, part!); bases.set(item, base);
   };
-  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
+  const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`;
   for (const entry of breakdowns) {
     yield;
     // Round LM-C21: a column only some cases carry (one value per case, every value listed) is read
     // against the other cases that carry it.
     let base = all;
-    if ((entry.level === "case" || entry.perCase) && !entry.more && entry.values.length > 0 && entry.cases < all.length) {
+    // Round LM-C61: a list column's items share cases: read against all cases.
+    if ((entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && entry.cases < all.length) {
       const lists = entry.values.map((row) => rowDurations.get(row) ?? new Float64Array());
       const size = lists.reduce((sum, list) => sum + list.length, 0);
       if (size < all.length) {
@@ -1511,7 +1644,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], breakdowns: re
     for (const row of entry.values) consider(entry.key, entry.level, null, `${entry.key} ${valueWords(row)}`, row.band || row.period ? row.label : row.value, rowDurations.get(row), row, base, `with a ${entry.key}`);
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
-  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));
   const { byKey, withStep } = yield* stepDurations(traces, varying, measure);
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
     yield;
@@ -1531,7 +1664,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], breakdowns: re
   // approves) say one thing: the one with fewer cases is named.
   const complement = (item: DurationStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
-  const perCase = new Set(breakdowns.filter((entry) => entry.level === "case" || entry.perCase).map((entry) => `${entry.level}:${entry.key}`));
+  const perCase = new Set(breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
   return withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
     // A column read on one step (its first value there) or one value per case: no case has two of its values.
@@ -1711,7 +1844,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
 export function* waitStandOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
-  const perCase = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked);
+  const perCase = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked);
   const lookups = perCase.map((entry) => {
     const exact = new Map(entry.values.map((row, index) => [row.value, index]));
     const bands = entry.values[0].band ? entry.values.map((row) => row.band!) : null;
@@ -1732,7 +1865,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], breakdowns: readon
       return found;
     };
   });
-  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
+  const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.list).map((entry) => entry.key));
   if (perCase.length === 0 && varying.size === 0) return [];
   const varyingKeys = [...varying];
   const ROWS = 32;

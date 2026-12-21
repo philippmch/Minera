@@ -278,11 +278,11 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
         </select><small>{role.hint}</small></label>)}
       {stepsFromDates && milestones && <div className="filters-field csv-milestone-steps"><span>Steps from</span>
         <div className="csv-milestone-list">{milestones.dates.map(date => <label key={date.name} className="csv-carry-toggle"><input type="checkbox" checked={stepColumns.includes(date.name)}
-          onChange={event => setStepColumns(current => event.target.checked ? preview.names.filter(name => name === date.name || current.includes(name)) : current.filter(name => name !== date.name))} />{date.name}{stepColumns.includes(date.name) && shownSteps[stepColumns.indexOf(date.name)] !== date.name && <em> as “{shownSteps[stepColumns.indexOf(date.name)]}”</em>}</label>)}</div>
-        <small>each date filled in is a step named after its column</small></div>}
+          onChange={event => setStepColumns(current => event.target.checked ? preview.names.filter(name => name === date.name || current.includes(name)) : current.filter(name => name !== date.name))} />{date.name}{stepColumns.includes(date.name) && shownSteps[stepColumns.indexOf(date.name)] !== date.name && <em> as “{shownSteps[stepColumns.indexOf(date.name)]}”</em>}{date.notes && <em> (each entry a step)</em>}</label>)}</div>
+        <small>each date filled in is a step named after its column{milestones.dates.some(date => date.notes) ? "; a column of dated entries, a step for each entry by its author" : ""}</small></div>}
       {stepsFromDates && milestones && Object.keys(stepBy).length > 0 && <div className="filters-field csv-activity-carry csv-step-by"><span>Who did each step</span>
         <label className="csv-carry-toggle"><input type="checkbox" checked={ownBy} onChange={event => setOwnBy(event.target.checked)} />From its own column</label>
-        <small>{stepColumns.filter(step => stepBy[step]).map(step => `${shownSteps[stepColumns.indexOf(step)]} by ${stepBy[step]}`).join(", ")}{picked.resourceColumn && stepColumns.some(step => !stepBy[step]) ? `; the other${stepColumns.filter(step => !stepBy[step]).length === 1 ? "" : "s"} by ${picked.resourceColumn}` : ""}</small></div>}
+        <small>{stepColumns.filter(step => stepBy[step]).map(step => `${shownSteps[stepColumns.indexOf(step)]} by ${stepBy[step] === step ? "its author" : stepBy[step]}`).join(", ")}{picked.resourceColumn && stepColumns.some(step => !stepBy[step]) ? `; the other${stepColumns.filter(step => !stepBy[step]).length === 1 ? "" : "s"} by ${picked.resourceColumn}` : ""}</small></div>}
       {activity && !stepsFromDates && <label className="filters-field csv-activity-join"><span>Activity joined with</span>
         <select aria-label="Activity joined with" value={joinWith ?? ""} onChange={event => setSecond(event.target.value || undefined)}>
           <option value="">None</option>

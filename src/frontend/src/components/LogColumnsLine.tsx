@@ -33,7 +33,7 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   const own = steps?.length && stepBy ? steps.filter(step => stepBy[step]) : [];
   const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && !(steps?.length && (role.key === "activityColumn" || role.key === "timestampColumn")))
     .map(role => role.key === "resourceColumn" && own.length
-      ? `resource from ${own.map(step => `“${stepBy![step]}” for “${stepNames(steps!)[steps!.indexOf(step)]}”`).join(", ")}${stepResource && own.length < steps!.length ? ` and “${stepResource}” for the other steps` : ""}`
+      ? `resource from ${own.map(step => stepBy![step] === step ? `the author of each “${stepNames(steps!)[steps!.indexOf(step)]}”` : `“${stepBy![step]}” for “${stepNames(steps!)[steps!.indexOf(step)]}”`).join(", ")}${stepResource && own.length < steps!.length ? ` and “${stepResource}” for the other steps` : ""}`
       : `${role.label.toLowerCase()} from “${roles[role.key]}”`);
   if (steps?.length) {
     const listed = (items: readonly string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
