@@ -39,24 +39,31 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
 const field = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
 /**
- * The CSV text with one more column, `columns.name`, holding each row's date and time joined by a space (the date
- * alone when the time is empty, empty without a date). Every other field is written back as it was read.
+ * The CSV text with the date and time-of-day columns joined into one, `columns.name`, holding each row's date and
+ * time joined by a space (the date alone when the time is empty, empty without a date). Round LM-C37: the joined
+ * column takes the date column's place and the time column goes: the two said nothing the timestamp does not, and
+ * the opened log, its exports and its attribute lists carried all three. Every other field is written as it was read.
  */
 export function withDateTimeColumn(text: string, delimiter: string, columns: DateTimeColumns): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
   const header = csvHeaderNames(records[0], delimiter), date = header.indexOf(columns.date), time = header.indexOf(columns.time);
   if (date < 0 || time < 0) throw new Error(`The file has no "${date < 0 ? columns.date : columns.time}" column.`);
-  const lines = [`${records[0]}${delimiter}${field(columns.name, delimiter)}`];
+  const joined = (values: string[], cell: string) => {
+    values[date] = cell;
+    if (time < values.length) values.splice(time, 1);
+    return values.map(value => field(value, delimiter)).join(delimiter);
+  };
+  const lines = [joined(header, columns.name)];
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter), day = (values[date] ?? "").trim(), clock = (values[time] ?? "").trim();
-    lines.push(`${records[index]}${delimiter}${field(day ? clock ? `${day} ${clock}` : day : "", delimiter)}`);
+    lines.push(joined(values, day ? clock ? `${day} ${clock}` : day : ""));
   }
   return lines.join("\n") + "\n";
 }
 
 /**
- * The file with the joined date-and-time column added (read as UTF-8, or as
+ * The file with the date and time-of-day columns joined (read as UTF-8, or as
  * Windows-1252 when it is not UTF-8), a few megabytes at a time: round LM-C6
  * found the whole-file join of a 108 MB export holding the text three times
  * over (the file, its records, the joined lines), and a file of a few hundred

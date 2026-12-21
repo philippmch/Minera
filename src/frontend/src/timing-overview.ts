@@ -57,14 +57,20 @@ export interface DurationBucket { label: string; from: number; to: number; count
 
 const STEPS: [number, string][] = [[0, "0"], [60, "1 min"], [3600, "1 hour"], [86400, "1 day"], [7 * 86400, "1 week"], [30 * 86400, "30 days"], [91 * 86400, "3 months"], [365 * 86400, "1 year"]];
 
+// Round LM-C37: a log of dates (fines, hospital and ERP extracts) has whole days between its events: a case is done
+// the same day or takes days, so the minute and hour bands are always empty ("under 1 min" held its same-day cases).
+const DAY_STEPS = STEPS.filter(([from]) => from === 0 || from >= 86400);
+
 /**
  * Cases per human duration band (under a minute, a minute to an hour, …),
  * keeping only the bands from the first to the last one that has cases.
+ * On a log of dates (`dateOnly`) the bands start with "same day", then whole days.
  */
-export function durationBuckets(durations: readonly CaseDuration[]): DurationBucket[] {
-  const bands: DurationBucket[] = STEPS.map(([from, name], i) => {
-    const next = STEPS[i + 1];
-    const label = i === 0 ? `under ${next[1]}` : next ? `${name} – ${next[1]}` : `over ${name}`;
+export function durationBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] {
+  const steps = dateOnly ? DAY_STEPS : STEPS;
+  const bands: DurationBucket[] = steps.map(([from, name], i) => {
+    const next = steps[i + 1];
+    const label = i === 0 ? (dateOnly ? "same day" : `under ${next[1]}`) : next ? `${name} – ${next[1]}` : `over ${name}`;
     return { label, from, to: next ? next[0] : Infinity, count: 0 };
   });
   for (const d of durations) {
@@ -80,7 +86,7 @@ export function durationBuckets(durations: readonly CaseDuration[]): DurationBuc
   // longest show the spread instead.
   const peak = Math.max(...bands.map(b => b.count));
   if (durations.length >= 10 && peak > durations.length * 0.6) {
-    const even = evenBuckets(durations);
+    const even = evenBuckets(durations, dateOnly);
     if (even) return even;
   }
   return bands.slice(first, last + 1);
@@ -100,11 +106,13 @@ export function stepLabel(seconds: number, unitOf = seconds): string {
 }
 
 /** At most twelve bins of one round width from the shortest case to the longest; null when all take the same time. */
-function evenBuckets(durations: readonly CaseDuration[]): DurationBucket[] | null {
+function evenBuckets(durations: readonly CaseDuration[], dateOnly = false): DurationBucket[] | null {
   let min = Infinity, max = -Infinity;
   for (const d of durations) { if (d.seconds < min) min = d.seconds; if (d.seconds > max) max = d.seconds; }
   if (!(max > min)) return null;
-  const step = NICE_STEPS.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? NICE_STEPS[NICE_STEPS.length - 1];
+  // A log of dates in whole days at least ("0 hours – 6 hours" says nothing there).
+  const sizes = dateOnly ? NICE_STEPS.filter(size => size >= 86400) : NICE_STEPS;
+  const step = sizes.find(size => Math.floor(max / size) - Math.floor(min / size) + 1 <= 12) ?? sizes[sizes.length - 1];
   const start = Math.floor(min / step) * step;
   const bins = Math.floor(max / step) - Math.floor(min / step) + 1;
   const out: DurationBucket[] = Array.from({length: bins}, (_, i) => {
@@ -174,6 +182,19 @@ export function longDuration(seconds: number): string {
   const value = seconds / size;
   const shown = value >= 10 ? String(Math.round(value)) : String(Math.round(value * 10) / 10);
   return `${shown} ${name}${shown === "1" ? "" : "s"}`;
+}
+
+/**
+ * Round LM-C37: a duration on a log of dates, where events are whole days apart: in days below two weeks ("1 day",
+ * "1.8 days" for an average, not "24 hours" and "43 hours" beside "2 days"), "same day" for none, then as
+ * longDuration.
+ */
+export function dayDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "—";
+  if (seconds === 0) return "same day";
+  if (seconds >= 14 * 86400) return longDuration(seconds);
+  const days = seconds / 86400, shown = days >= 10 ? String(Math.round(days)) : String(Math.round(days * 10) / 10);
+  return shown === "0" ? "under a day" : `${shown} day${shown === "1" ? "" : "s"}`;
 }
 
 /**

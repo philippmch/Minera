@@ -160,7 +160,7 @@ export function CsvColumnPicker({file, disabled, onOpen, onCancel, guessed = fal
     <div className="query-actions">
       <button className="btn-open" disabled={disabled || "missing" in outcome} onClick={() => void open()}>Open log with these columns</button>
       {"missing" in outcome && <span role="status">{outcome.missing}</span>}
-      {combined && split && <span role="status">The dates in {split.date} and the times in {split.time} are joined into one timestamp.</span>}
+      {combined && split && <span role="status">The dates in {split.date} and the times in {split.time} are joined into one timestamp, “{split.name}”, which takes their place.</span>}
       {joining && <span role="alert">{joining}</span>}
       {onCancel && <button className="btn-ghost" onClick={onCancel}>Cancel</button>}
     </div>

@@ -69,10 +69,11 @@ describe("CSVs that keep the date and the time of day in two columns", () => {
     expect(csvNeedsColumnChoice(["case_id", "activity", "date", "time"], [["1", "A", "2024-01-13", "08:00"]])).toBe(true);
     expect(csvNeedsColumnChoice(["case_id", "activity", "timestamp"], [["1", "A", "2024-01-13 08:00"]])).toBe(false);
   });
-  it("adds the joined column and writes every other field back as read", () => {
+  it("joins the two columns in the date column's place and writes every other field back as read", () => {
     const columns = {date: "Datum", time: "Zeit", name: "Datum Zeit"};
     const text = "\ufeffFall;Datum;Zeit;Notiz\r\n1;13.01.2024;08:00;\"a; \"\"b\"\"\"\r\n\r\n2;14.01.2024;;x\r\n3;;09:00;y";
-    expect(withDateTimeColumn(text, ";", columns)).toBe("Fall;Datum;Zeit;Notiz;Datum Zeit\n1;13.01.2024;08:00;\"a; \"\"b\"\"\";13.01.2024 08:00\n2;14.01.2024;;x;14.01.2024\n3;;09:00;y;\n");
+    // Round LM-C37: the joined column takes the date column's place and the time column goes.
+    expect(withDateTimeColumn(text, ";", columns)).toBe("Fall;Datum Zeit;Notiz\n1;13.01.2024 08:00;\"a; \"\"b\"\"\"\n2;14.01.2024;x\n3;;y\n");
     expect(() => withDateTimeColumn("a;b\n1;2", ";", columns)).toThrow(/no "Datum" column/);
   });
 });

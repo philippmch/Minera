@@ -6,7 +6,7 @@ import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { clockText, clockZone, dataClock } from "../log-clock";
+import { dataClock, sentenceTime } from "../log-clock";
 import { caseEndingSlices } from "../open-cases";
 import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
@@ -532,7 +532,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         {!workingSetting.on && <small className="business-hours-note">Durations and waits below run on the calendar, nights and weekends included.</small>}
       </div>
     )}
-    {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => clockText(clock, time, "minute") + clockZone(clock, time)} duration={shownDuration} busy={busy}
+    {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} />}
     <section className="panel log-panel reveal">

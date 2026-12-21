@@ -12,7 +12,9 @@ describe("CSV columns a first-time user does not have to name (round KT)", () =>
     expect(csvNeedsColumnChoice(["case_id", "activity", "timestamp"])).toBe(false);
     expect(csvNeedsColumnChoice(["Case ID", "Activity", "Complete Timestamp", "Resource"])).toBe(false);
     expect(csvNeedsColumnChoice(["ref", "what", "when", "who"])).toBe(true);
-    expect(unresolvedCsvRoles(["Vorgang Nr.", "Tätigkeit", "Datum / Uhrzeit"])).toEqual(["caseColumn"]);
+    // Round LM-C37: "Vorgang Nr." is read as the case (a number of a thing a case follows).
+    expect(unresolvedCsvRoles(["Vorgang Nr.", "Tätigkeit", "Datum / Uhrzeit"])).toEqual([]);
+    expect(unresolvedCsvRoles(["Kundennummer", "Tätigkeit", "Datum / Uhrzeit"])).toEqual(["caseColumn"]);
   });
 
   it("reads dates in the usual spellings", () => {

@@ -16826,6 +16826,64 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C37, the import/filter/statistics/export line after LM-C36 (run
+beside MC), walked with Playwright (old and new app side by side) on German
+ERP exports written as Excel in Germany writes CSV ("Vorgang Nr.;Vorgang;
+Datum;Uhrzeit;Bearbeiter;Betrag", "Belegnummer;Vorgang;Buchungsdatum;...",
+"Beleg-Nr.;Tätigkeit;Belegdatum;..."), the LM-C36 ERP file, Road-Traffic-like
+fines (dates only) and a dates-only log whose last cases are cut off:
+
+- An export that numbers its cases opens without choosing columns by hand.
+  "Vorgang Nr." was no case name, so the bare "Vorgang" became the case and,
+  its own name taken, the activity was guessed from the values: "Uhrzeit"
+  (times of day are not dates), which the joined timestamp then used, so the
+  activity menu stayed empty and "Open log" disabled. "Belegnummer" beside
+  "Vorgang" was taken for the activity. A number or id of a thing a case
+  follows (`CASE_ID_NOUNS` + nr/no/num/nummer/number/id/key/ref, any
+  spacing or punctuation: "Vorgang Nr.", "Beleg-Nr.", "Auftrags-Nr.",
+  "Bestellnr", "Order ID", "Antragsnummer", "Incident ID"...) now comes after
+  the explicit case ids and before the bare nouns, ranked by noun (an order
+  before its invoice), so "Vorgang" is the step. A customer, article, staff
+  or material number is not taken.
+- A time-of-day column is neither the case nor the activity in the guess
+  from the values (`clock` in the column profile).
+- The joined timestamp takes the place of its two columns. A date column and
+  a time-of-day column joined into "Datum Uhrzeit" stayed in the log beside
+  it: the opened log, its CSV/Excel/XES downloads and its attribute lists
+  carried all three. `withDateTimeColumn` now writes the joined value in the
+  date column's place and drops the time column (each row written field by
+  field; 1M rows 1.6-1.8 -> 1.9-2.0 s, the file sent 23% smaller); the
+  picker says so. "Choose other columns" offers the joined column.
+- A log of dates says its times as dates and its durations in days. The
+  case-end notes (Event log and Timing) read "still running when the log
+  ends (2013-11-03 00:00 UTC)"; now "(2013-11-03)" when every time is at
+  midnight on the log's clock (`logDateOnly`, read off the parsed times;
+  `sentenceTime`). Timing's shortest band read "under 1 min" with empty
+  "1 min - 1 hour" and "1 hour - 1 day" bands: now "same day", then whole
+  days (`durationBuckets(durations, dateOnly)`; even bands step by days at
+  least), "N cases have all their events on the same day (duration 0: the
+  log records dates, not times of day)", and waits read "2 days / 1.8
+  days" instead of "2 days / 43 hours" (`dayDuration`). Working hours are
+  unchanged.
+
+Looked at, not changed: the Event log's compact "8.0d" durations on a log of
+dates (formatDuration is shared widely); seconds ":00" shown on times read
+from "HH:MM" cells.
+
+Checks: new `tests/usability-lmc37.test.ts` (names, the guess, the join, the
+dates-only notes, bands and durations); kz, lmc6 and kt expectations moved to
+the new join and the "Vorgang Nr." case; vitest 11,411 (one kt expectation
+updated after the run), tsc clean. Frontend only. Harness:
+`review-harness/round-lm-c37/round-lm-c37.tgz` (walk.js: picker, columns
+line, Event log and Timing text; repick.js: CSV download header and "Choose
+other columns"; generp2.py: ERP CSVs with id-style names; jbench.ts: the
+join old against new).
+
+Ideas for LM-C38: the Event log's breakdown durations in days on a log of
+dates; times read from "HH:MM" cells shown without ":00"; a due date or
+other second date column beside the joined one (splitDateTimeColumns takes
+the first date-only column).
+
 Round LM-C36, the import/filter/statistics/export line after LM-C35 (run
 beside MC), walked with Playwright on the LM-C33 order-to-cash CSV (130,000
 cases, 1,057,687 events), Road-Traffic-like fines (dates only) and a German

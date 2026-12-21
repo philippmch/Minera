@@ -1,8 +1,9 @@
 import { Fragment, useMemo, useState } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
-import { clockText, clockZone, dataClock } from "../log-clock";
+import { dayDuration, longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
+import { dataClock, sentenceTime } from "../log-clock";
+import { logDateOnly } from "../attribute-breakdown";
 import { caseEndingSlices, caseEndings, caseEndWords } from "../open-cases";
 import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
@@ -38,10 +39,13 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C8: durations in working hours; LM-C9: the setting is shared with the Process map.
   const [working, setWorking] = useWorkingHours();
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
+  // Round LM-C37: a log of dates says its case-end times as dates ("2013-12-25", not "2013-12-25 00:00 UTC"), its
+  // durations in days and its shortest band "same day".
+  const dateOnly = useMemo(() => load.status === "ready" && logDateOnly(traces, clock), [load.status, traces, clock]);
   // The schedule in effect (null: calendar time), read on the log's own clock.
   const schedule = useMemo(() => workingSchedule(working, clock), [working, clock]);
   const measure: Measure = schedule?.measure ?? calendarSeconds;
-  const shown = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : longDuration(seconds);
+  const shown = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
   const startSource = useMemo(() => findStartSource(traces), [traces]);
   const durations = useMemo(() => startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, measure) : caseDurations(traces, measure), [traces, startSource, measure]);
   const steps = useMemo(() => startSource ? stepTiming(data, traces, startSource, 8, measure) : null, [data, traces, startSource, measure]);
@@ -51,7 +55,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
-  const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations), [durations, schedule]);
+  const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly), [durations, schedule, dateOnly]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
   const waits = steps ? steps.waits : serverWaits;
@@ -104,8 +108,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         <div><strong title={`${Math.round(summary.mean)} s`}>{shown(summary.mean)}</strong><span className="timing-caption">average</span></div>
         <div><strong title={`${Math.round(summary.max)} s`}>{shown(summary.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
-      {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events at the same moment (duration 0), often cases with a single event.</p>}
-      {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => clockText(clock, time, "minute") + clockZone(clock, time)} busy={busy} onFilter={onFilterCases}
+      {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}, often cases with a single event.</p>}
+      {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
     </>}

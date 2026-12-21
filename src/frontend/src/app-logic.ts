@@ -433,8 +433,18 @@ export type CsvRoleColumns = {caseColumn?: string; activityColumn?: string; time
 // before a bare noun, and "Vorgang" last: an ERP export's "Auftragsnummer"
 // beside "Vorgang" holds the orders, "Vorgang" their steps (it was taken
 // for the case, and the plant column for the activity).
+// Round LM-C37: any other number or id of a thing a case follows ("Vorgang Nr.", "Belegnummer", "Auftrags-Nr.",
+// "Order ID", "Bestellnr"), by noun in this order, comes before the bare nouns: "Vorgang Nr." beside "Vorgang" was
+// left for the bare "Vorgang", which became the case, and a time of day the activity.
+const CASE_ID_NAMES = "<case number or id>";
+const CASE_ID_NOUNS = ["vorgang", "auftrag", "bestellung", "bestell", "purchaseorder", "salesorder", "order", "ticket", "fall", "case", "antrag", "application",
+  "schaden", "claim", "meldung", "notification", "incident", "request", "anfrage", "dossier", "akte", "zaak", "caso", "instance", "trace", "beleg",
+  "document", "rechnung", "invoice", "lieferung", "delivery"];
+const CASE_ID_SUFFIX = "s?(?:nr|no|num|nummer|number|id|ident|key|ref|referenz|reference)";
+const CASE_ID_PATTERNS = CASE_ID_NOUNS.map(noun => new RegExp(`^${noun}${CASE_ID_SUFFIX}$`));
+
 const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
-  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fallid", "fallnummer", "vorgangsid", "vorgangsnummer", "aktenzeichen", "auftragsnummer", "ticketid", "ticketnummer", "zaakid", "idcaso", "idcas", "fall", "akte", "auftrag", "ticket", "zaak", "caso", "cas", "dossier", "vorgang"]},
+  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fallid", "fallnummer", "vorgangsid", "vorgangsnummer", "aktenzeichen", "auftragsnummer", "ticketid", "ticketnummer", "zaakid", "idcaso", "idcas", CASE_ID_NAMES, "fall", "akte", "auftrag", "ticket", "zaak", "caso", "cas", "dossier", "vorgang"]},
   {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation", "aktivitat", "tatigkeit", "ereignis", "schritt", "vorgangsschritt", "activiteit", "actividad", "activite", "vorgang"]},
   {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime", "zeitstempel", "zeitpunkt", "datumuhrzeit", "erfasstam", "erstelltam", "datum", "tijdstempel", "tijdstip", "fechahora", "fecha", "horodatage", "dateheure"]},
   {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "userid", "performer", "performedby", "executedby", "handledby", "doneby", "assignee", "assignedto", "owner", "operator", "worker", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "sachbearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur"]},
@@ -460,7 +470,9 @@ export function suggestCsvColumns(names: readonly string[]): CsvRoleColumns {
   for (const {role, native, common} of CSV_ROLE_NAMES) {
     if (native.some(name => names.includes(name))) continue;
     for (const wanted of common) {
-      const match = names.find(name => !taken.has(name) && normalize(name) === wanted);
+      const match = wanted === CASE_ID_NAMES
+        ? CASE_ID_PATTERNS.map(pattern => names.find(name => !taken.has(name) && pattern.test(normalize(name)))).find(name => name !== undefined)
+        : names.find(name => !taken.has(name) && normalize(name) === wanted);
       if (match !== undefined) { result[role] = match; taken.add(match); break; }
     }
   }

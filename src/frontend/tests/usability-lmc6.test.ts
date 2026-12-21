@@ -68,7 +68,8 @@ describe("date and time joined piece by piece (round LM-C6)", () => {
     const columns = { date: "Day", time: "Time", name: "Day Time" };
     const streamed = await (await fileWithDateTimeColumn(new File([text], "big.csv"), ";", columns)).text();
     expect(streamed).toBe(withDateTimeColumn(text, ";", columns));
-    expect(streamed.split("\n")[1]).toBe('O0;Step 0;01.02.2023;00:15:00;"note; 0";01.02.2023 00:15:00');
+    // Round LM-C37: the joined time in the date column's place, the time column gone.
+    expect(streamed.split("\n")[1]).toBe('O0;Step 0;01.02.2023 00:15:00;"note; 0"');
   });
   it("reads a Windows-1252 export without one string of the whole file", async () => {
     const bytes = new Uint8Array([...new TextEncoder().encode("Fall;Aktivit"), 0xe4, ...new TextEncoder().encode("t\n1;Pr"), 0xfc, ...new TextEncoder().encode("fen\n")]);

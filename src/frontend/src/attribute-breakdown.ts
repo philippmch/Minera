@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { clockWall, logClock, parseInstant } from "./log-clock";
+import { clockWall, logClock, parseInstant, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
@@ -1892,4 +1892,32 @@ export function stepStandOutTable(items: readonly StepStandOut[]): SheetTable {
     rows: items.map((item) => [withAlso(item), item.cases, item.median / 3600, item.others, item.othersMedian / 3600, item.median > item.othersMedian ? "longer" : "shorter",
       item.among ? `the other cases ${item.among}` : "the other cases"]),
   };
+}
+
+const DAY_MS = 86_400_000;
+const dateOnlyLogs = new WeakMap<readonly Trace[], boolean>();
+
+/**
+ * Round LM-C37: whether every readable time of the cases falls at midnight on
+ * the log's own clock: a log of dates (fines, hospital and ERP extracts). Read
+ * off the parsed times (eventTimes), so after the Event log it costs a pass
+ * over numbers; a log with times of day stops at its first one.
+ */
+export function logDateOnly(traces: readonly Trace[], clock: LogClock): boolean {
+  const known = dateOnlyLogs.get(traces);
+  if (known !== undefined) return known;
+  let any = false, dateOnly = true;
+  outer: for (const trace of traces) {
+    const at = eventTimes(trace);
+    for (let index = 0; index < at.length; index++) {
+      const time = at[index];
+      if (Number.isNaN(time)) continue;
+      const wall = clock.utc ? time : clockWall(clock, time).getTime();
+      if (((wall % DAY_MS) + DAY_MS) % DAY_MS !== 0) { dateOnly = false; break outer; }
+      any = true;
+    }
+  }
+  const result = any && dateOnly;
+  dateOnlyLogs.set(traces, result);
+  return result;
 }

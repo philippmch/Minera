@@ -168,6 +168,16 @@ export function clockText(clock: LogClock, time: number, unit: "second" | "minut
   return wall.toISOString().slice(0, unit === "minute" ? 16 : 19).replace("T", " ");
 }
 
+/**
+ * Round LM-C37: a moment for a sentence, on the log's clock to the minute with its zone ("2013-12-25 14:05 UTC"),
+ * or, on a log of dates (`dateOnly`, see logDateOnly), the date alone at midnight ("2013-12-25", not
+ * "2013-12-25 00:00 UTC").
+ */
+export function sentenceTime(clock: LogClock, time: number, dateOnly = false): string {
+  if (dateOnly && clockWall(clock, time).getTime() % 86_400_000 === 0) return clockDay(clock, time);
+  return clockText(clock, time, "minute") + clockZone(clock, time);
+}
+
 /** The zone after a time: " UTC" or " +01:00" (the offset at that instant). */
 export function clockZone(clock: LogClock, time: number): string {
   return clock.utc ? " UTC" : ` ${offsetText(clockOffset(clock, time))}`;

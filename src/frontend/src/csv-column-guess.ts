@@ -1,5 +1,5 @@
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
-import {excelSerialColumn, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
+import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 
 const DATE_LIKE = [
@@ -14,7 +14,7 @@ export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern 
 
 const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
 
-type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; nested: number};
+type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; nested: number; clock: number};
 
 // A list or map written as text ("[a, b]", "{k: v}", as Parquet and JSON columns open): never a case or an activity.
 const NESTED = /^(\[.*\]|\{.*\})$/s;
@@ -32,6 +32,7 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
       meanLength: values.length ? values.reduce((sum, value) => sum + value.length, 0) / values.length : 0,
       runs,
       nested: values.filter(value => NESTED.test(value)).length,
+      clock: values.filter(looksLikeTimeOfDay).length,
     };
   });
 }
@@ -82,7 +83,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     guess.timestampColumn ??= free().find(column => /^Column \d+$/.test(column.name) && unixTimeUnit(rows, column.index) !== null)?.name;
   }
   // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
-  const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5);
+  // Round LM-C37: nor is a time of day ("04:05", the "Uhrzeit" beside an ERP export's "Datum") a case or an activity.
+  const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5 && column.clock < column.filled * 0.5);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
     const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1);
