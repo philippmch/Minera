@@ -1,4 +1,5 @@
-import type { QueryEngine } from "./log-query";
+import type { QueryCell, QueryEngine } from "./log-query";
+import { stepSpelling } from "./step-names";
 
 /** The event table columns that hold each log role, read from the column names alone. */
 export interface QueryRoles { case?: string; activity?: string; timestamp?: string; resource?: string; }
@@ -10,10 +11,13 @@ const ROLE_NAMES: Array<[keyof QueryRoles, string[], RegExp]> = [
   ["resource", ["org:resource", "resource"], /^(resource|user( ?name)?|performer|originator|employee|agent|actor|ressource|bearbeiter|mitarbeiter)$/i],
 ];
 
-/** Finds the case, activity, timestamp and resource columns: XES names first, then common CSV headers such as "Case ID". */
-export function queryRoles(columns: readonly string[], hidden?: string): QueryRoles {
+/** Finds the case, activity, timestamp and resource columns: those the log was opened with, XES names, then common CSV headers such as "Case ID". */
+export function queryRoles(columns: readonly string[], hidden?: string, known?: Partial<Record<keyof QueryRoles, string>>): QueryRoles {
   const roles: QueryRoles = {}; const taken = new Set<string>(hidden ? [hidden] : []);
+  // Round LM-C47: the columns the log was opened with come first ("Auftrag", "Beginn"), when the table has them.
+  for (const [role] of ROLE_NAMES) { const name = known?.[role]; if (name && columns.includes(name) && !taken.has(name)) { roles[role] = name; taken.add(name); } }
   for (const [role, exact, pattern] of ROLE_NAMES) {
+    if (roles[role] !== undefined) continue;
     const name = exact.find(candidate => columns.includes(candidate) && !taken.has(candidate))
       ?? columns.find(candidate => !taken.has(candidate) && pattern.test(candidate.replace(/[_:.-]+/g, " ").trim()));
     if (name !== undefined) { roles[role] = name; taken.add(name); }
@@ -69,4 +73,71 @@ export function readableCell(value: unknown, fallback: (value: never) => string)
 export function queryLogName(dataset: string | undefined, extension: "xes" | "json"): string {
   const base = (dataset ?? "").replace(/\.(xes|csv|json|gz|xes\.gz|csv\.gz)$/i, "").replace(/\.(xes|csv)$/i, "").trim();
   return `${base || "log"} - query.${extension}`;
+}
+
+/** Round LM-C47: a value of a column as the value list shows it, with the cases (or events) that hold it. */
+export interface QueryValue { value: string | number | boolean | null; text: string; count: number; }
+
+/** Round LM-C47: the columns whose values the "Keep cases where" row offers: not the event index, case id or times. */
+export function valueColumns(columns: readonly string[], roles: QueryRoles, indexColumn: string): string[] {
+  const timeLike = (name: string) => ["time:timestamp", "start_timestamp", "time:start"].includes(name) || TIME_NAME.test(name.replace(/[_:.-]+/g, " ").trim()) || ROLE_NAMES[2][2].test(name.replace(/[_:.-]+/g, " ").trim());
+  return columns.filter((name) => name !== indexColumn && name !== roles.case && name !== roles.timestamp && !timeLike(name));
+}
+// A step's start or end time ("Beginn", "start_time"): each of its values is its own moment, nothing to pick from.
+const TIME_NAME = /^(start|begin|beginn|end|ende|started|ended|finished)( ?(time|timestamp|date|zeit|datum|at))?$|^time ?start$/i;
+
+/** Round LM-C47: every value of a column with the cases holding it (events without a case column), most first. */
+export function columnValuesSql(roles: QueryRoles, table: string, column: string): string {
+  const count = roles.case ? `COUNT(DISTINCT ${quoteName(roles.case)})` : "COUNT(*)";
+  return `SELECT ${quoteName(column)} AS value, ${count} AS ${roles.case ? "cases" : "events"}\nFROM ${quoteName(table)}\nGROUP BY 1\nORDER BY 2 DESC, 1`;
+}
+
+/** Round LM-C47: the value list read from that query's rows (lists and records, which no filter compares, left out). */
+export function queryValues(rows: readonly (readonly QueryCell[])[]): QueryValue[] {
+  const values: QueryValue[] = [];
+  for (const [value, count] of rows) {
+    if (value !== null && typeof value === "object") continue;
+    values.push({ value, text: value === null ? "(empty)" : readableCell(value, String), count: Number(count) || 0 });
+  }
+  return values;
+}
+
+/** Round LM-C47: a value as an SQL literal: text quoted, numbers as they are, true/false as the engine writes them. */
+export function sqlLiteral(value: string | number | boolean, engine: QueryEngine): string {
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return engine === "sqlite" ? (value ? "1" : "0") : value ? "TRUE" : "FALSE";
+  return quoteText(value);
+}
+
+/**
+ * Round LM-C47: every event of the cases where the column holds one of the values (or none of them), a result that
+ * opens as a new log; without a case column, the events themselves. An empty value is matched by IS NULL.
+ */
+export function casesWithValuesSql(roles: QueryRoles, table: string, engine: QueryEngine, column: string, values: readonly (string | number | boolean | null)[], without = false): string | null {
+  if (!values.length) return null;
+  const col = quoteName(column), given = values.filter((value): value is string | number | boolean => value !== null);
+  const tests = [...(given.length ? [given.length === 1 ? `${col} = ${sqlLiteral(given[0], engine)}` : `${col} IN (${given.map((value) => sqlLiteral(value, engine)).join(", ")})`] : []),
+    ...(given.length < values.length ? [`${col} IS NULL`] : [])];
+  const test = tests.join(" OR ");
+  if (!roles.case) return `SELECT *\nFROM ${quoteName(table)}\nWHERE ${without ? `NOT (${test})` : test}`;
+  const c = quoteName(roles.case);
+  return `SELECT *\nFROM ${quoteName(table)}\nWHERE ${c} ${without ? "NOT IN" : "IN"} (SELECT ${c} FROM ${quoteName(table)} WHERE ${test})`;
+}
+
+/**
+ * Round LM-C47: the other values that look like the picked one written differently ("nord", "NORD" beside "Nord"),
+ * compared as the lookalike notes compare values; numbers, dates and empty cells are never alike.
+ */
+export function valueLookalikes(values: readonly QueryValue[], picked: QueryValue | undefined): QueryValue[] {
+  const plain = (value: QueryValue) => typeof value.value === "string" && !/^[\s\d.,:;+\-/T]*$/u.test(value.value);
+  if (!picked || !plain(picked)) return [];
+  const key = stepSpelling(picked.value as string);
+  return values.filter((value) => value !== picked && plain(value) && stepSpelling(value.value as string) === key);
+}
+
+/** Round LM-C47: the roles the open log was read with (its source selectors), for `queryRoles`. */
+export function sessionQueryRoles(data: { active_source?: { source_selectors?: Partial<Record<string, unknown>> } } | null | undefined): Partial<Record<keyof QueryRoles, string>> {
+  const selectors = data?.active_source?.source_selectors ?? {};
+  const text = (key: string) => { const value = selectors[key]; return typeof value === "string" && value.trim() !== "" ? value : undefined; };
+  return { case: text("case_id_key"), activity: text("activity_key"), timestamp: text("timestamp_key"), resource: text("resource_key") };
 }

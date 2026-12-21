@@ -11,6 +11,8 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
   const [minimum, setMinimum] = useState(strong);
   useEffect(() => setMinimum(strong), [strong]);
   const layout = useMemo(() => modelGraphLayout(graph, style, minimum, selected), [graph, style, minimum, selected]);
+  // Round LM-C47: a tie's tooltip names its ends ("Huber → Kaya"), not their ids ("r3 → r5").
+  const names = useMemo(() => new Map(graph.nodes.map(node => [node.id, oneLine(node.label)])), [graph]);
   const [view, setView] = useState(layout.fit);
   const svg = useRef<SVGSVGElement>(null);
   const pan = useRef<{ x: number; y: number } | null>(null);
@@ -48,9 +50,9 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
         onPointerMove={event => { const p = pan.current; if (!p) return; const rect = event.currentTarget.getBoundingClientRect(); if (!rect.width) return; setView(current => ({...current,x:current.x-(event.clientX-p.x)*current.w/rect.width,y:current.y-(event.clientY-p.y)*current.w/rect.width})); pan.current = {x:event.clientX,y:event.clientY}; }}
         onPointerUp={() => {pan.current=null;}} onPointerCancel={() => {pan.current=null;}} onDoubleClick={() => setView(layout.fit)}>
         <defs><marker id={arrow} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 Z" fill="currentColor" /></marker></defs>
-        {layout.edges.map(edge => <g key={edge.id} className={edge.value < 0 ? "model-graph-edge negative" : "model-graph-edge"}><title>{edge.source} → {edge.target}: {edge.label}</title><path d={edge.path} fill="none" strokeWidth={edge.width} markerEnd={edge.directed ? `url(#${arrow})` : undefined} /><text x={edge.x} y={edge.y} textAnchor="middle">{shorten(oneLine(edge.label), 32)}</text></g>)}
+        {layout.edges.map(edge => <g key={edge.id} className={edge.value < 0 ? "model-graph-edge negative" : "model-graph-edge"}><title>{`${names.get(edge.source) ?? edge.source} → ${names.get(edge.target) ?? edge.target}: ${edge.label}`}</title><path d={edge.path} fill="none" strokeWidth={edge.width} markerEnd={edge.directed ? `url(#${arrow})` : undefined} /><text x={edge.x} y={edge.y} textAnchor="middle">{shorten(oneLine(edge.label), 32)}</text></g>)}
         {layout.nodes.map(node => <g key={node.id} role={onSelect ? "button" : undefined} tabIndex={onSelect ? 0 : undefined} aria-label={`${node.id}: ${node.label}`} className={`model-graph-node${selected === node.id ? " selected" : ""}${node.outsideRoot ? " outside-root" : ""}`} onClick={() => onSelect?.(node.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") {event.preventDefault();onSelect?.(node.id);} }}>
-          <title>{node.id}: {oneLine(node.label)}{node.detail ? ` — ${node.detail}` : ""}</title>
+          <title>{`${oneLine(node.label)}${node.detail ? ` — ${node.detail}` : ""}`}</title>
           <rect x={node.x-node.w/2} y={node.y-node.h/2} width={node.w} height={node.h} rx={style === "network" ? 32 : 8} />
           {node.start && <path className="model-graph-boundary" d={`M ${node.x-node.w/2-18} ${node.y} L ${node.x-node.w/2-4} ${node.y} M ${node.x-node.w/2-9} ${node.y-4} L ${node.x-node.w/2-4} ${node.y} L ${node.x-node.w/2-9} ${node.y+4}`} />}
           {node.end && <rect className="model-graph-end" x={node.x-node.w/2+5} y={node.y-node.h/2+5} width={node.w-10} height={node.h-10} rx={5} />}

@@ -80,6 +80,8 @@ import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
 import { BehaviorAnalysis } from "./components/BehaviorAnalysis";
 import { loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
+import type { Trace } from "./types";
+import { networkTieText, type NetworkTieCases } from "./social-network-options";
 import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart, likelyStartColumn } from "./start-durations";
 import { ActivityTable } from "./components/ActivityTable";
 import { Landing, MiningStatusBar } from "./components/Landing";
@@ -1078,13 +1080,18 @@ export default function App() {
       applyFilters(filters);
       return;
     }
+    keepCasesWhere((trace) => trace.events.some((event) => event.resource === name), keep, `cases “${name}” worked on`);
+  };
+  // Round LM-C45/C47: the cases that pass a test on their events, kept or left out by id (the test read on the loaded cases).
+  const keepCasesWhere = (test: (trace: Trace) => boolean, keep: boolean, text: string) => {
+    if (!source || !data) return;
     const shown = data, ticket = sourceGate.current.issue();
     setMining(true); setError(null);
-    setMiningLabel(`Finding the cases “${name}” worked on…`);
+    setMiningLabel(`Finding the ${text}…`);
     loadTraces(shown).then(() => {
       if (!sourceGate.current.accepts(ticket)) return;
-      const ids = loadedTraces(traceLoad(shown)).filter((trace) => trace.events.some((event) => event.resource === name)).map((trace) => trace.case_id);
-      filterCases(ids, keep, `cases “${name}” worked on`);
+      const ids = loadedTraces(traceLoad(shown)).filter(test).map((trace) => trace.case_id);
+      filterCases(ids, keep, text);
     }, (cause: unknown) => {
       if (!sourceGate.current.accepts(ticket)) return;
       setMining(false);
@@ -1098,6 +1105,13 @@ export default function App() {
     const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), ...handoverCaseFilters(appliedFilters, from, to, keep)};
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
+  };
+
+  // Round LM-C47: the cases a tie of the social network stands for: a handover (as a handover row keeps them), or two
+  // people who both worked on the case (by id).
+  const keepNetworkTie = (kind: NetworkTieCases, from: string, to: string, keep: boolean) => {
+    if (kind === "handover") { keepHandover(from, to, keep); return; }
+    keepCasesWhere((trace) => trace.events.some((event) => event.resource === from) && trace.events.some((event) => event.resource === to), keep, networkTieText(kind, from, to));
   };
 
   useEffect(() => {
@@ -1773,7 +1787,7 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} />
         </main>
       )}
       {shownTab === "embeddings" && (

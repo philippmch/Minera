@@ -17007,6 +17007,62 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C47, the import/filter/statistics/export line after LM-C46 (run
+beside ME), walked with Playwright on LM-C45's 2,000 orders (messy45.csv
+and messy45.xes: a Bearbeiter per step, Region written "Nord", "nord",
+"NORD"):
+
+- The social network's ties keep or leave out the cases they stand for.
+  The Resources view's "Social network discovery" listed "Huber → Kaya" and
+  "Huber · Kaya" with no way to look at those cases. Each tie's row has Keep
+  and Leave out where the metric says something a case filter can pick
+  (`networkTieCases`): a handover without distance decay keeps the cases
+  where work went from one to the other (the handover filter of LM-C46:
+  297 of 2,000, as the source counts), working together keeps the cases
+  both people worked on (by id: 752 of 2,000, as the source counts; "only
+  cases “Huber” and “Kaya” both worked on"). Subcontracting, joint
+  activities, a decayed handover and a resource field other than the log's
+  own offer none, nor do names the Resources view does not list.
+- Picking a person (on the graph or a name in the table) lists their ties
+  in words, strongest first ("← “Kaya” 0.04534 · → “Kaya” 0.04475 · …"),
+  shows only their ties in the table ("The ties of “Huber” (9 of 25)" with
+  "Show every tie") and has "Keep the cases “Huber” worked on" / "Leave them
+  out" (the Resources row's action); it used to say "9 incident native
+  entries". A node reads "9 ties" instead of "resource 3", a tie's tooltip
+  names both people instead of "r3 → r5" (and SVG titles are one string,
+  so they render), and the weights are said once: "A weight is the tie's
+  share of all handovers: 4.53% of them went from “Kaya” to “Huber”" (for
+  working together: the share of the cases both worked on; not when the
+  metric is normalized again). Case and event counts get thousands
+  separators.
+- The Query page has "Keep cases where [column] is / is never [value]
+  (cases)": picking a column lists its values with the cases holding each
+  (one GROUP BY on the session's SQLite table, ~0.13 s), and "Show these
+  cases" writes and runs `… WHERE "Auftrag" IN (SELECT "Auftrag" … WHERE
+  "Region" = 'Nord')`, which opens as a new log as before. When the picked
+  value looks like others written differently it says so ("“Nord” seems to
+  be written in other ways too: “nord” (40 cases), “NORD” (11 cases)") with
+  "Match those too" (on by default; the SQL then reads `IN ('Nord',
+  'nord', 'NORD')`: 685 cases, as the source counts). Numbers stay numbers
+  in the SQL, an empty value is matched by IS NULL, and the case id, the
+  time columns ("Beginn", "Ende", start timestamps) and the event index
+  are not offered.
+- The Query page's case, step, time and resource columns now come from
+  the columns the log was opened with (`sessionQueryRoles`) before the
+  name guesses, so a German CSV ("Auftrag;Tätigkeit;Beginn;Ende") gets the
+  ready-made questions and case-level filters it lacked.
+
+Checks: new `tests/usability-lmc47.test.ts`; vitest and tsc. No C++
+change, so no native build or fixture replay. Harness:
+`review-harness/round-lm-c47/round-lm-c47.tgz` (walk47.js on the CSV and
+the XES: handover tie Keep, a picked person's ties and Leave out, working
+together Keep, subcontracting without Keep, the Query page's Region values,
+lookalikes, Show these cases, Open as a new log).
+
+Ideas for LM-C48: a time frame on the Query page ("Keep cases that start
+between"); Keep / Leave out on the Process map's resource-coloured views or
+the dotted chart's legend.
+
 Round LM-C46, the import/filter/statistics/export line after LM-C45 (run
 beside ME), walked with Playwright on LM-C45's 2,000 orders (messy45.csv
 and messy45.xes: a Bearbeiter per step, so 5,468 handovers between people

@@ -10,7 +10,8 @@ import { LLM_PROVIDERS,requestLlmStatus,type LlmProvider,type LlmRuntimeStatus }
 import { explainQueryError,requestLogQuerySchema,requestLogQuery,requestQueryFilter,generateLogSql,queryPrompt,queryCellText,downloadQueryBlob,type LogQuerySchema,type LogQueryResult,type QueryEngine } from "../log-query";
 import { downloadModelJson } from "../model-view-data";
 import type {MiningInputOptions} from "../active-mining-source";
-import {queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName} from "../query-starters";
+import {QueryValueStarter} from "./QueryValueStarter";
+import {sessionQueryRoles,queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName} from "../query-starters";
 
 export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mining,onOpenFiltered}:{data?:MineraExport|null;sourceId?:string;dataset?:string;sourceOptions?:MiningInputOptions;available:boolean;mining:boolean;onOpenFiltered:(file:File,options?:MiningInputOptions)=>void}){
  const [schema,setSchema]=useState<LogQuerySchema|null>(null);const [status,setStatus]=useState<LlmRuntimeStatus|null>(null);const [engine,setEngine]=useState<QueryEngine>("sqlite");
@@ -39,7 +40,7 @@ export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mi
  const configured=providerCallConfigured(status,provider,overrides);
  // A ready-made question sets the SQL first and runs once the editor shows it, so the run and the text always agree.
  useEffect(()=>{if(starter!==null&&starter===sql){setStarter(null);void run("query");}},[starter,sql]);
- const table=queryDraft.preview.table??"dataframe";const roles=schema?queryRoles(schema.columns,schema.event_index_column):{};const starters=schema?starterQuestions(roles,table,engine,schema.event_index_column):[];
+ const table=queryDraft.preview.table??"dataframe";const roles=schema?queryRoles(schema.columns,schema.event_index_column,sessionQueryRoles(data)):{};const starters=schema?starterQuestions(roles,table,engine,schema.event_index_column):[];
  const activityNames=(data?.activities??[]).map(item=>item.name).filter(Boolean);const chosenActivity=activityNames.includes(caseActivity)?caseActivity:activityNames[0]??"";
  const ask=(next:string|null)=>{if(!next||disabled||queryDraft.exact)return;cancelCall();setSql(next);setStarter(next);};
  const insertColumn=(name:string)=>{const area=sqlInput.current;const text=quoteName(name);cancelCall();setResult(null);if(!area){setSql(value=>`${value}${text}`);return;}const start=area.selectionStart??sql.length,end=area.selectionEnd??start;setSql(sql.slice(0,start)+text+sql.slice(end));requestAnimationFrame(()=>{area.focus();area.setSelectionRange(start+text.length,start+text.length);});};
@@ -53,6 +54,7 @@ export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mi
    {schema&&!queryDraft.exact&&<div className="query-starters">
     {starters.length>0&&<div className="query-starter-row"><span>Ask</span>{starters.map(item=><button key={item.id} type="button" className="btn-ghost" onClick={()=>ask(item.sql)}>{item.label}</button>)}</div>}
     {roles.case&&roles.activity&&activityNames.length>0&&<div className="query-starter-row"><span>Keep cases that</span><select aria-label="Contain or lack" value={caseWithout?"without":"with"} onChange={event=>setCaseWithout(event.target.value==="without")}><option value="with">contain</option><option value="without">never contain</option></select><select aria-label="Activity" value={chosenActivity} onChange={event=>setCaseActivity(event.target.value)}>{activityNames.map(name=><option key={name} value={name}>{name}</option>)}</select><button type="button" className="btn-ghost" onClick={()=>ask(casesWithActivitySql(roles,table,chosenActivity,caseWithout))}>Show these cases</button></div>}
+    <QueryValueStarter schema={schema} engine={engine} roles={roles} table={table} disabled={disabled} onAsk={ask}/>
     {roles.case&&roles.timestamp&&<div className="query-starter-row"><span>Keep cases that take longer than</span><input aria-label="Days" type="number" min="0" step="any" value={minimumDays} onChange={event=>setMinimumDays(event.target.value)}/><span>days</span><button type="button" className="btn-ghost" disabled={minimumDays.trim()===""||!Number.isFinite(Number(minimumDays))} onClick={()=>ask(longCasesSql(roles,table,engine,Number(minimumDays)))}>Show these cases</button></div>}
    </div>}
    {schema&&<div className="query-columns"><span>Columns (click to insert)</span>{schema.columns.filter(name=>name!==schema.event_index_column).map(name=><button key={name} type="button" className="query-column" onClick={()=>insertColumn(name)}>{name}</button>)}</div>}

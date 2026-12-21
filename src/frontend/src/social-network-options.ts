@@ -35,3 +35,36 @@ export function socialNetworkOptions(settings:SocialNetworkSettings):Organizatio
   }
   return options;
 }
+
+/**
+ * Round LM-C47: what a tie of the built network stands for in the cases, when the filters can keep or leave those
+ * cases out: "handover" (work went straight from one person to the other: the handover metric without distance
+ * decay, as the Resources view's handovers and the handover filter count it), "together" (both worked on the case),
+ * or null (subcontracting, joint activities and decayed handovers weigh what no case filter can pick; a resource
+ * field other than the log's own names other people than the filters see).
+ */
+export type NetworkTieCases = "handover" | "together";
+export function networkTieCases(settings:SocialNetworkSettings,resourceKey?:string):NetworkTieCases|null {
+  if (settings.resource.trim()!==(resourceKey ?? DEFAULT_SOCIAL_NETWORK.resource)) return null;
+  if (settings.variant.endsWith("_pandas") && settings.caseId.trim()!==DEFAULT_SOCIAL_NETWORK.caseId) return null;
+  if (settings.variant==="handover" || settings.variant==="handover_pandas") return Number(settings.beta)===0 ? "handover" : null;
+  if (settings.variant==="working_together" || settings.variant==="working_together_pandas") return "together";
+  return null;
+}
+/** Round LM-C47: the cases a tie stands for, in words ("cases where work went from “Huber” to “Kaya”"). */
+export function networkTieText(kind:NetworkTieCases,from:string,to:string):string {
+  if (kind==="together") return `cases “${from}” and “${to}” both worked on`;
+  return from===to ? `cases where “${from}” did two steps in a row` : `cases where work went from “${from}” to “${to}”`;
+}
+
+/**
+ * Round LM-C47: what a tie's weight means, read on the strongest tie ("0.04475" told nobody that Huber handed 4.5% of
+ * all handovers to Kaya). Only for the metrics whose weights are plain shares (handovers without distance decay, the
+ * share of cases two people both worked on), and not when the metric is normalized again.
+ */
+export function networkWeightMeaning(kind:NetworkTieCases|null,settings:SocialNetworkSettings|null,from:string|undefined,to:string|undefined,weight:number|null|undefined):string|null {
+  if(!kind||!settings||settings.normalize||from===undefined||to===undefined||weight===null||weight===undefined||!Number.isFinite(weight))return null;
+  const share=(weight*100).toLocaleString("en-US",{maximumSignificantDigits:3});
+  if(kind==="together")return `A weight is the share of the cases both people worked on: “${from}” and “${to}” worked on ${share}% of the cases together.`;
+  return from===to?`A weight is the tie's share of all handovers: “${from}” did ${share}% of them as two steps in a row.`:`A weight is the tie's share of all handovers: ${share}% of them went from “${from}” to “${to}”.`;
+}

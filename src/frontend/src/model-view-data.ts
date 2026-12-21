@@ -15,7 +15,9 @@ export function transitionSystemGraph(model: TransitionSystemExport, activities:
   };
 }
 export function socialNetworkGraph(result: OrganizationalSnaResult): ModelGraph {
-  return {nodes:result.resources.map((name,i)=>({id:`r${i}`,label:name,detail:`resource ${i}`})),edges:result.edges.map((edge,i)=>({id:`e${i}`,source:`r${edge.source}`,target:`r${edge.target}`,label:edge.weight===null?"NaN":edge.weight.toFixed(4),value:edge.weight??0,directed:result.directed}))};
+  // Round LM-C47: a person's node says how many ties they have, not their place in the output ("resource 3").
+  const ties=result.resources.map(()=>0);for(const edge of result.edges){ties[edge.source]++;if(edge.target!==edge.source)ties[edge.target]++;}
+  return {nodes:result.resources.map((name,i)=>({id:`r${i}`,label:name,detail:ties[i]===1?"1 tie":`${ties[i].toLocaleString("en-US")} ties`})),edges:result.edges.map((edge,i)=>({id:`e${i}`,source:`r${edge.source}`,target:`r${edge.target}`,label:edge.weight===null?"NaN":edge.weight.toFixed(4),value:edge.weight??0,directed:result.directed}))};
 }
 export function downloadModelJson(value: unknown, filename: string) {
   downloadBlob(new Blob([JSON.stringify(value,null,2)],{type:"application/json"}),filename);
