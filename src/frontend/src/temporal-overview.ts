@@ -38,15 +38,28 @@ async function behaviorRequest(params: Record<string, string>, body: string | nu
 
 /** Discovers the temporal profile of the open log; pairs carry how many cases they occur in. */
 export async function discoverTemporalPairs(sourceId: string, signal?: AbortSignal): Promise<{ pairs: TemporalPair[]; profile: ProfileTuple[]; cases: number }> {
-  const value = await behaviorRequest({ family: "temporal_profile", source_id: sourceId }, null, signal);
+  // Round MG: profile_only=true leaves the log's analysis out of the answer
+  // (BPIC 2017: 3.3 MB of variants); each pair's count comes with the
+  // native entries and the case count with the source.
+  const value = await behaviorRequest({ family: "temporal_profile", source_id: sourceId, profile_only: "true" }, null, signal);
   const profile = value.profile, result = value.result;
-  if (!Array.isArray(profile) || !record(result)) throw new Error("The temporal profile came back incomplete.");
-  const activities = Array.isArray(result.activities) ? (result.activities as { name?: string }[]).map((a) => a?.name ?? "") : [];
+  if (!Array.isArray(profile)) throw new Error("The temporal profile came back incomplete.");
   const counts = new Map<string, number>();
-  for (const entry of Array.isArray(result.temporal_profile) ? result.temporal_profile as { source: number; target: number; count: number }[] : [])
-    counts.set(activities[entry.source] + "\u0000" + activities[entry.target], Number(entry.count));
+  let cases: number;
+  if (record(result)) {
+    const activities = Array.isArray(result.activities) ? (result.activities as { name?: string }[]).map((a) => a?.name ?? "") : [];
+    for (const entry of Array.isArray(result.temporal_profile) ? result.temporal_profile as { source: number; target: number; count: number }[] : [])
+      counts.set(activities[entry.source] + "\u0000" + activities[entry.target], Number(entry.count));
+    cases = Number(result.trace_count ?? 0);
+  } else {
+    const native = value.native_result, source = value.source;
+    if (!record(native) || !Array.isArray(native.entries) || !record(source)) throw new Error("The temporal profile came back incomplete.");
+    for (const entry of native.entries as { source?: unknown; target?: unknown; count?: unknown }[])
+      if (record(entry)) counts.set(String(entry.source) + "\u0000" + String(entry.target), Number(entry.count));
+    cases = Number(source.case_count ?? 0);
+  }
   const pairs = (profile as ProfileTuple[]).map(([source, target, mean, deviation]) => ({ source, target, mean, deviation, cases: counts.get(source + "\u0000" + target) ?? 0 }));
-  return { pairs, profile: profile as ProfileTuple[], cases: Number(result.trace_count ?? 0) };
+  return { pairs, profile: profile as ProfileTuple[], cases };
 }
 
 /** Checks the open log against a profile; zeta is how many standard deviations count as unusual. */

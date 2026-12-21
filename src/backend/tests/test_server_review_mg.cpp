@@ -1,0 +1,195 @@
+#undef NDEBUG
+// Review MG: the Behavior view's temporal profile asks for the profile alone.
+//
+// - With profile_only=true the temporal profile answer leaves out the log's
+//   analysis (result null) and keeps the profile, the native entries with
+//   their counts and the source's case count, all as in the full answer;
+//   profile_only=false answers in full; another value is refused, and the
+//   timing check does not take it.
+//
+// Usage: minera_server_review_mg_tests <minera_server>
+#include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "httplib.h"
+
+extern char** environ;
+
+namespace {
+
+int g_failures = 0;
+
+void expect(const std::string& label, bool ok, const std::string& detail) {
+  if (ok) return;
+  ++g_failures;
+  std::cerr << "FAIL: " << label << "\n  " << detail << '\n';
+}
+
+int free_port() {
+  const int socket_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  address.sin_port = 0;
+  if (::bind(socket_fd, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0) std::abort();
+  socklen_t length = sizeof address;
+  ::getsockname(socket_fd, reinterpret_cast<sockaddr*>(&address), &length);
+  const int port = ntohs(address.sin_port);
+  ::close(socket_fd);
+  return port;
+}
+
+std::string describe(const httplib::Result& result) {
+  if (!result) return "no response";
+  return std::to_string(result->status) + " " + result->body.substr(0, 300);
+}
+
+// 120 cases of three to six steps over a few days; a few cases take far
+// longer between their steps, so the timing check finds deviations.
+std::string csv() {
+  std::string text = "case_id,activity,timestamp,team\n";
+  const char* steps[] = {"Register", "Check", "Decide", "Notify", "Archive", "Check"};
+  for (int c = 0; c < 120; ++c) {
+    const int length = 3 + c % 4;
+    for (int e = 0; e < length; ++e) {
+      const int hour = e * (c % 17 == 0 ? 9 : 2) + c % 3;
+      const std::string day = "2024-02-" + std::string(1 + hour / 24 < 10 ? "0" : "") + std::to_string(1 + hour / 24);
+      text += "k" + std::to_string(c) + "," + steps[(e + (c % 5 == 0 && e > 0 ? 1 : 0)) % 6] + "," + day + " " +
+              (hour % 24 < 10 ? "0" : "") + std::to_string(hour % 24) + ":" + (c % 6 < 1 ? "0" : "") +
+              std::to_string(c % 6 * 10) + ":00," + (e % 2 ? "north" : "south") + "\n";
+    }
+  }
+  return text;
+}
+
+struct Server {
+  pid_t pid = 0;
+  int port = 0;
+};
+
+Server start(const std::string& binary, const std::vector<std::string>& extra) {
+  Server server;
+  server.port = free_port();
+  std::vector<std::string> args = {binary, "--port", std::to_string(server.port), "--frontend",
+                                   "/nonexistent-minera-frontend"};
+  args.insert(args.end(), extra.begin(), extra.end());
+  std::vector<char*> raw;
+  for (auto& arg : args) raw.push_back(arg.data());
+  raw.push_back(nullptr);
+  if (::posix_spawn(&server.pid, binary.c_str(), nullptr, nullptr, raw.data(), environ) != 0) {
+    std::cerr << "cannot start " << binary << '\n';
+    std::exit(2);
+  }
+  httplib::Client client("127.0.0.1", server.port);
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    if (auto result = client.Get("/api/version"); result && result->status == 200) return server;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  std::cerr << "FAIL: server answers /api/version\n";
+  ::kill(server.pid, SIGTERM);
+  std::exit(1);
+}
+
+void stop(const Server& server) {
+  ::kill(server.pid, SIGTERM);
+  int status = 0;
+  ::waitpid(server.pid, &status, 0);
+}
+
+// The JSON value after "<key>": (an object or array, brackets matched).
+std::string json_value(const std::string& body, const std::string& key) {
+  const auto at = body.find("\"" + key + "\":");
+  if (at == std::string::npos) return {};
+  const auto start = at + key.size() + 3;
+  int depth = 0;
+  bool text = false;
+  for (auto position = start; position < body.size(); ++position) {
+    const char c = body[position];
+    if (text) {
+      if (c == '\\') ++position;
+      else if (c == '"') text = false;
+      continue;
+    }
+    if (c == '"') text = true;
+    else if (c == '[' || c == '{') ++depth;
+    else if (c == ']' || c == '}') {
+      if (--depth == 0) return body.substr(start, position + 1 - start);
+    } else if (depth == 0 && (c == ',' || c == '}')) return body.substr(start, position - start);
+  }
+  return body.substr(start);
+}
+
+std::size_t count(const std::string& text, const std::string& needle) {
+  std::size_t n = 0;
+  for (auto at = text.find(needle); at != std::string::npos; at = text.find(needle, at + 1)) ++n;
+  return n;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 2) {
+    std::cerr << "usage: minera_server_review_mg_tests <minera_server>\n";
+    return 2;
+  }
+  ::signal(SIGPIPE, SIG_IGN);
+  const auto server = start(argv[1], {});
+  httplib::Client client("127.0.0.1", server.port);
+  client.set_read_timeout(120, 0);
+  const auto mined = client.Post("/api/mine", httplib::MultipartFormDataItems{{"log", csv(), "mg.csv", "text/csv"},
+                                                                             {"include_traces", "false", "", ""}});
+  expect("the log opens", mined && mined->status == 200, describe(mined));
+  const auto source = mined ? json_value(mined->body, "source_id") : std::string();
+  const std::string id = source.size() > 2 ? source.substr(1, source.size() - 2) : source;
+  const std::string base = "/api/analyze-behavior?source_id=" + id + "&variant=log&include_traces=false&family=temporal_profile";
+  const auto full = client.Post(base, "", "application/json");
+  const auto alone = client.Post(base + "&profile_only=true", "", "application/json");
+  const auto spelled_out = client.Post(base + "&profile_only=false", "", "application/json");
+  expect("the full profile answers", full && full->status == 200, describe(full));
+  expect("the profile alone answers", alone && alone->status == 200, describe(alone));
+  expect("profile_only=false answers in full", spelled_out && full && spelled_out->body == full->body, describe(spelled_out));
+  if (full && alone && full->status == 200 && alone->status == 200) {
+    const auto profile = json_value(full->body, "profile");
+    expect("the profile has pairs", count(profile, "\"source\"") > 5 || profile.size() > 100, profile.substr(0, 200));
+    expect("the full answer keeps the log's analysis", json_value(full->body, "result") != "null",
+           full->body.substr(0, 300));
+    expect("the profile alone leaves it out", json_value(alone->body, "result") == "null", alone->body.substr(0, 300));
+    expect("the same profile", json_value(alone->body, "profile") == profile, json_value(alone->body, "profile").substr(0, 300));
+    const auto native = json_value(full->body, "native_result");
+    expect("the same native entries", json_value(alone->body, "native_result") == native && native.find("\"count\"") != std::string::npos,
+           json_value(alone->body, "native_result").substr(0, 300));
+    const auto cases = json_value(json_value(full->body, "source"), "case_count");
+    expect("the same case count", cases == "120" && json_value(json_value(alone->body, "source"), "case_count") == cases,
+           cases + " vs " + json_value(json_value(alone->body, "source"), "case_count"));
+    expect("the profile alone is smaller", alone->body.size() * 2 < full->body.size(),
+           std::to_string(alone->body.size()) + " vs " + std::to_string(full->body.size()));
+  }
+  const auto refused = client.Post(base + "&profile_only=yes", "", "application/json");
+  expect("profile_only=yes is refused", refused && refused->status == 400 &&
+                                            refused->body.find("profile_only expects true or false") != std::string::npos,
+         describe(refused));
+  const auto check = client.Post("/api/analyze-behavior?source_id=" + id +
+                                     "&variant=log&include_traces=false&family=temporal_conformance&temporal_zeta=1&profile_only=true",
+                                 json_value(full ? full->body : std::string(), "profile"), "application/json");
+  expect("profile_only belongs to the profile alone", check && check->status == 400, describe(check));
+  stop(server);
+  if (g_failures) {
+    std::cerr << g_failures << " check(s) failed\n";
+    return 1;
+  }
+  std::cout << "review MG server checks passed\n";
+  return 0;
+}

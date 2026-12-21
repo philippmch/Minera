@@ -334,8 +334,12 @@ std::string scalar_category(const EventAttribute& value, bool nested) {
     if (significant == std::string::npos) return "0";
     return (negative ? "-" : "") + token.substr(significant);
   }
-  const auto quoted = quoted_category(value.value);
-  return nested ? quoted : value.value;
+  if (nested) return quoted_category(value.value);
+  // Round MG: the text itself, checked to be UTF-8 as its quoted form would
+  // be (an ASCII text always is: no copy built for every cell of a log).
+  if (std::any_of(value.value.begin(), value.value.end(), [](char byte) { return static_cast<unsigned char>(byte) >= 0x80; }))
+    (void)quoted_category(value.value);
+  return value.value;
 }
 
 std::string attribute_category(const EventAttribute& value, bool nested) {

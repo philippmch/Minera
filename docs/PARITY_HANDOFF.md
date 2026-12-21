@@ -17076,6 +17076,98 @@ profile 0.7 s, then the whole log's analysis JSON the view reads only the
 pair counts of); the Timing view's spectrum (0.85 s); the open's leads from
 ME (replay block, reading on one core, session_frame_dfg_order 0.65 s).
 
+Round MG, the fifty-third usability round: the views a big log opens on
+answer sooner, the next ones (OCEL/performance line, beside LM-C55). MF's
+CI run 50821163329 failed only on Windows: MSVC could not build the timing
+check's per-event record (a local struct whose default member named a local
+constant; C2672 in construct_at). d7472ea4 spells the default out; see the
+round's memory note for its CI.
+
+Walked again as in MF (every view of the app on BPIC 2017's applications,
+BPIC 2012 and Road Traffic Fines). The slowest views were Clustering (BPIC
+2017 4.3 s, Road Traffic 7.3 s for the request alone), the Behavior view's
+temporal profile (1.6 s) and the dotted chart (a 3 s frozen page while
+1.2 million dots were drawn).
+
+- Clustering, case profiles (`log_to_features`, TRACE_BASED and
+  EVENT_BASED): `frame_set_numeric` typed each column by building a Python
+  scalar of every cell and searched each event's attributes by name once a
+  column (Road Traffic: 16 columns of 561,470 rows). A table of where each
+  event holds each column (`FrameKeyCells`, built on threads, at most 64M
+  entries) is made once, and a first pass only classifies the kinds: a
+  column of numbers alone needs no scalars, and only a column mixing kinds
+  (where the reference's set order decides) builds them as before; `frame_keys.cpp`'s
+  `last_attribute` keeps the key last found as the cells hold it (shared
+  text, pointers compared). `event_feature_keys` skips a key text already
+  met at the same address; a single plain numeric cell is read in place
+  (`EventCell`) instead of copied; each case's successions are kept between
+  the naming and the row pass; `scalar_category` checks a text is UTF-8
+  without building its quoted copy when the text is ASCII.
+- Clustering, k-means (`reference_kmeans_labels`): the features' variances
+  in one row-major pass (each feature's sums in the same order as before);
+  norms, distances to a seeding candidate and the nearest centre of each row
+  on up to four threads (each row's value is its own; sums over rows stay
+  serial).
+- Behavior view, temporal profile (`discover_temporal_profile_ranked`):
+  traces in parts on up to four threads (the conformance's part size,
+  `detail::temporal_conformance_traces_per_thread`), each part's pair sums
+  merged (`detail::ExactMoments::merge`: the sums are exact, so the moments
+  are those of one pass). The app asks for `profile_only=true`
+  (`/api/analyze-behavior`, temporal_profile only; true or false, anything
+  else refused, the check refuses it): the answer leaves out the log's
+  analysis (BPIC 2017: 3.3 MB of variants and the directly-follows graph
+  built for them) and keeps "profile", the native entries (each pair's case
+  count) and the source's case count, which the app now reads. Without the
+  field the answer is unchanged.
+- Dotted chart: the dots of a big chart are written straight into pixels
+  (`dotted-raster.ts` `rasterDots`: a disc stamp at a quarter-pixel offset,
+  each colour's dots as one coverage mask so overlapping dots of a colour
+  count once as a filled path did, colours laid over in the same order and
+  opacity) and put on the canvas, instead of one canvas path of a million
+  arcs; screenshots of BPIC 2012 (plain, focused, zoomed 4x) look the same.
+  Each events list's timestamps are parsed once (`log-clock.ts`
+  `eventInstants`, shared by the dotted chart, Work over time, the
+  performance spectrum and the log's clock).
+
+Same answers: BPIC 2017, BPIC 2012 and Road Traffic's clustering and
+temporal profile answers byte-identical to the base server's (run ids
+aside); 20 test logs (pm4py's XES, CSV and BPIC 2012) opened on the base
+and new server, then the temporal profile on the log, frame and Polars
+variants (strict and lenient), the profile alone against the full answer,
+two profile clusterings (3 clusters scaled without identifiers, 2 without
+successions unscaled) and log-to-features (trace based, and event based on
+the smaller logs): 0 differ (two logs refused alike). Measured (BPIC 2017 applications unless named, while a
+build ran):
+- Clustering request 4.3 -> 2.9 s; Road Traffic 7.3 -> 4.8 s. View
+  5.7 -> 3.9 s.
+- Temporal profile request 1.6 -> 0.95 s in parts, 0.61 s as the app asks
+  (profile alone); Behavior view 3.7 -> 2.4 s.
+- Dotted chart: the main thread's stall 3.05 -> 0.97 s; the view settles in
+  3.5 -> 0.8 s.
+
+Full build; ctest 856/856; fixture replay 2,673 unchanged; vitest
+11,593/11,593, tsc clean.
+
+Checks: `minera_review_mg_tests` (case profiles under six settings and
+reference clusterings under three, of 40 random logs read from XES as a log
+and as an uploaded frame and from CSV, with numbers, texts, flags, dates,
+mixed and missing cells, non-ASCII and unreadable UTF-8 text; k-means
+labels of 12 random row sets (ties, repeated rows, 20,000 rows); temporal
+profiles of 24 random logs on the log (with and without a cancellation
+poll) and the uploaded frame, all pinned from MF's build with
+-DMG_PRINT_PINS; the profile in parts of one trace as in one pass on 30
+logs; ExactMoments merged as one), `minera_server_review_mg_tests`
+(profile_only true/false/refused, the same profile, entries and case count
+as the full answer), `tests/usability-mg.test.ts`.
+
+Next round (MH): the Query view's SQLite build (BPIC 2017 1.2 s + 0.5 s on
+first open); the Timing view's spectrum (~1 s: the spectrum 0.35 s, the
+log's analysis JSON 0.3 s with 3.2 MB of variants the view does not read,
+the DFG 0.2 s: a spectrum_only like profile_only); the frame view build
+(~1 s) Clustering still pays; k-means seeding and iterations serial
+between parts; the open's leads from ME (replay block, reading on one core,
+session_frame_dfg_order 0.65 s).
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

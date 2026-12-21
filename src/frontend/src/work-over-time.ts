@@ -1,6 +1,5 @@
 import type { Trace } from "./types";
-import { parseInstant } from "./dotted-chart";
-import { clockOffset, type LogClock } from "./log-clock";
+import { clockOffset, eventInstants, instantAt, type LogClock } from "./log-clock";
 
 /** The length of one period of the work-over-time charts. */
 export type WorkPeriod = "day" | "week" | "month" | "quarter";
@@ -79,9 +78,8 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
   const times: number[] = [];
   for (const trace of traces) {
     let first = Infinity, last = -Infinity;
-    for (const event of trace.events) {
-      const instant = parseInstant(event.timestamp);
-      if (instant === null) continue;
+    for (const instant of eventInstants(trace.events)) {
+      if (Number.isNaN(instant)) continue;
       // Days, weeks and months on the log's own clock (round LM-C3).
       const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
       times.push(time);
@@ -233,8 +231,9 @@ export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "bu
     let first = Infinity, last = -Infinity, own = -2;
     const seen = new Set<number>();
     const caseValue = by.kind === "case" ? keyOf(trace.attributes?.[by.key]) : -1;
-    for (const event of trace.events) {
-      const instant = parseInstant(event.timestamp);
+    const instants = eventInstants(trace.events);
+    for (let index = 0; index < trace.events.length; index++) {
+      const event = trace.events[index], instant = instantAt(instants, index);
       if (instant === null) continue;
       const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
       const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)

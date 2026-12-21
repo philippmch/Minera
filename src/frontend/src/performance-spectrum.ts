@@ -1,5 +1,5 @@
 import type { PerformanceSpectrumExport, Trace } from "./types";
-import { parseInstant } from "./dotted-chart";
+import { eventInstants, instantAt } from "./log-clock";
 
 // Client-side counterpart of the backend's performance spectrum: every time a
 // case performs the chosen activities as an uninterrupted run — ignoring
@@ -92,9 +92,11 @@ export function buildSpectrum(traces: Trace[], pattern: number[]): Spectrum {
 
   for (const trace of traces) {
     const projected: { activity: number; time: number }[] = [];
-    for (const event of trace.events) {
+    const instants = eventInstants(trace.events);
+    for (let index = 0; index < trace.events.length; index++) {
+      const event = trace.events[index];
       if (!wanted.has(event.activity)) continue;
-      const time = parseInstant(event.timestamp);
+      const time = instantAt(instants, index);
       if (time === null) continue;
       projected.push({ activity: event.activity, time });
     }

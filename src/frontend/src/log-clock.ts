@@ -52,6 +52,32 @@ export function parseInstant(timestamp: string): number | null {
   return Number.isNaN(iso) ? null : iso;
 }
 
+const instantsOf = new WeakMap<readonly unknown[], Float64Array>();
+
+/**
+ * parseInstant of each event's timestamp (NaN where it has none), read once
+ * for an events list (round MG: the dotted chart, Work over time and the
+ * log's clock each read BPIC 2017's 1.2 million timestamps again, 0.7 s of
+ * the dotted view). A list that has grown since is read again.
+ */
+export function eventInstants(events: readonly { readonly timestamp?: string | null }[]): Float64Array {
+  const known = instantsOf.get(events);
+  if (known && known.length === events.length) return known;
+  const instants = new Float64Array(events.length);
+  for (let index = 0; index < events.length; index++) {
+    const text = events[index].timestamp;
+    instants[index] = (text ? parseInstant(text) : null) ?? NaN;
+  }
+  instantsOf.set(events, instants);
+  return instants;
+}
+
+/** eventInstants' instant of one event: null where its timestamp does not parse. */
+export function instantAt(instants: Float64Array, index: number): number | null {
+  const time = instants[index];
+  return Number.isNaN(time) ? null : time;
+}
+
 /** The offset a timestamp text is written in, in minutes ("Z" is 0); null without one. */
 export function timestampOffset(timestamp: string): number | null {
   const match = /(Z|[+-]\d\d:?\d\d)$/i.exec(timestamp.trim());
@@ -135,11 +161,14 @@ export function logClock(traces: readonly Trace[] | null | undefined): LogClock 
   const known = clocks.get(traces);
   if (known) return known;
   function* samples(): Generator<[number, number]> {
-    for (const trace of traces!) for (const event of trace.events) {
-      const offset = timestampOffset(event.timestamp ?? "");
-      if (offset === null) continue;
-      const time = parseInstant(event.timestamp);
-      if (time !== null) yield [time, offset];
+    for (const trace of traces!) {
+      const instants = eventInstants(trace.events);
+      for (let index = 0; index < trace.events.length; index++) {
+        const offset = timestampOffset(trace.events[index].timestamp ?? "");
+        if (offset === null) continue;
+        const time = instantAt(instants, index);
+        if (time !== null) yield [time, offset];
+      }
     }
   }
   const clock = clockFromSamples(samples());
@@ -239,9 +268,8 @@ export function logSpan(data: Pick<MineraExport, "trace_summary" | "traces"> | n
   const known = spans.get(cases);
   if (known !== undefined) return known;
   let first = Infinity, last = -Infinity;
-  for (const trace of cases) for (const event of trace.events) {
-    const time = event.timestamp ? parseInstant(event.timestamp) : null;
-    if (time === null) continue;
+  for (const trace of cases) for (const time of eventInstants(trace.events)) {
+    if (Number.isNaN(time)) continue;
     if (time < first) first = time;
     if (time > last) last = time;
   }

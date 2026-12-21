@@ -6,6 +6,7 @@
 #include "minera/frame_keys.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <unordered_set>
 #include <iomanip>
@@ -21,6 +22,7 @@
 #include <unordered_map>
 #include <utility>
 #include "full_double.hpp"
+#include "parallel_parts.hpp"
 #include "minera/random.hpp"
 
 namespace minera {
@@ -1051,22 +1053,32 @@ ReferenceKMeansResult reference_kmeans_labels(
   for (auto& value : mean) value /= static_cast<double>(n);
   for (auto& row : rows)
     for (std::size_t j = 0; j < d; ++j) row[j] -= mean[j];
+  // Round MG: each feature's sums run over the rows in the same order as
+  // before, all features in one pass over the rows (a pass a feature read
+  // every row's own block again: Road Traffic Fines' 150,370 rows).
+  std::vector<double> centres_of(d, 0.0), squares_of(d, 0.0);
+  for (const auto& row : rows)
+    for (std::size_t j = 0; j < d; ++j) centres_of[j] += row[j];
+  for (auto& value : centres_of) value /= static_cast<double>(n);
+  for (const auto& row : rows)
+    for (std::size_t j = 0; j < d; ++j) squares_of[j] += (row[j] - centres_of[j]) * (row[j] - centres_of[j]);
   double variance_sum = 0.0;
-  for (std::size_t j = 0; j < d; ++j) {
-    double centre = 0.0, squares = 0.0;
-    for (const auto& row : rows) centre += row[j];
-    centre /= static_cast<double>(n);
-    for (const auto& row : rows) squares += (row[j] - centre) * (row[j] - centre);
-    variance_sum += squares / static_cast<double>(n);
-  }
+  for (std::size_t j = 0; j < d; ++j) variance_sum += squares_of[j] / static_cast<double>(n);
   const double tolerance = d ? variance_sum / static_cast<double>(d) * options.tolerance : 0.0;
 
+  // Rows are worked on up to four threads where each row's value is its
+  // own (the same numbers in any order); sums over rows stay in row order.
+  constexpr std::size_t kRowsPerThread = 8192;
   std::vector<double> norms(n);
-  for (std::size_t i = 0; i < n; ++i) norms[i] = dot(rows[i], rows[i]);
+  detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
+    for (std::size_t i = first; i < last; ++i) norms[i] = dot(rows[i], rows[i]);
+  });
   const auto squared_distances = [&](std::size_t centre) {
     std::vector<double> out(n);
-    for (std::size_t i = 0; i < n; ++i)
-      out[i] = std::max(-2.0 * dot(rows[centre], rows[i]) + norms[centre] + norms[i], 0.0);
+    detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
+      for (std::size_t i = first; i < last; ++i)
+        out[i] = std::max(-2.0 * dot(rows[centre], rows[i]) + norms[centre] + norms[i], 0.0);
+    });
     return out;
   };
 
@@ -1123,21 +1135,27 @@ ReferenceKMeansResult reference_kmeans_labels(
     std::vector<double> centre_norms(k);
     for (std::size_t c = 0; c < k; ++c) centre_norms[c] = dot(current[c], current[c]);
     std::vector<std::size_t> labels(n);
-    for (std::size_t i = 0; i < n; ++i) {
+    std::atomic<bool> ties{false};
+    detail::in_parallel_parts(n, kRowsPerThread, [&](std::size_t first, std::size_t last) {
+      bool tie = false;
       std::vector<double> distances(k);
-      for (std::size_t c = 0; c < k; ++c)
-        distances[c] = centre_norms[c] - 2.0 * dot(current[c], rows[i]);
-      double best = distances[0];
-      for (std::size_t c = 1; c < k; ++c) {
-        const double distance = distances[c];
-        if (distance < best) {
-          best = distance;
-          labels[i] = c;
+      for (std::size_t i = first; i < last; ++i) {
+        for (std::size_t c = 0; c < k; ++c)
+          distances[c] = centre_norms[c] - 2.0 * dot(current[c], rows[i]);
+        double best = distances[0];
+        for (std::size_t c = 1; c < k; ++c) {
+          const double distance = distances[c];
+          if (distance < best) {
+            best = distance;
+            labels[i] = c;
+          }
         }
+        for (std::size_t c = 0; c < k; ++c)
+          if (c != labels[i] && near(distances[c], best)) tie = true;
       }
-      for (std::size_t c = 0; c < k; ++c)
-        if (c != labels[i] && near(distances[c], best)) result.tie_dependent = true;
-    }
+      if (tie) ties.store(true, std::memory_order_relaxed);
+    });
+    if (ties.load()) result.tie_dependent = true;
     return labels;
   };
   std::vector<std::size_t> labels, previous(n, k);

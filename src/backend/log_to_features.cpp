@@ -17,10 +17,12 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "minera/dataframe_columns.hpp"
 #include "minera/timestamp.hpp"
 #include "frame_cells.hpp"
+#include "frame_cells_found.hpp"
 #include "frame_times.hpp"
 #include "parallel_parts.hpp"
 #include "polars_missing_column.hpp"
@@ -55,6 +57,37 @@ const EventAttribute* attr_for(const Trace& t, const std::string& key) {
 std::optional<EventAttribute> numeric_cell(const Event& event, const std::string& key);
 std::optional<EventAttribute> numeric_cell(const Trace& trace, const std::string& key);
 
+// numeric_cell without a copy where it would only copy one attribute: a key
+// naming exactly one attribute of the event, held plainly (no first-class
+// role, not a null state), is that attribute as numeric_cell gives it
+// (round MG: every case's row copied each cell it read, twice for numbers).
+class EventCell {
+ public:
+  EventCell(const Event& event, const std::string& key) {
+    const EventAttribute* match = nullptr;
+    std::size_t matches = 0;
+    for (const auto& attribute : event.attributes)
+      if (attribute.key == key && ++matches == 1) match = &attribute;
+    if (matches == 1 && match->first_class_role == FirstClassAttributeRole::kNone &&
+        match->first_class_state != FirstClassAttributeState::kNull) {
+      cell_ = match;
+      return;
+    }
+    own_ = numeric_cell(event, key);
+    if (own_) cell_ = &*own_;
+  }
+  EventCell(const EventCell&) = delete;
+  EventCell& operator=(const EventCell&) = delete;
+  [[nodiscard]] const EventAttribute* get() const noexcept { return cell_; }
+  explicit operator bool() const noexcept { return cell_ != nullptr; }
+  const EventAttribute& operator*() const noexcept { return *cell_; }
+
+ private:
+  std::optional<EventAttribute> own_;
+  const EventAttribute* cell_ = nullptr;
+};
+
+
 std::string event_attribute_value(const Event& event, const std::string& key) {
   const auto value = numeric_cell(event, key);
   return value ? root_cause_attribute_category(*value) : "UNDEFINED";
@@ -84,7 +117,7 @@ std::vector<std::string> distinct_event_values(const EventLog& log,
         bool present = false;
         for (const auto& event : log.traces[t].events) {
           // event_attribute_value of a present cell, read once.
-          if (const auto cell = numeric_cell(event, key)) {
+          if (const EventCell cell(event, key); cell) {
             values.insert(categorical_value(root_cause_attribute_category(*cell)));
             present = true;
           }
@@ -102,7 +135,7 @@ std::vector<std::string> event_attribute_values_for_trace(
     const Trace& trace, const std::string& key) {
   std::set<std::string> values;
   for (const auto& event : trace.events) {
-    if (const auto cell = numeric_cell(event, key))
+    if (const EventCell cell(event, key); cell)
       values.insert(categorical_value(root_cause_attribute_category(*cell)));
   }
   if (values.empty()) values.insert("UNDEFINED");
@@ -218,24 +251,37 @@ std::optional<EventAttribute> event_feature_cell(const Event& event, const std::
 // trace, the standard one is the trace's concept:name).
 std::vector<std::string> event_feature_keys(const EventLog& log, bool standard_keys) {
   std::set<std::string> keys;
+  // Round MG: a key's text is held once and shared by every cell naming it
+  // (CompactString), so a text already met at the same address is skipped
+  // without a search of the set (Road Traffic Fines: 12 million searches,
+  // 0.75 s). Only texts that live as long as the log are remembered.
+  static const std::string kConcept = "concept:name", kTime = "time:timestamp", kResource = "org:resource",
+                           kLifecycle = "lifecycle:transition";
+  std::unordered_set<const std::string*> met;
+  const auto insert = [&](const std::string& key) {
+    // Texts held as their own copies (past the shared pool's bound) are
+    // each at an address of their own: past 65,536 addresses every key is
+    // searched in the set again.
+    if (met.size() >= 65536 || met.insert(&key).second) keys.insert(key);
+  };
   for (const auto& trace : log.traces) for (const auto& event : trace.events) {
-    for (const auto& attribute : event.attributes) keys.insert(attribute.key);
-    const auto add = [&](const std::string& source, const std::optional<EventAttribute>& stored,
-                         const char* canonical) {
-      keys.insert(!source.empty() ? source
+    for (const auto& attribute : event.attributes) insert(attribute.key.str());
+    const auto add = [&](const CompactString& source, const std::optional<EventAttribute>& stored,
+                         const std::string& canonical) {
+      insert(!source.empty() ? source.str()
           : stored && !stored->first_class_source_key.empty() ? stored->first_class_source_key.str()
-          : stored && !stored->key.empty() ? stored->key.str() : std::string(canonical));
+          : stored && !stored->key.empty() ? stored->key.str() : canonical);
     };
-    add(event.activity_source_key, event.activity_attribute, "concept:name");
-    add(event.timestamp_source_key, event.timestamp_attribute, "time:timestamp");
+    add(event.activity_source_key, event.activity_attribute, kConcept);
+    add(event.timestamp_source_key, event.timestamp_attribute, kTime);
     if (standard_keys) {
-      keys.insert("concept:name");
-      keys.insert("time:timestamp");
+      insert(kConcept);
+      insert(kTime);
       if (!event.case_id_source_key.empty() && !event.case_id_source_key.starts_with("case:"))
-        keys.insert(event.case_id_source_key);
+        insert(event.case_id_source_key.str());
     }
-    add(event.resource_source_key, event.resource_attribute, "org:resource");
-    add(event.lifecycle_source_key, event.lifecycle_attribute, "lifecycle:transition");
+    add(event.resource_source_key, event.resource_attribute, kResource);
+    add(event.lifecycle_source_key, event.lifecycle_attribute, kLifecycle);
   }
   return {keys.begin(), keys.end()};
 }
@@ -260,7 +306,7 @@ double feature_number(const EventAttribute& attribute) {
 
 double numeric_attribute_value(const Event& event, const std::string& key,
                                double fallback) {
-  if (const auto attribute = numeric_cell(event, key))
+  if (const EventCell attribute(event, key); attribute)
     return feature_number(*attribute);
   return fallback;
 }
@@ -398,8 +444,54 @@ std::optional<bool> cells_set_numeric(std::vector<python::Scalar> cells, bool* o
   return first.kind != python::Scalar::Kind::kBool;
 }
 
+// Each event's last attribute under each of a list of keys, found in one
+// pass over its attributes (round MG: frame_set_numeric searched every
+// event's attributes by name once a key; Road Traffic Fines' 16 columns of
+// 561,470 rows read 18 GB of attributes).
+class FrameKeyCells {
+ public:
+  // Empty (every lookup left to the search) when the table would pass 64M
+  // entries or an event holds 65,535 attributes or more.
+  FrameKeyCells(const EventLog& frame, const std::vector<std::string>& keys) : key_count_(keys.size()) {
+    const auto events = frame.event_count();
+    if (key_count_ == 0 || events == 0 || events > (std::size_t{64} << 20) / key_count_) return;
+    std::unordered_map<std::string_view, std::size_t> index;
+    for (std::size_t k = 0; k < keys.size(); ++k) index.emplace(keys[k], k);
+    std::vector<std::size_t> first(frame.traces.size() + 1, 0);
+    for (std::size_t t = 0; t < frame.traces.size(); ++t) first[t + 1] = first[t] + frame.traces[t].events.size();
+    std::vector<std::uint16_t> position(events * key_count_, 0);
+    std::atomic<bool> too_many{false};
+    detail::in_parallel_parts(frame.traces.size(), 2048, [&](std::size_t first_trace, std::size_t last_trace) {
+      for (std::size_t t = first_trace; t < last_trace; ++t) {
+        std::size_t e = first[t];
+        for (const auto& event : frame.traces[t].events) {
+          if (event.attributes.size() >= 0xffff) too_many = true;
+          else
+            for (std::size_t a = 0; a < event.attributes.size(); ++a)
+              if (const auto found = index.find(event.attributes[a].key.str()); found != index.end())
+                position[e * key_count_ + found->second] = static_cast<std::uint16_t>(a + 1);
+          ++e;
+        }
+      }
+    });
+    if (!too_many) position_ = std::move(position);
+  }
+  [[nodiscard]] bool ready() const noexcept { return !position_.empty(); }
+  // The event's last attribute under keys[k]; `e` counts the frame's events
+  // in trace order.
+  [[nodiscard]] const EventAttribute* at(const Event& event, std::size_t e, std::size_t k) const noexcept {
+    const auto p = position_[e * key_count_ + k];
+    return p ? &event.attributes[p - 1] : nullptr;
+  }
+
+ private:
+  std::size_t key_count_;
+  std::vector<std::uint16_t> position_;
+};
+
 std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& key, bool* object_first = nullptr,
-                                      bool* date_first = nullptr) {
+                                      bool* date_first = nullptr, const FrameKeyCells* key_cells = nullptr,
+                                      std::size_t key_index = 0) {
   const auto type = frame_column_type(frame, key);
   if (!type) return std::nullopt;
   // Round JK (observed black-box): a datetime64 column's gap is NaT, no
@@ -409,13 +501,43 @@ std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& 
     if (date_first) *date_first = true;
     return std::nullopt;
   }
-  std::vector<python::Scalar> cells;
+  const bool found = key_cells && key_cells->ready();
+  std::size_t e = 0;  // the event's place in trace order, for key_cells
+  const auto cell_at = [&](const Trace& trace, const Event& event) {
+    auto cell = found ? frame_row_scalar(frame, trace, event, key, key_cells->at(event, e, key_index))
+                      : frame_row_scalar(frame, trace, event, key);
+    ++e;
+    return cell ? std::move(*cell) : python::real(std::numeric_limits<double>::quiet_NaN());
+  };
+  // Round MG: the cells are first read for their kinds alone (every one, so
+  // a cell that cannot be read raises as before). A column of texts alone,
+  // or holding anything but numbers, texts and dates, is untyped, and one
+  // of numbers without bools numeric, whatever the set's order: only a
+  // column mixing kinds needs its cells kept and the set's order worked out
+  // (Road Traffic Fines: 16 columns of 561,470 cells each kept and hashed).
+  bool numbers = false, bools = false, dates = false, strs = false, other = false;
+  std::size_t count = 0;
   for (const auto& trace : frame.traces)
     for (const auto& event : trace.events) {
-      auto cell = frame_row_scalar(frame, trace, event, key);
-      if (!cell) cell = python::real(std::numeric_limits<double>::quiet_NaN());
-      cells.push_back(std::move(*cell));
+      const auto cell = cell_at(trace, event);
+      ++count;
+      if (cell.kind == python::Scalar::Kind::kText) strs = true;
+      else if (cell.kind == python::Scalar::Kind::kDate) dates = true;
+      else if (cell.kind == python::Scalar::Kind::kBool) bools = numbers = true;
+      else if (python::is_number(cell)) numbers = true;
+      else other = true;
     }
+  if (count == 0 || other || (!numbers && !(dates && strs))) return std::nullopt;
+  if (!bools && !dates && !strs) {
+    if (object_first) *object_first = false;
+    if (date_first) *date_first = false;
+    return true;
+  }
+  std::vector<python::Scalar> cells;
+  cells.reserve(count);
+  e = 0;
+  for (const auto& trace : frame.traces)
+    for (const auto& event : trace.events) cells.push_back(cell_at(trace, event));
   return cells_set_numeric(std::move(cells), object_first, date_first);
 }
 
@@ -532,12 +654,13 @@ EventKeyInference infer_event_keys(const EventLog& log, bool standard_keys, bool
     // takes the next key (the first failing key in key order raises).
     std::atomic<std::size_t> next{0};
     std::vector<std::exception_ptr> failures(key_count);
+    const FrameKeyCells key_cells(log, out.keys);
     in_parallel_parts(log.event_count() >= 16384 ? std::min<std::size_t>(4, key_count) : 1, 1,
                       [&](std::size_t, std::size_t) {
       for (std::size_t k = next++; k < key_count; k = next++) {
         try {
           bool object_first = false, date_first = false;
-          out.set_numeric[k] = frame_set_numeric(log, out.keys[k], &object_first, &date_first);
+          out.set_numeric[k] = frame_set_numeric(log, out.keys[k], &object_first, &date_first, &key_cells, k);
           out.object_first[k] = object_first;
           out.date_first[k] = date_first;
         } catch (...) {
@@ -1599,14 +1722,22 @@ LogToFeaturesResult log_to_features(const EventLog& source,
       if (values.empty()) values.insert("UNDEFINED");
       return values;
     };
-    for (const auto& key : successor_attributes) {
+    // Round MG: each case's successions are kept for its row below, not
+    // worked out a second time.
+    std::vector<std::vector<std::set<std::string>>> case_successions(successor_attributes.size());
+    for (std::size_t s = 0; s < successor_attributes.size(); ++s) {
+      const auto& key = successor_attributes[s];
       const auto count = log.traces.size();
+      auto& kept = case_successions[s];
+      kept.resize(count);
       std::vector<std::set<std::string>> parts(count >= 16384 ? 4 : 1);
       const auto part_size = (count + parts.size() - 1) / parts.size();
       in_parallel_parts(parts.size(), 1, [&](std::size_t first_part, std::size_t last_part) {
         for (std::size_t p = first_part; p < last_part; ++p)
-          for (std::size_t t = std::min(count, p * part_size); t < std::min(count, (p + 1) * part_size); ++t)
-            parts[p].merge(successions(log.traces[t], key));
+          for (std::size_t t = std::min(count, p * part_size); t < std::min(count, (p + 1) * part_size); ++t) {
+            kept[t] = successions(log.traces[t], key);
+            parts[p].insert(kept[t].begin(), kept[t].end());
+          }
       });
       std::set<std::string> values = std::move(parts.front());
       for (std::size_t p = 1; p < parts.size(); ++p) values.merge(parts[p]);
@@ -1738,7 +1869,9 @@ LogToFeaturesResult log_to_features(const EventLog& source,
           set_core("event:" + n + "@" + value, 1.0);
       }
       for (const auto& n : case_strings) set_core("trace:"+n+"@"+trace_attribute_value(t,n), 1.0);
-      for (const auto& n : successor_attributes) for (const auto& value : successions(t, n)) set_core("succession:"+n+"@"+value, 1.0);
+      for (std::size_t s = 0; s < successor_attributes.size(); ++s)
+        for (const auto& value : case_successions[s][trace_index])
+          set_core("succession:" + successor_attributes[s] + "@" + value, 1.0);
       if (case_duration) {
         const auto duration = t.events.empty() ? 0.0 :
             instant(t.events.back(), options.timestamp_key, true) -
@@ -1750,7 +1883,7 @@ LogToFeaturesResult log_to_features(const EventLog& source,
         double value = options.default_not_present;
         bool found = false;
         for (const auto& e : t.events) {
-          if (numeric_cell(e, n)) {
+          if (EventCell(e, n)) {
             try {
               value = numeric_attribute_value(e, n, options.default_not_present);
             } catch (const std::invalid_argument& error) {

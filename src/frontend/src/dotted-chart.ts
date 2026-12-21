@@ -33,7 +33,7 @@ export interface DottedChart {
 export type DottedOrder = "start" | "duration" | "end";
 
 /** Parses an event timestamp to epoch milliseconds, or null when it isn't a date (a time without an offset is UTC). */
-import { parseInstant } from "./log-clock";
+import { eventInstants, instantAt, parseInstant } from "./log-clock";
 export { parseInstant };
 
 /**
@@ -50,8 +50,9 @@ export function buildDottedChart(traces: Trace[], order: DottedOrder = "start"):
   traces.forEach((trace, traceIndex) => {
     const events: { time: number; activity: number; index: number }[] = [];
     let first = Infinity, last = -Infinity;
+    const instants = eventInstants(trace.events);
     trace.events.forEach((event, index) => {
-      const time = parseInstant(event.timestamp);
+      const time = instantAt(instants, index);
       if (time === null) return;
       events.push({ time, activity: event.activity, index });
       if (time < first) first = time;

@@ -3,6 +3,7 @@
 
 #include "dataframe_cell.hpp"
 #include "frame_cells.hpp"
+#include "frame_cells_found.hpp"
 #include "minera/csv_event_log_importer.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "minera/timestamp.hpp"
@@ -110,9 +111,21 @@ FrameValue attribute_value(const EventAttribute& attribute) {
 
 const EventAttribute* last_attribute(const std::vector<EventAttribute>& attributes,
                                      const std::string& key) {
+  // Round MG: a frame's cells are read one key at a time down every row
+  // (Road Traffic Fines: 16 columns of 561,470 rows, each row's cells
+  // searched by name). The key last found is kept as the cells hold it, a
+  // shared copy of its text (CompactString), so the search compares
+  // pointers instead of texts.
+  thread_local CompactString shared;
   const EventAttribute* found = nullptr;
+  if (!shared.empty() && shared == key) {
+    for (const auto& attribute : attributes)
+      if (attribute.key == shared) found = &attribute;
+    return found;
+  }
   for (const auto& attribute : attributes)
     if (attribute.key == key) found = &attribute;
+  if (found) shared = found->key;
   return found;
 }
 
@@ -249,14 +262,18 @@ std::optional<python::Scalar> cell_scalar(const EventAttribute& attribute) {
 
 }  // namespace
 
-std::optional<python::Scalar> frame_scalar(const EventLog& frame, const Trace& trace,
-                                           const Event& event, const std::string& key,
-                                           FrameKeyScope scope) {
+namespace {
+
+// frame_scalar, with last_attribute(event.attributes, key) given when
+// `found` is set (round MG).
+std::optional<python::Scalar> frame_scalar_with(const EventLog& frame, const Trace& trace,
+                                                const Event& event, const std::string& key,
+                                                FrameKeyScope scope, const EventAttribute* const* found) {
   if (const auto cell = typed_activity_cell(frame, event, key)) return cell_scalar(*cell);
   if (key == "concept:name" ||
       (!event.activity_source_key.empty() && key == event.activity_source_key))
     return event.has_activity() ? std::optional(python::text(event.activity)) : std::nullopt;
-  if (const auto* attribute = last_attribute(event.attributes, key)) return cell_scalar(*attribute);
+  if (const auto* attribute = found ? *found : last_attribute(event.attributes, key)) return cell_scalar(*attribute);
   if (key == "time:timestamp" && event.has_timestamp()) {
     auto date = python::date_literal(event.timestamp);
     if (!date) return std::nullopt;
@@ -271,6 +288,14 @@ std::optional<python::Scalar> frame_scalar(const EventLog& frame, const Trace& t
       return cell_scalar(*attribute);
   }
   return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<python::Scalar> frame_scalar(const EventLog& frame, const Trace& trace,
+                                           const Event& event, const std::string& key,
+                                           FrameKeyScope scope) {
+  return frame_scalar_with(frame, trace, event, key, scope, nullptr);
 }
 
 std::vector<FrameRow> frame_rows(const EventLog& frame) {
@@ -392,8 +417,11 @@ EventLog frame_slice_cases(const EventLog& frame) {
   return cases;
 }
 
-std::optional<python::Scalar> frame_row_scalar(const EventLog& frame, const Trace& trace,
-                                               const Event& event, const std::string& key) {
+namespace {
+
+std::optional<python::Scalar> frame_row_scalar_with(const EventLog& frame, const Trace& trace,
+                                                    const Event& event, const std::string& key,
+                                                    const EventAttribute* const* found) {
   if (key.starts_with("case:") && key != "case:concept:name")
     if (const auto own = dataframe_cell::case_row_value(event, key)) {
       if (!*own) return std::nullopt;
@@ -420,7 +448,20 @@ std::optional<python::Scalar> frame_row_scalar(const EventLog& frame, const Trac
       }
       return value;
     }
-  return frame_scalar(frame, trace, event, key, FrameKeyScope::kDataFrame);
+  return frame_scalar_with(frame, trace, event, key, FrameKeyScope::kDataFrame, found);
+}
+
+}  // namespace
+
+std::optional<python::Scalar> frame_row_scalar(const EventLog& frame, const Trace& trace,
+                                               const Event& event, const std::string& key) {
+  return frame_row_scalar_with(frame, trace, event, key, nullptr);
+}
+
+std::optional<python::Scalar> frame_row_scalar(const EventLog& frame, const Trace& trace,
+                                               const Event& event, const std::string& key,
+                                               const EventAttribute* event_attribute) {
+  return frame_row_scalar_with(frame, trace, event, key, &event_attribute);
 }
 
 // The dtype of a frame column (nullopt for no such column): the CSV and XES

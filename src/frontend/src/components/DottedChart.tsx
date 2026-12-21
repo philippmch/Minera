@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type MineraExport, type Trace, numberFormat } from "../types";
-import { buildDottedChart, parseInstant, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
+import { rasterDots } from "../dotted-raster";
+import { buildDottedChart, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
 import type { AttributeValueRow, BreakdownFilterRequest } from "../attribute-breakdown";
 import { formatDuration } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { clockCaption, clockDay, clockInputValue, clockText, dataClock, wallInputWithOffset } from "../log-clock";
+import { clockCaption, clockDay, clockInputValue, clockText, dataClock, eventInstants, wallInputWithOffset } from "../log-clock";
 import type { TimeFilterMode } from "../api";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import { type ChartCaseRequest, useOpenCase } from "./CaseLink";
@@ -102,9 +103,6 @@ function useDottedRaster(canvasRef: { readonly current: HTMLCanvasElement | null
     canvas.height = Math.ceil(height * scale);
     const context = canvas.getContext("2d");
     if (!context) { setDrawn({ chart, palette, focus, relative, ok: false }); return; }
-    context.setTransform(scale, 0, 0, scale, 0, 0);
-    context.globalAlpha = DOT_OPACITY;
-    // One path per colour: hundreds of thousands of separate fills are slow.
     // Muted dots first, so the focused step draws on top.
     const byColor = new Map<string, number[]>();
     chart.events.forEach((event, index) => {
@@ -113,6 +111,27 @@ function useDottedRaster(canvasRef: { readonly current: HTMLCanvasElement | null
       if (list) list.push(index); else byColor.set(color, [index]);
     });
     const order = [...byColor].sort((a, b) => Number(b[0] === MUTED_COLOR) - Number(a[0] === MUTED_COLOR) || Number(b[0] === OTHER_COLOR) - Number(a[0] === OTHER_COLOR));
+    // Round MG: the dots' pixels are worked out here and put on the canvas
+    // at once (dotted-raster.ts): one path of hundreds of thousands of
+    // circles took the browser 2.3 s to draw on BPIC 2017's applications.
+    if (typeof ImageData !== "undefined") {
+      const layers = order.map(([color, indices]) => {
+        const centres = new Float64Array(indices.length * 2);
+        indices.forEach((index, i) => {
+          const event = chart.events[index];
+          centres[2 * i] = at(event) * scale;
+          centres[2 * i + 1] = y(event.row) * scale;
+        });
+        return { color, centres };
+      });
+      const pixels = rasterDots(canvas.width, canvas.height, layers, DOT_RADIUS * scale, DOT_OPACITY);
+      context.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
+      setDrawn({ chart, palette, focus, relative, ok: true });
+      return;
+    }
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.globalAlpha = DOT_OPACITY;
+    // One path per colour: hundreds of thousands of separate fills are slow.
     for (const [color, indices] of order) {
       context.fillStyle = color;
       context.beginPath();
@@ -346,7 +365,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   const caseLine = (trace: Trace | undefined) => {
     if (!trace) return "";
     let first = Infinity, last = -Infinity;
-    for (const event of trace.events) { const time = parseInstant(event.timestamp); if (time !== null) { first = Math.min(first, time); last = Math.max(last, time); } }
+    for (const time of eventInstants(trace.events)) if (!Number.isNaN(time)) { first = Math.min(first, time); last = Math.max(last, time); }
     return `${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})`;
   };
   const hovered = hoverRow !== null && !pick ? (() => {

@@ -10261,6 +10261,7 @@ void handle_behavior_analysis(const httplib::Request& request,
     if (temporal) {
       allowed.insert({"temporal_activity_attribute", "temporal_case_id_attribute", "temporal_source_timestamp_attribute", "temporal_target_timestamp_attribute", "temporal_business_hours", "temporal_business_hour_slots", "temporal_strict_attributes"});
       if (conform) allowed.insert({"temporal_profile_json", "temporal_zeta", "conformance_only"});
+      else allowed.insert("profile_only");
     } else if (family == "minimum_self_distance")
       allowed.insert({"minimum_self_distance_activity_key", "minimum_self_distance_case_id_key"});
     else
@@ -10280,6 +10281,18 @@ void handle_behavior_analysis(const httplib::Request& request,
       if (value != "true" && value != "false") throw std::invalid_argument("conformance_only expects true or false");
       conformance_only = value == "true";
     }
+    // Round MG: the app's Behavior view reads the profile and each pair's
+    // case count alone; with profile_only=true the answer leaves out the
+    // log's analysis (BPIC 2017: a 3.3 MB list of variants and the
+    // directly-follows graph built for it) and keeps "profile" and the
+    // native entries, which carry the counts.
+    bool profile_only = false;
+    if (request.has_param("profile_only")) {
+      const auto value = request.get_param_value("profile_only");
+      if (value != "true" && value != "false") throw std::invalid_argument("profile_only expects true or false");
+      profile_only = value == "true";
+    }
+    const bool analysis_left_out = conformance_only || profile_only;
     auto variant = request.has_param("variant") ? request.get_param_value("variant") : (family == "correlation" ? "classic" : "log");
     if (family == "correlation" && variant != "classic" && variant != "classic_split" && variant != "trace_based")
       throw std::invalid_argument("correlation variant expects classic, classic_split, or trace_based");
@@ -10307,7 +10320,7 @@ void handle_behavior_analysis(const httplib::Request& request,
           adapter == "dataframe" ? minera::EventDataKind::kEventTable : minera::EventDataKind::kLazyEventTable;
       return cached_source_view(*session,kind);
     };
-    auto graph = session->log_ready && !conformance_only ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
+    auto graph = session->log_ready && !analysis_left_out ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
     std::optional<minera::TemporalProfile> profile;
     std::optional<minera::MinimumSelfDistances> distances;
     std::optional<minera::CorrelationVariantsAnalysis> correlations;
@@ -10505,7 +10518,7 @@ void handle_behavior_analysis(const httplib::Request& request,
       minera::register_correlation_activities(graph, *correlations);
     }
     std::string result = "null", result_error;
-    if (session->log_ready && !conformance_only) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); result = minera::analysis_json(
+    if (session->log_ready && !analysis_left_out) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); result = minera::analysis_json(
       /* dataset */ session->dataset,
       /* event_log */ require_prepared_log(*session),
       /* graph */ graph,

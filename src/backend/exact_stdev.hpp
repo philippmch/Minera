@@ -420,6 +420,11 @@ class SparseWords {
     }
   }
 
+  // Adds another accumulator's sum.
+  void merge(const SparseWords& other) {
+    if (!other.words_.empty()) add(other.words_.data(), other.words_.size(), other.base_ * 64);
+  }
+
   template <std::size_t N>
   [[nodiscard]] std::array<std::uint64_t, N> expand() const {
     std::array<std::uint64_t, N> full{};
@@ -453,6 +458,16 @@ class ExactMoments {
     const std::array<std::uint64_t, 1> mantissa_words{mantissa};
     const auto square = exact_stdev_detail::multiply_words<1>(mantissa_words, mantissa_words);
     squares_.add(square.data(), square.size(), 2 * shift);
+  }
+
+  // Takes in every value `other` was given: the sums are exact, so the
+  // moments are those of adding them all here, in any order (round MG).
+  void merge(const ExactMoments& other) {
+    count_ += other.count_;
+    nonfinite_ = nonfinite_ || other.nonfinite_;
+    positive_.merge(other.positive_);
+    negative_.merge(other.negative_);
+    squares_.merge(other.squares_);
   }
 
   [[nodiscard]] std::uint64_t count() const noexcept { return count_; }
