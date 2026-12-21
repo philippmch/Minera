@@ -19275,9 +19275,12 @@ void handle_xes(const httplib::Request& request, httplib::Response& response) {
     options.utc_timestamps = options.standard_keys && !keep_offsets;
     // Round LM-C12: xes_standard_roles=true (the app's download) writes a CSV
     // log's resource and lifecycle columns as org:resource and
-    // lifecycle:transition, the keys other tools read them under.
-    options.standard_role_keys =
-        options.standard_keys && ocel_query_bool(request, "xes_standard_roles", false);
+    // lifecycle:transition, the keys other tools read them under. Round
+    // LM-C40: read on every log, so an XES log (which keeps its own keys)
+    // takes it too; it was read only for a CSV log, and the app's download of
+    // an XES log was refused as an unknown parameter.
+    const bool standard_roles = ocel_query_bool(request, "xes_standard_roles", false);
+    options.standard_role_keys = options.standard_keys && standard_roles;
     const bool compressed = options.compress.value_or(false);
     // Round LM-C35: xes_compress_fast=true (the app's download) compresses
     // at zlib's default level on up to four threads instead of Python's level

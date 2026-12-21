@@ -16919,6 +16919,63 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C40, the import/filter/statistics/export line after LM-C39 (run
+beside MC's successors), walked with Playwright (old and new app side by
+side) on LM-C39's logs ("Auftrag;Tätigkeit;Beginn;Ende", "Order,Step,
+Start,Finish" in ISO times, "Startdatum;Startzeit;Enddatum;Endzeit"), their
+XES downloads opened again, and 100,000 orders (470,000 events):
+
+- "Download log as XES" works on a log opened from XES. Every such download
+  was refused ("unknown or inapplicable /api/xes parameter:
+  xes_standard_roles"): the server read the app's xes_standard_roles only for
+  a CSV log, so the audited parameter went unread on an XES log (since
+  LM-C12). Now it is read on every log and applies to a CSV log's keys as
+  before (`minera_server_review_lmc40_tests`).
+- The XES download writes a start column as a time. "Beginn" went out as
+  <string key="Beginn" value="23.03.2024 13:55"/>, so ProM, Disco and pm4py
+  saw text and no step took any time. The app now rewrites the server's XES
+  as it arrives (`xes-starts.ts`: the plain document read in parts, decoded
+  and encoded by hand, gzipped in the browser when ticked): each start
+  readable as a time becomes <date key="Beginn" value="2024-03-23T13:55:00"/>,
+  in the form and offset of the event's own time:timestamp (a start with an
+  offset of its own is that instant on the end's offset); a cell that reads as
+  no time stays. A new "start + complete events" tick (shown only on a log
+  with a start column) writes each step as a start event at its start and a
+  complete event at its end (lifecycle:transition, the Lifecycle extension
+  declared), in time order within the case, the form ProM and Disco measure
+  step durations from; a start after its own end stays on one complete event.
+  Both files open again in Minera with the same durations (Timing "46 hours"
+  median as from the CSV). 470,000 events: 0.9 -> 2.7 s gzipped (4.4 s with
+  start + complete events); only logs with a start column take this path.
+- The overview's median case duration and the Process map's "cases take ...
+  typically" measure from each case's first step start on a log with a start
+  column, as Timing and the Event log do (`start-durations.ts`,
+  `startCaseDurationStats`, from the cases when they are at hand; the
+  overview does not load them). The overview said 1.8d beside Timing's 46
+  hours (1.9d); its tooltip says "from each case's first step start to its
+  last event", and a filtered view compares with the whole log's median from
+  the starts (`KpiBaseline.startMedian`, set once the unfiltered cases were at
+  hand). The map's working-hours figure takes the starts too.
+
+Looked at, not changed: the Filters panel's case duration filter still
+measures first to last event on the server. Measuring from the starts needs
+a server option naming the start column (FilterOptions in
+include/minera/log_filter.hpp, a header many units include; with the next
+C++ round).
+
+Checks: new `tests/usability-lmc40.test.ts` (typed starts in the end's form
+and offset, start + complete events in time order, escaped keys, dated
+starts, the head, streaming in any chunks and gzip, the overview's median and
+comparison); new `minera_server_review_lmc40_tests`; server tests LM-C35,
+LM-C6, LM-C8, LR and the parameter contract pass; vitest and tsc clean.
+Harness: `review-harness/round-lm-c40/round-lm-c40.tgz` (walk40.js: overview,
+both XES downloads, map figure, Timing; timedl.js: download times; genbig.py:
+the 470,000 events; bench40.ts: rewrite and gzip times in Node).
+
+Ideas for LM-C41: the case duration filter from the starts (server option,
+see above); the XES download's "start + complete events" remembered per
+browser; the CSV/Excel downloads offering the same start/complete rows.
+
 Round LM-C39, the import/filter/statistics/export line after LM-C38 (run
 beside MC), walked with Playwright (old and new app side by side) on German
 shop-floor confirmations ("Auftrag;Vorgang;Startdatum;Startzeit;Enddatum;

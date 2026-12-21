@@ -11,6 +11,7 @@ import { dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
 import { caseEndingSlices } from "../open-cases";
 import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
+import { xesStartRewrite } from "../xes-starts";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { dayDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
@@ -191,13 +192,16 @@ export function buildXesExportOptions(
 // million events: 580 MB of XES, 21 MB compressed, in the same time).
 export const XES_GZIP_DEFAULT_EVENTS = 100_000;
 
-export function XesButton({ dataset, available = true, filtered = false, events = 0 }: { dataset: string; available?: boolean; filtered?: boolean; events?: number }) {
+export function XesButton({ dataset, available = true, filtered = false, events = 0, startSource = null }: { dataset: string; available?: boolean; filtered?: boolean; events?: number; startSource?: StartSource | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [variant, setVariant] = useState<"line_by_line" | "etree">("line_by_line");
   const [compress, setCompress] = useState(() => events >= XES_GZIP_DEFAULT_EVENTS);
   const [inferMetadata, setInferMetadata] = useState(false);
   const [preserveNulls, setPreserveNulls] = useState(false);
+  // Round LM-C40: a start column goes out as a date, or each step as a start and a complete event.
+  const [stepEvents, setStepEvents] = useState(false);
+  const startColumn = startSource?.kind === "column" ? startSource.key : null;
 
   const download = () => {
     setBusy(true);
@@ -205,7 +209,8 @@ export function XesButton({ dataset, available = true, filtered = false, events 
     // The log's own offsets, as the app shows its times (round LM-C3).
     // Round LM-C12: and who did each step under org:resource, where ProM, Disco and pm4py look for it.
     // Round LM-C35: and compressed on several threads (Python's level 9 took 7 s more on a million events).
-    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true, standardRoles: true, compressFast: true })
+    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true, standardRoles: true, compressFast: true },
+      xesStartRewrite(startSource, stepEvents))
       .then((blob) => {
         downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
       })
@@ -216,6 +221,7 @@ export function XesButton({ dataset, available = true, filtered = false, events 
   return (
     <span className="pnml-export">
       <label title="Download a .xes.gz: ProM, Disco and pm4py read it as it is, at a 20th of the size"><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
+      {startColumn !== null && <label title={`Each step as a start event at “${startColumn}” and a complete event at its timestamp, the form ProM and Disco measure how long a step took from. Unticked, each event carries “${startColumn}” as a date.`}><input type="checkbox" checked={stepEvents} onChange={(event) => setStepEvents(event.target.checked)} /> start + complete events</label>}
       {/* The writer's own settings rarely matter; they stay folded beside the download. */}
       <details className="dfg-options">
         <summary>XES options</summary>
@@ -576,7 +582,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
         <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} />
-        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} />
+        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} startSource={startSource} />
         <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input

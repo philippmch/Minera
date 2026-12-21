@@ -24,6 +24,8 @@ export interface MapWorking {
   /** Round LM-C13: the working waits of every path, hidden activities kept (for the paths table). */
   allWaits?: Map<string, DurationStats> | null;
   caseDuration?: DurationStats;
+  /** Round LM-C40: on the calendar, from each case's first step start, when the log has a start column and its cases are at hand. */
+  startCaseDuration?: DurationStats;
   /** A short label of a working duration ("4.6 wh"). */
   label: (seconds: number) => string;
   /** Hours of a working day of the schedule (the "wd" of the labels). */
@@ -219,7 +221,7 @@ export function ProcessMap({
   const heat = useMemo(() => showTime ? edgeHeat(layout.edges.filter((edge) => edge.count >= threshold).map((edge) => ({key: edge.key, count: edge.count, duration: durationOf(edge)})), layout.showLabels) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [showTime, layout, threshold, waits]);
-  const shownCaseDuration = waits ? working?.caseDuration : caseDuration;
+  const shownCaseDuration = waits ? working?.caseDuration : working?.startCaseDuration ?? caseDuration;
 
   const labelText = (edge: GraphLayout["edges"][number]) => showTime ? formatTime(durationOf(edge) ?? NaN) : numberFormat.format(edge.count);
   const labelShown = (edge: GraphLayout["edges"][number]) => edge.count >= threshold && Boolean(heat ? heat.get(edge.key)?.label && durationOf(edge) !== undefined : layout.showLabels);
@@ -331,7 +333,7 @@ export function ProcessMap({
             </div>
           )}
           {showTime && shownCaseDuration && (
-            <span className="map-stat" title={waits ? "Median / mean case throughput time, in working hours" : "Median / mean case throughput time"}>
+            <span className="map-stat" title={`Median / mean case throughput time${waits ? ", in working hours" : ""}${working?.startCaseDuration ? ", from each case's first step start to its last event" : ""}`}>
               cases take {formatTime(shownCaseDuration.median)} typically,{" "}
               {formatTime(shownCaseDuration.mean)} on average
             </span>

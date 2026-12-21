@@ -268,6 +268,7 @@ import {isActiveSourceMining, miningSourceFields, type ActiveDatasetResult, type
 import {markLiveTraces} from "./mine-traces";
 import {expandCompactAnalysis} from "./compact-analysis";
 import {waitForCanceledMine} from "./mine-progress";
+import {rewriteXesBlob, type XesStartRewrite} from "./xes-starts";
 
 export interface CsvOptions {
   caseColumn?: string;
@@ -3797,8 +3798,9 @@ export function xesExportQuery(options: XesExportOptions = {}): string {
   return query.toString();
 }
 
-export async function fetchXes(options: XesExportOptions = {}): Promise<Blob> {
-  const query = xesExportQuery(options);
+export async function fetchXes(options: XesExportOptions = {}, starts: XesStartRewrite | null = null): Promise<Blob> {
+  // Round LM-C40: a log's start column is rewritten as the XES arrives (see xes-starts.ts), so the server sends it plain.
+  const query = xesExportQuery(starts ? { ...options, compress: false } : options);
   let response: Response;
   try {
     response = await importedModelFetch(`/api/xes${query ? `?${query}` : ""}`);
@@ -3814,6 +3816,7 @@ export async function fetchXes(options: XesExportOptions = {}): Promise<Blob> {
     }
     throw new Error(`the Minera backend answered with status ${response.status}`);
   }
+  if (starts && response.body) return rewriteXesBlob(response.body, starts, options.compress === true);
   return response.blob();
 }
 
