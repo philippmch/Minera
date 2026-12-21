@@ -31,6 +31,14 @@ enum class TimeFilterMode {
   // spans the whole range (endpoints inclusive). A trace that only touches a
   // bound from outside is dropped.
   traces_intersecting,
+  // Keep only traces whose earliest instant lies in the range (bounds
+  // inclusive): the cases started in it, wherever they end (pm4py's
+  // filter_traces_starting_in_timeframe).
+  traces_starting,
+  // Keep only traces whose latest instant lies in the range (bounds
+  // inclusive): the cases that ended in it, wherever they started (pm4py's
+  // filter_traces_completing_in_timeframe).
+  traces_completing,
 };
 
 // How an attribute filter treats a trace.
@@ -195,6 +203,22 @@ struct AttributeCondition {
   std::string activity;
 };
 
+// Round LM-C56: the time from one step to another in each case ("Triage to
+// Resolved over 2 days"): from the earliest event of `from` to the earliest
+// event of `to` at or after it, by their timestamps (in working time when
+// `working_slots` is given, each time on its own wall clock as the case
+// duration's slots read). A case meets it when it reached both and the time
+// lies within the bounds (inclusive, either may be open); `keep` keeps those
+// cases, otherwise they are left out (a case without both steps stays then).
+struct StepSpanFilter {
+  std::string from;
+  std::string to;
+  std::optional<double> min_seconds;
+  std::optional<double> max_seconds;
+  std::vector<std::pair<double, double>> working_slots;
+  bool keep = true;
+};
+
 struct LogFilterOptions {
   // Time-range bounds as ISO-8601 timestamps (a bare date reads as midnight
   // UTC); an empty string leaves that side unbounded. Both bounds are
@@ -323,6 +347,11 @@ struct LogFilterOptions {
   // from Cases by attribute, is a filter of its own rather than case ids.
   // Judged on the projected traces, after the renames.
   std::vector<AttributeCondition> attribute_conditions;
+
+  // Round LM-C56: the time from one step to another (see StepSpanFilter), a
+  // filter of its own rather than case ids. Judged on the projected traces,
+  // after the renames.
+  std::optional<StepSpanFilter> step_span;
 
   // Trace-pattern filtering. Any admitted pattern may match. A positive
   // filter keeps matching traces; a negative filter keeps non-matching ones.
@@ -477,7 +506,7 @@ struct LogFilterOptions {
            !keep_eventually_follows.empty() ||
            !remove_eventually_follows.empty() ||
            !keep_handovers.empty() || !remove_handovers.empty() ||
-           !attribute_conditions.empty() ||
+           !attribute_conditions.empty() || step_span.has_value() ||
            !trace_patterns.empty() ||
            !admitted_variants.empty() ||
            min_case_duration_seconds.has_value() ||
@@ -502,9 +531,9 @@ struct LogFilterOptions {
   }
 };
 
-// Maps a time-filter mode name ("events", "traces_contained", or
-// "traces_intersecting") to the mode, or nullopt when the name is not one of
-// the three.
+// Maps a time-filter mode name ("events", "traces_contained",
+// "traces_intersecting", "traces_starting" or "traces_completing") to the
+// mode, or nullopt when the name is not one of the five.
 [[nodiscard]] std::optional<TimeFilterMode> parse_time_filter_mode(
     std::string_view name);
 

@@ -731,8 +731,8 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const reading = queryReading(parsedQuery);
   // Round LM-C55: a search of column terms kept or left out as the filters themselves ("Category: VPN"), not by id.
   const searchFilterFor = useCallback((keep: boolean) => onApplyFilters && deferredQuery.trim()
-    ? searchFilters(appliedFilters, parsedQuery, keep, { traces, activities: activityNames, working: !!working }) : null,
-  [onApplyFilters, deferredQuery, appliedFilters, parsedQuery, traces, activityNames, working]);
+    ? searchFilters(appliedFilters, parsedQuery, keep, { traces, activities: activityNames, working: !!working, clock, startColumn: startSource?.kind === "column" }) : null,
+  [onApplyFilters, deferredQuery, appliedFilters, parsedQuery, traces, activityNames, working, clock, startSource]);
   const lasting = useMemo(() => {
     if (!onApplyFilters || !deferredQuery.trim() || load.status !== "ready") return undefined;
     const before = new Set(describeFilters(appliedFilters ?? {}));

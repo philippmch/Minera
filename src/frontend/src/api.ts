@@ -296,7 +296,10 @@ export interface CsvOptions {
 export type TimeFilterMode =
   | "events"
   | "traces_contained"
-  | "traces_intersecting";
+  | "traces_intersecting"
+  /** Round LM-C56: the cases whose first event lies in the window (started in it), or whose last does (ended in it). */
+  | "traces_starting"
+  | "traces_completing";
 
 /** How the backend's attribute filter applies: to events or to whole cases. */
 export type AttributeFilterMode = "events" | "traces";
@@ -329,6 +332,23 @@ export interface AttributeCondition {
   activity?: string;
   keep?: string[];
   remove?: string[];
+}
+
+/**
+ * Round LM-C56: the time from one step to another in each case ("Triage to Resolved over 2 days"): from the first
+ * time a case reached `from` to the first time it reached `to` after it. Cases that reached both with the time within
+ * the bounds (seconds, inclusive) are kept, or left out when `remove` (a case without both steps stays then).
+ */
+export interface StepSpan {
+  from: string;
+  to: string;
+  min?: number;
+  max?: number;
+  remove?: boolean;
+  /** The bounds count only these weekly working slots (as caseDurationWorkingSlots), with a working day's hours and the schedule as typed (not sent). */
+  workingSlots?: string;
+  workingDayHours?: number;
+  workingText?: string;
 }
 
 export interface FilterOptions extends LtlFilterOptions {
@@ -381,6 +401,8 @@ export interface FilterOptions extends LtlFilterOptions {
   keepHandovers?: [string, string][];
   /** Round LM-C55: more columns' values on whole cases, all of them met (a search of two columns, a second column kept). */
   attributeConditions?: AttributeCondition[];
+  /** Round LM-C56: the time from one step to another, kept or left out. */
+  stepSpan?: StepSpan;
   removeHandovers?: [string, string][];
   /** Exact/prefix/suffix/infix activity patterns; `...` matches any span. */
   tracePatterns?: string[];
@@ -904,6 +926,15 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
       if (condition.remove?.length) rows.push([condition.key, condition.activity ?? "", "remove", ...condition.remove]);
     }
     if (rows.length) add("attribute_conditions_json", JSON.stringify(rows));
+  }
+  if (options.stepSpan?.from && options.stepSpan.to) {
+    const span = options.stepSpan;
+    add("step_span_from", span.from);
+    add("step_span_to", span.to);
+    if (span.min !== undefined) add("step_span_min", String(span.min));
+    if (span.max !== undefined) add("step_span_max", String(span.max));
+    if (span.remove) add("step_span_mode", "remove");
+    if (span.workingSlots) add("step_span_business_hour_slots", span.workingSlots);
   }
   if (options.tracePatterns?.length) {
     add("trace_patterns", options.tracePatterns.join(";"));

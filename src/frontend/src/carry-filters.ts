@@ -51,6 +51,8 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     ...(f.admittedVariantLists ?? []).flat(),
     // Round LM-C55: the steps of a further condition, and the steps it is read on.
     ...(f.attributeConditions ?? []).flatMap((condition) => [...(condition.key === "concept:name" ? [...condition.keep ?? [], ...condition.remove ?? []] : []), condition.activity]),
+    // Round LM-C56: the two steps of the time between them.
+    f.stepSpan?.from, f.stepSpan?.to,
   ];
   if (!f.activityWithLifecycle && log.activities.length)
     for (const [from] of f.renameActivities ?? []) if (!log.activities.includes(from)) unknownActivities.add(from);
@@ -68,6 +70,7 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     if (condition.keep?.length && condition.key === "concept:name" && !f.activityWithLifecycle && log.activities.length && condition.keep.every((name) => !activities.has(name))) keepsNothing = true;
     if (condition.keep?.length && condition.key === "org:resource" && log.resources.length && condition.keep.every((name) => !resources.has(name))) keepsNothing = true;
   }
+  if (!f.activityWithLifecycle && log.activities.length && f.stepSpan && !f.stepSpan.remove && (!activities.has(f.stepSpan.from) || !activities.has(f.stepSpan.to))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.keepActivities?.length && f.keepActivities.every((name) => !activities.has(name))) keepsNothing = true;
   if (log.resources.length && f.keepResources?.length && f.keepResources.every((name) => !resources.has(name))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.startActivities?.length && f.startActivitiesPositive !== false && f.startActivities.every((name) => !activities.has(name))) keepsNothing = true;

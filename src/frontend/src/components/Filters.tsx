@@ -834,6 +834,13 @@ export function Filters({
   const [caseDurationMin, setCaseDurationMin] = useState("");
   const [caseDurationMax, setCaseDurationMax] = useState("");
   const [caseDurationUnit, setCaseDurationUnit] = useState<DurationUnit>("days");
+  // Round LM-C56: the time from one step to another ("Triage" to "Resolved" over 2 days), kept or left out.
+  const [spanFrom, setSpanFrom] = useState("");
+  const [spanTo, setSpanTo] = useState("");
+  const [spanMin, setSpanMin] = useState("");
+  const [spanMax, setSpanMax] = useState("");
+  const [spanUnit, setSpanUnit] = useState<DurationUnit>("days");
+  const [spanRemove, setSpanRemove] = useState(false);
   const [activityMode, setActivityMode] = useState<ActivityChipMode>("drop");
   // Variants picked in the Variants list: kept (only these) or removed.
   const [variantLists, setVariantLists] = useState<string[][]>([]);
@@ -1428,11 +1435,17 @@ export function Filters({
   const [workingSetting, setWorkingSetting] = useWorkingHours();
   const durationWorking = isWorkingUnit(caseDurationUnit) ? workingFilterSchedule(workingSetting.text) : null;
   const durationSchedule = durationWorking && !("error" in durationWorking) ? durationWorking : null;
+  const spanWorking = isWorkingUnit(spanUnit) ? workingFilterSchedule(workingSetting.text) : null;
+  const spanSchedule = spanWorking && !("error" in spanWorking) ? spanWorking : null;
+  const spanBounded = Boolean(spanFrom && spanTo && (spanMin.trim() || spanMax.trim()));
+  const spanValidationError = (spanFrom || spanTo) && !(spanFrom && spanTo) ? "Time from one step to another: pick both steps."
+    : spanFrom && spanTo && caseDurationValidationMessage({ min: spanMin, max: spanMax }) ? "Time from one step to another: the least must be a number not above the most."
+    : spanBounded && spanWorking && "error" in spanWorking ? `Working hours: ${spanWorking.error}` : null;
   const caseDurationValidationError = caseDurationValidationMessage({
     min: caseDurationMin,
     max: caseDurationMax,
   }) ?? ((caseDurationMin.trim() || caseDurationMax.trim()) && durationWorking && "error" in durationWorking
-    ? `Working hours: ${durationWorking.error}` : null);
+    ? `Working hours: ${durationWorking.error}` : null) ?? spanValidationError;
   const pathWorking = isWorkingUnit(pathWaitUnit) ? workingFilterSchedule(workingSetting.text) : null;
   const pathSchedule = pathWorking && !("error" in pathWorking) ? pathWorking : null;
   const pathBounded = Boolean(pathPredecessor && pathSuccessor && (pathMinPerformance.trim() || pathMaxPerformance.trim()));
@@ -1648,6 +1661,13 @@ export function Filters({
       keepHandovers: keptHandovers.length ? keptHandovers : undefined,
       removeHandovers: leftHandovers.length ? leftHandovers : undefined,
       attributeConditions: conditions.length ? conditions : undefined,
+      stepSpan: spanFrom && spanTo ? {
+        from: spanFrom, to: spanTo,
+        ...(spanMin.trim() ? { min: durationSeconds(spanMin, spanUnit, spanSchedule?.dayHours) } : {}),
+        ...(spanMax.trim() ? { max: durationSeconds(spanMax, spanUnit, spanSchedule?.dayHours) } : {}),
+        ...(spanRemove ? { remove: true } : {}),
+        ...(spanSchedule && spanBounded ? { workingSlots: spanSchedule.wire, workingDayHours: spanSchedule.dayHours, workingText: workingSetting.text } : {}),
+      } : undefined,
       // Typed on the log's clock; sent with its offset there (round LM-C3).
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
@@ -2057,6 +2077,7 @@ export function Filters({
     setKeptHandovers([]);
     setLeftHandovers([]);
     setConditions([]);
+    setSpanFrom(""); setSpanTo(""); setSpanMin(""); setSpanMax(""); setSpanUnit("days"); setSpanRemove(false);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2130,6 +2151,14 @@ export function Filters({
     if (seed.keepHandovers !== undefined) setKeptHandovers(seed.keepHandovers);
     if (seed.removeHandovers !== undefined) setLeftHandovers(seed.removeHandovers);
     if (seed.attributeConditions !== undefined) setConditions(seed.attributeConditions);
+    if (seed.stepSpan) {
+      // The search's "> 2d" is a millisecond over 2 days: shown as 2 days.
+      const span = seed.stepSpan, whole = (value: number | undefined) => value === undefined ? undefined : Math.abs(value - Math.round(value)) < 0.01 ? Math.round(value) : value;
+      const bounds = boundsInUnit([whole(span.min), whole(span.max)], span.workingSlots ? span.workingDayHours ?? 8 : undefined);
+      setSpanFrom(span.from); setSpanTo(span.to); setSpanMin(bounds.shown(whole(span.min))); setSpanMax(bounds.shown(whole(span.max)));
+      setSpanUnit(span.min === undefined && span.max === undefined ? "days" : bounds.unit); setSpanRemove(Boolean(span.remove));
+      if (span.workingText !== undefined && span.workingText !== workingSetting.text) setWorkingSetting({ ...workingSetting, text: span.workingText });
+    }
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
@@ -2220,6 +2249,12 @@ export function Filters({
       setCaseDurationMin(shown(request.min));
       setCaseDurationMax(shown(request.max));
       setCaseDurationUnit(unit);
+    } else if (request.kind === "stepSpan") {
+      // Round LM-C56: a band of the time from one step to another (Timing), in its own unit.
+      const bounds = boundsInUnit([request.min, request.max], request.working ? workingDayHours : undefined);
+      setSpanFrom(request.from); setSpanTo(request.to);
+      setSpanMin(bounds.shown(request.min)); setSpanMax(bounds.shown(request.max));
+      setSpanUnit(bounds.unit); setSpanRemove(Boolean(request.remove));
     } else if (request.kind === "pathWait") {
       // Round LM-C11: the cases whose wait on this path falls in the bounds, in the map's unit.
       const bounds = boundsInUnit([request.min, request.max], request.working ? workingDayHours : undefined);
@@ -2391,6 +2426,8 @@ export function Filters({
     timeTo !== "" ||
     caseDurationMin !== "" ||
     caseDurationMax !== "" ||
+    spanFrom !== "" ||
+    spanTo !== "" ||
     maxCases !== "" ||
     minLength !== "" ||
     maxLength !== "" ||
@@ -2647,6 +2684,8 @@ export function Filters({
                 <option value="events">events in the window</option>
                 <option value="traces_contained">cases fully inside</option>
                 <option value="traces_intersecting">cases touching it</option>
+                <option value="traces_starting">cases started in it</option>
+                <option value="traces_completing">cases ended in it</option>
               </select>
             </label>
           </div>
@@ -2713,6 +2752,55 @@ export function Filters({
                 onChange={(e) => setMaxLength(e.target.value)}
               />
             </label>
+          </div>
+
+          <div className="filters-subhead">Time from one step to another</div>
+          <small className="filters-hint">From the first time a case reached the first step to the first time it reached the second after it, as the Timing view and the Event log's search measure it.</small>
+          <div className="filters-row step-span-filter">
+            <label className="filters-field">
+              <span>From step</span>
+              <select aria-label="Time between steps: from" value={spanFrom} onChange={(e) => setSpanFrom(e.target.value)}>
+                <option value="">off</option>
+                {activities.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>To step</span>
+              <select aria-label="Time between steps: to" value={spanTo} onChange={(e) => setSpanTo(e.target.value)}>
+                <option value="">off</option>
+                {activities.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>Taking at least</span>
+              <input type="number" min={0} step="any" placeholder="0" value={spanMin} onChange={(e) => setSpanMin(e.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>Taking at most</span>
+              <input type="number" min={0} step="any" placeholder="no limit" value={spanMax} onChange={(e) => setSpanMax(e.target.value)} />
+            </label>
+            <label className="filters-field">
+              <span>In</span>
+              <select aria-label="Unit of the time between steps" value={spanUnit} onChange={(e) => setSpanUnit(e.target.value as DurationUnit)}>
+                {DURATION_UNITS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+              </select>
+            </label>
+            <label className="filters-field">
+              <span>These cases</span>
+              <select aria-label="Keep or leave out the cases" value={spanRemove ? "remove" : "keep"} onChange={(e) => setSpanRemove(e.target.value === "remove")}>
+                <option value="keep">keep</option>
+                <option value="remove">leave out</option>
+              </select>
+            </label>
+            {isWorkingUnit(spanUnit) && <label className="filters-field case-duration-working">
+              <span>Working hours</span>
+              <input type="text" aria-label="Working hours for the time between steps" value={workingSetting.text} placeholder="Mon-Fri 09:00-17:00"
+                onChange={(e) => setWorkingSetting({ ...workingSetting, text: e.target.value })} />
+              <small className="filters-hint business-hours-note" role={spanWorking && "error" in spanWorking ? "alert" : undefined}>
+                {spanWorking && "error" in spanWorking ? spanWorking.error
+                  : `Counts ${spanSchedule?.words ?? ""} between the two steps, each time on the log's own clock${spanSchedule ? `; a working day is ${Math.round(spanSchedule.dayHours * 10) / 10} h` : ""}.`}
+              </small>
+            </label>}
           </div>
 
           <div className="filters-subhead">Start and end</div>

@@ -193,6 +193,34 @@ std::optional<std::pair<double, double>> trace_endpoint_times(
   return span;
 }
 
+// Whether a whole trace meets a time frame read on whole cases (every mode but
+// `events`), spanned by its earliest and latest instant.
+bool trace_in_time_frame(const Trace& trace, TimeFilterMode mode, double time_from, double time_to) {
+  const auto span = trace_endpoint_times(trace);
+  if (!span) return false;
+  switch (mode) {
+    case TimeFilterMode::traces_contained:
+      return span->first >= time_from && span->second <= time_to;
+    case TimeFilterMode::traces_intersecting:
+      // pm4py's DataFrame filter (the reference for imported CSV/XES logs)
+      // keeps a case whose span overlaps the range strictly: it starts before
+      // the range ends and ends after the range starts. Touching a bound from
+      // outside is not an intersection there, unlike its EventLog filter, and
+      // an empty range (from == to) keeps only a case running across that
+      // instant.
+      return span->first < time_to && span->second > time_from;
+    case TimeFilterMode::traces_starting:
+      // The cases started in the range (a cohort by when it came in), however
+      // long they ran.
+      return span->first >= time_from && span->first <= time_to;
+    case TimeFilterMode::traces_completing:
+      return span->second >= time_from && span->second <= time_to;
+    case TimeFilterMode::events:
+      break;
+  }
+  return true;
+}
+
 // The subtraces of `trace` between an occurrence of `start` and the next
 // occurrence of `end`, both included, following pm4py's DataFrame
 // filter_between (the reference for imported CSV/XES logs). Each event is
@@ -332,6 +360,57 @@ std::vector<AttributeMatcher> condition_matchers(const std::vector<AttributeCond
     matchers.push_back(AttributeMatcher{condition.key, to_set(condition.keep_values), to_set(condition.remove_values), condition.activity});
   }
   return matchers;
+}
+
+// Round LM-C56: the time from the earliest `from` event to the earliest `to`
+// event at or after it, or nullopt when the case did not reach both.
+std::optional<double> step_span_seconds(const Trace& trace, const StepSpanFilter& span) {
+  const Event* start = nullptr;
+  double start_at = std::numeric_limits<double>::infinity();
+  for (const auto& event : trace.events) {
+    if (event.activity != span.from) continue;
+    const auto at = parse_timestamp(event.timestamp);
+    if (at && *at < start_at) {
+      start_at = *at;
+      start = &event;
+    }
+  }
+  if (!start) return std::nullopt;
+  const Event* end = nullptr;
+  double end_at = std::numeric_limits<double>::infinity();
+  for (const auto& event : trace.events) {
+    if (event.activity != span.to) continue;
+    const auto at = parse_timestamp(event.timestamp);
+    if (at && *at >= start_at && *at < end_at) {
+      end_at = *at;
+      end = &event;
+    }
+  }
+  if (!end) return std::nullopt;
+  if (span.working_slots.empty()) return end_at - start_at;
+  return working_seconds_between(start->timestamp, end->timestamp, span.working_slots);
+}
+
+bool meets_step_span(const Trace& trace, const std::optional<StepSpanFilter>& span) {
+  if (!span) return true;
+  const auto seconds = step_span_seconds(trace, *span);
+  const bool within = seconds && (!span->min_seconds || *seconds >= *span->min_seconds) &&
+                      (!span->max_seconds || *seconds <= *span->max_seconds);
+  return within == span->keep;
+}
+
+void validate_step_span(const std::optional<StepSpanFilter>& span) {
+  if (!span) return;
+  if (span->from.empty() || span->to.empty())
+    throw std::invalid_argument("step span filter: needs both steps (from and to)");
+  if ((span->min_seconds && !std::isfinite(*span->min_seconds)) || (span->max_seconds && !std::isfinite(*span->max_seconds)))
+    throw std::invalid_argument("step span filter: bounds must be finite");
+  if (span->min_seconds && span->max_seconds && *span->min_seconds > *span->max_seconds)
+    throw std::invalid_argument("step span filter: the minimum must not exceed the maximum");
+  for (const auto& [start, end] : span->working_slots) {
+    if (!std::isfinite(start) || !std::isfinite(end) || start < 0.0 || start >= end || end > 604800.0)
+      throw std::invalid_argument("step span filter: working slots must satisfy 0 <= start < end <= 604800");
+  }
 }
 
 bool meets_conditions(const Trace& trace, const std::vector<AttributeMatcher>& conditions) {
@@ -979,6 +1058,8 @@ std::optional<TimeFilterMode> parse_time_filter_mode(std::string_view name) {
   if (name == "events") return TimeFilterMode::events;
   if (name == "traces_contained") return TimeFilterMode::traces_contained;
   if (name == "traces_intersecting") return TimeFilterMode::traces_intersecting;
+  if (name == "traces_starting") return TimeFilterMode::traces_starting;
+  if (name == "traces_completing") return TimeFilterMode::traces_completing;
   return std::nullopt;
 }
 
@@ -1520,6 +1601,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   const auto keep_handovers = handover_keys(options.keep_handovers);
   const auto remove_handovers = handover_keys(options.remove_handovers);
   const auto conditions = condition_matchers(options.attribute_conditions);
+  validate_step_span(options.step_span);
   const AttributeMatcher* event_attribute =
       attribute.active() && options.attribute_mode == AttributeFilterMode::events
           ? &attribute
@@ -1686,26 +1768,9 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
           movable = &timed;
           break;
         }
-        case TimeFilterMode::traces_contained: {
-          const auto span = trace_endpoint_times(trace);
-          if (!span || span->first < time_from || span->second > time_to) {
-            continue;
-          }
+        default:
+          if (!trace_in_time_frame(trace, options.time_mode, time_from, time_to)) continue;
           break;
-        }
-        case TimeFilterMode::traces_intersecting: {
-          // pm4py's DataFrame filter (the reference for imported CSV/XES
-          // logs) keeps a case whose span overlaps the range strictly: it
-          // starts before the range ends and ends after the range starts.
-          // Touching a bound from outside is not an intersection there,
-          // unlike its EventLog filter, and an empty range (from == to)
-          // keeps only a case running across that instant.
-          const auto span = trace_endpoint_times(trace);
-          if (!span || !(span->first < time_to && span->second > time_from)) {
-            continue;
-          }
-          break;
-        }
       }
     }
 
@@ -1789,6 +1854,7 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
       continue;
     }
     if (!meets_conditions(projected, conditions)) continue;
+    if (!meets_step_span(projected, options.step_span)) continue;
 
     if (!options.rework_activity.empty()) {
       std::uint64_t occurrences = 0;
@@ -2092,8 +2158,9 @@ EventLog filter_event_log(EventLog&& input, const LogFilterOptions& options) {
 
 std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options) {
   // Every filter but the whole-case ones, which filter_event_log_from tests
-  // first on each case as it stands (no projection, time frame or variant
-  // pass is set beside them), so the answer is the same on fewer cases.
+  // first on each case as it stands (no projection, events time frame or
+  // variant pass is set beside them; a time frame read on whole cases is one
+  // of them), so the answer is the same on fewer cases.
   LogFilterOptions rest = options;
   rest.keep_case_ids.clear();
   rest.remove_case_ids.clear();
@@ -2103,6 +2170,20 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
   rest.keep_handovers.clear();
   rest.remove_handovers.clear();
   rest.attribute_conditions.clear();
+  rest.step_span.reset();
+  // A time frame read on whole cases (not cutting events) is one more test of the case as it stands.
+  const bool by_time = (!options.time_from.empty() || !options.time_to.empty()) && options.time_mode != TimeFilterMode::events;
+  double time_from = 0, time_to = 0;
+  if (by_time) {
+    try {
+      time_from = parse_time_bound(options.time_from, -std::numeric_limits<double>::infinity());
+      time_to = parse_time_bound(options.time_to, std::numeric_limits<double>::infinity());
+    } catch (const std::invalid_argument&) {
+      return {};  // refused by the filter itself
+    }
+    rest.time_from.clear();
+    rest.time_to.clear();
+  }
   const bool by_attribute = !options.attribute_key.empty() && options.attribute_mode == AttributeFilterMode::traces;
   if (by_attribute) {
     rest.attribute_key.clear();
@@ -2121,6 +2202,10 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     bool by_attribute = false;
     std::unordered_set<std::string> keep_handovers, remove_handovers;
     std::vector<AttributeMatcher> conditions;
+    bool by_time = false;
+    TimeFilterMode time_mode = TimeFilterMode::events;
+    double time_from = 0, time_to = 0;
+    std::optional<StepSpanFilter> step_span;
   };
   std::unordered_set<std::string> keep_handovers, remove_handovers;
   std::vector<AttributeMatcher> conditions;
@@ -2128,6 +2213,7 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     keep_handovers = handover_keys(options.keep_handovers);
     remove_handovers = handover_keys(options.remove_handovers);
     conditions = condition_matchers(options.attribute_conditions);
+    validate_step_span(options.step_span);
   } catch (const std::invalid_argument&) {
     return {};  // refused by the filter itself
   }
@@ -2137,7 +2223,8 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
                        to_set(options.remove_case_attribute_values), {}},
       AttributeMatcher{by_attribute ? options.attribute_key : std::string(), to_set(options.keep_attribute_values),
                        to_set(options.remove_attribute_values), by_attribute ? options.attribute_activity : std::string()},
-      by_attribute, std::move(keep_handovers), std::move(remove_handovers), std::move(conditions)});
+      by_attribute, std::move(keep_handovers), std::move(remove_handovers), std::move(conditions),
+      by_time, options.time_mode, time_from, time_to, options.step_span});
   return [test](const Trace& trace) {
     if (!test->keep_ids.empty() && !test->keep_ids.count(trace.case_id)) return false;
     if (!test->remove_ids.empty() && test->remove_ids.count(trace.case_id)) return false;
@@ -2146,6 +2233,8 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     if (!test->keep_handovers.empty() && !has_handover(trace, test->keep_handovers)) return false;
     if (!test->remove_handovers.empty() && has_handover(trace, test->remove_handovers)) return false;
     if (!meets_conditions(trace, test->conditions)) return false;
+    if (test->by_time && !trace_in_time_frame(trace, test->time_mode, test->time_from, test->time_to)) return false;
+    if (!meets_step_span(trace, test->step_span)) return false;
     return true;
   };
 }

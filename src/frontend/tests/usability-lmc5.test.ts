@@ -24,9 +24,9 @@ describe("time frame picked on Work over time (round LM-C5)", () => {
     expect(periodRangeLabel(work, 1, 2)).toBe("2 Jan 2024 to 3 Jan 2024");
   });
   it("counts the events, the cases touching the run and the cases wholly inside it", () => {
-    expect(periodRangeCounts(work, 1, 2)).toEqual({ events: 3, touching: 2, inside: 1 });
-    expect(periodRangeCounts(work, 3, 3)).toEqual({ events: 0, touching: 0, inside: 0 });
-    expect(periodRangeCounts(work, 0, 4)).toEqual({ events: 5, touching: 3, inside: 3 });
+    expect(periodRangeCounts(work, 1, 2)).toEqual({ events: 3, touching: 2, inside: 1, started: 1 });
+    expect(periodRangeCounts(work, 3, 3)).toEqual({ events: 0, touching: 0, inside: 0, started: 0 });
+    expect(periodRangeCounts(work, 0, 4)).toEqual({ events: 5, touching: 3, inside: 3, started: 3 });
   });
   it("names weeks by their first and last day and months by name", () => {
     const weeks = workOverTime([trace("a", ["2024-01-01T00:00:00Z", "2024-06-30T00:00:00Z"])])!;

@@ -161,17 +161,19 @@ export function periodRangeLabel(work: Pick<WorkOverTime, "buckets" | "period">,
 }
 
 /** Round LM-C5: what a run of periods holds: its events, the cases that touch it and the cases wholly inside it. */
-export function periodRangeCounts(work: Pick<WorkOverTime, "buckets" | "caseRanges">, from: number, to: number): { events: number; touching: number; inside: number } {
+export function periodRangeCounts(work: Pick<WorkOverTime, "buckets" | "caseRanges">, from: number, to: number): { events: number; touching: number; inside: number; started: number } {
   const low = Math.min(from, to), high = Math.max(from, to);
-  let events = 0, touching = 0, inside = 0;
+  let events = 0, touching = 0, inside = 0, started = 0;
   for (let i = low; i <= high; i++) events += work.buckets[i].events;
   const ranges = work.caseRanges;
   for (let i = 0; i < ranges.length; i += 2) {
     if (ranges[i] > high || ranges[i + 1] < low) continue;
     touching++;
     if (ranges[i] >= low && ranges[i + 1] <= high) inside++;
+    // Round LM-C56: the cases that came in during these periods, however long they ran.
+    if (ranges[i] >= low) started++;
   }
-  return { events, touching, inside };
+  return { events, touching, inside, started };
 }
 
 /**

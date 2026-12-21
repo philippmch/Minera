@@ -143,9 +143,9 @@ describe("a time frame dragged across the dotted chart (round LM-C6)", () => {
   });
   it("counts the events, the cases touching it and the cases wholly inside it", () => {
     const at = (text: string) => Date.parse(text);
-    expect(dottedRangeCounts(chart, at("2024-01-02T00:00:00Z"), at("2024-01-02T23:59:00Z"))).toEqual({ events: 2, touching: 1, inside: 1 });
-    expect(dottedRangeCounts(chart, at("2024-01-03T10:00:00Z"), at("2024-01-01T00:00:00Z"))).toEqual({ events: 4, touching: 2, inside: 2 });
-    expect(dottedRangeCounts(chart, at("2024-01-02T10:00:00Z"), at("2024-01-04T00:00:00Z"))).toEqual({ events: 2, touching: 2, inside: 0 });
-    expect(dottedRangeCounts(chart, at("2024-01-04T00:00:00Z"), at("2024-01-04T01:00:00Z"))).toEqual({ events: 0, touching: 0, inside: 0 });
+    expect(dottedRangeCounts(chart, at("2024-01-02T00:00:00Z"), at("2024-01-02T23:59:00Z"))).toEqual({ events: 2, touching: 1, inside: 1, started: 1 });
+    expect(dottedRangeCounts(chart, at("2024-01-03T10:00:00Z"), at("2024-01-01T00:00:00Z"))).toEqual({ events: 4, touching: 2, inside: 2, started: 2 });
+    expect(dottedRangeCounts(chart, at("2024-01-02T10:00:00Z"), at("2024-01-04T00:00:00Z"))).toEqual({ events: 2, touching: 2, inside: 0, started: 0 });
+    expect(dottedRangeCounts(chart, at("2024-01-04T00:00:00Z"), at("2024-01-04T01:00:00Z"))).toEqual({ events: 0, touching: 0, inside: 0, started: 0 });
   });
 });

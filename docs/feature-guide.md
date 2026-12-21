@@ -510,8 +510,10 @@ An opened log shows the raw events first; the views are:
   eventually followed by each other, exposing long-range order the map's
   local edges don't show,
 - **Timing** — how long cases take (median, nine in ten, average, longest,
-  and the cases by duration), how long each step takes when the log has start
-  times, and where cases wait longest; **Count working hours only** measures
+  and the cases by duration), how long cases take from one step to another
+  ("Triage" to "Resolved", with a Keep on each band), how long each step takes
+  when the log has start times, and where cases wait longest; **Count working
+  hours only** measures
   all of it in a weekly schedule written as it is said ("Mon-Fri 09:00-17:00",
   "Mo-Fr 8-12, 13-17; Sa 10-14"), each time read on the log's own clock, so a
   wait from Friday 16:00 to Monday 10:00 counts 2 working hours,
@@ -765,12 +767,22 @@ endpoints included.
 A time window is `--time-from` / `--time-to` (ISO-8601,
 both inclusive, either side may be open) with `--time-mode` choosing how it
 reads a trace: `events` (default) keeps only the events inside the window,
-`traces_contained` keeps whole cases that lie fully inside it, and
-`traces_intersecting` keeps whole cases that touch it. Run `minera_export`
+`traces_contained` keeps whole cases that lie fully inside it,
+`traces_intersecting` keeps whole cases that touch it, `traces_starting`
+keeps whole cases whose first event lies in it (the cases started in a month,
+however long they ran) and `traces_completing` those whose last event lies in
+it. Run `minera_export`
 without arguments to see usage. The same filters are available on
 `POST /api/mine` as form fields (`top_variants`, `min_variant_frequency`,
 `keep_activities`, `keep_resources`, `remove_resources`, `time_from`,
-`time_to`, `time_mode`, …).
+`time_to`, `time_mode`, …). `POST /api/mine` also keeps (or, with
+`step_span_mode=remove`, leaves out) the cases by the time from one step to
+another: `step_span_from` and `step_span_to` name the steps (from the first
+time a case reached the first to the first time it reached the second after
+it), `step_span_min` / `step_span_max` bound it in seconds, and
+`step_span_business_hour_slots` counts working time only; the app's Timing
+view keeps a band of it and the Event log's search sends "Triage → Resolved >
+2d" that way.
 
 Select `--inductive-variant imf` and pass `--noise-threshold <f>` (0–1) to run
 the Inductive Miner's infrequent variant; a threshold of `0` retains all

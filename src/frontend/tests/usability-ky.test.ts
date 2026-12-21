@@ -79,7 +79,7 @@ describe("the applied filters in words", () => {
     expect(describeFilters({removeLifecycles: ["schedule", "start"]})).toEqual(["“schedule” and “start” events dropped"]);
     expect(describeFilters({startActivities: ["A"], startActivitiesPositive: false})).toEqual(["not starting with “A”"]);
     expect(describeFilters({timeFrom: "2012-01-01T00:00", timeMode: "traces_contained"}))
-      .toEqual(["cases fully inside from 2012-01-01 00:00"]);
+      .toEqual(["cases fully inside from 2012-01-01"]);
     expect(describeFilters({variantCoverage: 0.8})).toEqual(["variants covering 80% of cases"]);
     expect(describeFilters({removeActivities: ["X"], tracePatterns: ["A,..."], reworkActivity: "B"}))
       .toEqual(["“X” dropped", "cases matching “A,...”", "cases with “B” at least 2 times"]);

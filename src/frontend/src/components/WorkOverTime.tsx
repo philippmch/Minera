@@ -168,6 +168,10 @@ function PeriodPick({ work, selected, clock, per, busy, onKeep, onClear }: {
       <div className="query-actions">
         <button className="btn-open" disabled={busy || counts.touching === 0} onClick={() => onKeep(from, to, "traces_intersecting")}
           title="Keep every case with an event in this time frame, with all its events">Keep the {numberFormat.format(counts.touching)} cases active in {these}</button>
+        {counts.started > 0 && counts.started !== counts.touching && (
+          <button className="btn-ghost" disabled={busy} onClick={() => onKeep(from, to, "traces_starting")}
+            title="Keep the cases whose first event lies in this time frame, with all their events, however long they ran">Keep the {numberFormat.format(counts.started)} cases started in {these}</button>
+        )}
         <button className="btn-ghost" disabled={busy || counts.events === 0} onClick={() => onKeep(from, to, "events")}
           title="Keep only the events in this time frame (cases are cut at its edges)">Keep only the events in {these}</button>
         <button className="btn-ghost" onClick={onClear}>Clear</button>

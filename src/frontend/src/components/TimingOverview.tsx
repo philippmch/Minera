@@ -15,6 +15,7 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
 import { TableExport } from "./TableExport";
+import { StepSpanTiming } from "./StepSpanTiming";
 import { PathWhy, StepWhy } from "./PathWhy";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
@@ -120,6 +121,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
     </>}
+    {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dateOnly={dateOnly}
+      shown={shown} onFilter={onFilter} busy={busy} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

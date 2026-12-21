@@ -51,6 +51,8 @@ export type MapFilterRequest =
   | { kind: "duration"; min?: number; max?: number; working: boolean }
   /** Round LM-C11: the cases whose wait from `from` directly to `to` is in the bounds (seconds; working time when `working`). */
   | { kind: "pathWait"; from: string; to: string; min?: number; max?: number; working: boolean }
+  /** Round LM-C56: the cases whose time from `from` to `to` (first reached, then first reached after it) is in the bounds. */
+  | { kind: "stepSpan"; from: string; to: string; min?: number; max?: number; working: boolean; remove?: boolean }
   /** Round LM-C25: the cases picked by id (those with a value on a path's first step), with the filter's words. */
   | { kind: "cases"; ids: string[]; keep: boolean; text: string }
   /** Round LM-C43: a step given another name (another step's name merges the two). */

@@ -1537,7 +1537,9 @@ int usage(const char* program) {
                "  --time-to <iso8601>       Keep only behaviour at/before this instant\n"
                 "  --time-mode <mode>        How the time range reads a trace:\n"
                 "                            events (default: keep events in range),\n"
-                "                            traces_contained, or traces_intersecting\n"
+                "                            traces_contained, traces_intersecting,\n"
+                "                            traces_starting (cases started in it)\n"
+                "                            or traces_completing (cases ended in it)\n"
                 "  --case-duration-min <s>  Inclusive lower complete-case duration\n"
                 "  --case-duration-max <s>  Inclusive upper complete-case duration\n"
                "  --max-cases <n>           Keep the first n surviving cases\n"
@@ -5541,8 +5543,9 @@ int run_export_impl(int argc, char** argv, ExactExportState& exact) {
       const auto mode = minera::parse_time_filter_mode(value);
       if (!mode) {
         std::cerr << "error: unknown --time-mode '" << value
-                  << "' (expected events, traces_contained, or "
-                     "traces_intersecting)\n";
+                  << "' (expected events, traces_contained, "
+                     "traces_intersecting, traces_starting or "
+                     "traces_completing)\n";
         return 2;
       }
       filter.time_mode = *mode;

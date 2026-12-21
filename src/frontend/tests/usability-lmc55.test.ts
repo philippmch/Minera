@@ -109,7 +109,7 @@ describe("a search kept or left out as the filters themselves (round LM-C55)", (
     expect(describeFilters(two)).toEqual(["only cases with Category any of “VPN” and “vpn”", "only cases with Priority “P1”"]);
   });
   it("goes by id for words, parts of values, dates, numbers compared, two event columns or a filter already in use", () => {
-    for (const query of ["vpn", "Category: VPN vpn", "Priority: p", "Started: 2025-01", "Events != 4", "Case ID: INC1", "Categry: VPN", "Duration > 1d Duration > 2d"])
+    for (const query of ["vpn", "Category: VPN vpn", "Priority: p", "Events != 4", "Case ID: INC1", "Categry: VPN", "Duration > 1d Duration > 2d"])
       expect(searchFilters(null, parse(query), true, context), query).toBeNull();
     // A duration bound already applied: by id; a time frame applied stays beside the new filter.
     expect(searchFilters({ caseDurationMin: 3600 }, parse("Duration > 1d"), true, context)).toBeNull();
@@ -172,8 +172,8 @@ describe("the search for the time between two steps (round LM-C55)", () => {
     const parsed = parse("Triage → Resolved > 2d");
     expect(parsed.terms).toHaveLength(1);
     expect(parsed.terms[0]).toMatchObject({ kind: "column", column: { kind: "between", from: "triage", to: "resolved" }, op: ">", number: 172800 });
-    // Not a filter of its own: the cases go by id.
-    expect(searchFilters(null, parsed, true, context)).toBeNull();
+    // Round LM-C56: a filter of its own (the cases go by id no more).
+    expect(searchFilters(null, parsed, true, context)).toEqual({ stepSpan: { from: "Triage", to: "Resolved", min: 172800.001 } });
     // Without an operator the words are words.
     expect(parse("Triage to Resolved").terms.every((term) => term.kind === "text")).toBe(true);
   });

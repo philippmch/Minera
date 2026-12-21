@@ -17194,6 +17194,67 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C56, the import/filter/statistics/export line after LM-C55 (run
+beside MG), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 and 40,000 tickets), every count checked against the CSV in Python:
+
+- The time frame kept the events in it, the cases fully inside it or the
+  cases touching it. The first cut of a ticket or order log is a cohort, the
+  tickets opened in February however long they ran, which none of the three
+  is: "cases touching February" also holds January's tickets still open.
+  The server takes two more `time_mode`s, `traces_starting` (a case's
+  earliest time in the window) and `traces_completing` (its latest), as
+  pm4py's filter_traces_starting_in_timeframe / _completing_in_timeframe,
+  bounds inclusive (TimeFilterMode, also the export CLI's --time-mode); a
+  time frame on whole cases is now one more test of whole_case_filter. The
+  Filters panel offers "cases started in it" and "cases ended in it"; Work
+  over time and the dotted chart add "Keep the 1,023 cases started in this
+  month" beside "active in it" (Python 1,023 of the 1,222 touching
+  February).
+- The search's "Started: 2025-02", "Ended: 2025-03", "Started >= 2025-02-18
+  Started < 2025-02-22" are kept as that time frame (bounds on the log's own
+  clock, the last second of the period inclusive), not by id; Leave out of
+  one bound keeps the other side ("Started < 2025-02-15" left out of
+  February: the 694 started from the 15th, Python 694); a frame of the same
+  kind already applied is narrowed. Still by id: a period left out, Started
+  beside Ended, a log whose Started reads a step-start column.
+- A time frame of whole days, months or years reads as such in the Filters
+  bar and the buttons' titles: "cases started in February 2025", "events in
+  2025", "cases touching 2025-02-18 to 2025-02-21" (`timeFrameWords`).
+- The time from one step to another (LM-C55's case-table column and search)
+  is a filter of its own: the server takes `step_span_from` / `_to` /
+  `_min` / `_max` / `_mode` (keep or remove) / `_business_hour_slots`
+  (LogFilterOptions::step_span, StepSpanFilter): from the earliest event of
+  the first step to the earliest event of the second at or after it, on the
+  projected trace after the renames, working time on each event's own wall
+  clock. Timing has "From one step to another" (pick two steps, remembered;
+  half / nine in ten / average / longest, the bands with Keep): Triage to
+  Resolved on the 4,000 tickets, half within 3.6 days (Python 86.3 h), the
+  "4 days – 6 days" band kept 1,038 (Python 1,038). The Filters panel has
+  "Time from one step to another" (From, To, at least, at most, unit,
+  keep / leave out, working hours). The search's "Triage → Resolved > 2d" is
+  kept or left out as it ("> 2d" a millisecond over, so a case of exactly two
+  days is left out as the search leaves it out), and one of the same two
+  steps already applied is narrowed: VPN tickets over 2 days without those
+  over 10 days 563 (Python 563), applied to the 40,000: 5,475 (Python 5,475;
+  by id, as before, 5,591, the old log's ids matching other tickets there).
+
+Checks: new `tests/usability-lmc56.test.ts` (search vs a model of the
+server filter on 30 queries, on a +01:00 clock too; the words; Timing's
+section; carry and seed); LM-C5, LM-C6, LM-C55 and KY tests take the new
+counts and words; vitest and tsc. New `minera_review_lmc56_tests` (both
+modes, open bounds, offsets, the whole-case test, step spans with renames,
+projection, working time, request parsing); the targets that include
+log_filter.hpp or request_params.hpp rebuilt and run. Harness:
+`review-harness/round-lm-c56/round-lm-c56.tgz` (walk56a.js FILE [NEXT];
+h56check.py FILE [LOW HIGH]; data from LM-C50's gen50.py).
+
+Ideas for LM-C57: the step-to-step band chart on the Process map's path
+card ("Triage → Resolved" from a click on two steps); a part of a value
+("Priority: p") as a filter; the handover between groups as a column in
+Cases by attribute; a person's own waits per step in the map's details
+card; "Started" in the search reading a month in words.
+
 Round LM-C55, the import/filter/statistics/export line after LM-C54 (run
 beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 and 40,000 tickets), every count checked against the CSV in Python:

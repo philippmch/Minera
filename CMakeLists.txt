@@ -1175,6 +1175,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lmc55_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc55_tests COMMAND minera_review_lmc55_tests)
 
+  # Round LM-C56: the cases started or ended in a time frame (time_mode traces_starting / traces_completing).
+  add_executable(minera_review_lmc56_tests
+    src/backend/tests/test_review_lmc56.cpp
+  )
+  target_link_libraries(minera_review_lmc56_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc56_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc56_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc56_tests COMMAND minera_review_lmc56_tests)
+
   add_executable(minera_review_lu_tests
     src/backend/tests/test_review_lu.cpp
   )

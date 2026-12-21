@@ -545,7 +545,7 @@ struct ProfileClusteringRequest {
 // original defaults. With FieldPresence, explicitly present empty Declare list
 // fields become engaged empty filters, while footprint and DFG variant lists
 // can reject an explicit empty list; omitted fields retain their defaults. A
-// `time_mode` value that is not one of the three known modes throws
+// `time_mode` value that is not one of the five known modes throws
 // std::invalid_argument, so the caller can report it instead of silently mining
 // with the wrong filter.
 // `heuristic_plusplus_decoration_value` carries a JSON value, including the

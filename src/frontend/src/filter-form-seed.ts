@@ -2,7 +2,7 @@
 // reopened after a reload re-applies the filters it had). The fields the form
 // can show are seeded; the rest are carried and sent along with the form's
 // own options, so applying the form never silently drops them.
-import type { AttributeCondition, FilterOptions, MinerOptions } from "./api";
+import type { AttributeCondition, FilterOptions, MinerOptions, StepSpan } from "./api";
 import type { DurationUnit } from "./components/Filters";
 import { hasActiveMinerOptions } from "./app-logic";
 
@@ -40,6 +40,8 @@ export interface FilterFormSeed {
   removeHandovers?: [string, string][];
   /** Round LM-C55: more columns' values on whole cases (from a search or a second Keep). */
   attributeConditions?: AttributeCondition[];
+  /** Round LM-C56: the time from one step to another (from Timing or a search). */
+  stepSpan?: StepSpan;
   timeFrom?: string;
   timeTo?: string;
   timeMode?: NonNullable<FilterOptions["timeMode"]>;
@@ -194,6 +196,7 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   if (applied.keepHandovers !== undefined) seed.keepHandovers = take("keepHandovers")?.map(([from, to]) => [from, to] as [string, string]);
   if (applied.removeHandovers !== undefined) seed.removeHandovers = take("removeHandovers")?.map(([from, to]) => [from, to] as [string, string]);
   if (applied.attributeConditions !== undefined) seed.attributeConditions = take("attributeConditions")?.map((condition) => ({ ...condition }));
+  if (applied.stepSpan !== undefined) { const span = take("stepSpan"); if (span) seed.stepSpan = { ...span }; }
 
   if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {
     seed.timeFrom = take("timeFrom") ?? "";

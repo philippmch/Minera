@@ -231,6 +231,7 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.keepHandovers?.length ||
       filters.removeHandovers?.length ||
       filters.attributeConditions?.length ||
+      filters.stepSpan ||
       filters.tracePatterns?.length ||
       filters.admittedVariants?.length ||
       filters.admittedVariantLists?.length ||

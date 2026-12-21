@@ -4,7 +4,7 @@
 
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
-import { type AttributeCondition, type FilterOptions } from "./api";
+import { type AttributeCondition, type FilterOptions, type StepSpan } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
 
@@ -39,6 +39,42 @@ const names = (values: readonly string[], noun: string) =>
 // A time sent with the log's offset reads as typed ("2011-03-15 10:04").
 const date = (value: string) => wallInputText(value).replace("T", " ");
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * Round LM-C56: a time frame of whole days, months or years in words, from its bounds as sent (the log's own clock):
+ * "in February 2025", "in 2025", "in January to March 2025", "on 2025-02-18", "2025-02-18 to 2025-02-21",
+ * "from 2025-02-01", "until 2025-02-28"; null when a bound falls inside a day.
+ */
+export function timeFrameWords(from?: string, to?: string): string | null {
+  const read = (value: string | undefined, end: boolean): Date | null | undefined => {
+    if (!value) return undefined;
+    const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(\.\d+)?)?$/.exec(wallInputText(value));
+    if (!match) return null;
+    const [hour, minute, second] = [Number(match[4]), Number(match[5]), Number(match[6] ?? 0)];
+    const startOfDay = hour === 0 && minute === 0 && second === 0 && !Number(match[7] ?? 0);
+    const endOfDay = hour === 23 && minute === 59 && (match[6] === undefined || second === 59);
+    if (end ? !endOfDay : !startOfDay) return null;
+    return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  };
+  const low = read(from, false), high = read(to, true);
+  if (low === null || high === null || (!low && !high)) return null;
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  if (low && !high) return `from ${day(low)}`;
+  if (!low && high) return `until ${day(high)}`;
+  const a = low!, b = high!;
+  if (b < a) return null;
+  const monthStart = a.getUTCDate() === 1;
+  const monthEnd = new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate() + 1)).getUTCDate() === 1;
+  if (monthStart && monthEnd) {
+    const [ya, ma, yb, mb] = [a.getUTCFullYear(), a.getUTCMonth(), b.getUTCFullYear(), b.getUTCMonth()];
+    if (ma === 0 && mb === 11) return ya === yb ? `in ${ya}` : `in ${ya} to ${yb}`;
+    if (ya === yb && ma === mb) return `in ${MONTHS[ma]} ${ya}`;
+    return ya === yb ? `in ${MONTHS[ma]} to ${MONTHS[mb]} ${ya}` : `in ${MONTHS[ma]} ${ya} to ${MONTHS[mb]} ${yb}`;
+  }
+  return day(a) === day(b) ? `on ${day(a)}` : `${day(a)} to ${day(b)}`;
+}
+
 /**
  * Phrases for the applied log filters, most common first; filters without a
  * phrase of their own are counted in a last "and N more" phrase.
@@ -51,10 +87,13 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.minVariantFrequency) phrases.push(`variants with at least ${count(f.minVariantFrequency)} cases`);
   if (f.variantCoverage) phrases.push(`variants covering ${Math.round(f.variantCoverage * 1000) / 10}% of cases`);
   if (f.timeFrom || f.timeTo) {
-    const span = f.timeFrom && f.timeTo ? `${date(f.timeFrom)} to ${date(f.timeTo)}`
-      : f.timeFrom ? `from ${date(f.timeFrom)}` : `until ${date(f.timeTo!)}`;
-    const mode = f.timeMode === "traces_contained" ? "cases fully inside " : f.timeMode === "traces_intersecting" ? "cases touching " : "events ";
-    phrases.push(mode + span);
+    // Round LM-C56: whole days, months and years read as such ("in February 2025").
+    const words = timeFrameWords(f.timeFrom, f.timeTo);
+    const span = words ?? (f.timeFrom && f.timeTo ? `${date(f.timeFrom)} to ${date(f.timeTo)}`
+      : f.timeFrom ? `from ${date(f.timeFrom)}` : `until ${date(f.timeTo!)}`);
+    const mode = f.timeMode === "traces_contained" ? "cases fully inside " : f.timeMode === "traces_intersecting" ? "cases touching "
+      : f.timeMode === "traces_starting" ? "cases started " : f.timeMode === "traces_completing" ? "cases ended " : "events ";
+    phrases.push(mode + (words && /^(?:cases fully inside|cases touching) $/.test(mode) ? words.replace(/^(?:in|on) /, "") : span));
   }
   // Round LM-C10: bounds in working time read in working days or hours.
   const span = (seconds: number) => f.caseDurationWorkingSlots ? workingDuration(seconds, f.caseDurationWorkingDayHours ?? 8) : plainDuration(seconds);
@@ -97,6 +136,7 @@ export function describeFilters(filters: FilterOptions): string[] {
   }
   // Round LM-C55: more columns' values on whole cases, as the attribute filter on whole cases reads.
   for (const condition of f.attributeConditions ?? []) phrases.push(...conditionPhrases(condition));
+  if (f.stepSpan) phrases.push(stepSpanPhrase(f.stepSpan));
   if (f.admittedVariantLists?.length) {
     const keep = f.admittedVariantsPositive !== false;
     phrases.push(f.admittedVariantLists.length === 1
@@ -193,6 +233,19 @@ export function handoversPhrase(pairs: readonly (readonly [string, string])[] | 
 }
 
 /** Round LM-C55: a further column's values on whole cases in words, as the attribute filter on whole cases says them. */
+/**
+ * Round LM-C56: the time from one step to another in words: "cases where “Triage” to “Resolved” takes at least 2 days",
+ * "… takes 1 hour to 1 day", "cases reaching “Resolved” after “Triage”"; "… left out" when the cases are left out.
+ */
+export function stepSpanPhrase(span: StepSpan): string {
+  const size = (seconds: number) => span.workingSlots ? workingDuration(seconds, span.workingDayHours ?? 8) : plainDuration(seconds);
+  const atLeast = span.min !== undefined && span.min > 0;
+  const bound = atLeast && span.max !== undefined ? `${size(span.min!)} to ${size(span.max)}`
+    : atLeast ? `at least ${size(span.min!)}` : span.max !== undefined ? `at most ${size(span.max)}` : null;
+  const phrase = bound ? `cases where “${span.from}” to “${span.to}” takes ${bound}` : `cases reaching “${span.to}” after “${span.from}”`;
+  return span.remove ? `${phrase} left out` : phrase;
+}
+
 export function conditionPhrases(condition: AttributeCondition): string[] {
   const out: string[] = [];
   const keep = condition.keep ?? [], remove = condition.remove ?? [];

@@ -142,7 +142,7 @@ export function dottedTimeAt(chart: Pick<DottedChart, "minTime" | "maxTime">, sh
  * Round LM-C6: what a dragged time frame holds: its events, the cases with an
  * event in it and the cases wholly inside it (first and last event in it).
  */
-export function dottedRangeCounts(chart: Pick<DottedChart, "events" | "rowCount">, from: number, to: number): { events: number; touching: number; inside: number } {
+export function dottedRangeCounts(chart: Pick<DottedChart, "events" | "rowCount">, from: number, to: number): { events: number; touching: number; inside: number; started: number } {
   const low = Math.min(from, to), high = Math.max(from, to);
   const first = new Array<number>(chart.rowCount).fill(Infinity), last = new Array<number>(chart.rowCount).fill(-Infinity);
   const hit = new Uint8Array(chart.rowCount);
@@ -152,13 +152,15 @@ export function dottedRangeCounts(chart: Pick<DottedChart, "events" | "rowCount"
     if (event.time > last[event.row]) last[event.row] = event.time;
     if (event.time >= low && event.time <= high) { events++; hit[event.row] = 1; }
   }
-  let touching = 0, inside = 0;
+  let touching = 0, inside = 0, started = 0;
   for (let row = 0; row < chart.rowCount; row++) {
     if (!hit[row]) continue;
     touching++;
     if (first[row] >= low && last[row] <= high) inside++;
+    // Round LM-C56: the cases that came in during it (their first event in it), however long they ran.
+    if (first[row] >= low) started++;
   }
-  return { events, touching, inside };
+  return { events, touching, inside, started };
 }
 
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
@@ -459,6 +461,10 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
           <div className="query-actions">
             <button className="btn-open" disabled={busy || pick.counts.touching === 0} onClick={() => pickable(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "traces_intersecting")}
               title="Keep every case with an event in this time frame, with all its events">Keep the {numberFormat.format(pick.counts.touching)} cases active in it</button>
+            {pick.counts.started > 0 && pick.counts.started !== pick.counts.touching && (
+              <button className="btn-ghost" disabled={busy} onClick={() => pickable(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "traces_starting")}
+                title="Keep the cases whose first event lies in this time frame, with all their events, however long they ran">Keep the {numberFormat.format(pick.counts.started)} cases started in it</button>
+            )}
             <button className="btn-ghost" disabled={busy || pick.counts.events === 0} onClick={() => pickable(wallInputWithOffset(clock, pick.from), wallInputWithOffset(clock, pick.to), "events")}
               title="Keep only the events in this time frame (cases are cut at its edges)">Keep only the events in it</button>
             <button className="btn-ghost" onClick={() => setPicked(null)}>Clear</button>

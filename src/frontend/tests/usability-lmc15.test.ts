@@ -40,7 +40,7 @@ describe("Saved filter sets (round LM-C15)", () => {
     const long = suggestedFilterName({ timeFrom: "2023-07-01T00:00", timeTo: "2023-09-30T23:59:59", timeMode: "traces_intersecting", removeActivities: ["Invoice"], caseDurationMin: 86400 });
     expect(long.length).toBeLessThanOrEqual(61);
     expect(long.endsWith("…")).toBe(true);
-    expect(long.startsWith("Cases touching 2023-07-01")).toBe(true);
+    expect(long.startsWith("Cases touching July to September 2023")).toBe(true);
     expect(suggestedFilterName({ topVariants: 5 }, [set("The 5 most common variants")])).toBe("The 5 most common variants (2)");
   });
   it("says where and when a set was saved", () => {

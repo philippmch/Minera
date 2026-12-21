@@ -2364,8 +2364,8 @@ MineParams parse_mine_params(const FieldLookup& field,
     const auto mode = parse_time_filter_mode(value);
     if (!mode) {
       throw std::invalid_argument(
-          "time_mode: expected events, traces_contained, or "
-          "traces_intersecting, got '" +
+          "time_mode: expected events, traces_contained, "
+          "traces_intersecting, traces_starting or traces_completing, got '" +
           value + "'");
     }
     params.filter.time_mode = *mode;
@@ -2656,6 +2656,34 @@ MineParams parse_mine_params(const FieldLookup& field,
       auto& values = row[2] == "keep" ? condition.keep_values : condition.remove_values;
       values.assign(std::make_move_iterator(row.begin() + 3), std::make_move_iterator(row.end()));
       params.filter.attribute_conditions.push_back(std::move(condition));
+    }
+  }
+  // Round LM-C56: the time from one step to another ("Triage to Resolved
+  // over 2 days"), kept or left out; bounds in seconds, working time with
+  // business-hour slots as the case duration takes them.
+  {
+    const auto from = std::string(field("step_span_from")), to = std::string(field("step_span_to"));
+    const bool any_span = !from.empty() || !to.empty() || supplied("step_span_min") || supplied("step_span_max") ||
+                          !trim_text(field("step_span_mode")).empty();
+    if (any_span) {
+      if (from.empty() || to.empty())
+        throw std::invalid_argument("step_span_from and step_span_to: the time between two steps needs both steps");
+      StepSpanFilter span;
+      span.from = from;
+      span.to = to;
+      if (supplied("step_span_min")) span.min_seconds = parse_finite_double(field("step_span_min"), "step_span_min");
+      if (supplied("step_span_max")) span.max_seconds = parse_finite_double(field("step_span_max"), "step_span_max");
+      if (span.min_seconds && span.max_seconds && *span.min_seconds > *span.max_seconds)
+        throw std::invalid_argument("step_span_min: must not exceed step_span_max");
+      if (const auto mode = trim_text(field("step_span_mode")); !mode.empty()) {
+        if (mode != "keep" && mode != "remove") throw std::invalid_argument("step_span_mode: expected keep or remove");
+        span.keep = mode == "keep";
+      }
+      if (const auto value = trim_text(field("step_span_business_hour_slots")); !value.empty() && value != "none") {
+        for (const auto& slot : parse_business_hour_slots(value, "step_span_business_hour_slots"))
+          span.working_slots.emplace_back(slot.start_seconds, slot.end_seconds);
+      }
+      params.filter.step_span = std::move(span);
     }
   }
   params.filter.keep_handovers = handover_pairs("keep_handovers_json");

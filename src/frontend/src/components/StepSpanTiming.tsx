@@ -1,0 +1,115 @@
+import { useMemo, useState } from "react";
+import type { Trace } from "../types";
+import { eventTimes } from "../attribute-breakdown";
+import { stepToStep } from "../case-table";
+import { durationBuckets, summarizeDurations, workingBuckets, type CaseDuration, type Measure } from "../timing-overview";
+import { readStored, writeStored } from "../storage";
+import { readCaseTableChoice } from "./EventLogView";
+import type { MapFilterRequest } from "./ProcessMap";
+
+const count = (n: number) => n.toLocaleString("en-US");
+const STORE_KEY = "minera.timingStepSpan";
+
+/** Round LM-C56: each case's time from the first time it reached `from` to the first time it reached `to` after it. */
+export function stepSpanDurations(traces: readonly Trace[], activities: readonly string[], from: string, to: string, measure?: Measure): { durations: CaseDuration[]; reachedFrom: number } {
+  const a = activities.indexOf(from), b = activities.indexOf(to);
+  const durations: CaseDuration[] = [];
+  let reachedFrom = 0;
+  if (a < 0 || b < 0) return { durations, reachedFrom };
+  for (const trace of traces) {
+    const at = eventTimes(trace);
+    // A case reached the first step when it did so at a readable time.
+    if (!trace.events.some((event, index) => event.activity === a && !Number.isNaN(at[index]))) continue;
+    reachedFrom++;
+    const span = stepToStep(trace.events, at, a, b);
+    if (!span) continue;
+    const seconds = span[1] > span[0] ? (measure ? measure(span[0], span[1]) : (span[1] - span[0]) / 1000) : 0;
+    durations.push({ caseId: trace.case_id, seconds, events: trace.events.length });
+  }
+  return { durations, reachedFrom };
+}
+
+/** The pair shown first: the one picked here last, else the first "Hours from A to B" of the Event log's case table. */
+export function firstStepSpan(activities: readonly string[]): [string, string] | null {
+  const present = new Set(activities);
+  try {
+    const stored = JSON.parse(readStored(STORE_KEY) ?? "null") as unknown;
+    if (Array.isArray(stored) && stored.length === 2 && stored.every((name) => typeof name === "string" && present.has(name))) return [stored[0], stored[1]];
+  } catch { /* a stored pair that is not JSON: none */ }
+  const table = readCaseTableChoice().spans?.find(([from, to]) => present.has(from) && present.has(to));
+  return table ? [table[0], table[1]] : null;
+}
+
+/**
+ * Round LM-C56: the Timing view's "From one step to another": pick two steps, see how long cases take from the first
+ * to the second (half within, nine in ten within, average, longest) and in bands, and keep a band's cases. Kept as the
+ * Filters panel's "Time from one step to another", which a saved filter set keeps and the next log takes.
+ */
+export function StepSpanTiming({ traces, activities, measure, working, dateOnly, shown, onFilter, busy }: {
+  traces: readonly Trace[]; activities: readonly string[];
+  /** Working time (the shared schedule's measure), or undefined for the calendar. */
+  measure?: Measure; working: boolean; dateOnly: boolean;
+  shown: (seconds: number) => string;
+  onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
+}) {
+  const names = useMemo(() => [...new Set(activities)].sort((x, y) => x.localeCompare(y)), [activities]);
+  const [pair, setPair] = useState<[string, string] | null>(() => firstStepSpan(activities));
+  const [from, to] = pair ?? ["", ""];
+  const pick = (next: [string, string]) => {
+    setPair(next);
+    if (next[0] && next[1]) writeStored(STORE_KEY, JSON.stringify(next));
+  };
+  const result = useMemo(() => from && to ? stepSpanDurations(traces, activities, from, to, measure) : null, [traces, activities, from, to, measure]);
+  const summary = useMemo(() => result ? summarizeDurations(result.durations) : null, [result]);
+  const buckets = useMemo(() => !result?.durations.length ? [] : working ? workingBuckets(result.durations) : durationBuckets(result.durations, dateOnly), [result, working, dateOnly]);
+  const peak = Math.max(1, ...buckets.map((bucket) => bucket.count));
+  const total = traces.length;
+  return (
+    <div className="step-span-timing">
+      <h3>From one step to another</h3>
+      <p className="query-intro">How long cases take from the first time they reach one step to the first time they reach another after it (“Triage” to “Resolved”){working ? ", in working hours" : ""}.</p>
+      <div className="filters-row step-span-pick">
+        <label className="filters-field">
+          <span>From</span>
+          <select aria-label="From step" value={from} onChange={(event) => pick([event.target.value, to])}>
+            <option value="">pick a step</option>
+            {names.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+        <label className="filters-field">
+          <span>To</span>
+          <select aria-label="To step" value={to} onChange={(event) => pick([from, event.target.value])}>
+            <option value="">pick a step</option>
+            {names.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+      </div>
+      {result && (
+        <p className="step-span-reach" role="status">
+          {count(result.durations.length)} of {count(total)} cases reached “{to}” after “{from}”
+          {result.reachedFrom > result.durations.length ? <> ({count(result.reachedFrom - result.durations.length)} reached “{from}” but not “{to}” after it)</> : null}.
+        </p>
+      )}
+      {summary && <>
+        <div className="timing-figures">
+          <div><strong title={`${Math.round(summary.median)} s`}>{shown(summary.median)}</strong><span className="timing-caption">half take at most</span></div>
+          <div><strong title={`${Math.round(summary.p90)} s`}>{shown(summary.p90)}</strong><span className="timing-caption">nine in ten take at most</span></div>
+          <div><strong title={`${Math.round(summary.mean)} s`}>{shown(summary.mean)}</strong><span className="timing-caption">average</span></div>
+          <div><strong title={`${Math.round(summary.max)} s`}>{shown(summary.max)}</strong><span className="timing-caption">longest</span></div>
+        </div>
+        <div className="timing-buckets" role="list" aria-label={`Cases by the time from ${from} to ${to}`}>{buckets.map((bucket) => (
+          <div role="listitem" key={bucket.label} className="timing-bucket">
+            <span className="timing-bucket-label">{bucket.label}</span>
+            <span className="timing-bucket-bar"><i style={{ width: `${Math.max(bucket.count ? 1.5 : 0, (bucket.count / peak) * 100)}%` }} /></span>
+            <span className="timing-bucket-count">{count(bucket.count)}</span>
+            {onFilter && bucket.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy}
+              title={`Filter the log to the cases taking ${bucket.label} from “${from}” to “${to}”${working ? " (working time)" : ""}, the bounds included; the Filters panel shows it as “Time from one step to another”`}
+              aria-label={`Keep the cases taking ${bucket.label} from ${from} to ${to}`}
+              onClick={() => onFilter({ kind: "stepSpan", from, to, min: bucket.from > 0 ? bucket.from : undefined, max: Number.isFinite(bucket.to) ? bucket.to : undefined, working })}>Keep</button>}
+          </div>
+        ))}</div>
+      </>}
+      {result && !result.durations.length && <p className="query-intro">No case reached “{to}” after “{from}”.</p>}
+    </div>
+  );
+}

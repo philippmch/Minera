@@ -15,7 +15,7 @@ import type { StartSource } from "./step-durations";
 import type { LogColumnNames } from "./log-csv";
 import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { stepToStep } from "./case-table";
-import { timeLike, type LogClock } from "./log-clock";
+import { timeLike, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { wallClockMs } from "./sheet-export";
 import type { FilterOptions } from "./api";
 
@@ -433,6 +433,17 @@ export interface SearchFilterContext {
   activities: readonly string[];
   /** Working hours on: the search's Duration counts working time, which the duration filter is not given here. */
   working: boolean;
+  /** Round LM-C56: the log's clock, on which Started / Ended become the time frame's bounds. */
+  clock?: LogClock;
+  /** Round LM-C56: the log has a step-start column (Started reads it; the time frame does not): Started goes by id. */
+  startColumn?: boolean;
+}
+
+/** A wall-clock instant (ms) as a bound the filters send: "2025-02-01T00:00" on the log's clock, with its offset there. */
+function wallBound(ms: number, clock: LogClock | undefined): string {
+  const iso = new Date(ms).toISOString().slice(0, 19);
+  const text = iso.endsWith(":00") ? iso.slice(0, 16) : iso;
+  return clock ? wallInputWithOffset(clock, text) : text;
 }
 
 /** The log's own spellings of a value typed in any case ("vpn" -> "VPN", and "Vpn" where the log has both). */
@@ -477,6 +488,11 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
   const durationFree = out.caseDurationMin === undefined && out.caseDurationMax === undefined && !out.caseDurationWorkingSlots;
   const lengthFree = !out.minLength && !out.maxLength;
   let durationMin: number | undefined, durationMax: number | undefined, lengthMin: number | undefined, lengthMax: number | undefined;
+  // Round LM-C56: "Started: 2025-02" the time frame's cases started in it (wall-clock ms, [low, high)).
+  const timeFree = !out.timeFrom && !out.timeTo;
+  let timeMode: "traces_starting" | "traces_completing" | undefined, timeLow = -Infinity, timeHigh = Infinity;
+  // Round LM-C56: "Triage → Resolved > 2d" the time from one step to another (left out: those cases left out).
+  let span: { from: string; to: string; min?: number; max?: number; remove: boolean } | undefined;
   for (const term of terms) {
     if (term.kind !== "column") return null;
     const kind = term.column.kind;
@@ -524,6 +540,52 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
       } else return null;
       continue;
     }
+    if (kind === "between" && term.column.kind === "between") {
+      const from = stepNumber(context.activities, term.column.from), to = stepNumber(context.activities, term.column.to);
+      const names = { from: context.activities[from], to: context.activities[to] };
+      const applied = out.stepSpan;
+      // A span already applied: only one of the same two steps, kept on the calendar, is narrowed further.
+      if (applied && (applied.from !== names.from || applied.to !== names.to || applied.remove || applied.workingSlots)) return null;
+      if (context.working || from < 0 || to < 0 || term.number === null || term.number < 0 || term.op === "!=") return null;
+      if (span && (span.from !== names.from || span.to !== names.to || span.remove !== negate)) return null;
+      span ??= { ...names, remove: negate };
+      // "Triage → Resolved: 2d" reads as at least 2 days, as the search reads it; "> 2d" leaves out a case of exactly
+      // 2 days (a millisecond over: times are read to the millisecond), as the search does.
+      if (term.op === "<" || term.op === "<=") {
+        if (span.max !== undefined || (term.op === "<" && term.number === 0)) return null;
+        span.max = term.op === "<" ? term.number - 0.001 : term.number;
+      } else {
+        if (span.min !== undefined) return null;
+        span.min = term.op === ">" ? term.number + 0.001 : term.number;
+      }
+      continue;
+    }
+    if (kind === "started" || kind === "ended") {
+      const period = term.period;
+      const mode = kind === "started" ? "traces_starting" : "traces_completing";
+      // A time frame already applied: only one of the same kind is narrowed further ("started in February", then the
+      // first half of it left out).
+      if ((!timeFree && out.timeMode !== mode) || !period || (timeMode && timeMode !== mode) || (kind === "started" && context.startColumn)) return null;
+      if (!timeMode && !timeFree) {
+        const wall = (value: string | undefined) => value ? Date.parse(`${wallInputText(value).replace(/^(\d{4}-\d\d-\d\dT\d\d:\d\d)$/, "$1:00")}Z`) : NaN;
+        const low = wall(out.timeFrom), high = wall(out.timeTo);
+        if (out.timeFrom && Number.isNaN(low)) return null;
+        if (out.timeTo && Number.isNaN(high)) return null;
+        if (out.timeFrom) timeLow = low;
+        // The applied upper bound is the last second in it.
+        if (out.timeTo) timeHigh = high + 1000;
+      }
+      timeMode = mode;
+      // Left out: the other side of the bound ("Started < 2025-02" left out is "Started >= 2025-02"); a period left out is no one time frame.
+      const op = negate ? term.op === "!=" ? ":" : term.op === ":" || term.op === "=" ? null : FLIPPED[term.op]! : term.op;
+      if (op === null || op === "!=") return null;
+      if (op === ":" || op === "=") { timeLow = Math.max(timeLow, period[0]); timeHigh = Math.min(timeHigh, period[1]); }
+      else if (op === ">=") timeLow = Math.max(timeLow, period[0]);
+      else if (op === ">") timeLow = Math.max(timeLow, period[1]);
+      else if (op === "<") timeHigh = Math.min(timeHigh, period[0]);
+      else timeHigh = Math.min(timeHigh, period[1]);
+      continue;
+    }
     if (kind === "events") {
       const n = term.number;
       if (!lengthFree || n === null || !Number.isInteger(n) || n < 0) return null;
@@ -549,6 +611,30 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
   }
   if (durationMin !== undefined && durationMax !== undefined && durationMin > durationMax) return null;
   if (lengthMin !== undefined && lengthMax !== undefined && lengthMin > lengthMax) return null;
+  if (span) {
+    let { min, max, remove } = span;
+    const applied = out.stepSpan;
+    if (applied) {
+      // "> 2d" kept, then "> 10d" left out: the cases from 2 to 10 days (one side of a bound left out keeps the other).
+      if (remove) {
+        if ((min === undefined) === (max === undefined)) return null;
+        if (min !== undefined) { max = min - 0.001; min = undefined; } else { min = max! + 0.001; max = undefined; }
+        remove = false;
+      }
+      if (applied.min !== undefined) min = min === undefined ? applied.min : Math.max(min, applied.min);
+      if (applied.max !== undefined) max = max === undefined ? applied.max : Math.min(max, applied.max);
+    }
+    if ((min !== undefined && max !== undefined && min > max) || (max !== undefined && max < 0)) return null;
+    out.stepSpan = { from: span.from, to: span.to, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}), ...(remove ? { remove: true } : {}) };
+  }
+  if (timeMode) {
+    if (timeLow >= timeHigh) return null;
+    // Bounds inclusive: the last second before the next period ("2025-02-28T23:59:59"), as Work over time sends a month.
+    delete out.timeFrom; delete out.timeTo;
+    if (timeLow > -Infinity) out.timeFrom = wallBound(timeLow, context.clock);
+    if (timeHigh < Infinity) out.timeTo = wallBound(timeHigh - 1000, context.clock);
+    out.timeMode = timeMode;
+  }
   if (durationMin !== undefined) out.caseDurationMin = durationMin;
   if (durationMax !== undefined) out.caseDurationMax = durationMax;
   if (lengthMin !== undefined && lengthMin > 0) out.minLength = lengthMin;
