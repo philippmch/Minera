@@ -172,5 +172,5 @@ export function csvNeedsColumnChoice(names: readonly string[], rows: readonly st
   if (names.length < 2) return false;
   if (unresolvedCsvRoles(names).length > 0) return true;
   const split = splitDateTimeColumns(names, rows), timestamp = suggestCsvColumns(names).timestampColumn;
-  return split !== null && (timestamp === split.date || timestamp === split.time);
+  return split !== null && timestamp !== undefined && [split.date, split.time, split.start?.date, split.start?.time].includes(timestamp);
 }

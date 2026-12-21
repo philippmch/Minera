@@ -16826,6 +16826,61 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C38, the import/filter/statistics/export line after LM-C37 (run
+beside MC), walked with Playwright (old and new app side by side) on German
+shop-floor confirmations ("Auftrag;Vorgang;Arbeitsplatz;Startdatum;Startzeit;
+Enddatum;Endzeit;Mitarbeiter"), a timesheet with one date and two times
+("Ticket;Tätigkeit;Datum;Von;Bis;Bearbeiter", night shifts past midnight), an
+ERP export with a due date before the event's date ("Belegnummer;Vorgang;
+Fällig am;Datum;Uhrzeit;Betrag"), an "HH:MM" log and a log of dates:
+
+- Each time of day goes with its own date. `splitDateTimeColumns` took the
+  first date-only column and the first time-of-day column: "Fällig am;Datum;
+  Uhrzeit" joined the due date with the time, and since the name guess
+  ("Datum") was neither, the log opened without the picker on "Datum" alone
+  (every time of day lost). Now a time column pairs with the date of the
+  same words ("Startzeit" with "Startdatum", "End Time" with "End Date", in
+  any order), else the nearest date before it; a due or planned date last.
+- A step's start and end written as dates and times give two timestamps.
+  Startdatum/Startzeit beside Enddatum/Endzeit joined only the start (the
+  first pair) and left the end as four loose columns: Timing measured from
+  start to start, with no step durations. Now the end pair is the timestamp
+  and the start pair is joined too (`DateTimeColumns.start`, each join in
+  its date's place); "Datum;Von;Bis" joins both times with the one date
+  ("Datum Von;Datum Bis", an end before its start on the next day, written
+  as the CSV reader reads the column's dates: `nextDayText`,
+  `dayFirstDates`). Timing then reads the start column (`findStartSource`,
+  now also "von"/"from" as words): "How long each step takes" and waits
+  from one end to the next start. The picker's menu, headers ("Step
+  start") and status say so (`joinedTimestampText`, `joinedColumns`).
+  Joining 1M rows: one pair 1.2 s as before, two pairs 1.4 s.
+- Cases by attribute leaves out the step-start column (`stepStartKey`):
+  "Startdatum Startzeit" opened the panel with 13,284 values by month.
+- A log of dates says its durations in days on the Event log: the case
+  list and Cases by attribute read "1 day", "8 days", "same day" instead of
+  "1.0d" / "8.0d" (`AttributeBreakdownPanel` `dateOnly`, `dayDuration`).
+- A log written to the minute shows no seconds: "2024-01-02 12:05", not
+  "2024-01-02 08:05:00" (`onTheMinute`, `formatTimestamp(value, dateOnly,
+  wholeMinutes)`; joined "Datum Uhrzeit" logs showed ":00" on every time).
+
+Looked at, not changed: the Event log's case span and duration run from the
+first end, while Timing runs from the first start when a start column is
+read (19.6h against 26 hours on the same case); the CSV download keeps the
+start column's text as read ("27.04.2024 23:10").
+
+Checks: new `tests/usability-lmc38.test.ts` (pairing, joins, next day,
+picker roles and text, start column, minute times, day durations); vitest
+11,423 of 11,423, tsc clean. Frontend only. Harness:
+`review-harness/round-lm-c38/round-lm-c38.tgz` (gen38.py: the five CSVs;
+walk.js/repick.js as LM-C37's with OUT=; jb.ts: the join old against new on
+1M rows).
+
+Ideas for LM-C39: the Event log's case span and duration from the first
+step start when the log has a start column; the start column written as a
+time in the CSV/Excel/XES downloads (XES start_timestamp); a start and end
+of one step written as two full timestamp columns of other names
+("Beginn"/"Ende") checked in the picker.
+
 Round LM-C37, the import/filter/statistics/export line after LM-C36 (run
 beside MC), walked with Playwright (old and new app side by side) on German
 ERP exports written as Excel in Germany writes CSV ("Vorgang Nr.;Vorgang;

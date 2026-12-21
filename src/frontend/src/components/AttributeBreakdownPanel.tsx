@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
-  type WholeLogCounts, type WholeShares,
+  type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
 import { stepDurationStandOutSlices, type PathWaitReason } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
+import { dayDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
 import { TableExport } from "./TableExport";
 
@@ -41,7 +42,7 @@ const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case 
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working }: {
+export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false }: {
   traces: readonly Trace[];
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
@@ -57,13 +58,16 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
    * the Process map and the case list below count them when asked to.
    */
   working?: { schedule: WorkingSchedule; words: string };
+  /** Round LM-C38: every time of the log is at midnight: durations in days ("8 days", "same day"), not "8.0d" and "0s". */
+  dateOnly?: boolean;
 }) {
   const measure = working?.schedule.measure;
   const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
   const small = events < SLICED_EVENTS;
   const counted = useSliced(() => attributeBreakdownSlices(traces, { measure }), [traces, measure], small);
   const breakdowns = counted ?? NO_BREAKDOWNS;
-  const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : formatDuration(seconds ?? null);
+  const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
+  const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
   // Round LM-C18: the log as opened is counted once, so its filtered views say how common each value is in all cases.
   // Counted when the browser is idle after the panel shows (half a second on 100,000 cases), or at once when a Keep comes first.
   const countsWhole = !filtered && wholeId !== undefined && traces.length > 0;
@@ -264,7 +268,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
     <section className="panel attribute-breakdown reveal" aria-label="Cases by attribute">
       <div className="panel-head">
         <h2>Cases by attribute</h2>
-        <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time and resource</span>
+        <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
             tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
@@ -425,17 +429,17 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
           <p className="filters-hint">
             {started ? <>
               {entry.key} as when each case started: {count(due[0].cases)} case{due[0].cases === 1 ? "" : "s"} had {due[0].cases === 1 ? "its" : "their"} first event that day, {count(due[1].cases)} later
-              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${formatDuration(due[1].lateBy)} after it)` : ""}
+              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${calendarDuration(due[1].lateBy)} after it)` : ""}
               {due[2] ? `, ${count(due[2].cases)} had events before it` : ""}.
-              {started.toEnd !== null ? ` From ${entry.key} to their last event the cases typically took ${formatDuration(started.toEnd)}.` : ""}
+              {started.toEnd !== null ? ` From ${entry.key} to their last event the cases typically took ${calendarDuration(started.toEnd)}.` : ""}
               {" "}Each case's first event, on the log's clock, against the date as written.
             </> : dueStep === null ? <>
               {entry.key} as each case's deadline: {count(due[0].cases)} case{due[0].cases === 1 ? "" : "s"} ended by it, {count(due[1].cases)} after it
-              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${formatDuration(due[1].lateBy)} late)` : ""}.
+              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${calendarDuration(due[1].lateBy)} late)` : ""}.
               {" "}Each case's last event, on the log's clock, against the date as written (a date alone counts until the end of its day).
             </> : <>
               {entry.key} as the deadline of “{activities[dueStep]}”: {count(due[0].cases)} case{due[0].cases === 1 ? "" : "s"} reached it by the date, {count(due[1].cases)} after it
-              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${formatDuration(due[1].lateBy)} late)` : ""}
+              {due[1].cases > 0 && due[1].lateBy !== null && due[1].lateBy !== undefined ? ` (typically ${calendarDuration(due[1].lateBy)} late)` : ""}
               {due[2] ? `, ${count(due[2].cases)} without it` : ""}.
               {" "}The last time each case reached “{activities[dueStep]}”, on the log's clock, against the date as written (a date alone counts until the end of its day).
             </>}
@@ -454,8 +458,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                     {all && <WholeShareCell cases={wholeCases(all, entry, row)} whole={all.cases} />}
                     <td className="num">{duration(row.median)}</td>
                     <td className="num">{duration(row.mean)}</td>
-                    <td className="num">{row.value === "after" || row.value === "step-after" ? formatDuration(row.lateBy ?? null)
-                      : row.value === "start-after" && row.lateBy != null ? `${formatDuration(row.lateBy)} after` : row.value === "start-before" && row.lateBy != null ? `${formatDuration(row.lateBy)} before` : "—"}</td>
+                    <td className="num">{row.value === "after" || row.value === "step-after" ? calendarDuration(row.lateBy ?? null)
+                      : row.value === "start-after" && row.lateBy != null ? `${calendarDuration(row.lateBy)} after` : row.value === "start-before" && row.lateBy != null ? `${calendarDuration(row.lateBy)} before` : "—"}</td>
                     {filterable && (
                       <td className="attribute-breakdown-actions">
                         <button type="button" className="btn-ghost" disabled={busy || row.cases === 0 || row.cases === total}

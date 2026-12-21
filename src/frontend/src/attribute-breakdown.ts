@@ -10,6 +10,7 @@ import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
+import { findStartSource } from "./step-durations";
 
 export interface AttributeValueRow {
   /** The value as written, or the band's label for numbers ("1,000 – 4,999"). */
@@ -198,8 +199,22 @@ export function echoesTime(value: string, time: string): boolean {
   return day === dayFirst || (mark === "/" && day === monthFirst);
 }
 
+const stepStarts = new WeakMap<readonly Trace[], string | null>();
+/** Round LM-C38: the event column a log's step starts are read from (see findStartSource), else null; once per log. */
+export function stepStartKey(traces: readonly Trace[]): string | null {
+  let key = stepStarts.get(traces);
+  if (key === undefined) {
+    const source = findStartSource(traces);
+    stepStarts.set(traces, key = source?.kind === "column" ? source.key : null);
+  }
+  return key;
+}
+
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
   const { key: only, activity, measure = calendar } = options;
+  // Round LM-C38: the column each step's start is read from (Timing's step durations) is a time of the event like
+  // its timestamp, not a value to split the cases by ("Startdatum Startzeit" opened the panel, 13,284 values by month).
+  const startKey = stepStartKey(traces);
   const durations = yield* caseDurations(traces, measure);
   // Round LM-C19: one map per level, keyed by the column's name (no key text built per event), each
   // column remembering the case it last counted and its last value (a region written on every event of
@@ -264,6 +279,7 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     yield;
     // Round LM-C36: the date and time-of-day columns a timestamp was joined from say nothing the time does not.
     if (entry.echo && entry.events > 0) continue;
+    if (entry.level === "event" && entry.key === startKey) continue;
     const key = entry.key;
     const defer = (size: number, groupOf: (text: string) => number | null) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];

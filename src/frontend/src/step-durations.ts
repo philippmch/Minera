@@ -14,7 +14,8 @@ export type StartSource =
   | { kind: "lifecycle" }
   | { kind: "column"; key: string; dayFirst: boolean };
 
-const START_NAME = /start|begin|beginn|anfang|opened|created|received|eingang|inicio|debut|aanvang/i;
+// Round LM-C38: "von"/"from" as words ("Datum Von", the start of a step whose end is "Datum Bis").
+const START_NAME = /start|begin|beginn|anfang|opened|created|received|eingang|inicio|debut|aanvang|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
 const LIFECYCLE_START = /^start$/i;
 const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 

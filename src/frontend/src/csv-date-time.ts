@@ -16,48 +16,168 @@ export const looksLikeTimeOfDay = (value: string): boolean => TIME_OF_DAY.test(v
 /** The value the Timestamp menu uses for "date column + time column". */
 export const COMBINED_TIMESTAMP = "\u0000date+time";
 
-export interface DateTimeColumns {date: string; time: string; name: string}
+/**
+ * The joined timestamp: its date column, its time-of-day column and the name the joined column gets. Round LM-C38:
+ * `start`, a second pair that says when each step began ("Startdatum"/"Startzeit" beside "Enddatum"/"Endzeit", or
+ * "Von" beside "Bis" under one "Datum"), joined the same way and kept as the step's start time.
+ */
+export interface DateTimeColumns {date: string; time: string; name: string; start?: {date: string; time: string; name: string}}
+
+const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Words of a date or a time-of-day column's name; what is left names what the date or time is of ("Start Date" and
+// "Start Time" both "start", "Belegdatum" "beleg", "Datum" and "Uhrzeit" nothing).
+const DATE_WORD = /datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+const TIME_WORD = /uhrzeit|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
+const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
+const PAIR_START = /(?:^|[^a-z])(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
+const PAIR_END = /(?:^|[^a-z])(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt)|(?:^|[^a-z])(?:bis|to|until|fin|eind)(?:[^a-z]|$)/;
+// A plan or a deadline beside the facts ("Fällig am", "Due date", "Planned Start"): not the event's time.
+const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
 
 /**
  * A column whose sampled values are dates without a time and one whose values are times of day without a date (at
- * least 80% of the filled values each), the first of each, with the name the joined column gets; null when the file
- * has no such pair.
+ * least 80% of the filled values each), with the name the joined column gets; null when the file has no such pair.
+ * Round LM-C38: each time of day goes with the date of its own name ("Startzeit" with "Startdatum"), else the
+ * nearest date before it, a due or planned date last ("Fällig am;Datum;Uhrzeit" joined the due date with the time).
+ * Of two pairs, one at a step's start and one at its end, the end is the timestamp and the start is joined too.
  */
 export function splitDateTimeColumns(names: readonly string[], rows: readonly string[][]): DateTimeColumns | null {
   const share = (index: number, test: (value: string) => boolean) => {
     const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
     return values.length > 0 && values.filter(test).length >= values.length * 0.8;
   };
-  const date = names.findIndex((_, index) => share(index, looksLikeDateOnly));
-  const time = names.findIndex((_, index) => index !== date && share(index, looksLikeTimeOfDay));
-  if (date < 0 || time < 0) return null;
-  let name = `${names[date]} ${names[time]}`.trim() || "timestamp";
-  for (let suffix = 2; names.includes(name); suffix += 1) name = `${names[date]} ${names[time]} ${suffix}`;
-  return {date: names[date], time: names[time], name};
+  const dates = names.flatMap((_, index) => share(index, looksLikeDateOnly) ? [index] : []);
+  const times = names.flatMap((_, index) => !dates.includes(index) && share(index, looksLikeTimeOfDay) ? [index] : []);
+  if (!dates.length || !times.length) return null;
+  const plan = (index: number) => PAIR_PLAN.test(fold(names[index]));
+  const pairs = times.flatMap(time => {
+    const own = stem(names[time], TIME_WORD);
+    let best: {date: number; score: number} | null = null;
+    for (const date of dates) {
+      const of = stem(names[date], DATE_WORD);
+      // The same words ("Start Date", "Start Time") above all; a date of other words ("Start Date" for "End Time")
+      // only where it is the one date and says nothing of its own beyond them.
+      const score = (own && of === own ? 1000 : !own || !of ? 100 : -1000) - (plan(date) ? 500 : 0)
+        + (date < time ? 50 - (time - date) : -(date - time) * 2);
+      if (!best || score > best.score) best = {date, score};
+    }
+    return best && best.score > -500 ? [{date: best.date, time}] : [];
+  });
+  if (!pairs.length) return null;
+  const said = (pair: {date: number; time: number}) => `${fold(names[pair.date])} ${fold(names[pair.time])}`;
+  const starts = (pair: {date: number; time: number}) => PAIR_START.test(fold(names[pair.time])) || PAIR_START.test(said(pair)) && !PAIR_END.test(fold(names[pair.time]));
+  const ends = (pair: {date: number; time: number}) => PAIR_END.test(fold(names[pair.time])) || PAIR_END.test(said(pair)) && !PAIR_START.test(fold(names[pair.time]));
+  const planned = (pair: {date: number; time: number}) => PAIR_PLAN.test(said(pair));
+  const facts = pairs.filter(pair => !planned(pair));
+  const pool = facts.length ? facts : pairs;
+  const main = pool.find(ends) ?? pool.find(pair => !starts(pair)) ?? pool[0];
+  const begin = !starts(main) ? pool.find(pair => pair !== main && starts(pair) && pair.time !== main.time) : undefined;
+  const taken = new Set(names);
+  const named = (pair: {date: number; time: number}) => {
+    const base = pair.date === pair.time ? names[pair.date] : `${names[pair.date]} ${names[pair.time]}`.trim() || "timestamp";
+    let name = base;
+    for (let suffix = 2; taken.has(name); suffix += 1) name = `${base} ${suffix}`;
+    taken.add(name);
+    return name;
+  };
+  const result: DateTimeColumns = {date: names[main.date], time: names[main.time], name: named(main)};
+  if (begin) result.start = {date: names[begin.date], time: names[begin.time], name: named(begin)};
+  return result;
 }
 
 const field = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
+const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AaPp])\.?[Mm]\.?)?$/;
+/** A time of day in seconds since midnight ("14:05" 50700, "2:05 PM" 50700), NaN for other text. */
+function clockSeconds(text: string): number {
+  const match = CLOCK.exec(text);
+  if (!match) return NaN;
+  let hour = Number(match[1]);
+  if (match[4]) hour = hour % 12 + (/p/i.test(match[4]) ? 12 : 0);
+  return hour * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0);
+}
+
+/**
+ * The day after a date as it is written ("31.12.2024" "01.01.2025", "2024-02-28" "2024-02-29"); null when unread.
+ * A date of two numbers that could each be the month is read as the CSV reader reads its column: month-first unless
+ * `dayFirst` (the column shows only the day-first order, see dayFirstDates).
+ */
+export function nextDayText(date: string, dayFirst = false): string | null {
+  const iso = /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/.exec(date);
+  const other = iso ? null : /^(\d{1,2})([-/.])(\d{1,2})\2(\d{2}|\d{4})$/.exec(date);
+  if (!iso && !other) return null;
+  const monthFirst = !!other && !(Number(other[1]) > 12 || dayFirst && Number(other[3]) <= 12);
+  const [year, month, day] = iso ? [Number(iso[1]), Number(iso[3]), Number(iso[4])]
+    : monthFirst ? [Number(other![4]), Number(other![1]), Number(other![3])] : [Number(other![4]), Number(other![3]), Number(other![1])];
+  const next = new Date(Date.UTC(year < 100 ? 2000 + year : year, month - 1, day + 1));
+  if (!Number.isFinite(next.getTime())) return null;
+  const width = (value: number, like: string) => String(value).padStart(like.length, "0");
+  if (iso) return `${next.getUTCFullYear()}${iso[2]}${width(next.getUTCMonth() + 1, iso[3])}${iso[2]}${width(next.getUTCDate(), iso[4])}`;
+  const shownYear = other![4].length === 2 ? String(next.getUTCFullYear() % 100).padStart(2, "0") : String(next.getUTCFullYear());
+  const a = monthFirst ? width(next.getUTCMonth() + 1, other![1]) : width(next.getUTCDate(), other![1]);
+  const b = monthFirst ? width(next.getUTCDate(), other![3]) : width(next.getUTCMonth() + 1, other![3]);
+  return `${a}${other![2]}${b}${other![2]}${shownYear}`;
+}
+
+/** Whether a column's dates show only the day-first order (a first number over 12, none second), as the CSV reader judges it. */
+export function dayFirstDates(cells: readonly string[]): boolean {
+  let dayFirst = false;
+  for (const cell of cells) {
+    const match = /^\s*(\d{1,2})([-/.])(\d{1,2})\2(\d{2}|\d{4})\b/.exec(cell);
+    if (!match) continue;
+    const first = Number(match[1]), second = Number(match[3]);
+    if (!first || !second) continue;
+    if (first > 12 && first <= 31 && second <= 12) dayFirst = true;
+    else if (second > 12 && second <= 31 && first <= 12) return false;
+  }
+  return dayFirst;
+}
 
 /**
  * The CSV text with the date and time-of-day columns joined into one, `columns.name`, holding each row's date and
  * time joined by a space (the date alone when the time is empty, empty without a date). Round LM-C37: the joined
  * column takes the date column's place and the time column goes: the two said nothing the timestamp does not, and
- * the opened log, its exports and its attribute lists carried all three. Every other field is written as it was read.
+ * the opened log, its exports and its attribute lists carried all three. Round LM-C38: a start pair
+ * (`columns.start`) is joined the same way, in its date column's place; where the two share one date
+ * ("Datum;Von;Bis") the end goes in its time column's place, and an end before the start is on the next day. Every other
+ * field is written as it was read.
  */
 export function withDateTimeColumn(text: string, delimiter: string, columns: DateTimeColumns): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
-  const header = csvHeaderNames(records[0], delimiter), date = header.indexOf(columns.date), time = header.indexOf(columns.time);
-  if (date < 0 || time < 0) throw new Error(`The file has no "${date < 0 ? columns.date : columns.time}" column.`);
-  const joined = (values: string[], cell: string) => {
-    values[date] = cell;
-    if (time < values.length) values.splice(time, 1);
+  const header = csvHeaderNames(records[0], delimiter);
+  const at = (name: string) => {
+    const index = header.indexOf(name);
+    if (index < 0) throw new Error(`The file has no "${name}" column.`);
+    return index;
+  };
+  const date = at(columns.date), time = at(columns.time);
+  const start = columns.start ? {date: at(columns.start.date), time: at(columns.start.time)} : null;
+  // Under one date ("Datum;Von;Bis") the start takes the date's place and the end its own time's.
+  const shared = start?.date === date, mainAt = shared ? time : date, startAt = start ? start.date : -1;
+  const dropped = (shared ? [start!.time] : [time, ...(start ? [start.time] : [])]).sort((a, b) => b - a);
+  const joined = (values: string[], cell: string, startCell: string) => {
+    if (startAt >= 0) values[startAt] = startCell;
+    values[mainAt] = cell;
+    for (const index of dropped) if (index < values.length) values.splice(index, 1);
     return values.map(value => field(value, delimiter)).join(delimiter);
   };
-  const lines = [joined(header, columns.name)];
+  const lines = [joined(header, columns.name, columns.start?.name ?? "")];
+  // Rows read once; only under one shared date are they all read first, to learn how its dates are written.
+  const sharedRows = shared ? records.slice(1).map(record => csvHeaderNames(record, delimiter)) : null;
+  const dayFirst = sharedRows !== null && dayFirstDates(sharedRows.map(values => values[date] ?? ""));
+  const cellOf = (day: string, clock: string) => day ? clock ? `${day} ${clock}` : day : "";
   for (let index = 1; index < records.length; index += 1) {
-    const values = csvHeaderNames(records[index], delimiter), day = (values[date] ?? "").trim(), clock = (values[time] ?? "").trim();
-    lines.push(joined(values, day ? clock ? `${day} ${clock}` : day : ""));
+    const values = sharedRows ? sharedRows[index - 1] : csvHeaderNames(records[index], delimiter);
+    let day = (values[date] ?? "").trim();
+    const clock = (values[time] ?? "").trim();
+    let startCell = "";
+    if (start) {
+      const startDay = (values[start.date] ?? "").trim(), startClock = (values[start.time] ?? "").trim();
+      startCell = cellOf(startDay, startClock);
+      if (start.date === date && day && clock && startClock && clockSeconds(clock) < clockSeconds(startClock)) day = nextDayText(day, dayFirst) ?? day;
+    }
+    lines.push(joined(values, cellOf(day, clock), startCell));
   }
   return lines.join("\n") + "\n";
 }
