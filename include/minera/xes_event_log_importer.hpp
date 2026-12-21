@@ -132,4 +132,17 @@ struct XesImportResult {
 [[nodiscard]] EventLog import_xes_dataframe_log(
     const std::filesystem::path& path, const XesImportOptions& options = {});
 
+namespace detail {
+// Round MA: a strict read of an XES document of at least `minimum` bytes
+// goes through its traces in parts of about `part` bytes on up to four
+// threads (16 MiB and 8 MiB). Tests lower them to read small documents in
+// parts; the read gives the same log either way.
+struct XesPartSizes {
+  std::size_t minimum = std::size_t{16} << 20;
+  std::size_t part = std::size_t{8} << 20;
+};
+[[nodiscard]] XesPartSizes xes_part_sizes();
+void set_xes_part_sizes(XesPartSizes sizes);
+}  // namespace detail
+
 }  // namespace minera

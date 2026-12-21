@@ -18,9 +18,41 @@
 
 namespace minera::detail {
 
+// CPython's SipHash-1-3 with a zero key over a str's code units.
+inline std::uint64_t python_siphash13_seed0(const unsigned char* bytes, std::size_t size) {
+  std::uint64_t a = 0x736f6d6570736575ULL, b = 0x646f72616e646f6dULL;
+  std::uint64_t c = 0x6c7967656e657261ULL, d = 0x7465646279746573ULL;
+  const auto round = [&] {
+    a += b; b = std::rotl(b, 13) ^ a; a = std::rotl(a, 32);
+    c += d; d = std::rotl(d, 16) ^ c;
+    a += d; d = std::rotl(d, 21) ^ a;
+    c += b; b = std::rotl(b, 17) ^ c; c = std::rotl(c, 32);
+  };
+  const auto consume = [&](std::uint64_t block) {
+    d ^= block; round(); a ^= block;
+  };
+  const std::size_t full = size / 8 * 8;
+  for (std::size_t i = 0; i < full; i += 8) {
+    std::uint64_t block = 0;
+    for (std::size_t j = 0; j < 8; ++j) block |= static_cast<std::uint64_t>(bytes[i + j]) << (8 * j);
+    consume(block);
+  }
+  std::uint64_t last = static_cast<std::uint64_t>(size & 255) << 56;
+  for (std::size_t i = full; i < size; ++i) last |= static_cast<std::uint64_t>(bytes[i]) << (8 * (i - full));
+  consume(last); c ^= 255;
+  round(); round(); round();
+  const auto value = a ^ b ^ c ^ d;
+  return value == UINT64_MAX ? UINT64_MAX - 1 : value;
+}
+
 // nullopt for text that is not valid UTF-8.
 inline std::optional<std::uint64_t> python_str_hash_seed0(std::string_view text) {
   if (text.empty()) return 0;
+  // ASCII text is its own one-byte code units (round MA: the transition
+  // system hashed every event's activity through two vectors, 0.8 s of
+  // BPIC 2017's open).
+  if (std::all_of(text.begin(), text.end(), [](char c) { return static_cast<unsigned char>(c) < 0x80; }))
+    return python_siphash13_seed0(reinterpret_cast<const unsigned char*>(text.data()), text.size());
   std::vector<std::uint32_t> points;
   std::uint32_t largest = 0;
   for (std::size_t i = 0; i < text.size();) {
@@ -52,29 +84,7 @@ inline std::optional<std::uint64_t> python_str_hash_seed0(std::string_view text)
   bytes.reserve(points.size() * width);
   for (const auto point : points)
     for (std::size_t j = 0; j < width; ++j) bytes.push_back(static_cast<unsigned char>(point >> (8 * j)));
-  std::uint64_t a = 0x736f6d6570736575ULL, b = 0x646f72616e646f6dULL;
-  std::uint64_t c = 0x6c7967656e657261ULL, d = 0x7465646279746573ULL;
-  const auto round = [&] {
-    a += b; b = std::rotl(b, 13) ^ a; a = std::rotl(a, 32);
-    c += d; d = std::rotl(d, 16) ^ c;
-    a += d; d = std::rotl(d, 21) ^ a;
-    c += b; b = std::rotl(b, 17) ^ c; c = std::rotl(c, 32);
-  };
-  const auto consume = [&](std::uint64_t block) {
-    d ^= block; round(); a ^= block;
-  };
-  const std::size_t full = bytes.size() / 8 * 8;
-  for (std::size_t i = 0; i < full; i += 8) {
-    std::uint64_t block = 0;
-    for (std::size_t j = 0; j < 8; ++j) block |= static_cast<std::uint64_t>(bytes[i + j]) << (8 * j);
-    consume(block);
-  }
-  std::uint64_t last = static_cast<std::uint64_t>(bytes.size() & 255) << 56;
-  for (std::size_t i = full; i < bytes.size(); ++i) last |= static_cast<std::uint64_t>(bytes[i]) << (8 * (i - full));
-  consume(last); c ^= 255;
-  round(); round(); round();
-  const auto value = a ^ b ^ c ^ d;
-  return value == UINT64_MAX ? UINT64_MAX - 1 : value;
+  return python_siphash13_seed0(bytes.data(), bytes.size());
 }
 
 // The distinct `inserted` strings in the order list(set(inserted)) gives

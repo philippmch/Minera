@@ -1297,21 +1297,43 @@ TokenPrefixes collect_token_prefixes(const detail::TokenPrecisionCodedSequences&
     }
     return it->second;
   };
-  struct EdgeHash {
-    std::size_t operator()(const std::pair<std::size_t, std::size_t>& edge) const noexcept {
-      return std::hash<std::size_t>{}(edge.first * 0x9e3779b97f4a7c15ULL ^ edge.second);
-    }
+  // The trie's edges (node, label) -> child in one open-addressing table
+  // (round MA: a node-based map allocated an entry per edge; BPIC 2017's
+  // applications have a prefix per event almost, 1.1 s of its open).
+  struct Edge {
+    std::size_t node = 0, label = 0, child = 0;
   };
-  std::unordered_map<std::pair<std::size_t, std::size_t>, std::size_t, EdgeHash> children;
+  constexpr std::size_t kEmpty = std::numeric_limits<std::size_t>::max();
+  std::size_t steps_total = 0;
+  for (const auto& steps : coded.sequences) steps_total += steps.size();
+  std::size_t capacity = 64;
+  while (capacity < 2 * steps_total + 2) capacity *= 2;
+  std::vector<Edge> edges(capacity, Edge{0, 0, kEmpty});
+  std::size_t edge_count = 0;
+  const auto slot_of = [](const std::vector<Edge>& table, std::size_t node, std::size_t label) {
+    const std::size_t mask = table.size() - 1;
+    std::size_t at = static_cast<std::size_t>((node * 0x9e3779b97f4a7c15ULL ^ label) * 0xff51afd7ed558ccdULL >> 17) & mask;
+    while (table[at].child != kEmpty && (table[at].node != node || table[at].label != label)) at = (at + 1) & mask;
+    return at;
+  };
   std::vector<std::size_t> scored_index{std::numeric_limits<std::size_t>::max()};
   const auto child = [&](std::size_t node, std::size_t label) {
-    const auto [it, inserted] = children.try_emplace({node, label}, trie.parent.size());
-    if (inserted) {
-      trie.parent.push_back(node);
-      trie.label.push_back(label);
-      scored_index.push_back(std::numeric_limits<std::size_t>::max());
+    auto at = slot_of(edges, node, label);
+    if (edges[at].child != kEmpty) return edges[at].child;
+    if (2 * (edge_count + 1) > edges.size()) {
+      std::vector<Edge> grown(edges.size() * 2, Edge{0, 0, kEmpty});
+      for (const auto& edge : edges)
+        if (edge.child != kEmpty) grown[slot_of(grown, edge.node, edge.label)] = edge;
+      edges = std::move(grown);
+      at = slot_of(edges, node, label);
     }
-    return it->second;
+    const std::size_t created = trie.parent.size();
+    edges[at] = Edge{node, label, created};
+    ++edge_count;
+    trie.parent.push_back(node);
+    trie.label.push_back(label);
+    scored_index.push_back(std::numeric_limits<std::size_t>::max());
+    return created;
   };
   // Each distinct step's tokens, named on the step's first use (the order
   // the labels were named in when every event named its own).

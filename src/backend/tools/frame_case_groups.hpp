@@ -18,6 +18,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../numpy_object_sort.hpp"
@@ -79,6 +80,49 @@ inline std::vector<std::vector<minera::EventAttribute>> column_records(const min
   return records;
 }
 
+// np.unique's groups when every cell of the column is text (an XES upload's
+// usual case ids): pandas leaves such a column as it is, and numpy's stable
+// object argsort with Python's str comparisons is a stable sort by the
+// cells' bytes (UTF-8 keeps code point order), equal neighbours one value.
+// The general path built a record, a typed copy and a Python scalar per row
+// (0.8 s of BPIC 2017's open, round MA). nullopt when a cell is missing or
+// would read as anything but text.
+inline std::optional<std::vector<std::vector<std::size_t>>> np_unique_text_groups(const minera::EventTable& table,
+                                                                                  std::size_t at) {
+  std::vector<std::string_view> cells;
+  cells.reserve(table.rows.size());
+  for (const auto& row : table.rows) {
+    if (at >= row.size() || !row[at]) return std::nullopt;
+    const auto& cell = *row[at];
+    if (cell.is_null || cell.typed_value.index() != 0) return std::nullopt;
+    switch (cell.kind) {
+      case minera::AttributeKind::kBoolean:
+      case minera::AttributeKind::kInt:
+      case minera::AttributeKind::kFloat:
+      case minera::AttributeKind::kDate:
+        // from_attribute reads these as text only when they do not parse.
+        return std::nullopt;
+      default: break;
+    }
+    cells.emplace_back(cell.value);
+  }
+  std::vector<std::size_t> order(cells.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return cells[a] < cells[b]; });
+  std::vector<std::vector<std::size_t>> groups;
+  for (std::size_t i = 0; i < order.size();) {
+    std::size_t j = i + 1;
+    while (j < order.size() && cells[order[j - 1]] == cells[order[j]]) ++j;
+    const auto first = order[i];
+    std::vector<std::size_t> rows;
+    rows.reserve(j - i);
+    for (std::size_t k = 0; k < j - i && first + k < table.rows.size(); ++k) rows.push_back(first + k);
+    groups.push_back(std::move(rows));
+    i = j;
+  }
+  return groups;
+}
+
 }  // namespace frame_case_groups_detail
 
 // pm4py's Declare on an XES upload's pandas frame meets the cases as
@@ -93,14 +137,11 @@ inline std::vector<std::vector<minera::EventAttribute>> column_records(const min
 // == (no NaN equals). frame_case_np_unique gives the table with those slices
 // in that order under surrogate case ids; nullopt when the table lacks the
 // column.
-// The groups (row indexes, each the slice from its value's first row) in
-// np.unique's order; nullopt when the table lacks the column.
-inline std::optional<std::vector<std::vector<std::size_t>>> frame_case_np_unique_groups(
-    const minera::EventTable& table, const std::string& case_key) {
+namespace frame_case_groups_detail {
+// The groups through each cell's Python scalar (any column).
+inline std::vector<std::vector<std::size_t>> np_unique_scalar_groups(const minera::EventTable& table,
+                                                                     std::size_t at, const std::string& case_key) {
   using minera::python::Scalar;
-  const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
-  if (column == table.columns.end()) return std::nullopt;
-  const auto at = static_cast<std::size_t>(column - table.columns.begin());
   auto records = frame_case_groups_detail::column_records(table, at, case_key);
   minera::detail::pandas_frame_records(records);
   std::vector<Scalar> cases;
@@ -167,6 +208,18 @@ inline std::optional<std::vector<std::vector<std::size_t>>> frame_case_np_unique
     i = j;
   }
   return groups;
+}
+}  // namespace frame_case_groups_detail
+
+// The groups (row indexes, each the slice from its value's first row) in
+// np.unique's order; nullopt when the table lacks the column.
+inline std::optional<std::vector<std::vector<std::size_t>>> frame_case_np_unique_groups(
+    const minera::EventTable& table, const std::string& case_key) {
+  const auto column = std::find(table.columns.begin(), table.columns.end(), case_key);
+  if (column == table.columns.end()) return std::nullopt;
+  const auto at = static_cast<std::size_t>(column - table.columns.begin());
+  if (auto text = frame_case_groups_detail::np_unique_text_groups(table, at)) return text;
+  return frame_case_groups_detail::np_unique_scalar_groups(table, at, case_key);
 }
 
 inline std::optional<minera::EventTable> frame_case_np_unique(const minera::EventTable& table,

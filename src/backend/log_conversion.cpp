@@ -4,6 +4,7 @@
 #include "minera/cancellation.hpp"
 #include "minera/timestamp.hpp"
 #include "minera/xes_event_log_importer.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -12,6 +13,7 @@
 #include <locale>
 #include <cstdint>
 #include <cmath>
+#include <functional>
 #include <iomanip>
 #include <iterator>
 #include <map>
@@ -1332,11 +1334,15 @@ namespace {
 // Builds the flat record of every event of `log`, in log order, and hands
 // each to `sink` as soon as it is complete, so a caller that keeps another
 // shape (the table) never holds every record at once.
+// [first_trace, last_trace) limits it to those traces (round MA: the table
+// is built in parts).
 template <typename Sink>
 void for_each_log_record(const EventLog& log,
-                         const LogConversionOptions& options, Sink&& sink) {
+                         const LogConversionOptions& options, Sink&& sink,
+                         std::size_t first_trace = 0,
+                         std::size_t last_trace = std::numeric_limits<std::size_t>::max()) {
   CancellationCheck poll(options.cancelled, kConversionCancelled, 4096);
-  for (std::size_t trace_index = 0; trace_index < log.traces.size();
+  for (std::size_t trace_index = first_trace; trace_index < std::min(last_trace, log.traces.size());
        ++trace_index) {
     const auto& trace = log.traces[trace_index];
     const auto effective_case_state =
@@ -1654,27 +1660,79 @@ LogConversionTable event_log_to_table(const EventLog& log,
   LogConversionTable table;
   table.attributes = log.attributes;
   table.metadata = log.metadata;
-  table.rows.reserve(log.event_count());
-  std::unordered_map<std::string, std::size_t> column_indexes;
   const auto kept = [&](const EventAttribute& field) {
     return !options.remove_null_fields || !field.is_null ||
            field.key == options.case_id_key;
   };
-  for_each_log_record(log, options, [&](LogConversionRecord&& record) {
-    for (const auto& field : record.fields) {
-      if (kept(field) && column_indexes.emplace(field.key, table.columns.size()).second)
-        table.columns.push_back(field.key);
+  // Round MA: the traces in up to four parts, each with its own columns in
+  // the order its records first name them (BPIC 2017's applications: 1.3 s
+  // on one thread). The table's columns are the parts' in part order, each
+  // named once, which is the order one pass over every record gives; each
+  // part's rows then move their cells to those columns.
+  struct Part {
+    std::vector<std::string> columns;
+    std::vector<std::vector<std::optional<EventAttribute>>> rows;
+  };
+  constexpr std::size_t kTracesPerThread = 2048;
+  const std::size_t events = log.event_count();
+  std::vector<Part> parts(events < 100000 ? 1 : std::min<std::size_t>(4, log.traces.size()));
+  const std::size_t part_size = (log.traces.size() + parts.size() - 1) / std::max<std::size_t>(1, parts.size());
+  detail::in_parallel_parts_polled(
+      parts.size() < 2 ? 1 : log.traces.size(), parts.size() < 2 ? 1 : kTracesPerThread, options.cancelled,
+      [&](std::size_t begin, std::size_t end, const std::function<bool()>& stopped) {
+        // Parts as in_parallel_parts cuts them (or the whole log as one).
+        Part* part = &parts.front();
+        if (parts.size() > 1) {
+          if (begin >= end) return;
+          part = &parts[begin / part_size];
+        } else {
+          begin = 0;
+          end = log.traces.size();
+        }
+        auto part_options = options;
+        part_options.cancelled = stopped;
+        std::unordered_map<std::string, std::size_t> column_indexes;
+        std::size_t part_events = 0;
+        for (std::size_t trace = begin; trace < end; ++trace) part_events += log.traces[trace].events.size();
+        part->rows.reserve(part_events);
+        for_each_log_record(log, part_options, [&](LogConversionRecord&& record) {
+          for (const auto& field : record.fields) {
+            if (kept(field) && column_indexes.emplace(field.key, part->columns.size()).second)
+              part->columns.push_back(field.key);
+          }
+          std::vector<std::optional<EventAttribute>> row(part->columns.size());
+          for (auto& field : record.fields) {
+            if (!kept(field)) continue;
+            const auto index = column_indexes.at(field.key);
+            row[index] = std::move(field);
+          }
+          part->rows.push_back(std::move(row));
+        }, begin, end);
+      });
+  std::unordered_map<std::string, std::size_t> column_indexes;
+  std::vector<std::vector<std::size_t>> moved(parts.size());
+  for (std::size_t p = 0; p < parts.size(); ++p)
+    for (const auto& column : parts[p].columns) {
+      const auto [found, added] = column_indexes.emplace(column, table.columns.size());
+      if (added) table.columns.push_back(column);
+      moved[p].push_back(found->second);
     }
-    std::vector<std::optional<EventAttribute>> row(table.columns.size());
-    for (auto& field : record.fields) {
-      if (!kept(field)) continue;
-      const auto index = column_indexes.at(field.key);
-      row[index] = std::move(field);
+  table.rows.reserve(events);
+  for (std::size_t p = 0; p < parts.size(); ++p) {
+    bool in_place = true;
+    for (std::size_t c = 0; c < moved[p].size(); ++c) in_place = in_place && moved[p][c] == c;
+    for (auto& row : parts[p].rows) {
+      if (in_place) {
+        if (row.size() < table.columns.size()) row.resize(table.columns.size());
+        table.rows.push_back(std::move(row));
+        continue;
+      }
+      std::vector<std::optional<EventAttribute>> placed(table.columns.size());
+      for (std::size_t c = 0; c < row.size(); ++c) placed[moved[p][c]] = std::move(row[c]);
+      table.rows.push_back(std::move(placed));
     }
-    table.rows.push_back(std::move(row));
-  });
-  for (auto& row : table.rows)
-    if (row.size() < table.columns.size()) row.resize(table.columns.size());
+    parts[p] = Part{};
+  }
   table.validate();
   return table;
 }

@@ -9,6 +9,11 @@
 #include "rust_xes_unicode.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <array>
 #include <charconv>
 #include <cctype>
@@ -1360,21 +1365,32 @@ static void leave_out_untimed_events(EventLog& log, const std::unordered_set<std
   }
 }
 
-static EventLog import_xes_impl(
-    std::istream& input,
-    const XesImportOptions& options, XesImportResult* raw_result = nullptr) {
-  validate_variant(options.variant);
+namespace {
+
+constexpr const char* kXesImportCancelled = "XES import was cancelled";
+
+// One XES document read by the strict or lenient XML readers: the log as
+// read (before untimed events are left out, globals snapshotted or traces
+// sorted) and what import_xes_impl finishes it with.
+struct XesDocumentParse {
+  EventLog log;
+  bool saw_timestamp = false;
+  // Events (by input order) whose time was unreadable, and the first such text.
+  std::unordered_set<std::size_t> unreadable_events;
+  std::string unreadable_example;
+  // Events read (each event's input_order is its position among them).
+  std::size_t events_read = 0;
+  // Start elements directly under <log> other than <trace>, and whether the
+  // document ended inside a trace (parse_xes_in_parts checks both).
+  std::size_t log_level_elements = 0;
+  bool ended_in_trace = false;
+};
+
+}  // namespace
+
+static XesDocumentParse parse_xes_document(std::string_view xml, const XesImportOptions& options,
+                                           bool drop_untimed, bool strict_xml) {
   const KeepDateOffsetsScope keep_offsets(options.keep_offsets);
-  // Round LM-C6: the app's open leaves out an event whose time is missing or
-  // cannot be read ("unknown", "31.02.2024") when the rest of the log has
-  // times, as it leaves out such CSV rows, and names them; pm4py keeps the
-  // event without a time, and the timing views then fail ("the timestamp
-  // column should not contain any empty value"). Only the iterparse readers,
-  // which drop an unreadable date (the others refuse the file).
-  const bool drop_untimed = csv_drop_unreadable_times() &&
-      (options.variant == XesImportVariant::kIterparse ||
-       options.variant == XesImportVariant::kIterparseMemoryCompressed ||
-       options.variant == XesImportVariant::kIterparse20);
   std::vector<std::pair<std::string, std::string>> unreadable_dates;
   struct UnreadableDatesScope {
     std::vector<std::pair<std::string, std::string>>* saved = g_unreadable_dates;
@@ -1383,68 +1399,16 @@ static EventLog import_xes_impl(
     UnreadableDatesScope(const UnreadableDatesScope&) = delete;
     UnreadableDatesScope& operator=(const UnreadableDatesScope&) = delete;
   } unreadable_dates_scope(drop_untimed ? &unreadable_dates : g_unreadable_dates);
-  // Events (by input order) whose time was unreadable, and the first such text.
-  std::unordered_set<std::size_t> unreadable_events;
-  std::string unreadable_example;
-  const auto apply_extension_override = [&](EventLog& output) {
-    if (!options.conversion_extensions) return;
-    output.metadata.extensions.clear();
-    std::unordered_map<std::string, std::size_t> indices;
-    for (const auto& extension : *options.conversion_extensions) {
-      const auto [at, inserted] = indices.emplace(extension.name, output.metadata.extensions.size());
-      if (inserted) output.metadata.extensions.push_back(extension);
-      else output.metadata.extensions[at->second] = extension;
-    }
-  };
-  if (options.variant != XesImportVariant::RUSTXES &&
-      (options.case_attribute.empty() || options.activity_attribute.empty() ||
-      options.timestamp_attribute.empty() || options.resource_attribute.empty() ||
-      options.lifecycle_attribute.empty())) {
-    throw std::invalid_argument("XES import selectors must not be empty");
-  }
+  XesDocumentParse parsed;
+  auto& unreadable_events = parsed.unreadable_events;
+  auto& unreadable_example = parsed.unreadable_example;
+  auto& saw_timestamp = parsed.saw_timestamp;
   std::unordered_set<std::string> attributes_to_read(
       options.attributes_to_read.begin(), options.attributes_to_read.end());
-
-  std::string xml((std::istreambuf_iterator<char>(input)),
-                  std::istreambuf_iterator<char>());
-  // The bound is xes_max_decompressed_bytes (minera_export
-  // --xes-max-decompressed-bytes); a minera_server request may raise it up to
-  // the server's --max-xes-decompressed-bytes ceiling.
-  const auto limit_hint = [&](const char* what) {
-    return std::string(what) + " the XES size limit of " +
-           std::to_string(options.max_decompressed_bytes) +
-           " bytes; raise xes_max_decompressed_bytes (minera_server accepts up to its "
-           "--max-xes-decompressed-bytes ceiling; minera_export takes "
-           "--xes-max-decompressed-bytes)";
-  };
-  if (detail::is_gzip_data(xml)) {
-    try {
-      xml = detail::gzip_decompress(xml, options.max_decompressed_bytes);
-    } catch (const detail::GzipOutputLimitError&) {
-      throw std::runtime_error(limit_hint("gzip XES input expands past"));
-    }
-  } else if (xml.size() > options.max_decompressed_bytes) {
-    throw std::runtime_error(limit_hint("XES input exceeds"));
-  }
-
-  // Strip a leading UTF-8 byte-order mark so the first '<' is found cleanly.
-  if (xml.size() >= 3 && static_cast<unsigned char>(xml[0]) == 0xEF &&
-      static_cast<unsigned char>(xml[1]) == 0xBB &&
-      static_cast<unsigned char>(xml[2]) == 0xBF) {
-    xml.erase(0, 3);
-  }
-
-  if (options.variant == XesImportVariant::kLineByLine)
-    xml = line_by_line_xml(xml, options.max_traces);
-  // The lxml-based reference readers reject a document that is not
-  // well-formed XML; the line and regex readers scan text and do not.
-  const bool strict_xml = options.variant == XesImportVariant::kIterparse ||
-                          options.variant == XesImportVariant::kIterparse20 ||
-                          options.variant == XesImportVariant::kIterparseMemoryCompressed;
   detail::XmlPullParser parser(xml, false, false,
                                strict_xml ? detail::XmlStrictness::kStrict
                                           : detail::XmlStrictness::kLenient);
-  EventLog log;
+  auto& log = parsed.log;
   bool saw_root = false;
   AttributeSlots event_slots;
   AttributeSlots trace_slots;
@@ -1465,7 +1429,6 @@ static EventLog import_xes_impl(
   int lifecycle_match_rank = 0;
 
   std::size_t input_order = 0;
-  bool saw_timestamp = false;
   // Strict readers: an <event> outside any trace was seen (see below).
   bool orphan_event_open = false;
 
@@ -1635,8 +1598,7 @@ static EventLog import_xes_impl(
   };
 
   // The parse polls the cancel hook every few thousand XML tokens.
-  static constexpr const char* kCancelled = "XES import was cancelled";
-  CancellationCheck poll(options.cancelled, kCancelled, 4096);
+  CancellationCheck poll(options.cancelled, kXesImportCancelled, 4096);
   while (true) {
     poll();
     auto token = parser.next();
@@ -1648,6 +1610,7 @@ static EventLog import_xes_impl(
       const std::string parent =
            stack.empty() ? std::string{} : std::string(local_name(stack.back()));
       const std::string element = std::string(local_name(token.name));
+      if (parent == "log" && element != "trace") ++parsed.log_level_elements;
       bool consumed_by_parser = false;
       if (!saw_root) {
         saw_root = true;
@@ -1822,8 +1785,309 @@ static EventLog import_xes_impl(
       finish_trace();
     }
   }
-  throw_if_cancelled(options.cancelled, kCancelled);
+  parsed.events_read = input_order;
+  parsed.ended_in_trace = in_trace;
+  return parsed;
+}
 
+namespace {
+
+// Whether a "<trace" start tag begins at `at` (its name followed by a
+// blank, '>' or '/').
+bool trace_tag_at(std::string_view xml, std::size_t at) {
+  if (xml.substr(at, 6) != "<trace" || at + 6 >= xml.size()) return false;
+  const char c = xml[at + 6];
+  return c == '>' || c == '/' || c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// The position of the next "<trace" start tag at or after `from`, or npos.
+std::size_t next_trace_tag(std::string_view xml, std::size_t from) {
+  for (auto at = xml.find("<trace", from); at != std::string_view::npos; at = xml.find("<trace", at + 1))
+    if (trace_tag_at(xml, at)) return at;
+  return std::string_view::npos;
+}
+
+// Where the first trace starts: the first "<trace" tag outside the comments
+// and processing instructions before it; npos when there is none, or when
+// a CDATA section or declaration comes first.
+std::size_t first_trace_tag(std::string_view xml) {
+  std::size_t at = 0;
+  while (true) {
+    const auto open = xml.find('<', at);
+    if (open == std::string_view::npos) return open;
+    const auto rest = xml.substr(open);
+    if (rest.starts_with("<!--")) {
+      const auto close = xml.find("-->", open + 4);
+      if (close == std::string_view::npos) return close;
+      at = close + 3;
+    } else if (rest.starts_with("<?")) {
+      const auto close = xml.find("?>", open + 2);
+      if (close == std::string_view::npos) return close;
+      at = close + 2;
+    } else if (rest.starts_with("<!")) {
+      return std::string_view::npos;
+    } else if (trace_tag_at(xml, open)) {
+      return open;
+    } else {
+      at = open + 1;
+    }
+  }
+}
+
+// The end (one past its '>') of the first start tag before `limit` that is
+// not a comment or processing instruction: the root element's, with any
+// '>' inside its quoted attribute values skipped. npos when there is none.
+std::size_t root_tag_end(std::string_view xml, std::size_t limit) {
+  std::size_t at = 0;
+  while (true) {
+    const auto open = xml.find('<', at);
+    if (open == std::string_view::npos || open >= limit) return std::string_view::npos;
+    const auto rest = xml.substr(open);
+    if (rest.starts_with("<!--")) {
+      const auto close = xml.find("-->", open + 4);
+      if (close == std::string_view::npos) return close;
+      at = close + 3;
+    } else if (rest.starts_with("<?")) {
+      const auto close = xml.find("?>", open + 2);
+      if (close == std::string_view::npos) return close;
+      at = close + 2;
+    } else if (rest.starts_with("<!")) {
+      return std::string_view::npos;
+    } else {
+      char quote = 0;
+      for (std::size_t i = open + 1; i < limit; ++i) {
+        const char c = xml[i];
+        if (quote) {
+          if (c == quote) quote = 0;
+        } else if (c == '"' || c == '\'') {
+          quote = c;
+        } else if (c == '>') {
+          return xml[i - 1] == '/' ? std::string_view::npos : i + 1;
+        }
+      }
+      return std::string_view::npos;
+    }
+  }
+}
+
+}  // namespace
+
+// Round MA: a large XES document read on up to four threads (BPIC 2017's
+// applications, 121 MB: 3.4 s on one). The traces are split into parts at
+// trace start tags; each part is read as a document of its own (the text up
+// to and with the root's start tag, the part's traces, "</log>"; the last
+// part reads the whole text before its traces and after them) and the
+// parts' traces joined in order, each event's input order counted on from
+// the parts before. The log's own attributes, extensions, classifiers and
+// globals are the last part's, which holds the whole text around the traces
+// (BPIC 2013 incidents' 1.9 MB of them read once). Only for the strict readers
+// with no trace limit, and only when the text after the first trace holds no
+// comment, CDATA section or processing instruction (where "<trace" could be
+// text). nullopt when it does not apply or a part does not read as it would
+// within the whole document (an error, a part ending inside a trace, an
+// element between traces outside the last part): the caller then reads the
+// document as one, with the errors it gives.
+namespace {
+std::atomic<std::size_t> g_xes_part_minimum{detail::XesPartSizes{}.minimum};
+std::atomic<std::size_t> g_xes_part_bytes{detail::XesPartSizes{}.part};
+}  // namespace
+
+detail::XesPartSizes detail::xes_part_sizes() { return {g_xes_part_minimum.load(), g_xes_part_bytes.load()}; }
+void detail::set_xes_part_sizes(XesPartSizes sizes) {
+  g_xes_part_minimum = sizes.minimum;
+  g_xes_part_bytes = std::max<std::size_t>(1, sizes.part);
+}
+
+static std::optional<XesDocumentParse> parse_xes_in_parts(std::string_view xml, const XesImportOptions& options,
+                                                          bool drop_untimed, bool strict_xml) {
+  const std::size_t minimum_bytes = g_xes_part_minimum.load();
+  const std::size_t part_bytes = g_xes_part_bytes.load();
+  if (!strict_xml || xml.size() < minimum_bytes || options.max_traces != std::numeric_limits<std::size_t>::max())
+    return std::nullopt;
+  const std::size_t hardware = std::max(1U, std::thread::hardware_concurrency());
+  const std::size_t threads = std::min<std::size_t>(4, hardware);
+  if (threads < 2) return std::nullopt;
+  const auto first = first_trace_tag(xml);
+  if (first == std::string_view::npos) return std::nullopt;
+  const auto body = xml.substr(first);
+  if (body.find("<!") != std::string_view::npos || body.find("<?") != std::string_view::npos) return std::nullopt;
+  // Part starts: the first trace tag at or after each part_bytes step.
+  std::vector<std::size_t> starts{first};
+  for (std::size_t target = first + part_bytes; target < xml.size(); target += part_bytes) {
+    const auto at = next_trace_tag(xml, std::max(target, starts.back() + 1));
+    if (at == std::string_view::npos) break;
+    if (at > starts.back()) starts.push_back(at);
+    target = std::max(target, at);
+  }
+  if (starts.size() < 2) return std::nullopt;
+  const auto root_end = root_tag_end(xml, first);
+  if (root_end == std::string_view::npos) return std::nullopt;
+  const auto head = xml.substr(0, first);
+  const auto root = xml.substr(0, root_end);
+  const std::size_t parts = starts.size();
+  std::vector<std::optional<XesDocumentParse>> read(parts);
+  std::atomic<bool> stop{false};
+  std::atomic<std::size_t> next_part{0};
+  std::mutex done_mutex;
+  std::condition_variable done_signal;
+  std::size_t finished = 0;
+  auto part_options = options;
+  // The caller's hook may be a system call on its connection: only this
+  // thread polls it, and the parts stop on its word.
+  part_options.cancelled = [&stop] { return stop.load(std::memory_order_relaxed); };
+  const auto worker = [&] {
+    while (true) {
+      const auto part = next_part.fetch_add(1);
+      if (part >= parts) break;
+      if (!stop.load()) {
+        try {
+          const bool last = part + 1 == parts;
+          std::string document(last ? head : root);
+          const auto end = last ? xml.size() : starts[part + 1];
+          document.append(xml.substr(starts[part], end - starts[part]));
+          if (!last) document += "</log>";
+          read[part] = parse_xes_document(document, part_options, drop_untimed, strict_xml);
+        } catch (...) {
+          // Read as one document instead, for its own answer or error.
+          stop = true;
+        }
+      }
+      {
+        const std::lock_guard<std::mutex> lock(done_mutex);
+        ++finished;
+      }
+      done_signal.notify_one();
+    }
+  };
+  // Asked once before the parts start, so a short read still polls it.
+  throw_if_cancelled(options.cancelled, kXesImportCancelled);
+  std::vector<std::thread> workers;
+  workers.reserve(threads);
+  for (std::size_t t = 0; t < threads; ++t) workers.emplace_back(worker);
+  {
+    std::unique_lock<std::mutex> lock(done_mutex);
+    while (finished < parts) {
+      done_signal.wait_for(lock, std::chrono::milliseconds(50));
+      if (!stop && options.cancelled) {
+        lock.unlock();
+        const bool cancelled = options.cancelled();
+        lock.lock();
+        if (cancelled) {
+          stop = true;
+          break;
+        }
+      }
+    }
+  }
+  for (auto& thread : workers) thread.join();
+  throw_if_cancelled(options.cancelled, kXesImportCancelled);
+  if (stop) return std::nullopt;
+  for (std::size_t part = 0; part < parts; ++part) {
+    if (!read[part] || read[part]->ended_in_trace) return std::nullopt;
+    // Anything but traces directly under <log> between them is read where
+    // the whole document reads it only in the last part.
+    if (part + 1 < parts && read[part]->log_level_elements != 0) return std::nullopt;
+  }
+  XesDocumentParse joined;
+  std::size_t traces = 0;
+  for (const auto& part : read) traces += part->log.traces.size();
+  joined.log.traces.reserve(traces);
+  std::size_t offset = 0;
+  for (std::size_t part = 0; part < parts; ++part) {
+    auto& parsed = *read[part];
+    for (auto& trace : parsed.log.traces) {
+      for (auto& event : trace.events) event.input_order += offset;
+      joined.log.traces.push_back(std::move(trace));
+    }
+    for (const auto event : parsed.unreadable_events) joined.unreadable_events.insert(event + offset);
+    if (joined.unreadable_example.empty()) joined.unreadable_example = std::move(parsed.unreadable_example);
+    joined.saw_timestamp = joined.saw_timestamp || parsed.saw_timestamp;
+    offset += parsed.events_read;
+    parsed.log.traces.clear();
+    parsed.log.traces.shrink_to_fit();
+  }
+  auto& last = *read.back();
+  joined.log.attributes = std::move(last.log.attributes);
+  joined.log.metadata = std::move(last.log.metadata);
+  joined.events_read = offset;
+  joined.log_level_elements = last.log_level_elements;
+  return joined;
+}
+
+static EventLog import_xes_impl(
+    std::istream& input,
+    const XesImportOptions& options, XesImportResult* raw_result = nullptr) {
+  validate_variant(options.variant);
+  const KeepDateOffsetsScope keep_offsets(options.keep_offsets);
+  // Round LM-C6: the app's open leaves out an event whose time is missing or
+  // cannot be read ("unknown", "31.02.2024") when the rest of the log has
+  // times, as it leaves out such CSV rows, and names them; pm4py keeps the
+  // event without a time, and the timing views then fail ("the timestamp
+  // column should not contain any empty value"). Only the iterparse readers,
+  // which drop an unreadable date (the others refuse the file).
+  const bool drop_untimed = csv_drop_unreadable_times() &&
+      (options.variant == XesImportVariant::kIterparse ||
+       options.variant == XesImportVariant::kIterparseMemoryCompressed ||
+       options.variant == XesImportVariant::kIterparse20);
+  const auto apply_extension_override = [&](EventLog& output) {
+    if (!options.conversion_extensions) return;
+    output.metadata.extensions.clear();
+    std::unordered_map<std::string, std::size_t> indices;
+    for (const auto& extension : *options.conversion_extensions) {
+      const auto [at, inserted] = indices.emplace(extension.name, output.metadata.extensions.size());
+      if (inserted) output.metadata.extensions.push_back(extension);
+      else output.metadata.extensions[at->second] = extension;
+    }
+  };
+  if (options.variant != XesImportVariant::RUSTXES &&
+      (options.case_attribute.empty() || options.activity_attribute.empty() ||
+      options.timestamp_attribute.empty() || options.resource_attribute.empty() ||
+      options.lifecycle_attribute.empty())) {
+    throw std::invalid_argument("XES import selectors must not be empty");
+  }
+  std::string xml((std::istreambuf_iterator<char>(input)),
+                  std::istreambuf_iterator<char>());
+  // The bound is xes_max_decompressed_bytes (minera_export
+  // --xes-max-decompressed-bytes); a minera_server request may raise it up to
+  // the server's --max-xes-decompressed-bytes ceiling.
+  const auto limit_hint = [&](const char* what) {
+    return std::string(what) + " the XES size limit of " +
+           std::to_string(options.max_decompressed_bytes) +
+           " bytes; raise xes_max_decompressed_bytes (minera_server accepts up to its "
+           "--max-xes-decompressed-bytes ceiling; minera_export takes "
+           "--xes-max-decompressed-bytes)";
+  };
+  if (detail::is_gzip_data(xml)) {
+    try {
+      xml = detail::gzip_decompress(xml, options.max_decompressed_bytes);
+    } catch (const detail::GzipOutputLimitError&) {
+      throw std::runtime_error(limit_hint("gzip XES input expands past"));
+    }
+  } else if (xml.size() > options.max_decompressed_bytes) {
+    throw std::runtime_error(limit_hint("XES input exceeds"));
+  }
+
+  // Strip a leading UTF-8 byte-order mark so the first '<' is found cleanly.
+  if (xml.size() >= 3 && static_cast<unsigned char>(xml[0]) == 0xEF &&
+      static_cast<unsigned char>(xml[1]) == 0xBB &&
+      static_cast<unsigned char>(xml[2]) == 0xBF) {
+    xml.erase(0, 3);
+  }
+
+  if (options.variant == XesImportVariant::kLineByLine)
+    xml = line_by_line_xml(xml, options.max_traces);
+  // The lxml-based reference readers reject a document that is not
+  // well-formed XML; the line and regex readers scan text and do not.
+  const bool strict_xml = options.variant == XesImportVariant::kIterparse ||
+                          options.variant == XesImportVariant::kIterparse20 ||
+                          options.variant == XesImportVariant::kIterparseMemoryCompressed;
+  auto parsed = parse_xes_in_parts(xml, options, drop_untimed, strict_xml);
+  if (!parsed) parsed = parse_xes_document(xml, options, drop_untimed, strict_xml);
+  EventLog log = std::move(parsed->log);
+  const bool saw_timestamp = parsed->saw_timestamp;
+  const auto& unreadable_events = parsed->unreadable_events;
+  const auto& unreadable_example = parsed->unreadable_example;
+  throw_if_cancelled(options.cancelled, kXesImportCancelled);
   if (drop_untimed) leave_out_untimed_events(log, unreadable_events, unreadable_example);
 
   if (options.require_timestamp && !saw_timestamp) {
@@ -2338,7 +2602,7 @@ static EventLog import_xes_impl(
   log.metadata.compatibility_event_globals_snapshot =
       log.metadata.event_globals;
 
-  throw_if_cancelled(options.cancelled, kCancelled);
+  throw_if_cancelled(options.cancelled, kXesImportCancelled);
   if (options.timestamp_sort && options.variant != XesImportVariant::kChunkRegex)
     sort_log_by_timestamp(log, options.reverse_sort);
 

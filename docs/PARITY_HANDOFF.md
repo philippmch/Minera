@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–LW (2026-11-05 to 2026-12-20, cloud container)
+## Review-fix loop, rounds T–MA (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16559,6 +16559,72 @@ mprotect per 128 KiB: 1.4 s of CPU in this sandbox's syscalls, likely far
 less on macOS), Temporal profile + transition system ~1-2 s of both opens,
 label split / link analysis answers, DuckDB copy.
 
+
+Round MA, the forty-seventh usability round: big XES logs read on several
+cores (OCEL/performance line, beside LM-C31). LZ's CI run 50691945710:
+parity verifier and Python jobs green, the rest running when MA started.
+
+- An XES document of 16 MiB or more is read on up to four threads
+  (`parse_xes_in_parts`, xes_event_log_importer.cpp; the old loop is
+  `parse_xes_document`). The traces are cut into ~8 MiB parts at "<trace"
+  start tags; each part is read as a document of its own (the text up to
+  and with the root's start tag, its traces, "</log>"), the last part with
+  the whole text before and after the traces, so the log's attributes,
+  extensions, classifiers and globals are read once (BPIC 2013 incidents
+  holds 1.9 MB of them before its first trace). The traces are joined in
+  order and each event's input order counted on. Only the strict
+  (iterparse) readers, no trace limit, and no comment, CDATA or processing
+  instruction after the first trace; a part that fails, ends inside a
+  trace, or holds anything but traces under <log> (outside the last part)
+  sends the document to the one-pass read, so errors and their wording are
+  the one-pass read's. Only the calling thread polls the cancel hook
+  (every 50 ms); the parts stop on its word. Tests lower the sizes with
+  `detail::set_xes_part_sizes`. BPIC 2017's applications (121 MB) read
+  3.5 -> 1.3 s, BPIC 2013 incidents (40 MB) 1.05 -> 0.55 s; peak memory
+  the same (1.33 vs 1.36 GB in a driver).
+- `event_log_to_table` (the XES frame's table) builds up to four parts of
+  traces at once for logs of 100,000 events or more, each with its columns
+  in first-seen order; the table's columns are the parts' in part order
+  (what one pass gives), rows moved to them. `detail::in_parallel_parts_polled`
+  (parallel_parts.hpp) runs the parts with the caller polling the hook.
+- Python's str hash (`python_str_hash_seed0`) hashes ASCII text in place
+  (it built two vectors per call; the transition system hashes every
+  event's activity: ~0.8 s of BPIC 2017's open). Checked against CPython
+  3.11 with PYTHONHASHSEED=0.
+- The precision replay's prefix trie (`collect_token_prefixes`,
+  evaluation.cpp) keeps its edges in one open-addressing table instead of
+  a node-based map (an allocation per edge; BPIC 2017's applications have
+  almost a prefix per event): its precision 1.15 -> 1.0 s in a driver,
+  same value to the last bit.
+- Declare's np.unique groups (`frame_case_np_unique_groups`) of a case
+  column that is all text sort the cells' bytes (UTF-8 keeps code point
+  order) instead of building a record, a typed copy and a Python scalar per
+  row; anything else goes the old way (`np_unique_scalar_groups`).
+
+Whole opens (same answers, compared without run_id): BPIC 2017
+applications XES 19.1 -> 15.9 s (reading stage 4.75 -> 2.0 s), BPIC 2013
+incidents XES 2.66 -> 2.13 s, Road Traffic Fines CSV 7.7 -> 7.5 s
+(temporal profile + transition system 1.35 -> 1.14 s).
+
+Full build, ctest 830/830, fixture replay 2,673 unchanged; no frontend
+change (vitest not rerun).
+
+Checks: `minera_review_ma_tests` (ten document shapes x three strict
+readers x offsets x untimed events, read in parts of 1, 300 and 4,000
+bytes equal the one-pass read incl. errors; a cancelled read in parts;
+event_log_to_table on 120,000 events with columns first named in later
+parts equals event_stream_to_table of the stream, with and without null
+fields; str hashes against CPython; 200 random text case columns grouped
+as the scalar path groups them). Sweep: the 54 pm4py 2.7.22 test XES
+logs (all but 05_bpic2017) read in parts of 300 and 5,000 bytes under
+three readers and with offsets + untimed events: all equal. A planted
+input-order bug fails 108 checks.
+
+Next round (MB): token replay is now the biggest CPU user of a big open
+(BPIC 2017: decorations 5.5 s over four nets, conformance replay ~3 s,
+precision walk 3.3 s single-threaded with collect_token_prefixes 1.1 s of
+hash lookups), POWL discovery 3.9 s beside the stages, footprints 2.3 s;
+Road Traffic's reading 2.7 s (CSV), temporal profile 1 s.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
