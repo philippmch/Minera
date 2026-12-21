@@ -3058,3 +3058,10 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .case-actions { margin: 4px 0 6px 28px; }
 .layout-resources > .group-work { grid-column: 1 / -1; }
 .group-work .activity-table td:first-child { white-space: nowrap; }
+/* Round LM-C51: the Resources table's cases, typical case time and main steps (the panel then spans the row). */
+.layout-resources > .resources-wide { grid-column: 1 / -1; }
+.resource-table th .resource-sort { padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+.resource-table th .resource-sort[aria-pressed="true"] { color: var(--accent); }
+.resource-table .resource-steps { font-size: 12px; color: var(--muted); }
+.resource-table td.num { white-space: nowrap; }
+.resource-table td.num .tag, .group-work td.num .tag { margin-left: 6px; }

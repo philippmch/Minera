@@ -1,6 +1,7 @@
 // The app's statistics as tables to copy or save (round LM-C13): the same
 // figures the panels show, every row of them, with durations in hours and
 // shares as fractions (sheet-export.ts writes them as percentages).
+import type { ResourceWork } from "./resource-work";
 import type { DurationStats, MineraExport, Trace } from "./types";
 import { cumulativeCoverage } from "./variant-insights";
 import { hours, wallClockMs, type SheetTable } from "./sheet-export";
@@ -97,14 +98,28 @@ export function variantTable(data: MineraExport, startDurations?: readonly (Dura
 }
 
 /** Every resource, busiest first. */
-export function resourceTable(data: MineraExport): SheetTable {
+export function resourceTable(data: MineraExport, work?: ReadonlyMap<string, ResourceWork> | null): SheetTable {
   const network = data.resources;
   const total = network?.resources.reduce((sum, resource) => sum + resource.event_count, 0) ?? 0;
+  const sorted = [...(network?.resources ?? [])].sort((a, b) => b.event_count - a.event_count);
+  if (work) {
+    // Round LM-C51: with the cases read, each resource's cases, their typical time and its main steps.
+    return {
+      name: "Resources",
+      columns: [{ header: "Resource" }, { header: "Events", kind: "count" }, { header: "Share of events", kind: "percent" }, { header: "Cases", kind: "count" },
+        { header: "Typical case time (hours)", kind: "hours" }, { header: "The other cases' typical time, where notably different (hours)", kind: "hours" }, { header: "Main steps" }],
+      rows: sorted.map((resource) => {
+        const row = work.get(resource.name);
+        return [resource.name, resource.event_count, total > 0 ? resource.event_count / total : null, row?.cases ?? null,
+          row?.caseTime == null ? null : row.caseTime / 3600, row?.versus ? row.versus.othersMedian / 3600 : null,
+          row?.steps.map((step) => `${step.name} (${step.events})`).join(", ") ?? null];
+      }),
+    };
+  }
   return {
     name: "Resources",
     columns: [{ header: "Resource" }, { header: "Events", kind: "count" }, { header: "Share of events", kind: "percent" }],
-    rows: [...(network?.resources ?? [])].sort((a, b) => b.event_count - a.event_count)
-      .map((resource) => [resource.name, resource.event_count, total > 0 ? resource.event_count / total : null]),
+    rows: sorted.map((resource) => [resource.name, resource.event_count, total > 0 ? resource.event_count / total : null]),
   };
 }
 

@@ -13,18 +13,21 @@ const columnLabel = (key: string) => key === "org:group" ? "Group" : key === "or
 const count = (n: number) => numberFormat.format(n);
 const share = (part: number, whole: number) => whole > 0 ? `${part / whole >= 0.1 || part === 0 ? Math.round(part / whole * 100) : Math.round(part / whole * 1000) / 10}%` : "—";
 
+const hoursOf = (seconds: number | null) => seconds === null ? null : seconds / 3600;
+
 /** Round LM-C50: the groups and the handovers between them as sheets (Copy / Excel). */
 export function groupWorkTables(work: GroupWork): SheetTable[] {
   return [
     {
       name: columnLabel(work.key).slice(0, 31) || "Groups",
-      columns: [{ header: columnLabel(work.key) }, { header: "Events", kind: "count" }, { header: "Cases", kind: "count" }, { header: "People", kind: "count" }],
-      rows: work.groups.map((group) => [group.name, group.events, group.cases, group.people]),
+      columns: [{ header: columnLabel(work.key) }, { header: "Events", kind: "count" }, { header: "Cases", kind: "count" }, { header: "People", kind: "count" }, { header: "Typical time with a case (hours)", kind: "hours" }],
+      rows: work.groups.map((group) => [group.name, group.events, group.cases, group.people, group.time === null ? null : group.time / 3600]),
     },
     {
       name: "Handovers between groups",
-      columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: "Cases", kind: "count" }, { header: "Typical wait (hours)", kind: "hours" }],
-      rows: work.handovers.map((handover) => [handover.from, handover.to, handover.times, handover.cases, handover.wait === null ? null : handover.wait / 3600]),
+      columns: [{ header: "From" }, { header: "To" }, { header: "Times", kind: "count" }, { header: "Cases", kind: "count" }, { header: "Typical wait (hours)", kind: "hours" },
+        { header: "Typical case time (hours)", kind: "hours" }, { header: "Cases without it, where notably different (hours)", kind: "hours" }],
+      rows: work.handovers.map((handover) => [handover.from, handover.to, handover.times, handover.cases, hoursOf(handover.wait), hoursOf(handover.caseTime), hoursOf(handover.othersTime)]),
     },
   ];
 }
@@ -99,6 +102,13 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
     </td>
   );
   const { bounces } = work;
+  // Round LM-C51: the handover whose cases take longest beside those without it (a wrong first group, a reassignment).
+  const longer = work.handovers.filter((handover) => handover.othersTime !== null && handover.caseTime !== null && handover.caseTime > handover.othersTime);
+  const slowerCount = longer.length;
+  const slower = longer.reduce<GroupWork["handovers"][number] | null>((best, handover) => !best || handover.caseTime! - handover.othersTime! > best.caseTime! - best.othersTime! ? handover : best, null);
+  // Round LM-C51: the group cases typically stay with longest, among those that worked on a tenth of the cases or more.
+  const slowest = work.groups.filter((group) => group.time !== null && group.cases * 10 >= work.cases)
+    .reduce<GroupWork["groups"][number] | null>((best, group) => !best || group.time! > best.time! ? group : best, null);
   return (
     <section className="panel activities-panel reveal group-work">
       {head}
@@ -107,10 +117,13 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
         Each step's group is its {label}; work goes from one group to another where a step of one is directly followed by a step of the other
         (a step with no {label} breaks the chain). {count(work.casesHanded)} of {count(work.cases)} cases ({share(work.casesHanded, work.cases)}) changed groups at least once
         {bounces.cases > 0 ? <>, and <strong>{count(bounces.cases)} ({share(bounces.cases, work.cases)}) went back to a group they had handed on</strong></> : null}.
+        {slowest && <> Cases stay longest with <strong>{slowest.name}</strong>: typically {formatDuration(slowest.time)}, counted from the step that handed it the work.</>}
+        {slower && <> Cases handed from <strong>{slower.from}</strong> to <strong>{slower.to}</strong> typically take {formatDuration(slower.caseTime)} against {formatDuration(slower.othersTime)} without it{slowerCount > 1 ? <> ({count(slowerCount)} handovers tagged “longer”)</> : null}.</>}
       </p>
       <table className="activity-table group-work-groups">
         <thead>
-          <tr><th>{label}</th><th className="num">Events</th><th className="num">Cases</th><th className="num" title="Different resources who did the group's steps">People</th><th className="bar-col" />{onFilter && <th aria-label="Filter" />}</tr>
+          <tr><th>{label}</th><th className="num">Events</th><th className="num">Cases</th><th className="num" title="Different resources who did the group's steps">People</th>
+            <th className="num" title="Typical (median) time a case spent with the group: from the step that handed it the work (or its own first step) to its last step, each turn of a case added up">Typical time with it</th><th className="bar-col" />{onFilter && <th aria-label="Filter" />}</tr>
         </thead>
         <tbody>
           {groups.map((group) => (
@@ -119,6 +132,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
               <td className="num">{count(group.events)}</td>
               <td className="num">{count(group.cases)}</td>
               <td className="num">{group.people ? count(group.people) : "—"}</td>
+              <td className="num">{formatDuration(group.time)}</td>
               <td className="bar-col"><div className="freq-bar"><i style={{ width: `${(group.events / maxEvents * 100).toFixed(1)}%` }} /></div></td>
               {onFilter && filterButtons(groupText(group.name), (keep) => keepGroup(group.name, group.cases, group.events, keep), group.cases >= work.cases)}
             </tr>
@@ -131,7 +145,8 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
         <table className="activity-table group-work-handovers">
           <thead>
             <tr><th>From → To</th><th className="num">Times</th><th className="num">Cases</th>
-              <th className="num" title="Typical (median) time from the last step of one group to the first step of the next">Typical wait</th><th className="bar-col" />{onKeepCases && <th aria-label="Filter" />}</tr>
+              <th className="num" title="Typical (median) time from the last step of one group to the first step of the next">Typical wait</th>
+              <th className="num" title="Typical (median) time of the cases with this handover, first step to last; tagged when notably longer or shorter than the cases without it">Typical case</th><th className="bar-col" />{onKeepCases && <th aria-label="Filter" />}</tr>
           </thead>
           <tbody>
             {handovers.map((handover) => (
@@ -140,6 +155,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
                 <td className="num">{count(handover.times)}</td>
                 <td className="num">{count(handover.cases)}</td>
                 <td className="num">{formatDuration(handover.wait)}</td>
+                <td className="num">{formatDuration(handover.caseTime)}{handover.othersTime !== null && handover.caseTime !== null && <span className="tag" title={`Cases handed from “${handover.from}” to “${handover.to}” typically take ${formatDuration(handover.caseTime)}, the cases without it ${formatDuration(handover.othersTime)}`}>{handover.caseTime > handover.othersTime ? "longer" : "shorter"}</span>}</td>
                 <td className="bar-col"><div className="freq-bar"><i style={{ width: `${(handover.times / maxTimes * 100).toFixed(1)}%` }} /></div></td>
                 {onKeepCases && filterButtons(handoverText(handover.from, handover.to),
                   (keep) => onKeepCases((trace) => caseHandsOver(trace, work.key, handover.from, handover.to), keep, handoverText(handover.from, handover.to)), handover.cases >= work.cases)}

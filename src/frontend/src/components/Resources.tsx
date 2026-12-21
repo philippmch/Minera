@@ -1,5 +1,7 @@
-import { Fragment, useState } from "react";
-import { type MineraExport, numberFormat } from "../types";
+import { Fragment, useMemo, useState } from "react";
+import { type MineraExport, formatDuration, numberFormat } from "../types";
+import { loadedTraces, useTraces } from "../mine-traces";
+import { resourceWork } from "../resource-work";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { GroupWorkPanel } from "./GroupWork";
@@ -53,6 +55,11 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // unless asked for.
   const [allResources, setAllResources] = useState(false), [allHandovers, setAllHandovers] = useState(false), [withSelf, setWithSelf] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  // Round LM-C51: each person's cases, their typical time and main steps, read on the cases once they are here.
+  const traces = loadedTraces(useTraces(data, Boolean(network?.resources.length)));
+  const activityNames = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data]);
+  const work = useMemo(() => traces.length ? resourceWork(traces, activityNames) : null, [traces, activityNames]);
+  const [order, setOrder] = useState<"events" | "cases" | "time">("events");
   if (!network || network.resources.length === 0) {
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
@@ -65,10 +72,21 @@ export function Resources({ data, available = false, mining = false, fileBase, o
     );
   }
 
-  const resources = network.resources
+  const byEvents = network.resources
     .map((r, id) => ({ ...r, id }))
     .sort((a, b) => b.event_count - a.event_count);
-  const maxEvents = resources[0]?.event_count ?? 1;
+  const maxEvents = byEvents[0]?.event_count ?? 1;
+  const caseTime = (name: string) => work?.get(name)?.caseTime ?? -1;
+  const resources = order === "events" || !work ? byEvents
+    : [...byEvents].sort((a, b) => order === "cases" ? (work.get(b.name)?.cases ?? 0) - (work.get(a.name)?.cases ?? 0) : caseTime(b.name) - caseTime(a.name));
+  const columns = (onKeepResource ? 4 : 3) + (work ? 3 : 0);
+  const sortHead = (key: "events" | "cases" | "time", label: string, title: string) => (
+    <th className="num" aria-sort={order === key ? "descending" : "none"}>
+      <button type="button" className="btn-ghost resource-sort" title={`${title}; click to put the highest first`} aria-pressed={order === key} onClick={() => setOrder(key)}>{label}{order === key ? " ↓" : ""}</button>
+    </th>
+  );
+  const longer = work ? byEvents.map((resource) => work.get(resource.name)).filter((row) => row?.versus && row.versus.median > row.versus.othersMedian)
+    .sort((a, b) => (b!.versus!.median - b!.versus!.othersMedian) - (a!.versus!.median - a!.versus!.othersMedian)) : [];
 
   const handovers = network.handovers
     .map((h) => ({
@@ -84,32 +102,43 @@ export function Resources({ data, available = false, mining = false, fileBase, o
 
   return (
     <div className="layout-resources">
-      <section className="panel activities-panel reveal">
+      <section className={`panel activities-panel reveal${work ? " resources-wide" : ""}`}>
         <div className="panel-head">
           <h2>Resources</h2>
           <span className="panel-meta">
             {numberFormat.format(resources.length)} distinct
           </span>
-          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label="every resource with its events (the workbook also lists the handovers)" tables={() => [resourceTable(data), handoverTable(data, withSelf)]} />}
+          {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label={`every resource with its events${work ? ", cases, typical case time and main steps" : ""} (the workbook also lists the handovers)`} tables={() => [resourceTable(data, work), handoverTable(data, withSelf)]} />}
         </div>
         <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
           where="This table and the handovers below" />
-        <table className="activity-table">
+        {longer.length > 0 && <p className="filters-hint resource-longer">
+          The cases {longer.slice(0, 3).map((row, index) => <Fragment key={row!.name}>{index > 0 ? (index === Math.min(longer.length, 3) - 1 ? " and " : ", ") : ""}<strong>{row!.name}</strong> ({formatDuration(row!.versus!.median)} against {formatDuration(row!.versus!.othersMedian)})</Fragment>)} worked
+          on typically take longer than the cases they did not{longer.length > 3 ? <>, and so do those of {numberFormat.format(longer.length - 3)} more (tagged “longer”)</> : null}.
+          A person on the slow cases may hold them up, or simply be the one the hard cases go to.
+        </p>}
+        <table className="activity-table resource-table">
           <thead>
             <tr>
               <th>Resource</th>
-              <th className="num">Events</th>
+              {work ? sortHead("events", "Events", "Steps the resource did") : <th className="num">Events</th>}
+              {work && sortHead("cases", "Cases", "Cases with at least one step the resource did")}
+              {work && sortHead("time", "Typical case", "Typical (median) time of the cases the resource worked on, first step to last")}
+              {work && <th title="The steps the resource did most">Main steps</th>}
               <th className="bar-col"></th>
               {onKeepResource && <th aria-label="Filter" />}
             </tr>
           </thead>
           <tbody>
-            {(allResources ? resources : resources.slice(0, SHOWN)).map((resource) => (
+            {(allResources ? resources : resources.slice(0, SHOWN)).map((resource) => { const row = work?.get(resource.name); return (
               <Fragment key={resource.name}><tr>
                 <td>{resource.name}{onRenameResource && <button type="button" className="btn-ghost timing-rename-toggle" disabled={mining} aria-expanded={renaming === resource.name}
                   aria-label={`Rename or merge “${resource.name}”`} title="Give the resource another name, or another resource's name to merge the two (every view and download then uses it)"
                   onClick={() => setRenaming(renaming === resource.name ? null : resource.name)}>Rename…</button>}</td>
                 <td className="num">{numberFormat.format(resource.event_count)}</td>
+                {work && <td className="num">{row ? numberFormat.format(row.cases) : "—"}</td>}
+                {work && <td className="num">{formatDuration(row?.caseTime)}{row?.versus && <span className="tag" title={`Cases ${resource.name} worked on typically take ${formatDuration(row.versus.median)}, the other cases ${formatDuration(row.versus.othersMedian)}`}>{row.versus.median > row.versus.othersMedian ? "longer" : "shorter"}</span>}</td>}
+                {work && <td className="resource-steps" title={row?.steps.map((step) => `${step.name}: ${numberFormat.format(step.events)}`).join("\n")}>{row?.steps.map((step) => step.name).join(" · ") ?? "—"}</td>}
                 <td className="bar-col">
                   <div className="freq-bar">
                     <i
@@ -126,16 +155,16 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                     aria-label={`Leave out the cases “${resource.name}” worked on`} onClick={() => onKeepResource(resource.name, false)}>Leave out</button>
                 </td>}
               </tr>
-              {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={onKeepResource ? 4 : 3}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
+              {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
                 onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onRenameResource(resource.name, to); }} /></td></tr>}
               </Fragment>
-            ))}
+            ); })}
           </tbody>
         </table>
         {resources.length > SHOWN && <button className="btn-ghost" onClick={() => setAllResources(!allResources)}>{allResources ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(resources.length)} resources`}</button>}
       </section>
 
-      <section className="panel activities-panel reveal">
+      <section className={`panel activities-panel reveal${work ? " resources-wide" : ""}`}>
         <div className="panel-head">
           <h2>Handovers of work</h2>
           <span className="panel-meta">

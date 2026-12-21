@@ -1,0 +1,72 @@
+// Round LM-C51: what each person's work looks like, read on the cases. The Resources table counted each resource's
+// events only, so "how many tickets did Kaya touch, how long do they take, and what does Kaya do" meant a Keep and a
+// look at the KPIs for each person in turn. Each resource's cases, the typical time of those cases (first step to last,
+// as the Event log and Timing measure a case), the steps the resource does most, and whether the cases they worked on
+// typically take notably longer or shorter than the cases they did not work on.
+
+import type { Trace } from "./types";
+import { caseSpan, compareMedians, logStartSource } from "./attribute-breakdown";
+
+/** How many of a resource's steps are named. */
+export const RESOURCE_STEPS = 3;
+
+export interface ResourceWork {
+  name: string;
+  /** Cases with at least one event the resource did. */
+  cases: number;
+  /** Typical (median) time of those cases, first step to last, in seconds; null when no case has a readable time. */
+  caseTime: number | null;
+  /** The steps the resource did most, with how many events each. */
+  steps: { name: string; events: number }[];
+  /**
+   * Their cases' typical time against the other cases', when notably apart and beyond chance (see compareMedians), for
+   * a resource on at most 80 % of the cases.
+   */
+  versus: { median: number; othersMedian: number } | null;
+}
+
+function median(sorted: Float64Array): number | null {
+  if (!sorted.length) return null;
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** Each resource's cases, their typical time, the resource's main steps and how its cases compare, by name. */
+export function resourceWork(traces: readonly Trace[], activityNames: readonly string[]): Map<string, ResourceWork> {
+  const source = logStartSource(traces);
+  const all: number[] = [];
+  const people = new Map<string, { cases: number; times: number[]; steps: Map<number, number> }>();
+  for (const trace of traces) {
+    const span = caseSpan(trace, source);
+    const time = span ? (span.last - span.first) / 1000 : null;
+    if (time !== null) all.push(time);
+    const seen = new Set<string>();
+    for (const event of trace.events) {
+      const name = event.resource;
+      if (!name) continue;
+      let person = people.get(name);
+      if (!person) { person = { cases: 0, times: [], steps: new Map() }; people.set(name, person); }
+      person.steps.set(event.activity, (person.steps.get(event.activity) ?? 0) + 1);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      person.cases++;
+      if (time !== null) person.times.push(time);
+    }
+  }
+  const sortedAll = Float64Array.from(all).sort();
+  const result = new Map<string, ResourceWork>();
+  for (const [name, person] of people) {
+    const times = Float64Array.from(person.times).sort();
+    // Someone on nearly every case (the system that closes them) leaves only odd ones out: no comparison.
+    const compared = person.cases <= 0.8 * traces.length ? compareMedians(sortedAll, times) : null;
+    result.set(name, {
+      name,
+      cases: person.cases,
+      caseTime: median(times),
+      steps: [...person.steps].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, RESOURCE_STEPS)
+        .map(([activity, events]) => ({ name: activityNames[activity] ?? "?", events })),
+      versus: compared ? { median: compared.median, othersMedian: compared.othersMedian } : null,
+    });
+  }
+  return result;
+}

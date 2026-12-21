@@ -7,6 +7,7 @@
 
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
+import { caseSpan, compareMedians, logStartSource } from "./attribute-breakdown";
 
 /** Names of columns that hold a team or group ("Assignment Group", "Team", "org:group", "Abteilung"). */
 const GROUP_WORDS = /group|team|department|\bdept\b|division|\bunit\b|\brole\b|queue|\btier\b|abteilung|gruppe|bereich|referat|équipe|equipo/i;
@@ -27,11 +28,19 @@ export function groupColumnCandidates(data: Pick<MineraExport, "event_attributes
     .sort((a, b) => Number(b.named) - Number(a.named));
 }
 
-/** A group's work: its events, the cases it worked on, and the people who did them. */
-export interface GroupRow { name: string; events: number; cases: number; people: number; }
+/**
+ * A group's work: its events, the cases it worked on, the people who did them, and (round LM-C51) the typical time a
+ * case spent with it: each turn from the step that handed the work to it (or its own first step) to its last step, the
+ * turns of a case added up, the median over the cases it worked on (seconds; null when no time reads).
+ */
+export interface GroupRow { name: string; events: number; cases: number; people: number; time: number | null; }
 
-/** Work going from one group to another: how often, in how many cases, and the typical time between the two events. */
-export interface GroupHandover { from: string; to: string; times: number; cases: number; wait: number | null; }
+/**
+ * Work going from one group to another: how often, in how many cases, and the typical time between the two events;
+ * round LM-C51: the typical time of the cases with the handover (first step to last, seconds) and, when notably apart
+ * and beyond chance, that of the cases without it ("do tickets that go to Network take longer").
+ */
+export interface GroupHandover { from: string; to: string; times: number; cases: number; wait: number | null; caseTime: number | null; othersTime: number | null; }
 
 /** Round LM-C50: the cases that went back to a group they had handed on ("Service Desk → Network → Service Desk"). */
 export interface GroupBounces {
@@ -127,35 +136,51 @@ export function caseHasGroup(trace: Trace, key: string, group: string): boolean 
 
 /** The groups, the handovers between them and the cases that went back to a group, read on the cases. */
 export function groupWork(traces: readonly Trace[], key: string): GroupWork {
-  const groups = new Map<string, { events: number; cases: number; people: Set<string> }>();
-  const handovers = new Map<string, { from: string; to: string; times: number; cases: number; waits: number[] }>();
+  const groups = new Map<string, { events: number; cases: number; people: Set<string>; times: number[] }>();
+  const handovers = new Map<string, { from: string; to: string; times: number; cases: number; waits: number[]; caseTimes: number[] }>();
+  const source = logStartSource(traces), caseTimes: number[] = [];
   const bounceTriples = new Map<string, { path: [string, string, string]; cases: number }>();
   let total = 0, casesHanded = 0, casesWithGroup = 0, bounced = 0;
   for (const trace of traces) {
+    const span = caseSpan(trace, source), caseTime = span ? (span.last - span.first) / 1000 : null;
+    if (caseTime !== null) caseTimes.push(caseTime);
     const inCase = new Set<string>(), handedInCase = new Set<string>();
+    // Round LM-C51: the time each group held the case, turn by turn.
+    const held = new Map<string, number>();
+    let turn: string | null = null, turnStart: number | null = null, turnEnd: number | null = null;
+    const closeTurn = () => {
+      if (turn !== null && turnStart !== null && turnEnd !== null && turnEnd >= turnStart) held.set(turn, (held.get(turn) ?? 0) + (turnEnd - turnStart) / 1000);
+      turn = null;
+    };
     let before: string | null = null, beforeTime: number | null = null;
     for (const event of trace.events) {
       const value = valueOf(event, key);
       const time = parseInstant(event.timestamp);
+      if (value !== turn) {
+        closeTurn();
+        if (value !== null) { turn = value; turnStart = before !== null && beforeTime !== null ? beforeTime : time; turnEnd = time; }
+      } else if (time !== null && (turnEnd === null || time > turnEnd)) turnEnd = time;
       if (value !== null) {
         let group = groups.get(value);
-        if (!group) { group = { events: 0, cases: 0, people: new Set() }; groups.set(value, group); }
+        if (!group) { group = { events: 0, cases: 0, people: new Set(), times: [] }; groups.set(value, group); }
         group.events++;
         if (event.resource) group.people.add(event.resource);
         if (!inCase.has(value)) { inCase.add(value); group.cases++; }
         if (before !== null && before !== value) {
           const id = `${before}\u0000${value}`;
           let handover = handovers.get(id);
-          if (!handover) { handover = { from: before, to: value, times: 0, cases: 0, waits: [] }; handovers.set(id, handover); }
+          if (!handover) { handover = { from: before, to: value, times: 0, cases: 0, waits: [], caseTimes: [] }; handovers.set(id, handover); }
           handover.times++;
           total++;
-          if (!handedInCase.has(id)) { handedInCase.add(id); handover.cases++; }
+          if (!handedInCase.has(id)) { handedInCase.add(id); handover.cases++; if (caseTime !== null) handover.caseTimes.push(caseTime); }
           if (time !== null && beforeTime !== null && time >= beforeTime) handover.waits.push((time - beforeTime) / 1000);
         }
       }
       before = value;
       beforeTime = time;
     }
+    closeTurn();
+    for (const [name, seconds] of held) groups.get(name)?.times.push(seconds);
     if (inCase.size) casesWithGroup++;
     if (handedInCase.size) casesHanded++;
     // A return: the first time a group takes a turn again, named by the group it left, the one between and itself.
@@ -173,12 +198,16 @@ export function groupWork(traces: readonly Trace[], key: string): GroupWork {
     if (caseBounces(trace, key)) bounced++;
   }
   const byName = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const sortedTimes = Float64Array.from(caseTimes).sort();
   const returns = [...bounceTriples.values()].sort((a, b) => b.cases - a.cases || byName(a.path.join("\u0000"), b.path.join("\u0000"))).slice(0, GROUP_RETURNS);
   return {
     key,
-    groups: [...groups.entries()].map(([name, group]) => ({ name, events: group.events, cases: group.cases, people: group.people.size }))
+    groups: [...groups.entries()].map(([name, group]) => ({ name, events: group.events, cases: group.cases, people: group.people.size, time: median(group.times) }))
       .sort((a, b) => b.events - a.events || byName(a.name, b.name)),
-    handovers: [...handovers.values()].map(({ from, to, times, cases, waits }) => ({ from, to, times, cases, wait: median(waits) }))
+    handovers: [...handovers.values()].map(({ from, to, times, cases, waits, caseTimes: withIt }) => {
+      const part = Float64Array.from(withIt).sort(), compared = compareMedians(sortedTimes, part);
+      return { from, to, times, cases, wait: median(waits), caseTime: median(withIt), othersTime: compared ? compared.othersMedian : null };
+    })
       .sort((a, b) => b.times - a.times || byName(a.from, b.from) || byName(a.to, b.to)),
     total,
     casesHanded,

@@ -46,17 +46,17 @@ describe("work between groups (round LM-C50)", () => {
   it("counts each group's events, cases and people", () => {
     const work = groupWork(traces, "Assignment Group");
     expect(work.groups).toEqual([
-      { name: "Service Desk", events: 6, cases: 3, people: 4 },
-      { name: "Network", events: 4, cases: 3, people: 3 },
-      { name: "Hardware", events: 2, cases: 1, people: 1 },
+      { name: "Service Desk", events: 6, cases: 3, people: 4, time: 48 * 3600 },
+      { name: "Network", events: 4, cases: 3, people: 3, time: 2 * 3600 },
+      { name: "Hardware", events: 2, cases: 1, people: 1, time: 10 * 3600 },
     ]);
     expect(work.casesWithGroup).toBe(3);
   });
   it("counts handovers between groups with the typical wait, an event without a group breaking the chain", () => {
     const work = groupWork(traces, "Assignment Group");
     const handover = (from: string, to: string) => work.handovers.find((entry) => entry.from === from && entry.to === to);
-    expect(handover("Service Desk", "Network")).toEqual({ from: "Service Desk", to: "Network", times: 1, cases: 1, wait: 24 * 3600 });
-    expect(handover("Network", "Service Desk")).toEqual({ from: "Network", to: "Service Desk", times: 1, cases: 1, wait: 72 * 3600 });
+    expect(handover("Service Desk", "Network")).toMatchObject({ from: "Service Desk", to: "Network", times: 1, cases: 1, wait: 24 * 3600 });
+    expect(handover("Network", "Service Desk")).toMatchObject({ from: "Network", to: "Service Desk", times: 1, cases: 1, wait: 72 * 3600 });
     expect(handover("Hardware", "Network")?.wait).toBe(2 * 3600);
     // INC3: Service Desk, (no group), Network: no handover.
     expect(work.total).toBe(6);
@@ -78,8 +78,8 @@ describe("work between groups (round LM-C50)", () => {
   });
   it("writes the groups and the handovers as sheets", () => {
     const [groups, handovers] = groupWorkTables(groupWork(traces, "Assignment Group"));
-    expect(groups.columns.map((column) => column.header)).toEqual(["Assignment Group", "Events", "Cases", "People"]);
-    expect([...handovers.rows][0]).toEqual(["Hardware", "Network", 1, 1, 2]);
+    expect(groups.columns.map((column) => column.header)).toEqual(["Assignment Group", "Events", "Cases", "People", "Typical time with a case (hours)"]);
+    expect([...handovers.rows][0]).toEqual(["Hardware", "Network", 1, 1, 2, 60, null]);
   });
   const data = { dataset: "tickets.csv", trace_count: traces.length, event_count: 13, traces, activities: names.map((name) => ({ name, count: 1 })),
     event_attributes: [{ key: "Assignment Group", events: 12, distinct_values: 3, values: [] }, { key: "Priority", events: 13, distinct_values: 2, values: [] }] } as unknown as MineraExport;

@@ -17106,6 +17106,51 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C51, the import/filter/statistics/export line after LM-C50 (run
+beside ME), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 and 40,000 tickets; the 4,000 also as XES with org:group):
+
+- The Resources table counted each resource's events only, so "how many
+  tickets did Dan touch, how long do they take, and what does Dan do" took a
+  Keep and a look at the KPIs per person. Once the cases are read (0.2 s on
+  4,000 tickets, 0.6 s on 40,000) the table adds each resource's cases, the
+  typical time of those cases (first step to last, as the Event log and
+  Timing measure a case) and its three most frequent steps ("Resolved · Work
+  started · Waiting for user"); Events, Cases and Typical case sort the
+  table (highest first). A resource whose cases typically take notably
+  longer or shorter than the cases it did not work on (`compareMedians`:
+  10 % and a minute apart, beyond chance) is tagged "longer" / "shorter",
+  and a line above names the longest ("The cases Caller (10.3d against
+  6.7d) worked on typically take longer than the cases they did not");
+  someone on more than 80 % of the cases (the system that closes them) is
+  not compared, as the few cases left are no fair "others". The panel then
+  spans the view's width (and the handovers below it). Copy / Excel add
+  Cases, Typical case time (hours), the other cases' typical time where
+  notably different, and Main steps with counts (`resource-work.ts`,
+  `resourceTable(data, work)`).
+- Work between groups: each group's typical time with a case ("Typical time
+  with it"): each turn from the step that handed it the work (or its own
+  first step) to its last step, the turns of a case added up, the median
+  over the cases it worked on (Service Desk 4.2d with the reopen and close
+  waits, Network 3.1d); the hint names the group cases stay longest with.
+- Each handover between groups shows the typical time of the cases with
+  it, tagged "longer" / "shorter" when notably apart from the cases without
+  it, and the hint names the widest gap ("Cases handed from Network to
+  Applications typically take 8.9d against 7.5d without it (4 handovers
+  tagged “longer”)": the wrong-first-group reassignments). Copy / Excel add
+  both times.
+
+Checks: new `tests/usability-lmc51.test.ts`; LM-C50's tests take the new
+fields; vitest and tsc. No C++ change. Harness:
+`review-harness/round-lm-c51/round-lm-c51.tgz` (walk51a.js FILE: the
+Resources table, its sorting and the groups panel; data from LM-C50's
+gen50.py / toxes.py).
+
+Ideas for LM-C52: the handover between groups as a column in Cases by
+attribute ("handed to Network"); a person's or group's own steps on the
+Process map (its waits); per-person workload over time from the Resources
+row (Work over time split by Resource with that person alone).
+
 Round LM-C50, the import/filter/statistics/export line after LM-C49 (run
 beside ME), walked with Playwright on a new service desk log (gen50.py:
 4,000 tickets, "Ticket ID,Activity,Date,Agent,Assignment Group,Priority,
