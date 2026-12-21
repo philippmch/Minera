@@ -10601,7 +10601,7 @@ void handle_timing_discovery(const httplib::Request& request,
       throw std::invalid_argument("the source log changed; refresh the timing source");
     const auto family = request.get_param_value("family");
     if (family != "spectrum" && family != "batches") throw std::invalid_argument("timing discovery family expects spectrum or batches");
-    static const std::set<std::string> spectrum_fields = {"spectrum_activities", "spectrum_variant", "spectrum_sample_size", "spectrum_sort_log", "spectrum_activity_key", "spectrum_timestamp_key", "spectrum_case_id_key"};
+    static const std::set<std::string> spectrum_fields = {"spectrum_activities", "spectrum_variant", "spectrum_sample_size", "spectrum_sort_log", "spectrum_activity_key", "spectrum_timestamp_key", "spectrum_case_id_key", "spectrum_only"};
     static const std::set<std::string> batch_fields = {"batch_variant", "batch_merge_distance_seconds", "batch_min_size", "batch_start_timestamp_attribute", "batch_activity_attribute", "batch_resource_attribute", "batch_timestamp_attribute", "batch_case_id_attribute", "batch_event_id_attribute"};
     const auto& fields = family == "spectrum" ? spectrum_fields : batch_fields;
     for (const auto& [key, value] : request.params) {
@@ -10609,6 +10609,17 @@ void handle_timing_discovery(const httplib::Request& request,
       if (key != "family" && key != "source_id" && key != "include_traces" && !fields.contains(key)) throw std::invalid_argument("unknown timing discovery parameter: " + key);
     }
     analysis_include_traces(request);  // rejects an invalid value before any work
+    // Round MH: the Timing view draws the spectrum alone; with
+    // spectrum_only=true the answer leaves out the log's analysis ("result"
+    // is null: BPIC 2017's 3.2 MB of variants, its directly-follows graph and
+    // the spectrum written twice, 0.5 of 0.85 s) and keeps the native
+    // spectrum and the source's counts.
+    bool spectrum_only = false;
+    if (request.has_param("spectrum_only")) {
+      const auto value = request.get_param_value("spectrum_only");
+      if (value != "true" && value != "false") throw std::invalid_argument("spectrum_only expects true or false");
+      spectrum_only = value == "true";
+    }
     const auto lookup = [&](std::string_view name) { if (name == "batches" && family == "batches") return std::string("true"); return request.has_param(std::string(name)) ? request.get_param_value(std::string(name)) : std::string{}; };
     const auto present = [&](std::string_view name) { return (name == "batches" && family == "batches") || request.has_param(std::string(name)); };
     auto params = minera::parse_mine_params(lookup, present);
@@ -10619,7 +10630,7 @@ void handle_timing_discovery(const httplib::Request& request,
           params.spectrum.variant == minera::PerformanceSpectrumVariant::kLazyframeDisconnected
         : params.batch_options.variant != minera::BatchDiscoveryVariant::kLog;
     overlay_cached_source_selectors(request, *session, params, flat_timing);
-    auto graph = session->log_ready ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
+    auto graph = session->log_ready && !spectrum_only ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
     std::optional<minera::PerformanceSpectrum> spectrum;
     std::optional<minera::BatchDiscovery> batches;
     bool frame_batch_references = false;  // batches read from a CSV frame (round IL)
@@ -10682,7 +10693,7 @@ void handle_timing_discovery(const httplib::Request& request,
       if (session->log_ready) register_activity_selector_values(graph, require_prepared_log(*session), params.batch_options.activity_attribute);
     }
     std::string result = "null", result_error;
-    if (session->log_ready) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); const minera::AnalysisBatchFrameReferences frame_references(frame_batch_references); result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
+    if (session->log_ready && !spectrum_only) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); const minera::AnalysisBatchFrameReferences frame_references(frame_batch_references); result = minera::analysis_json(session->dataset, require_prepared_log(*session), graph,
       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       spectrum ? &*spectrum : nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
       nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, batches ? &*batches : nullptr); } catch (const std::exception& error) { result_error = error.what(); }

@@ -38,12 +38,32 @@ export function validTimingDiscovery(v:unknown):v is TimingDiscovery {
 export interface TimingRun {value:TimingDiscovery;raw:string;report:string;tables:DiagnosticTable[];
   /** Present when the response left the cases out (round LE): the request that returns them. */
   complete?:CompleteRequest;}
+/**
+ * Round MH: the spectrum alone. With spectrum_only=true the backend leaves
+ * out the log's analysis (result is null; BPIC 2017: 7.2 MB and 0.85 s ->
+ * 2 MB and 0.35 s) and answers the native spectrum and the source's counts;
+ * the view's result is put together from them, and the downloads ask for the
+ * complete answer.
+ */
+function spectrumOnlyResult(v:unknown):MineraExport|null {
+  if(!record(v)||v.family!=='TIMING_DISCOVERY'||v.method!=='spectrum'||v.result!==null||typeof v.source_id!=='string'||!v.source_id||typeof v.dataset!=='string'||!record(v.source)||!record(v.native_result))return null;
+  const native=v.native_result,cases=v.source.case_count,events=v.source.event_count;
+  if(!Number.isSafeInteger(cases)||!Number.isSafeInteger(events)||!Array.isArray(native.observations)||!Array.isArray(native.activities)||!(TIMING_VARIANTS.spectrum as readonly string[]).includes(String(v.variant)))return null;
+  const spectrum:Record<string,unknown>={variant:v.variant,activities:native.activities};
+  for(const key of ['activity_attribute','timestamp_attribute','case_id_attribute'])if(key in native)spectrum[key]=native[key];
+  spectrum.observations=native.observations;
+  const result={dataset:v.dataset,trace_count:cases,event_count:events,activities:[],edges:[],variants:[],performance_spectrum:spectrum};
+  return isMineraExport(result)?result:null;
+}
 export async function runTimingDiscovery(family:TimingFamily,form:TimingForm,source:LogQuerySchema,signal?:AbortSignal):Promise<TimingRun> {
-  const q=timingQuery(family,form,source.source_id),path=withoutCases('/api/discover-timing?'+q);const response=await backendFetch(path,{method:'POST',signal});const value=await readNativeResponse(response,{path});
-  if(!response.ok||record(value)&&'error'in value)throw new Error(record(value)&&typeof value.error==='string'?value.error:'Native timing discovery failed.');
+  const q=timingQuery(family,form,source.source_id),lean=new URLSearchParams(q);if(family==='spectrum')lean.set('spectrum_only','true');
+  const path=withoutCases('/api/discover-timing?'+lean);const response=await backendFetch(path,{method:'POST',signal});const answer=await readNativeResponse(response,{path});
+  if(!response.ok||record(answer)&&'error'in answer)throw new Error(record(answer)&&typeof answer.error==='string'?answer.error:'Native timing discovery failed.');
+  const alone=family==='spectrum'?spectrumOnlyResult(answer):null;
+  const value=alone&&record(answer)?{...answer,result:alone}:answer;
   if(!validTimingDiscovery(value))throw new Error('Native timing discovery returned an invalid result.');
   if(value.method!==family||value.variant!==form.variant||value.source_id!==source.source_id||value.source.case_count!==source.case_count||value.source.event_count!==source.event_count)throw new Error('Timing result does not match the requested source or variant.');
   const tables=nativeObjectTables(value);tables.push({id:'configuration',title:'Submitted configuration',columns:['parameter','value'],rows:[...q.entries()]});
-  const reportRequest={method:'POST',path:'/api/discover-timing',parameters:Object.fromEntries(q)},complete=completeRequestFor(value,{path:'/api/discover-timing?'+q,reportFamily:'TIMING_DISCOVERY_REPORT',reportRequest});
-  return {value,raw:nativeResponseJson(value),report:nativeJson({family:'TIMING_DISCOVERY_REPORT',request:reportRequest,response:value},2),tables,...(complete?{complete}:{})};
+  const reportRequest={method:'POST',path:'/api/discover-timing',parameters:Object.fromEntries(q)},completeRequest={path:'/api/discover-timing?'+q,reportFamily:'TIMING_DISCOVERY_REPORT',reportRequest},complete=alone?completeRequest:completeRequestFor(value,completeRequest);
+  return {value,raw:nativeResponseJson(answer as object),report:nativeJson({family:'TIMING_DISCOVERY_REPORT',request:reportRequest,response:answer},2),tables,...(complete?{complete}:{})};
 }

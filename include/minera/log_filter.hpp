@@ -560,6 +560,16 @@ struct LogFilterOptions {
 // options are ones filter_event_log refuses (it then answers as before).
 [[nodiscard]] std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options);
 
+// Round MH: the variant filters (top variants, coverage, frequency, share)
+// decided on a log's cases before any is copied. When every other filter set
+// tests each case as it stands (whole_case_filter), clears `kept` (one flag
+// per case of `log`, those already refused cleared) to the cases the whole
+// filter keeps and answers true; filter_event_log of the kept cases under
+// without_variant_pass(options) is then filter_event_log's answer on the
+// whole log. False, with `kept` unchanged, otherwise.
+[[nodiscard]] bool narrow_to_variant_pass(const EventLog& log, const LogFilterOptions& options, std::vector<char>& kept);
+[[nodiscard]] LogFilterOptions without_variant_pass(LogFilterOptions options);
+
 // Standalone trace-pattern filter preserving log- and trace-level metadata.
 [[nodiscard]] EventLog filter_trace_patterns(
     const EventLog& event_log, const TracePatternFilterOptions& options);

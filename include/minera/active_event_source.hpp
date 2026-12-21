@@ -160,10 +160,15 @@ class ActiveEventSource {
   // first to each case as it stands, the case otherwise dropped
   // (whole_case_filter): the cases it refuses are not copied for the
   // pipeline (a Keep of a quarter of a million events copied every case).
+  // Round MH: `narrow_cases`, when given, clears the flags (one per case of
+  // the source's log, set for the cases `keeps_case` keeps) of more cases the
+  // pipeline drops whole (narrow_to_variant_pass), which are not copied
+  // either.
   [[nodiscard]] ActiveEventSource with_filters(
       const NativeFilterPipeline& pipeline,
       const std::vector<std::string>& referenced_attribute_keys = {},
-      const std::function<bool(const Trace&)>& keeps_case = {}) const;
+      const std::function<bool(const Trace&)>& keeps_case = {},
+      const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases = {}) const;
 
  private:
   struct State;

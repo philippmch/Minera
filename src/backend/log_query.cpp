@@ -57,7 +57,11 @@ void write_value(std::ostream& output,const QueryValue& value){
   output<<"{\"type\":\"blob\",\"value\":"<<quote(std::get<QueryBlob>(value).hex)<<'}';
 }
 #if defined(MINERA_HAS_SQLITE)
-struct Database {sqlite3* value=nullptr;Database(){if(sqlite3_open(":memory:",&value)!=SQLITE_OK){sqlite3_close(value);value=nullptr;throw std::runtime_error("could not create SQLite query database");}}~Database(){sqlite3_close(value);}};
+// Round MH: the connection takes no lock of its own on each call (binding a
+// cell locked and unlocked it: a third of Road Traffic Fines' 1 s load); a
+// LogQueryDatabase answers one query at a time under its own mutex, and a
+// one-off database is the calling thread's alone.
+struct Database {sqlite3* value=nullptr;Database(){if(sqlite3_open_v2(":memory:",&value,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_MEMORY|SQLITE_OPEN_NOMUTEX,nullptr)!=SQLITE_OK){sqlite3_close(value);value=nullptr;throw std::runtime_error("could not create SQLite query database");}}~Database(){sqlite3_close(value);}};
 struct Statement {sqlite3_stmt* value=nullptr;~Statement(){sqlite3_finalize(value);}};
 void require_ok(sqlite3* database,int status){if(status!=SQLITE_OK)throw std::runtime_error(sqlite3_errmsg(database));}
 void bind_query_value(sqlite3_stmt* statement,int index,const QueryValue& value){
@@ -67,6 +71,20 @@ void bind_query_value(sqlite3_stmt* statement,int index,const QueryValue& value)
   else if(auto p=std::get_if<double>(&value))status=sqlite3_bind_double(statement,index,*p);
   else if(auto p=std::get_if<std::string>(&value))status=sqlite3_bind_text(statement,index,p->data(),static_cast<int>(p->size()),SQLITE_TRANSIENT);
   else throw std::invalid_argument("blob query parameters are not supported");
+  if(status!=SQLITE_OK)throw std::runtime_error("could not bind query value");
+}
+// One cell bound as scalar() reads it, a text bound in place (it outlives
+// the step that copies it), without the QueryValue scalar() builds (round
+// MH: a string copied twice for each text cell).
+void bind_cell(sqlite3_stmt* statement,int index,const std::optional<EventAttribute>& cell){
+  if(!cell||cell->is_null||cell->kind==AttributeKind::kNA||cell->container!=AttributeContainerKind::kScalar){bind_query_value(statement,index,scalar(cell));return;}
+  int status=SQLITE_OK;
+  if(auto p=std::get_if<std::int64_t>(&cell->typed_value))status=sqlite3_bind_int64(statement,index,*p);
+  else if(auto p=std::get_if<double>(&cell->typed_value))status=sqlite3_bind_double(statement,index,*p);
+  else if(auto p=std::get_if<bool>(&cell->typed_value))status=sqlite3_bind_int64(statement,index,static_cast<std::int64_t>(*p));
+  else if(auto p=std::get_if<NativeDate>(&cell->typed_value)){const std::string& text=p->value.str();status=sqlite3_bind_text(statement,index,text.data(),static_cast<int>(text.size()),SQLITE_STATIC);}
+  else if(std::holds_alternative<std::uint64_t>(cell->typed_value)||cell->kind==AttributeKind::kInt||cell->kind==AttributeKind::kBoolean||cell->kind==AttributeKind::kFloat){bind_query_value(statement,index,scalar(cell));return;}
+  else status=sqlite3_bind_text(statement,index,cell->value.data(),static_cast<int>(cell->value.size()),SQLITE_STATIC);
   if(status!=SQLITE_OK)throw std::runtime_error("could not bind query value");
 }
 int authorize(void*,int action,const char*,const char* function,const char*,const char*){
@@ -130,11 +148,12 @@ void load_rows(sqlite3* database,const std::string& table_name,const std::vector
  const std::size_t width=columns.size()-(index?1:0);std::int64_t position=0;
  scan([&](const EventTable::Row& row){
   if(row.size()!=width)throw std::invalid_argument("event table: row width does not match column count");
-  for(std::size_t c=0;c<row.size();++c)bind_query_value(write.value,static_cast<int>(c+1),scalar(row[c]));
+  // Every parameter is bound for each row, so none is cleared between rows.
+  for(std::size_t c=0;c<row.size();++c)bind_cell(write.value,static_cast<int>(c+1),row[c]);
   if(index)require_ok(database,sqlite3_bind_int64(write.value,static_cast<int>(width+1),position));
   ++position;
   if(sqlite3_step(write.value)!=SQLITE_DONE)throw std::runtime_error(sqlite3_errmsg(database));
-  sqlite3_reset(write.value);sqlite3_clear_bindings(write.value);});
+  sqlite3_reset(write.value);});
  require_ok(database,sqlite3_exec(database,"COMMIT",nullptr,nullptr,nullptr));
  sqlite3_set_authorizer(database,authorize,nullptr);
 }

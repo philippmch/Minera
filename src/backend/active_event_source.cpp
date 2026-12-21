@@ -201,10 +201,9 @@ void collect_trace_keys(const Trace& trace, MarkerKeySet& keys) {
 // threads when there are many items; the first part's error (in item order)
 // is thrown once every part is done.
 template <typename Part>
-void in_parallel_parts(std::size_t count, const Part& part) {
-  constexpr std::size_t kItemsPerThread = 16384;
+void in_parallel_parts(std::size_t count, const Part& part, std::size_t items_per_thread = 16384) {
   const std::size_t hardware = std::max(1U, std::thread::hardware_concurrency());
-  const std::size_t threads = std::min<std::size_t>({4, hardware, std::max<std::size_t>(1, count / kItemsPerThread)});
+  const std::size_t threads = std::min<std::size_t>({4, hardware, std::max<std::size_t>(1, count / std::max<std::size_t>(1, items_per_thread))});
   if (threads <= 1) {
     part(0, count);
     return;
@@ -1755,7 +1754,8 @@ ActiveEventSource ActiveEventSource::with_filters(const LogFilterOptions& option
 ActiveEventSource ActiveEventSource::with_filters(
     const NativeFilterPipeline& pipeline,
     const std::vector<std::string>& referenced_attribute_keys,
-    const std::function<bool(const Trace&)>& keeps_case) const {
+    const std::function<bool(const Trace&)>& keeps_case,
+    const std::function<void(const EventLog&, std::vector<char>&)>& narrow_cases) const {
   if (!pipeline) throw std::invalid_argument("active source: native filter pipeline is empty");
   const auto& checked = checked_log();
   // An unfiltered source's log is the original's, whose keys the cached set
@@ -1772,14 +1772,21 @@ ActiveEventSource ActiveEventSource::with_filters(
 #if defined(__GLIBCXX__) && defined(__x86_64__)
   static_assert(sizeof(EventLog) == 288, "copy the new EventLog field into the tagged log below");
 #endif
+  // Round MH: cases are parts by their events (BPIC 2017's 15,930 cases of
+  // 1.2 million events were copied, let go and mapped on one thread, under
+  // the 16,384 items a thread asks for).
+  const std::size_t traces_per_thread = std::max<std::size_t>(
+      1, 16384 * std::max<std::size_t>(1, checked.traces.size()) / std::max<std::size_t>(1, first_ordinal.back()));
   // Round LM-C35: the cases the pipeline's whole-case test drops at once are
   // left out of the copy (its answer is the same without them).
   std::vector<std::size_t> copied;
-  if (keeps_case) {
-    std::vector<char> kept(checked.traces.size(), 0);
-    in_parallel_parts(checked.traces.size(), [&](std::size_t begin, std::size_t end) {
-      for (std::size_t trace = begin; trace < end; ++trace) kept[trace] = keeps_case(checked.traces[trace]) ? 1 : 0;
-    });
+  if (keeps_case || narrow_cases) {
+    std::vector<char> kept(checked.traces.size(), 1);
+    if (keeps_case)
+      in_parallel_parts(checked.traces.size(), [&](std::size_t begin, std::size_t end) {
+        for (std::size_t trace = begin; trace < end; ++trace) kept[trace] = keeps_case(checked.traces[trace]) ? 1 : 0;
+      }, traces_per_thread);
+    if (narrow_cases) narrow_cases(checked, kept);
     for (std::size_t trace = 0; trace < kept.size(); ++trace)
       if (kept[trace]) copied.push_back(trace);
   } else {
@@ -1808,14 +1815,14 @@ ActiveEventSource ActiveEventSource::with_filters(
                             ? state_->representatives[trace][event] : std::nullopt;
       }
     }
-  });
+  }, traces_per_thread);
   auto filtered = pipeline(std::move(tagged));
   // What the pipeline left of the tagged copy is done with: let it go before
   // the filtered table is built beside the filtered log (round LR: 1.5 GB of
   // Road Traffic Fines' filtered re-mine peak).
   in_parallel_parts(tagged.traces.size(), [&](std::size_t begin, std::size_t end) {
     for (std::size_t trace = begin; trace < end; ++trace) tagged.traces[trace] = Trace{};
-  });
+  }, traces_per_thread);
   tagged = EventLog{};
   auto output = std::make_shared<State>();
   output->original = state_->original;
@@ -1831,7 +1838,7 @@ ActiveEventSource ActiveEventSource::with_filters(
         representatives.push_back(ordinal ? rows[*ordinal] : std::nullopt);
       }
     }
-  });
+  }, traces_per_thread);
   output->log = std::make_shared<const EventLog>(std::move(filtered));
   try {
     // A selection of this source's rows passes its flat check when this

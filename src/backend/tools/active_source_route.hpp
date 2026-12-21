@@ -545,12 +545,17 @@ minera::ActiveEventSource prepare_active_event_source(
     // used by composed segment/path/LTL filters, outside the provenance field.
     for (const auto& [key, value] : request.files) {referenced.push_back(key); referenced.push_back(value.content);}
     for (const auto& [key, value] : request.params) {referenced.push_back(key); referenced.push_back(value);}
+    // Round MH: the variant filters decided on the cases before they are
+    // copied (the pipeline then runs without them on the cases kept).
+    bool variants_decided = false;
+    const bool composed = (params.segment_enabled && params.segment) || (params.path_enabled && params.path) ||
+                          (params.ltl_enabled && params.ltl);
     source = source.with_filters([&](minera::EventLog&& original) {
       // The log filters take the tagged log over (a copy first cost a copy
       // of the whole log on every filtered re-mine; round LS: the filter
       // moves the cases it keeps whole instead of copying them).
       const bool shown = active_source_field(request, "match_shown_values") == "true";
-      auto filter = params.filter;
+      auto filter = variants_decided ? minera::without_variant_pass(params.filter) : params.filter;
       if (shown && filter.attribute_value_repetition && !filter.attribute_value_repetition->value.empty()) {
         auto& repetition = *filter.attribute_value_repetition;
         const auto& named = repetition.attribute_key;
@@ -572,8 +577,15 @@ minera::ActiveEventSource prepare_active_event_source(
     }, referenced,
     // Round LM-C35: a Keep or Leave out of the app (cases by id, a case
     // column, a value on any step or one step) copies only the cases it keeps.
-    (params.segment_enabled && params.segment) || (params.path_enabled && params.path) || (params.ltl_enabled && params.ltl)
-        ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(params.filter));
+    composed ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(params.filter),
+    // Round MH: and the app's "Most common variants" (or a coverage) only
+    // the cases of the variants kept (BPIC 2017's five most common copied
+    // all 15,930 cases first).
+    composed ? std::function<void(const minera::EventLog&, std::vector<char>&)>{}
+             : std::function<void(const minera::EventLog&, std::vector<char>&)>(
+                   [&](const minera::EventLog& log, std::vector<char>& kept) {
+                     variants_decided = minera::narrow_to_variant_pass(log, params.filter, kept);
+                   }));
   }
   return source;
 }

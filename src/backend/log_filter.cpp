@@ -1,5 +1,6 @@
 #include "minera/log_filter.hpp"
 
+#include "parallel_parts.hpp"
 #include <algorithm>
 #include <cerrno>
 #include <cstddef>
@@ -1554,6 +1555,267 @@ namespace {
 // `owned` is `input` when the caller gave the log up (or null): a trace that
 // reaches the event projection whole, with no event projection active, is
 // then moved instead of copied.
+bool variant_pass_active(const LogFilterOptions& options) {
+  return options.min_variant_frequency > 1 || options.top_variants.has_value() || options.variant_coverage > 0.0 ||
+         options.variant_min_coverage.has_value() || options.variant_max_coverage.has_value() ||
+         options.variant_percentage.has_value();
+}
+
+// Variants named by numbers (round MH). A variant is the text variant_key
+// writes (each activity after a \x1f), held as its activities' numbers; when
+// an activity holds a \x1f itself, two lists of activities can write the same
+// text, and each variant is then the number of its whole text instead.
+// Activities also carry their place in text order, so lists of them compare
+// as the lists of texts do.
+class VariantNumbers {
+ public:
+  explicit VariantNumbers(const std::vector<const Trace*>& traces) {
+    for (const auto* trace : traces)
+      for (const auto& event : trace->events) {
+        const auto [it, fresh] = ids_.try_emplace(std::string_view(event.activity), static_cast<std::uint32_t>(names_.size()));
+        if (fresh) {
+          names_.push_back(it->first);
+          if (it->first.find('\x1f') != std::string_view::npos) whole_texts_ = true;
+        }
+      }
+    std::vector<std::uint32_t> order(names_.size());
+    for (std::uint32_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return names_[a] < names_[b]; });
+    place_.resize(names_.size());
+    for (std::uint32_t i = 0; i < order.size(); ++i) place_[order[i]] = i;
+  }
+  // The key of a list of activities, given one by one to `add`.
+  template <typename Each>
+  std::vector<std::uint32_t> key(const Each& each) {
+    std::vector<std::uint32_t> key;
+    if (!whole_texts_) {
+      each([&](const std::string& activity) { key.push_back(ids_.at(activity)); });
+      return key;
+    }
+    std::string text;
+    each([&](const std::string& activity) {
+      text.push_back('\x1f');
+      text += activity;
+    });
+    const auto [it, fresh] = texts_.try_emplace(std::move(text), static_cast<std::uint32_t>(texts_.size()));
+    key.push_back(it->second);
+    return key;
+  }
+  // The places in text order of a list of activities.
+  template <typename Each>
+  std::vector<std::uint32_t> places(const Each& each) const {
+    std::vector<std::uint32_t> places;
+    each([&](const std::string& activity) { places.push_back(place_[ids_.at(activity)]); });
+    return places;
+  }
+
+ private:
+  std::unordered_map<std::string_view, std::uint32_t> ids_;
+  std::vector<std::string_view> names_;
+  std::vector<std::uint32_t> place_;
+  bool whole_texts_ = false;
+  std::unordered_map<std::string, std::uint32_t> texts_;
+};
+
+struct VariantKeyHash {
+  std::size_t operator()(const std::vector<std::uint32_t>& key) const noexcept {
+    std::uint64_t hash = 1469598103934665603ULL ^ key.size();
+    for (const auto value : key) {
+      hash ^= value;
+      hash *= 1099511628211ULL;
+    }
+    return static_cast<std::size_t>(hash ^ (hash >> 29));
+  }
+};
+
+// Which of `traces` (the cases the first pass kept, in order) the variant
+// filters keep: each variant must meet every one set (frequency, rank,
+// membership in the cumulative-coverage prefix, its share). All kept when
+// none is set.
+// Round MH: each case's variant is worked out once and named by its number;
+// the ranking compares numbers (it looked counts and activity lists up by
+// the variant's whole text on every comparison: 0.9 of BPIC 2017's 1.8 s
+// for its five most common variants). It reads the cases through pointers,
+// so it can decide on a log's cases before any is copied.
+std::vector<char> variant_pass_keeps(const std::vector<const Trace*>& traces,
+                                     const std::shared_ptr<const DataFrameColumns>& dataframe_columns,
+                                     const LogFilterOptions& options) {
+  const bool by_frequency = options.min_variant_frequency > 1;
+  const bool by_rank = options.top_variants.has_value();
+  const bool by_coverage = options.variant_coverage > 0.0;
+  const bool by_min_coverage = options.variant_min_coverage.has_value();
+  const bool by_max_coverage = options.variant_max_coverage.has_value();
+  const bool by_percentage = options.variant_percentage.has_value();
+  if (!by_frequency && !by_rank && !by_coverage && !by_min_coverage &&
+      !by_max_coverage && !by_percentage)
+    return std::vector<char>(traces.size(), 1);
+
+  // Count variants on the surviving traces, then decide which variants are
+  // allowed.
+  VariantNumbers numbers(traces);
+  const auto events_of = [](const Trace& trace) {
+    return [&trace](const auto& add) {
+      for (const auto& event : trace.events) add(event.activity);
+    };
+  };
+  std::unordered_map<std::vector<std::uint32_t>, std::size_t, VariantKeyHash> variant_ids;
+  std::vector<std::uint64_t> counts;                    // by variant, first-seen order
+  std::vector<const Trace*> first_case;                 // by variant
+  std::vector<std::size_t> variant_of(traces.size());
+  for (std::size_t t = 0; t < traces.size(); ++t) {
+    const auto [it, fresh] = variant_ids.try_emplace(numbers.key(events_of(*traces[t])), counts.size());
+    if (fresh) {
+      counts.push_back(0);
+      first_case.push_back(traces[t]);
+    }
+    ++counts[it->second];
+    variant_of[t] = it->second;
+  }
+  std::vector<std::size_t> order(counts.size());  // first-seen order
+  for (std::size_t v = 0; v < order.size(); ++v) order[v] = v;
+
+  if (by_rank || by_coverage || by_percentage) {
+    // The reference ranks by (count, activity tuple) descending
+    // (get_variants_sorted_by_count), so equal counts go to the
+    // lexicographically greater variant; UTF-8 byte order is code-point order.
+    std::vector<std::vector<std::uint32_t>> places(counts.size());
+    for (std::size_t v = 0; v < places.size(); ++v) places[v] = numbers.places(events_of(*first_case[v]));
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) {
+                if (counts[a] != counts[b]) return counts[a] > counts[b];
+                return places[b] < places[a];
+              });
+  }
+
+  // Coverage prefix: the most frequent variants until together they reach the
+  // requested share of the surviving cases (so it always holds at least the
+  // single most frequent variant).
+  std::vector<char> covered(counts.size(), 0);
+  if (by_coverage) {
+    const double target =
+        options.variant_coverage * static_cast<double>(traces.size());
+    double cumulative = 0.0;
+    for (const auto v : order) {
+      covered[v] = 1;
+      cumulative += static_cast<double>(counts[v]);
+      if (cumulative >= target) break;
+    }
+  }
+
+  std::vector<char> percentage_allowed(counts.size(), 0);
+  if (by_percentage && !order.empty()) {
+    const double target =
+        *options.variant_percentage * static_cast<double>(traces.size());
+    double cumulative = 0.0;
+    std::size_t boundary = 0;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      cumulative += static_cast<double>(counts[order[i]]);
+      boundary = i;
+      if (cumulative >= target) break;
+    }
+    const auto boundary_count = counts[order[boundary]];
+    for (std::size_t i = 0; i <= boundary; ++i)
+      percentage_allowed[order[i]] = 1;
+    for (std::size_t i = boundary + 1; i < order.size() &&
+         counts[order[i]] == boundary_count; ++i) {
+      percentage_allowed[order[i]] = 1;
+    }
+  }
+
+  // pm4py's DataFrame filter_variants_top_k and the minimum/maximum coverage
+  // filters count and rank variants over each case read as the frame's rows
+  // from its first row on, as many as it has (a case whose rows are apart in
+  // an XES upload reads other cases' rows), then keep the cases whose own
+  // variant is among those chosen (round BH, observed black-box). The rows
+  // are frame_rows' of the surviving cases: in case order, by input order
+  // on an XES frame whose rows are out of it.
+  const bool frame_ranks = dataframe_columns && (by_rank || by_min_coverage || by_max_coverage);
+  std::unordered_set<std::vector<std::uint32_t>, VariantKeyHash> frame_allowed;
+  if (frame_ranks) {
+    struct Row {
+      std::size_t trace;
+      const Event* event;
+    };
+    std::vector<Row> rows;
+    bool ordered = true;
+    for (std::size_t t = 0; t < traces.size(); ++t)
+      for (const auto& event : traces[t]->events) {
+        if (!rows.empty() && event.input_order < rows.back().event->input_order) ordered = false;
+        rows.push_back({t, &event});
+      }
+    if (!ordered && !dataframe_columns->csv_text)
+      std::stable_sort(rows.begin(), rows.end(),
+                       [](const Row& a, const Row& b) { return a.event->input_order < b.event->input_order; });
+    constexpr std::size_t kNoRow = static_cast<std::size_t>(-1);
+    std::vector<std::pair<std::size_t, std::size_t>> extent(traces.size(), {kNoRow, 0});  // first row, rows
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+      auto& [first, count] = extent[rows[i].trace];
+      if (first == kNoRow) first = i;
+      ++count;
+    }
+    std::unordered_map<std::vector<std::uint32_t>, std::size_t, VariantKeyHash> frame_ids;
+    std::vector<std::vector<std::uint32_t>> frame_keys, frame_places;
+    std::vector<std::uint64_t> frame_counts;
+    for (std::size_t t = 0; t < traces.size(); ++t) {
+      const auto [first, count] = extent[t];
+      if (first == kNoRow) continue;
+      const auto rows_of = [&, first = first, count = count](const auto& add) {
+        for (std::size_t i = first; i < first + count; ++i) add(rows[i].event->activity);
+      };
+      auto key = numbers.key(rows_of);
+      const auto [it, fresh] = frame_ids.try_emplace(key, frame_counts.size());
+      if (fresh) {
+        frame_keys.push_back(std::move(key));
+        frame_counts.push_back(0);
+        frame_places.push_back(numbers.places(rows_of));
+      }
+      ++frame_counts[it->second];
+    }
+    std::vector<std::size_t> frame_order(frame_counts.size());
+    for (std::size_t v = 0; v < frame_order.size(); ++v) frame_order[v] = v;
+    std::sort(frame_order.begin(), frame_order.end(), [&](std::size_t a, std::size_t b) {
+      if (frame_counts[a] != frame_counts[b]) return frame_counts[a] > frame_counts[b];
+      return frame_places[b] < frame_places[a];
+    });
+    const double cases = static_cast<double>(traces.size());
+    for (std::size_t i = 0; i < frame_order.size(); ++i) {
+      if (by_rank && i >= *options.top_variants) break;
+      const double share = cases == 0.0 ? 0.0 : static_cast<double>(frame_counts[frame_order[i]]) / cases;
+      if (by_min_coverage && share < *options.variant_min_coverage) continue;
+      if (by_max_coverage && share > *options.variant_max_coverage) continue;
+      frame_allowed.insert(std::move(frame_keys[frame_order[i]]));
+    }
+  }
+
+  std::vector<char> allowed(counts.size(), 0);
+  const double denominator = static_cast<double>(traces.size());
+  for (std::size_t i = 0; i < order.size(); ++i) {
+    const auto v = order[i];
+    if (frame_ranks) {
+      if (counts[v] < options.min_variant_frequency) continue;
+      if (by_coverage && !covered[v]) continue;
+      if (by_percentage && !percentage_allowed[v]) continue;
+      // A variant's key is that of its first case.
+      if (frame_allowed.contains(numbers.key(events_of(*first_case[v])))) allowed[v] = 1;
+      continue;
+    }
+    if (by_rank && i >= *options.top_variants) break;
+    if (counts[v] < options.min_variant_frequency) continue;
+    if (by_coverage && !covered[v]) continue;
+    if (by_percentage && !percentage_allowed[v]) continue;
+    const double share = denominator == 0.0
+                             ? 0.0
+                             : static_cast<double>(counts[v]) /
+                                   denominator;
+    if (by_min_coverage && share < *options.variant_min_coverage) continue;
+    if (by_max_coverage && share > *options.variant_max_coverage) continue;
+    allowed[v] = 1;
+  }
+  std::vector<char> keeps(traces.size(), 0);
+  for (std::size_t t = 0; t < traces.size(); ++t) keeps[t] = allowed[variant_of[t]];
+  return keeps;
+}
+
 EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const LogFilterOptions& options) {
   std::optional<EventLog> sampled;
   if (options.sampling) sampled = sample_event_log(input, *options.sampling);
@@ -1994,153 +2256,14 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
     return result;
   }
 
-  // Pass 2: count variants on the surviving traces, then decide which variants
-  // are allowed. A variant must satisfy every active constraint: frequency,
-  // rank, and membership in the cumulative-coverage prefix.
-  std::unordered_map<std::string, std::uint64_t> counts;
-  std::unordered_map<std::string, std::vector<std::string>> sequences;
-  std::vector<std::string> order;  // first-seen order
-  for (const auto& trace : kept) {
-    auto key = variant_key(trace);
-    if (counts.emplace(key, 0).second) {
-      order.push_back(key);
-      auto& sequence = sequences[key];
-      for (const auto& event : trace.events) sequence.push_back(event.activity);
-    }
-    ++counts[key];
-  }
-
-  if (by_rank || by_coverage || by_percentage) {
-    // The reference ranks by (count, activity tuple) descending
-    // (get_variants_sorted_by_count), so equal counts go to the
-    // lexicographically greater variant; UTF-8 byte order is code-point order.
-    std::sort(order.begin(), order.end(),
-              [&](const std::string& a, const std::string& b) {
-                const auto count_a = counts[a], count_b = counts[b];
-                if (count_a != count_b) return count_a > count_b;
-                return sequences[b] < sequences[a];
-              });
-  }
-
-  // Coverage prefix: the most frequent variants until together they reach the
-  // requested share of the surviving cases (so it always holds at least the
-  // single most frequent variant).
-  std::unordered_set<std::string> covered;
-  if (by_coverage) {
-    const double target =
-        options.variant_coverage * static_cast<double>(kept.size());
-    double cumulative = 0.0;
-    for (const auto& key : order) {
-      covered.insert(key);
-      cumulative += static_cast<double>(counts[key]);
-      if (cumulative >= target) break;
-    }
-  }
-
-  std::unordered_set<std::string> percentage_allowed;
-  if (by_percentage && !order.empty()) {
-    const double target =
-        *options.variant_percentage * static_cast<double>(kept.size());
-    double cumulative = 0.0;
-    std::size_t boundary = 0;
-    for (std::size_t i = 0; i < order.size(); ++i) {
-      cumulative += static_cast<double>(counts[order[i]]);
-      boundary = i;
-      if (cumulative >= target) break;
-    }
-    const auto boundary_count = counts[order[boundary]];
-    for (std::size_t i = 0; i <= boundary; ++i)
-      percentage_allowed.insert(order[i]);
-    for (std::size_t i = boundary + 1; i < order.size() &&
-         counts[order[i]] == boundary_count; ++i) {
-      percentage_allowed.insert(order[i]);
-    }
-  }
-
-  // pm4py's DataFrame filter_variants_top_k and the minimum/maximum coverage
-  // filters count and rank variants over each case read as the frame's rows
-  // from its first row on, as many as it has (a case whose rows are apart in
-  // an XES upload reads other cases' rows), then keep the cases whose own
-  // variant is among those chosen (round BH, observed black-box).
-  const bool frame_ranks = log.dataframe_columns && (by_rank || by_min_coverage || by_max_coverage);
-  std::unordered_set<std::string> frame_allowed;
-  if (frame_ranks) {
-    EventLog surviving;
-    surviving.traces = std::move(kept);
-    surviving.dataframe_columns = log.dataframe_columns;
-    const auto rows = frame_rows(surviving);
-    std::unordered_map<const Trace*, std::pair<std::size_t, std::size_t>> extent;  // first row, rows
-    for (std::size_t i = 0; i < rows.size(); ++i) {
-      const auto [it, added] = extent.emplace(&rows[i].trace, std::pair<std::size_t, std::size_t>{i, 0});
-      ++it->second.second;
-    }
-    std::unordered_map<std::string, std::uint64_t> frame_counts;
-    std::unordered_map<std::string, std::vector<std::string>> frame_sequences;
-    std::vector<std::string> frame_order;
-    for (const auto& trace : surviving.traces) {
-      const auto found = extent.find(&trace);
-      if (found == extent.end()) continue;
-      std::string key;
-      std::vector<std::string> sequence;
-      for (std::size_t i = found->second.first; i < found->second.first + found->second.second; ++i) {
-        key.push_back('\x1f');
-        key += rows[i].event.activity;
-        sequence.push_back(rows[i].event.activity);
-      }
-      if (frame_counts.emplace(key, 0).second) {
-        frame_order.push_back(key);
-        frame_sequences[key] = std::move(sequence);
-      }
-      ++frame_counts[key];
-    }
-    kept = std::move(surviving.traces);
-    std::sort(frame_order.begin(), frame_order.end(), [&](const std::string& a, const std::string& b) {
-      const auto count_a = frame_counts[a], count_b = frame_counts[b];
-      if (count_a != count_b) return count_a > count_b;
-      return frame_sequences[b] < frame_sequences[a];
-    });
-    const double cases = static_cast<double>(kept.size());
-    for (std::size_t i = 0; i < frame_order.size(); ++i) {
-      if (by_rank && i >= *options.top_variants) break;
-      const double share = cases == 0.0 ? 0.0 : static_cast<double>(frame_counts[frame_order[i]]) / cases;
-      if (by_min_coverage && share < *options.variant_min_coverage) continue;
-      if (by_max_coverage && share > *options.variant_max_coverage) continue;
-      frame_allowed.insert(frame_order[i]);
-    }
-  }
-
-  std::unordered_set<std::string> allowed;
-  const double denominator = static_cast<double>(kept.size());
-  for (std::size_t i = 0; i < order.size(); ++i) {
-    if (frame_ranks) {
-      if (counts[order[i]] < options.min_variant_frequency) continue;
-      if (by_coverage && covered.find(order[i]) == covered.end()) continue;
-      if (by_percentage && percentage_allowed.find(order[i]) == percentage_allowed.end()) continue;
-      if (frame_allowed.find(order[i]) != frame_allowed.end()) allowed.insert(order[i]);
-      continue;
-    }
-    if (by_rank && i >= *options.top_variants) break;
-    if (counts[order[i]] < options.min_variant_frequency) continue;
-    if (by_coverage && covered.find(order[i]) == covered.end()) continue;
-    if (by_percentage && percentage_allowed.find(order[i]) ==
-                             percentage_allowed.end())
-      continue;
-    const double share = denominator == 0.0
-                             ? 0.0
-                             : static_cast<double>(counts[order[i]]) /
-                                   denominator;
-    if (by_min_coverage && share < *options.variant_min_coverage) continue;
-    if (by_max_coverage && share > *options.variant_max_coverage) continue;
-    allowed.insert(order[i]);
-  }
-
+  // Pass 2: the variant filters, on the surviving traces.
+  std::vector<const Trace*> surviving(kept.size());
+  for (std::size_t t = 0; t < kept.size(); ++t) surviving[t] = &kept[t];
+  const auto keeps = variant_pass_keeps(surviving, log.dataframe_columns, options);
   EventLog result;
   copy_event_log_context(log, result);
-  for (auto& trace : kept) {
-    if (allowed.find(variant_key(trace)) != allowed.end()) {
-      result.traces.push_back(std::move(trace));
-    }
-  }
+  for (std::size_t t = 0; t < kept.size(); ++t)
+    if (keeps[t]) result.traces.push_back(std::move(kept[t]));
   if (options.max_cases && result.traces.size() > *options.max_cases)
     result.traces.resize(*options.max_cases);
   return result;
@@ -2191,7 +2314,38 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     rest.remove_attribute_values.clear();
     rest.attribute_activity.clear();
   }
+  // Round MH: the case's duration, its number of events, its first and last
+  // step, a step repeated, steps directly or eventually after another and
+  // the exact variants kept or left out are tests of the case as it stands
+  // too when no filter changes a case's events (BPIC 2017: cases over 30 days
+  // copied all 15,930 cases first).
+  rest.min_case_duration_seconds.reset();
+  rest.max_case_duration_seconds.reset();
+  rest.min_length = 0;
+  rest.max_length = 0;
+  rest.start_activities.clear();
+  rest.end_activities.clear();
+  rest.rework_activity.clear();
+  rest.keep_directly_follows.clear();
+  rest.remove_directly_follows.clear();
+  rest.keep_eventually_follows.clear();
+  rest.remove_eventually_follows.clear();
+  rest.admitted_variants.clear();
   if (rest.any()) return {};
+  if (options.max_length != 0 && options.min_length > options.max_length) return {};
+  if ((!options.start_activities_positive && options.start_activities.empty()) ||
+      (!options.end_activities_positive && options.end_activities.empty()))
+    return {};
+  const CasePerformanceFilterOptions case_performance{
+      options.min_case_duration_seconds, options.max_case_duration_seconds,
+      options.case_duration_working_slots, options.case_duration_start_key,
+      options.case_duration_start_day_first};
+  try {
+    validate_case_performance_options(case_performance);
+    validate_admitted_variants(options.admitted_variants);
+  } catch (const std::invalid_argument&) {
+    return {};  // refused by the filter itself
+  }
   // Value lists without their key are refused by the filter itself.
   if (options.case_attribute_key.empty() &&
       (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()))
@@ -2206,6 +2360,15 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     TimeFilterMode time_mode = TimeFilterMode::events;
     double time_from = 0, time_to = 0;
     std::optional<StepSpanFilter> step_span;
+    std::optional<CasePerformanceFilterOptions> case_performance;
+    std::size_t min_length = 0, max_length = 0;
+    std::unordered_set<std::string> starts, ends;
+    bool starts_positive = true, ends_positive = true;
+    std::string rework_activity;
+    std::uint64_t rework_min_occurrences = 0;
+    std::vector<ActivityPair> keep_directly, remove_directly, keep_eventually, remove_eventually;
+    std::vector<TracePattern> admitted_variants;
+    bool admitted_variants_positive = true;
   };
   std::unordered_set<std::string> keep_handovers, remove_handovers;
   std::vector<AttributeMatcher> conditions;
@@ -2224,7 +2387,14 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
       AttributeMatcher{by_attribute ? options.attribute_key : std::string(), to_set(options.keep_attribute_values),
                        to_set(options.remove_attribute_values), by_attribute ? options.attribute_activity : std::string()},
       by_attribute, std::move(keep_handovers), std::move(remove_handovers), std::move(conditions),
-      by_time, options.time_mode, time_from, time_to, options.step_span});
+      by_time, options.time_mode, time_from, time_to, options.step_span,
+      case_performance.min_duration_seconds || case_performance.max_duration_seconds
+          ? std::optional<CasePerformanceFilterOptions>(case_performance) : std::nullopt,
+      options.min_length, options.max_length, to_set(options.start_activities), to_set(options.end_activities),
+      options.start_activities_positive, options.end_activities_positive, options.rework_activity,
+      options.rework_min_occurrences, options.keep_directly_follows, options.remove_directly_follows,
+      options.keep_eventually_follows, options.remove_eventually_follows, options.admitted_variants,
+      options.admitted_variants_positive});
   return [test](const Trace& trace) {
     if (!test->keep_ids.empty() && !test->keep_ids.count(trace.case_id)) return false;
     if (!test->remove_ids.empty() && test->remove_ids.count(trace.case_id)) return false;
@@ -2235,8 +2405,77 @@ std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& opti
     if (!meets_conditions(trace, test->conditions)) return false;
     if (test->by_time && !trace_in_time_frame(trace, test->time_mode, test->time_from, test->time_to)) return false;
     if (!meets_step_span(trace, test->step_span)) return false;
+    // As the first pass reads them on a case no filter changed.
+    if (test->case_performance && !case_duration_matches(trace, *test->case_performance)) return false;
+    if (!test->admitted_variants.empty() &&
+        trace_matches_admitted_variant(trace, test->admitted_variants) != test->admitted_variants_positive)
+      return false;
+    if (!test->rework_activity.empty()) {
+      std::uint64_t occurrences = 0;
+      for (const auto& event : trace.events)
+        if (event.activity == test->rework_activity) ++occurrences;
+      if (occurrences < test->rework_min_occurrences) return false;
+    }
+    if (!test->keep_directly.empty() && !has_directly_follows(trace, test->keep_directly)) return false;
+    if (!test->remove_directly.empty() && has_directly_follows(trace, test->remove_directly)) return false;
+    if (!test->keep_eventually.empty() && !has_eventually_follows(trace, test->keep_eventually)) return false;
+    if (!test->remove_eventually.empty() && has_eventually_follows(trace, test->remove_eventually)) return false;
+    const std::size_t length = trace.events.size();
+    if (test->min_length != 0 && length < test->min_length) return false;
+    if (test->max_length != 0 && length > test->max_length) return false;
+    if (!test->starts.empty()) {
+      if (trace.events.empty()) return false;
+      if ((test->starts.find(trace.events.front().activity) != test->starts.end()) != test->starts_positive) return false;
+    }
+    if (!test->ends.empty()) {
+      if (trace.events.empty()) return false;
+      if ((test->ends.find(trace.events.back().activity) != test->ends.end()) != test->ends_positive) return false;
+    }
     return true;
   };
+}
+
+LogFilterOptions without_variant_pass(LogFilterOptions options) {
+  options.min_variant_frequency = 0;
+  options.top_variants.reset();
+  options.variant_coverage = 0.0;
+  options.variant_min_coverage.reset();
+  options.variant_max_coverage.reset();
+  options.variant_percentage.reset();
+  return options;
+}
+
+bool narrow_to_variant_pass(const EventLog& log, const LogFilterOptions& options, std::vector<char>& kept) {
+  if (!variant_pass_active(options) || kept.size() != log.traces.size()) return false;
+  // Options the filter refuses are left to it (it names them as before).
+  if (options.variant_coverage < 0.0 || options.variant_coverage > 1.0) return false;
+  try {
+    validate_variant_share(options.variant_min_coverage, "variant minimum coverage");
+    validate_variant_share(options.variant_max_coverage, "variant maximum coverage");
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+  if (options.variant_min_coverage && options.variant_max_coverage &&
+      *options.variant_min_coverage > *options.variant_max_coverage)
+    return false;
+  // Every other filter set tests each case as it stands, so the variant pass
+  // counts the cases those tests keep, as they are.
+  const auto test = whole_case_filter(without_variant_pass(options));
+  if (!test) return false;
+  detail::in_parallel_parts(log.traces.size(), 1024, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t)
+      if (kept[t] && !test(log.traces[t])) kept[t] = 0;
+  });
+  std::vector<const Trace*> surviving;
+  std::vector<std::size_t> positions;
+  for (std::size_t t = 0; t < kept.size(); ++t)
+    if (kept[t]) {
+      surviving.push_back(&log.traces[t]);
+      positions.push_back(t);
+    }
+  const auto keeps = variant_pass_keeps(surviving, log.dataframe_columns, options);
+  for (std::size_t i = 0; i < positions.size(); ++i) kept[positions[i]] = keeps[i];
+  return true;
 }
 
 }  // namespace minera

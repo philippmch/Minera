@@ -17168,6 +17168,85 @@ the DFG 0.2 s: a spectrum_only like profile_only); the frame view build
 between parts; the open's leads from ME (replay block, reading on one core,
 session_frame_dfg_order 0.65 s).
 
+Round MH, the fifty-fourth usability round: filters, the Timing view and
+the Query page on big logs (OCEL/performance line, beside LM-C57). MG's CI
+run 50849758537 passed on Linux, Windows, the frontend, Python and the
+reference verifier; its macOS job was cancelled after 15 minutes without a
+runner, as LM-C56's and MF's were (no code cause).
+
+Walked as in MF/MG (every view on BPIC 2017's applications, BPIC 2012 and
+Road Traffic Fines), then the filters the app offers on each. The
+heaviest left were variant filters on a re-mine (BPIC 2017 top 5 variants
+4.0 s, most of it spent copying the 15,930 cases the filter drops), the
+Timing spectrum (0.82 s and 7.2 MB, mostly the log's analysis the view
+does not read) and the Query page's first load (Road Traffic 0.96 s).
+
+- Variant filters (top_variants, variant_coverage, its min/max coverage,
+  variant_percentage, min_variant_frequency): the variant pass now counts
+  variants as sequences of activity numbers (`VariantNumbers` in
+  `log_filter.cpp`; ranks in sorted text order, so the tie order is that of
+  the old string keys; a whole-variant key when an activity holds the
+  variant separator) instead of joining and rehashing each variant's text.
+  On a filtered re-mine (`active_source_route.hpp`) the server first
+  decides which cases the case-wise filters keep and then which of those
+  the variant pass keeps, on the open's log without copying
+  (`narrow_to_variant_pass`, `whole_case_filter` now also covering case
+  duration, length, start/end steps, rework, directly/eventually follows
+  and admitted variants); only kept cases are copied and the pipeline runs
+  without the variant pass (`without_variant_pass`). Segment, path and
+  LTL filters, whose order matters, still run the whole pipeline. The
+  re-mine's case copy and release run on up to four threads sized by
+  events per case (BPIC 2017's 15,930 cases were one part).
+- Timing spectrum: `/api/discover-timing` takes `spectrum_only=true|false`
+  (spectrum only; anything else refused, batches refuse it as an unknown
+  field): the answer leaves out the log's analysis and its
+  directly-follows graph (result null) and keeps the native spectrum and
+  the source's counts. The app asks for it, builds the view's result from
+  the native spectrum (`spectrumOnlyResult` in `timing-discovery.ts`) and
+  asks for the complete answer for downloads.
+- Query page: the in-memory SQLite database opens without its own mutex
+  (`SQLITE_OPEN_NOMUTEX`; the database answers one query at a time under
+  `LogQueryDatabase`'s lock) and cells are bound as they are read
+  (`bind_cell`: numbers and flags directly, texts and dates in place,
+  everything else through `scalar()` as before).
+
+Same answers: 104 + 39 + 143 + 220 + 21 filtered re-mines (pm4py's test
+logs, BPIC 2012/2017, Road Traffic; every filter field alone and in
+pairs, CSV and XES, frame and log variants) byte-identical to the base
+server's (run ids aside); the spectrum's native result identical alone and
+in full; 6 queries on 4 logs identical. Measured (while a build ran):
+- Filtered re-mine, BPIC 2017: top 5 variants 4.0 -> 1.4 s, start step
+  1.8 -> 0.6 s, duration > 30 days 3.6 -> 2.7 s, at least 60 steps
+  4.0 -> 3.3 s; BPIC 2012 top 5 1.14 -> 0.52 s, coverage 0.76 -> 0.38 s;
+  Road Traffic top 5 5.6 -> 5.0 s, coverage 5.9 -> 4.9 s.
+- Timing spectrum, BPIC 2017: 0.82 s / 7.2 MB -> 0.30 s / 1.9 MB.
+- Query page first load: Road Traffic 0.96 -> 0.61 s, BPIC 2017
+  0.61 -> 0.43 s.
+
+Full build; ctest 860/860; fixture replay 2,673 unchanged; vitest
+11,629/11,629, tsc clean.
+
+Checks: `minera_review_mh_tests` (the variant pass on random XES logs read
+as a log and as an uploaded frame and CSV uploads with separator-holding
+activities and rows out of order, against a model of the old string-keyed
+pass; the narrowed re-mine and `whole_case_filter` against the whole
+pipeline; 17 kinds of query cells as `scalar()` reads them),
+`minera_server_review_mh_tests` (spectrum_only true/false/refused, the same
+native spectrum and counts; top variants alone and after a length filter),
+`tests/usability-mh.test.ts`.
+
+Next round (MI): Clustering is still the slowest view (Road Traffic 3.75 s:
+`log_to_features` 2.85 s, the frame view 0.78 s); the spectrum itself
+(0.26 s, most in projecting the log); a filtered re-mine on Road Traffic
+is now its model stages (~5 s); the Query page's starter GROUP BY 0.37 s;
+the open's leads from ME (replay block, reading on one core). From LM-C58:
+a log of ~300 steps that seldom meet (a Jira change history opened with
+every field) ran /api/mine 2 minutes and was OOM-killed at 13 GB, first in
+the Alpha miner's maximal_places (112 s; an unapplied patch limiting it is
+alpha-place-limit.patch in review-harness/round-lm-c58/round-lm-c58.tgz,
+mkevery.py there rebuilds the log), then in check_footprints'
+model_footprint marking exploration; try BPIC 2015 too.
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.
