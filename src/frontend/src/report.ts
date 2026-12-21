@@ -5,6 +5,7 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
+import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { waitWords } from "./attribute-breakdown";
 import { cumulativeCoverage } from "./variant-insights";
@@ -30,7 +31,7 @@ export type ReportBlock =
   | { kind: "table"; columns: ReportColumn[]; rows: string[][] }
   | ({ kind: "picture" } & ReportPicture);
 
-export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "work" | "differences" | "steps" | "resources";
+export type ReportSectionId = "summary" | "map" | "variants" | "durations" | "waits" | "work" | "differences" | "comparison" | "steps" | "resources";
 
 export interface ReportSection { id: ReportSectionId; title: string; blocks: ReportBlock[]; }
 
@@ -49,6 +50,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "durations", title: "How long cases take" },
   { id: "waits", title: "Where the time goes" },
   { id: "differences", title: "Longer and shorter cases" },
+  { id: "comparison", title: "Two groups compared" },
   { id: "work", title: "Work over time" },
   { id: "steps", title: "Steps" },
   { id: "resources", title: "Who does the work" },
@@ -91,7 +93,11 @@ export interface ReportFindings {
   bucketsPicture: ReportPicture | null;
   workPictures: readonly { title: string; picture: ReportPicture }[];
   workNote: ReportText[] | null;
+  /** Round LM-C66: the filtered cases beside the rest, or the two groups picked on the Compare view. */
+  comparison?: ReportComparison | null;
 }
+
+export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; }
 
 const ROWS = 10;
 const count = (value: number) => value.toLocaleString("en-US");
@@ -278,6 +284,8 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (differences.length) differences.push({ kind: "text", small: true, text: ["Differences go together with these values; they need not be caused by them."] });
   add("differences", differences);
 
+  if (f.comparison) add("comparison", comparisonBlocks(f, f.comparison));
+
   if (f.workPictures.length) add("work", [
     ...(f.workNote ? [{ kind: "text" as const, text: f.workNote }] : []),
     ...f.workPictures.flatMap(({ title, picture }): ReportBlock[] => [{ kind: "subheading", text: title }, { kind: "picture", ...picture }]),
@@ -307,6 +315,38 @@ export function reportSections(f: ReportFindings): ReportSection[] {
     ]);
   }
   return sections.sort((a, b) => order(a.id) - order(b.id));
+}
+
+/** Two groups of cases side by side: the sentences and figures of the Compare view, and its first rows. */
+function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuration }: ReportComparison): ReportBlock[] {
+  const { duration } = f, [a, b] = compared.groups, steps = compared.names, time = (seconds: number) => Number.isNaN(seconds) ? "–" : duration(seconds);
+  const timed = a.timed > 0 && b.timed > 0 && (a.max > 0 || b.max > 0), spent = (seconds: number) => seconds < 1 ? "0" : duration(seconds);
+  const heads: ReportColumn[] = names.map((name) => ({ header: name.short, right: true }));
+  // A few minutes beside days say nothing on a page.
+  const gapOf = (item: { perCase: Pair<number> }) => Math.abs(item.perCase[0] - item.perCase[1]), least = 0.01 * gapOf(compared.times[0] ?? { perCase: [0, 0] });
+  const times = timed ? compared.times.filter((item) => item.notable && gapOf(item) >= least).slice(0, ROWS) : [], taken = compared.steps.filter((item) => item.step !== given && (item.notable || item.notableAgain)).slice(0, ROWS);
+  return [
+    { kind: "text", text: [`${count(a.cases)} beside ${count(b.cases)} cases: ${names[0].words} and ${names[1].words}.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
+    { kind: "list", items: comparisonSentences(compared, names, { duration, share: shareText, given, byDuration }) },
+    { kind: "table", columns: [{ header: "" }, ...heads], rows: [
+      ["Cases", count(a.cases), count(b.cases)],
+      ...(timed ? [["Half finish within", time(a.median), time(b.median)], ["Nine in ten finish within", time(a.p90), time(b.p90)], ["Average duration", time(a.mean), time(b.mean)]] : []),
+      ["Steps per case", (Math.round(a.steps * 10) / 10).toLocaleString("en-US"), (Math.round(b.steps * 10) / 10).toLocaleString("en-US")],
+      ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
+    ] },
+    ...(times.length ? [
+      { kind: "subheading" as const, text: "Where the difference comes from" },
+      { kind: "text" as const, small: true, text: ["The time an average case spends, the largest difference first; small ones, and those no larger than chance, are left out."] },
+      { kind: "table" as const, columns: [{ header: "Time" }, ...heads, { header: "Difference", right: true }],
+        rows: times.map((item) => { const gap = item.perCase[0] - item.perCase[1]; return [upper(timeWords(item, steps)), spent(item.perCase[0]), spent(item.perCase[1]), `${gap > 0 ? "+" : "−"}${spent(Math.abs(gap))}`]; }) },
+    ] : []),
+    ...(taken.length ? [
+      { kind: "subheading" as const, text: "What each does" },
+      { kind: "text" as const, small: true, text: ["The share of the cases that go through a step, where the two differ beyond chance."] },
+      { kind: "table" as const, columns: [{ header: "Step" }, ...heads, { header: `Repeat it: ${names[0].short}`, right: true }, { header: `Repeat it: ${names[1].short}`, right: true }],
+        rows: taken.map((item) => [steps[item.step], shareCell(item.cases[0], a.cases), shareCell(item.cases[1], b.cases), shareCell(item.again[0], a.cases), shareCell(item.again[1], b.cases)]) },
+    ] : []),
+  ];
 }
 
 const order = (id: ReportSectionId) => REPORT_SECTIONS.findIndex((section) => section.id === id);

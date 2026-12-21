@@ -2,7 +2,7 @@ import {useEffect, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {shownLogName, utf8TableFile} from "../opened-log-file";
-import {guessCsvRoles, peopleColumn} from "../csv-column-guess";
+import {codeNameColumn, guessCsvRoles, peopleColumn} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
@@ -112,6 +112,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     const column = guessed[role.key];
     if (!picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
   }
+  // Round LM-C66: steps written as codes go by the column that names them.
+  picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
+  if (picked.activityColumn === undefined) delete picked.activityColumn;
   return picked;
 }
 

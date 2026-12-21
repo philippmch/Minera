@@ -1,4 +1,5 @@
 import type { PerformanceSpectrumExport, Trace } from "./types";
+import { isNear, nearRange } from "./far-dates";
 import { eventInstants, instantAt } from "./log-clock";
 
 // Client-side counterpart of the backend's performance spectrum: every time a
@@ -33,6 +34,27 @@ export interface Spectrum {
   activities?: string[];
 }
 
+/**
+ * Round LM-C66: a spectrum without the occurrences at a date far from all the others (a filler such as 9999-12-31, a
+ * mistyped year): one of them drew all the others as a single upright line. Null when there are none.
+ */
+export function nearSpectrum(spectrum: Spectrum): { near: Spectrum; left: number } | null {
+  const within = nearRange((function* () { for (const line of spectrum.lines) yield* line.times; })());
+  if (!within) return null;
+  const lines = spectrum.lines.filter((line) => line.times.every((time) => isNear(within, time))).map((line) => ({ ...line }));
+  if (!lines.length || lines.length === spectrum.lines.length) return null;
+  grade(lines);
+  return { near: { ...spectrum, lines, minTime: within[0], maxTime: within[1] }, left: spectrum.lines.length - lines.length };
+}
+
+/** Grades each line by duration tercile so slow occurrences stand out; fewer than three all read as the fastest class. */
+function grade(lines: SpectrumLine[]): void {
+  if (lines.length < 3) return;
+  const sorted = lines.map((line) => line.duration).sort((a, b) => a - b);
+  const t1 = sorted[Math.floor(sorted.length / 3)], t2 = sorted[Math.floor((2 * sorted.length) / 3)];
+  for (const line of lines) line.speed = line.duration >= t2 ? 2 : line.duration >= t1 ? 1 : 0;
+}
+
 /** Convert a server-returned spectrum into the renderer's line model. */
 export function serverSpectrumToSpectrum(value: PerformanceSpectrumExport): Spectrum {
   const lines: SpectrumLine[] = [];
@@ -59,12 +81,7 @@ export function serverSpectrumToSpectrum(value: PerformanceSpectrumExport): Spec
     minTime = Math.min(minTime, first);
     maxTime = Math.max(maxTime, last);
   }
-  if (lines.length >= 3) {
-    const sorted = lines.map((line) => line.duration).sort((a, b) => a - b);
-    const t1 = sorted[Math.floor(sorted.length / 3)];
-    const t2 = sorted[Math.floor((2 * sorted.length) / 3)];
-    for (const line of lines) line.speed = line.duration >= t2 ? 2 : line.duration >= t1 ? 1 : 0;
-  }
+  grade(lines);
   return {
     lines,
     minTime: lines.length ? minTime : 0,
@@ -118,16 +135,7 @@ export function buildSpectrum(traces: Trace[], pattern: number[]): Spectrum {
     }
   }
 
-  // Grade each line by duration tercile so slow occurrences stand out; with
-  // fewer than three lines everything reads as the fastest class.
-  if (lines.length >= 3) {
-    const sorted = lines.map((line) => line.duration).sort((a, b) => a - b);
-    const t1 = sorted[Math.floor(sorted.length / 3)];
-    const t2 = sorted[Math.floor((2 * sorted.length) / 3)];
-    for (const line of lines) {
-      line.speed = line.duration >= t2 ? 2 : line.duration >= t1 ? 1 : 0;
-    }
-  }
+  grade(lines);
 
   return lines.length > 0
     ? { lines, minTime, maxTime }

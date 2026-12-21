@@ -2,6 +2,7 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
+import { comparisonTables } from "./compare";
 import { farDateSlices } from "./far-dates";
 import { computeLayout, type GraphLayout } from "./layout";
 import { dataClock, logSpan } from "./log-clock";
@@ -137,6 +138,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
   }
+  if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock));
   if (sections.has("resources")) tables.push(resourceTable(data, findings.resourceWork));
   return tables;

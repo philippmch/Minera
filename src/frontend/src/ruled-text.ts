@@ -22,6 +22,8 @@ export interface RuledList {
   header: string;
   /** Rows stand between bars at both ends (SAP, MySQL, Markdown), or only have bars between columns (PostgreSQL). */
   outer: boolean;
+  /** Round LM-C66: a record over several lines, each with its own columns: the lines after the first. */
+  below?: readonly Omit<RuledList, "outer" | "below">[];
 }
 
 const barsOf = (line: string) => { const bars: number[] = []; for (let at = line.indexOf("|"); at >= 0; at = line.indexOf("|", at + 1)) bars.push(at); return bars; };
@@ -41,6 +43,35 @@ function cellsOf(line: string, bars: readonly number[], outer: boolean): string[
   return cells.map((cell) => cell.trim());
 }
 
+/** Whether a line has its bars where a header line has them (its text may hold more). */
+const fits = (line: string, bars: readonly number[]) => bars.every((bar) => line[bar] === "|");
+
+/**
+ * Round LM-C66: a list whose records take two lines or more, as wide SAP lists print (the document on the first line, the
+ * item's details on the second): the names stand on as many lines between two rules, with bars in other places on each,
+ * and the rows follow in turn. Names broken over two lines keep their bars in place and are no such list.
+ */
+function severalLines(filled: readonly string[]): RuledList | null {
+  const from = filled.findIndex(boxed);
+  if (from < 0) return null;
+  let to = from;
+  while (to < filled.length && boxed(filled[to]) && !RULE.test(filled[to])) to++;
+  const headers = filled.slice(from, to);
+  if (headers.length < 2 || headers.length > 4 || to >= filled.length || !RULE.test(filled[to])) return null;
+  const bars = headers.map(barsOf);
+  if (bars.some((own, index) => own.length < 2 || bars.some((other, at) => at !== index && String(other) === String(own)))) return null;
+  const data = filled.slice(to).filter((line) => boxed(line) && !RULE.test(line) && !headers.includes(line));
+  if (data.length < headers.length) return null;
+  const inTurn = data.filter((line, index) => String(barsOf(line)) === String(bars[index % headers.length])).length;
+  if (inTurn < data.length * 0.9) return null;
+  const parts = headers.map((header, part) => {
+    const names = cellsOf(header, bars[part], true)!;
+    const rows = data.filter((line) => fits(line, bars[part])).map((line) => cellsOf(line, bars[part], true)!);
+    return { header, bars: bars[part], names, kept: names.flatMap((name, index) => name !== "" || rows.some((cells) => cells[index] !== "") ? [index] : []) };
+  });
+  return { ...parts[0], outer: true, below: parts.slice(1) };
+}
+
 /** The list a text's first lines show, or null for any other text (a file with bars between its fields among them). */
 export function ruledList(sample: string, truncated = false): RuledList | null {
   const lines = sample.replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
@@ -48,6 +79,8 @@ export function ruledList(sample: string, truncated = false): RuledList | null {
   const filled = lines.filter((line) => line.trim() !== "").slice(0, 400);
   if (!filled.some((line) => RULE.test(line))) return null;
   const drawn = filled.filter((line) => !RULE.test(line));
+  const several = severalLines(filled);
+  if (several) return several;
   const outer = drawn.filter(boxed).length * 2 > drawn.length;
   // PostgreSQL's: the names, a rule crossed where the bars are, the rows.
   if (!outer && !(/^\s*-+(\+-+)+\s*$/.test(filled[1] ?? "") && filled[0].includes("|"))) return null;
@@ -75,14 +108,44 @@ export function ruledRow(line: string, list: RuledList): string | null {
   return cells ? list.kept.map((index) => cell(cells[index] ?? "")).join(",") : null;
 }
 
+/** Reads the list's lines in order into lines of CSV: null for a line that adds none (yet). `end` gives a record cut short. */
+export function ruledRows(list: RuledList): { header: string; take: (line: string) => string | null; end: () => string | null } {
+  const parts = [list, ...(list.below ?? [])];
+  const header = parts.flatMap((part) => part.kept.map((index) => cell(part.names[index]))).join(",");
+  if (parts.length === 1) return { header, take: (line) => ruledRow(line, list), end: () => null };
+  const headers = new Set(parts.map((part) => part.header));
+  let record: string[][] = [];
+  const end = () => {
+    if (!record.length) return null;
+    const row = parts.flatMap((part, at) => part.kept.map((index) => cell(record[at]?.[index] ?? ""))).join(",");
+    record = [];
+    return row;
+  };
+  const read = (line: string, at: number) => fits(line, parts[at].bars) ? cellsOf(line, parts[at].bars, true) : null;
+  return {
+    header, end,
+    take: (line) => {
+      if (!boxed(line) || RULE.test(line) || headers.has(line)) return null;
+      const next = read(line, record.length);
+      if (next) { record.push(next); return record.length === parts.length ? end() : null; }
+      // A record without its other lines: the line begins the next one.
+      const first = read(line, 0);
+      if (!first) return null;
+      const cut = end();
+      record = [first];
+      return cut;
+    },
+  };
+}
+
 /** The file as a CSV when it is such a list (read as UTF-8), else null; a few megabytes at a time. */
 export async function ruledListFile(file: File, signal?: AbortSignal): Promise<File | null> {
   const list = ruledList(await file.slice(0, 1 << 16).text(), file.size > 1 << 16);
   if (!list) return null;
-  const parts = [list.kept.map((index) => cell(list.names[index])).join(",") + "\n"];
+  const rows = ruledRows(list), parts = [rows.header + "\n"];
   const take = (text: string) => {
     let written = "";
-    for (const line of text.split(/\r\n|\n|\r/)) { const row = ruledRow(line, list); if (row !== null) written += row + "\n"; }
+    for (const line of text.split(/\r\n|\n|\r/)) { const row = rows.take(line); if (row !== null) written += row + "\n"; }
     if (written) parts.push(written);
   };
   const reader = file.stream().pipeThrough(new TextDecoderStream()).getReader();
@@ -97,5 +160,7 @@ export async function ruledListFile(file: File, signal?: AbortSignal): Promise<F
     if (end) { take(carry.slice(0, end)); carry = carry.slice(end); }
   }
   take(carry);
+  const last = rows.end();
+  if (last !== null) parts.push(last + "\n");
   return new File(parts, /\.csv$/i.test(file.name) ? file.name : `${file.name}.csv`, { type: "text/csv", lastModified: file.lastModified });
 }

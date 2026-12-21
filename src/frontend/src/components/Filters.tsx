@@ -191,6 +191,8 @@ interface FiltersProps {
   initialFilters?: FilterOptions & MinerOptions;
   /** The applied filters in words and the cases they left, shown under the bar while filters apply. */
   summary?: { shown: number; total: number; phrases: string[] };
+  /** Round LM-C66: opens the Compare view on the filtered cases against the rest. */
+  onCompare?: () => void;
   /** A variant picked in the Variants list to keep or remove; each new serial applies it. */
   variantRequest?: { serial: number; activities: string[]; keep: boolean };
   /** An activity or path clicked on the Process map to keep or remove its cases; each new serial applies it. */
@@ -794,6 +796,7 @@ export function Filters({
   initialActivityWithLifecycle,
   initialFilters,
   summary,
+  onCompare,
   variantRequest,
   mapFilterRequest,
   barExtra,
@@ -2589,6 +2592,8 @@ export function Filters({
           <div className="filters-summary" role="status">
             <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
             {summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.join(" · ")}</span>}
+            {onCompare && summary.shown < summary.total && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={onCompare}
+              title="These cases beside those the filters leave out: how long they take, where the difference comes from, what each does">Compare with the rest</button>}
             <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>
           </div>
         )}

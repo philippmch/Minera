@@ -48,10 +48,12 @@ const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case 
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime }: {
+export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare }: {
   traces: readonly Trace[];
   /** Round LM-C50: Work over time split by the column, one value shown alone when given. */
   onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
+  /** Round LM-C66: a value's cases against the others, on the Compare view. */
+  onCompare?: (level: "case" | "event", key: string, value: string) => void;
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
   /** Round LM-C18: names the log as opened (file and reading); its unfiltered counts are kept under it. */
@@ -412,7 +414,9 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                     title={`Give the value another name, or another value's name to merge the two (every view, filter and download then uses it)`}
                     onClick={() => setRenaming(renaming === renameId(row) ? null : renameId(row))}>Rename…</button>}
                     {overTime && !row.band && !row.period && !row.item && !row.picked && <button type="button" className="btn-ghost timing-rename-toggle" aria-label={`“${row.label}” over time`}
-                      title={`Work over time on the Timeline, split by ${entry.key} with “${row.label}” alone`} onClick={() => overTime(entry.level, entry.key, row.value)}>Over time</button>}</td>
+                      title={`Work over time on the Timeline, split by ${entry.key} with “${row.label}” alone`} onClick={() => overTime(entry.level, entry.key, row.value)}>Over time</button>}
+                    {onCompare && stepName === null && row.cases < total && <button type="button" className="btn-ghost timing-rename-toggle" aria-label={`Compare the ${casesWith(row)} with the others`}
+                      title={`The ${casesWith(row)} beside the others: how long they take, where the difference comes from, what each does`} onClick={() => onCompare(entry.level, entry.key, row.value)}>Compare</button>}</td>
                   <td className="num">{count(row.cases)}</td>
                   <ShareCell cases={row.cases} total={total} all={all ? allOf(row) : null} whole={all?.cases ?? 0} />
                   {all && <WholeShareCell cases={allOf(row)} whole={all.cases} />}

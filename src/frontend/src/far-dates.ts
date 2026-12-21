@@ -98,5 +98,26 @@ function closeStretches(stretches: ReadonlyMap<number, number>, total: number): 
 
 export const farDates = (traces: readonly Trace[]): FarDates | null => wholly(farDateSlices(traces));
 
+/** Round LM-C66: of a chart's own times (ms), the first and last of those that belong together; null when none lies far from them. */
+export function nearRange(times: Iterable<number>): [number, number] | null {
+  const stretches = new Map<number, number>(), all: number[] = [];
+  for (const time of times) {
+    if (!Number.isFinite(time)) continue;
+    const stretch = Math.floor(time / STRETCH);
+    stretches.set(stretch, (stretches.get(stretch) ?? 0) + 1);
+    all.push(time);
+  }
+  const range = all.length >= FEWEST ? closeStretches(stretches, all.length) : null;
+  if (!range) return null;
+  let first = Infinity, last = -Infinity;
+  for (const time of all) {
+    const stretch = Math.floor(time / STRETCH);
+    if (stretch < range[0] || stretch > range[1]) continue;
+    if (time < first) first = time;
+    if (time > last) last = time;
+  }
+  return [first, last];
+}
+
 /** Whether a time (ms) lies among the others. */
 export const isNear = (within: readonly [number, number], time: number): boolean => time >= within[0] && time <= within[1];

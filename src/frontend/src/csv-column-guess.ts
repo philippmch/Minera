@@ -127,7 +127,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
     const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !oldValueColumn(column.name));
     const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
-    const ordered = [...labels].sort((a, b) => score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
+    // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
+    // of its history) describes the case; one that changes within the cases goes first.
+    const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
+    const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
+    const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
     guess.activityColumn = ordered[0]?.name ?? notDates()[0]?.name;
   }
   if (!guess.resourceColumn) {
@@ -138,6 +142,37 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.lifecycleColumn ??= guessLifecycleColumn(names, rows, taken());
   if (!guess.lifecycleColumn) delete guess.lifecycleColumn;
   return guess;
+}
+
+/** A step written as a code: a number, up to three capitals, or capitals with digits ("10", "E", "A04", "ME-21"). */
+const STEP_CODE = /^(?:\d+|[A-Z]{1,3}|(?=.*\d)[A-Z0-9._-]{1,10})$/;
+const CODE_TEXT_HINT = /name|text|txt|desc|label|title|bezeichnung|beschreibung|benennung|omschrijving|naam|libelle|(^|[^a-z])nom([^a-z]|$)|nombre|meaning/;
+
+/**
+ * Round LM-C66: the column that says in words what the activity column's codes stand for ("Step" 10, 20, 30 beside "Step
+ * description"; "Activity" A04 beside "Activity Name"): one text a code and one code a text, named as a text or after
+ * the codes' column. Undefined when the activities are words themselves or no column names them.
+ */
+export function codeNameColumn(names: readonly string[], rows: readonly string[][], activity: string | undefined, skip: readonly (string | undefined)[] = []): string | undefined {
+  const at = activity === undefined ? -1 : names.indexOf(activity);
+  if (at < 0) return undefined;
+  const codes = rows.map(row => (row[at] ?? "").trim());
+  const filled = codes.filter(code => code !== "");
+  if (new Set(filled).size < 2 || !filled.every(code => STEP_CODE.test(code))) return undefined;
+  const stem = activity!.trim().toLowerCase();
+  return names.find((name, index) => {
+    if (index === at || skip.includes(name) || !(hinted(name, CODE_TEXT_HINT) || name.trim().toLowerCase().startsWith(`${stem} `))) return false;
+    if (hinted(name, RESOURCE_HINT) && !name.trim().toLowerCase().startsWith(stem)) return false;
+    const textOf = new Map<string, string>(), codeOf = new Map<string, string>();
+    for (let row = 0; row < rows.length; row += 1) {
+      const code = codes[row], text = (rows[row][index] ?? "").trim();
+      if (code === "" && text === "") continue;
+      if (code === "" || text === "" || looksLikeDate(text) || NUMBER.test(text)) return false;
+      if ((textOf.get(code) ?? text) !== text || (codeOf.get(text) ?? code) !== code) return false;
+      textOf.set(code, text); codeOf.set(text, code);
+    }
+    return [...codeOf.keys()].some(text => !STEP_CODE.test(text));
+  });
 }
 
 /** Round LM-C62: the first column of people ("Deal owner", "Operator") in a table read as steps, whose resource the guesses above left out or took for the case. */
@@ -205,6 +240,8 @@ export function csvNeedsColumnChoice(names: readonly string[], rows: readonly st
   const suggested = suggestCsvColumns(names), timestamp = suggested.timestampColumn;
   const native = (candidates: readonly string[]) => candidates.find(name => names.includes(name));
   if (stepDurationColumns(names, rows, timestamp ?? native(["timestamp", "time:timestamp"]), suggested.caseColumn ?? native(["case_id"])).some(column => column.picked)) return true;
+  // Round LM-C66: and one whose steps are codes with their names in another column.
+  if (codeNameColumn(names, rows, suggested.activityColumn ?? native(["activity", "concept:name"]))) return true;
   const split = splitDateTimeColumns(names, rows);
   return split !== null && timestamp !== undefined && [split.date, split.time, split.start?.date, split.start?.time].includes(timestamp);
 }

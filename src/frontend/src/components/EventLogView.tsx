@@ -637,7 +637,7 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters }: {
+export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters, onCompare }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
   /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
   appliedFilters?: FilterOptions | null;
@@ -646,6 +646,8 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   columnNames?: LogColumnNames | null;
   /** Round LM-C50: Work over time split by a column of Cases by attribute (one value alone when given). */
   onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
+  /** Round LM-C66: a value's cases against the others, on the Compare view. */
+  onCompare?: (level: "case" | "event", key: string, value: string) => void;
   /** Round LM-C49: a case asked for from another view (a click on its id): shown alone and open, until "Show all cases". */
   caseRequest?: CaseRequest | null;
   /** Round LM-C49: the asked-for case is on show (the request can go). */
@@ -816,7 +818,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={filterIds} />}
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} onCompare={onCompare} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>

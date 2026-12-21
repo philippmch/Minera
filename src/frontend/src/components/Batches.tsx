@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { farDates } from "../far-dates";
+import { loadedTraces, useTraces } from "../mine-traces";
 import { CaseLink } from "./CaseLink";
 import { type BatchDiscoveryExport, type BatchGroup, type BatchInstance, type MineraExport, numberFormat } from "../types";
 import { clockText, clockZone, dataClock, UTC_CLOCK, type LogClock } from "../log-clock";
@@ -62,6 +64,22 @@ export function batchSpan(start: number, complete: number, clock: LogClock = UTC
 const groupEvents = (group: BatchGroup) => Number.isFinite(group.event_count) ? group.event_count : (group.batches ?? []).reduce((sum, batch) => sum + (batch.events ?? []).length, 0);
 const activityName = (group: BatchGroup, data: MineraExport) => group.activity_label ??
   (group.activity === null ? "(custom activity)" : data.activities[group.activity]?.name ?? `Activity ${group.activity}`);
+
+/**
+ * Round LM-C66: the batches without those at a date far from all the others: every event a system filled in with
+ * 9999-12-31 read as one large batch. `left` counts the batches left out.
+ */
+export function nearBatches(analysis: BatchDiscoveryExport, within: readonly [number, number]): { analysis: BatchDiscoveryExport; left: number } {
+  let left = 0;
+  const near = (value: number) => { const date = toDate(value); return date === null || (date.getTime() >= within[0] && date.getTime() <= within[1]); };
+  const groups = analysis.groups.flatMap((group) => {
+    const all = group.batches ?? [], batches = all.filter((batch) => near(batch.start) && near(batch.complete));
+    if (batches.length === all.length) return [group];
+    left += all.length - batches.length;
+    return batches.length ? [{ ...group, batches, batch_count: batches.length, event_count: batches.reduce((sum, batch) => sum + (batch.events ?? []).length, 0) }] : [];
+  });
+  return { analysis: left ? { ...analysis, groups } : analysis, left };
+}
 
 /** Batches listed per pair before "Show all". */
 export const BATCHES_SHOWN = 20;
@@ -149,7 +167,11 @@ function BatchGroups({ analysis, data, clock }: { analysis: BatchDiscoveryExport
 }
 
 export function Batches({ data, onFind, busy }: { data: MineraExport; onFind?: () => void; busy?: boolean }) {
-  const analysis: BatchDiscoveryExport | undefined = data.batch_discovery;
+  const found: BatchDiscoveryExport | undefined = data.batch_discovery;
+  // Not loaded for this (the Timeline's other charts have them); without the cases every batch is listed.
+  const traces = loadedTraces(useTraces(data, false));
+  const kept = useMemo(() => { const far = found && traces.length ? farDates(traces) : null; return found && far ? nearBatches(found, far.within) : null; }, [found, traces]);
+  const analysis = kept?.analysis ?? found, left = kept?.left ?? 0;
   // The log's own clock, from its times' offsets (round LM-C3).
   const clock = useMemo(() => dataClock(data), [data]);
   return (
@@ -158,6 +180,7 @@ export function Batches({ data, onFind, busy }: { data: MineraExport; onFind?: (
         <h2>Batches</h2>
         {analysis && <span className="panel-meta">{analysis.groups.length} step-and-person pair{analysis.groups.length === 1 ? "" : "s"}</span>}
       </div>
+      {left > 0 && <p className="work-readout far-dates-line">{numberFormat.format(left)} batch{left === 1 ? " is" : "es are"} left out: {left === 1 ? "it is" : "they are"} dated far from all the other events, a date that usually stands for “no date yet”.</p>}
       {!analysis ? (
         onFind ? (
           <div className="batches-find">

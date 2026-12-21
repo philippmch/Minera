@@ -1,0 +1,303 @@
+// Round LM-C66: two groups of cases side by side. "Why do the partner orders
+// take so long", "is it better since March", "what do the slowest cases do
+// that the others do not" took two filters, two looks at every view and a
+// sheet of paper. A group is a value of a column, a time the cases started,
+// a step they go through, who worked on them, their duration, or the cases
+// the filters keep; the other is another value or all the other cases.
+//
+// The time a case takes is the sum of the times between its steps (and of
+// the steps themselves, where the log knows their starts), so the difference
+// between two groups' average durations is made up of the differences at each
+// of them: `times` lists those, the largest first.
+
+import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import type { FlatCases } from "./flat-cases";
+import type { SheetTable } from "./sheet-export";
+import { hours } from "./sheet-export";
+import { inChunks, wholly, type Slices } from "./slices";
+
+/** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
+export type CaseSides = Uint8Array;
+
+export interface GroupFigures {
+  cases: number;
+  /** Steps of an average case. */
+  steps: number;
+  /** Cases with a duration, and theirs (seconds). */
+  timed: number;
+  median: number;
+  mean: number;
+  p90: number;
+  max: number;
+  /** Cases doing a step more than once. */
+  repeating: number;
+  /** Different paths. */
+  paths: number;
+}
+
+/** A pair of figures, the first group's and the second's. */
+export type Pair<T> = readonly [T, T];
+
+export interface StepShare {
+  step: number;
+  /** Cases going through it, and those doing it more than once. */
+  cases: Pair<number>;
+  again: Pair<number>;
+  /** The shares differ by 5 points or more, beyond chance: of going through it, of repeating it. */
+  notable: boolean;
+  notableAgain: boolean;
+}
+
+export interface TimeShare {
+  /** The time between two steps, or (from === null) the time step `to` itself takes. */
+  from: number | null;
+  to: number;
+  times: Pair<number>;
+  /** Typical seconds each time; NaN where it never happens. */
+  median: Pair<number>;
+  /** Seconds an average case spends on it (cases without it count 0). */
+  perCase: Pair<number>;
+  /** The averages differ beyond chance (three standard errors). */
+  notable: boolean;
+}
+
+export interface PathShare { steps: readonly number[]; cases: Pair<number>; }
+
+export interface Comparison {
+  names: readonly string[];
+  groups: Pair<GroupFigures>;
+  /** The typical durations differ notably (compareMedians). */
+  durationsApart: boolean;
+  /** The average durations differ beyond chance. */
+  meansApart: boolean;
+  /** Every step, the widest difference first. */
+  steps: StepShare[];
+  /** Every pair of steps (and step, with starts), the largest difference per case first. */
+  times: TimeShare[];
+  /** Whether the log knows when steps started: `times` then parts waiting from work. */
+  started: boolean;
+  /** The most common paths of either group, the widest difference first. */
+  paths: PathShare[];
+}
+
+const middle = (values: readonly number[]) => {
+  if (!values.length) return NaN;
+  const sorted = Float64Array.from(values).sort();
+  return sorted[Math.ceil(0.5 * sorted.length) - 1];
+};
+
+/** Cases a group needs before a difference is called one. */
+const FEWEST = 5;
+
+/** Whether two shares differ by 5 points or more, beyond chance (three standard errors of their difference). */
+export function sharesApart(a: number, ofA: number, b: number, ofB: number): boolean {
+  if (ofA < FEWEST || ofB < FEWEST) return false;
+  const gap = Math.abs(a / ofA - b / ofB), all = (a + b) / (ofA + ofB);
+  return gap >= 0.05 && gap >= 3 * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB));
+}
+
+/** Whether two averages differ beyond chance, from their sums and sums of squares over `ofA` and `ofB` cases. */
+function meansDiffer(sumA: number, squaresA: number, ofA: number, sumB: number, squaresB: number, ofB: number): boolean {
+  if (ofA < FEWEST || ofB < FEWEST) return false;
+  const meanA = sumA / ofA, meanB = sumB / ofB;
+  const variance = Math.max(0, squaresA / ofA - meanA * meanA) / ofA + Math.max(0, squaresB / ofB - meanB * meanB) / ofB;
+  const gap = Math.abs(meanA - meanB);
+  return gap > 0 && gap >= 3 * Math.sqrt(variance);
+}
+
+/** Paths listed at most. */
+const PATHS = 50;
+
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure): Slices<Comparison | null> {
+  const { names, offsets, steps, ends, starts } = table, count = names.length;
+  const cases = [0, 0], events = [0, 0], repeating = [0, 0];
+  const durations: [number[], number[]] = [[], []];
+  const through = [new Int32Array(count), new Int32Array(count)], again = [new Int32Array(count), new Int32Array(count)];
+  // Times by from * (count + 1) + to; from === count for a step's own time.
+  interface Entry { from: number | null; to: number; values: [number[], number[]]; sum: [number, number]; squares: [number, number]; inCase: number; lastCase: number; }
+  const entries = new Map<number, Entry>();
+  const touched: Entry[] = [];
+  const paths = new Map<string, [number, number]>();
+  const seen = new Int32Array(count).fill(-1), repeated = new Int32Array(count).fill(-1);
+  const add = (index: number, side: number, from: number | null, to: number, shown: number, seconds: number) => {
+    const key = (from ?? count) * (count + 1) + to;
+    let entry = entries.get(key);
+    if (!entry) entries.set(key, entry = { from, to, values: [[], []], sum: [0, 0], squares: [0, 0], inCase: 0, lastCase: -1 });
+    if (!Number.isNaN(shown)) entry.values[side].push(shown);
+    if (entry.lastCase !== index) { entry.lastCase = index; entry.inCase = 0; touched.push(entry); }
+    entry.inCase += seconds;
+  };
+  yield* inChunks(table.ids.length, (lower, upper) => {
+    for (let index = lower; index < upper; index++) {
+      const side = sides[index] - 1;
+      if (side < 0) continue;
+      const begin = offsets[index], end = offsets[index + 1];
+      cases[side]++; events[side] += end - begin;
+      let first = Infinity, last = -Infinity, before = -1, repeats = false;
+      for (let at = begin; at < end; at++) {
+        const step = steps[at];
+        if (seen[step] !== index) { seen[step] = index; through[side][step]++; }
+        else if (repeated[step] !== index) { repeated[step] = index; again[side][step]++; repeats = true; }
+        const ended = ends[at];
+        if (Number.isNaN(ended)) continue;
+        const own = starts ? starts[at] : NaN, started = own <= ended ? own : NaN;
+        if (ended > last) last = ended;
+        if ((Number.isNaN(started) ? ended : started) < first) first = Number.isNaN(started) ? ended : started;
+        const previous = before < 0 ? NaN : ends[before];
+        if (!Number.isNaN(started)) {
+          // The part of the step's work not already covered by the step before.
+          const from = previous > started ? Math.min(previous, ended) : started;
+          add(index, side, null, step, measure(started, ended), measure(from, ended));
+        }
+        if (before >= 0) {
+          const until = Number.isNaN(started) ? ended : started, wait = until > previous ? measure(previous, until) : 0;
+          add(index, side, steps[before], step, wait, wait);
+        }
+        before = at;
+      }
+      if (repeats) repeating[side]++;
+      if (first <= last) durations[side].push(measure(first, last));
+      for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
+      touched.length = 0;
+      const path = steps.subarray(begin, end).join(",");
+      const known = paths.get(path);
+      if (known) known[side]++; else paths.set(path, side === 0 ? [1, 0] : [0, 1]);
+    }
+  });
+  if (!cases[0] || !cases[1]) return null;
+  yield;
+  const sorted = durations.map((values) => Float64Array.from(values).sort());
+  const figures = [0, 1].map((side): GroupFigures => {
+    const all = sorted[side], size = all.length;
+    let distinct = 0;
+    for (const share of paths.values()) if (share[side]) distinct++;
+    return {
+      cases: cases[side], steps: events[side] / cases[side], timed: size, repeating: repeating[side], paths: distinct,
+      median: size ? all[Math.ceil(0.5 * size) - 1] : NaN, p90: size ? all[Math.ceil(0.9 * size) - 1] : NaN,
+      mean: size ? all.reduce((sum, value) => sum + value, 0) / size : NaN, max: size ? all[size - 1] : NaN,
+    };
+  });
+  yield;
+  const together = new Float64Array(sorted[0].length + sorted[1].length);
+  together.set(sorted[0]); together.set(sorted[1], sorted[0].length); together.sort();
+  const total = (values: Float64Array) => values.reduce((sum, value) => sum + value, 0), squares = (values: Float64Array) => values.reduce((sum, value) => sum + value * value, 0);
+  yield;
+  const gapOf = (pair: Pair<number>) => Math.abs(pair[0] / cases[0] - pair[1] / cases[1]);
+  const shares: StepShare[] = names.map((_, step) => ({
+    step, cases: [through[0][step], through[1][step]] as const, again: [again[0][step], again[1][step]] as const,
+    notable: sharesApart(through[0][step], cases[0], through[1][step], cases[1]), notableAgain: sharesApart(again[0][step], cases[0], again[1][step], cases[1]),
+  })).filter((share) => share.cases[0] + share.cases[1] > 0)
+    .sort((a, b) => Math.max(gapOf(b.cases), gapOf(b.again)) - Math.max(gapOf(a.cases), gapOf(a.again)) || b.cases[0] + b.cases[1] - a.cases[0] - a.cases[1] || a.step - b.step);
+  const timed: Pair<number> = [Math.max(1, sorted[0].length), Math.max(1, sorted[1].length)];
+  const times: TimeShare[] = [];
+  for (const entry of entries.values()) {
+    if (!entry.sum[0] && !entry.sum[1]) continue;
+    times.push({
+      from: entry.from, to: entry.to, times: [entry.values[0].length, entry.values[1].length], median: [middle(entry.values[0]), middle(entry.values[1])],
+      perCase: [entry.sum[0] / timed[0], entry.sum[1] / timed[1]],
+      notable: meansDiffer(entry.sum[0], entry.squares[0], timed[0], entry.sum[1], entry.squares[1], timed[1]),
+    });
+  }
+  const gain = (time: TimeShare) => Math.abs(time.perCase[0] - time.perCase[1]);
+  times.sort((a, b) => gain(b) - gain(a) || b.times[0] + b.times[1] - a.times[0] - a.times[1]);
+  yield;
+  const common = [...paths].sort((a, b) => Math.max(b[1][0] / cases[0], b[1][1] / cases[1]) - Math.max(a[1][0] / cases[0], a[1][1] / cases[1]))
+    .slice(0, PATHS).filter(([, share]) => share[0] + share[1] > 1)
+    .map(([path, share]): PathShare => ({ steps: path ? path.split(",").map(Number) : [], cases: share }))
+    .sort((a, b) => gapOf(b.cases) - gapOf(a.cases));
+  return {
+    names, groups: [figures[0], figures[1]],
+    durationsApart: compareMedians(together, sorted[0]) !== null,
+    meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
+    steps: shares, times, started: starts !== null, paths: common,
+  };
+}
+
+export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure): Comparison | null => wholly(compareSlices(table, sides, measure));
+
+/** A group's names: its column in a table ("Partner"), and in a sentence ("cases with Channel “Partner”"). */
+export interface GroupName { short: string; words: string; }
+
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Where a time is spent, in words. */
+export function timeWords(time: Pick<TimeShare, "from" | "to">, names: readonly string[]): string {
+  const name = (step: number) => `“${names[step] ?? "?"}”`;
+  return time.from === null ? `working on ${name(time.to)}` : time.from === time.to ? `between ${name(time.to)} and doing it again` : `between ${name(time.from)} and ${name(time.to)}`;
+}
+
+/** "3.2 days more" / "2 hours less" of an average case's time. */
+export function gapWords(pair: Pair<number>, duration: (seconds: number) => string): string {
+  const gap = pair[0] - pair[1];
+  return Math.abs(gap) < 1 ? "the same" : `${duration(Math.abs(gap))} ${gap > 0 ? "more" : "less"}`;
+}
+
+export type ComparisonText = string | { b: string };
+
+/**
+ * What the two groups differ in, a sentence each: how long they take, where that comes from, what they do
+ * that the others do not. `given` is the step the first group was picked by, `byDuration` that it was picked by
+ * how long its cases take (neither is news then).
+ */
+export function comparisonSentences(compared: Comparison, group: Pair<GroupName>, options: {
+  duration: (seconds: number) => string; share: (part: number, whole: number) => string; given?: number | null; byDuration?: boolean;
+}): ComparisonText[][] {
+  const { duration, share } = options, [a, b] = compared.groups, { names } = compared, out: ComparisonText[][] = [];
+  const first = upper(group[0].words), others = group[1].words;
+  if (a.timed && b.timed && (a.max > 0 || b.max > 0)) {
+    if (compared.durationsApart) out.push([`${first} typically take `, { b: duration(a.median) }, `, ${others} ${duration(b.median)}.`]);
+    else if (duration(a.median) === duration(b.median)) out.push([`${first} and ${others} take equally long: typically ${duration(a.median)}.`]);
+    else out.push([`${first} take about as long as ${others}: typically ${duration(a.median)} and ${duration(b.median)}, no more apart than chance would have them.`]);
+  }
+  // Where the difference between the averages comes from: the notable parts that go its way.
+  const gap = a.mean - b.mean;
+  if (compared.meansApart && Math.abs(gap) >= 60) {
+    const parts = compared.times.filter((time) => time.notable && Math.sign(time.perCase[0] - time.perCase[1]) === Math.sign(gap)
+      && Math.abs(time.perCase[0] - time.perCase[1]) >= 0.1 * Math.abs(gap)).slice(0, 3);
+    const line: ComparisonText[] = [`On average they take `, { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }];
+    parts.forEach((time, index) => {
+      line.push(index === 0 ? ": " : index === parts.length - 1 ? " and " : ", ", `${gapWords(time.perCase, duration)} `, { b: timeWords(time, names) });
+    });
+    line.push(".");
+    out.push(line);
+  }
+  const told = compared.steps.filter((step) => step.notable && step.step !== options.given).slice(0, 3);
+  for (const step of told) out.push([
+    { b: share(step.cases[0], a.cases) }, ` of them go through `, { b: `“${names[step.step]}”` }, `, ${share(step.cases[1], b.cases)} of ${others}.`,
+  ]);
+  const again = compared.steps.filter((step) => step.notableAgain && step.step !== options.given)
+    .sort((x, y) => Math.abs(y.again[0] / a.cases - y.again[1] / b.cases) - Math.abs(x.again[0] / a.cases - x.again[1] / b.cases)).slice(0, 2);
+  for (const step of again) out.push([
+    { b: share(step.again[0], a.cases) }, ` of them do `, { b: `“${names[step.step]}”` }, ` more than once, ${share(step.again[1], b.cases)} of ${others}.`,
+  ]);
+  const [path] = compared.paths;
+  if (!told.length && !again.length) out.push([path && sharesApart(path.cases[0], a.cases, path.cases[1], b.cases)
+    ? `They go through the same steps about as often, but not in the same order.` : `They go through the same steps about as often as ${others}.`]);
+  return out;
+}
+
+/** The comparison as sheets: figures, times, steps and paths, every row. */
+export function comparisonTables(compared: Comparison, group: Pair<GroupName>, working = false): SheetTable[] {
+  const [a, b] = compared.groups, { names } = compared, unit = working ? "working hours" : "hours";
+  // Two groups of one name (a value of two columns) still head columns of their own.
+  const [one, two] = group[0].short === group[1].short ? [group[0].short, `${group[1].short} (2)`] : [group[0].short, group[1].short];
+  const row = (label: string, of: (figures: GroupFigures) => number | null) => [label, of(a), of(b)];
+  return [
+    { name: "Comparison", columns: [{ header: "" }, { header: one, kind: "number" }, { header: two, kind: "number" }], rows: [
+      row("Cases", (f) => f.cases), row("Steps per case", (f) => f.steps),
+      row(`Typical duration (${unit})`, (f) => hours(f.median)), row(`Average duration (${unit})`, (f) => hours(f.mean)),
+      row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90)), row(`Longest case (${unit})`, (f) => hours(f.max)),
+      row("Cases doing a step more than once", (f) => f.repeating), row("Different paths", (f) => f.paths),
+    ] },
+    { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" },
+      { header: `Average case, ${one} (${unit})`, kind: "hours" }, { header: `Average case, ${two} (${unit})`, kind: "hours" }, { header: `Difference (${unit})`, kind: "hours" }, { header: "Beyond chance" },
+      { header: `Typical, ${one} (${unit})`, kind: "hours" }, { header: `Typical, ${two} (${unit})`, kind: "hours" }, { header: `Times, ${one}`, kind: "count" }, { header: `Times, ${two}`, kind: "count" }],
+      rows: compared.times.map((time) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase[0]), hours(time.perCase[1]), hours(time.perCase[0] - time.perCase[1]),
+        time.notable ? "yes" : "no", hours(time.median[0]), hours(time.median[1]), time.times[0], time.times[1]]) },
+    { name: "Steps taken", columns: [{ header: "Step" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" },
+      { header: "Beyond chance" }, { header: `More than once, ${one}`, kind: "percent" }, { header: `More than once, ${two}`, kind: "percent" }],
+      rows: compared.steps.map((step) => [names[step.step], step.cases[0], step.cases[1], step.cases[0] / a.cases, step.cases[1] / b.cases, step.notable || step.notableAgain ? "yes" : "no", step.again[0] / a.cases, step.again[1] / b.cases]) },
+    { name: "Common paths", columns: [{ header: "Path" }, { header: `Cases, ${one}`, kind: "count" }, { header: `Cases, ${two}`, kind: "count" }, { header: `Share, ${one}`, kind: "percent" }, { header: `Share, ${two}`, kind: "percent" }],
+      rows: compared.paths.map((path) => [path.steps.map((step) => names[step]).join(" → "), path.cases[0], path.cases[1], path.cases[0] / a.cases, path.cases[1] / b.cases]) },
+  ];
+}

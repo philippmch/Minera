@@ -672,9 +672,11 @@ function datePeriods(texts: readonly string[], defer: DeferGroups): () => { valu
   // Slashed dates are day first when any first number is past 12 (31/12/2024).
   const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
   const months = new Map<string, number>();
+  // Round LM-C66: a filler ("9999-12-31", "1900-01-01") is no month: it made every other date one of a few thousand years.
+  const fillers = texts.filter((text) => fillerDate(text, dayFirst)), none = new Set(fillers);
   let low = Infinity, high = -Infinity;
   for (const text of texts) {
-    const at = dateMonth(text, dayFirst);
+    const at = none.has(text) ? null : dateMonth(text, dayFirst);
     if (!at) continue;
     const index = at.year * 12 + at.month - 1;
     months.set(text, index);
@@ -701,7 +703,8 @@ function datePeriods(texts: readonly string[], defer: DeferGroups): () => { valu
     return index === undefined ? null : slot.get(startOf(index))!;
   });
   // Values that are not dates (a "n/a" among the deadlines) are counted on one line.
-  const others = texts.filter((text) => !months.has(text));
+  const others = texts.filter((text) => !months.has(text) && !none.has(text));
+  const noDate = fillers.length ? defer(1, (text) => none.has(text) ? 0 : null) : null;
   const other = new Set(others);
   const otherGrouped = others.length ? defer(1, (text) => other.has(text) ? 0 : null) : null;
   return () => {
@@ -711,6 +714,10 @@ function datePeriods(texts: readonly string[], defer: DeferGroups): () => { valu
       value: `${Math.floor(start / 12)}-${String((start % 12) + 1).padStart(2, "0")}/${period}`,
       period: { members: members[group].sort() }, ...tallies.tallies[group],
     })), tallies.sorted);
+    if (noDate) {
+      const { tallies: counted, sorted } = noDate();
+      values.push(...withDurations([{ label: `No date (${fillers.length === 1 ? fillers[0] : `${fillers[0]} and the like`})`, value: "none", period: { members: [...fillers].sort() }, ...counted[0] }], sorted));
+    }
     const more: AttributeBreakdown["more"] = otherGrouped ? { values: others.length, cases: otherGrouped().tallies[0].cases } : null;
     return { values, more, period };
   };
@@ -722,6 +729,29 @@ function datePeriods(texts: readonly string[], defer: DeferGroups): () => { valu
  * met by a case ending that evening). Null when the text is not a date.
  */
 export function dateWall(text: string, dayFirst = false): number | null {
+  const wall = writtenWall(text, dayFirst);
+  // Round LM-C66: a filler ("9999-12-31") is no deadline every case meets.
+  return wall !== null && isFillerDay(wall) ? null : wall;
+}
+
+/**
+ * Whether a date (its fields read as UTC, or the end of that day) is one systems fill in where there is none: up to
+ * 1901, 1970-01-01, the first or last day of a century from 2099-12-31 on, or any from 2299-12-31 on. Other dates of
+ * the next centuries are a log's own (medical logs are anonymised by moving them there).
+ */
+function isFillerDay(wall: number): boolean {
+  const date = new Date(wall), year = date.getUTCFullYear();
+  const first = date.getUTCMonth() === 0 && date.getUTCDate() === 1, last = date.getUTCMonth() === 11 && date.getUTCDate() === 31;
+  return year <= 1901 || year === 1970 && first || (year === 2100 || year === 2200) && first || (year === 2099 || year === 2100 || year === 2199) && last || year >= 2300 || year === 2299 && last;
+}
+
+/** Round LM-C66: a written date that stands for none. */
+function fillerDate(text: string, dayFirst: boolean): boolean {
+  const wall = writtenWall(text, dayFirst);
+  return wall !== null && isFillerDay(wall);
+}
+
+function writtenWall(text: string, dayFirst: boolean): number | null {
   const value = text.trim();
   let year: number, month: number, day: number, rest: string;
   let match = /^(\d{4})-(\d{1,2})-(\d{1,2})(.*)$/u.exec(value);
@@ -992,10 +1022,10 @@ export function requestText(request: BreakdownFilterRequest): string {
   return `cases with ${key} ${row.band || row.period ? `in ${row.label}` : row.item ? `holding “${row.label}”` : `“${row.label}”`}${activity ? ` on “${activity}”` : ""}`;
 }
 
-/** Round LM-C17: the ids of the shown cases a request's value picks (a case with the value on any step, or on its step). */
-export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilterRequest): string[] {
+/** Whether a case holds a request's value (on any step, or on its step). */
+export function requestTest(request: Pick<BreakdownFilterRequest, "key" | "level" | "row" | "activityIndex" | "valueStep">): (trace: Trace) => boolean {
   const { key, level, row, activityIndex: step, valueStep } = request;
-  if (valueStep !== undefined) return traces.filter((trace) => trace.events.some((event) => event.activity === valueStep)).map((trace) => trace.case_id);
+  if (valueStep !== undefined) return (trace) => trace.events.some((event) => event.activity === valueStep);
   const members = new Set(row.period ? row.period.members : row.item ? row.item.members : [row.value]);
   const hit = (value: string | null | undefined) => {
     if (value === null || value === undefined || value === "") return false;
@@ -1003,8 +1033,13 @@ export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilte
     if (row.band) { const text = value.trim(); if (!NUMBER.test(text)) return false; const number = Number(text); return number >= row.band.min && number <= row.band.max; }
     return members.has(value);
   };
-  return traces.filter((trace) => level === "case" ? hit(trace.attributes?.[key])
-    : trace.events.some((event) => (step === undefined || event.activity === step) && hit(event.attributes?.[key]))).map((trace) => trace.case_id);
+  return (trace) => level === "case" ? hit(trace.attributes?.[key])
+    : trace.events.some((event) => (step === undefined || event.activity === step) && hit(event.attributes?.[key]));
+}
+
+/** Round LM-C17: the ids of the shown cases a request's value picks (a case with the value on any step, or on its step). */
+export function requestCaseIds(traces: readonly Trace[], request: BreakdownFilterRequest): string[] {
+  return traces.filter(requestTest(request)).map((trace) => trace.case_id);
 }
 
 /**
@@ -1352,8 +1387,9 @@ export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown
   const texts = [...column.values.keys()];
   const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
   for (const [value, cases] of column.values) {
-    const at = dateMonth(value, dayFirst);
-    if (at && datePeriodLabel(at.year, at.month, period) === row.label) sum += cases;
+    // Round LM-C66: the fillers are a row of their own.
+    const filler = fillerDate(value, dayFirst), at = filler ? null : dateMonth(value, dayFirst);
+    if (row.value === "none" ? filler : at && datePeriodLabel(at.year, at.month, period) === row.label) sum += cases;
   }
   return sum;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TimeFilterMode } from "../api";
+import { useCompareChoice } from "../compare-choice";
 import { downloadBlob } from "../download";
 import { exportBaseName } from "../log-csv";
 import type { GraphLayout } from "../layout";
@@ -15,6 +16,7 @@ import { useWorkingHours } from "../working-hours";
 import { FarDatesNote } from "./FarDatesNote";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { useComparison } from "./useComparison";
 import { useSliced } from "./useSliced";
 
 /**
@@ -61,7 +63,7 @@ function printReport(report: Report) {
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -71,6 +73,9 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   fonts: boolean;
   filters: readonly string[];
   allCases: number | null;
+  /** Round LM-C66: the cases are a filtered part of the log `wholeId` names: compared with the rest of it. */
+  filtered?: boolean;
+  wholeId?: string;
   logSpan?: readonly [number, number] | null;
   stoppedFiltered?: boolean;
   /** Keep only the events of a time frame (leaves out dates far from all the others). */
@@ -98,8 +103,12 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
   const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote };
-  const findings = useSliced(() => ready ? reportFindingSlices(request) : known(null),
+  const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null),
     [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote], small);
+  // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
+  const choice = useCompareChoice();
+  const { result, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
+  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result } : null, [worked, pending, result]);
   const sections = useMemo(() => findings ? reportSections(findings) : null, [findings]);
   const report = useMemo<Report | null>(() => findings && sections ? {
     title: title?.trim() || `${name}: process report`, about: reportAbout(findings, data.dataset, new Date()), notes,

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
-import { buildSpectrum, serverSpectrumToSpectrum } from "../performance-spectrum";
+import { buildSpectrum, nearSpectrum, serverSpectrumToSpectrum } from "../performance-spectrum";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { TraceLoadNote } from "./TraceLoadNote";
 
@@ -32,7 +32,7 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
   const load = useTraces(data, !nativeOnly && pattern.length > 0);
   const traces = loadedTraces(load);
 
-  const spectrum = useMemo(
+  const whole = useMemo(
     () => pattern.length > 0
       ? buildSpectrum(traces, pattern)
       : data.performance_spectrum
@@ -40,6 +40,10 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
         : buildSpectrum(traces, pattern),
     [data, traces, pattern],
   );
+  // Round LM-C66: drawn without the occurrences at a date far from all the others, until asked for.
+  const [far, setFar] = useState(false);
+  const left = useMemo(() => nearSpectrum(whole), [whole]);
+  const spectrum = left && !far ? left.near : whole;
   const waiting = pattern.length >= 2 && (load.status === "loading" || load.status === "error" || (load.status === "unavailable" && !!data.trace_summary));
   const serverMode = pattern.length === 0 && Boolean(data.performance_spectrum);
   const serverActivities = spectrum.activities ?? [];
@@ -114,6 +118,13 @@ export function PerformanceSpectrumView({ data,nativeOnly=false,initialPattern }
           </button>
         )}
       </div>}
+
+      {!waiting && left && (
+        <p className="work-readout far-dates-line">
+          {numberFormat.format(left.left)} occurrence{left.left === 1 ? " has" : "s have"} a date far from all the others{far ? "" : ` and ${left.left === 1 ? "is" : "are"} left out of this chart`}.{" "}
+          <button type="button" className="link-button" onClick={() => setFar(!far)}>{far ? "Leave them out" : "Draw them too"}</button>
+        </p>
+      )}
 
       {waiting ? (
         <TraceLoadNote load={load} />

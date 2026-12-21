@@ -17429,6 +17429,51 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C66, the import/filter/statistics/export line after LM-C65: two
+groups of cases side by side, and what LM-C65 left open on filler dates and SAP
+exports. Generated logs (3,000 orders with a slow partner channel, the same
+with step starts, 150,000 cases) counted separately in Python (check66.py) and
+walked with Playwright:
+
+- New view **Compare** (Analyze): pick what tells the cases apart (a column's
+  values, slowest quarter or tenth, before and after a day, a step taken or
+  repeated, who worked on them, the filtered cases against the rest) and see
+  in sentences, tables and Excel how long each group takes, which waits and
+  steps make up the difference (the parts add up to that of the averages),
+  steps and paths. Only differences beyond chance are said (three standard
+  errors; 5 points for shares). Reached also from "Compare" beside a value in
+  Cases by attribute and "Compare with the rest" in the filter summary.
+  `flat-cases.ts` (cases as typed arrays), `case-groups.ts` (the groups),
+  `compare.ts` (figures and wording), `CompareView.tsx`. The log as opened is
+  kept as arrays (`KeepWholeCases`) so that a filter can be compared with it.
+  150,000 cases: 2.6 s, another column 0.16 s; the longest single hold 0.5 s,
+  the groupings of the first show.
+- The report has the same as a section, "Two groups compared": the filtered
+  cases beside the rest, or the groups picked on Compare.
+- Filler dates: the performance spectrum is drawn without the occurrences at a
+  far date (`nearSpectrum`, "Draw them too"), Batches leaves out batches there,
+  a date column in Cases by attribute counts them on a row "No date
+  (9999-12-31)" instead of falling back to years, and no case meets a deadline
+  of 9999-12-31. Dates of the next centuries stay a log's own (`isFillerDay`).
+- Steps written as codes with their text in another column ("Step" 10, 20, 30
+  beside "Step description") open by the text (`codeNameColumn`, one to one and
+  named as a text). A text that is the same through each case ("Short Text" of
+  a purchase order) no longer beats the history's "E" and "Q" as the step.
+- SAP lists whose records take two to four lines (`ruled-text.ts`,
+  `severalLines`): the lines are joined, page after page; every second line was
+  dropped.
+
+Checks: new `tests/usability-lmc66.test.ts` (15); vitest 11,755, tsc clean.
+Frontend only. Harness: `review-harness/round-lm-c66/` (gen66.py, check66.py,
+walk66.js, big66.js, dates66.js, spec66.js, last66.js, f/).
+
+Ideas for LM-C67: Compare on more than two groups at once (a table of all of a
+column's values by where their time goes); a comparison with a second log file
+(last year's export); the code column of a step named in words still shows in
+Cases by attribute; names for SAP's one-letter codes when no column has them;
+a per-step resource picked by hand; the groupings of Compare in smaller
+slices.
+
 Round LM-C65, the import/filter/statistics/export line after LM-C64: the
 findings of a log as one document, and dates that stand for none. Nine
 realistic logs (receipt, helpdesk, Sepsis, road traffic, BPIC 2012, 2017 and

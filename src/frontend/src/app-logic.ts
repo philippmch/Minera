@@ -8,7 +8,7 @@ import {
   FOOTPRINTS_DEFAULT_DISCOVERY_VARIANTS,
 } from "./types";
 
-export type Tab = "log" | "dotted" | "report" | "timing" | "behavior" | "dfg" | "model" | "conformance" | "resources" | "embeddings" | "llm" | "query" | "anonymization" | "clustering" | "transformation";
+export type Tab = "log" | "dotted" | "report" | "timing" | "behavior" | "dfg" | "model" | "conformance" | "resources" | "compare" | "embeddings" | "llm" | "query" | "anonymization" | "clustering" | "transformation";
 
 /**
  * Opening tab for a freshly loaded analysis: inspect the raw event log first

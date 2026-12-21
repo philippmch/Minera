@@ -3126,3 +3126,29 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .report-controls .table-export { margin-left: 0; }
 .report-controls .query-actions { align-items: center; }
 .report-controls .query-actions .btn-ghost { font-size: 12px; padding: 6px 12px; }
+/* Round LM-C66: two groups of cases side by side. */
+.compare-controls { padding: 18px 24px; display: grid; gap: 12px; }
+.compare-controls .timing-working-hours { margin: 0; }
+.compare-pick { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-end; }
+.compare-pick .filters-field { flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.compare-pick select, .compare-pick input { width: 100%; min-width: 0; box-sizing: border-box; }
+.compare-controls .query-actions { align-items: center; }
+.compare-controls .table-export { margin-left: 0; }
+.compare-sentences { margin: 0 0 12px; padding-left: 20px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.compare-figures { max-width: 640px; }
+.activity-table th.compare-a { color: var(--accent); }
+.activity-table td.compare-a { font-weight: 600; }
+.activity-table td.compare-label { overflow-wrap: anywhere; min-width: 180px; max-width: 52ch; }
+.compare-chance td { color: var(--ink-45); }
+.activity-table .compare-chance td.compare-a { font-weight: 400; }
+.compare-gap { position: relative; min-width: 120px; width: 18%; }
+.compare-gap i { position: absolute; top: 30%; height: 40%; background: var(--accent); }
+.compare-gap i.more { left: 50%; }
+.compare-gap i.less { right: 50%; background: var(--ink-45); }
+.compare-gap::before { content: ""; position: absolute; left: 50%; top: 15%; bottom: 15%; border-left: 1px solid var(--line); }
+.compare-shares { min-width: 100px; width: 20%; }
+.compare-shares i { display: block; height: 5px; margin: 2px 0; background: var(--accent); }
+.compare-shares i + i { background: var(--ink-45); }
+.compare-chance .compare-gap i, .compare-chance .compare-shares i { opacity: .4; }
+.compare-table .link-button { margin-top: 8px; }
+@media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }

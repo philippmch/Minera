@@ -76,6 +76,10 @@ import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
+import { CompareView } from "./components/CompareView";
+import { KeepWholeCases } from "./components/KeepWholeCases";
+import { setCompareChoice } from "./compare-choice";
+import { NO_CHOICE, OTHERS } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -1297,7 +1301,12 @@ export default function App() {
   const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
   const showOnChart: ShowCaseOnChart | null = data ? (id) => { setChartCase({ id, serial: ++caseSerial.current }); selectView("dotted"); } : null;
   // A mark names a case of the log that was open: another log lets it go.
-  useEffect(() => { setChartCase(null); setSplitRequest(null); setMapFocus(null); }, [source?.file]);
+  useEffect(() => { setChartCase(null); setSplitRequest(null); setMapFocus(null); setCompareChoice(NO_CHOICE); }, [source?.file]);
+  // Round LM-C66: a value against the other cases, asked for from Cases by attribute; the filtered cases against the rest, from the filters' summary.
+  const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
+  const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
+  // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
+  const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
   const showOverTime = (level: WorkSplitRequest["level"], key: string, value?: string) => { setSplitRequest({ level, key, value, serial: ++caseSerial.current }); selectView("dotted"); };
   // Round LM-C52: a person's or group's work on the Process map (a picked variant gives way to it).
   const showOnMap = (who: MapWho, value: string) => { setSelectedVariant(null); setMapFocus({ who, value, serial: ++caseSerial.current }); selectView("dfg"); };
@@ -1352,7 +1361,7 @@ export default function App() {
 
   const views = data
     ? VIEWS.filter((view) => {
-        if (view.id === "log" || view.id === "report") return traceFacts(data).hasCases;
+        if (view.id === "log" || view.id === "report" || view.id === "compare") return traceFacts(data).hasCases;
         if (view.id === "dotted") return hasDottedChart;
         if (view.id === "conformance") return Boolean(data.conformance);
         if (view.id === "resources") return Boolean(source || (data.resources && data.resources.resources.length > 0));
@@ -1665,7 +1674,7 @@ export default function App() {
   const view = viewById(shownTab);
   // Round LM-C13: the statistics tables' workbooks are named after the log ("orders - filtered - variants.xlsx").
   const tableFileBase = exportBaseName(data.dataset, filtersActive);
-  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report";
+  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report"&&shownTab!=="compare";
   return shell(
     <>
       <PageHeader
@@ -1781,6 +1790,7 @@ export default function App() {
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
+      {source && wholeId && !filtersActive && !mining && <KeepWholeCases data={data} wholeId={wholeId} />}
       {source && (
         <Filters
           key={`${sourceLoadSerial}:${filterSeed.serial}`}
@@ -1798,6 +1808,7 @@ export default function App() {
           onExactEdit={cancelSourceLoad}
           summary={source.totalCases !== undefined && data && appliedFilters
             ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters)} : undefined}
+          onCompare={traceFacts(data).hasCases ? compareFiltered : undefined}
           variantRequest={variantRequest}
           mapFilterRequest={mapFilterRequest}
           clock={source.clock ?? dataClock(data)}
@@ -1813,9 +1824,9 @@ export default function App() {
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
-            wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
+            wholeId={wholeId}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
-            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} columnNames={exportNames}
+            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} onCompare={compareValue} columnNames={exportNames}
             appliedFilters={appliedFilters} onApplyFilters={source ? applySearchFilters : undefined} />
         </main>
       )}
@@ -1850,7 +1861,12 @@ export default function App() {
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
             viewNote={reportMapNote(mapPaths, mapActivities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
-            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} />
+            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={filtersActive} wholeId={wholeId} />
+        </main>
+      )}
+      {shownTab === "compare" && (
+        <main className="layout-log">
+          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
