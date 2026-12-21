@@ -7,7 +7,7 @@ import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } 
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
 import { isXesName, wideLogText } from "../own-columns";
 import type { LogColumnNames } from "../log-csv";
-import { stepNames } from "../csv-milestones";
+import { stepUnits } from "../csv-milestones";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -29,15 +29,18 @@ export function logColumnRoles(names: readonly string[], options: Partial<MineOp
 /** Round LM-C59: `steps` names the date columns of a table of one row per case read as its steps. */
 /** Round LM-C60: `stepBy` names the column holding who did each step, and `stepResource` the resource picked for the others. */
 export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, startColumn?: string | null, steps?: readonly string[],
-  stepBy?: Readonly<Record<string, string>>, stepResource?: string): string {
-  const own = steps?.length && stepBy ? steps.filter(step => stepBy[step]) : [];
+  stepBy?: Readonly<Record<string, string>>, stepResource?: string,
+  /** Round LM-C62: a step's start and end column were read as two steps. */
+  stepsApart = false): string {
+  const units = steps?.length ? stepUnits(steps, stepsApart) : [];
+  const own = stepBy ? units.filter(unit => stepBy[unit.column]) : [];
   const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && !(steps?.length && (role.key === "activityColumn" || role.key === "timestampColumn")))
     .map(role => role.key === "resourceColumn" && own.length
-      ? `resource from ${own.map(step => stepBy![step] === step ? `the author of each “${stepNames(steps!)[steps!.indexOf(step)]}”` : `“${stepBy![step]}” for “${stepNames(steps!)[steps!.indexOf(step)]}”`).join(", ")}${stepResource && own.length < steps!.length ? ` and “${stepResource}” for the other steps` : ""}`
+      ? `resource from ${own.map(unit => stepBy![unit.column] === unit.column ? `the author of each “${unit.name}”` : `“${stepBy![unit.column]}” for “${unit.name}”`).join(", ")}${stepResource && own.length < units.length ? ` and “${stepResource}” for the other steps` : ""}`
       : `${role.label.toLowerCase()} from “${roles[role.key]}”`);
   if (steps?.length) {
     const listed = (items: readonly string[]) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-    return `Read with ${listed(parts)}; the steps are the dates in ${listed(steps.map(name => `“${name}”`))}.`;
+    return `Read with ${listed(parts)}; the steps are the dates in ${listed(units.map(unit => unit.start ? `“${unit.start}” to “${unit.column}”` : `“${unit.column}”`))}.`;
   }
   if (parts.length && startColumn && !Object.values(roles).includes(startColumn)) parts.push(`each step's start from “${startColumn}”`);
   return parts.length ? `Read with ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";
@@ -80,12 +83,14 @@ export function logExportNames(names: readonly string[] | null, options: Partial
   return Object.keys(out).length ? out : null;
 }
 
-export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource }: {
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource, stepsApart }: {
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
   /** Round LM-C59: the date columns a table of one row per case was read with as its steps. */
   steps?: readonly string[];
   /** Round LM-C60: the column holding who did each step, and the resource picked for the others. */
   stepBy?: Readonly<Record<string, string>>; stepResource?: string;
+  /** Round LM-C62: a step's start and end column were read as two steps. */
+  stepsApart?: boolean;
   /** Round LM-C32: a wide table of many events offers to leave out columns (see wideLogText). */
   onChooseKept?: () => void;
 }) {
@@ -102,7 +107,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   if (!names || names.length < 2) return null;
   const roles = logColumnRoles(names, options);
   // Round LM-C59: a table of one row per case names the date columns its steps came from, not the columns made of them.
-  const text = logColumnsText(roles, start, steps, stepBy, stepResource);
+  const text = logColumnsText(roles, start, steps, stepBy, stepResource, stepsApart);
   if (!text) return null;
   const used = new Set([...Object.values(roles), start].filter(Boolean));
   const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";

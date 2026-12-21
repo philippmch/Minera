@@ -1,0 +1,113 @@
+// Round LM-C62: a start and an end column read as one step.
+//
+// Many tables of one row per case keep two dates for each step: "Picking
+// Start, Picking End, Packing Start, Packing End" of a warehouse sheet,
+// "Beginn Drehen, Ende Drehen" of a workshop, HubSpot's 'Date entered
+// "Contract Sent"' and 'Date exited "Contract Sent"'. Read a column at a
+// time they were two steps each, so the map had twice the steps and the
+// time spent picking read as a wait between "Picking Start" and "Picking
+// End". The two are now one step, "Picking", at its end, with its start
+// beside it as an event log with start and end times has them, so Timing
+// tells how long each step took from the waits between the steps.
+
+const plain = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const camelApart = (name: string) => name.replace(/([a-z\u00e0-\u00ff])([A-Z])/g, "$1 $2");
+
+/** The words of a column's name: "sys_created_on" -> sys, created, on; "CreatedDate" -> created, date; "Ship Date" -> ship, date. */
+export const nameWords = (name: string): string[] => camelApart(name).split(/[\s_\-.]+/).map(plain).filter(Boolean);
+/** The words that only say the column holds a date or a time ("_at", "Date", "am", "Datum"), and system prefixes. */
+export const DATE_WORD = /^(at|on|date|dt|time|ts|timestamp|datetime|datum|am|um|zeit|zeitpunkt|le|fecha|data)$/;
+export const PREFIX_WORD = /^(sys|u|x)$/;
+
+/** The words that name a step's start, and those that name its end, in matching kinds ("Station 1 In" goes with "Station 1 Out"). */
+const EDGES: ReadonlyArray<{ start: RegExp; end: RegExp }> = [
+  { start: /^(start|started|begin|began|begun|beginn|beginning|begonnen|anfang|gestartet|inicio|debut)$/,
+    end: /^(end|ended|finish|finished|complete|completed|completion|stop|stopped|ende|beendet|fertig|abgeschlossen|fin)$/ },
+  { start: /^(von|from)$/, end: /^(bis|to|until|till)$/ },
+  { start: /^(entered|entry|enter)$/, end: /^(exited|exit|left)$/ },
+  { start: /^in$/, end: /^out$/ },
+  { start: /^(arrival|arrived)$/, end: /^(departure|departed)$/ },
+];
+/** Words that join a start or end to its step ("Start of surgery"). */
+const FILLER_WORD = /^(of|der|des|die|das|the)$/;
+/** A name that says the whole case ("Order start"), or nothing but that it happened ("Actual start"): no step of its own. */
+const NO_STEP = /^(case|order|ticket|issue|incident|request|project|process|job|vorgang|fall|auftrag|projekt|prozess|actual|real|ist|tatsachlich)$/;
+
+/** "Check-in" and "Check-out", "Clock in" and "Clock out": two steps with a stay between them, not one step's start and end. */
+const IN_OUT_VERB = /^(check|clock|log|sign|punch|move|badge)$/;
+
+/** HubSpot's stage dates: 'Date entered "Contract Sent (Sales Pipeline)"'. */
+const QUOTED_STAGE = /^(?:(?:date|time)\s+)?(entered|exited)\s+["\u201c'](.+)["\u201d']$/i;
+const SHARED_SUFFIX = /\s*(\([^()]*\))$/;
+
+/** Whether the column is a stage's date by its form, so words inside the stage's own name ("Appointment Scheduled") say nothing of the date. */
+export const isStageDate = (name: string): boolean => QUOTED_STAGE.test(name.trim());
+
+interface Edge { kind: number; end: boolean; stem: string; label: string }
+
+/** The step a column's name gives a start or an end of, or null. */
+function edgeOf(name: string): Edge | null {
+  const stage = QUOTED_STAGE.exec(name.trim());
+  if (stage) return { kind: 2, end: stage[1].toLowerCase() === "exited", stem: plain(stage[2]), label: stage[2].trim() };
+  const parts = camelApart(name.trim()).split(/([\s_\-.]+)/);
+  const words = parts.filter((_, index) => index % 2 === 0);
+  const keep = words.map((word, index) => { const text = plain(word); return text !== "" && !DATE_WORD.test(text) && !(index === 0 && words.length > 1 && /^(sys|u)$/.test(text)); });
+  const left = words.flatMap((_, index) => keep[index] ? [index] : []);
+  // The word is the first or the last of the name: "Picking Start", "Start Date Picking", "Beginn Drehen".
+  for (const at of [left[left.length - 1], left[0]]) {
+    if (at === undefined) return null;
+    const word = plain(words[at]);
+    const kind = EDGES.findIndex((edge) => edge.start.test(word) || edge.end.test(word));
+    if (kind < 0) continue;
+    keep[at] = false;
+    let rest = words.flatMap((_, index) => keep[index] ? [index] : []);
+    while (rest.length && FILLER_WORD.test(plain(words[rest[0]]))) rest = rest.slice(1);
+    while (rest.length && NO_STEP.test(plain(words[rest[rest.length - 1]])) && rest.length > 1) rest = rest.slice(0, -1);
+    if (!rest.length || rest.length === 1 && NO_STEP.test(plain(words[rest[0]]))) return null;
+    if (EDGES[kind].start.test("in") && IN_OUT_VERB.test(plain(words[rest[rest.length - 1]]))) return null;
+    // Words next to each other keep what was written between them ("X-Ray"), an underscore read as a space.
+    const written = rest.map((index, order) => order === 0 ? words[index] : `${rest[order - 1] === index - 1 ? parts[index * 2 - 1].replace(/_+/g, " ") : " "}${words[index]}`).join("");
+    const program = !/\s/.test(name.trim()) && (name.includes("_") || /[a-z][A-Z]/.test(name) || name === name.toLowerCase());
+    const label = program ? written.toLowerCase().replace(/^./, (first) => first.toUpperCase()) : written;
+    return { kind, end: EDGES[kind].end.test(word), stem: rest.map((index) => plain(words[index])).join(" "), label };
+  }
+  return null;
+}
+
+/** Two of the step columns read as one step: its name, and the columns of its start and its end. */
+export interface StepPair { name: string; start: string; end: string }
+
+/** The labels of HubSpot's stages without the pipeline they all name: "Contract Sent" of "Contract Sent (Sales Pipeline)". */
+function stageSuffix(steps: readonly string[]): string | null {
+  const labels = steps.flatMap((step) => { const stage = QUOTED_STAGE.exec(step.trim()); return stage ? [stage[2].trim()] : []; });
+  const suffix = labels.length > 1 ? SHARED_SUFFIX.exec(labels[0])?.[1] : undefined;
+  return suffix && labels.every((label) => label.endsWith(suffix) && label.length > suffix.length) ? suffix : null;
+}
+const without = (label: string, suffix: string | null) => suffix && label.endsWith(suffix) ? label.slice(0, -suffix.length).trim() : label;
+
+/** A stage's name for a stage date read alone ("Closed Won" of 'Date entered "Closed Won (Sales Pipeline)"'); null for another column. */
+export function stageStepName(name: string, steps: readonly string[]): string | null {
+  const stage = QUOTED_STAGE.exec(name.trim());
+  if (!stage) return null;
+  const label = without(stage[2].trim(), stageSuffix(steps));
+  return stage[1].toLowerCase() === "exited" ? `${label} exited` : label;
+}
+
+/**
+ * The step columns that are the start and the end of one step, by their names: each start with the one end of the
+ * same step. None where the two would leave a single step (a table of one start and one end is a process of two).
+ */
+export function stepPairs(steps: readonly string[]): StepPair[] {
+  const edges = steps.map(edgeOf), suffix = stageSuffix(steps);
+  const pairs: StepPair[] = [];
+  edges.forEach((edge, index) => {
+    if (!edge || edge.end) return;
+    const same = (end: boolean) => edges.flatMap((other, at) => other && other.end === end && other.kind === edge.kind && other.stem === edge.stem ? [at] : []);
+    const ends = same(true);
+    if (ends.length === 1 && same(false).length === 1) pairs.push({ name: without(edge.label, suffix), start: steps[index], end: steps[ends[0]] });
+  });
+  const taken = new Set(pairs.flatMap((pair) => [pair.start, pair.end]));
+  const others = new Set(steps.filter((step) => !taken.has(step)).map((step) => plain(step.trim())));
+  const kept = pairs.filter((pair, index) => !others.has(plain(pair.name)) && !pairs.some((other, at) => at !== index && plain(other.name) === plain(pair.name)));
+  return steps.length - kept.length < 2 ? [] : kept;
+}

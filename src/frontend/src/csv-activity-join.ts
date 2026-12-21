@@ -268,6 +268,36 @@ export function changeTime(text: string, dayFirst = false): number {
   return Number.isFinite(parsed) ? parsed : Number.NaN;
 }
 
+/**
+ * Round LM-C62: a time `seconds` later, written as the time itself is written ("05/Mar/25 11:30 PM" and an hour:
+ * "06/Mar/25 12:30 AM"), so a column of both reads as one; the time as it is where its form is not known or has no
+ * clock. Seconds the form does not write are cut.
+ */
+export function laterTime(text: string, seconds: number, dayFirst = false): string {
+  const value = text.trim();
+  const iso = ISO_TIME.exec(value), numeric = iso ? null : NUMERIC_TIME.exec(value), named = iso || numeric ? null : NAMED_MONTH_TIME.exec(value);
+  const clock = iso?.[4] ?? numeric?.[5] ?? named?.[4];
+  const zone = iso?.[8] ?? "";
+  const from = changeTime(zone ? value.slice(0, -zone.length) : value, dayFirst);
+  if (clock === undefined || !Number.isFinite(from) || !Number.isFinite(seconds)) return value;
+  const time = new Date(from + seconds * 1000);
+  const two = (number: number) => String(number).padStart(2, "0");
+  const half = numeric?.[9] ?? named?.[7];
+  const hours = half ? time.getUTCHours() % 12 || 12 : time.getUTCHours();
+  const suffix = half ? ` ${time.getUTCHours() < 12 ? "AM" : "PM"}` : "";
+  const withSeconds = (iso?.[6] ?? numeric?.[7] ?? named?.[6]) !== undefined ? `:${two(time.getUTCSeconds())}` : "";
+  const wall = `${two(hours)}:${two(time.getUTCMinutes())}${withSeconds}${suffix}`;
+  const year = (written: string) => written.length === 2 ? two(time.getUTCFullYear() % 100) : String(time.getUTCFullYear());
+  if (iso) return `${time.getUTCFullYear()}-${two(time.getUTCMonth() + 1)}-${two(time.getUTCDate())}${value.includes("T") || value.includes("t") ? "T" : " "}${wall}${zone}`;
+  if (numeric) {
+    const first = numeric[2] === "." || numeric[2] === "-" || dayFirst;
+    const day = two(time.getUTCDate()), month = two(time.getUTCMonth() + 1);
+    return `${(first ? [day, month] : [month, day]).join(numeric[2])}${numeric[2]}${year(numeric[4])} ${wall}`;
+  }
+  const month = MONTH_NAMES[time.getUTCMonth()], separator = /^\d{1,2}([/ -])/.exec(value)![1];
+  return [two(time.getUTCDate()), month[0].toUpperCase() + month.slice(1), year(named![3])].join(separator) + ` ${wall}`;
+}
+
 /** Round LM-C58: the fields carried at most, the most changed first. */
 const CARRIED_FIELDS = 12;
 /** A field whose new values run longer than this on average (a description, a comment) is not carried. */
@@ -407,6 +437,8 @@ export interface JoinedFileChoice {
   steps?: string[];
   /** Round LM-C60: with `steps`, the column holding who did each step (empty: the resource picked for every step). */
   stepBy?: Record<string, string>;
+  /** Round LM-C62: with `steps`, a step's start and end column read as two steps. */
+  stepsApart?: boolean;
 }
 const joinedFiles = new WeakMap<File, JoinedFileChoice>();
 

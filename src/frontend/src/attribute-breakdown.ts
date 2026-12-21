@@ -105,7 +105,7 @@ const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}
 const MONTH_ABBREVIATIONS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** Round LM-C59: a date with its month by name ("20/Feb/25", "20-Feb-2025 10:00", "20 February 2025", "Feb 20, 2025"), and what follows it. */
-function namedMonthDate(value: string): { year: number; month: number; day: number; rest: string } | null {
+export function namedMonthDate(value: string): { year: number; month: number; day: number; rest: string } | null {
   const dayFirst = /^(\d{1,2})[-/ ]([a-z]{3})[a-z]*\.?[-/ ](\d{4}|\d{2})\b(.*)$/iu.exec(value);
   const monthFirst = dayFirst ? null : /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})\b(.*)$/iu.exec(value);
   if (!dayFirst && !monthFirst) return null;

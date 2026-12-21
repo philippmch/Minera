@@ -17365,6 +17365,58 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C62, the import/filter/statistics/export line after LM-C61 (run
+beside MI), walked with Playwright on seven tables of one row per case
+(gen62.py: a warehouse sheet "Received, Picking Start, Picking End, ...",
+a German workshop sheet "Beginn Drehen;Ende Drehen", a HubSpot deal export,
+GitLab and Azure DevOps issue exports, a Jira export with three "Log Work"
+columns, Shopify orders with a row per article), every count, duration and
+wait checked in Python (check62.py):
+
+- A step's start and end column ("Picking Start"/"Picking End", "Beginn
+  Fräsen"/"Ende Fräsen", "Station 1 In"/"Station 1 Out", "triage_started_at"/
+  "triage_completed_at", HubSpot's 'Date entered "X"'/'Date exited "X"')
+  were two steps, the work between them read as a wait. They are one step
+  now (`csv-step-pairs.ts`), at its end, with its start in a new "Start"
+  column, so Timing tells how long each step takes (Picking 66 min in 1,500,
+  Packing 38 min) and the waits between steps. A step started and not ended
+  stands at its start, its duration not known. "Read as one step" in the
+  picker turns it off (`JoinedFileChoice.stepsApart`). The whole case
+  ("Order Start"), "Check-in"/"Check-out" and a table of one start and one
+  end alone stay two steps. Excel sheets with the step as a group title over
+  "Start, End" read the same.
+- Jira's "Log Work" columns ("text;date;author;seconds") are dated entries
+  like its comments: ticked, each is a step from its start for the time
+  logged, by its author (2,237 entries, typically 60 min), its end written
+  as the date is (`laterTime`).
+- A start with its month by name ("20/Mar/25 12:57 PM") was read in the
+  browser's zone, so such starts were not seen in any log (`namedStartTime`
+  in `step-durations.ts`). A step with an empty start cell no longer counts
+  as 0 s in how long the step takes.
+- Dates few rows have ("Cancelled", 4%) were not offered as steps at all;
+  they are ticked where the table has others. A date column empty in the
+  first rows is offered unticked. Birthdays, expiry dates and Azure's "State
+  Change Date" are left unticked; a HubSpot stage named "Appointment
+  Scheduled" is no plan.
+- An order's lines (Shopify) opened with the article as the activity at the
+  time it was paid; a table whose cases keep their dates through their rows
+  now reads them as steps (`MilestoneColumns.lines`). "Created At (UTC)" and
+  "Paid at" read as "Created" and "Paid"; "Author" opens an issue; "Picking
+  Operator" did the picking; "Deal owner" is picked as the resource.
+- Steps at the same time: one that ended then goes before a moment (HubSpot's
+  close date after the last stage: 15 -> 11 paths on the map).
+
+Checks: new `tests/usability-lmc62.test.ts` (12); vitest 11,691, tsc
+clean. Downloads as CSV, Excel and XES open again with the same figures; Keep
+on a duration band counts from the starts; 100,000 work orders open and show
+Timing in 11 s. Frontend only. Harness: `review-harness/round-lm-c62/`
+(gen62.py OUT N, check62.py OUT, walk62.js FILE, keep62.js FILE [TICK]).
+
+Ideas for LM-C63: the waits between steps by item of a list; Work over time
+split by a list's items; a per-step resource picked by hand; a comment's or
+work entry's own text kept on its step; "Time in status" exports (one row per
+case, a duration per status: "To Do 2d 3h, In Progress 5h").
+
 Round LM-C61, the import/filter/statistics/export line after LM-C60 (run
 beside MI), walked with Playwright on a Jira issue export with "Labels,
 Labels, Labels", "Component/s, Component/s" and four "Comment" columns

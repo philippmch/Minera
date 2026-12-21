@@ -6,7 +6,7 @@
 // which mixes the work of the next step into the wait before it.
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
-import { eventTimes } from "./attribute-breakdown";
+import { eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
 
 /** Where a log's step start times come from. */
@@ -22,6 +22,22 @@ const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*([AaPp])?\.?[Mm]?\.?)?$/;
 
 
+const NAMED_CLOCK = /^[ T,]*(?:(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(?:([ap])\.?m\.?)?)?$/i;
+
+/**
+ * Round LM-C62: a start with its month by name ("20/Mar/25 12:57 PM", as Jira writes its times) on the clock the
+ * log's own times are read on; Date.parse read it in the browser's zone, hours past the step's end, so the starts
+ * were not seen. Null for another form (one with a zone goes to parseTime).
+ */
+function namedStartTime(text: string): number | null {
+  if (/^\d{4}/.test(text)) return null;
+  const named = namedMonthDate(text), clock = named && NAMED_CLOCK.exec(named.rest);
+  if (!named || !clock) return null;
+  const hour = Number(clock[1] ?? 0), minute = Number(clock[2] ?? 0), seconds = Number(clock[3] ?? 0);
+  if (named.day < 1 || named.day > 31 || minute > 59 || seconds > 59 || hour > (clock[4] ? 12 : 23)) return null;
+  return Date.UTC(named.year, named.month - 1, named.day, clock[4] ? hour % 12 + (/p/i.test(clock[4]) ? 12 : 0) : hour, minute, seconds);
+}
+
 /**
  * A time cell as milliseconds on the same clock as parseTime reads the log's
  * own timestamps (ISO text, or a time with no zone read as local, like the
@@ -32,7 +48,7 @@ const NUMERIC_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}
 export function parseStartTime(text: string, dayFirst: boolean): number {
   const trimmed = text.trim();
   const numeric = NUMERIC_DATE.exec(trimmed);
-  if (!numeric) return parseTime(trimmed);
+  if (!numeric) return namedStartTime(trimmed) ?? parseTime(trimmed);
   const [, a, , b, y, h, m, s, ampm] = numeric;
   const first = Number(a), second = Number(b);
   const [day, month] = dayFirst ? [first, second] : [second, first];
@@ -275,6 +291,9 @@ export function stepTiming(data: MineraExport, traces: readonly Trace[], source:
     for (const step of instances) {
       first = Math.min(first, step.start); last = Math.max(last, step.end);
       if (step.end > step.start) measured++;
+      // Round LM-C62: a step whose start cell is empty (one still running, or never started by hand) took an unknown time,
+      // not none: counted as 0 s it pulled the typical time down.
+      if (source.kind === "column" && step.startEvent === undefined) continue;
       const list = byActivity.get(step.activity);
       const seconds = measure(step.start, step.end);
       if (list) list.push(seconds); else byActivity.set(step.activity, [seconds]);

@@ -13,10 +13,11 @@
 // attribute can still tell met from missed due dates.
 
 import { csvHeaderNames, csvRecords, suggestCsvColumns } from "./app-logic";
-import { changeTime, slashDatesDayFirst } from "./csv-activity-join";
+import { changeTime, laterTime, slashDatesDayFirst } from "./csv-activity-join";
 import { looksLikeDate, plannedColumnName } from "./csv-column-guess";
 import { fileRewrittenInPieces } from "./csv-date-time";
-import { areDatedNotes, datedNotes, type DatedNote } from "./csv-notes";
+import { areDatedNotes, areWorkNotes, datedNotes, type DatedNote } from "./csv-notes";
+import { DATE_WORD, isStageDate, nameWords, PREFIX_WORD, stageStepName, stepPairs, type StepPair } from "./csv-step-pairs";
 
 /** The picker's Activity and Timestamp choices for "each date column is a step" (never a column's name). */
 export const MILESTONE_ACTIVITY = "\u0000steps from date columns";
@@ -26,16 +27,20 @@ export interface MilestoneDate {
   name: string;
   /** Sampled rows with a date in it. */
   filled: number;
-  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries). */
+  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "empty": no date in the sampled rows). */
   step: boolean;
-  why?: "plan" | "last" | "system" | "notes";
+  why?: "plan" | "last" | "system" | "notes" | "birth" | "empty";
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
   notes?: boolean;
+  /** Round LM-C62: its entries are work logged ("text;date;author;seconds", Jira's "Log Work"), each with the time it took. */
+  work?: boolean;
 }
 
 export interface MilestoneColumns {
   /** The case column: an id that never repeats (null: a table whose case repeats, its date columns offered as steps). */
   caseColumn: string | null;
+  /** Round LM-C62: the case has a row for each of its lines (an order's articles), its dates the same on all of them. */
+  lines?: boolean;
   /** The date columns, in file order. */
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
@@ -47,37 +52,55 @@ const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|requ
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
-const LAST_NAME = /updated|modified|last|changed|edited|viewed|touched|geandert|aktualisiert|letzte|gewijzigd|modifie/;
+const LAST_NAME = /updated|modified|last|changed|edited|viewed|touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) change/;
+/** Round LM-C62: a birthday, no step of the process it is recorded in. */
+const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|(^|[^a-z])dob([^a-z]|$)/;
+/** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
+const EXPIRY_NAME = /expir|(^|[^a-z])valid|warranty|renewal|gultig|ablauf/;
+/** Round LM-C62: a column named for a date alone ("cancelled_at", "Refund Date"), where no sampled row fills it. */
+const DATE_NAME = /[^a-z](at|date|datum|timestamp|dt)$/;
 
 /** Round LM-C60: a date the system keeps of the record ("sys_created_on", "_created_at" of a database table). */
 const SYSTEM_NAME = /^(sys[_ ]|_)|^(record|row|etl|load|insert|import)(ed)?[_ ]/;
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-/** The sampled rows' date columns (each filled on a fifth of the rows at least) and id-like columns. */
+/** Round LM-C62: a code ("#1001", "SO-4711"), as Shopify names its orders in a column "Name". */
+const CODE = /^#?[A-Z]{0,6}[-_ ]?\d{2,}$/i;
+
+/**
+ * The sampled rows' date columns and id-like columns. Round LM-C62: a date few rows have ("Cancelled at" of one order
+ * in twenty) is a step too, where the table has others; it was not offered at all. `common` counts those a fifth of
+ * the rows have.
+ */
 function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "");
   const dates: MilestoneDate[] = [];
   const ids: Array<{ name: string; unique: boolean; distinct: number; filled: number }> = [];
+  let common = 0;
   names.forEach((name, index) => {
     const values = valuesOf(index);
-    if (!values.length) return;
-    if (values.filter(looksLikeDate).length >= values.length * 0.8) {
-      if (values.length >= rows.length * 0.2) {
-        // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
-        const why = plannedColumnName(name) ? "plan" as const : LAST_NAME.test(plain(name)) ? "last" as const : SYSTEM_NAME.test(plain(name)) ? "system" as const : undefined;
-        dates.push({ name, filled: values.length, step: !why, ...(why ? { why } : {}) });
-      }
+    // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
+    const why = isStageDate(name) ? undefined
+      : plannedColumnName(name) || EXPIRY_NAME.test(plain(name)) ? "plan" as const : LAST_NAME.test(plain(name)) ? "last" as const : SYSTEM_NAME.test(plain(name)) ? "system" as const
+        : BIRTH_NAME.test(plain(name)) ? "birth" as const : undefined;
+    if (!values.length) {
+      if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });
       return;
     }
-    if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true }); return; }
-    if (ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
+    if (values.filter(looksLikeDate).length >= values.length * 0.8) {
+      if (!why && values.length >= rows.length * 0.2) common++;
+      dates.push({ name, filled: values.length, step: !why, ...(why ? { why } : {}) });
+      return;
+    }
+    if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}) }); return; }
+    if (ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name)) || plain(name.trim()) === "name" && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
   }));
-  return { dates, ids, dayFirst };
+  return { dates, ids, dayFirst, common };
 }
 
 /**
@@ -86,8 +109,24 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
  */
 export function dateStepColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (!rows.length || names.length < 3) return null;
-  const { dates, dayFirst } = sampledColumns(names, rows);
-  return dates.filter((date) => date.step).length >= 2 ? { caseColumn: null, dates, dayFirst } : null;
+  const { dates, dayFirst, common } = sampledColumns(names, rows);
+  return common >= 2 ? { caseColumn: null, dates, dayFirst } : null;
+}
+
+/** Round LM-C62: whether each case has one date at most in every date column (on one of its rows, or the same on all). */
+function oneDateEach(names: readonly string[], rows: readonly string[][], caseColumn: string, dates: readonly MilestoneDate[]): boolean {
+  const caseAt = names.indexOf(caseColumn);
+  if (dates.some((date) => date.notes)) return false;
+  return dates.every((date) => {
+    const index = names.indexOf(date.name), first = new Map<string, string>();
+    return rows.every((row) => {
+      const id = (row[caseAt] ?? "").trim(), value = (row[index] ?? "").trim();
+      if (!id || !value) return true;
+      const known = first.get(id);
+      if (known === undefined) { first.set(id, value); return true; }
+      return known === value;
+    });
+  });
 }
 
 /**
@@ -97,12 +136,12 @@ export function dateStepColumns(names: readonly string[], rows: readonly string[
  */
 export function milestoneColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (rows.length < 3 || names.length < 3) return null;
-  const { dates, ids, dayFirst } = sampledColumns(names, rows);
+  const { dates, ids, dayFirst, common } = sampledColumns(names, rows);
   // Two steps a case at least: a single date and a due date make no process.
-  if (dates.filter((date) => date.step).length < 2) {
+  if (common < 2) {
     // Round LM-C61: unless each case's dated entries (its comments) follow the one date (issues still open).
     const notes = dates.filter((date) => date.notes);
-    if (!notes.length || !dates.some((date) => date.step)) return null;
+    if (!notes.length || common < 1) return null;
     for (const date of notes) { date.step = true; delete date.why; }
   }
   // A column named as the activity ("Activity", "Event", "Task") is an event log's.
@@ -116,7 +155,10 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
     for (let row = 1; row < rows.length; row++) if ((rows[row][index] ?? "").trim() && rows[row][index] === rows[row - 1][index]) count++;
     return count;
   };
-  if (ids.some((id) => !id.unique && runs(id.name) >= (id.filled - id.distinct) * 0.5)) return null;
+  const repeating = ids.find((id) => !id.unique && runs(id.name) >= (id.filled - id.distinct) * 0.5);
+  // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
+  // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
+  if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
   const named = suggested.caseColumn;
@@ -127,14 +169,11 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   return { caseColumn: caseColumn.name, dates, dayFirst };
 }
 
-/** The words of a column's name: "sys_created_on" -> sys, created, on; "CreatedDate" -> created, date; "Ship Date" -> ship, date. */
-const nameWords = (name: string): string[] => name.replace(/([a-z\u00e0-\u00ff])([A-Z])/g, "$1 $2").split(/[\s_\-.]+/).map(plain).filter(Boolean);
-/** The words that only say the column holds a date or a time ("_at", "Date", "am", "Datum"), and system prefixes. */
-const DATE_WORD = /^(at|on|date|dt|time|ts|timestamp|datetime|datum|am|um|zeit|zeitpunkt|le|fecha|data)$/;
-const PREFIX_WORD = /^(sys|u|x)$/;
+/** Round LM-C62: a column's name without the zone its times are in ("Created At (UTC)", GitLab). */
+const zoneless = (name: string) => name.trim().replace(/\s*\((utc|gmt|local)[^)]*\)$/i, "").trim() || name.trim();
 /** A step column's stem: its words without the ones saying it is a date ("opened_at" -> "opened", "Approval Date" -> "approval"). */
 function stepStem(name: string): string {
-  const words = nameWords(name);
+  const words = nameWords(zoneless(name));
   while (words.length > 1 && PREFIX_WORD.test(words[0])) words.shift();
   while (words.length > 1 && DATE_WORD.test(words[words.length - 1])) words.pop();
   return words.join(" ");
@@ -146,7 +185,8 @@ function stepStem(name: string): string {
  * ("Ship Date", "Approval Date") is kept as the table wrote it.
  */
 export function stepNameOf(name: string): string {
-  const trimmed = name.trim();
+  // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
+  const trimmed = zoneless(name).replace(/(\S)\s+at$/i, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);
@@ -154,15 +194,37 @@ export function stepNameOf(name: string): string {
   return stem.charAt(0).toUpperCase() + stem.slice(1);
 }
 
-/** The step names of the step columns: each column's own name made readable, where that is unique. */
-export function stepNames(steps: readonly string[]): string[] {
-  const named = steps.map(stepNameOf);
-  return named.map((name, index) => named.indexOf(name) === named.lastIndexOf(name) && !steps.some((other, at) => at !== index && other === name) ? name : steps[index]);
+/**
+ * The step names of the step columns: each column's own name made readable, where that is unique. Round LM-C62: the
+ * start and the end of one step (`pairs`) both under the step's name.
+ */
+export function stepNames(steps: readonly string[], pairs: readonly StepPair[] = stepPairs(steps)): string[] {
+  const pairOf = new Map(pairs.flatMap((pair) => [[pair.start, pair], [pair.end, pair]]));
+  const named = steps.map((step) => pairOf.get(step)?.name ?? stageStepName(step, steps) ?? stepNameOf(step));
+  return named.map((name, index) => {
+    const pair = pairOf.get(steps[index]);
+    if (pair) return name;
+    return named.indexOf(name) === named.lastIndexOf(name) && !steps.some((other, at) => at !== index && other === name) ? name : steps[index];
+  });
+}
+
+/** Round LM-C62: a step as it is read: its name, its date's column, and the column of its start where it has one. */
+export interface StepUnit { name: string; column: string; start?: string }
+
+/** Round LM-C62: the steps the picked columns give, a start and an end column one step (none paired with `apart`). */
+export function stepUnits(steps: readonly string[], apart = false): StepUnit[] {
+  const pairs = apart ? [] : stepPairs(steps), named = stepNames(steps, pairs);
+  const starts = new Set(pairs.map((pair) => pair.start));
+  return steps.flatMap((column, index) => {
+    if (starts.has(column)) return [];
+    const pair = pairs.find((item) => item.end === column);
+    return [{ name: named[index], column, ...(pair ? { start: pair.start } : {}) }];
+  });
 }
 
 /** Who opened or created a case ("Reporter", "Creator", "Ersteller"): the person of its first step. */
 const OPENER_STEM = /^(created?|opened?|raised|submitted|reported|logged|erstellt|angelegt|eroffnet|gemeldet)$/;
-const OPENER_NAME = /^(creator|reporter|requester|submitter|ersteller|erfasser|melder|angelegt von|erstellt von)$/;
+const OPENER_NAME = /^(creator|author|reporter|requester|submitter|ersteller|erfasser|melder|angelegt von|erstellt von)$/;
 /** Two stems for the same act: "approval" and "approved", "ship" and "shipped", "freigabe" and "freigegeben". */
 function sameAct(a: string, b: string): boolean {
   if (a === b) return true;
@@ -171,12 +233,17 @@ function sameAct(a: string, b: string): boolean {
   return common >= 4 && common >= Math.min(a.length, b.length) - 3 && !a.slice(common).includes(" ") && !b.slice(common).includes(" ");
 }
 
+/** Round LM-C62: a column of people, named with the step they did ("Picking Operator", "Mitarbeiter Drehen"). */
+const PERSON_WORD = /^(operator|user|worker|employee|staff|agent|clerk|nurse|doctor|surgeon|technician|person|mitarbeiter|bearbeiter|werker)$/;
+
 /**
  * Round LM-C60: the column holding who did each step, where the table has one: "opened_by" for "opened_at",
  * "Resolved By" for "Resolved", "Approved by" for "Approval Date", "Freigegeben von" for "Freigabe am"; for the step
  * that opens a case ("Created", "opened_at") also "Creator" or "Reporter". Null for a step with none.
  */
-export function stepByColumns(names: readonly string[], rows: readonly string[][], steps: readonly string[], skip: readonly string[] = []): Array<string | null> {
+export function stepByColumns(names: readonly string[], rows: readonly string[][], steps: readonly string[], skip: readonly string[] = [],
+  /** Round LM-C62: the steps read from a start and an end column, both by the same person ("Picked by"). */
+  pairs: readonly StepPair[] = stepPairs(steps)): Array<string | null> {
   const dated = new Set(names.filter((_, index) => {
     const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
     return values.length > 0 && values.filter(looksLikeDate).length >= values.length * 0.8;
@@ -188,22 +255,27 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
   for (const name of people) {
     const words = nameWords(name);
     if (words.length > 1 && words[words.length - 1] === "id" && words[words.length - 2] === "by") words.pop();
-    if (words.length < 2 || !/^(by|von|door|par|por)$/.test(words[words.length - 1])) continue;
-    const stem = words.slice(0, -1).filter((word, at) => !(at === 0 && PREFIX_WORD.test(word))).join(" ");
+    const last = words[words.length - 1], leading = words.length > 1 && !PERSON_WORD.test(last) && PERSON_WORD.test(words[0]);
+    if (words.length < 2 || !leading && !/^(by|von|door|par|por)$/.test(last) && !PERSON_WORD.test(last)) continue;
+    const stem = (leading ? words.slice(1) : words.slice(0, -1)).filter((word, at) => !(at === 0 && PREFIX_WORD.test(word))).join(" ");
     if (stem && !byStem.has(stem)) byStem.set(stem, name);
   }
   const taken = new Set<string>();
-  return steps.map((step) => {
+  const found = new Map<string, string | null>();
+  for (const step of steps) {
     // Round LM-C61: a dated entry names its author itself.
-    if (notes.has(step)) return step;
-    const stem = stepStem(step);
+    if (notes.has(step)) { found.set(step, step); continue; }
+    const pair = pairs.find((item) => item.start === step || item.end === step);
+    if (pair && found.has(pair.start === step ? pair.end : pair.start)) { found.set(step, found.get(pair.start === step ? pair.end : pair.start)!); continue; }
+    const stem = pair ? nameWords(pair.name).join(" ") : stepStem(step);
     const own = [...byStem].find(([by]) => sameAct(by, stem))?.[1];
     const opener = OPENER_STEM.test(stem) ? people.find((name) => OPENER_NAME.test(nameWords(name).join(" "))) : undefined;
-    const found = own ?? opener ?? null;
-    if (found === null || taken.has(found)) return null;
-    taken.add(found);
-    return found;
-  });
+    const by = own ?? opener ?? null;
+    if (by !== null && taken.has(by)) { found.set(step, null); continue; }
+    if (by !== null) taken.add(by);
+    found.set(step, by);
+  }
+  return steps.map((step) => found.get(step) ?? null);
 }
 
 /** How the table is read: the case column, the date columns read as steps, and the new columns' names. */
@@ -224,6 +296,9 @@ export interface MilestonePlan {
   /** Round LM-C60: with `by`, the resource picked for the other steps, and the new column of each step's resource. */
   resourceColumn?: string;
   resourceName?: string;
+  /** Round LM-C62: the start and end columns read as one step, and the new column of each step's start (also of work logged). */
+  pairs?: StepPair[];
+  startName?: string;
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -239,14 +314,19 @@ const freeName = (names: readonly string[], candidates: readonly string[]): stri
 /** The plan for the picked step columns, and the case column picked. */
 export function milestonePlan(names: readonly string[], columns: MilestoneColumns, steps: readonly string[], caseColumn = columns.caseColumn ?? "",
   /** Round LM-C60: who did each picked step (by its column's name), and the resource picked for the others. */
-  stepBy?: Readonly<Record<string, string>>, resourceColumn?: string): MilestonePlan {
+  stepBy?: Readonly<Record<string, string>>, resourceColumn?: string,
+  /** Round LM-C62: a step's start and end column read as two steps. */
+  apart = false): MilestonePlan {
   const stepName = freeName(names, ["Activity", "Step", "Milestone"]);
   const timeName = freeName([...names, stepName], ["Timestamp", "Step time", "Milestone date"]);
   const ordered = names.filter((name) => steps.includes(name));
   const by = ordered.map((step) => stepBy?.[step] && names.includes(stepBy[step]) ? stepBy[step] : null);
   const own = by.some((column) => column !== null)
     ? { by, resourceName: freeName([...names, stepName, timeName], ["Resource", "Step by", "Done by"]), ...(resourceColumn && names.includes(resourceColumn) ? { resourceColumn } : {}) } : {};
-  return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered), ...own };
+  const pairs = apart ? [] : stepPairs(ordered);
+  const timed = pairs.length > 0 || columns.dates.some((date) => date.work && ordered.includes(date.name));
+  const starts = timed ? { ...(pairs.length ? { pairs } : {}), startName: freeName([...names, stepName, timeName], ["Start", "Step start", "Started"]) } : {};
+  return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts };
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -272,32 +352,46 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const kept = header.map((_, index) => index).filter((index) => !skipped.has(index));
   const byAt = plan.by && plan.resourceName ? plan.by.map((name) => name === null ? -1 : header.indexOf(name)) : null;
   const otherAt = plan.resourceColumn ? header.indexOf(plan.resourceColumn) : -1;
-  const lines = [[...kept.map((index) => header[index]), plan.stepName, plan.timeName, ...(byAt ? [plan.resourceName!] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
+  // Round LM-C62: the start column of each step that has one, by its end column's place; a start is no step by itself.
+  const startOf = new Map((plan.pairs ?? []).map((pair) => [plan.steps.indexOf(pair.end), stepAt[plan.steps.indexOf(pair.start)]]));
+  const startOrders = new Set((plan.pairs ?? []).map((pair) => plan.steps.indexOf(pair.start)));
+  const lines = [[...kept.map((index) => header[index]), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps;
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
     const rest = kept.map((column) => cell(values[column] ?? "", delimiter)).join(delimiter);
-    const filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote }> => {
+    const filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string }> => {
+      if (startOrders.has(order)) return [];
       const text = (values[column] ?? "").trim();
+      const begun = startOf.get(order);
+      if (begun !== undefined) {
+        // A step started and not ended yet stands at its start, its duration not known.
+        const start = (values[begun] ?? "").trim();
+        return text === "" ? start === "" ? [] : [{ order, text: start }] : [{ order, text, ...(start ? { start } : {}) }];
+      }
       if (text === "") return [];
       // Round LM-C61: a cell of dated entries ("05/Mar/25 3:15 PM;ana;…") is a step for each, at its own time.
       const notes = datedNotes(text);
-      return notes.length ? notes.map((note) => ({ order, text: note.date, note })) : [{ order, text }];
+      return notes.length ? notes.map((note) => note.seconds === undefined ? { order, text: note.date, note }
+        // Round LM-C62: work logged ran from its date for the seconds it names.
+        : { order, text: laterTime(note.date, note.seconds, plan.dayFirst), note, start: note.date }) : [{ order, text }];
     });
     const times = filled.map((item) => changeTime(item.text, plan.dayFirst));
     const ordered = times.every(Number.isFinite)
-      ? filled.map((item, at) => ({ ...item, time: times[at] })).sort((a, b) => a.time - b.time || a.order - b.order)
+      ? filled.map((item, at) => ({ ...item, time: times[at] }))
+        // Round LM-C62: at the same time, a step that ended then goes before a moment (HubSpot's close date is the end of its last stage).
+        .sort((a, b) => a.time - b.time || Number(b.start !== undefined) - Number(a.start !== undefined) || a.order - b.order)
       : filled;
     const id = caseAt >= 0 ? (values[caseAt] ?? "").trim() : "";
     for (const item of ordered) {
-      const key = `${id}\u0000${item.order}\u0000${item.text}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
+      const key = `${id}\u0000${item.order}\u0000${item.text}${item.start ? `\u0000${item.start}` : ""}${item.note ? `\u0000${item.note.who}\u0000${item.note.text}` : ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
       const from = byAt ? byAt[item.order] : -1;
       const who = !byAt ? null : from >= 0 && from === stepAt[item.order] ? item.note?.who ?? "" : (values[from >= 0 ? from : otherAt] ?? "").trim();
-      lines.push(`${rest}${kept.length ? delimiter : ""}${cell(named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}`);
+      lines.push(`${rest}${kept.length ? delimiter : ""}${cell(named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}`);
     }
   }
   return lines.join("\n") + "\n";
@@ -312,29 +406,34 @@ export function fileWithMilestoneSteps(file: File, delimiter: string, plan: Mile
 /** What the picker says of the table read as steps. */
 export function milestoneText(columns: MilestoneColumns, steps: readonly string[],
   /** Round LM-C60: the column holding who did each step, and the resource picked for the others. */
-  stepBy: Readonly<Record<string, string>> = {}, resource?: string): string {
+  stepBy: Readonly<Record<string, string>> = {}, resource?: string, apart = false): string {
   const quoted = (items: readonly string[]) => items.map((name) => `“${name}”`).join(", ");
-  const named = stepNames(steps);
-  const listed = named.some((name, index) => name !== steps[index])
-    ? named.map((name, index) => name === steps[index] ? `“${name}”` : `“${name}” from “${steps[index]}”`).join(", ") : quoted(steps);
-  const noted = steps.filter((step) => columns.dates.some((date) => date.notes && date.name === step));
-  const own = steps.map((step, index) => !stepBy[step] ? "" : stepBy[step] === step ? `each “${named[index]}” by its author` : `“${named[index]}” by “${stepBy[step]}”`).filter(Boolean);
-  const others = steps.filter((step) => !stepBy[step]).length;
-  const notesText = noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own.` : "";
+  const units = stepUnits(steps, apart);
+  const listed = units.map((unit) => unit.start ? `“${unit.name}” from “${unit.start}” to “${unit.column}”` : unit.name === unit.column ? `“${unit.name}”` : `“${unit.name}” from “${unit.column}”`).join(", ");
+  const dateOf = (step: string) => columns.dates.find((date) => date.name === step);
+  const noted = steps.filter((step) => dateOf(step)?.notes && !dateOf(step)?.work), worked = steps.filter((step) => dateOf(step)?.work);
+  const own = units.map((unit) => { const by = stepBy[unit.column]; return !by ? "" : by === unit.column ? `each “${unit.name}” by its author` : `“${unit.name}” by “${by}”`; }).filter(Boolean);
+  const others = units.filter((unit) => !stepBy[unit.column]).length;
+  const pairText = units.some((unit) => unit.start) ? " A step with a start and an end is read as one step, so Timing shows how long it took; one not ended yet stands at its start." : "";
+  const notesText = pairText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own.` : "")
+    + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");
   const left = columns.dates.filter((date) => !steps.includes(date.name));
   const plans = left.filter((date) => date.why === "plan").map((date) => date.name);
   const last = left.filter((date) => date.why === "last").map((date) => date.name);
   const system = left.filter((date) => date.why === "system").map((date) => date.name);
   const entries = left.filter((date) => date.why === "notes").map((date) => date.name);
+  const birth = left.filter((date) => date.why === "birth").map((date) => date.name);
   const other = left.filter((date) => !date.why && !date.notes).map((date) => date.name);
   const kept = [
     ...(last.length ? [`${quoted(last)} (when the row last changed, no step)`] : []),
     ...(plans.length ? [`${quoted(plans)} (a plan or due date)`] : []),
     ...(system.length ? [`${quoted(system)} (the record's own dates, no step)`] : []),
     ...(entries.length ? [`${quoted(entries)} (dated entries: tick to read each as a step by its author)`] : []),
+    ...(birth.length ? [`${quoted(birth)} (a birthday, no step)`] : []),
     ...(other.length ? [quoted(other)] : []),
   ];
+  if (columns.lines) return `Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (columns.caseColumn === null) return `Each date filled in is read as a step named after its column, at that date (${listed}), in time order; a step at the same date in another row of the same case is read once.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   return `One row per case (${columns.caseColumn}): each date filled in is read as a step named after its column, at that date (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
 }

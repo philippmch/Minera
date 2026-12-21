@@ -138,6 +138,12 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   return guess;
 }
 
+/** Round LM-C62: the first column of people ("Deal owner", "Operator") in a table read as steps, whose resource the guesses above left out or took for the case. */
+export function peopleColumn(names: readonly string[], rows: readonly string[][], skip: readonly (string | undefined)[]): string | undefined {
+  return profile(names, rows).find(column => !skip.includes(column.name) && column.filled > 0 && column.distinct > 1 && column.numbers < column.filled * 0.5 && column.dates < column.filled * 0.5 &&
+    hinted(column.name, RESOURCE_HINT) && !/(^|[^a-z])by$/i.test(column.name))?.name;
+}
+
 /**
  * Whether a date column holds one value per case in the sampled rows: every
  * case with two events or more (at least two such cases) keeps its first value.
