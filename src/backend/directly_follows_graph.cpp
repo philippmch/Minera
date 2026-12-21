@@ -61,7 +61,12 @@ DirectlyFollowsGraph DirectlyFollowsGraph::from_frequencies(
 
 std::optional<std::size_t> DirectlyFollowsGraph::activity_id(
     std::string_view activity) const {
-  const auto it = activity_ids_.find(std::string(activity));
+  // The key is spelled in a buffer of the thread's own (round MC: a string
+  // allocated per lookup of a long name; the answer looks names up per
+  // deviation, constraint and edge).
+  thread_local std::string key;
+  key.assign(activity);
+  const auto it = activity_ids_.find(key);
   if (it == activity_ids_.end()) {
     return std::nullopt;
   }

@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MB (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–MC (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16707,6 +16707,96 @@ too), then the Inductive miner's fall-throughs; the decorations replay
 each net a second time (2 s of CPU on BPIC 2017; the checks' replay could
 hand them their firing sequences where options and logs agree); the
 answer is written on one thread (about 1.5 s).
+
+Round MC, the forty-ninth usability round: POWL and the Inductive
+miner's fall-throughs without copying the log per candidate
+(OCEL/performance line, beside LM-C35/LM-C36). MB's CI run 50724070754:
+see the round's memory note.
+
+After MB, POWL was the longest miner of a big open: BPIC 2017's
+applications spent 3.5-4.3 s in it on one thread (callgrind: 19.8 G
+instructions), most of them in the activity-concurrent fall-through,
+which projected the whole log for every candidate activity, counted its
+relations in `std::map`s of string pairs, and for a probe's loop built
+the do and redo logs it then threw away.
+
+- POWL's follow counts (`FollowCounter`) go into dense arrays by label
+  (pointer) id when the alphabet is small for the log
+  (`dense_pairs_fit`: at most 1,024 labels and labels squared within 16
+  per event plus 4,096), else into the maps as before; a label it was
+  not told about moves the counts into the maps (`to_sparse`). The
+  relations come out in the maps' order, so every later step reads what
+  it read.
+- The activity-concurrent fall-through counts the log once by variant
+  (`DenseVariants`) and probes each candidate by counting the log
+  without it (`relations_without`, the parent's eventually-follows pairs
+  kept as `relations_after_projection` kept them); only the candidate
+  that cuts is projected. A probe's loop answers without building its
+  do and redo logs where the slices' counts fit 64 bits
+  (`loop_slices_fit`); other logs take the old projected path.
+- The partial-order cut reads the relations `CutFactory::find` already
+  worked out; `discover_rec` no longer copies its log; activity-once and
+  the activity list compare labels by pointer (a flat table instead of
+  an unordered_set of strings).
+- The Inductive miner's activity-concurrent fall-through probes each
+  candidate on the DFG of the sublog without it (`count_local_dfg(log,
+  skip)`, ids in a table where they fit) and splits the log only for the
+  candidate that cuts (BPIC 2017: 3.5-4.1 -> 1.8-2.6 s in a driver).
+- The server's process map: the performance stage reads the map in place
+  when it keeps its own edges (a conditional copied it), the shown map's
+  frame edges are worked out beside the checks the answer waits for, and
+  the session takes the map by move. `DirectlyFollowsGraph::activity_id`
+  spells the key in a thread's buffer (0.48 s of allocations in the
+  answer).
+
+Same answers: fixture replay 2,673 unchanged; the 29 XES and 7 CSV test
+logs open alike on the base and new server (without run_id), and BPIC
+2017's applications, BPIC 2013 incidents and Road Traffic Fines too;
+POWL models (structural hash, four variants, two filter thresholds) equal
+on 149,392 random-log runs (19,877 distinct models) and the 28 test XES
+logs; Inductive models equal on 24,000 random-log runs under 8 settings
+and on the 28 test logs (the 8 that fail fail alike). Wide alphabets (300
+and 1,500 activities) give the same models no slower.
+
+Measured (fresh server per open, the app's form, three alternating runs
+on a quiet container; base = main at MB):
+- BPIC 2017 applications XES: 14.4-14.9 s -> 13.3-14.1 s, CPU 38.8-41.2
+  -> 36.2-39.6 s, peak 3.24-3.45 -> 3.24-3.33 GB, held 1.44 -> 1.48-1.53
+  GB. The wait for POWL after the other miners (1.45 s) is gone; the
+  replay block of the performance stage (5.4-6 s) is now what the open
+  waits for. (This container is slower than MB's: base was 10.8-11.2 s
+  there.) In a driver POWL alone went 3.5-4.3 -> 1.15-1.4 s.
+- BPIC 2013 incidents XES: 2.08-2.34 s -> 1.91-1.96 s, CPU 4.1-4.3 ->
+  3.6-3.9 s.
+- Road Traffic Fines CSV: 7.8-8.5 s -> 7.8-8.1 s, CPU 15.7-16.9 ->
+  15.5-16.0 s (its models are small; unchanged).
+
+Full build, ctest 833/834 under -j3 (`minera_server_cancellation_tests`
+timed its re-mine at 2.3 s against 1.3 s under the load and missed the
+decorations; it passed five runs alone), fixture replay 2,673 unchanged; no frontend
+change (vitest not rerun).
+
+Checks: `minera_review_mc_tests` (the dense, map and moved counts, the
+probes without a candidate against the projected log's relations, on 5
+hand-made and 600 random variant logs: planted bugs fail 407 and 94
+checks or crash; four pinned POWL models from random logs; activity ids
+looked up on four threads); `minera_server_review_mc_tests` (an XES and a
+CSV with start times under three budgets: side by side, two at a time and
+one after another answer alike, the map's edges are there and
+/api/dfg answers the same).
+
+Next round (MD): the replay block is now the open's longest stretch
+(BPIC 2017: decorations replay the four nets with
+`replay_token_trace_rows`' own options, 2.5 core-s of Replayer::replay
+plus ~2 s building rows and logs plus 2.3 s of token accounting, while
+the four checks replay the same nets through `check_conformance_replay` /
+`collect_replay_variants` (0.96 s) with the server's options: sharing
+firing sequences needs the two option sets matched first); the precision
+walk is serial (~2.3 s); the answer is written on one thread (~1.1 s);
+`TokenInteger`'s += is out of line (a header change); and
+`PowlNode::serialize` re-serializes a partial order's children per
+reference, exponential on deep models (not on a server path, but a
+driver hashing BPIC 2017's model ran 400 s).
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

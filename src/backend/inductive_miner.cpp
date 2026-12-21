@@ -181,43 +181,85 @@ thread_local const std::vector<char>* t_null_activities = nullptr;
 // Set while discover_process_tree_xes_frame mines a frame with gap activities.
 thread_local bool t_frame_gap_activities = false;
 
-LocalDfg build_local_dfg(const Sublog& log) {
+// The DFG of `log` without the activity `skip` (none when kNoSkip): the
+// log's own (build_local_dfg) or the one of its split's residual log
+// (split_activity(log, skip).second), counted from the log itself. The
+// residual's traces are the log's without the activity, merged where they
+// become equal (compress sums their counts), so every count is the same.
+// Round MC: the activities are marked in a table indexed by their ids and
+// each event finds its local id there (a node-based set filled and a hash
+// map read per event), and the activity-concurrent fall-through no longer
+// splits and compresses the log for each candidate it probes (most of the
+// Inductive miner's time on BPIC 2017's applications).
+constexpr ActId kNoSkip = std::numeric_limits<ActId>::max();
+
+LocalDfg count_local_dfg(const Sublog& log, ActId skip) {
   LocalDfg dfg;
-  std::set<ActId> activities;
-  for (const auto& wt : log) {
-    for (const ActId act : wt.activities) {
-      activities.insert(act);
+  // Ids are the log's activity numbers: a table up to the highest id, unless
+  // that is much larger than the log (a level of a wide log with few events
+  // of its own, or ids a caller made up), where the activities go through a
+  // set as before.
+  ActId top = 0;
+  std::size_t events = 0;
+  bool any = false;
+  for (const auto& wt : log)
+    for (const ActId act : wt.activities)
+      if (act != skip) {
+        top = std::max(top, act);
+        ++events;
+        any = true;
+      }
+  std::vector<std::size_t> local;
+  if (any && top < 4 * events + 1024) {
+    constexpr std::size_t kAbsent = std::numeric_limits<std::size_t>::max();
+    local.assign(top + 1, kAbsent);
+    for (const auto& wt : log)
+      for (const ActId act : wt.activities)
+        if (act != skip) local[act] = 0;
+    for (ActId act = 0; act <= top; ++act) {
+      if (local[act] == kAbsent) continue;
+      local[act] = dfg.to_global.size();
+      dfg.to_local.emplace(act, dfg.to_global.size());
+      dfg.to_global.push_back(act);
+    }
+  } else if (any) {
+    std::set<ActId> activities;
+    for (const auto& wt : log)
+      for (const ActId act : wt.activities)
+        if (act != skip) activities.insert(act);
+    for (const ActId act : activities) {
+      dfg.to_local.emplace(act, dfg.to_global.size());
+      dfg.to_global.push_back(act);
     }
   }
-  for (const ActId act : activities) {
-    dfg.to_local.emplace(act, dfg.to_global.size());
-    dfg.to_global.push_back(act);
-  }
+  const auto local_of = [&](ActId act) { return local.empty() ? dfg.to_local.at(act) : local[act]; };
 
   const std::size_t n = dfg.size();
   dfg.edge_count.assign(n, std::vector<std::uint64_t>(n, 0));
   dfg.start_count.assign(n, 0);
   dfg.end_count.assign(n, 0);
 
+  const auto counted = [](ActId act) {
+    return !t_null_activities || act >= t_null_activities->size() || !(*t_null_activities)[act];
+  };
   for (const auto& wt : log) {
-    if (wt.activities.empty()) {
-      continue;
+    ActId first = kNoSkip, last = kNoSkip;
+    for (const ActId act : wt.activities) {
+      if (act == skip) continue;
+      if (first == kNoSkip) first = act;
+      else dfg.edge_count[local_of(last)][local_of(act)] += wt.count;
+      last = act;
     }
-    const auto counted = [](ActId act) {
-      return !t_null_activities || act >= t_null_activities->size() || !(*t_null_activities)[act];
-    };
-    if (counted(wt.activities.front())) dfg.start_count[dfg.to_local.at(wt.activities.front())] += wt.count;
-    if (counted(wt.activities.back())) dfg.end_count[dfg.to_local.at(wt.activities.back())] += wt.count;
-    for (std::size_t i = 1; i < wt.activities.size(); ++i) {
-      const std::size_t a = dfg.to_local.at(wt.activities[i - 1]);
-      const std::size_t b = dfg.to_local.at(wt.activities[i]);
-      dfg.edge_count[a][b] += wt.count;
-    }
+    if (first == kNoSkip) continue;
+    if (counted(first)) dfg.start_count[local_of(first)] += wt.count;
+    if (counted(last)) dfg.end_count[local_of(last)] += wt.count;
   }
 
   apply_noise_filter(dfg, 0.0);
   return dfg;
 }
+
+LocalDfg build_local_dfg(const Sublog& log) { return count_local_dfg(log, kNoSkip); }
 
 LocalDfg build_local_dfg(const DirectlyFollowsGraph& graph) {
   LocalDfg dfg;
@@ -1292,9 +1334,8 @@ std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
             const std::size_t index =
                 next.fetch_add(1, std::memory_order_relaxed);
             if (index >= candidates.size()) return;
-            auto split = split_activity(log, candidates[index]);
             viable[index] =
-                has_normal_cut(build_local_dfg(split.second), options);
+                has_normal_cut(count_local_dfg(log, candidates[index]), options);
           }
         } catch (...) {
           errors[worker] = std::current_exception();
@@ -1319,8 +1360,9 @@ std::optional<ProcessTreeNode> ActivityConcurrentFallThrough::apply(
 
   for (const ActId candidate : candidates) {
     throw_if_cancelled(options.cancelled, "inductive discovery was cancelled");
+    // The residual's DFG, counted without splitting the log (round MC).
+    if (!has_normal_cut(count_local_dfg(log, candidate), options)) continue;
     auto [candidate_log, residual_log] = split_activity(log, candidate);
-    if (!has_normal_cut(build_local_dfg(residual_log), options)) continue;
     return make_node(
         ProcessTreeOperator::kParallel,
         {mine(candidate_log, f, options, labels),

@@ -7074,9 +7074,14 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
     // the process map's edges and their timings take its order.
     const auto frame_dfg_order = session_frame_dfg_order(active_source.get(), log);
+    // Round MC: the map is read in place when it keeps its own edges (the
+    // conditional copied it, every variant with it).
+    std::optional<minera::DirectlyFollowsGraph> performance_graph;
+    if (frame_dfg_order) performance_graph = minera::frame_dfg_graph(graph, log, *frame_dfg_order);
     const auto performance = minera::compute_performance_metrics(
-        log, frame_dfg_order ? minera::frame_dfg_graph(graph, log, *frame_dfg_order) : graph,
+        log, performance_graph ? *performance_graph : graph,
         dataframe_performance_source(active_source.get()), frame_dfg_order ? &*frame_dfg_order : nullptr);
+    performance_graph.reset();
     const auto variant_durations =
         minera::compute_variant_durations(log, graph);
     const auto resources = minera::discover_resource_network(log);
@@ -7141,6 +7146,15 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
         if (deviation.binary) graph.ensure_activity(deviation.second);
       }
     }
+    // Round MC: the process map is final here; its frame edges are worked
+    // out beside the checks and decorations the answer waits for (0.2 s of
+    // BPIC 2017's open on the answer's thread), any error taken where it was
+    // raised before, after theirs.
+    auto shown_graph_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
+                                      [&]() -> std::optional<minera::DirectlyFollowsGraph> {
+      if (!frame_dfg_order) return std::nullopt;
+      return minera::frame_dfg_graph(graph, log, *frame_dfg_order);
+    });
 
     if (!footprints_ready) footprints_ready.emplace(footprints_pending.get());
     const auto& footprints = *footprints_ready;
@@ -7192,8 +7206,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // log skeleton's off).
     const auto& declare_list_cases = declare_order ? declare_order : constraint_order;
     const minera::AnalysisDeclareCaseOrder declare_list_order(declare_list_cases ? &*declare_list_cases : nullptr);
+    const auto shown_graph = shown_graph_job.get();
     std::string body = minera::analysis_json(
-        dataset, log, frame_dfg_order ? minera::frame_dfg_graph(graph, log, *frame_dfg_order) : graph,
+        dataset, log, shown_graph ? *shown_graph : graph,
         &tree, &net, &heuristics, &conformance,
         &performance, &resources, &variant_durations, &eventually,
         /*decisions=*/nullptr, &petri_decoration,
@@ -7247,7 +7262,8 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }
     if (alpha_is_log) session->alpha_log_view = &log;
     else session->alpha_log = std::move(alpha_prepared);
-    session->graph = graph;
+    // Nothing reads the map after this (round MC: a copy of every variant).
+    session->graph = std::move(graph);
     session->nets.emplace("inductive", inductive_net);
     session->nets.emplace("alpha", net);
     session->nets.emplace("heuristic", heuristic_net);

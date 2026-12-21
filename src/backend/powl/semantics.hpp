@@ -377,4 +377,10 @@ class PowlSelectorRegistry {
   [[nodiscard]] static PowlNode discover(const VariantLog& log, State& state);
 };
 
+// Round MC: empty when, on `log`, the relations counted in arrays equal the
+// ones counted in maps, and each activity's remainder probed from the log
+// (its relations counted without the activity) equals the remainder
+// projected and counted; otherwise what differed (test_review_mc).
+[[nodiscard]] std::string fast_relations_disagreement(const VariantLog& log);
+
 }  // namespace minera::powl_detail

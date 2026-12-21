@@ -367,15 +367,42 @@ UVCL make_uvcl(const EventLog& log, const PowlDiscoveryOptions& options) {
 
 // The distinct activities of the log, sorted. Collected by label (a sorted
 // set of strings compared every event of every variant).
+// Round MC: the labels' addresses go into a flat open-addressing table (a
+// node-based set allocated and hashed per event).
 std::vector<std::string> activities(const UVCL& log) {
-  std::unordered_set<const std::string*> seen;
+  std::vector<const std::string*> slots(64, nullptr);
+  std::size_t used = 0;
+  const auto slot_of = [](const std::string* text, std::size_t mask) {
+    return static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(text) >> 4) * 0x9E3779B97F4A7C15ull >> 20) & mask;
+  };
+  const std::string* last = nullptr;
   for (const auto& [seq, count] : log) {
     (void)count;
-    for (const auto& activity : seq) seen.insert(activity.id());
+    for (const auto& activity : seq) {
+      const std::string* text = activity.id();
+      if (text == last) continue;
+      last = text;
+      std::size_t mask = slots.size() - 1;
+      std::size_t at = slot_of(text, mask);
+      while (slots[at] != nullptr && slots[at] != text) at = (at + 1) & mask;
+      if (slots[at] == text) continue;
+      slots[at] = text;
+      if (++used * 2 <= slots.size()) continue;
+      std::vector<const std::string*> grown(slots.size() * 2, nullptr);
+      mask = grown.size() - 1;
+      for (const auto* kept : slots) {
+        if (kept == nullptr) continue;
+        std::size_t to = slot_of(kept, mask);
+        while (grown[to] != nullptr) to = (to + 1) & mask;
+        grown[to] = kept;
+      }
+      slots.swap(grown);
+    }
   }
   std::vector<std::string> values;
-  values.reserve(seen.size());
-  for (const auto* text : seen) values.push_back(*text);
+  values.reserve(used);
+  for (const auto* text : slots)
+    if (text != nullptr) values.push_back(*text);
   std::sort(values.begin(), values.end());
   return values;
 }
@@ -416,24 +443,69 @@ struct Relations {
   std::map<std::string, std::set<std::string>> predecessors, successors;
 };
 
+// Whether arrays of a cell per pair of `labels` labels are worth it for a
+// log of `events` events: up to 1,024 labels (three arrays of 8 MiB at most,
+// besides a byte a pair for presence) and not many more cells than events,
+// so a level of a wide log with few events of its own keeps to maps.
+bool dense_pairs_fit(std::size_t labels, std::size_t events) {
+  return labels <= 1024 && labels * labels <= 16 * events + 4096;
+}
+
+std::size_t event_count(const UVCL& log) {
+  std::size_t events = 0;
+  for (const auto& [sequence, count] : log) {
+    (void)count;
+    events += sequence.size();
+  }
+  return events;
+}
+
 // Counts starts, ends and directly- (and eventually-) follows pairs of a
 // variant log by label, and writes them into a Relations' string maps once
 // at the end (round LB: a string-keyed map lookup per step, and per distinct
 // pair of each variant, was most of compute_relations' time). Overflow is
 // checked on every addition, as the string maps were.
+//
+// Round MC: labels get their ids from a flat table of label addresses, and
+// when the caller knows how many distinct labels the log holds the counts
+// are kept in arrays indexed by those ids instead of hash maps keyed by id
+// pairs (a hash lookup per step was half of POWL's time on BPIC 2017's
+// applications), so long as the arrays are not much larger than the log
+// (dense_pairs_fit). A pair or label counts as present once it was added
+// to, even by a count of zero, as in the maps. Should more labels turn up
+// than announced, the arrays move into the maps.
 class FollowCounter {
  public:
+  FollowCounter() = default;
+  explicit FollowCounter(std::size_t distinct_labels, std::size_t events) {
+    if (distinct_labels > 0 && dense_pairs_fit(distinct_labels, events)) {
+      dense_ = distinct_labels;
+      starts_d_.assign(dense_, 0);
+      ends_d_.assign(dense_, 0);
+      start_seen_.assign(dense_, 0);
+      end_seen_.assign(dense_, 0);
+      dfg_d_.assign(dense_ * dense_, 0);
+      dfg_seen_.assign(dense_ * dense_, 0);
+    }
+  }
+
   void add(const Sequence& seq, std::uint64_t count, bool eventually) {
     if (seq.empty()) return;
     ids_.resize(seq.size());
-    for (std::size_t i = 0; i < seq.size(); ++i) {
-      const auto [it, inserted] = id_of_.try_emplace(seq[i].id(), static_cast<std::uint32_t>(text_.size()));
-      if (inserted) text_.push_back(seq[i].id());
-      ids_[i] = it->second;
+    for (std::size_t i = 0; i < seq.size(); ++i) ids_[i] = id(seq[i].id());
+    if (dense_ != 0 && text_.size() > dense_) to_sparse();
+    if (dense_ != 0) {
+      add_dense(starts_d_[ids_.front()], start_seen_[ids_.front()], count);
+      add_dense(ends_d_[ids_.back()], end_seen_[ids_.back()], count);
+      for (std::size_t i = 1; i < ids_.size(); ++i) {
+        const std::size_t cell = ids_[i - 1] * dense_ + ids_[i];
+        add_dense(dfg_d_[cell], dfg_seen_[cell], count);
+      }
+    } else {
+      add_checked(starts_[ids_.front()], count);
+      add_checked(ends_[ids_.back()], count);
+      for (std::size_t i = 1; i < ids_.size(); ++i) add_checked(dfg_[key(ids_[i - 1], ids_[i])], count);
     }
-    add_checked(starts_[ids_.front()], count);
-    add_checked(ends_[ids_.back()], count);
-    for (std::size_t i = 1; i < ids_.size(); ++i) add_checked(dfg_[key(ids_[i - 1], ids_[i])], count);
     if (!eventually) return;
     // O(L*k) eventually-follows counting over local ids (k distinct labels
     // in this sequence), added once per distinct pair.
@@ -456,24 +528,55 @@ class FollowCounter {
       for (const std::uint32_t x : seen_) pairs_[x * k + id] += before_[x];
       if (before_[id]++ == 0) seen_.push_back(id);
     }
+    if (dense_ != 0 && efg_d_.empty()) {
+      efg_d_.assign(dense_ * dense_, 0);
+      trace_efg_d_.assign(dense_ * dense_, 0);
+      efg_seen_.assign(dense_ * dense_, 0);
+    }
     for (std::size_t x = 0; x < k; ++x)
       for (std::size_t y = 0; y < k; ++y) {
         const std::uint64_t n = pairs_[x * k + y];
         if (n == 0) continue;
         if (count != 0 && n > std::numeric_limits<std::uint64_t>::max() / count)
           throw std::overflow_error("POWL counter overflow");
-        const auto pair = key(names_[x], names_[y]);
-        add_checked(efg_[pair], n * count);
-        add_checked(trace_efg_[pair], count);
+        if (dense_ != 0) {
+          const std::size_t cell = names_[x] * dense_ + names_[y];
+          add_checked(efg_d_[cell], n * count);
+          add_checked(trace_efg_d_[cell], count);
+          efg_seen_[cell] = 1;
+        } else {
+          const auto pair = key(names_[x], names_[y]);
+          add_checked(efg_[pair], n * count);
+          add_checked(trace_efg_[pair], count);
+        }
       }
     for (const std::uint32_t id : names_) local_[id] = kNone;
   }
 
   void write(Relations& r, bool eventually) const {
+    const auto pair_text = [&](std::uint32_t a, std::uint32_t b) {
+      return std::pair<std::string, std::string>{*text_[a], *text_[b]};
+    };
+    if (dense_ != 0) {
+      const auto used = static_cast<std::uint32_t>(text_.size());
+      for (std::uint32_t a = 0; a < used; ++a) {
+        if (start_seen_[a]) r.starts.emplace(*text_[a], starts_d_[a]);
+        if (end_seen_[a]) r.ends.emplace(*text_[a], ends_d_[a]);
+      }
+      for (std::uint32_t a = 0; a < used; ++a)
+        for (std::uint32_t b = 0; b < used; ++b) {
+          const std::size_t cell = a * dense_ + b;
+          if (dfg_seen_[cell]) r.dfg.emplace(pair_text(a, b), dfg_d_[cell]);
+          if (!eventually || efg_seen_.empty() || !efg_seen_[cell]) continue;
+          r.efg.emplace(pair_text(a, b), efg_d_[cell]);
+          r.trace_efg.emplace(pair_text(a, b), trace_efg_d_[cell]);
+        }
+      return;
+    }
     for (const auto& [id, n] : starts_) r.starts.emplace(*text_[id], n);
     for (const auto& [id, n] : ends_) r.ends.emplace(*text_[id], n);
     const auto pair_of = [&](std::uint64_t k) {
-      return std::pair<std::string, std::string>{*text_[k >> 32], *text_[k & 0xffffffffu]};
+      return pair_text(static_cast<std::uint32_t>(k >> 32), static_cast<std::uint32_t>(k & 0xffffffffu));
     };
     for (const auto& [k, n] : dfg_) r.dfg.emplace(pair_of(k), n);
     if (!eventually) return;
@@ -485,20 +588,75 @@ class FollowCounter {
   static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
   static std::uint64_t key(std::uint32_t a, std::uint32_t b) { return (std::uint64_t{a} << 32) | b; }
 
-  std::unordered_map<const std::string*, std::uint32_t> id_of_;
+  static void add_dense(std::uint64_t& slot, char& seen, std::uint64_t count) {
+    add_checked(slot, count);
+    seen = 1;
+  }
+
+  // The id of a label's text, given in first-seen order.
+  std::uint32_t id(const std::string* text) {
+    if ((text_.size() + 1) * 2 > slots_.size()) grow();
+    const std::size_t mask = slots_.size() - 1;
+    for (std::size_t at = hash(text) & mask;; at = (at + 1) & mask) {
+      auto& slot = slots_[at];
+      if (slot.first == text) return slot.second;
+      if (slot.first == nullptr) {
+        slot = {text, static_cast<std::uint32_t>(text_.size())};
+        text_.push_back(text);
+        return slot.second;
+      }
+    }
+  }
+  static std::size_t hash(const std::string* text) {
+    return static_cast<std::size_t>((reinterpret_cast<std::uintptr_t>(text) >> 4) * 0x9E3779B97F4A7C15ull >> 20);
+  }
+  void grow() {
+    std::vector<std::pair<const std::string*, std::uint32_t>> old(std::max<std::size_t>(16, slots_.size() * 2));
+    old.swap(slots_);
+    const std::size_t mask = slots_.size() - 1;
+    for (const auto& entry : old) {
+      if (entry.first == nullptr) continue;
+      std::size_t at = hash(entry.first) & mask;
+      while (slots_[at].first != nullptr) at = (at + 1) & mask;
+      slots_[at] = entry;
+    }
+  }
+
+  // More labels than announced: the counts so far move into the maps.
+  void to_sparse() {
+    for (std::uint32_t a = 0; a < dense_; ++a) {
+      if (start_seen_[a]) starts_[a] = starts_d_[a];
+      if (end_seen_[a]) ends_[a] = ends_d_[a];
+      for (std::uint32_t b = 0; b < dense_; ++b) {
+        const std::size_t cell = a * dense_ + b;
+        if (dfg_seen_[cell]) dfg_[key(a, b)] = dfg_d_[cell];
+        if (!efg_seen_.empty() && efg_seen_[cell]) {
+          efg_[key(a, b)] = efg_d_[cell];
+          trace_efg_[key(a, b)] = trace_efg_d_[cell];
+        }
+      }
+    }
+    dense_ = 0;
+    starts_d_ = {}; ends_d_ = {}; dfg_d_ = {}; efg_d_ = {}; trace_efg_d_ = {};
+    start_seen_ = {}; end_seen_ = {}; dfg_seen_ = {}; efg_seen_ = {};
+  }
+
+  std::vector<std::pair<const std::string*, std::uint32_t>> slots_;
   std::vector<const std::string*> text_;
+  std::size_t dense_ = 0;
+  std::vector<std::uint64_t> starts_d_, ends_d_, dfg_d_, efg_d_, trace_efg_d_;
+  std::vector<char> start_seen_, end_seen_, dfg_seen_, efg_seen_;
   std::unordered_map<std::uint32_t, std::uint64_t> starts_, ends_;
   std::unordered_map<std::uint64_t, std::uint64_t> dfg_, efg_, trace_efg_;
   std::vector<std::uint32_t> ids_, local_ids_, local_, names_, seen_;
   std::vector<std::uint64_t> before_, pairs_;
 };
-
 // `acts`, when given, is activities(log), known to the caller.
 Relations compute_relations(const UVCL& log, const std::vector<std::string>* acts = nullptr) {
   Relations r;
   r.acts = acts ? *acts : activities(log);
   for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
-  FollowCounter counter;
+  FollowCounter counter(r.acts.size(), event_count(log));
   for (const auto& [seq, count] : log) {
     add_checked(r.trace_count, count);
     counter.add(seq, count, true);
@@ -1021,6 +1179,21 @@ std::optional<PowlNode> make_concurrency(const UVCL& log, State& s,
   return PowlNode::concurrency(std::move(children));
 }
 
+// Whether the loop cut's projection of `log` cannot overflow its counters:
+// a variant of n events gives at most n + 1 slices of its count, so the
+// counts of all slices together are at most the sum of count * (n + 1).
+bool loop_slices_fit(const UVCL& log) {
+  std::uint64_t total = 0;
+  for (const auto& [sequence, count] : log) {
+    const std::uint64_t slices = static_cast<std::uint64_t>(sequence.size()) + 1;
+    if (slices != 0 && count > std::numeric_limits<std::uint64_t>::max() / slices) return false;
+    const std::uint64_t weight = count * slices;
+    if (std::numeric_limits<std::uint64_t>::max() - total < weight) return false;
+    total += weight;
+  }
+  return true;
+}
+
 std::optional<PowlNode> make_loop(const UVCL& log, State& s,
                                   const Relations* precomputed = nullptr) {
   if (log.empty()) return std::nullopt;
@@ -1187,6 +1360,9 @@ std::optional<PowlNode> make_loop(const UVCL& log, State& s,
   }
   if (redo_activities.empty()) return std::nullopt;
 
+  // Probing, the projection only matters for its counters' overflow: when
+  // every slice's count fits (round MC), the cut exists without building it.
+  if (s.probe_only && loop_slices_fit(log)) return PowlNode::silent();
   UVCL do_log;
   UVCL redo_log;
   for (const auto& [sequence, count] : log) {
@@ -1561,8 +1737,12 @@ std::optional<DynamicOrderResult> dynamic_cluster_order(
   return generate(std::move(initial));
 }
 
-std::optional<PowlNode> make_po_impl(const UVCL& log, State& s) {
-  const auto r = compute_relations(log);
+// `precomputed`, when given, is compute_relations(log).
+std::optional<PowlNode> make_po_impl(const UVCL& log, State& s,
+                                     const Relations* precomputed = nullptr) {
+  std::optional<Relations> owned;
+  if (!precomputed) owned = compute_relations(log);
+  const Relations& r = precomputed ? *precomputed : *owned;
   const auto n = r.acts.size();
   if (n < 2) return std::nullopt;
   if (s.opts.variant == PowlDiscoveryVariant::kBruteForce && s.opts.brute_force_activity_limit && n > s.opts.brute_force_activity_limit)
@@ -1668,9 +1848,10 @@ std::optional<PowlNode> activity_once_fall_through(const UVCL& log,
   const auto acts = activities(log);
   for (const auto& candidate : acts) {
     bool exactly_once = true;
+    const powl_detail::Label label(candidate);
     for (const auto& [sequence, count] : log) {
       (void)count;
-      if (std::count(sequence.begin(), sequence.end(), candidate) != 1) {
+      if (std::count(sequence.begin(), sequence.end(), label) != 1) {
         exactly_once = false;
         break;
       }
@@ -1693,18 +1874,109 @@ std::optional<PowlNode> activity_once_fall_through(const UVCL& log,
 // same multiplicities), so they are taken from the parent; directly-follows,
 // starts, ends and the trace count are recomputed from the projected log in
 // the same order as compute_relations.
+void take_parent_eventually_follows(const Relations& parent, Relations& r);
+
 Relations relations_after_projection(const Relations& parent,
                                      const UVCL& projected,
                                      const std::vector<std::string>* acts = nullptr) {
   Relations r;
   r.acts = acts ? *acts : activities(projected);
   for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
-  FollowCounter counter;
+  FollowCounter counter(r.acts.size(), event_count(projected));
   for (const auto& [seq, count] : projected) {
     add_checked(r.trace_count, count);
     counter.add(seq, count, false);
   }
   counter.write(r, false);
+  take_parent_eventually_follows(parent, r);
+  return r;
+}
+
+// A variant log's sequences as positions in its sorted activities, one
+// array for all of them.
+struct DenseVariants {
+  std::vector<std::uint32_t> ids;
+  std::vector<std::size_t> ends;  // the end of each variant's ids
+  std::vector<std::uint64_t> counts;
+};
+
+DenseVariants dense_variants(const UVCL& log, const std::vector<std::string>& acts) {
+  std::unordered_map<const std::string*, std::uint32_t> position;
+  position.reserve(acts.size());
+  for (std::size_t i = 0; i < acts.size(); ++i)
+    position.emplace(powl_detail::Label(acts[i]).id(), static_cast<std::uint32_t>(i));
+  DenseVariants dense;
+  dense.ends.reserve(log.size());
+  dense.counts.reserve(log.size());
+  const std::string* last = nullptr;
+  std::uint32_t last_id = 0;
+  for (const auto& [sequence, count] : log) {
+    for (const auto& activity : sequence) {
+      if (activity.id() != last) {
+        last = activity.id();
+        last_id = position.at(last);
+      }
+      dense.ids.push_back(last_id);
+    }
+    dense.ends.push_back(dense.ids.size());
+    dense.counts.push_back(count);
+  }
+  return dense;
+}
+
+// relations_after_projection of a log projected without its activity
+// `acts[candidate]`, counted from the log itself (`log`, as dense_variants)
+// without building the projection (round MC: the activity-concurrent
+// fall-through projected the whole log once per candidate to probe it, most
+// of POWL's time on BPIC 2017's applications). The projection's variants
+// are the log's without the candidate, merged where they become equal;
+// merging sums their counts, so every count is the same.
+Relations relations_without(const Relations& parent, const DenseVariants& log,
+                            const std::vector<std::string>& acts, std::uint32_t candidate) {
+  Relations r;
+  r.acts.reserve(acts.size() - 1);
+  for (std::size_t i = 0; i < acts.size(); ++i)
+    if (i != candidate) r.acts.push_back(acts[i]);
+  for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
+  const std::size_t n = acts.size();
+  std::vector<std::uint64_t> starts(n, 0), ends(n, 0), dfg(n * n, 0);
+  std::vector<char> start_seen(n, 0), end_seen(n, 0), dfg_seen(n * n, 0);
+  std::size_t begin = 0;
+  for (std::size_t v = 0; v < log.ends.size(); ++v) {
+    const std::uint64_t count = log.counts[v];
+    add_checked(r.trace_count, count);
+    std::uint32_t previous = 0;
+    bool any = false;
+    for (std::size_t e = begin; e < log.ends[v]; ++e) {
+      const std::uint32_t id = log.ids[e];
+      if (id == candidate) continue;
+      if (!any) {
+        add_checked(starts[id], count);
+        start_seen[id] = 1;
+        any = true;
+      } else {
+        add_checked(dfg[previous * n + id], count);
+        dfg_seen[previous * n + id] = 1;
+      }
+      previous = id;
+    }
+    if (any) {
+      add_checked(ends[previous], count);
+      end_seen[previous] = 1;
+    }
+    begin = log.ends[v];
+  }
+  for (std::size_t a = 0; a < n; ++a) {
+    if (start_seen[a]) r.starts.emplace(acts[a], starts[a]);
+    if (end_seen[a]) r.ends.emplace(acts[a], ends[a]);
+    for (std::size_t b = 0; b < n; ++b)
+      if (dfg_seen[a * n + b]) r.dfg.emplace(std::pair<std::string, std::string>{acts[a], acts[b]}, dfg[a * n + b]);
+  }
+  take_parent_eventually_follows(parent, r);
+  return r;
+}
+
+void take_parent_eventually_follows(const Relations& parent, Relations& r) {
   const auto kept = [&](const std::string& activity) {
     return std::binary_search(r.acts.begin(), r.acts.end(), activity);
   };
@@ -1719,7 +1991,6 @@ Relations relations_after_projection(const Relations& parent,
     r.successors[p.first].insert(p.second);
     r.predecessors[p.second].insert(p.first);
   }
-  return r;
 }
 
 // `acts`, when given, is activities(log), known to the caller.
@@ -1738,6 +2009,22 @@ bool remainder_has_normal_cut(const UVCL& log, const State& state,
   return false;
 }
 
+// remainder_has_normal_cut of a remainder whose relations are known, probed
+// on `log`, the log it was projected from: probing, the four cuts read only
+// the relations (and whether the log is empty, which the projection keeps),
+// so long as the loop cut's slices fit its counters (loop_slices_fit(log),
+// which holds for the projection too).
+bool relations_have_normal_cut(const UVCL& log, const State& state, const Relations& relations) {
+  if (relations.acts.size() < 2) return false;
+  State probe = state;
+  probe.probe_only = true;
+  if (make_xor(log, probe, &relations)) return true;
+  if (make_sequence(log, probe, &relations)) return true;
+  if (make_concurrency(log, probe, &relations)) return true;
+  if (make_loop(log, probe, &relations)) return true;
+  return false;
+}
+
 std::optional<PowlNode> activity_concurrent_fall_through(const UVCL& log,
                                                          State& s) {
   const auto acts = activities(log);
@@ -1746,12 +2033,16 @@ std::optional<PowlNode> activity_concurrent_fall_through(const UVCL& log,
   // computing its relations directly, as it would without the shortcut.
   std::optional<Relations> parent;
   bool parent_tried = false;
-  for (const auto& candidate : acts) {
+  // Round MC: with the parent's relations each candidate's remainder is
+  // probed from the log itself and projected only once it has a cut.
+  bool from_log = false;
+  DenseVariants dense;
+  for (std::size_t index = 0; index < acts.size(); ++index) {
+    const auto& candidate = acts[index];
     if (s.cancelled) throw_if_cancelled(*s.cancelled, "POWL discovery was cancelled");
     std::set<std::string> rest(acts.begin(), acts.end());
     rest.erase(candidate);
     if (rest.empty()) continue;
-    const auto remainder = project(log, rest);
     if (!parent_tried && rest.size() >= 2) {
       parent_tried = true;
       try {
@@ -1759,7 +2050,20 @@ std::optional<PowlNode> activity_concurrent_fall_through(const UVCL& log,
       } catch (const std::overflow_error&) {
         parent.reset();
       }
+      // Counting a remainder from the log takes a cell per pair of
+      // activities; a wide log with few events projects as before.
+      from_log = parent && loop_slices_fit(log) && dense_pairs_fit(acts.size(), event_count(log));
+      if (from_log) dense = dense_variants(log, acts);
     }
+    if (from_log) {
+      if (!relations_have_normal_cut(log, s, relations_without(*parent, dense, acts, static_cast<std::uint32_t>(index))))
+        continue;
+      std::vector<PowlNode> children;
+      children.push_back(recurse(project(log, {candidate}), s));
+      children.push_back(recurse(project(log, rest), s));
+      return PowlNode::concurrency(std::move(children));
+    }
+    const auto remainder = project(log, rest);
     // The projection keeps every occurrence of the other activities, so its
     // activities are the log's but the candidate (round MB: two scans of
     // each remainder's events per candidate, a sixth of POWL's time on BPIC
@@ -1990,12 +2294,13 @@ std::optional<PowlNode> MaximalCutFactory::find(const VariantLog& log,
 
 std::optional<PowlNode> CutFactory::find(const VariantLog& log, State& state) {
   std::optional<PowlNode> cut;
+  // The cuts, and the partial-order cut after them, read the same relations
+  // of the same log (round MC: the partial-order cut counted them again).
+  const auto relations = compute_relations(log);
   switch (state.opts.variant) {
     case PowlDiscoveryVariant::kTree:
     case PowlDiscoveryVariant::kBruteForce:
     case PowlDiscoveryVariant::kMaximal: {
-      // The four cuts read the same relations of the same log.
-      const auto relations = compute_relations(log);
       cut = make_xor(log, state, &relations);
       if (!cut) cut = make_sequence(log, state, &relations);
       if (!cut) cut = make_concurrency(log, state, &relations);
@@ -2004,7 +2309,6 @@ std::optional<PowlNode> CutFactory::find(const VariantLog& log, State& state) {
     }
     case PowlDiscoveryVariant::kDynamicClustering:
     case PowlDiscoveryVariant::kDynamicClusteringPlain: {
-      const auto relations = compute_relations(log);
       cut = make_xor(log, state, &relations);
       if (!cut && !log.empty()) cut = make_loop(log, state, &relations);
       break;
@@ -2012,15 +2316,14 @@ std::optional<PowlNode> CutFactory::find(const VariantLog& log, State& state) {
   }
   if (cut) return cut;
 
+  // As the variant's factory (BruteForceCutFactory and the others) finds it:
+  // each sets the variant the state already has.
   switch (state.opts.variant) {
     case PowlDiscoveryVariant::kBruteForce:
-      return BruteForceCutFactory::find(log, state);
     case PowlDiscoveryVariant::kMaximal:
-      return MaximalCutFactory::find(log, state);
     case PowlDiscoveryVariant::kDynamicClustering:
-      return DynamicClusteringFrequencyCutFactory::find(log, state);
     case PowlDiscoveryVariant::kDynamicClusteringPlain:
-      return DynamicClusteringCutFactory::find(log, state);
+      return make_po_impl(log, state, &relations);
     case PowlDiscoveryVariant::kTree:
       return std::nullopt;
   }
@@ -2148,6 +2451,61 @@ PowlNode PowlSelectorRegistry::discover(const VariantLog& log, State& state) {
   return PowlNode::silent();
 }
 
+
+// Round MC's check (test_review_mc): the fast forms against the plain ones.
+std::string fast_relations_disagreement(const VariantLog& log) {
+  const auto same = [](const Relations& a, const Relations& b) {
+    return a.acts == b.acts && a.dfg == b.dfg && a.efg == b.efg && a.trace_efg == b.trace_efg &&
+           a.trace_count == b.trace_count && a.starts == b.starts && a.ends == b.ends &&
+           a.predecessors == b.predecessors && a.successors == b.successors;
+  };
+  // The distinct labels, as a node-based set gives them.
+  std::set<std::string> labels;
+  for (const auto& [sequence, count] : log) {
+    (void)count;
+    for (const auto& activity : sequence) labels.insert(activity.str());
+  }
+  const auto acts = activities(log);
+  if (acts != std::vector<std::string>(labels.begin(), labels.end())) return "activities";
+  // Counted in arrays, in the maps, and moved from too small arrays into the maps.
+  const auto counted = [&](std::size_t announced) {
+    Relations r;
+    r.acts = acts;
+    for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
+    FollowCounter counter(announced, event_count(log));
+    for (const auto& [seq, count] : log) {
+      add_checked(r.trace_count, count);
+      counter.add(seq, count, true);
+    }
+    counter.write(r, true);
+    for (const auto& [pair, count] : r.efg) {
+      (void)count;
+      r.successors[pair.first].insert(pair.second);
+      r.predecessors[pair.second].insert(pair.first);
+    }
+    return r;
+  };
+  const auto parent = compute_relations(log);
+  if (!same(parent, counted(0))) return "relations counted in maps";
+  if (acts.size() > 1 && !same(parent, counted(acts.size() / 2))) return "relations moved into maps";
+  if (acts.size() < 3) return {};
+  const auto dense = dense_variants(log, acts);
+  for (std::size_t index = 0; index < acts.size(); ++index) {
+    std::set<std::string> rest(acts.begin(), acts.end());
+    rest.erase(acts[index]);
+    const auto projected = project(log, rest);
+    const std::vector<std::string> rest_acts(rest.begin(), rest.end());
+    const auto from_log = relations_without(parent, dense, acts, static_cast<std::uint32_t>(index));
+    if (!same(from_log, relations_after_projection(parent, projected, &rest_acts)))
+      return "relations without " + acts[index];
+    if (!same(from_log, compute_relations(projected))) return "relations of the projection without " + acts[index];
+    State state;
+    if (loop_slices_fit(log) &&
+        relations_have_normal_cut(log, state, from_log) != remainder_has_normal_cut(projected, state, nullptr, &rest_acts))
+      return "probe without " + acts[index];
+  }
+  return {};
+}
 }  // namespace powl_detail
 
 namespace {
@@ -2157,15 +2515,19 @@ PowlNode discover_rec(const UVCL& raw, State& s) {
   if (++s.depth > 512) throw std::runtime_error("POWL recursion did not terminate");
   auto finish = [&](PowlNode n) { --s.depth; return n; };
   if (raw.empty()) return finish(powl_detail::BaseCaseFactory::empty());
-  UVCL log = raw;
+  // Read in place (round MC: each level copied its log, and copied it again
+  // to split off empty traces it did not have).
+  const UVCL& log = raw;
   if (powl_detail::EmptyLogBaseCase::detects(log))
     return finish(powl_detail::BaseCaseFactory::empty());
   const auto acts0 = activities(log);
   if (acts0.empty()) return finish(powl_detail::BaseCaseFactory::empty());
-  const auto empty_split = powl_detail::EmptyTraceFallThrough::split(log);
-  if (empty_split.has_empty() && !empty_split.nonempty.empty()) {
-    return finish(PowlNode::xor_node(
-        {PowlNode::silent(), recurse(empty_split.nonempty, s)}));
+  // EmptyTraceFallThrough::split, its non-empty traces taken only when used.
+  if (const auto weights = powl_detail::BaseCase::inspect(log);
+      weights.has_empty() && !weights.all_empty()) {
+    const auto nonempty = without_empty(log);
+    if (!nonempty.empty())
+      return finish(PowlNode::xor_node({PowlNode::silent(), recurse(nonempty, s)}));
   }
   if (const auto base = powl_detail::SingleActivityBaseCase::resolve(log))
     return finish(std::move(*base));
