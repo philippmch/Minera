@@ -16771,9 +16771,12 @@ on a quiet container; base = main at MB):
 - Road Traffic Fines CSV: 7.8-8.5 s -> 7.8-8.1 s, CPU 15.7-16.9 ->
   15.5-16.0 s (its models are small; unchanged).
 
-Full build, ctest 833/834 under -j3 (`minera_server_cancellation_tests`
-timed its re-mine at 2.3 s against 1.3 s under the load and missed the
-decorations; it passed five runs alone), fixture replay 2,673 unchanged; no frontend
+Full build, ctest 833/834 under -j3: `minera_server_cancellation_tests`
+timed its re-mine at 2.3 s against 1.3 s under the load and opened its
+"decorations" window after the given-up mine had answered, as on MB's
+Linux CI (50724070754: 2.0 s against 1.2). It now re-mines twice and
+places both windows by the quickest mine; it passes alone and three
+copies at once beside two busy loops, fixture replay 2,673 unchanged; no frontend
 change (vitest not rerun).
 
 Checks: `minera_review_mc_tests` (the dense, map and moved counts, the

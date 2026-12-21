@@ -214,17 +214,25 @@ int main(int argc, char** argv) {
       // it is timed on its own: waits taken from the first mine let the
       // decorations end before the measured window (round LW: a flaky
       // "still computing" on CI once mines got faster).
-      const auto remine_started = std::chrono::steady_clock::now();
-      const auto remined = client.Post("/api/mine", items);
-      const auto remine_ms = static_cast<int>(
-          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remine_started).count());
-      check(remined && remined->status == 200, "mine the log again: " + describe(remined));
+      // Round MC: twice, the quickest taken. On a busy runner one re-mine
+      // took 2.0 s and the given-up mine under a second (MB's CI: the window
+      // at a slow re-mine's middle came after the mine had answered).
+      int remine_ms = 0;
+      for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto remine_started = std::chrono::steady_clock::now();
+        const auto remined = client.Post("/api/mine", items);
+        const auto took = static_cast<int>(
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - remine_started).count());
+        check(remined && remined->status == 200, "mine the log again: " + describe(remined));
+        remine_ms = attempt == 0 ? took : std::min(remine_ms, took);
+      }
       std::cout << "mine " << mine_ms << " ms, again " << remine_ms << " ms\n";
+      const int quickest_ms = std::min(mine_ms, remine_ms);
       disconnect_stops(server, port, "mining, early", "/api/mine", mine_body, multipart_type,
-                       std::max(100, std::min(mine_ms, remine_ms) / 5));
+                       std::max(100, quickest_ms / 5));
       // The 0.4 s window around the middle of the mine.
       disconnect_stops(server, port, "mining, decorations", "/api/mine", mine_body, multipart_type,
-                       std::max(100, remine_ms / 2 - 200));
+                       std::max(100, quickest_ms / 2 - 200));
       r = client.Get("/api/version");
       check(r && r->status == 200, "the server answers after the disconnects: " + describe(r));
       // The first mine's session still serves.
