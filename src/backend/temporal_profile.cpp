@@ -28,6 +28,8 @@
 #include "minera/log_conversion.hpp"
 #include "minera/timestamp.hpp"
 #include "business_hours.hpp"
+#include "parallel_parts.hpp"
+#include "temporal_conformance_detail.hpp"
 #include "exact_stdev.hpp"
 #include "dataframe_frame_in_place.hpp"
 #include "frame_cells.hpp"
@@ -38,6 +40,20 @@
 #include "xes_frame_activity.hpp"
 
 namespace minera {
+namespace detail {
+namespace {
+std::atomic<std::size_t> g_temporal_conformance_traces_per_thread{kTemporalConformanceTracesPerThread};
+}  // namespace
+
+std::size_t temporal_conformance_traces_per_thread() noexcept {
+  return g_temporal_conformance_traces_per_thread.load(std::memory_order_relaxed);
+}
+
+void set_temporal_conformance_traces_per_thread(std::size_t traces) noexcept {
+  g_temporal_conformance_traces_per_thread.store(traces == 0 ? 1 : traces, std::memory_order_relaxed);
+}
+}  // namespace detail
+
 namespace {
 
 constexpr double kWeekSeconds = 7.0 * 86400.0;
@@ -1712,19 +1728,54 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
       options.target_start_timestamp_attribute);
 
   TemporalConformanceResult result;
-  result.reserve(log.traces.size());
   const bool exact = timedelta && !options.use_business_hours;
   const auto exact_instant = [&](const Event& event, const std::string& attribute) {
     const auto* value = selected_event_value(event, attribute, "timestamp");
     return value == nullptr ? std::nullopt : parse_timestamp_exact(*value);
   };
-  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+  // Round MF: each event's activity, instants and profile name are worked
+  // out at most once (the same calls, made lazily in the same order, so the
+  // first error is the one the pairwise walk met), the pair is looked up by
+  // the names' positions in the profile, and a big log's traces are walked
+  // in parts on up to four threads (the first trace's error is raised).
+  std::unordered_map<std::string_view, std::uint32_t> profile_names;
+  for (const auto& [names, entry] : profile_lookup) {
+    (void)entry;
+    profile_names.try_emplace(names.first, static_cast<std::uint32_t>(profile_names.size()));
+    profile_names.try_emplace(names.second, static_cast<std::uint32_t>(profile_names.size()));
+  }
+  const std::size_t name_count = profile_names.size();
+  constexpr std::size_t kTableNames = 1024;
+  std::vector<const TemporalProfileEntry*> pair_table;
+  std::unordered_map<std::uint64_t, const TemporalProfileEntry*> pair_map;
+  if (name_count <= kTableNames) pair_table.assign(name_count * name_count, nullptr);
+  for (const auto& [names, entry] : profile_lookup) {
+    const std::uint64_t source = profile_names.at(names.first), target = profile_names.at(names.second);
+    if (name_count <= kTableNames) pair_table[source * name_count + target] = entry;
+    else pair_map.emplace((source << 32) | target, entry);
+  }
+  const auto pair_entry = [&](std::uint32_t source, std::uint32_t target) -> const TemporalProfileEntry* {
+    if (name_count <= kTableNames) return pair_table[static_cast<std::size_t>(source) * name_count + target];
+    const auto found = pair_map.find((static_cast<std::uint64_t>(source) << 32) | target);
+    return found == pair_map.end() ? nullptr : found->second;
+  };
+  constexpr std::uint32_t kNoName = std::numeric_limits<std::uint32_t>::max();
+  const bool same_instants = source_attribute == target_attribute;
+  // A lazily worked-out value of one event: unset until first asked.
+  struct Instant {
+    bool known = false;
+    std::optional<double> value;
+  };
+  struct Activity {
+    bool known = false;
+    const std::string* value = nullptr;
+    std::uint32_t name = kNoName;
+  };
+  const auto conform_trace = [&](std::size_t t, std::vector<TemporalDeviation>& deviations) {
     const auto& trace = log.traces[t];
-    const auto* rank = ranks && t < ranks->size() && (*ranks)[t].size() == trace.events.size()
-                           ? &(*ranks)[t] : nullptr;
-    const auto* order = orders && t < orders->size() && (*orders)[t].size() == trace.events.size()
-                            ? &(*orders)[t] : rank;
-    std::vector<TemporalDeviation> deviations;
+    const std::size_t size = trace.events.size();
+    const auto* rank = ranks && t < ranks->size() && (*ranks)[t].size() == size ? &(*ranks)[t] : nullptr;
+    const auto* order = orders && t < orders->size() && (*orders)[t].size() == size ? &(*orders)[t] : rank;
     // On a Polars frame (whole_seconds) the deviations follow the order of
     // the pair frame's join with the profile: by the later row's index, then
     // the earlier row's, or first by the profile's entry when the pair frame
@@ -1738,30 +1789,58 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
         exact_targets.push_back(exact_instant(event, target_attribute));
       }
     }
-    for (std::size_t i = 0; i + (rank ? 0 : 1) < trace.events.size(); ++i) {
-      const auto source_time =
-          event_instant(trace.events[i], source_attribute, "",
-                        options.strict_attributes, !timedelta);
+    std::vector<Activity> activities(size);
+    std::vector<Instant> source_times(size), source_locals, target_locals;
+    std::vector<Instant> target_times_own;
+    if (!same_instants) target_times_own.resize(size);
+    auto& target_times = same_instants ? source_times : target_times_own;
+    if (options.use_business_hours) {
+      source_locals.resize(size);
+      if (!same_instants) target_locals.resize(size);
+    }
+    auto& target_local_memo = same_instants ? source_locals : target_locals;
+    const auto activity_of = [&](std::size_t k) -> const Activity& {
+      auto& memo = activities[k];
+      if (!memo.known) {
+        memo.value = selected_event_value(trace.events[k], options.activity_attribute, "activity");
+        if (memo.value == nullptr && options.strict_attributes)
+          throw std::invalid_argument("temporal profile: selected activity attribute is missing");
+        if (memo.value != nullptr)
+          if (const auto found = profile_names.find(*memo.value); found != profile_names.end()) memo.name = found->second;
+        memo.known = true;
+      }
+      return memo;
+    };
+    const auto instant_of = [&](std::vector<Instant>& memo, std::size_t k, const std::string& attribute) {
+      if (!memo[k].known) {
+        memo[k].value = event_instant(trace.events[k], attribute, "", options.strict_attributes, !timedelta);
+        memo[k].known = true;
+      }
+      return memo[k].value;
+    };
+    const auto local_of = [&](std::vector<Instant>& memo, std::size_t k, const std::string& attribute) {
+      if (!memo[k].known) {
+        memo[k].value = event_local_instant(trace.events[k], attribute, "", options.strict_attributes, utc_clock);
+        memo[k].known = true;
+      }
+      return memo[k].value;
+    };
+    for (std::size_t i = 0; i + (rank ? 0 : 1) < size; ++i) {
+      const auto source_time = instant_of(source_times, i, source_attribute);
       if (!source_time) continue;
-      const auto source_activity = event_activity(trace.events[i], options);
-      if (!source_activity) continue;
+      const auto& source_activity = activity_of(i);
+      if (source_activity.value == nullptr) continue;
       const auto source_local =
-          options.use_business_hours
-              ? event_local_instant(trace.events[i], source_attribute, "",
-                                    options.strict_attributes, utc_clock)
-              : source_time;
+          options.use_business_hours ? local_of(source_locals, i, source_attribute) : source_time;
       if (!source_local) continue;
-      for (std::size_t j = rank ? 0 : i + 1; j < trace.events.size(); ++j) {
+      for (std::size_t j = rank ? 0 : i + 1; j < size; ++j) {
         if (rank && (*rank)[j] <= (*rank)[i]) continue;
-        const auto target_activity = event_activity(trace.events[j], options);
-        if (!target_activity) continue;
-        const auto entry_it = profile_lookup.find(
-            {*source_activity, *target_activity});
-        if (entry_it == profile_lookup.end()) continue;
-        const auto* entry = entry_it->second;
-        const auto target_time =
-            event_instant(trace.events[j], target_attribute, "",
-                          options.strict_attributes, !timedelta);
+        const auto& target_activity = activity_of(j);
+        if (target_activity.value == nullptr) continue;
+        if (source_activity.name == kNoName || target_activity.name == kNoName) continue;
+        const auto* entry = pair_entry(source_activity.name, target_activity.name);
+        if (entry == nullptr) continue;
+        const auto target_time = instant_of(target_times, j, target_attribute);
         if (!target_time) continue;
         if (exact && exact_sources[i] && exact_targets[j]
                 ? std::tie(exact_targets[j]->seconds, exact_targets[j]->nanoseconds) <
@@ -1769,10 +1848,7 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
                 : *target_time < *source_time)
           continue;
         const auto target_local =
-            options.use_business_hours
-                ? event_local_instant(trace.events[j], target_attribute, "",
-                                      options.strict_attributes, utc_clock)
-                : target_time;
+            options.use_business_hours ? local_of(target_local_memo, j, target_attribute) : target_time;
         if (!target_local) continue;
         // Polars measures the flow with Duration.total_seconds(), whole
         // seconds (round FV); the gap is never negative here.
@@ -1796,25 +1872,30 @@ TemporalConformanceResult conform_log(const EventLog& log, const TemporalProfile
           distance = difference / entry->standard_deviation_seconds;
         }
         if (!(distance > options.zeta)) continue;
-        deviations.push_back({trace.case_id, *source_activity,
-                              *target_activity, duration, distance, sentinel});
+        deviations.push_back({trace.case_id, *source_activity.value,
+                              *target_activity.value, duration, distance, sentinel});
         if (whole_seconds && rank)
-          pair_ranks.emplace_back(profile_major ? profile_positions.at({*source_activity, *target_activity}) : 0,
+          pair_ranks.emplace_back(profile_major ? profile_positions.at({*source_activity.value, *target_activity.value}) : 0,
                                   (*order)[j], (*order)[i]);
       }
     }
     if (whole_seconds && rank && deviations.size() > 1) {
-      std::vector<std::size_t> order(deviations.size());
-      std::iota(order.begin(), order.end(), std::size_t{0});
-      std::stable_sort(order.begin(), order.end(),
+      std::vector<std::size_t> sorted_at(deviations.size());
+      std::iota(sorted_at.begin(), sorted_at.end(), std::size_t{0});
+      std::stable_sort(sorted_at.begin(), sorted_at.end(),
                        [&](std::size_t left, std::size_t right) { return pair_ranks[left] < pair_ranks[right]; });
       std::vector<TemporalDeviation> sorted;
       sorted.reserve(deviations.size());
-      for (const auto at : order) sorted.push_back(std::move(deviations[at]));
+      for (const auto at : sorted_at) sorted.push_back(std::move(deviations[at]));
       deviations = std::move(sorted);
     }
-    result.push_back(std::move(deviations));
-  }
+  };
+  result.resize(log.traces.size());
+  const bool literal_activity = literal_activity_key_flag();
+  detail::in_parallel_parts(log.traces.size(), detail::temporal_conformance_traces_per_thread(), [&](std::size_t begin, std::size_t end) {
+    const LiteralActivityKeyScope literal(literal_activity);
+    for (std::size_t t = begin; t < end; ++t) conform_trace(t, result[t]);
+  });
   return result;
 }
 

@@ -34,4 +34,12 @@ namespace minera::detail {
                                                          const EventLog& prepared,
                                                          const InductiveMinerOptions& options);
 
+// discover_process_tree(EventDataView(log), options) when `prepared` is
+// prepare_inductive_event_log(log, options) (or the log itself where that
+// preparation changes nothing): the tree, without preparing again (round
+// MF: the Process models view prepared BPIC 2017's applications twice, once
+// for the tree and once for its answer, 2.1 s of a 4 s request).
+[[nodiscard]] ProcessTree discover_process_tree_view_prepared(const EventLog& prepared,
+                                                              const InductiveMinerOptions& options);
+
 }  // namespace minera::detail

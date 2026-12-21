@@ -51,10 +51,27 @@ export async function discoverTemporalPairs(sourceId: string, signal?: AbortSign
 
 /** Checks the open log against a profile; zeta is how many standard deviations count as unusual. */
 export async function checkTemporalProfile(sourceId: string, profile: ProfileTuple[], zeta: number, signal?: AbortSignal): Promise<TemporalConformanceDeviation[][]> {
-  const value = await behaviorRequest({ family: "temporal_conformance", source_id: sourceId, temporal_zeta: String(zeta) }, JSON.stringify(profile), signal);
+  const value = await behaviorRequest({ family: "temporal_conformance", source_id: sourceId, temporal_zeta: String(zeta), conformance_only: "true" }, JSON.stringify(profile), signal);
   const conformance = value.conformance;
   if (!record(conformance) || !Array.isArray(conformance.traces)) throw new Error("The timing check came back incomplete.");
-  return conformance.traces as TemporalConformanceDeviation[][];
+  return Array.isArray(conformance.pairs) ? expandCompactConformance(conformance.pairs, conformance.traces) : conformance.traces as TemporalConformanceDeviation[][];
+}
+
+/**
+ * The deviations of the server's compact answer (conformance_only=true): each
+ * pair once, each trace as [case id, pair, elapsed seconds, distance, pair, ...].
+ */
+export function expandCompactConformance(pairs: readonly unknown[], traces: readonly unknown[]): TemporalConformanceDeviation[][] {
+  return traces.map((trace) => {
+    if (!Array.isArray(trace) || trace.length < 4) return [];
+    const caseId = String(trace[0]), deviations: TemporalConformanceDeviation[] = [];
+    for (let at = 1; at + 2 < trace.length; at += 3) {
+      const pair = pairs[Number(trace[at])];
+      if (!Array.isArray(pair)) throw new Error("The timing check came back incomplete.");
+      deviations.push({ case_id: caseId, source: String(pair[0]), target: String(pair[1]), elapsed_seconds: Number(trace[at + 1]), standard_deviation_distance: Number(trace[at + 2]) });
+    }
+    return deviations;
+  });
 }
 
 export function sortPairs(pairs: readonly TemporalPair[], order: PairOrder, query = ""): TemporalPair[] {

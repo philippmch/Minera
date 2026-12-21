@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–ME (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–MF (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16987,6 +16987,94 @@ transition system beside the temporal profile); session_frame_dfg_order
 takes 0.65 s on the request thread; write_case_results_by_reference
 allocates a string per case; the rest of the answer (trace summary,
 variants, maps) is still one thread.
+
+Round MF, the fifty-second usability round: the views a big log opens on
+answer sooner (OCEL/performance line, beside LM-C51). ME's CI run
+50798235322: see the round's memory note.
+
+This round walked BPIC 2017's applications, BPIC 2012 and Road Traffic Fines
+through every view of the app (Playwright, each view's requests timed until
+the page settled) instead of the opening alone. BPIC 2017: the Behavior view
+took 12 s (its timing check 8.9 s and a 150 MB answer), Process models 5 s
+(an Inductive discovery of 4 s), Clustering 4 s, the dotted chart 2.8 s
+(none of it a request); every other view settled within about a second.
+
+- Behavior view, "Unusual timing": the temporal profile conformance
+  (`conform_log`) walked every pair of events of a case, and for each pair
+  parsed the target's time from its text again, copied both activity names
+  and looked the pair up in a map of string pairs (4.4 s on one thread).
+  Each event's activity, times and position among the profile's names are
+  now worked out once, lazily and in the order the walk asked for them (so
+  the first error raised is the same), the pair found in a table of those
+  positions, and a big log's traces checked in parts of 2,000 on up to four
+  threads (the first trace's error raised; the literal `activity` key
+  scope carried to each thread). 4.4 -> 0.4 CPU-s.
+- The app's check asks for `conformance_only=true` (`/api/analyze-behavior`,
+  temporal_conformance only; true or false, anything else refused): the
+  answer then leaves out the log's analysis and the native copy of the
+  deviations, and writes the deviations compactly
+  (`detail::temporal_conformance_compact_json`: each pair once under
+  "pairs", each trace as [case id, pair, elapsed, distance, ...], the
+  numbers as the full form writes them; a trace naming two cases falls
+  back to the full form, which the app still reads). BPIC 2017: 8.3 s and
+  150 MB -> 0.5 s and 16.6 MB, the same 398,193 deviations. Without the
+  field the answer is unchanged.
+- Process models view: the Inductive discovery prepared the session's log
+  twice (once inside `discover_process_tree` for the tree and once for the
+  answer, a full copy of every event each time, 2.1 s with the frees). It
+  now prepares it once, and not at all when the preparation would change
+  nothing (`detail::inductive_event_log_is_prepared`, as the opening mine
+  does since MB); the tree comes from
+  `detail::discover_process_tree_view_prepared`. 3.9 -> 1.3 s, the same
+  answer. XES frame sessions and POWL keep their own paths.
+- Dotted chart of more than 20,000 events: the dots were drawn into a
+  canvas and encoded as a PNG data URL for an SVG <image> (toDataURL: 2 s
+  on BPIC 2017, on every change of colour or focus, with the page frozen).
+  The canvas now sits in the plot itself (a foreignObject), so nothing is
+  encoded; pointer handling is the SVG's as before.
+
+Same answers: the 33 test logs (all but 05_bpic2017) opened on the base and
+new server, then the temporal profile and its conformance on the log,
+frame and Polars variants at two zetas, strict and lenient, and the
+Inductive discovery (IM, IMf, IMd, and keyed by org:resource on the
+smaller logs): 27 XES logs, 7 CSV logs and Road Traffic's CSV, 0 differ
+(running-example-transformed.csv is refused alike by both; Road Traffic's
+Polars-variant check exhausts memory on both servers, as before the round:
+not the app's path, an MG lead). BPIC 2017's whole answers compared for the
+check (full form) and the discovery.
+
+Measured (BPIC 2017 applications, the app's requests, while a build ran
+on three cores):
+- Behavior view 12 -> 2.8 s (timing check 8.3 -> 0.6 s).
+- Process models view 5 -> 2.3 s (Inductive discovery 3.9 -> 1.2 s).
+- Dotted chart: the 2 s of PNG encoding on the main thread, on every
+  change of colour or focus, is gone; the view settled in 2.8 -> 2.5 s in
+  the walk (the rest, drawing 1.2 million dots and laying out, not looked
+  at yet: an MG lead).
+
+Full build; ctest 854/854; fixture replay 2,673 unchanged; vitest 11,575/11,575, tsc clean. ME's Windows CI failure was its own pins (numbers spelled with "%a", which MSVC writes with all thirteen hex digits); LM-C54 fixed it while this round ran.
+
+Checks: `minera_review_mf_tests` (the conformance on 48 random logs, some
+with labels or times missing or unreadable and an unreadable second time
+key, read as a log, a table and a lazy table under eight settings
+(strict/lenient, business hours, zetas, a start key, the `activity` key
+literal or not) and with profiles holding zero-deviation, unknown and
+invalid entries, pinned from ME's build with -DMF_PRINT_PINS; the same in
+parts of one trace as in one pass, and on a 9,000-trace log; the compact
+form written exactly, a trace naming two cases, an invalid deviation; the
+view-prepared tree vs `discover_process_tree(EventDataView(log))` on 80
+random logs under eight miner settings), `minera_server_review_mf_tests`
+(conformance_only true/false/refused, the compact answer naming the same
+deviations, the Inductive discovery twice and keyed by another column),
+`tests/usability-mf.test.ts`.
+
+Next round (MG): Clustering is now the slowest view on big logs (BPIC 2017
+3.2 s, Road Traffic 5.2 s: `log_to_features` builds a Python scalar per cell
+of every column to type it, `frame_set_numeric` 5.5 CPU-s on Road
+Traffic); the Behavior view's temporal profile request (1.2 s: the
+profile 0.7 s, then the whole log's analysis JSON the view reads only the
+pair counts of); the Timing view's spectrum (0.85 s); the open's leads from
+ME (replay block, reading on one core, session_frame_dfg_order 0.65 s).
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

@@ -1619,6 +1619,13 @@ main p, main li, main summary { overflow-wrap: break-word; }
   border-radius: 3px;
 }
 
+/* Round MF: a large chart's dots, drawn straight into a canvas inside the plot. */
+.dotted-raster {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .dotted-axis {
   display: flex;
   justify-content: space-between;

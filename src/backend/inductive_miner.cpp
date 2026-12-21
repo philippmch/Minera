@@ -3227,6 +3227,12 @@ ProcessTree detail::discover_process_tree_prepared(const EventLog& event_log,
   return discover_from_event_log(prepared, options);
 }
 
+ProcessTree detail::discover_process_tree_view_prepared(const EventLog& prepared,
+                                                        const InductiveMinerOptions& options) {
+  validate_options(options);
+  return discover_from_event_log(prepared, options);
+}
+
 ProcessTree discover_process_tree(const DirectlyFollowsGraph& graph,
                                   const InductiveMinerOptions& options) {
   validate_options(options);

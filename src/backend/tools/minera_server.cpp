@@ -87,6 +87,7 @@
 #include "../dfg_legacy_objects.hpp"
 #include "../xes_frame_checks.hpp"
 #include "../root_cause_trace_key.hpp"
+#include "../temporal_conformance_detail.hpp"
 #include "../polars_sort.hpp"
 #include "../pandas_diagnostics_frame.hpp"
 #include "minera/dataframe_validation.hpp"
@@ -10259,7 +10260,7 @@ void handle_behavior_analysis(const httplib::Request& request,
     std::set<std::string> allowed = {"family", "source_id", "variant", "include_traces"};
     if (temporal) {
       allowed.insert({"temporal_activity_attribute", "temporal_case_id_attribute", "temporal_source_timestamp_attribute", "temporal_target_timestamp_attribute", "temporal_business_hours", "temporal_business_hour_slots", "temporal_strict_attributes"});
-      if (conform) allowed.insert({"temporal_profile_json", "temporal_zeta"});
+      if (conform) allowed.insert({"temporal_profile_json", "temporal_zeta", "conformance_only"});
     } else if (family == "minimum_self_distance")
       allowed.insert({"minimum_self_distance_activity_key", "minimum_self_distance_case_id_key"});
     else
@@ -10269,6 +10270,16 @@ void handle_behavior_analysis(const httplib::Request& request,
       if (!allowed.contains(key)) throw std::invalid_argument("unknown behavior analysis parameter: " + key);
     }
     analysis_include_traces(request);  // rejects an invalid value before any work
+    // Round MF: the app's timing check reads the deviations alone; with
+    // conformance_only=true the answer leaves out the log's analysis and the
+    // native copy of the deviations (BPIC 2017: 150 MB -> 13 MB) and writes
+    // them compactly (detail::temporal_conformance_compact_json).
+    bool conformance_only = false;
+    if (request.has_param("conformance_only")) {
+      const auto value = request.get_param_value("conformance_only");
+      if (value != "true" && value != "false") throw std::invalid_argument("conformance_only expects true or false");
+      conformance_only = value == "true";
+    }
     auto variant = request.has_param("variant") ? request.get_param_value("variant") : (family == "correlation" ? "classic" : "log");
     if (family == "correlation" && variant != "classic" && variant != "classic_split" && variant != "trace_based")
       throw std::invalid_argument("correlation variant expects classic, classic_split, or trace_based");
@@ -10296,7 +10307,7 @@ void handle_behavior_analysis(const httplib::Request& request,
           adapter == "dataframe" ? minera::EventDataKind::kEventTable : minera::EventDataKind::kLazyEventTable;
       return cached_source_view(*session,kind);
     };
-    auto graph = session->log_ready ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
+    auto graph = session->log_ready && !conformance_only ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
     std::optional<minera::TemporalProfile> profile;
     std::optional<minera::MinimumSelfDistances> distances;
     std::optional<minera::CorrelationVariantsAnalysis> correlations;
@@ -10494,7 +10505,7 @@ void handle_behavior_analysis(const httplib::Request& request,
       minera::register_correlation_activities(graph, *correlations);
     }
     std::string result = "null", result_error;
-    if (session->log_ready) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); result = minera::analysis_json(
+    if (session->log_ready && !conformance_only) try { const minera::OmitAnalysisTraces omit_traces(!analysis_include_traces(request)); result = minera::analysis_json(
       /* dataset */ session->dataset,
       /* event_log */ require_prepared_log(*session),
       /* graph */ graph,
@@ -10552,12 +10563,16 @@ void handle_behavior_analysis(const httplib::Request& request,
       ",\"dataset\":" + quote(session->dataset) + ",\"source\":{\"case_count\":" + (session->log_ready ? std::to_string(require_prepared_log(*session).trace_count()) : std::string("null")) + ",\"event_count\":" + (session->active_source && checked_table_rows(*session->active_source) ? std::to_string(*checked_table_rows(*session->active_source)) : session->log_ready ? std::to_string(require_prepared_log(*session).event_count()) : std::string("null")) + "},\"input_origin\":\"cached_source_log_conversion\",\"result\":" + result;
     std::string native_result = "null";
     if (profile) native_result = minera::serialize_active_source_temporal_profile_json(*profile);
-    if (conformance) native_result = minera::serialize_active_source_temporal_conformance_json(*conformance);
+    if (conformance) native_result = conformance_only ? "null" : minera::serialize_active_source_temporal_conformance_json(*conformance);
     if (distances) native_result = minera::serialize_active_source_distances_json(*distances);
     if (correlations) native_result = minera::serialize_active_source_correlation_json(*correlations);
     body += ",\"native_result\":" + native_result + ",\"result_error\":" + (result_error.empty() ? "null" : quote(result_error));
     if (profile) body += ",\"profile\":" + minera::temporal_profile_json(*profile);
-    if (conformance) body += ",\"conformance\":" + minera::temporal_conformance_json(*conformance);
+    if (conformance) {
+      std::optional<std::string> compact;
+      if (conformance_only) compact = minera::detail::temporal_conformance_compact_json(*conformance);
+      body += ",\"conformance\":" + (compact ? std::move(*compact) : minera::temporal_conformance_json(*conformance));
+    }
     response.set_content(body + '}', "application/json");
   } catch (const std::exception& error) { response.status = 400; response.set_content(error_json(error.what()), "application/json"); }
 }
@@ -11221,16 +11236,32 @@ void handle_structured_discovery(const httplib::Request& request,
   overlay_cached_source_selectors(request,session,params);
   std::optional<minera::ProcessTree> tree;
   std::optional<minera::PowlNode> powl;
-  minera::EventLog discovery_log;
+  minera::EventLog discovery_log_owned;
+  // The log the model was discovered from: discovery_log_owned, or the
+  // session's own log where preparing it changes nothing.
+  const minera::EventLog* discovery_log_shared = nullptr;
   minera::PetriNet net;
   std::string variant, activity;
   if (family == "inductive") {
     // An XES upload's frame with its gaps, as pm4py reads it (round FY).
     const bool xes_frame = xes_frame_session(session);
-    tree = xes_frame ? minera::discover_process_tree_xes_frame(session_selected_view(session), params.inductive)
-                     : minera::discover_process_tree(session_selected_view(session), params.inductive);
-    discovery_log = xes_frame ? minera::prepare_inductive_event_log_xes_frame(session_selected_view(session), params.inductive)
-                              : minera::prepare_inductive_event_log(session_selected_view(session), params.inductive);
+    const auto view = session_selected_view(session);
+    if (!xes_frame && view.kind() == minera::EventDataKind::kEventLog) {
+      // Prepared once, and not at all where the preparation would change
+      // nothing (round MF): the tree and the answer read the same log.
+      // Invalid options are not "prepared"; the preparation raises them.
+      if (minera::detail::inductive_event_log_is_prepared(*view.log(), params.inductive))
+        discovery_log_shared = view.log();
+      else
+        discovery_log_owned = minera::prepare_inductive_event_log(*view.log(), params.inductive);
+      tree = minera::detail::discover_process_tree_view_prepared(
+          discovery_log_shared ? *discovery_log_shared : discovery_log_owned, params.inductive);
+    } else {
+      tree = xes_frame ? minera::discover_process_tree_xes_frame(view, params.inductive)
+                       : minera::discover_process_tree(view, params.inductive);
+      discovery_log_owned = xes_frame ? minera::prepare_inductive_event_log_xes_frame(view, params.inductive)
+                                      : minera::prepare_inductive_event_log(view, params.inductive);
+    }
     const auto conversion = minera::parse_process_tree_petri_net_variant(
         request.has_param("discovery_tree_variant") ? request.get_param_value("discovery_tree_variant") : "standard");
     net = minera::to_petri_net(*tree, conversion);
@@ -11244,11 +11275,11 @@ void handle_structured_discovery(const httplib::Request& request,
       const bool xes_frame = xes_frame_session(session);
       powl = xes_frame ? minera::discover_powl_xes_frame(session_selected_view(session), params.powl)
                        : minera::discover_powl(session_selected_view(session), params.powl);
-      discovery_log = xes_frame ? minera::normalize_powl_event_log_xes_frame(session_selected_view(session), params.powl)
-                                : minera::normalize_powl_event_log(session_selected_view(session), params.powl);
+      discovery_log_owned = xes_frame ? minera::normalize_powl_event_log_xes_frame(session_selected_view(session), params.powl)
+                                      : minera::normalize_powl_event_log(session_selected_view(session), params.powl);
     } else {
       powl = minera::discover_powl(require_prepared_log(session), params.powl);
-      discovery_log = minera::normalize_powl_event_log(require_prepared_log(session), params.powl);
+      discovery_log_owned = minera::normalize_powl_event_log(require_prepared_log(session), params.powl);
     }
     net = minera::to_petri_net(*powl);
     switch (params.powl.variant) {
@@ -11260,6 +11291,7 @@ void handle_structured_discovery(const httplib::Request& request,
     }
     activity = params.powl.activity_key;
   }
+  const minera::EventLog& discovery_log = discovery_log_shared ? *discovery_log_shared : discovery_log_owned;
   auto graph = minera::discover_directly_follows_graph(discovery_log);
   for (const auto& name : net.activities()) graph.ensure_activity(name);
   std::optional<minera::OmitAnalysisTraces> omit_traces(std::in_place, !include_traces);

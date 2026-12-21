@@ -11,6 +11,7 @@
 #include "root_cause_trace_key.hpp"
 #include "sized_output.hpp"
 #include "analysis_json_sections.hpp"
+#include "temporal_conformance_detail.hpp"
 
 #include <new>
 #include <algorithm>
@@ -8695,6 +8696,62 @@ std::string temporal_conformance_json(
   out << "]}";
   return out.str();
 }
+
+namespace detail {
+
+std::optional<std::string> temporal_conformance_compact_json(const TemporalConformanceResult& result) {
+  std::size_t deviation_count = 0;
+  std::unordered_map<std::string_view, std::unordered_map<std::string_view, std::size_t>> pair_at;
+  std::vector<std::pair<std::string_view, std::string_view>> pairs;
+  for (const auto& trace : result) {
+    for (const auto& deviation : trace) {
+      if (!std::isfinite(deviation.elapsed_seconds) ||
+          !std::isfinite(deviation.standard_deviation_distance) ||
+          deviation.elapsed_seconds < 0.0 ||
+          deviation.standard_deviation_distance < 0.0) {
+        throw std::invalid_argument(
+            "temporal conformance contains an invalid deviation");
+      }
+      if (deviation.case_id != trace.front().case_id) return std::nullopt;
+      if (pair_at[deviation.source].try_emplace(deviation.target, pairs.size()).second)
+        pairs.emplace_back(deviation.source, deviation.target);
+      ++deviation_count;
+    }
+  }
+  std::ostringstream out;
+  out << "{\"family\":\"TEMPORAL_PROFILE_CONFORMANCE\",\"trace_count\":"
+      << result.size() << ",\"deviation_count\":" << deviation_count
+      << ",\"pairs\":[";
+  for (std::size_t at = 0; at < pairs.size(); ++at) {
+    if (at) out << ',';
+    out << '[';
+    write_json_string(out, pairs[at].first);
+    out << ',';
+    write_json_string(out, pairs[at].second);
+    out << ']';
+  }
+  out << "],\"traces\":[";
+  for (std::size_t trace_index = 0; trace_index < result.size(); ++trace_index) {
+    if (trace_index) out << ',';
+    out << '[';
+    const auto& trace = result[trace_index];
+    if (!trace.empty()) write_json_string(out, trace.front().case_id);
+    for (const auto& deviation : trace) {
+      out << ',' << pair_at.find(deviation.source)->second.find(deviation.target)->second << ','
+          << std::setprecision(17) << deviation.elapsed_seconds << ',';
+      // A zero-variance pair scores the reference's integer sys.maxsize.
+      if (deviation.zero_variance_sentinel)
+        out << "9223372036854775807";
+      else
+        out << std::setprecision(17) << deviation.standard_deviation_distance;
+    }
+    out << ']';
+  }
+  out << "]}";
+  return out.str();
+}
+
+}  // namespace detail
 
 std::string footprint_json(const Footprint& footprint,
                            const DirectlyFollowsGraph& graph) {

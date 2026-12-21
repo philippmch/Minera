@@ -85,21 +85,24 @@ function dottedGeometry(chart: DottedChart, relative = false) {
 }
 
 /**
- * The dots of a large chart as a PNG data URL: undefined while it is drawn,
- * null when this browser could not draw it.
+ * The dots of a large chart, drawn into the chart's own canvas: undefined
+ * while they are drawn, true once drawn, null when this browser could not
+ * draw them. Round MF: the canvas sits in the chart itself instead of being
+ * encoded as a PNG for an <image> (toDataURL held the page for 2 s on BPIC
+ * 2017's applications, on every change of colour or focus).
  */
-function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | null, focus: number | null, keys: Int32Array | null = null, relative = false): string | null | undefined {
-  const [image, setImage] = useState<{ chart: DottedChart; palette: DottedPalette; focus: number | null; relative: boolean; url: string | null } | null>(null);
+function useDottedRaster(canvasRef: { readonly current: HTMLCanvasElement | null }, chart: DottedChart | null, palette: DottedPalette | null, focus: number | null, keys: Int32Array | null = null, relative = false): boolean | null | undefined {
+  const [drawn, setDrawn] = useState<{ chart: DottedChart; palette: DottedPalette; focus: number | null; relative: boolean; ok: boolean } | null>(null);
   useEffect(() => {
-    if (!chart || !palette || typeof document === "undefined") return;
+    const canvas = canvasRef.current;
+    if (!chart || !palette || !canvas) return;
     const { height, at, y } = dottedGeometry(chart, relative);
     const scale = 2;
-    const canvas = document.createElement("canvas");
     canvas.width = WIDTH * scale;
     canvas.height = Math.ceil(height * scale);
     const context = canvas.getContext("2d");
-    if (!context) { setImage({ chart, palette, focus, relative, url: null }); return; }
-    context.scale(scale, scale);
+    if (!context) { setDrawn({ chart, palette, focus, relative, ok: false }); return; }
+    context.setTransform(scale, 0, 0, scale, 0, 0);
     context.globalAlpha = DOT_OPACITY;
     // One path per colour: hundreds of thousands of separate fills are slow.
     // Muted dots first, so the focused step draws on top.
@@ -121,11 +124,9 @@ function useDottedRaster(chart: DottedChart | null, palette: DottedPalette | nul
       }
       context.fill();
     }
-    let url: string | null;
-    try { url = canvas.toDataURL("image/png"); } catch { url = null; }
-    setImage({ chart, palette, focus, relative, url });
-  }, [chart, palette, focus, keys, relative]);
-  return chart && image?.chart === chart && image.palette === palette && image.focus === focus && image.relative === relative ? image.url : undefined;
+    setDrawn({ chart, palette, focus, relative, ok: true });
+  }, [canvasRef, chart, palette, focus, keys, relative]);
+  return chart && drawn?.chart === chart && drawn.palette === palette && drawn.focus === focus && drawn.relative === relative ? drawn.ok || null : undefined;
 }
 
 /**
@@ -217,7 +218,8 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   const [focus, setFocus] = useState<number | null>(null);
   useEffect(() => setFocus(null), [traces, colorBy]);
   const raster = chart.events.length > DOTTED_SVG_LIMIT;
-  const image = useDottedRaster(raster ? chart : null, palette, focus, coloring.keys, relative);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const image = useDottedRaster(canvasRef, raster ? chart : null, palette, focus, coloring.keys, relative);
   // Round LM-C6: a press and drag across the dots picks a time frame (shares of the plot's width).
   const [picked, setPicked] = useState<readonly [number, number] | null>(null);
   const dragging = useRef(false);
@@ -403,7 +405,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         onPointerLeave={() => setHoverRow(null)}
       >
         {raster
-          ? image && <image href={image} x={0} y={0} width={WIDTH} height={height} preserveAspectRatio="none" />
+          ? <foreignObject x={0} y={0} width={WIDTH} height={height}><canvas ref={canvasRef} className="dotted-raster" /></foreignObject>
           : drawOrder.map((i) => {
               const event = chart.events[i];
               return (
