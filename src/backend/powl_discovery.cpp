@@ -441,6 +441,10 @@ struct Relations {
   std::uint64_t trace_count = 0;
   std::map<std::string, std::uint64_t> starts, ends;
   std::map<std::string, std::set<std::string>> predecessors, successors;
+  // The directly-follows pairs as positions in `acts`, ascending, in place
+  // of `dfg` when set: a probe's relations (relations_without), which only
+  // the four cuts read (dfg_edges).
+  std::optional<std::vector<std::pair<std::size_t, std::size_t>>> probe_edges;
 };
 
 // Whether arrays of a cell per pair of `labels` labels are worth it for a
@@ -821,13 +825,22 @@ struct DenseIds {
   }
 };
 
+// The directly-follows pairs by position, in the order of r.dfg.
+std::vector<std::pair<std::size_t, std::size_t>> dfg_edges(const Relations& r, const DenseIds& ids) {
+  if (r.probe_edges) return *r.probe_edges;
+  std::vector<std::pair<std::size_t, std::size_t>> edges;
+  edges.reserve(r.dfg.size());
+  for (const auto& [edge, count] : r.dfg) {
+    (void)count;
+    edges.emplace_back(ids(edge.first), ids(edge.second));
+  }
+  return edges;
+}
+
 std::vector<char> dense_dfg(const Relations& r, const DenseIds& ids) {
   const auto n = r.acts.size();
   std::vector<char> m(n * n, 0);
-  for (const auto& [edge, count] : r.dfg) {
-    (void)count;
-    m[ids(edge.first) * n + ids(edge.second)] = 1;
-  }
+  for (const auto& [a, b] : dfg_edges(r, ids)) m[a * n + b] = 1;
   return m;
 }
 
@@ -962,15 +975,8 @@ std::optional<PowlNode> make_sequence(const UVCL& log, State& s,
                        std::size_t column) {
     return ((rows[row * words + column / 64] >> (column % 64)) & 1u) != 0;
   };
-  std::vector<std::pair<std::size_t, std::size_t>> edges;
-  edges.reserve(r.dfg.size());
-  for (const auto& [edge, count] : r.dfg) {
-    (void)count;
-    const auto a = ids(edge.first);
-    const auto b = ids(edge.second);
-    edges.emplace_back(a, b);
-    reach[a * words + b / 64] |= std::uint64_t{1} << (b % 64);
-  }
+  const auto edges = dfg_edges(r, ids);
+  for (const auto& [a, b] : edges) reach[a * words + b / 64] |= std::uint64_t{1} << (b % 64);
   for (std::size_t k = 0; k < n; ++k)
     for (std::size_t i = 0; i < n; ++i)
       if (bit(reach, i, k))
@@ -1200,165 +1206,65 @@ std::optional<PowlNode> make_loop(const UVCL& log, State& s,
   std::optional<Relations> owned;
   if (!precomputed) owned = compute_relations(log);
   const Relations& relations = precomputed ? *precomputed : *owned;
-  if (relations.dfg.empty()) return std::nullopt;
+  if (relations.probe_edges ? relations.probe_edges->empty() : relations.dfg.empty()) return std::nullopt;
 
-  std::set<std::string> starts;
-  std::set<std::string> ends;
+  // Round MI: on activity numbers. The groups were sets of labels, looked up
+  // in the pair map by name for every two activities and every pair for
+  // every activity: two thirds of POWL's time on a log of 400 steps.
+  const DenseIds ids(relations);
+  const std::size_t n = relations.acts.size();
+  std::vector<char> is_start(n, 0), is_end(n, 0);
   for (const auto& [activity, count] : relations.starts) {
     (void)count;
-    starts.insert(activity);
+    is_start[ids(activity)] = 1;
   }
   for (const auto& [activity, count] : relations.ends) {
     (void)count;
-    ends.insert(activity);
+    is_end[ids(activity)] = 1;
   }
-  std::set<std::string> boundary = starts;
-  boundary.insert(ends.begin(), ends.end());
+  const auto edges = dfg_edges(relations, ids);
 
   // The do group starts with all boundary activities. Remove those nodes and
   // their incident edges before finding weakly connected redo components.
-  std::vector<std::set<std::string>> groups;
-  groups.push_back(boundary);
-  std::set<std::string> remaining;
-  for (const auto& activity : relations.acts)
-    if (boundary.count(activity) == 0) remaining.insert(activity);
-  while (!remaining.empty()) {
-    const auto root = *remaining.begin();
-    remaining.erase(remaining.begin());
-    std::set<std::string> component{root};
-    std::vector<std::string> pending{root};
-    while (!pending.empty()) {
-      const auto activity = pending.back();
-      pending.pop_back();
-      for (auto it = remaining.begin(); it != remaining.end();) {
-        if (!has(relations.dfg, activity, *it) &&
-            !has(relations.dfg, *it, activity)) {
-          ++it;
-          continue;
-        }
-        component.insert(*it);
-        pending.push_back(*it);
-        it = remaining.erase(it);
-      }
-    }
-    groups.push_back(std::move(component));
-  }
-
-  const auto group_index = [&](const std::string& activity) {
-    for (std::size_t index = 0; index < groups.size(); ++index)
-      if (groups[index].count(activity) != 0) return index;
-    return groups.size();
-  };
-  const auto merge_groups_into_do = [&](const std::string& left,
-                                        const std::string& right) {
-    const auto left_index = group_index(left);
-    const auto right_index = group_index(right);
-    if (left_index == groups.size() || right_index == groups.size() ||
-        left_index == right_index)
-      return;
-    std::set<std::string> merged = groups[left_index];
-    merged.insert(groups[right_index].begin(), groups[right_index].end());
-    const auto high = std::max(left_index, right_index);
-    const auto low = std::min(left_index, right_index);
-    groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(high));
-    groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(low));
-    groups.insert(groups.begin(), std::move(merged));
+  const auto boundary = [&](std::size_t a) { return is_start[a] || is_end[a]; };
+  UnionFind uf(n);
+  for (const auto& [a, b] : edges)
+    if (!boundary(a) && !boundary(b)) uf.unite(a, b);
+  // By component root: the component was absorbed into the do group.
+  std::vector<char> absorbed(n, 0);
+  const auto absorb = [&](std::size_t a) {
+    if (!boundary(a)) absorbed[uf.find(a)] = 1;
   };
 
   // A non-terminal start and a non-initial end expose adjacent components that
   // must be absorbed into the do group before completeness is checked.
-  for (const auto& start : starts) {
-    if (ends.count(start) != 0) continue;
-    for (const auto& [edge, count] : relations.dfg) {
-      (void)count;
-      if (edge.first == start)
-        merge_groups_into_do(edge.first, edge.second);
-    }
-  }
-  for (const auto& end : ends) {
-    if (starts.count(end) != 0) continue;
-    for (const auto& [edge, count] : relations.dfg) {
-      (void)count;
-      if (edge.second == end)
-        merge_groups_into_do(edge.first, edge.second);
-    }
+  for (const auto& [a, b] : edges) {
+    if (is_start[a] && !is_end[a]) absorb(b);
+    if (is_end[b] && !is_start[b]) absorb(a);
   }
 
   // A redo component with a return edge to one possible start must return to
-  // every possible start. Otherwise it is merged into do.
-  for (std::size_t index = 1; index < groups.size();) {
-    bool merge = false;
-    for (const auto& activity : groups[index]) {
-      bool reaches_start = false;
-      for (const auto& [edge, count] : relations.dfg) {
-        (void)count;
-        if (edge.first == activity && starts.count(edge.second) != 0) {
-          reaches_start = true;
-          break;
-        }
-      }
-      if (!reaches_start) continue;
-      for (const auto& start : starts) {
-        if (!has(relations.dfg, activity, start)) {
-          merge = true;
-          break;
-        }
-      }
-      if (merge) break;
-    }
-    if (merge) {
-      groups.front().insert(groups[index].begin(), groups[index].end());
-      groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(index));
-    } else {
-      ++index;
-    }
+  // every possible start, and one reached from one possible end must be
+  // reached from every possible end. Otherwise it is merged into do.
+  std::vector<std::size_t> to_starts(n, 0), from_ends(n, 0);
+  for (const auto& [a, b] : edges) {
+    if (is_start[b]) ++to_starts[a];
+    if (is_end[a]) ++from_ends[b];
   }
-
-  // Apply the dual completeness rule at the end boundary: a component reached
-  // from one possible end must be reached from every possible end.
-  for (std::size_t index = 1; index < groups.size();) {
-    bool merge = false;
-    for (const auto& activity : groups[index]) {
-      bool reached_from_end = false;
-      for (const auto& [edge, count] : relations.dfg) {
-        (void)count;
-        if (edge.second == activity && ends.count(edge.first) != 0) {
-          reached_from_end = true;
-          break;
-        }
-      }
-      if (!reached_from_end) continue;
-      for (const auto& end : ends) {
-        if (!has(relations.dfg, end, activity)) {
-          merge = true;
-          break;
-        }
-      }
-      if (merge) break;
-    }
-    if (merge) {
-      groups.front().insert(groups[index].begin(), groups[index].end());
-      groups.erase(groups.begin() + static_cast<std::ptrdiff_t>(index));
-    } else {
-      ++index;
-    }
-  }
-
-  std::vector<std::set<std::string>> nonempty_groups;
-  for (auto& group : groups) {
-    if (!group.empty()) nonempty_groups.push_back(std::move(group));
-  }
-  groups = std::move(nonempty_groups);
-  if (groups.size() <= 1) return std::nullopt;
+  for (std::size_t a = 0; a < n; ++a)
+    if ((to_starts[a] != 0 && to_starts[a] != relations.starts.size()) ||
+        (from_ends[a] != 0 && from_ends[a] != relations.ends.size()))
+      absorb(a);
 
   // The loop cut has exactly one do group and one merged redo group. Project
   // by alternating maximal slices, retaining empty trailing do slices.
-  const std::set<std::string> do_activities = groups.front();
+  std::set<std::string> do_activities;
   std::set<std::string> redo_activities;
-  for (std::size_t index = 1; index < groups.size(); ++index) {
-    redo_activities.insert(groups[index].begin(), groups[index].end());
+  for (std::size_t a = 0; a < n; ++a) {
+    auto& side = boundary(a) || absorbed[uf.find(a)] ? do_activities : redo_activities;
+    side.insert(side.end(), relations.acts[a]);
   }
-  if (redo_activities.empty()) return std::nullopt;
+  if (redo_activities.empty() || do_activities.empty()) return std::nullopt;
 
   // Probing, the projection only matters for its counters' overflow: when
   // every slice's count fits (round MC), the cut exists without building it.
@@ -1931,13 +1837,22 @@ DenseVariants dense_variants(const UVCL& log, const std::vector<std::string>& ac
 // of POWL's time on BPIC 2017's applications). The projection's variants
 // are the log's without the candidate, merged where they become equal;
 // merging sums their counts, so every count is the same.
+//
+// Round MI: `probe` leaves out the eventually-follows pairs and the
+// neighbourhoods drawn from them, which the four cuts a probe tries (xor,
+// sequence, concurrency, loop) never read: on a log of 400 steps each probe
+// copied 160,000 pairs twice, by name, for each of the 400 candidates of
+// every level, and POWL ran for minutes. Its directly-follows pairs are
+// Relations::probe_edges.
 Relations relations_without(const Relations& parent, const DenseVariants& log,
-                            const std::vector<std::string>& acts, std::uint32_t candidate) {
+                            const std::vector<std::string>& acts, std::uint32_t candidate,
+                            bool probe = false) {
   Relations r;
   r.acts.reserve(acts.size() - 1);
   for (std::size_t i = 0; i < acts.size(); ++i)
     if (i != candidate) r.acts.push_back(acts[i]);
-  for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
+  if (!probe)
+    for (const auto& a : r.acts) { r.predecessors[a]; r.successors[a]; }
   const std::size_t n = acts.size();
   std::vector<std::uint64_t> starts(n, 0), ends(n, 0), dfg(n * n, 0);
   std::vector<char> start_seen(n, 0), end_seen(n, 0), dfg_seen(n * n, 0);
@@ -1966,13 +1881,20 @@ Relations relations_without(const Relations& parent, const DenseVariants& log,
     }
     begin = log.ends[v];
   }
+  if (probe) r.probe_edges.emplace();
   for (std::size_t a = 0; a < n; ++a) {
     if (start_seen[a]) r.starts.emplace(acts[a], starts[a]);
     if (end_seen[a]) r.ends.emplace(acts[a], ends[a]);
+    if (probe) {
+      // The candidate has no pairs; those after it move up one.
+      for (std::size_t b = 0; b < n; ++b)
+        if (dfg_seen[a * n + b]) r.probe_edges->emplace_back(a - (a > candidate), b - (b > candidate));
+      continue;
+    }
     for (std::size_t b = 0; b < n; ++b)
-      if (dfg_seen[a * n + b]) r.dfg.emplace(std::pair<std::string, std::string>{acts[a], acts[b]}, dfg[a * n + b]);
+      if (dfg_seen[a * n + b]) r.dfg.emplace_hint(r.dfg.end(), std::pair<std::string, std::string>{acts[a], acts[b]}, dfg[a * n + b]);
   }
-  take_parent_eventually_follows(parent, r);
+  if (!probe) take_parent_eventually_follows(parent, r);
   return r;
 }
 
@@ -2056,7 +1978,7 @@ std::optional<PowlNode> activity_concurrent_fall_through(const UVCL& log,
       if (from_log) dense = dense_variants(log, acts);
     }
     if (from_log) {
-      if (!relations_have_normal_cut(log, s, relations_without(*parent, dense, acts, static_cast<std::uint32_t>(index))))
+      if (!relations_have_normal_cut(log, s, relations_without(*parent, dense, acts, static_cast<std::uint32_t>(index), true)))
         continue;
       std::vector<PowlNode> children;
       children.push_back(recurse(project(log, {candidate}), s));
@@ -2501,7 +2423,9 @@ std::string fast_relations_disagreement(const VariantLog& log) {
     if (!same(from_log, compute_relations(projected))) return "relations of the projection without " + acts[index];
     State state;
     if (loop_slices_fit(log) &&
-        relations_have_normal_cut(log, state, from_log) != remainder_has_normal_cut(projected, state, nullptr, &rest_acts))
+        (relations_have_normal_cut(log, state, from_log) != remainder_has_normal_cut(projected, state, nullptr, &rest_acts) ||
+         relations_have_normal_cut(log, state, relations_without(parent, dense, acts, static_cast<std::uint32_t>(index), true)) !=
+             relations_have_normal_cut(log, state, from_log)))
       return "probe without " + acts[index];
   }
   return {};

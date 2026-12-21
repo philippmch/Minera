@@ -290,29 +290,28 @@ LocalDfg build_local_dfg(const DirectlyFollowsGraph& graph) {
 
 // Transitive closure of the follows relation, computed lazily: only the
 // sequence cut needs it, and an exclusive cut (tried first) often makes it
-// unnecessary. Adjacency-list BFS keeps this at O(n * (n + edges)) rather than
-// the O(n^3) of a dense all-pairs scan.
+// unnecessary. Warshall's closure on rows of bits (round MI: a search from
+// every activity was most of the miner's time on a log of 400 steps, whose
+// fall-throughs ask for it once per activity tried).
 std::vector<std::vector<char>> reachability(const LocalDfg& dfg) {
   const std::size_t n = dfg.size();
-  std::vector<std::vector<char>> reachable(n, std::vector<char>(n, 0));
-  std::vector<std::size_t> stack;
-  for (std::size_t source = 0; source < n; ++source) {
-    auto& seen = reachable[source];
-    stack.assign(dfg.succ[source].begin(), dfg.succ[source].end());
-    for (const std::size_t t : dfg.succ[source]) {
-      seen[t] = 1;
-    }
-    while (!stack.empty()) {
-      const std::size_t cur = stack.back();
-      stack.pop_back();
-      for (const std::size_t t : dfg.succ[cur]) {
-        if (!seen[t]) {
-          seen[t] = 1;
-          stack.push_back(t);
-        }
-      }
+  const std::size_t words = (n + 63) / 64;
+  std::vector<std::uint64_t> rows(n * words, 0);
+  for (std::size_t source = 0; source < n; ++source)
+    for (const std::size_t t : dfg.succ[source])
+      rows[source * words + t / 64] |= std::uint64_t{1} << (t % 64);
+  for (std::size_t k = 0; k < n; ++k) {
+    const std::uint64_t* through = rows.data() + k * words;
+    for (std::size_t i = 0; i < n; ++i) {
+      std::uint64_t* row = rows.data() + i * words;
+      if (i == k || ((row[k / 64] >> (k % 64)) & 1u) == 0) continue;
+      for (std::size_t w = 0; w < words; ++w) row[w] |= through[w];
     }
   }
+  std::vector<std::vector<char>> reachable(n, std::vector<char>(n, 0));
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t b = 0; b < n; ++b)
+      reachable[a][b] = static_cast<char>((rows[a * words + b / 64] >> (b % 64)) & 1u);
   return reachable;
 }
 

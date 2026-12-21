@@ -1,11 +1,14 @@
 #include "minera/petri_net_reduction.hpp"
 
 #include <algorithm>
+#include <array>
+#include <map>
 #include <cstddef>
 #include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -47,15 +50,6 @@ bool has_extended_arcs(const WorkingTransition& transition) {
          !transition.inhibitor_inputs.empty();
 }
 
-bool mentions_extended_place(const WorkingNet& net, std::size_t place) {
-  for (const auto& transition : net.transitions) {
-    if (contains(transition.reset_inputs, place) ||
-        contains(transition.inhibitor_inputs, place))
-      return true;
-  }
-  return false;
-}
-
 std::set<std::size_t> extended_consumers(const WorkingNet& net,
                                          std::size_t place,
                                          bool reset) {
@@ -91,6 +85,69 @@ std::vector<std::size_t> ordinary_consumers(const WorkingNet& net,
   }
   return result;
 }
+
+// Round MI: each rule below takes the first place or transition it applies
+// to and returns, and the loop in reduce_petri_net calls it again; looking
+// up a place's producers and consumers by scanning every transition made
+// each call cost places x transitions, and the heuristics net of a log of
+// 400 steps (thousands of places and silent transitions) was reduced for
+// minutes. A call now indexes the net once: per place, the transitions with
+// an ordinary arc out to it (ordinary_producers) and in from it
+// (ordinary_consumers), each once and in transition order, and whether a
+// reset or inhibitor arc names it (mentions_extended_place). The rules read
+// the index while they look and change the net only once they apply, right
+// before they return.
+struct PlaceIndex {
+  // The transitions of each place in one array, place after place.
+  struct Lists {
+    std::vector<std::size_t> begin;
+    std::vector<std::size_t> transitions;
+    [[nodiscard]] std::span<const std::size_t> operator[](std::size_t place) const {
+      return {transitions.data() + begin[place], begin[place + 1] - begin[place]};
+    }
+  };
+  Lists producers;
+  Lists consumers;
+  std::vector<char> extended;
+
+  explicit PlaceIndex(const WorkingNet& net)
+      : producers(lists(net, &WorkingTransition::outputs)),
+        consumers(lists(net, &WorkingTransition::inputs)),
+        extended(net.place_count, 0) {
+    for (const auto& transition : net.transitions) {
+      for (const auto place : transition.reset_inputs)
+        if (place < net.place_count) extended[place] = 1;
+      for (const auto place : transition.inhibitor_inputs)
+        if (place < net.place_count) extended[place] = 1;
+    }
+  }
+
+ private:
+  static Lists lists(const WorkingNet& net, std::vector<std::size_t> WorkingTransition::*arcs) {
+    constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+    Lists result;
+    result.begin.assign(net.place_count + 1, 0);
+    // The transition last counted for each place: repeated arcs count once.
+    std::vector<std::size_t> last(net.place_count, kNone);
+    for (std::size_t transition = 0; transition < net.transitions.size(); ++transition)
+      for (const auto place : net.transitions[transition].*arcs)
+        if (place < net.place_count && last[place] != transition) {
+          last[place] = transition;
+          ++result.begin[place + 1];
+        }
+    for (std::size_t place = 0; place < net.place_count; ++place) result.begin[place + 1] += result.begin[place];
+    result.transitions.resize(result.begin.back());
+    std::vector<std::size_t> next(result.begin.begin(), result.begin.end() - 1);
+    std::fill(last.begin(), last.end(), kNone);
+    for (std::size_t transition = 0; transition < net.transitions.size(); ++transition)
+      for (const auto place : net.transitions[transition].*arcs)
+        if (place < net.place_count && last[place] != transition) {
+          last[place] = transition;
+          result.transitions[next[place]++] = transition;
+        }
+    return result;
+  }
+};
 
 void erase_place(std::vector<std::size_t>& values, std::size_t place) {
   values.erase(std::remove(values.begin(), values.end(), place), values.end());
@@ -143,6 +200,7 @@ bool is_protected_place(std::size_t place, const WorkingNet& net,
 
 bool reduce_single_entry(WorkingNet& net, std::vector<bool>& place_alive,
                          const PetriNetReductionOptions& options) {
+  const PlaceIndex index(net);
   for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
     const auto& transition = net.transitions[silent];
     if (transition.activity.has_value() || transition.inputs.empty() ||
@@ -152,24 +210,12 @@ bool reduce_single_entry(WorkingNet& net, std::vector<bool>& place_alive,
     const auto entry = transition.inputs.front();
     if (transition.inputs.size() != 1 || !only_place(transition.inputs, entry) ||
         entry >= place_alive.size() || !place_alive[entry] ||
-        is_protected_place(entry, net, options) ||
-        mentions_extended_place(net, entry))
+        is_protected_place(entry, net, options) || index.extended[entry])
       continue;
 
-    std::size_t producer = std::numeric_limits<std::size_t>::max();
-    std::size_t producer_count = 0;
-    std::size_t consumer_count = 0;
-    for (std::size_t candidate = 0; candidate < net.transitions.size();
-         ++candidate) {
-      const auto& other = net.transitions[candidate];
-      if (contains(other.outputs, entry)) {
-        producer = candidate;
-        ++producer_count;
-      }
-      if (contains(other.inputs, entry)) ++consumer_count;
-    }
-    if (producer_count != 1 || consumer_count != 1 || producer == silent)
-      continue;
+    if (index.producers[entry].size() != 1 || index.consumers[entry].size() != 1) continue;
+    const std::size_t producer = index.producers[entry].front();
+    if (producer == silent) continue;
 
     const auto targets = transition.outputs;
     if (std::any_of(targets.begin(), targets.end(), [&](std::size_t place) {
@@ -210,12 +256,13 @@ bool reduce_single_entry(WorkingNet& net, std::vector<bool>& place_alive,
 bool reduce_series_transition(WorkingNet& net,
                               std::vector<bool>& place_alive,
                               const PetriNetReductionOptions& options) {
+  const PlaceIndex index(net);
   for (std::size_t place = 0; place < net.place_count; ++place) {
     if (!place_alive[place] || is_protected_place(place, net, options) ||
-        mentions_extended_place(net, place))
+        index.extended[place])
       continue;
-    const auto producers = ordinary_producers(net, place);
-    const auto consumers = ordinary_consumers(net, place);
+    const auto producers = index.producers[place];
+    const auto consumers = index.consumers[place];
     if (producers.size() != 1 || consumers.size() != 1 ||
         producers.front() == consumers.front())
       continue;
@@ -274,6 +321,7 @@ bool reduce_series_transition(WorkingNet& net,
 
 bool reduce_single_exit(WorkingNet& net, std::vector<bool>& place_alive,
                         const PetriNetReductionOptions& options) {
+  const PlaceIndex index(net);
   for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
     const auto& transition = net.transitions[silent];
     if (transition.activity.has_value() || transition.outputs.empty() ||
@@ -283,24 +331,12 @@ bool reduce_single_exit(WorkingNet& net, std::vector<bool>& place_alive,
     const auto exit = transition.outputs.front();
     if (!only_place(transition.outputs, exit) ||
         exit >= place_alive.size() || !place_alive[exit] ||
-        is_protected_place(exit, net, options) ||
-        mentions_extended_place(net, exit))
+        is_protected_place(exit, net, options) || index.extended[exit])
       continue;
 
-    std::size_t consumer = std::numeric_limits<std::size_t>::max();
-    std::size_t producer_count = 0;
-    std::size_t consumer_count = 0;
-    for (std::size_t candidate = 0; candidate < net.transitions.size();
-         ++candidate) {
-      const auto& other = net.transitions[candidate];
-      if (contains(other.outputs, exit)) ++producer_count;
-      if (contains(other.inputs, exit)) {
-        consumer = candidate;
-        ++consumer_count;
-      }
-    }
-    if (producer_count != 1 || consumer_count != 1 || consumer == silent)
-      continue;
+    if (index.producers[exit].size() != 1 || index.consumers[exit].size() != 1) continue;
+    const std::size_t consumer = index.consumers[exit].front();
+    if (consumer == silent) continue;
 
     const auto sources = transition.inputs;
     if (std::any_of(sources.begin(), sources.end(), [&](std::size_t place) {
@@ -330,6 +366,7 @@ bool reduce_single_exit(WorkingNet& net, std::vector<bool>& place_alive,
 // inhibitor guard in this compact representation.
 bool reduce_series_place(WorkingNet& net, std::vector<bool>& place_alive,
                          const PetriNetReductionOptions& options) {
+  const PlaceIndex index(net);
   for (std::size_t silent = 0; silent < net.transitions.size(); ++silent) {
     const auto& transition = net.transitions[silent];
     if (transition.activity.has_value() || has_extended_arcs(transition) ||
@@ -340,13 +377,13 @@ bool reduce_series_place(WorkingNet& net, std::vector<bool>& place_alive,
     if (input == output || input >= place_alive.size() ||
         output >= place_alive.size() || !place_alive[input] ||
         !place_alive[output] || is_protected_place(input, net, options) ||
-        mentions_extended_place(net, input))
+        index.extended[input])
       continue;
 
-    const auto consumers = ordinary_consumers(net, input);
+    const auto consumers = index.consumers[input];
     if (consumers.size() != 1 || consumers.front() != silent) continue;
-    const auto producers = ordinary_producers(net, input);
-    const auto output_producers = ordinary_producers(net, output);
+    const auto producers = index.producers[input];
+    const auto output_producers = index.producers[output];
     if (options.preserve_join_bridges && producers.size() > 1 &&
         std::any_of(output_producers.begin(), output_producers.end(),
                     [&](std::size_t producer) { return producer != silent; }))
@@ -375,16 +412,6 @@ bool reduce_series_place(WorkingNet& net, std::vector<bool>& place_alive,
     return true;
   }
   return false;
-}
-
-bool same_arc_multiset(const std::vector<std::size_t>& lhs,
-                       const std::vector<std::size_t>& rhs) {
-  if (lhs.size() != rhs.size()) return false;
-  auto left = lhs;
-  auto right = rhs;
-  std::sort(left.begin(), left.end());
-  std::sort(right.begin(), right.end());
-  return left == right;
 }
 
 std::size_t arc_multiplicity(const std::vector<std::size_t>& values,
@@ -465,6 +492,7 @@ bool reduce_parallel_places(WorkingNet& net, std::vector<bool>& place_alive,
 bool apply_abstraction_rule(WorkingNet& net,
                             std::vector<bool>& place_alive,
                             const PetriNetReductionOptions& options) {
+  const PlaceIndex index(net);
   for (std::size_t private_place = 0; private_place < net.place_count;
        ++private_place) {
     if (!place_alive[private_place] || private_place == net.source ||
@@ -472,7 +500,7 @@ bool apply_abstraction_rule(WorkingNet& net,
         is_protected_place(private_place, net, options))
       continue;
 
-    const auto consumers = ordinary_consumers(net, private_place);
+    const auto consumers = index.consumers[private_place];
     if (consumers.size() != 1) continue;
     const auto silent = consumers.front();
     const auto& bridge = net.transitions[silent];
@@ -491,7 +519,7 @@ bool apply_abstraction_rule(WorkingNet& net,
         }))
       continue;
 
-    const auto producers = ordinary_producers(net, private_place);
+    const auto producers = index.producers[private_place];
     if (producers.empty()) continue;
     std::set<std::size_t> unique_producers(producers.begin(), producers.end());
     if (unique_producers.size() != producers.size()) continue;
@@ -537,33 +565,47 @@ bool apply_abstraction_rule(WorkingNet& net,
 // exactly equal ordinary and extended arc multisets.  Removing one duplicate
 // cannot change enabledness or marking effects.
 bool reduce_parallel_transitions(WorkingNet& net) {
-  for (std::size_t first = 0; first < net.transitions.size(); ++first) {
-    const auto& lhs = net.transitions[first];
-    if (lhs.activity.has_value()) continue;
-    for (std::size_t second = first + 1; second < net.transitions.size();
-         ++second) {
-      const auto& rhs = net.transitions[second];
-      if (rhs.activity.has_value() ||
-          !same_arc_multiset(lhs.inputs, rhs.inputs) ||
-          !same_arc_multiset(lhs.outputs, rhs.outputs) ||
-          !same_arc_multiset(lhs.reset_inputs, rhs.reset_inputs) ||
-          !same_arc_multiset(lhs.inhibitor_inputs, rhs.inhibitor_inputs))
-        continue;
-      auto& origins = net.transitions[first].original_indices;
-      origins.insert(origins.end(), rhs.original_indices.begin(),
-                     rhs.original_indices.end());
-      net.transitions.erase(net.transitions.begin() +
-                            static_cast<std::ptrdiff_t>(second));
-      return true;
+  // Round MI: pairs compared by sorting both sides' arcs, for every pair of
+  // silent transitions on every call. Equal sorted arcs are an equivalence,
+  // so the first pair in (first, second) order is the first silent
+  // transition with a later one of the same arcs, and the next of them.
+  using Arcs = std::vector<std::size_t>;
+  const auto sorted = [](Arcs arcs) {
+    std::sort(arcs.begin(), arcs.end());
+    return arcs;
+  };
+  std::map<std::array<Arcs, 4>, std::vector<std::size_t>> classes;
+  for (std::size_t index = 0; index < net.transitions.size(); ++index) {
+    const auto& transition = net.transitions[index];
+    if (transition.activity.has_value()) continue;
+    classes[{sorted(transition.inputs), sorted(transition.outputs),
+             sorted(transition.reset_inputs), sorted(transition.inhibitor_inputs)}]
+        .push_back(index);
+  }
+  std::size_t first = net.transitions.size();
+  std::size_t second = 0;
+  for (const auto& [arcs, members] : classes) {
+    (void)arcs;
+    if (members.size() >= 2 && members[0] < first) {
+      first = members[0];
+      second = members[1];
     }
   }
-  return false;
+  if (first == net.transitions.size()) return false;
+  const auto& rhs = net.transitions[second];
+  auto& origins = net.transitions[first].original_indices;
+  origins.insert(origins.end(), rhs.original_indices.begin(),
+                 rhs.original_indices.end());
+  net.transitions.erase(net.transitions.begin() +
+                        static_cast<std::ptrdiff_t>(second));
+  return true;
 }
 
 // A silent ordinary self-loop has no observable effect when the place has a
 // different ordinary producer.  The extended-arc check ensures that removing
 // it cannot discard a reset/inhibitor side effect.
 bool eliminate_self_loop(WorkingNet& net) {
+  const PlaceIndex index(net);
   for (std::size_t transition = 0; transition < net.transitions.size();
        ++transition) {
     const auto& candidate = net.transitions[transition];
@@ -572,7 +614,7 @@ bool eliminate_self_loop(WorkingNet& net) {
         candidate.inputs.front() != candidate.outputs.front())
       continue;
     const auto place = candidate.inputs.front();
-    if (ordinary_producers(net, place).size() < 2) continue;
+    if (place >= net.place_count || index.producers[place].size() < 2) continue;
     net.transitions.erase(net.transitions.begin() +
                           static_cast<std::ptrdiff_t>(transition));
     return true;

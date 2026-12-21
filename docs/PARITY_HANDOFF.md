@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MH (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–MI (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17246,6 +17246,70 @@ the Alpha miner's maximal_places (112 s; an unapplied patch limiting it is
 alpha-place-limit.patch in review-harness/round-lm-c58/round-lm-c58.tgz,
 mkevery.py there rebuilds the log), then in check_footprints'
 model_footprint marking exploration; try BPIC 2015 too.
+
+Round MI, the fifty-fifth usability round: logs with hundreds of steps
+(OCEL/performance line, beside LM-C59 to LM-C61). MH's CI run 50878926283
+passed on all six jobs, macOS included.
+
+LM-C58's lead: a change history opened with every field as a step (302
+steps that seldom meet) ran /api/mine out of memory. BPIC 2015 itself could
+not be fetched (data.4tu.nl is outside the network policy and pm4py's
+repository does not carry it), so the second log is a synthetic lookalike:
+1,200 cases, 53,218 events, 400 steps (`mk15.py` in the round's harness).
+Each fix below showed the next thing that ran away:
+
+- Alpha: `maximal_places` lists maximal cliques (Bron-Kerbosch with a pivot
+  on bit rows, each step once as a step before and once as one after)
+  instead of growing every admissible pair of sets, which are exponentially
+  many when steps exclude each other. Alpha+ is unchanged.
+- Net reduction: one place index per rule call (`PlaceIndex`), duplicate
+  silent transitions grouped by their arcs, instead of scanning the net for
+  each place.
+- Replay: `SilentPlacePathIndex` keeps the places a search reached, not a
+  slot for every place of the net (10 GB on a net of 12,041 places); input
+  requirements are sparse; the forward replay's order, the precision walk's
+  empty places and the prefix pool's markings cost less on wide nets.
+- Model exploration: the searches of `check_footprints` and
+  `final_marking_reachability` stop as exhausted (the answer they already
+  gave past their marking bound) once their markings take 1 GiB, or a
+  pruned program would hold more than 16 million place x transition cells;
+  the two model-run searches look only at transitions a marked place feeds.
+- POWL: the activity-concurrent probes count directly-follows pairs only,
+  the loop cut's groups are merged on numbers with union-find. Inductive:
+  reachability on bit rows.
+- `PowlNode::serialize` writes each child once. The order's pairs name
+  nested orders by their text and wrote it anew for every pair, exponential
+  in the nesting (found by the round's test: 37 s for a model of 50 steps;
+  used by the model conversion downloads).
+
+Measured: the 302-step log: 503 out of memory after 54.8 s (4 GB allowed)
+-> 3.0 s, 231 MB. The 400-step log: 54 s, 3.3 GB (with the Alpha fix alone
+it ran past 10 minutes; intermediate builds ran out of memory at 11 GB); it
+opens in the app and its views answer.
+
+Same answers: 4,500 random logs (up to 16 steps) and 28 real ones (pm4py's
+test logs, BPIC 2012/2013/2017/2019/2020, Sepsis, Billing) give byte-equal
+/api/mine answers before and after, run ids aside; Alpha's places on 43,000
+random footprints and the reduction on 800,000 random nets are unchanged.
+Full build; ctest 861/861; fixture replay 2,673 unchanged (no frontend
+change this round).
+
+Checks: `minera_review_mi_tests` (Alpha's places against trying every pair
+of sets, and 40 steps that exclude each other; silent paths against a plain
+search; the models, reductions, replays and footprints of random logs
+pinned from the round before, except those of 30 to 60 steps, whose Alpha
+nets it never finished; the POWL counts with more than 64 labels; nested
+POWL text).
+
+Next round (MJ): on the 400-step log, Declare's `evaluate_dense` runs ~10 s
+on one thread, POWL ~10 s, token replay ~9 s each on the Alpha net (32,141
+places) and the heuristics net (12,041 places, 31,148 transitions, reduced
+two or three times an open), the transition system 3-4 s, and the answer
+carries 24 MB of heuristics net nobody can read (a view of its frequent
+part would say more). Alpha+'s place search is still exponential. From MH:
+Clustering is the slowest view on Road Traffic (3.75 s), the spectrum
+0.26 s, filtered re-mines on Road Traffic ~5 s in the model stages, the
+Query page's GROUP BY 0.37 s.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

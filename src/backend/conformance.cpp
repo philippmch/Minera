@@ -657,7 +657,11 @@ class Replayer {
     counts.missing = state.counts.missing;
     counts.remaining = state.counts.remaining;
     for (std::size_t place = 0; place < state.marking.size(); ++place) {
-      auto tokens = state.marking[place];
+      // An empty place the final marking leaves empty adds nothing (round
+      // MI: nearly all of them, at every prefix of the log).
+      const auto& held = state.marking[place];
+      if (final_[place] == 0 && held.is_small() && held.small_value() == 0) continue;
+      auto tokens = held;
       counts.consumed += TokenInteger(final_[place]);
       if (final_keys[place] && (state.keys[place] || TokenInteger(final_[place]) > 0)) {
         if (tokens >= final_[place]) {
@@ -1462,16 +1466,26 @@ class Replayer {
   // Repeated-unit endpoints add up to one arc weight. Compact endpoints are
   // distinct arcs: like the reference, a place requires the weight of one arc
   // (the largest of parallel arcs) while firing still consumes every arc.
-  static Marking input_requirements(const PetriTransition& transition, std::size_t places) {
-    Marking result(places, 0);
-    std::vector<bool> seen(transition.input_weights.empty() ? 0 : places, false);
+  // Each input place once, ascending (round MI: a marking of every place of
+  // the net per transition was 31,148 markings of 12,041 places for each
+  // replay of the heuristics net of a log of 400 steps).
+  static std::vector<std::pair<std::size_t, TokenInteger>> input_requirements(
+      const PetriTransition& transition, std::size_t places) {
+    std::vector<std::pair<std::size_t, TokenInteger>> arcs;
+    arcs.reserve(transition.inputs.size());
     for (std::size_t index = 0; index < transition.inputs.size(); ++index) {
       const auto place = transition.inputs[index];
       if (place >= places) throw std::invalid_argument("token replay arc place is outside marking");
-      const auto weight = arc_tokens(transition.input_arc_weight(index));
-      if (seen.empty()) result[place] += weight;
-      else if (!seen[place] || result[place] < weight) result[place] = weight;
-      if (!seen.empty()) seen[place] = true;
+      arcs.emplace_back(place, arc_tokens(transition.input_arc_weight(index)));
+    }
+    std::stable_sort(arcs.begin(), arcs.end(),
+                     [](const auto& left, const auto& right) { return left.first < right.first; });
+    std::vector<std::pair<std::size_t, TokenInteger>> result;
+    result.reserve(arcs.size());
+    for (auto& [place, weight] : arcs) {
+      if (result.empty() || result.back().first != place) result.emplace_back(place, std::move(weight));
+      else if (transition.input_weights.empty()) result.back().second += weight;
+      else if (result.back().second < weight) result.back().second = std::move(weight);
     }
     return result;
   }
@@ -1508,14 +1522,9 @@ class Replayer {
   [[nodiscard]] const FireInputs& fire_inputs(std::size_t t, std::size_t places) const {
     auto& entry = fire_inputs_[t];
     if (entry && entry->places == places) return *entry;
-    const auto& transition = net_.transitions()[t];
-    const auto required = input_requirements(transition, places);
-    std::vector<std::size_t> inputs(transition.inputs.begin(), transition.inputs.end());
-    std::sort(inputs.begin(), inputs.end());
-    inputs.erase(std::unique(inputs.begin(), inputs.end()), inputs.end());
     FireInputs built;
+    built.required = input_requirements(net_.transitions()[t], places);
     built.places = places;
-    for (const auto place : inputs) built.required.emplace_back(place, required[place]);
     entry = std::move(built);
     return *entry;
   }
@@ -1560,12 +1569,24 @@ class Replayer {
       return false;
     }
     if (order) {
+      // The places emptied leave the order and the outputs it lacks join its
+      // end, in one pass over marks (round MI: a pass per arc, with some
+      // hundred arcs a step and as many places marked).
+      if (order_marks_.size() < marking.size()) order_marks_.assign(marking.size(), 0);
+      const auto mark = [&](std::size_t place, char value) { order_marks_[place] = value; };
       for (const auto& [place, weight] : inputs.required)
-        if (marking[place] - weight == 0) std::erase(*order, place);
-      for (const auto place : fired.reset_inputs) std::erase(*order, place);
+        if (marking[place] - weight == 0) mark(place, 1);
+      for (const auto place : fired.reset_inputs) mark(place, 1);
+      std::erase_if(*order, [&](std::size_t place) { return order_marks_[place] != 0; });
+      for (const auto& [place, weight] : inputs.required) mark(place, 0);
+      for (const auto place : fired.reset_inputs) mark(place, 0);
+      for (const auto place : *order) mark(place, 1);
       for (const auto place : fired.outputs)
-        if (std::find(order->begin(), order->end(), place) == order->end())
+        if (order_marks_[place] == 0) {
           order->push_back(place);
+          mark(place, 1);
+        }
+      for (std::size_t at = 0; at < order->size(); ++at) mark((*order)[at], 0);
     }
     fire(marking, transition, counts);
     for (const auto place : fired.inputs) keys[place] = marking[place] != 0;
@@ -1600,6 +1621,10 @@ class Replayer {
         ranked_path_cache_.clear();
         ranked_path_cache_steps_ = 0;
       }
+      // An Alpha net has no silent transitions (round MI: every step not
+      // enabled hashed and compared the keys of its 32,141 places).
+      if (!place_path_index_->any_outgoing())
+        return std::make_shared<const std::vector<detail::HiddenPlacePath>>();
       if (!place_name_rank)
         return std::make_shared<const std::vector<detail::HiddenPlacePath>>(
             place_path_index_->paths(source_keys, target_keys, place_names));
@@ -1955,7 +1980,11 @@ class Replayer {
       }
     } else {
       const auto required = input_requirements(transition, places);  // throws as before
-      for (const auto place : transition.inputs) built.checks.push_back({place, required[place]});
+      for (const auto place : transition.inputs)
+        built.checks.push_back({place, std::lower_bound(required.begin(), required.end(), place,
+                                                        [](const auto& need, std::size_t wanted) {
+                                                          return need.first < wanted;
+                                                        })->second});
     }
     entry = std::move(built);
     return *entry;
@@ -3082,6 +3111,7 @@ class Replayer {
   // Silent-routing searches (silent_path, flat_silent_path) that stopped at
   // kSilentSearchCap; cached steps record whether theirs did.
   mutable std::size_t capped_searches_ = 0;
+  mutable std::vector<char> order_marks_;  // forward_fire's scratch, zero between calls
   mutable std::optional<detail::SilentPlacePathIndex> place_path_index_;
   // forward_place_paths' answers by (marked places, short places), for the
   // name ranks in ranked_path_cache_rank_; at most kRankedPathCacheSteps
@@ -3906,6 +3936,13 @@ class MarkingTable {
     return std::nullopt;
   }
   [[nodiscard]] std::size_t size() const { return count_; }
+  // Round MI: whether the markings held take a GiB or more. The searches
+  // over a table stop there as at their state budget: they bound the
+  // markings they expand, not the ones they meet, and on a net of 12,041
+  // places (the heuristics net of a log of 400 steps, 48 KB a marking) the
+  // soundness check's search met a quarter of a million and the server was
+  // killed at 11 GB. A net of 200 places stays below it up to 1.3 million.
+  [[nodiscard]] bool full() const { return count_ * places_ >= kFullCells; }
   [[nodiscard]] const int* at(std::uint32_t id) const {
     return blocks_[id / kBlockRows].get() + std::size_t(id & (kBlockRows - 1)) * places_;
   }
@@ -3922,6 +3959,7 @@ class MarkingTable {
  private:
   static constexpr std::uint32_t kEmpty = std::numeric_limits<std::uint32_t>::max();
   static constexpr std::uint32_t kBlockRows = 4096;  // a power of two
+  static constexpr std::size_t kFullCells = (std::size_t{1} << 30) / sizeof(int);
   // Only the slot layout depends on the hash (ids follow insertion order):
   // two independent multiply chains, then a final mix for the low bits the
   // mask keeps.
@@ -4021,6 +4059,15 @@ class Aligner {
                        std::chrono::duration<double>(limit));
     }
     marking_equation_ = marking_equation_describes_firing(net_);
+    waiting_on_.resize(initial_.size());
+    for (std::size_t t = 0; t < net_.transitions().size(); ++t) {
+      const auto& transition = net_.transitions()[t];
+      if (transition.input_weights.empty() && !transition.inputs.empty() &&
+          transition.inputs.front() < waiting_on_.size())
+        waiting_on_[transition.inputs.front()].push_back(t);
+      else
+        waiting_on_none_.push_back(t);
+    }
     bool preflight_exhausted = false;
     if (const auto cost = shortest_model_run(options, deadline, preflight_exhausted)) {
       reachable_ = true;
@@ -5374,6 +5421,18 @@ class Aligner {
     return petri_transition_enabled(net_.transitions()[t], marking);
   }
 
+  // The transitions enabled(marking, t) can hold for, ascending: every other
+  // one takes a token from an unmarked place first (round MI: the model-run
+  // searches tested all 31,148 transitions of a heuristics net at every
+  // marking for the few dozen that wait on a marked place).
+  void may_enable(const Marking& marking, std::vector<std::size_t>& possible) const {
+    possible = waiting_on_none_;
+    for (std::size_t place = 0; place < marking.size(); ++place)
+      if (marking[place] > 0)
+        possible.insert(possible.end(), waiting_on_[place].begin(), waiting_on_[place].end());
+    std::sort(possible.begin(), possible.end());
+  }
+
   [[nodiscard]] Marking fire(const Marking& marking, std::size_t t) const {
     Marking next = marking;
     fire_petri_transition(net_.transitions()[t], next);
@@ -5405,9 +5464,9 @@ class Aligner {
     std::size_t expanded = 0;
     CancelPoll cancelled(options.cancelled);
     Marking current, successor;
-    std::vector<std::size_t> fired;
+    std::vector<std::size_t> possible, fired;
     std::vector<int> successors;
-    while (!frontier.empty() && expanded < budget) {
+    while (!frontier.empty() && expanded < budget && !table.full()) {
       if (std::chrono::steady_clock::now() >= deadline || cancelled()) {
         exhausted = true;
         return std::nullopt;
@@ -5421,7 +5480,8 @@ class Aligner {
       // The successors in transition order, interned as one batch.
       fired.clear();
       successors.clear();
-      for (std::size_t t = 0; t < net_.transitions().size(); ++t) {
+      may_enable(current, possible);
+      for (const std::size_t t : possible) {
         if (!enabled(current, t)) continue;
         successor = current;
         fire_petri_transition(net_.transitions()[t], successor);
@@ -5462,9 +5522,9 @@ class Aligner {
     std::size_t expanded = 0;
     CancelPoll cancelled(options.cancelled);
     Marking current, successor;
-    std::vector<std::size_t> fired;
+    std::vector<std::size_t> possible, fired;
     std::vector<int> successors;
-    while (!frontier.empty() && expanded < budget) {
+    while (!frontier.empty() && expanded < budget && !table.full()) {
       if (std::chrono::steady_clock::now() >= deadline || cancelled()) {
         exhausted = true;
         return std::nullopt;
@@ -5476,7 +5536,8 @@ class Aligner {
       if (current == final_) return cost[id];
       fired.clear();
       successors.clear();
-      for (std::size_t t = 0; t < net_.transitions().size(); ++t) {
+      may_enable(current, possible);
+      for (const std::size_t t : possible) {
         if (!enabled(current, t)) continue;
         successor = current;
         fire_petri_transition(net_.transitions()[t], successor);
@@ -5530,6 +5591,16 @@ class Aligner {
     // other caller: without it no LP bound is applied (h = 0, nothing
     // pruned), and with it no parent-plan or dual bound.
     const bool marking_equation = marking_equation_;
+    // Round MI: a program per marking is out of reach on a net this large
+    // (12,041 places and 31,148 transitions, the heuristics net of a log of
+    // 400 steps: 3 GB for the matrix alone, and the open never answered).
+    // The search stops as at its budget. Nets of a few dozen steps stay two
+    // orders of magnitude below.
+    constexpr std::size_t kProgramCells = 16'000'000;
+    if (places != 0 && tcount > kProgramCells / places) {
+      exhausted = true;
+      return std::nullopt;
+    }
     std::vector<double> c(tcount, 0.0);
     for (std::size_t t = 0; t < tcount; ++t) c[t] = net_.transitions()[t].silent() ? 0.0 : 1.0;
     // The incidence matrix as sparse rows; only b changes between markings.
@@ -5672,7 +5743,7 @@ class Aligner {
         entry.pending = false;
         frontier.push(entry);
       }
-      if (frontier.empty() || expanded >= budget) break;
+      if (frontier.empty() || expanded >= budget || table.full()) break;
       if (out_of_time()) {
         exhausted = true;
         return std::nullopt;
@@ -5761,6 +5832,10 @@ class Aligner {
   // Per-transition sparse LP column for the marking-equation heuristic:
   // produced minus consumed tokens per place.
   std::vector<std::vector<std::pair<std::size_t, double>>> incidence_;
+  // may_enable's index: transitions by their first input place, and those
+  // it cannot rule out by one.
+  std::vector<std::vector<std::size_t>> waiting_on_;
+  std::vector<std::size_t> waiting_on_none_;
   // Exact heuristic bounds keyed by marking + remaining activity counts —
   // the aggregated LP depends on nothing else, so a bound computed for one
   // search state serves every state (of any trace variant) that shares them.
@@ -5851,7 +5926,7 @@ Relation generic_model_footprint(const PetriNet& net, const Marking& initial,
   std::size_t expanded = 0;
   const auto marking_count = [&] { return index.size(); };
   while (!frontier.empty()) {
-    if (expanded++ >= kFootprintCap) {
+    if (expanded++ >= kFootprintCap || index.full()) {
       exhausted = true;
       break;
     }
@@ -5999,6 +6074,8 @@ class Table {
   Table(const Table&) = delete;
   Table& operator=(const Table&) = delete;
 
+  // Round MI: the markings held take a GiB or more (MarkingTable::full).
+  [[nodiscard]] bool full() const { return count_ * words_ >= (std::size_t{1} << 30) / sizeof(std::uint64_t); }
   [[nodiscard]] std::size_t size() const { return count_; }
   [[nodiscard]] const std::uint64_t* at(std::uint32_t id) const {
     return blocks_[id / kRows].get() + std::size_t(id % kRows) * words_;
@@ -6400,7 +6477,7 @@ Relation model_footprint(const PetriNet& net, const Marking& initial, bool& exha
   std::vector<std::uint32_t> labels_fired;
   std::size_t next = 0;
   while (next < table.size()) {
-    if (next >= kFootprintCap) {
+    if (next >= kFootprintCap || table.full()) {
       exhausted = true;
       break;
     }
@@ -8282,9 +8359,22 @@ class PrefixMarkingPool {
     wide_.reserve(capacity);
   }
   std::uint32_t intern(const TokenMarking& marking) {
-    key_.clear();
+    // One byte a place while every count is within [-64, 63], as nearly
+    // every marking's are (round MI); otherwise written out below.
     bool compact = true;
-    for (const auto& count : marking) {
+    key_.resize(marking.size());
+    std::size_t written = 0;
+    for (; written < marking.size(); ++written) {
+      const auto& count = marking[written];
+      if (!count.is_small()) break;
+      const std::int64_t value = count.small_value();
+      if (value < -64 || value > 63) break;
+      key_[written] = static_cast<char>(value < 0 ? -2 * value - 1 : 2 * value);
+    }
+    const bool single_bytes = written == marking.size();
+    if (!single_bytes) key_.clear();
+    for (std::size_t place = single_bytes ? marking.size() : 0; place < marking.size(); ++place) {
+      const auto& count = marking[place];
       if (!count.is_small()) { compact = false; break; }
       const std::int64_t value = count.small_value();
       std::uint64_t zigzag = (static_cast<std::uint64_t>(value) << 1) ^
@@ -8324,6 +8414,15 @@ class PrefixMarkingPool {
     }
     const auto& key = compact_[slot.index];
     marking.resize(slot.places);
+    if (key.size() == slot.places) {  // one byte a place
+      for (std::size_t place = 0; place < slot.places; ++place) {
+        const auto zigzag = static_cast<unsigned char>(key[place]);
+        const std::int64_t value = (zigzag & 1) != 0 ? -std::int64_t(zigzag >> 1) - 1 : std::int64_t(zigzag >> 1);
+        auto& count = marking[place];
+        if (!count.is_small() || count.small_value() != value) count = TokenInteger(value);
+      }
+      return;
+    }
     std::size_t at = 0;
     for (std::size_t place = 0; place < slot.places; ++place) {
       std::uint64_t zigzag = 0;

@@ -227,15 +227,6 @@ bool admissible(const ActivitySet& set, const Footprint& fp) {
   return true;
 }
 
-bool all_causal(const ActivitySet& a, const ActivitySet& b, const Footprint& fp) {
-  for (const auto from : a) {
-    for (const auto to : b) {
-      if (!fp.causal(from, to)) return false;
-    }
-  }
-  return true;
-}
-
 const std::string& selected_activity(const Event& event,
                                      std::string_view selector) {
   const auto selected = selector.empty() ? std::string_view("concept:name")
@@ -450,53 +441,124 @@ std::vector<Place> maximal_alpha_plus_places(const Footprint& fp) {
   return maximal;
 }
 
-// Classic closure retains the complete cross-causality condition and grows
-// either side with the other fixed until no new admissible pair appears.
+// The classic places: every pair (A, B) with A and B admissible (no
+// self-loops, pairwise in choice) and every a -> b causal, kept when no other
+// such pair holds both its sides. pm4py grows them pair by pair from the
+// single causal pairs, and so did this function until round MI: every
+// admissible pair is met on the way, so a log of hundreds of steps that seldom
+// meet (one step reached from 300 others that never follow each other) held
+// 2^300 of them in reach; the Alpha net of a Jira history read as every field
+// ran minutes and out of memory. The same places are the maximal cliques with
+// both sides non-empty of one graph: each activity once as a left vertex and
+// once as a right one, two vertices of one side joined when in choice, a left
+// a and a right b when a -> b is causal (a clique there is an admissible pair,
+// and a maximal one is a place no other pair holds). Bron-Kerbosch with a
+// pivot lists them without the pairs in between; the result keeps the old
+// sorted order (an ordered set of places).
 std::vector<Place> maximal_places(const Footprint& fp) {
   if (fp.short_loops) return maximal_alpha_plus_places(fp);
-  std::set<Place> candidates;
   const std::size_t n = fp.size();
+  const std::size_t vertices = 2 * n;
+  const std::size_t words = (vertices + 63) / 64;
+  using Bits = std::vector<std::uint64_t>;
+  const auto put = [](Bits& bits, std::size_t i) { bits[i >> 6] |= std::uint64_t{1} << (i & 63); };
+  // Left vertex a is a, right vertex b is n + b. Only activities with a
+  // causal pair (and no self-loop) can be in a place.
+  std::vector<Bits> adjacent(vertices, Bits(words, 0));
+  Bits universe(words, 0);
+  Bits left_side(words, 0);
+  Bits right_side(words, 0);
   for (std::size_t a = 0; a < n; ++a) {
     if (fp.follows[a][a]) continue;
     for (std::size_t b = 0; b < n; ++b) {
-      if (fp.follows[b][b]) continue;
-      if (fp.causal(a, b)) candidates.insert({{a}, {b}});
+      if (fp.follows[b][b] || !fp.causal(a, b)) continue;
+      put(adjacent[a], n + b);
+      put(adjacent[n + b], a);
+      put(universe, a);
+      put(universe, n + b);
     }
   }
-
-  for (bool changed = true; changed;) {
-    changed = false;
-    const std::vector<Place> snapshot(candidates.begin(), candidates.end());
-    for (std::size_t i = 0; i < snapshot.size(); ++i) {
-      for (std::size_t j = i + 1; j < snapshot.size(); ++j) {
-        const auto& [a1, b1] = snapshot[i];
-        const auto& [a2, b2] = snapshot[j];
-        if (b1 == b2) {
-          auto a = unite(a1, a2);
-          if (a != a1 && admissible(a, fp) && all_causal(a, b1, fp)) {
-            changed |= candidates.insert({std::move(a), b1}).second;
-          }
-        }
-        if (a1 == a2) {
-          auto b = unite(b1, b2);
-          if (b != b1 && admissible(b, fp) && all_causal(a1, b, fp)) {
-            changed |= candidates.insert({a1, std::move(b)}).second;
-          }
-        }
-      }
+  for (std::size_t a = 0; a < n; ++a)
+    for (std::size_t b = a + 1; b < n; ++b) {
+      if (!fp.choice(a, b)) continue;
+      put(adjacent[a], b);
+      put(adjacent[b], a);
+      put(adjacent[n + a], n + b);
+      put(adjacent[n + b], n + a);
     }
+  for (std::size_t i = 0; i < vertices; ++i) {
+    if (!((universe[i >> 6] >> (i & 63)) & 1)) continue;
+    put(i < n ? left_side : right_side, i);
   }
+  for (auto& row : adjacent)
+    for (std::size_t w = 0; w < words; ++w) row[w] &= universe[w];
 
-  const std::vector<Place> all(candidates.begin(), candidates.end());
+  const auto meets = [&](const Bits& a, const Bits& b) {
+    for (std::size_t w = 0; w < words; ++w)
+      if (a[w] & b[w]) return true;
+    return false;
+  };
+  const auto empty = [&](const Bits& a) {
+    return std::all_of(a.begin(), a.end(), [](std::uint64_t word) { return word == 0; });
+  };
   std::vector<Place> maximal;
-  for (const auto& place : all) {
-    const bool dominated = std::any_of(
-        all.begin(), all.end(), [&](const Place& other) {
-          return other != place && is_subset(place.first, other.first) &&
-                 is_subset(place.second, other.second);
-        });
-    if (!dominated) maximal.push_back(place);
-  }
+  std::vector<std::size_t> clique;
+  std::size_t clique_left = 0;
+  // R = clique, P = candidates, X = vertices already listed from.
+  const std::function<void(Bits&, Bits&)> expand = [&](Bits& candidates, Bits& excluded) {
+    const std::size_t clique_right = clique.size() - clique_left;
+    // A place needs both sides: stop where one can no longer grow.
+    if ((clique_left == 0 && !meets(candidates, left_side)) ||
+        (clique_right == 0 && !meets(candidates, right_side)))
+      return;
+    if (empty(candidates)) {
+      if (!empty(excluded)) return;
+      Place place;
+      for (const auto v : clique) (v < n ? place.first : place.second).push_back(v < n ? v : v - n);
+      std::sort(place.first.begin(), place.first.end());
+      std::sort(place.second.begin(), place.second.end());
+      maximal.push_back(std::move(place));
+      return;
+    }
+    // The pivot: the vertex of P or X with the most candidates beside it.
+    std::size_t pivot = 0;
+    std::size_t best = 0;
+    bool found = false;
+    for (const Bits* pool : {&candidates, &excluded})
+      for (std::size_t w = 0; w < words; ++w)
+        for (std::uint64_t word = (*pool)[w]; word; word &= word - 1) {
+          const std::size_t u = w * 64 + static_cast<std::size_t>(std::countr_zero(word));
+          std::size_t count = 0;
+          for (std::size_t k = 0; k < words; ++k)
+            count += static_cast<std::size_t>(std::popcount(candidates[k] & adjacent[u][k]));
+          if (!found || count > best) { pivot = u; best = count; found = true; }
+        }
+    Bits order(words);
+    for (std::size_t w = 0; w < words; ++w) order[w] = candidates[w] & ~adjacent[pivot][w];
+    Bits next_candidates(words);
+    Bits next_excluded(words);
+    for (std::size_t w = 0; w < words; ++w)
+      for (std::uint64_t word = order[w]; word; word &= word - 1) {
+        const std::size_t v = w * 64 + static_cast<std::size_t>(std::countr_zero(word));
+        for (std::size_t k = 0; k < words; ++k) {
+          next_candidates[k] = candidates[k] & adjacent[v][k];
+          next_excluded[k] = excluded[k] & adjacent[v][k];
+        }
+        clique.push_back(v);
+        if (v < n) ++clique_left;
+        Bits inner_candidates = next_candidates;
+        Bits inner_excluded = next_excluded;
+        expand(inner_candidates, inner_excluded);
+        if (v < n) --clique_left;
+        clique.pop_back();
+        candidates[w] &= ~(std::uint64_t{1} << (v & 63));
+        excluded[w] |= std::uint64_t{1} << (v & 63);
+      }
+  };
+  Bits candidates = universe;
+  Bits excluded(words, 0);
+  expand(candidates, excluded);
+  std::sort(maximal.begin(), maximal.end());
   return maximal;
 }
 

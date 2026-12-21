@@ -5,6 +5,10 @@
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace minera {
 namespace {
@@ -532,44 +536,32 @@ std::string PowlNode::serialize() const {
     }
     case PowlNodeKind::kLoop: return "*(" + children_[0].serialize() + ',' + children_[1].serialize() + ')';
     case PowlNodeKind::kStrictPartialOrder: {
-      std::string out = "PO=(nodes={";
-      for (std::size_t i = 0; i < children_.size(); ++i) { if (i) out += ','; out += children_[i].serialize(); }
-      out += "},order={";
-      const auto reference = [&](std::size_t index) {
-        std::string candidate;
-        const auto& child = children_[index];
-        if (child.kind() == PowlNodeKind::kTransition &&
+      // Round MI: each child is written once. The order's pairs name most
+      // children by their text, and writing them anew for every pair took
+      // time exponential in how deep partial orders nest (37 s for the model
+      // of 25 cases over 50 steps).
+      std::vector<std::string> texts, names;
+      texts.reserve(children_.size());
+      names.reserve(children_.size());
+      for (const auto& child : children_) {
+        texts.push_back(child.serialize());
+        const bool plain =
+            child.kind() == PowlNodeKind::kTransition &&
             !child.label().empty() &&
             child.label().find_first_not_of(" \t\r\n") == 0 &&
-            child.label().find_last_not_of(" \t\r\n") ==
-                child.label().size() - 1 &&
+            child.label().find_last_not_of(" \t\r\n") == child.label().size() - 1 &&
             child.label().find("-->") == std::string::npos &&
-            child.label().find_first_of(",;{}()") == std::string::npos) {
-          candidate = child.label();
-        } else if (child.kind() == PowlNodeKind::kSilent) {
-          candidate = "tau";
-        } else {
-          candidate = child.serialize();
-        }
-        std::size_t occurrences = 0;
-        for (const auto& other : children_) {
-          std::string other_candidate;
-          if (other.kind() == PowlNodeKind::kTransition &&
-              !other.label().empty() &&
-              other.label().find_first_not_of(" \t\r\n") == 0 &&
-              other.label().find_last_not_of(" \t\r\n") ==
-                  other.label().size() - 1 &&
-              other.label().find("-->") == std::string::npos &&
-              other.label().find_first_of(",;{}()") == std::string::npos) {
-            other_candidate = other.label();
-          } else if (other.kind() == PowlNodeKind::kSilent) {
-            other_candidate = "tau";
-          } else {
-            other_candidate = other.serialize();
-          }
-          if (other_candidate == candidate) ++occurrences;
-        }
-        return occurrences == 1 ? candidate : "@" + std::to_string(index);
+            child.label().find_first_of(",;{}()") == std::string::npos;
+        names.push_back(plain ? child.label() : texts.back());
+      }
+      // A child whose name another child shares goes by its position.
+      std::unordered_map<std::string_view, std::size_t> occurrences;
+      for (const auto& name : names) ++occurrences[name];
+      std::string out = "PO=(nodes={";
+      for (std::size_t i = 0; i < texts.size(); ++i) { if (i) out += ','; out += texts[i]; }
+      out += "},order={";
+      const auto reference = [&](std::size_t index) {
+        return occurrences.at(names[index]) == 1 ? names[index] : "@" + std::to_string(index);
       };
       for (std::size_t i = 0; i < order_.size(); ++i) {
         if (i) out += ',';

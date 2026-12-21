@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <memory>
@@ -402,7 +403,12 @@ class SilentPlacePathIndex {
         for (const auto transition : (*outgoing_order)[place])
           if (net.transitions()[transition].silent()) outgoing_[place].push_back(transition);
     }
+    any_outgoing_ = std::any_of(outgoing_.begin(), outgoing_.end(),
+                                [](const auto& transitions) { return !transitions.empty(); });
   }
+
+  // Whether any path can exist: some silent transition leaves some place.
+  [[nodiscard]] bool any_outgoing() const noexcept { return any_outgoing_; }
 
   // Whether this index answers queries with these parameters.
   [[nodiscard]] bool matches(const PetriNet& net, std::size_t place_count,
@@ -443,18 +449,23 @@ class SilentPlacePathIndex {
   std::vector<HiddenPlacePath> unsorted_paths(const ReplayMarkingKeys& source_keys,
                                               const ReplayMarkingKeys& target_keys) const {
     std::vector<HiddenPlacePath> result;
+    if (!any_outgoing_) return result;
     std::size_t stored_steps = 0;
     // The marked targets, in ascending order, listed once for all sources.
     std::vector<std::size_t> targets;
     for (std::size_t target = 0; target < target_keys.size(); ++target)
       if (target_keys[target]) targets.push_back(target);
     for (std::size_t source = 0; source < source_keys.size(); ++source) {
-      if (!source_keys[source]) continue;
+      // No silent transition leaves the place: no paths from it.
+      if (!source_keys[source] || outgoing_[source].empty()) continue;
       const Tree& tree = tree_from(source);
       if (tree.overflow)
         throw std::runtime_error("Petri usage replay exceeded the silent place-path state limit");
-      for (const auto target : targets) {
-        if (tree.parent[target] == kNone ||
+      // The marked places among the reached ones, from the shorter list.
+      const bool few_reached = tree.places.size() < targets.size();
+      for (const auto target : few_reached ? tree.places : targets) {
+        if ((few_reached ? target >= target_keys.size() || !target_keys[target]
+                         : !tree.holds(target)) ||
             (target == source && tree.cycle_parent == kNone)) continue;
         HiddenPlacePath path{source, target, {}};
         auto place = target;
@@ -462,7 +473,11 @@ class SilentPlacePathIndex {
           path.transitions.push_back(tree.cycle_transition);
           place = tree.cycle_parent;
         }
-        for (; place != source; place = tree.parent[place]) path.transitions.push_back(tree.via[place]);
+        while (place != source) {
+          const auto at = tree.find(place);
+          path.transitions.push_back(tree.via[at]);
+          place = tree.parent[at];
+        }
         std::reverse(path.transitions.begin(), path.transitions.end());
         if (path.transitions.size() > 1'000'000 - stored_steps)
           throw std::runtime_error("Petri usage replay exceeded the silent place-path size limit");
@@ -474,29 +489,49 @@ class SilentPlacePathIndex {
   }
 
   static constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+  // Round MI: a tree holds the places it reached, not a parent and a via
+  // slot for every place of the net: the heuristics net of a log of 400
+  // steps has 12,041 places, a tree per queried source took 190 KB, and the
+  // open's replays held 10 GB of them (the server was killed). `places` is
+  // ascending; `parent` and `via` are beside it (the source is its own
+  // parent, with no via).
   struct Tree {
-    std::vector<std::size_t> parent, via;
+    std::vector<std::size_t> places, parent, via;
     std::size_t cycle_parent = kNone, cycle_transition = kNone;
     // The search passed kReplayStructuralSearchCap; a query from this source
     // fails, as the uncached search did.
     bool overflow = false;
+
+    std::vector<std::uint64_t> reached;  // a bit for each place of the net
+    [[nodiscard]] bool holds(std::size_t place) const {
+      return place / 64 < reached.size() && ((reached[place / 64] >> (place % 64)) & 1u) != 0;
+    }
+    // The position of `place` among the reached places, or kNone.
+    [[nodiscard]] std::size_t find(std::size_t place) const {
+      const auto at = std::lower_bound(places.begin(), places.end(), place);
+      return at != places.end() && *at == place ? static_cast<std::size_t>(at - places.begin()) : kNone;
+    }
   };
 
   const Tree& tree_from(std::size_t source) const {
     auto& slot = trees_[source];
     if (slot) return *slot;
     const std::size_t places = trees_.size();
+    // Scratch for the search, kNone again for every place once it is done.
+    if (scratch_parent_.size() != places) {
+      scratch_parent_.assign(places, kNone);
+      scratch_via_.assign(places, kNone);
+    }
+    std::vector<std::size_t> reached{source};
     Tree tree;
-    tree.parent.assign(places, kNone);
-    tree.via.assign(places, kNone);
-    std::vector<std::size_t> distance(places, 0);
-    tree.parent[source] = source;
-    std::queue<std::size_t> pending;
-    pending.push(source);
+    scratch_parent_[source] = source;
+    // Each place with its distance from the source.
+    std::queue<std::pair<std::size_t, std::size_t>> pending;
+    pending.push({source, 0});
     std::size_t visited = 1;
     while (!pending.empty() && !tree.overflow) {
-      const auto place = pending.front(); pending.pop();
-      if (distance[place] >= max_path_length_) continue;
+      const auto [place, distance] = pending.front(); pending.pop();
+      if (distance >= max_path_length_) continue;
       for (const auto t : outgoing_[place]) {
         for (const auto output : net_->transitions()[t].outputs) {
           // Retain the first nonempty source cycle without changing the empty
@@ -505,23 +540,32 @@ class SilentPlacePathIndex {
             tree.cycle_parent = place;
             tree.cycle_transition = t;
           }
-          if (tree.parent[output] != kNone) continue;
+          if (scratch_parent_[output] != kNone) continue;
           if (++visited > kReplayStructuralSearchCap) {
             tree.overflow = true;
             break;
           }
-          tree.parent[output] = place;
-          tree.via[output] = t;
-          distance[output] = distance[place] + 1;
-          pending.push(output);
+          scratch_parent_[output] = place;
+          scratch_via_[output] = t;
+          reached.push_back(output);
+          pending.push({output, distance + 1});
         }
         if (tree.overflow) break;
       }
     }
-    if (tree.overflow) {
-      tree.parent.clear();
-      tree.via.clear();
+    std::sort(reached.begin(), reached.end());
+    if (!tree.overflow) {
+      tree.places = reached;
+      tree.reached.assign((places + 63) / 64, 0);
+      for (const auto place : reached) tree.reached[place / 64] |= std::uint64_t{1} << (place % 64);
+      tree.parent.reserve(reached.size());
+      tree.via.reserve(reached.size());
+      for (const auto place : reached) {
+        tree.parent.push_back(scratch_parent_[place]);
+        tree.via.push_back(scratch_via_[place]);
+      }
     }
+    for (const auto place : reached) scratch_parent_[place] = scratch_via_[place] = kNone;
     slot = std::move(tree);
     return *slot;
   }
@@ -531,7 +575,9 @@ class SilentPlacePathIndex {
   bool has_order_ = false;
   std::vector<std::vector<std::size_t>> order_;
   std::vector<std::vector<std::size_t>> outgoing_;
+  bool any_outgoing_ = false;
   mutable std::vector<std::optional<Tree>> trees_;
+  mutable std::vector<std::size_t> scratch_parent_, scratch_via_;
 };
 
 // The rank of each name among the distinct names in ascending order.
