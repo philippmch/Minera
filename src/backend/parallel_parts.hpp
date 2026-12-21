@@ -40,10 +40,16 @@ void in_parallel_parts(std::size_t count, std::size_t per_thread, const Part& pa
       failures[t] = std::current_exception();
     }
   };
+  // A thread that cannot start (no memory left for its stack, round ME)
+  // leaves its part, and the parts after it, to this thread.
   std::vector<std::thread> workers;
-  workers.reserve(threads - 1);
-  for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
+  try {
+    workers.reserve(threads - 1);
+    for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
+  } catch (...) {
+  }
   run(0);
+  for (std::size_t t = workers.size() + 1; t < threads; ++t) run(t);
   for (auto& worker : workers) worker.join();
   for (const auto& failure : failures)
     if (failure) std::rethrow_exception(failure);
@@ -90,9 +96,25 @@ void in_parallel_parts_polled(std::size_t count, std::size_t per_thread, const s
     }
     signal.notify_one();
   };
+  // A thread that cannot start (no memory left for its stack, round ME)
+  // leaves its part, and the parts after it, to this thread, which then
+  // asks `cancelled` itself.
   std::vector<std::thread> workers;
-  workers.reserve(threads);
-  for (std::size_t t = 0; t < threads; ++t) workers.emplace_back(run, t);
+  try {
+    workers.reserve(threads);
+    for (std::size_t t = 0; t < threads; ++t) workers.emplace_back(run, t);
+  } catch (...) {
+  }
+  for (std::size_t t = workers.size(); t < threads; ++t) {
+    try {
+      const RootCauseNanosecondDates dates(nanosecond_dates);
+      part(std::min(count, t * size), std::min(count, (t + 1) * size), cancelled);
+    } catch (...) {
+      failures[t] = std::current_exception();
+    }
+    const std::lock_guard<std::mutex> lock(mutex);
+    ++finished;
+  }
   {
     std::unique_lock<std::mutex> lock(mutex);
     while (finished < threads) {

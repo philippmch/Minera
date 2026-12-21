@@ -4305,8 +4305,13 @@ minera::FootprintsAnalysis analyze_footprints_models(
   };
   const auto dfg_fp = [&]() -> const minera::Footprint& {
     if (!dfg_footprint) {
-      // Built only when asked: the mine's footprints never read it.
-      dfg_footprint = minera::discover_dfg_footprints(minera::discover_directly_follows_graph(projected_log));
+      // The process map of the projected log has the entire log's pairs,
+      // activities, first and last activities, which give its footprints
+      // (round ME: the map built for them copied every trace's activities).
+      dfg_footprint = minera::discover_dfg_footprints(log_fp.dfg);
+      dfg_footprint->activities.insert(log_fp.activities.begin(), log_fp.activities.end());
+      dfg_footprint->start_activities.insert(log_fp.start_activities.begin(), log_fp.start_activities.end());
+      dfg_footprint->end_activities.insert(log_fp.end_activities.begin(), log_fp.end_activities.end());
     }
     return *dfg_footprint;
   };
@@ -4433,16 +4438,27 @@ minera::FootprintsAnalysis analyze_footprints_models(
   trace_options.enable_act_always_executed =
       options.enable_act_always_executed;
   trace_options.case_id_attribute = options.case_id_attribute;
-  const auto trace_results = minera::check_footprints_trace_extensive(
-      traces(), analysis.model_footprint, trace_options);
-  if (options.conformance_variants.contains("trace_extensive")) {
-    analysis.trace_extensive = trace_results;
+  // Round ME: when no answer lists a trace's footprint or result (the
+  // mine's footprints list neither), the fitness takes the traces in parts
+  // on threads of their own and keeps none of them.
+  if (!trace_footprints && !options.conformance_variants.contains("trace_extensive")) {
+    const auto fitness = minera::detail::trace_footprints_fitness(projected_log, discovery_options,
+                                                                  analysis.model_footprint, trace_options);
+    analysis.precision = minera::fp_precision(log_fp, analysis.model_footprint);
+    analysis.log_fitness = fitness.log_fitness;
+    analysis.perc_fit_traces = fitness.perc_fit_traces;
+  } else {
+    const auto trace_results = minera::check_footprints_trace_extensive(
+        traces(), analysis.model_footprint, trace_options);
+    if (options.conformance_variants.contains("trace_extensive")) {
+      analysis.trace_extensive = trace_results;
+    }
+    analysis.precision = minera::fp_precision(log_fp, analysis.model_footprint);
+    const auto fitness =
+        minera::fp_fitness(traces(), analysis.model_footprint, trace_results);
+    analysis.log_fitness = fitness.log_fitness;
+    analysis.perc_fit_traces = fitness.perc_fit_traces;
   }
-  analysis.precision = minera::fp_precision(log_fp, analysis.model_footprint);
-  const auto fitness =
-      minera::fp_fitness(traces(), analysis.model_footprint, trace_results);
-  analysis.log_fitness = fitness.log_fitness;
-  analysis.perc_fit_traces = fitness.perc_fit_traces;
   if (keyed_log && keyed_printed.size() == keyed_log->traces.size()) {
     if (analysis.entire_event_log)
       name_footprint_objects(*analysis.entire_event_log, *keyed_log, keyed_printed, 0, keyed_log->traces.size());
@@ -4783,6 +4799,15 @@ void check_xes_frame_dfg_source_once(const minera::ActiveEventSource* source,
   const auto found = std::find(present.columns.begin(), present.columns.end(), "case:concept:name");
   if (found == present.columns.end()) return;
   const auto at = static_cast<std::size_t>(found - present.columns.begin());
+  // A case column of plain texts alone is str, which sorts (round ME: its
+  // Python values took 0.25 s of BPIC 2017's open to tell so).
+  const bool texts = std::all_of(present.rows.begin(), present.rows.end(), [at](const auto& row) {
+    if (at >= row.size() || !row[at]) return false;
+    const auto& cell = *row[at];
+    return !cell.is_null && cell.kind == minera::AttributeKind::kString &&
+           std::holds_alternative<std::monostate>(cell.typed_value);
+  });
+  if (texts) return;
   std::vector<minera::python::Scalar> cells;
   for (const auto& row : present.rows)
     cells.push_back(minera::detail::frame_key_cell(at < row.size() && row[at] ? &*row[at] : nullptr, present.columns[at]));
@@ -5941,6 +5966,20 @@ bool msd_key_is_text_copy(const httplib::Request& request) {
 #include "active_source_mining.hpp"
 #include "traces_route.hpp"
 
+// Round ME: results an answer was written from, let go on the thread that
+// returns free memory after an answer is sent, before it does so (BPIC
+// 2017's open freed the models' replay results, Declare's per-case lists and
+// a process map, 0.2 s, before its answer could leave).
+// Should that fail (no memory left), the value is freed here as before.
+void let_go_after_answer(std::shared_ptr<void> leftover) noexcept;
+template <class T>
+void let_go_after_answer(T& value) noexcept {
+  try {
+    let_go_after_answer(std::shared_ptr<void>(std::make_shared<T>(std::move(value))));
+  } catch (...) {
+  }
+}
+
 // Round LN: what a mined session keeps, measured on BPIC 2017's
 // applications (771k events, 4 columns: 2.6 GB, 3.4 KB an event, once the
 // opening answer's stream and the Inductive copy were no longer kept), and
@@ -7070,6 +7109,16 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       return mined;
     });
     checkpoint("Performance and resources");
+    // Round ME: the variants' durations read the log and the map alone (the
+    // map takes no new activity before the log skeleton's stage), so side
+    // by side they are worked out beside the frame order and the
+    // performance below (0.35 s of BPIC 2017's open on this thread); an
+    // error is taken where it was raised, after theirs.
+    auto variant_durations_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
+                                            [&, literal = literal_activity_key] {
+      const minera::LiteralActivityKeyScope scope(literal);
+      return minera::compute_variant_durations(log, graph);
+    });
     // pm4py's frame DFG reads an upload's start_timestamp column (round GU):
     // the process map's edges and their timings take its order.
     const auto frame_dfg_order = session_frame_dfg_order(active_source.get(), log);
@@ -7077,12 +7126,13 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // conditional copied it, every variant with it).
     std::optional<minera::DirectlyFollowsGraph> performance_graph;
     if (frame_dfg_order) performance_graph = minera::frame_dfg_graph(graph, log, *frame_dfg_order);
+    // The map's activities when its frame edges were counted: the answer's
+    // map is the same one unless a later stage names a new activity.
+    const std::size_t performance_graph_activities = graph.activities().size();
     const auto performance = minera::compute_performance_metrics(
         log, performance_graph ? *performance_graph : graph,
         dataframe_performance_source(active_source.get()), frame_dfg_order ? &*frame_dfg_order : nullptr);
-    performance_graph.reset();
-    const auto variant_durations =
-        minera::compute_variant_durations(log, graph);
+    const auto variant_durations = variant_durations_job.get();
     const auto resources = minera::discover_resource_network(log);
     // pm4py's eventually-follows graph on an upload's pandas frame reads its
     // start_timestamp column (round GW); its errors leave the graph empty.
@@ -7152,6 +7202,11 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     auto shown_graph_job = std::async(side_by_side ? std::launch::async : std::launch::deferred,
                                       [&]() -> std::optional<minera::DirectlyFollowsGraph> {
       if (!frame_dfg_order) return std::nullopt;
+      // Round ME: no stage named a new activity, so the performance stage's
+      // map is this one (its edges counted the same way from the same map;
+      // BPIC 2017's open counted them twice, 0.25 s apiece).
+      if (performance_graph && graph.activities().size() == performance_graph_activities)
+        return std::move(*performance_graph);
       return minera::frame_dfg_graph(graph, log, *frame_dfg_order);
     });
 
@@ -7205,7 +7260,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // log skeleton's off).
     const auto& declare_list_cases = declare_order ? declare_order : constraint_order;
     const minera::AnalysisDeclareCaseOrder declare_list_order(declare_list_cases ? &*declare_list_cases : nullptr);
-    const auto shown_graph = shown_graph_job.get();
+    auto shown_graph = shown_graph_job.get();
     std::string body = minera::analysis_json(
         dataset, log, shown_graph ? *shown_graph : graph,
         &tree, &net, &heuristics, &conformance,
@@ -7326,6 +7381,9 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     publish_active_mining(ticket, session);
 
     response.set_content(std::move(body), "application/json");
+    let_go_after_answer(conformance);
+    let_go_after_answer(declare_mined);
+    let_go_after_answer(shown_graph);
     } catch (...) {
       // An earlier stage's error comes first: the footprints ran before the
       // stage that failed. (Their job has ended: its future waited for it
@@ -20704,6 +20762,15 @@ class DeferredMemoryRelease {
     }
     wake_.notify_one();
   }
+  // Round ME: freed on this thread, ahead of the next trim.
+  void let_go(std::shared_ptr<void> leftover) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+      leftovers_.push_back(std::move(leftover));
+    }
+    wake_.notify_one();
+  }
   ~DeferredMemoryRelease() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -20717,7 +20784,15 @@ class DeferredMemoryRelease {
   void run() {
     std::unique_lock<std::mutex> lock(mutex_);
     for (;;) {
-      wake_.wait(lock, [this] { return pending_ || stop_; });
+      wake_.wait(lock, [this] { return pending_ || stop_ || !leftovers_.empty(); });
+      if (!leftovers_.empty()) {
+        auto taken = std::move(leftovers_);
+        leftovers_.clear();
+        lock.unlock();
+        taken.clear();
+        lock.lock();
+        continue;
+      }
       if (stop_) return;
       pending_ = false;
       lock.unlock();
@@ -20733,12 +20808,20 @@ class DeferredMemoryRelease {
   std::condition_variable wake_;
   bool pending_ = false;
   bool stop_ = false;
+  std::vector<std::shared_ptr<void>> leftovers_;
   std::thread thread_;
 };
 
 DeferredMemoryRelease& deferred_memory_release() {
   static DeferredMemoryRelease release;
   return release;
+}
+
+void let_go_after_answer(std::shared_ptr<void> leftover) noexcept {
+  try {
+    deferred_memory_release().let_go(std::move(leftover));
+  } catch (...) {
+  }
 }
 
 // Called by httplib after a response is written (Server::set_logger).

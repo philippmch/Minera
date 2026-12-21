@@ -10,6 +10,7 @@
 #include "minera/timestamp.hpp"
 #include "root_cause_trace_key.hpp"
 #include "sized_output.hpp"
+#include "analysis_json_sections.hpp"
 
 #include <new>
 #include <algorithm>
@@ -17,6 +18,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <future>
 #include <iomanip>
 #include <map>
 #include <limits>
@@ -26,6 +29,7 @@
 #include <sstream>
 #include <set>
 #include <stdexcept>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -612,12 +616,15 @@ void write_declare_model(std::ostream& out, const DeclareModel& model,
   out << '}';
 }
 
-// A Declare deviation's rule: template, binary, first and second activity.
-using DeclareRuleKey = std::tuple<std::string, bool, std::string, std::string>;
+// A Declare deviation's rule: template, binary, first and second activity,
+// read in place from the deviations, which outlive the lists written from
+// them (round ME: copying the three names of each of BPIC 2017's
+// deviations twice took a fifth of a second of its answer).
+using DeclareRuleKey = std::tuple<std::string_view, bool, std::string_view, std::string_view>;
 
 DeclareRuleKey declare_rule_key(const DeclareDeviation& deviation) {
   return {deviation.template_name, deviation.binary, deviation.first,
-          deviation.binary ? deviation.second : std::string()};
+          deviation.binary ? std::string_view(deviation.second) : std::string_view()};
 }
 
 void write_declare_rule(std::ostream& out, const DeclareDeviation& deviation,
@@ -5082,6 +5089,143 @@ std::string analysis_traces_json(const EventLog& log,
   return std::move(out).str();
 }
 
+namespace detail {
+namespace {
+thread_local std::size_t t_sections_beside_min_events = AnalysisJsonSectionsBeside::kDefaultMinEvents;
+}  // namespace
+
+AnalysisJsonSectionsBeside::AnalysisJsonSectionsBeside(std::size_t min_events)
+    : previous_(t_sections_beside_min_events) {
+  t_sections_beside_min_events = min_events;
+}
+
+AnalysisJsonSectionsBeside::~AnalysisJsonSectionsBeside() { t_sections_beside_min_events = previous_; }
+}  // namespace detail
+
+namespace {
+
+// Round ME: one section of the answer written on a thread of its own (BPIC
+// 2017's applications: the answer took 0.94 s on one thread after every
+// stage was done, 0.6 s of it the models' replay results and Declare's
+// per-case lists). The thread takes over the writing thread's settings
+// (the thread_locals above, the literal-activity flag) and the stream's
+// format; the text is spliced where the section belongs. Should the stream's
+// format at that point differ from the one the section began with, or the
+// thread not start, the section is written there in place, as one pass
+// writes it; a section's error is raised where it is spliced, as it would
+// be raised there.
+class AnswerSection {
+ public:
+  using Write = std::function<void(std::ostream&)>;
+
+  AnswerSection(std::ostream& out, bool beside, Write write) : write_(std::move(write)) {
+    begin_.capture(out);
+    if (!beside) return;
+    Settings settings;
+    try {
+      text_ = std::async(std::launch::async, [this, settings, begin = begin_] {
+        const SettingsScope scope(settings);
+        std::ostringstream text;
+        begin.apply(text);
+        write_(text);
+        if (!text) throw std::bad_alloc();
+        Result result;
+        result.end.capture(text);
+        result.text = std::move(text).str();
+        return result;
+      });
+    } catch (...) {
+      text_ = {};
+    }
+  }
+  AnswerSection(const AnswerSection&) = delete;
+  AnswerSection& operator=(const AnswerSection&) = delete;
+  ~AnswerSection() {
+    if (text_.valid()) text_.wait();
+  }
+
+  void splice(std::ostream& out) {
+    Format now;
+    now.capture(out);
+    if (!text_.valid() || !(now == begin_)) {
+      if (text_.valid()) text_.wait();
+      write_(out);
+      return;
+    }
+    auto result = text_.get();
+    out.write(result.text.data(), static_cast<std::streamsize>(result.text.size()));
+    result.end.apply(out);
+  }
+
+ private:
+  struct Format {
+    std::ios_base::fmtflags flags{};
+    std::streamsize precision = 0, width = 0;
+    char fill = ' ';
+    void capture(const std::ostream& stream) {
+      flags = stream.flags();
+      precision = stream.precision();
+      width = stream.width();
+      fill = stream.fill();
+    }
+    void apply(std::ostream& stream) const {
+      stream.flags(flags);
+      stream.precision(precision);
+      stream.width(width);
+      stream.fill(fill);
+    }
+    bool operator==(const Format& other) const {
+      return flags == other.flags && precision == other.precision && width == other.width && fill == other.fill;
+    }
+  };
+  struct Settings {
+    bool omit = t_omit_analysis_traces, compact = t_compact_analysis_lists,
+         by_reference = t_case_results_by_reference, batch_frame = t_batch_frame_references,
+         literal = literal_activity_key_flag();
+    const std::map<std::vector<std::size_t>, std::size_t>* variant_positions = t_variant_positions;
+    const std::vector<std::size_t>* constraint_order = t_constraint_case_order;
+    const std::vector<std::size_t>* declare_order = t_declare_case_order;
+  };
+  // On a thread of its own the section's settings are the writing
+  // thread's (a std::async thread starts with the defaults, but a pooled
+  // one might not: each is set and put back).
+  struct SettingsScope {
+    Settings previous;
+    explicit SettingsScope(const Settings& settings) {
+      t_omit_analysis_traces = settings.omit;
+      t_compact_analysis_lists = settings.compact;
+      t_case_results_by_reference = settings.by_reference;
+      t_batch_frame_references = settings.batch_frame;
+      literal_activity_key_flag() = settings.literal;
+      t_variant_positions = settings.variant_positions;
+      t_constraint_case_order = settings.constraint_order;
+      t_declare_case_order = settings.declare_order;
+    }
+    ~SettingsScope() {
+      t_omit_analysis_traces = previous.omit;
+      t_compact_analysis_lists = previous.compact;
+      t_case_results_by_reference = previous.by_reference;
+      t_batch_frame_references = previous.batch_frame;
+      literal_activity_key_flag() = previous.literal;
+      t_variant_positions = previous.variant_positions;
+      t_constraint_case_order = previous.constraint_order;
+      t_declare_case_order = previous.declare_order;
+    }
+    SettingsScope(const SettingsScope&) = delete;
+    SettingsScope& operator=(const SettingsScope&) = delete;
+  };
+  struct Result {
+    Format end;
+    std::string text;
+  };
+
+  Write write_;
+  Format begin_;
+  std::future<Result> text_;
+};
+
+}  // namespace
+
 void write_analysis_json(std::ostream& out,
                          std::string_view dataset,
                          const EventLog& log,
@@ -5207,6 +5351,83 @@ void write_analysis_json(std::ostream& out,
   }
   validate_overlap_counts(log, interval_event_overlap_counts,
                           case_overlap_counts, concurrent_activity_overlap);
+  // Sort an index permutation so any aligned per-variant data (durations) stays
+  // matched to its variant after the most-frequent-first reordering.
+  // The graph skips empty traces, but they form a variant of their own (the
+  // reference's get_variants lists the empty tuple); it takes the index just
+  // past the graph's variants.
+  const auto& variants = graph.variants();
+  const std::uint64_t empty_trace_count = static_cast<std::uint64_t>(
+      std::count_if(log.traces.begin(), log.traces.end(),
+                    [](const Trace& trace) { return trace.events.empty(); }));
+  const std::size_t empty_variant_index = variants.size();
+  const auto variant_count = [&](std::size_t idx) {
+    return idx == empty_variant_index ? empty_trace_count : variants[idx].count;
+  };
+  std::vector<std::size_t> variant_order(variants.size() +
+                                         (empty_trace_count > 0 ? 1 : 0));
+  std::iota(variant_order.begin(), variant_order.end(), std::size_t{0});
+  std::stable_sort(variant_order.begin(), variant_order.end(),
+                   [&](std::size_t a, std::size_t b) {
+                     return variant_count(a) > variant_count(b);
+                   });
+  // Round ME: on a big log the models' replay results and Declare's lists
+  // are written on threads of their own while this one writes the rest.
+  const auto min_events = detail::t_sections_beside_min_events;
+  const bool beside = min_events != detail::AnalysisJsonSectionsBeside::kNever &&
+                      log.event_count() >= min_events &&
+                      (conformance != nullptr || declare_conformance != nullptr);
+  // Asked for (CaseResultsByReference), the compact per-case lists name
+  // each case's result by position among the distinct ones, and the case
+  // ids are written once (round LZ).
+  const bool by_reference = t_compact_analysis_lists && t_case_results_by_reference;
+  const bool skeleton_by_reference = by_reference && log_skeleton_conformance != nullptr &&
+                                     log_skeleton_conformance->size() == log.traces.size();
+  const bool declare_by_reference = by_reference && declare_conformance != nullptr &&
+                                    declare_conformance->size() == log.traces.size();
+  std::optional<AnswerSection> declare_section, conformance_section;
+  if (declare_conformance != nullptr)
+    declare_section.emplace(out, beside, [&](std::ostream& text) {
+      // Compactly, each case names the rules it breaks by their position in
+      // a list of the distinct ones (CompactAnalysisLists).
+      std::map<DeclareRuleKey, std::size_t> rule_positions;
+      if (t_compact_analysis_lists) {
+        text << ",\n  \"declare_deviation_rules\": ";
+        write_declare_deviation_rules(text, *declare_conformance, graph, rule_positions);
+      }
+      text << ",\n  \"declare_conformance\": ";
+      write_declare_conformance(text, log, *declare_conformance, graph,
+                                t_compact_analysis_lists ? &rule_positions : nullptr, declare_by_reference);
+    });
+  if (conformance != nullptr)
+    conformance_section.emplace(out, beside, [&](std::ostream& text) {
+      text << ",\n  \"conformance\": ";
+      // Compactly, a replayed path the "variants" list above holds is named
+      // by its position there (CompactAnalysisLists).
+      std::map<std::vector<std::size_t>, std::size_t> variant_positions;
+      if (t_compact_analysis_lists) {
+        for (std::size_t i = 0; i < variant_order.size(); ++i) {
+          if (variant_order[i] == empty_variant_index) continue;
+          std::vector<std::size_t> ids;
+          bool named = true;
+          for (const auto& activity : variants[variant_order[i]].activities) {
+            const auto id = graph.activity_id(activity);
+            if (!id) { named = false; break; }
+            ids.push_back(*id);
+          }
+          if (named) variant_positions.emplace(std::move(ids), i);
+        }
+      }
+      const auto* previous_positions = t_variant_positions;
+      t_variant_positions = t_compact_analysis_lists ? &variant_positions : nullptr;
+      try {
+        write_conformance_models(text, *conformance, graph);
+      } catch (...) {
+        t_variant_positions = previous_positions;
+        throw;
+      }
+      t_variant_positions = previous_positions;
+    });
   out << "{\n";
   out << "  \"dataset\": ";
   write_json_string(out, dataset);
@@ -5256,26 +5477,6 @@ void write_analysis_json(std::ostream& out,
   }
   out << "  ],\n";
 
-  // Sort an index permutation so any aligned per-variant data (durations) stays
-  // matched to its variant after the most-frequent-first reordering.
-  // The graph skips empty traces, but they form a variant of their own (the
-  // reference's get_variants lists the empty tuple); it takes the index just
-  // past the graph's variants.
-  const auto& variants = graph.variants();
-  const std::uint64_t empty_trace_count = static_cast<std::uint64_t>(
-      std::count_if(log.traces.begin(), log.traces.end(),
-                    [](const Trace& trace) { return trace.events.empty(); }));
-  const std::size_t empty_variant_index = variants.size();
-  const auto variant_count = [&](std::size_t idx) {
-    return idx == empty_variant_index ? empty_trace_count : variants[idx].count;
-  };
-  std::vector<std::size_t> variant_order(variants.size() +
-                                         (empty_trace_count > 0 ? 1 : 0));
-  std::iota(variant_order.begin(), variant_order.end(), std::size_t{0});
-  std::stable_sort(variant_order.begin(), variant_order.end(),
-                   [&](std::size_t a, std::size_t b) {
-                     return variant_count(a) > variant_count(b);
-                   });
   out << "  \"variants\": [\n";
   for (std::size_t i = 0; i < variant_order.size(); ++i) {
     const auto idx = variant_order[i];
@@ -5363,14 +5564,6 @@ void write_analysis_json(std::ostream& out,
     out << ",\n  \"log_skeleton\": ";
     write_log_skeleton_model(out, *log_skeleton, graph);
   }
-  // Asked for (CaseResultsByReference), the compact per-case lists name
-  // each case's result by position among the distinct ones, and the case
-  // ids are written once (round LZ).
-  const bool by_reference = t_compact_analysis_lists && t_case_results_by_reference;
-  const bool skeleton_by_reference = by_reference && log_skeleton_conformance != nullptr &&
-                                     log_skeleton_conformance->size() == log.traces.size();
-  const bool declare_by_reference = by_reference && declare_conformance != nullptr &&
-                                    declare_conformance->size() == log.traces.size();
   if (skeleton_by_reference || declare_by_reference) {
     out << ",\n  \"conformance_case_ids\": [";
     for (std::size_t i = 0; i < log.traces.size(); ++i) {
@@ -5387,18 +5580,7 @@ void write_analysis_json(std::ostream& out,
     out << ",\n  \"declare\": ";
     write_declare_model(out, *declare, graph);
   }
-  if (declare_conformance != nullptr) {
-    // Compactly, each case names the rules it breaks by their position in
-    // a list of the distinct ones (CompactAnalysisLists).
-    std::map<DeclareRuleKey, std::size_t> rule_positions;
-    if (t_compact_analysis_lists) {
-      out << ",\n  \"declare_deviation_rules\": ";
-      write_declare_deviation_rules(out, *declare_conformance, graph, rule_positions);
-    }
-    out << ",\n  \"declare_conformance\": ";
-    write_declare_conformance(out, log, *declare_conformance, graph,
-                              t_compact_analysis_lists ? &rule_positions : nullptr, declare_by_reference);
-  }
+  if (declare_section) declare_section->splice(out);
   if (footprints != nullptr) {
     out << ",\n  \"footprints\": ";
     write_footprints_analysis(out, *footprints, log, graph);
@@ -5415,34 +5597,7 @@ void write_analysis_json(std::ostream& out,
     out << ",\n  \"heuristics_net\": ";
     write_heuristics_net(out, *heuristics, graph);
   }
-  if (conformance != nullptr) {
-    out << ",\n  \"conformance\": ";
-    // Compactly, a replayed path the "variants" list above holds is named
-    // by its position there (CompactAnalysisLists).
-    std::map<std::vector<std::size_t>, std::size_t> variant_positions;
-    if (t_compact_analysis_lists) {
-      for (std::size_t i = 0; i < variant_order.size(); ++i) {
-        if (variant_order[i] == empty_variant_index) continue;
-        std::vector<std::size_t> ids;
-        bool named = true;
-        for (const auto& activity : variants[variant_order[i]].activities) {
-          const auto id = graph.activity_id(activity);
-          if (!id) { named = false; break; }
-          ids.push_back(*id);
-        }
-        if (named) variant_positions.emplace(std::move(ids), i);
-      }
-    }
-    const auto* previous_positions = t_variant_positions;
-    t_variant_positions = t_compact_analysis_lists ? &variant_positions : nullptr;
-    try {
-      write_conformance_models(out, *conformance, graph);
-    } catch (...) {
-      t_variant_positions = previous_positions;
-      throw;
-    }
-    t_variant_positions = previous_positions;
-  }
+  if (conformance_section) conformance_section->splice(out);
   if (performance != nullptr) {
     out << ",\n  \"performance\": ";
     write_performance(out, *performance);

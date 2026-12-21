@@ -631,11 +631,18 @@ Footprint EntireEventLogFootprintsDiscovery::apply(
 
 std::vector<Footprint> TraceByTraceFootprintsDiscovery::apply(
     const EventLog& log, const DiscoveryParameters& parameters) {
+  return apply(log, parameters, 0, log.traces.size());
+}
+
+std::vector<Footprint> TraceByTraceFootprintsDiscovery::apply(
+    const EventLog& log, const DiscoveryParameters& parameters,
+    std::size_t begin, std::size_t end) {
   (void)require_selector(parameters.activity_key, "activity");
+  end = std::min(end, log.traces.size());
   std::vector<Footprint> result;
-  result.reserve(log.traces.size());
-  for (const auto& trace : log.traces)
-    result.push_back(from_trace(trace, parameters));
+  result.reserve(end > begin ? end - begin : 0);
+  for (std::size_t at = begin; at < end; ++at)
+    result.push_back(from_trace(log.traces[at], parameters));
   return result;
 }
 

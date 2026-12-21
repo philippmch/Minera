@@ -19,6 +19,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "../numpy_object_sort.hpp"
@@ -106,19 +107,28 @@ inline std::optional<std::vector<std::vector<std::size_t>>> np_unique_text_group
     }
     cells.emplace_back(cell.value);
   }
-  std::vector<std::size_t> order(cells.size());
-  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-  std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return cells[a] < cells[b]; });
+  // Each distinct text's first row and count, the texts then sorted: the
+  // stable sort's runs, without sorting every row (round ME: the sort of
+  // BPIC 2017's 771k case ids took 0.45 s of its open).
+  struct Run {
+    std::size_t first = 0, count = 0;
+  };
+  std::unordered_map<std::string_view, Run> runs;
+  runs.reserve(cells.size() / 8 + 16);
+  for (std::size_t row = 0; row < cells.size(); ++row) {
+    auto& run = runs.try_emplace(cells[row], Run{row, 0}).first->second;
+    ++run.count;
+  }
+  std::vector<std::pair<std::string_view, Run>> sorted(runs.begin(), runs.end());
+  std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   std::vector<std::vector<std::size_t>> groups;
-  for (std::size_t i = 0; i < order.size();) {
-    std::size_t j = i + 1;
-    while (j < order.size() && cells[order[j - 1]] == cells[order[j]]) ++j;
-    const auto first = order[i];
+  groups.reserve(sorted.size());
+  for (const auto& [text, run] : sorted) {
+    (void)text;
     std::vector<std::size_t> rows;
-    rows.reserve(j - i);
-    for (std::size_t k = 0; k < j - i && first + k < table.rows.size(); ++k) rows.push_back(first + k);
+    rows.reserve(run.count);
+    for (std::size_t k = 0; k < run.count && run.first + k < table.rows.size(); ++k) rows.push_back(run.first + k);
     groups.push_back(std::move(rows));
-    i = j;
   }
   return groups;
 }

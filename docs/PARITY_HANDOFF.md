@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MC (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–ME (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -16888,6 +16888,105 @@ s: Declare results, model conformance, trace summary times); the
 performance stage's variant durations (0.35 s) run serially; the
 transition system still builds every window's payload (1.8 s on one
 thread beside the temporal profile); the precision walk is serial per net.
+
+Round ME, the fifty-first usability round: the end of a big open runs on
+more cores (OCEL/performance line, beside LM-C45 and LM-C46). MD's CI run
+50767527999: see the round's memory note.
+
+After MD, BPIC 2017's applications opened in 10.5-11.9 s here. Its
+timeline (perf, 0.5 s buckets) ended in three serial stretches: the model
+footprints job, the last of the replay block (2.65 CPU-s on one thread:
+every trace's footprint and result made one after another, kept and
+flattened, after an activity-log copy that selected each event's cell),
+the Declare job (2.2 CPU-s: np.unique's case groups sorted all 771k rows,
+a typed-log scan built a Python cell per event only to learn every label
+is text, and the per-case check on one thread), and the answer written
+on one thread after every stage (0.94 s, 0.6 s of it the models' replay
+results and Declare's per-case lists), followed by 0.2 s of freeing.
+
+- The mine's footprints fitness (`detail::trace_footprints_fitness`)
+  takes the traces in parts of 2,000 on up to four threads: each part's
+  footprints, then its results, each flattened; the parts' flattened
+  footprints and results merge to the whole log's (unions, sums), so the
+  fitness and share of fitting traces are the same bits, and the error
+  raised is the first trace's footprint error, else its result error. Used
+  only when no answer lists a trace's footprint or result (the mine's
+  footprints list neither). The footprints' activity log reads each
+  event's concept:name in place, the case ids read a canonical selector
+  once per trace, and the DFG footprints come from the log footprints'
+  own map instead of a new process map. Footprints job 2.65 -> ~1.7
+  CPU-s, ending ~3 s earlier.
+- Declare: np.unique's groups of an all-text case column count rows per
+  distinct text (a hash map, then the distinct texts sorted) instead of a
+  stable sort of every row (0.77 -> 0.28 s); `discover_declare_typed_log`
+  answers "text" at once when each event's key is its activity of plain,
+  non-empty text (0.29 -> 0.04 s); `check_declare_conformance` checks a
+  big log's traces in parts of 4,000 on up to four threads (a checker
+  each, the first trace's error raised); `resolve_event_field` keeps no
+  candidate list. Declare job 2.2 -> 1.0 CPU-s.
+- The answer's slowest sections (the models' conformance, Declare's rules
+  and per-case lists) are written on threads of their own once the log
+  holds 50,000 events (`detail::AnalysisJsonSectionsBeside` sets the bar
+  per thread; tests use 0 and kNever) and spliced in place: each thread
+  takes the writer's thread-local settings and the stream's format, and a
+  section whose stream format changed before its place (or whose thread
+  did not start) is written there inline. Declare's rule keys are views
+  into the deviations instead of copies. Writing after the stages 1.44 ->
+  0.8 s.
+- The performance stage's variant durations are worked out beside the
+  frame order and performance (`variant_durations_job`, side by side
+  only), and the answer's process map reuses the performance stage's
+  frame map when no later stage named a new activity (it was counted
+  twice, 0.25 s apiece).
+- An XES frame's case column of plain text cells is known to sort without
+  building its Python values (0.25 s).
+- What the answer was written from (the models' conformance, Declare's
+  results, the shown map) is let go on the memory-release thread after
+  the answer is handed to the connection, before that thread's trim.
+
+Same answers: the 28 XES and 7 CSV test logs open alike on the base and
+new server (sweep: 35 opened, 0 differ), BPIC 2017's applications too
+(whole answers compared).
+
+Measured (fresh server per open, the app's form, alternating runs; base =
+main at MD):
+- BPIC 2017 applications XES: 10.5-10.9 s -> 8.7-9.4 s in a quiet hour
+  (CPU 30-31 -> 27-29 s), 10.95-12.1 -> 9.3-10.9 s in a noisier one with
+  the final build; peak 2.9-3.1 -> 2.85-2.9 GB; held after a 3 s settle
+  1.45 vs 1.52 GB (right after the answer the new server holds more for a
+  moment: its leftovers are freed on the release thread).
+- BPIC 2013 incidents XES: 1.81-2.16 s -> 1.78-1.93 s (unchanged within
+  noise; below the 50,000-event bar for the answer's threads).
+
+Full build; ctest 851/852 at first: `minera_server_parameter_contract_tests`
+crashed the server it starts under a 2 GiB address-space limit
+("terminate called without an active exception"): `in_parallel_parts`
+(now reached by the footprints and Declare parts) destroyed its started
+threads when the next could not start. A thread that cannot start now
+leaves its part, and those after it, to the calling thread (both
+`in_parallel_parts` and `in_parallel_parts_polled`); an answer section
+whose thread cannot start (any error) is written in place, and handing
+leftovers to the release thread never throws. With that, the contract test
+and 181 server, reader, Declare, footprints and MA-ME tests pass; fixture
+replay 2,673 unchanged; no frontend change.
+
+Checks: `minera_review_me_tests` (answers written beside vs in one pass
+on 60 random logs under eight settings and three stream notations, and on
+a 9,000-trace log; the footprints fitness in parts vs fp_fitness on 80
+random logs, a 9,000-trace log with and without missing labels, and an
+empty log, two always-executed settings; Declare's check in parts vs each
+trace's, the first error; np.unique's text groups vs the scalar path on
+up to 5,000 rows; per random log the typed Declare log, Declare's model
+and results, the footprints' activity log and case ids, the trace
+footprints fitness and whole answers pinned from MD's build).
+
+Next round (MF): BPIC 2017's open is now mostly the replay block (4.5-8
+s on all cores: decorations, the four checks, precision); reading takes
+0-1 s on one core; a 4.0-4.5 s window runs on ~1.9 cores (heuristics and
+transition system beside the temporal profile); session_frame_dfg_order
+takes 0.65 s on the request thread; write_case_results_by_reference
+allocates a string per case; the rest of the answer (trace summary,
+variants, maps) is still one thread.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

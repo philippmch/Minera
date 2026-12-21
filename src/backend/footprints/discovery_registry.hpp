@@ -60,6 +60,11 @@ class TraceByTraceFootprintsDiscovery {
  public:
   [[nodiscard]] static std::vector<Footprint> apply(
       const EventLog& log, const DiscoveryParameters& parameters = {});
+  // The footprints of log.traces[begin, end) alone (round ME: parts of a big
+  // log on threads of their own).
+  [[nodiscard]] static std::vector<Footprint> apply(
+      const EventLog& log, const DiscoveryParameters& parameters,
+      std::size_t begin, std::size_t end);
 };
 
 class PetriReachabilityFootprintsDiscovery {

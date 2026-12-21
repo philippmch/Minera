@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <exception>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -15,6 +16,7 @@
 #include "footprints/conformance_log_model.hpp"
 #include "footprints/conformance_trace_extensive.hpp"
 #include "footprints/discovery_registry.hpp"
+#include "parallel_parts.hpp"
 #include "minera/log_conversion.hpp"
 
 namespace minera {
@@ -276,6 +278,14 @@ std::vector<std::string> resolve_case_ids_impl(
       result.push_back(selected->value);
       continue;
     }
+    // A canonical selector reads the trace alone, the same for each event
+    // (round ME: selecting it per event copied a cell for each of BPIC
+    // 2017's 771k events, twice per open).
+    if (canonical_case) {
+      const auto selected = selected_case_attribute(trace, trace.events.front(), case_id_attribute);
+      result.push_back(!selected || selected->is_null ? trace.case_id : selected->value);
+      continue;
+    }
     std::optional<std::string> value;
     for (const auto& event : trace.events) {
       const auto selected =
@@ -384,6 +394,22 @@ EventLog project_footprints_event_log(const EventLog& log, const FootprintsDisco
         trace.case_id_attribute = plain_attribute(
             std::move(projected_case), options.case_id_attribute);
       }
+    }
+    // The activity log of concept:name reads each event's activity in place
+    // (round ME): the cell selected_event_attribute copies holds the same
+    // text and null state.
+    if (!keep_attributes && options.activity_attribute == "concept:name") {
+      for (std::size_t event_index = 0; event_index < trace.events.size(); ++event_index) {
+        const auto& source_event = log.traces[trace_index].events[event_index];
+        if (!source_event.has_activity() || source_event.activity_state == FirstClassAttributeState::kNull ||
+            (source_event.activity_attribute && source_event.activity_attribute->is_null))
+          throw std::invalid_argument("KeyError: '" + options.activity_attribute + "'");
+        auto& event = trace.events[event_index];
+        event.activity = source_event.activity_attribute ? source_event.activity_attribute->value : source_event.activity;
+        event.activity_state = FirstClassAttributeState::kPresent;
+        event.activity_source_key = options.activity_attribute;
+      }
+      continue;
     }
     for (std::size_t event_index = 0; event_index < trace.events.size();
          ++event_index) {
@@ -562,5 +588,79 @@ FootprintsFitnessSummary fp_fitness(
   return footprints_conformance::EvaluationUtility::summarize(log, model,
                                                                 conformance);
 }
+
+namespace detail {
+
+FootprintsFitnessSummary trace_footprints_fitness(const EventLog& log, const FootprintsDiscoveryOptions& options,
+                                                  const Footprint& model,
+                                                  const FootprintsTraceExtensiveOptions& trace_options) {
+  const auto parameters = discovery_parameters(options);
+  // Each part's traces: their footprints first, then their results, as the
+  // whole log's are made (all footprints, then all results), so the error
+  // raised is the one the whole log's pass raises: the first trace's
+  // footprint error, else the first trace's result error.
+  struct Part {
+    std::size_t fit = 0;
+    std::size_t traces = 0;
+    Footprint flattened;
+    FootprintsExtensiveResult conformance;
+    std::exception_ptr discovery_error, result_error;
+  };
+  constexpr std::size_t kTracesPerPart = 2000;
+  const std::size_t count = log.traces.size();
+  const std::size_t part_count = std::max<std::size_t>(1, (count + kTracesPerPart - 1) / kTracesPerPart);
+  std::vector<Part> parts(part_count);
+  const bool literal = literal_activity_key_flag();
+  const auto run = [&](std::size_t first_part, std::size_t end_part) {
+    const LiteralActivityKeyScope scope(literal);
+    for (std::size_t p = first_part; p < end_part; ++p) {
+      auto& part = parts[p];
+      const std::size_t begin = std::min(count, p * kTracesPerPart), end = std::min(count, (p + 1) * kTracesPerPart);
+      std::vector<Footprint> footprints;
+      try {
+        footprints = footprints_detail::TraceByTraceFootprintsDiscovery::apply(log, parameters, begin, end);
+      } catch (...) {
+        part.discovery_error = std::current_exception();
+        continue;
+      }
+      try {
+        const auto results = check_footprints_trace_extensive(footprints, model, trace_options);
+        for (const auto& item : results)
+          if (item.is_footprints_fit) ++part.fit;
+        part.traces = results.size();
+        part.flattened = footprints_conformance::EvaluationUtility::flatten(footprints);
+        part.conformance = footprints_conformance::EvaluationUtility::flatten_conformance(results);
+      } catch (...) {
+        part.result_error = std::current_exception();
+      }
+    }
+  };
+  in_parallel_parts(part_count, 2, run);
+  for (const auto& part : parts)
+    if (part.discovery_error) std::rethrow_exception(part.discovery_error);
+  for (const auto& part : parts)
+    if (part.result_error) std::rethrow_exception(part.result_error);
+  if (count == 0) return FootprintsFitnessSummary{};
+  // Unions and (saturating) sums: the parts' flattened footprints and
+  // results flatten to the whole log's.
+  std::vector<Footprint> flattened;
+  std::vector<FootprintsExtensiveResult> conformance;
+  flattened.reserve(parts.size());
+  conformance.reserve(parts.size());
+  std::size_t fit = 0;
+  for (auto& part : parts) {
+    fit += part.fit;
+    flattened.push_back(std::move(part.flattened));
+    conformance.push_back(std::move(part.conformance));
+  }
+  FootprintsFitnessSummary result;
+  result.perc_fit_traces = 100.0 * static_cast<double>(fit) / static_cast<double>(count);
+  result.log_fitness = footprints_conformance::EvaluationUtility::fitness(
+      footprints_conformance::EvaluationUtility::flatten(flattened), model,
+      footprints_conformance::EvaluationUtility::flatten_conformance(conformance));
+  return result;
+}
+
+}  // namespace detail
 
 }  // namespace minera

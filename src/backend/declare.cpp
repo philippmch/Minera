@@ -8,6 +8,7 @@
 #include "frame_key_column.hpp"
 #include "minera/dataframe_validation.hpp"
 #include "numpy_object_sort.hpp"
+#include "parallel_parts.hpp"
 #include "polars_sort.hpp"
 #include "python_scalar.hpp"
 #include "pandas_diagnostics_frame.hpp"
@@ -279,15 +280,18 @@ const std::string* resolve_event_field(const Event& event,
     return nullptr;
   };
 
-  std::vector<const std::string*> candidates;
+  // The candidates of the best priority: how many, and the first (round
+  // ME: a list of them was a heap block per event read).
+  std::size_t candidates = 0;
+  const std::string* first_candidate = nullptr;
   int best_priority = 0;
   const auto consider = [&](int priority, const std::string* value) {
     if (priority < best_priority) return;
     if (priority > best_priority) {
       best_priority = priority;
-      candidates.clear();
+      candidates = 0;
     }
-    candidates.push_back(value);
+    if (candidates++ == 0) first_candidate = value;
   };
   const auto consider_first_class =
       [&](std::string_view source_key, const std::string& value,
@@ -327,14 +331,14 @@ const std::string* resolve_event_field(const Event& event,
   // A trace id can share its source spelling with an event activity in XES.
   // Preserve case selectors as a fallback without mixing trace provenance
   // into competing event-field candidates, including null event values.
-  if ((case_source || case_alias) && candidates.empty())
+  if ((case_source || case_alias) && candidates == 0)
     consider(0,
              first_class_value(event.case_id, event.case_id_state));
 
-  if (candidates.size() > 1)
+  if (candidates > 1)
     throw std::invalid_argument("declare: event selector is ambiguous: '" +
                                 std::string(selector) + "'");
-  return candidates.empty() ? nullptr : candidates.front();
+  return candidates == 0 ? nullptr : first_candidate;
 }
 
 std::string selected_activity(const Event& event, std::string_view activity_key) {
@@ -1060,33 +1064,39 @@ std::vector<DeclareConformance> check_declare_conformance(
     const EventLog& log, const DeclareModel& model,
     const DeclareConformanceOptions& options) {
   validate_activity_key(options.activity_key);
-  std::vector<DeclareConformance> result;
-  result.reserve(log.traces.size());
-  // A trace's result depends only on its activity sequence, so each distinct
-  // sequence (variant) is checked once.
-  DeclareChecker checker(model);
-  std::unordered_map<std::vector<std::uint32_t>, std::size_t, IdSequenceHash> checked;
-  std::vector<const std::string*> labels;
-  std::vector<std::uint32_t> ids;
-  for (const auto& trace : log.traces) {
-    labels.clear();
-    for (const auto& event : trace.events) {
-      const auto* value = resolve_event_field(event, options.activity_key);
-      if (!value)
-        throw std::invalid_argument(
-            "declare: event activity selector is missing or null: '" +
-            options.activity_key + "'");
-      labels.push_back(value);
+  std::vector<DeclareConformance> result(log.traces.size());
+  // Round ME: a big log's traces are checked in parts on up to four threads
+  // (BPIC 2017's 15,930 traces took 0.45 s at the end of its open), each
+  // part with a checker of its own; the first trace's error is raised.
+  const bool literal = literal_activity_key_flag();
+  detail::in_parallel_parts(log.traces.size(), 4000, [&](std::size_t begin, std::size_t end) {
+    const LiteralActivityKeyScope scope(literal);
+    // A trace's result depends only on its activity sequence, so each
+    // distinct sequence (variant) is checked once.
+    DeclareChecker checker(model);
+    std::unordered_map<std::vector<std::uint32_t>, std::size_t, IdSequenceHash> checked;
+    std::vector<const std::string*> labels;
+    std::vector<std::uint32_t> ids;
+    for (std::size_t t = begin; t < end; ++t) {
+      labels.clear();
+      for (const auto& event : log.traces[t].events) {
+        const auto* value = resolve_event_field(event, options.activity_key);
+        if (!value)
+          throw std::invalid_argument(
+              "declare: event activity selector is missing or null: '" +
+              options.activity_key + "'");
+        labels.push_back(value);
+      }
+      checker.intern(labels, ids);
+      const auto found = checked.find(ids);
+      if (found != checked.end()) {
+        result[t] = result[found->second];
+        continue;
+      }
+      result[t] = checker.check(ids);
+      checked.emplace(ids, t);
     }
-    checker.intern(labels, ids);
-    const auto found = checked.find(ids);
-    if (found != checked.end()) {
-      result.push_back(result[found->second]);
-      continue;
-    }
-    result.push_back(checker.check(ids));
-    checked.emplace(ids, result.size() - 1);
-  }
+  });
   return result;
 }
 
@@ -2652,6 +2662,38 @@ std::optional<TypedDeclareResult> discover_declare_typed_log(const EventLog& log
   using State = LegacyDeclareCell::State;
   if (options.considered_activities) return std::nullopt;
   const std::string key = options.activity_key.empty() ? std::string("concept:name") : options.activity_key;
+  // Round ME: a key each event holds as its activity of plain, non-empty
+  // text gives every cell a str, which keys no typed model; told without
+  // building a cell per event (0.3 s of BPIC 2017's open).
+  {
+    const auto key_of = [](const CompactString& source, std::string_view standard) {
+      return source.empty() ? standard : std::string_view(source.str());
+    };
+    const auto plain_text = [](const EventAttribute& attribute) {
+      return attribute.container == AttributeContainerKind::kScalar && !attribute.scalar_wrapper &&
+             attribute.children.empty() && !attribute.is_null &&
+             std::holds_alternative<std::monostate>(attribute.typed_value) &&
+             (attribute.kind == AttributeKind::kString || attribute.kind == AttributeKind::kId) &&
+             !attribute.value.empty();
+    };
+    const auto text_activity = [&](const Event& event) {
+      if (key == key_of(event.timestamp_source_key, "time:timestamp") ||
+          key != key_of(event.activity_source_key, "concept:name") || !event.has_activity())
+        return false;
+      if (event.activity_attribute) return plain_text(*event.activity_attribute);
+      return event.activity_state != FirstClassAttributeState::kNull && !event.activity.empty();
+    };
+    bool texts = true;
+    for (const auto& trace : log.traces) {
+      for (const auto& event : trace.events)
+        if (!text_activity(event)) {
+          texts = false;
+          break;
+        }
+      if (!texts) break;
+    }
+    if (texts) return std::nullopt;
+  }
   std::vector<std::vector<LegacyDeclareCell>> cells(log.traces.size());
   bool absent = false, dict = false, typed = false, text = true, present_text = true, present = false;
   for (std::size_t t = 0; t < log.traces.size(); ++t) {
