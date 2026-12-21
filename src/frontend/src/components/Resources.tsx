@@ -2,6 +2,9 @@ import { Fragment, useState } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
+import { GroupWorkPanel } from "./GroupWork";
+import type { BreakdownFilterRequest } from "../attribute-breakdown";
+import type { Trace } from "../types";
 import { sessionResourceKey, type NetworkTieCases } from "../social-network-options";
 import { Advanced } from "./ui";
 import { TableExport } from "./TableExport";
@@ -23,7 +26,7 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie }: {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource, onKeepResource, onKeepHandover, keptHandovers, onKeepTie, onFilterGroup, onKeepCases }: {
   data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -37,7 +40,12 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   keptHandovers?: readonly (readonly [string, string])[];
   /** Round LM-C47: keep only the cases a tie of the social network stands for, or leave them out. */
   onKeepTie?: (kind: NetworkTieCases, from: string, to: string, keep: boolean) => void;
+  /** Round LM-C50: keep or leave out the cases a group (a column's value, "Assignment Group") worked on. */
+  onFilterGroup?: (request: BreakdownFilterRequest) => void;
+  /** Round LM-C50: keep or leave out the cases that pass a test (a handover between groups, a return), by id. */
+  onKeepCases?: (test: (trace: Trace) => boolean, keep: boolean, text: string) => void;
 }) {
+  const groups = <GroupWorkPanel data={data} mining={mining} fileBase={fileBase} onFilter={onFilterGroup} onKeepCases={onKeepCases} />;
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
   // 286 handovers): the first rows show, the rest on demand. Work a person
@@ -53,7 +61,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           (CSV) or an <code>org:resource</code> attribute (XES) to see who
           performs each activity and how work is handed over.
         </div>
-      </section><SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
+      </section>{groups}<SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} buildOnOpen={false} fileBase={fileBase} /><OrganizationalAnalysis data={data} available={available} mining={mining} /></div>
     );
   }
 
@@ -182,6 +190,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
         )}
         {shownHandovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(shownHandovers.length)} handovers`}</button>}
       </section>
+      {groups}
       <SocialNetwork available={available} mining={mining} resourceKey={sessionResourceKey(data)} fileBase={fileBase}
         knownResources={network.resources.map((resource) => resource.name)} onKeepResource={onKeepResource} onKeepTie={onKeepTie} />
       <OrganizationalAnalysis data={data} available={available} mining={mining} />

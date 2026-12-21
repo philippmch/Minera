@@ -27,3 +27,14 @@ export function CaseLink({ id, from, children }: { id: string; from: string; chi
 
 /** Round LM-C49: a case asked to open in the Event log, numbered so asking for the same case again opens it again. */
 export interface CaseRequest { id: string; from: string; serial: number; }
+
+/**
+ * Round LM-C50: marks one case on the dotted chart (its row and dots drawn over the others), from the Event log, so
+ * where it sits among the other cases (early or late, long or short, beside a batch) can be seen.
+ */
+export type ShowCaseOnChart = (id: string) => void;
+
+export const ShowCaseOnChartContext = createContext<ShowCaseOnChart | null>(null);
+
+/** Round LM-C50: a case asked to be marked on the dotted chart, numbered so asking again scrolls to it again. */
+export interface ChartCaseRequest { id: string; serial: number; }

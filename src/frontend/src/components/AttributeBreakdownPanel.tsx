@@ -1,3 +1,4 @@
+import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
   attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, standOutSlices, wholeCases, wholeLogCounts,
@@ -44,8 +45,10 @@ const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case 
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue }: {
+export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime }: {
   traces: readonly Trace[];
+  /** Round LM-C50: Work over time split by the column, one value shown alone when given. */
+  onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
   /** Round LM-C18: the cases shown are a filtered part of the log. */
   filtered?: boolean;
   /** Round LM-C18: names the log as opened (file and reading); its unfiltered counts are kept under it. */
@@ -68,6 +71,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   onRenameValue?: (key: string, value: string, to: string) => void;
 }) {
   const measure = working?.schedule.measure;
+  // Round LM-C50: the columns Work over time splits by (2 to 60 values, not dates), as "level\u0000key".
+  const overTimeColumns = useMemo(() => onShowOverTime ? new Set(dottedColorColumns(traces).flatMap((column) => column.by.kind === "case" || column.by.kind === "event" ? [`${column.by.kind}\u0000${column.by.key}`] : [])) : null, [traces, onShowOverTime !== undefined]);
   const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
   const small = events < SLICED_EVENTS;
   const counted = useSliced(() => attributeBreakdownSlices(traces, { measure }), [traces, measure], small);
@@ -245,6 +250,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // Round LM-C17: on one step's view Keep and Leave out decide by that step's events only.
   const filterable = onFilter;
   const send = (row: AttributeValueRow, keep: boolean) => { keepWhole(); onFilter?.({ key: entry.key, level: entry.level, keep, row, shown: traces, ...(stepName !== null && stepShown !== null && !caseOnStep ? { activity: stepName, activityIndex: stepShown } : {}) }); };
+  // Round LM-C50: the column over time (Timeline's Work over time split by it), on the whole log's view of it.
+  const overTime = onShowOverTime && stepName === null && (overTimeColumns?.has(`${entry.level}\u0000${entry.key}`) || overTimeColumns?.has(`case\u0000${entry.key}`)) ? onShowOverTime : null;
   const keepBlocked = (row: AttributeValueRow) => row.cases === total ? "Every case has it"
     : row.band && stepName !== null && !caseOnStep ? `Ranges keep cases by a value on any step: pick “every step” to keep or leave out ${row.label}`
     : row.period && row.period.members.length > PERIOD_KEEP_VALUES ? `${count(row.period.members.length)} different dates in ${row.label}: too many to filter by (at most ${count(PERIOD_KEEP_VALUES)})` : null;
@@ -373,7 +380,9 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
             {entry.values.length > 0 && entry.values[0].band ? ", grouped into ranges of about as many cases each."
               : entry.datePeriod ? `, dates counted per ${entry.datePeriod} they fall in (as written, on their own clock).` : "."}
             {entry.values.length === 0 && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
-            {steps.length > 1 && (entry.perCase ? " Pick a step to see how long each value waits around it." : " Pick a step to see which values it had, and how long each waits around it.")}</>}
+            {steps.length > 1 && (entry.perCase ? " Pick a step to see how long each value waits around it." : " Pick a step to see which values it had, and how long each waits around it.")}
+            {overTime && <>{" "}<button type="button" className="link-button attribute-breakdown-over-time" onClick={() => overTime(entry.level, entry.key)}
+              title={`Work over time on the Timeline, each period's events split by ${entry.key}`}>See {entry.key} over time</button></>}</>}
         {stepName !== null && onFilter && (caseOnStep ? ` Keep and Leave out pick the cases by their ${entry.key}, with or without “${stepName}”.` : ` Keep and Leave out pick the cases by what “${stepName}” had.`)}
         {working && ` Durations and waits count working hours only (${working.words}; “wh” working hours, “wd” working days of ${Math.round(working.schedule.dayHours * 10) / 10} h), as Timing does.`}
       </p>
@@ -393,7 +402,9 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                   <td className="attribute-breakdown-value">{row.label}{renamable(row) && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy}
                     aria-expanded={renaming === renameId(row)} aria-label={`Rename or merge “${row.label}”`}
                     title={`Give the value another name, or another value's name to merge the two (every view, filter and download then uses it)`}
-                    onClick={() => setRenaming(renaming === renameId(row) ? null : renameId(row))}>Rename…</button>}</td>
+                    onClick={() => setRenaming(renaming === renameId(row) ? null : renameId(row))}>Rename…</button>}
+                    {overTime && !row.band && !row.period && !row.picked && <button type="button" className="btn-ghost timing-rename-toggle" aria-label={`“${row.label}” over time`}
+                      title={`Work over time on the Timeline, split by ${entry.key} with “${row.label}” alone`} onClick={() => overTime(entry.level, entry.key, row.value)}>Over time</button>}</td>
                   <td className="num">{count(row.cases)}</td>
                   <ShareCell cases={row.cases} total={total} all={all ? allOf(row) : null} whole={all?.cases ?? 0} />
                   {all && <WholeShareCell cases={allOf(row)} whole={all.cases} />}

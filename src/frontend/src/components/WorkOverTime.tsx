@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { downloadQueryBlob } from "../log-query";
@@ -185,8 +185,13 @@ const OTHER_COLOR = "#9a9a9a";
 const splitColor = (split: WorkSplit, part: number) => part < split.labels.length ? OBJECT_TYPE_COLORS[part] : OTHER_COLOR;
 const splitId = (by: WorkSplitBy) => by.kind === "step" || by.kind === "resource" ? by.kind : `${by.kind}\u0000${by.key}`;
 
-export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMergeSteps, onMergeResources, onMergeValues, busy = false }: {
+/** Round LM-C50: a split asked for from Cases by attribute: the column, and the value to show alone (numbered, so asking again applies it again). */
+export interface WorkSplitRequest { level: "case" | "event"; key: string; value?: string; serial: number; }
+
+export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMergeSteps, onMergeResources, onMergeValues, busy = false, splitRequest = null }: {
   data: MineraExport;
+  /** Round LM-C50: split by a column (and show one of its values alone), asked for from Cases by attribute. */
+  splitRequest?: WorkSplitRequest | null;
   /** Round LM-C49: merge the split's steps, resources or values written in more than one way ("nord", "Nord"). */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
   onMergeResources?: (groups: LookalikeSteps[]) => void;
@@ -219,7 +224,35 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
   const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock) : null, [traces, work, column, activityNames, clock]);
   const [focus, setFocus] = useState<number | null>(null);
-  useEffect(() => setFocus(null), [split]);
+  // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.
+  const wantFocus = useRef<string | null>(null);
+  useEffect(() => {
+    const wanted = wantFocus.current;
+    if (wanted !== null && split) {
+      wantFocus.current = null;
+      const index = split.labels.indexOf(wanted);
+      setFocus(index >= 0 ? index : null);
+      return;
+    }
+    setFocus(null);
+  }, [split]);
+  const appliedSplit = useRef<number | null>(null);
+  useEffect(() => {
+    if (!splitRequest || !columns.length || appliedSplit.current === splitRequest.serial) return;
+    appliedSplit.current = splitRequest.serial;
+    const asked = columns.find((entry) => entry.by.kind === splitRequest.level && entry.by.key === splitRequest.key)
+      // A column held by cases and events alike is offered once, as the case's.
+      ?? columns.find((entry) => (entry.by.kind === "case" || entry.by.kind === "event") && entry.by.key === splitRequest.key);
+    if (!asked) return;
+    const id = splitId(asked.by);
+    if (id === splitBy && split) {
+      const index = splitRequest.value === undefined ? -1 : split.labels.indexOf(splitRequest.value);
+      setFocus(index >= 0 ? index : null);
+      return;
+    }
+    wantFocus.current = splitRequest.value ?? null;
+    setSplitBy(id);
+  }, [splitRequest?.serial, columns]);
   const [hover, setHover] = useState<number | null>(null);
   const [selected, setSelected] = useState<readonly [number, number] | null>(null);
   const [dragging, setDragging] = useState(false);

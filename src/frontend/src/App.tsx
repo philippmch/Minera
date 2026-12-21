@@ -74,8 +74,8 @@ import { Conformance } from "./components/Conformance";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
 import { DottedChartView } from "./components/DottedChart";
-import { WorkOverTimeView } from "./components/WorkOverTime";
-import { OpenCaseContext, type CaseRequest, type OpenCase } from "./components/CaseLink";
+import { WorkOverTimeView, type WorkSplitRequest } from "./components/WorkOverTime";
+import { OpenCaseContext, ShowCaseOnChartContext, type CaseRequest, type ChartCaseRequest, type OpenCase, type ShowCaseOnChart } from "./components/CaseLink";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
@@ -273,6 +273,10 @@ export default function App() {
   // Round LM-C49: a case to open in the Event log, asked for from another view (the dotted chart, Timing, batches).
   const [caseRequest, setCaseRequest] = useState<CaseRequest | null>(null);
   const caseSerial = useRef(0);
+  // Round LM-C50: a case marked on the dotted chart from the Event log.
+  const [chartCase, setChartCase] = useState<ChartCaseRequest | null>(null);
+  // Round LM-C50: Work over time split by a column, asked for from Cases by attribute.
+  const [splitRequest, setSplitRequest] = useState<WorkSplitRequest | null>(null);
   const reopenTab = useRef<Tab | null>(null);
   const [mining, setMining] = useState(false);
   // The mining_request_id of the load in progress, whose stages the overlay polls (GET /api/mine-progress).
@@ -1247,6 +1251,10 @@ export default function App() {
   useEffect(() => { if (error) setShortcut(null); }, [error]);
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
   const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
+  const showOnChart: ShowCaseOnChart | null = data ? (id) => { setChartCase({ id, serial: ++caseSerial.current }); selectView("dotted"); } : null;
+  // A mark names a case of the log that was open: another log lets it go.
+  useEffect(() => { setChartCase(null); setSplitRequest(null); }, [source?.file]);
+  const showOverTime = (level: "case" | "event", key: string, value?: string) => { setSplitRequest({ level, key, value, serial: ++caseSerial.current }); selectView("dotted"); };
   // The backend let the log that was open go to make room for the one that
   // failed or was canceled: back to the start page, which offers it again.
   const previousLogClosed = useRef(() => {});
@@ -1425,8 +1433,10 @@ export default function App() {
         {/* A render error in the view or tool stays inside it: App keeps the open data, and another route clears it. */}
         <ErrorBoundary scope="view" resetKey={routeTarget}>
           <OpenCaseContext.Provider value={openCase}>
-            {header}
-            {content}
+            <ShowCaseOnChartContext.Provider value={showOnChart}>
+              {header}
+              {content}
+            </ShowCaseOnChartContext.Provider>
           </OpenCaseContext.Provider>
         </ErrorBoundary>
       </div>
@@ -1738,7 +1748,7 @@ export default function App() {
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
-            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} />
+            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} />
         </main>
       )}
       {shownTab === "model" && (
@@ -1760,8 +1770,9 @@ export default function App() {
       {shownTab === "dotted" && (
         <main className="layout-log">
           <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined}
-            onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} busy={mining} />
-          <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining} />
+            onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} busy={mining} splitRequest={splitRequest} />
+          <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining}
+            marked={chartCase} onClearMark={() => setChartCase(null)} />
           <PerformanceSpectrumView data={data} />
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
@@ -1796,7 +1807,7 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} onKeepResource={source ? keepResource : undefined} onKeepHandover={source ? keepHandover : undefined} keptHandovers={appliedFilters?.keepHandovers} onKeepTie={source ? keepNetworkTie : undefined} onFilterGroup={source ? filterAttribute : undefined} onKeepCases={source ? keepCasesWhere : undefined} />
         </main>
       )}
       {shownTab === "embeddings" && (

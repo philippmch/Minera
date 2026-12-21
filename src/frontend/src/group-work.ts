@@ -1,0 +1,189 @@
+// Round LM-C50: work between teams or groups. A service desk log names who did a step (Agent) and the group it
+// sat with (Assignment Group); a purchase log the department. The Resources view counted people and the handovers
+// between them only, so "how often does a ticket go from the Service Desk to Network, how long does it wait there,
+// and how many bounce back" could not be read. Each event's group is read from a column of the log; a case hands
+// work from group A to group B where an event of A is directly followed by one of B (an event without a group breaks
+// the chain, as an event without a resource does for people).
+
+import type { MineraExport, Trace } from "./types";
+import { parseInstant } from "./log-clock";
+
+/** Names of columns that hold a team or group ("Assignment Group", "Team", "org:group", "Abteilung"). */
+const GROUP_WORDS = /group|team|department|\bdept\b|division|\bunit\b|\brole\b|queue|\btier\b|abteilung|gruppe|bereich|referat|équipe|equipo/i;
+/** More values than this are people or ids rather than groups. */
+export const GROUP_MAX_VALUES = 60;
+
+/** A column that may hold each event's group: its key, how many values, and whether its name says so. */
+export interface GroupColumn { key: string; values: number; named: boolean; }
+
+/**
+ * The event columns that may hold a group, read from the log's summary (no cases needed): 2 to 60 values, named like
+ * a group first. A column the log keeps per case only (`case:` columns) holds one value a case, so no handovers.
+ */
+export function groupColumnCandidates(data: Pick<MineraExport, "event_attributes">): GroupColumn[] {
+  return (data.event_attributes ?? [])
+    .filter((stat) => stat.distinct_values >= 2 && stat.distinct_values <= GROUP_MAX_VALUES && stat.key !== "concept:name" && stat.key !== "org:resource" && stat.key !== "time:timestamp")
+    .map((stat) => ({ key: stat.key, values: stat.distinct_values, named: GROUP_WORDS.test(stat.key) }))
+    .sort((a, b) => Number(b.named) - Number(a.named));
+}
+
+/** A group's work: its events, the cases it worked on, and the people who did them. */
+export interface GroupRow { name: string; events: number; cases: number; people: number; }
+
+/** Work going from one group to another: how often, in how many cases, and the typical time between the two events. */
+export interface GroupHandover { from: string; to: string; times: number; cases: number; wait: number | null; }
+
+/** Round LM-C50: the cases that went back to a group they had handed on ("Service Desk → Network → Service Desk"). */
+export interface GroupBounces {
+  cases: number;
+  /** The most common direct returns (A, then B, then A again), as the three groups, and in how many cases. */
+  returns: { path: [string, string, string]; cases: number }[];
+}
+
+export interface GroupWork {
+  key: string;
+  groups: GroupRow[];
+  handovers: GroupHandover[];
+  /** Handovers between groups in all, and the cases with at least one. */
+  total: number;
+  casesHanded: number;
+  /** Cases with at least one event carrying the column. */
+  casesWithGroup: number;
+  cases: number;
+  bounces: GroupBounces;
+}
+
+const valueOf = (event: Trace["events"][number], key: string): string | null => {
+  const value = event.attributes?.[key];
+  return value === null || value === undefined || value === "" ? null : value;
+};
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  values.sort((a, b) => a - b);
+  const mid = values.length >> 1;
+  return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
+}
+
+/** Whether the column's value changes within at least one case (else it is a case's attribute: no handovers). */
+export function changesWithinCases(traces: readonly Trace[], key: string): boolean {
+  for (const trace of traces) {
+    let seen: string | null = null;
+    for (const event of trace.events) {
+      const value = valueOf(event, key);
+      if (value === null) continue;
+      if (seen !== null && value !== seen) return true;
+      seen = value;
+    }
+  }
+  return false;
+}
+
+/** The order of a case's groups as they took turns, a group's consecutive events once ("SD, Network, SD"). */
+export function groupTurns(trace: Trace, key: string): string[] {
+  const turns: string[] = [];
+  for (const event of trace.events) {
+    const value = valueOf(event, key);
+    if (value !== null && turns[turns.length - 1] !== value) turns.push(value);
+  }
+  return turns;
+}
+
+/** Whether the case went back to a group it had handed on: a group's turn again after another group's. */
+export function caseBounces(trace: Trace, key: string): boolean {
+  const seen = new Set<string>();
+  for (const turn of groupTurns(trace, key)) {
+    if (seen.has(turn)) return true;
+    seen.add(turn);
+  }
+  return false;
+}
+
+/** How many direct returns are listed. */
+export const GROUP_RETURNS = 8;
+
+/** Whether the case went from group `a` to `b` and straight back to `a`. */
+export function caseReturns(trace: Trace, key: string, a: string, b: string): boolean {
+  const turns = groupTurns(trace, key);
+  for (let i = 2; i < turns.length; i++) if (turns[i - 2] === a && turns[i - 1] === b && turns[i] === a) return true;
+  return false;
+}
+
+/** Whether work went directly from group `from` to group `to` in the case (an event without a group breaks the chain). */
+export function caseHandsOver(trace: Trace, key: string, from: string, to: string): boolean {
+  let before: string | null = null;
+  for (const event of trace.events) {
+    const value = valueOf(event, key);
+    if (before === from && value === to) return true;
+    before = value;
+  }
+  return false;
+}
+
+/** Whether a group did any of the case's events. */
+export function caseHasGroup(trace: Trace, key: string, group: string): boolean {
+  return trace.events.some((event) => valueOf(event, key) === group);
+}
+
+/** The groups, the handovers between them and the cases that went back to a group, read on the cases. */
+export function groupWork(traces: readonly Trace[], key: string): GroupWork {
+  const groups = new Map<string, { events: number; cases: number; people: Set<string> }>();
+  const handovers = new Map<string, { from: string; to: string; times: number; cases: number; waits: number[] }>();
+  const bounceTriples = new Map<string, { path: [string, string, string]; cases: number }>();
+  let total = 0, casesHanded = 0, casesWithGroup = 0, bounced = 0;
+  for (const trace of traces) {
+    const inCase = new Set<string>(), handedInCase = new Set<string>();
+    let before: string | null = null, beforeTime: number | null = null;
+    for (const event of trace.events) {
+      const value = valueOf(event, key);
+      const time = parseInstant(event.timestamp);
+      if (value !== null) {
+        let group = groups.get(value);
+        if (!group) { group = { events: 0, cases: 0, people: new Set() }; groups.set(value, group); }
+        group.events++;
+        if (event.resource) group.people.add(event.resource);
+        if (!inCase.has(value)) { inCase.add(value); group.cases++; }
+        if (before !== null && before !== value) {
+          const id = `${before}\u0000${value}`;
+          let handover = handovers.get(id);
+          if (!handover) { handover = { from: before, to: value, times: 0, cases: 0, waits: [] }; handovers.set(id, handover); }
+          handover.times++;
+          total++;
+          if (!handedInCase.has(id)) { handedInCase.add(id); handover.cases++; }
+          if (time !== null && beforeTime !== null && time >= beforeTime) handover.waits.push((time - beforeTime) / 1000);
+        }
+      }
+      before = value;
+      beforeTime = time;
+    }
+    if (inCase.size) casesWithGroup++;
+    if (handedInCase.size) casesHanded++;
+    // A return: the first time a group takes a turn again, named by the group it left, the one between and itself.
+    const turns = groupTurns(trace, key);
+    const triples = new Set<string>();
+    for (let i = 2; i < turns.length; i++) {
+      if (turns[i] !== turns[i - 2]) continue;
+      const id = `${turns[i - 2]}\u0000${turns[i - 1]}`;
+      if (triples.has(id)) continue;
+      triples.add(id);
+      const entry = bounceTriples.get(id) ?? { path: [turns[i - 2], turns[i - 1], turns[i]] as [string, string, string], cases: 0 };
+      entry.cases++;
+      bounceTriples.set(id, entry);
+    }
+    if (caseBounces(trace, key)) bounced++;
+  }
+  const byName = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const returns = [...bounceTriples.values()].sort((a, b) => b.cases - a.cases || byName(a.path.join("\u0000"), b.path.join("\u0000"))).slice(0, GROUP_RETURNS);
+  return {
+    key,
+    groups: [...groups.entries()].map(([name, group]) => ({ name, events: group.events, cases: group.cases, people: group.people.size }))
+      .sort((a, b) => b.events - a.events || byName(a.name, b.name)),
+    handovers: [...handovers.values()].map(({ from, to, times, cases, waits }) => ({ from, to, times, cases, wait: median(waits) }))
+      .sort((a, b) => b.times - a.times || byName(a.from, b.from) || byName(a.to, b.to)),
+    total,
+    casesHanded,
+    casesWithGroup,
+    cases: traces.length,
+    bounces: { cases: bounced, returns },
+  };
+}

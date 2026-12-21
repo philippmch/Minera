@@ -1,7 +1,7 @@
 import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
 import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
@@ -23,7 +23,7 @@ import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } 
 import { TraceLoadNote } from "./TraceLoadNote";
 import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet } from "../log-csv";
 import { xlsxBlob } from "../sheet-export";
-import type { CaseRequest } from "./CaseLink";
+import { type CaseRequest, ShowCaseOnChartContext } from "./CaseLink";
 import {
   type DfgExportOptions,
   type XesExportOptions,
@@ -104,6 +104,7 @@ function CaseRow({
   initiallyOpen?: boolean;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
+  const showOnChart = useContext(ShowCaseOnChartContext);
   const last = trace.events[trace.events.length - 1]?.timestamp;
   const started = startSource?.kind === "column" && clock ? caseSpan(trace, startSource) : null;
   const firstEnd = trace.events[0]?.timestamp;
@@ -146,6 +147,11 @@ function CaseRow({
           {Object.entries(trace.attributes)
             .map(([key, value]) => `${key}: ${value}`)
             .join(" · ")}
+        </div>
+      )}
+      {open && showOnChart && (
+        <div className="case-actions">
+          <button type="button" className="btn-ghost" onClick={() => showOnChart(trace.case_id)} title="Mark this case on the dotted chart, among the other cases">Show on the dotted chart</button>
         </div>
       )}
       {open && (
@@ -477,8 +483,10 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C50: Work over time split by a column of Cases by attribute (one value alone when given). */
+  onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
   /** Round LM-C49: a case asked for from another view (a click on its id): shown alone and open, until "Show all cases". */
   caseRequest?: CaseRequest | null;
   /** Round LM-C49: the asked-for case is on show (the request can go). */
@@ -615,7 +623,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
-    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} />}
+    {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>

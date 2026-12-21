@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { type MineraExport, numberFormat } from "../types";
+import { type MineraExport, type Trace, numberFormat } from "../types";
 import { buildDottedChart, parseInstant, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
 import type { AttributeValueRow, BreakdownFilterRequest } from "../attribute-breakdown";
 import { formatDuration } from "../types";
@@ -8,7 +8,7 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import { clockCaption, clockDay, clockInputValue, clockText, dataClock, wallInputWithOffset } from "../log-clock";
 import type { TimeFilterMode } from "../api";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
-import { useOpenCase } from "./CaseLink";
+import { type ChartCaseRequest, useOpenCase } from "./CaseLink";
 
 const WIDTH = 880;
 const ROW_STEP = 3; // vertical pixels per case at the natural size
@@ -174,6 +174,10 @@ interface DottedChartViewProps {
   /** Round LM-C48: keep or leave out the cases a resource worked on (the Resources view's Keep). */
   onKeepResource?: (name: string, keep: boolean) => void;
   busy?: boolean;
+  /** Round LM-C50: a case marked from the Event log: its row and dots drawn over the others, scrolled to. */
+  marked?: ChartCaseRequest | null;
+  /** Round LM-C50: the mark let go. */
+  onClearMark?: () => void;
 }
 
 /** Round LM-C48: a colouring's id for the picker. */
@@ -196,7 +200,7 @@ export function dottedKeyCounts(chart: Pick<DottedChart, "events">, keys: ArrayL
 
 const ORDERS: Array<[DottedOrder, string]> = [["start", "when they started"], ["duration", "how long they took"], ["end", "when they ended"]];
 
-export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy = false }: DottedChartViewProps) {
+export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy = false, marked = null, onClearMark }: DottedChartViewProps) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
   // Round LM-C48: rows by start, length or end; time as dates or since each case started; dots coloured by a column.
@@ -232,6 +236,29 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     return [...all.filter(muted), ...all.filter((i) => !muted(i))];
   }, [chart, raster, focus, palette, coloring]);
   const focused = useMemo(() => focus === null || focus === OTHER_STEPS ? null : dottedKeyCounts(chart, coloring.keys, focus), [chart, coloring, focus]);
+  // Round LM-C50: the marked case's row (-1 when the chart does not hold it) and its dots.
+  const markedRow = useMemo(() => {
+    if (!marked) return null;
+    const index = traces.findIndex((trace) => trace.case_id === marked.id);
+    return index < 0 ? -1 : chart.rowTraces?.indexOf(index) ?? -1;
+  }, [marked, traces, chart]);
+  const markedDots = useMemo(() => markedRow === null || markedRow < 0 ? [] : chart.events.filter((event) => event.row === markedRow), [chart, markedRow]);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  // Scrolled to the marked row when asked (again a moment later, once the views above have laid out).
+  useEffect(() => {
+    if (!marked || markedRow === null || markedRow < 0) return;
+    const scroll = () => {
+      const svg = svgRef.current;
+      if (!svg || typeof window === "undefined" || !window.scrollTo) return;
+      const box = svg.getBoundingClientRect();
+      const { y: rowY, height: svgHeight } = dottedGeometry(chart, relative);
+      const top = box.top + window.scrollY + (rowY(markedRow) / svgHeight) * box.height;
+      window.scrollTo({ top: Math.max(0, top - window.innerHeight / 2) });
+    };
+    scroll();
+    const timer = setTimeout(scroll, 400);
+    return () => clearTimeout(timer);
+  }, [marked?.serial, markedRow]);
 
   if (load.status === "loading" || load.status === "error" || (load.status === "unavailable" && !!data.trace_summary)) {
     return (
@@ -311,12 +338,17 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     const from = clockInputValue(clock, low, "down"), to = clockInputValue(clock, high, "up");
     return { counts, from, to, label: `${clockText(clock, low, "minute")} to ${clockText(clock, high, "minute")}` };
   })() : null;
+  // A case's events and span in words ("8 events, 21 Mar 2025 23:07 to 28 Mar 2025 13:06 (6.6d)").
+  const caseLine = (trace: Trace | undefined) => {
+    if (!trace) return "";
+    let first = Infinity, last = -Infinity;
+    for (const event of trace.events) { const time = parseInstant(event.timestamp); if (time !== null) { first = Math.min(first, time); last = Math.max(last, time); } }
+    return `${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})`;
+  };
   const hovered = hoverRow !== null && !pick ? (() => {
     const trace = traces[chart.rowTraces?.[hoverRow] ?? -1];
     if (!trace) return null;
-    let first = Infinity, last = -Infinity;
-    for (const event of trace.events) { const time = parseInstant(event.timestamp); if (time !== null) { first = Math.min(first, time); last = Math.max(last, time); } }
-    return `Case ${trace.case_id}: ${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})${openCase ? " · click to open it in the Event log" : ""}`;
+    return `Case ${trace.case_id}: ${caseLine(trace)}${openCase ? " · click to open it in the Event log" : ""}`;
   })() : null;
   const by = column.by;
   const valueWord = by.kind === "step" ? "step" : "value";
@@ -359,6 +391,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         </label>
       </div>
       <svg
+        ref={svgRef}
         className={pickable ? "dotted-chart dotted-pickable" : openCase ? "dotted-chart dotted-openable" : "dotted-chart"}
         viewBox={`0 0 ${WIDTH} ${height}`}
         role="img"
@@ -384,6 +417,12 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
                 />
               );
             })}
+        {markedRow !== null && markedRow >= 0 && (
+          <g className="dotted-marked">
+            <line x1={PAD} x2={WIDTH - PAD} y1={y(markedRow)} y2={y(markedRow)} />
+            {markedDots.map((event, i) => <circle key={i} cx={at(event).toFixed(1)} cy={y(markedRow).toFixed(1)} r={DOT_RADIUS * 2.4} />)}
+          </g>
+        )}
         {hoverRow !== null && !pick && !dragging.current && (
           <line className="dotted-hover" x1={PAD} x2={WIDTH - PAD} y1={y(hoverRow)} y2={y(hoverRow)} />
         )}
@@ -399,6 +438,14 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
           .filter((label, i, all) => i === 0 || label !== all[i - 1])
           .map((label, i) => <span key={i}>{label}</span>)}
       </div>
+      {marked && markedRow !== null && (
+        <div className="dotted-marked-note" role="status">
+          <span>{markedRow >= 0 ? <>Case <strong>{marked.id}</strong> is marked: {caseLine(traces[chart.rowTraces?.[markedRow] ?? -1])}.</>
+            : <>Case <strong>{marked.id}</strong> is not among the {numberFormat.format(chart.rowCount)} cases shown{traces.some((trace) => trace.case_id === marked.id) ? " (its events carry no time)" : ""}.</>}</span>
+          {markedRow >= 0 && openCase && <button type="button" className="btn-ghost" onClick={() => openCase(marked.id, "the dotted chart")}>Open it in the Event log</button>}
+          {onClearMark && <button type="button" className="btn-ghost" onClick={onClearMark}>Clear</button>}
+        </div>
+      )}
       {hovered && <p className="work-readout dotted-hover-readout" role="status">{hovered}</p>}
       {!pick && !hovered && (pickable || openCase) && <p className="work-readout">{pickable ? `Press and drag across the dots to keep only that time${openCase ? "; click a case to open it in the Event log" : ""}.` : "Click a case to open it in the Event log."}</p>}
       {pick && pickable && (

@@ -17007,6 +17007,65 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C50, the import/filter/statistics/export line after LM-C49 (run
+beside ME), walked with Playwright on a new service desk log (gen50.py:
+4,000 tickets, "Ticket ID,Activity,Date,Agent,Assignment Group,Priority,
+Channel,Category", US times "03/21/2025 11:07 PM", tickets assigned from
+the Service Desk to Network / Applications / Hardware, 18% reassigned to a
+wrong group first, reopen loops, an outage week in February), the same as
+XES with org:group, and LM-C48's invoices:
+
+- Work between teams or groups. The Resources view counted people and the
+  handovers between people only, so "how often does a ticket go from the
+  Service Desk to Network, how long does it wait there, and how many go
+  back and forth" (the ping-pong question of every service desk and of
+  BPIC 2013's org:group) could not be read. A new "Work between groups"
+  panel (`GroupWorkPanel`, `group-work.ts`) reads each event's group from a
+  column: event columns with 2 to 60 values, those named like a group first
+  ("Assignment Group", "Team", "Department", "Abteilung", org:group read as
+  "Group", org:role as "Role"); only columns whose value changes within a
+  case are offered (Priority, the same on every event of a ticket, is not).
+  The cases load on the view's open only when a column is named like a
+  group; otherwise the panel asks for a column first, and it shows nothing
+  when no column qualifies (the invoices' Team is one value a case). It
+  lists each group's events, cases and people with Keep / Leave out (the
+  attribute filter on the column, as Cases by attribute: "org:group:
+  “Hardware” cases removed", 3,354 of 4,000), the handovers between groups
+  (a step of one directly followed by a step of the other, a step with no
+  group breaking the chain, as resources are counted) with times, cases and
+  the typical wait from the last step of one to the first of the next
+  (Service Desk → Network 1,342 cases, 1.7d; Network → Applications, the
+  wrong first group, 145 cases), each with Keep / Leave out by id ("only
+  cases handed from Assignment Group “Network” to “Applications” (145)"),
+  how many cases went back to a group they had handed on (3,086, 77%: the
+  desk closes most tickets) and the most common direct returns ("Service
+  Desk → Network → Service Desk: 1,113 cases") with Keep / Leave out.
+  Copy / Excel write the groups and the handovers (wait in hours).
+- An open case in the Event log has "Show on the dotted chart": the chart
+  marks its row (a dashed line, its dots drawn larger over the others),
+  scrolls to it and says "Case INC100000 is marked: 8 events, 2025-03-21
+  23:07 to 2025-03-28 13:06 (6.6d)" with "Open it in the Event log" and
+  Clear; a case the filters leave out is named as not shown. The mark goes
+  when another log opens.
+- Cases by attribute has "See Priority over time" for a column Work over
+  time splits by, and "Over time" on each value's row: the Timeline opens
+  with Work over time split by that column and the value alone on its own
+  scale with its Keep ("Priority “P1”: 1,616 events in 246 of 4,000
+  cases"). Asking again for the column already split picks the value there.
+
+Checks: new `tests/usability-lmc50.test.ts`; vitest and tsc. No C++
+change. Harness: `review-harness/round-lm-c50/round-lm-c50.tgz` (gen50.py,
+toxes.py, explore.js FILE: a first look at each view; walk50a.js FILE: the
+groups panel and a handover Keep (KEY/HANDOVER for XES); walk50b.js FILE
+with BTN: any Keep of the panel; walk50c.js FILE: a case marked from the
+Event log, opened back, cleared; walk50d.js FILE: Cases by attribute to
+Work over time).
+
+Ideas for LM-C51: a group's own waits on the Process map (one team's
+paths); the handover between groups as a column in Cases by attribute
+("handed to Network"); the Resources table's cases and typical case time
+per person.
+
 Round LM-C49, the import/filter/statistics/export line after LM-C48 (run
 beside ME), walked with Playwright on LM-C48's invoices (gen48.py, 3,000 and
 12,000) and on LM-C45's messy45.csv / messy45.xes:

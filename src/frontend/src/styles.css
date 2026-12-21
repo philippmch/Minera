@@ -3045,3 +3045,16 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .work-stack rect { opacity: .82; }
 .work-stack.work-bar-on rect { opacity: 1; }
 .work-layer { opacity: .6; stroke: var(--surface); stroke-width: .5; }
+/* Round LM-C50: work between groups on the Resources view. */
+.group-work-column { display: inline-block; margin: 0 0 10px; font-size: 12px; color: var(--ink-70); }
+.group-work-column select { font: inherit; margin-left: 4px; }
+.group-work-sub { font-size: 13px; margin: 16px 0 6px; }
+.group-work-returns { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.group-work-returns li { margin: 3px 0; }
+/* Round LM-C50: a case marked on the dotted chart from the Event log. */
+.dotted-marked line { stroke: var(--ink, #1a1a1a); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: 0.7; }
+.dotted-marked circle { fill: var(--ink, #1a1a1a); stroke: #fff; stroke-width: 1; }
+.dotted-marked-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; font-size: 13px; }
+.case-actions { margin: 4px 0 6px 28px; }
+.layout-resources > .group-work { grid-column: 1 / -1; }
+.group-work .activity-table td:first-child { white-space: nowrap; }
