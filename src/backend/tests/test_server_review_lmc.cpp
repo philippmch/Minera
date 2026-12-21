@@ -165,9 +165,9 @@ int main(int argc, char** argv) {
       for (int e = 0; e < 3; ++e)
         dense += "c" + std::to_string(c) + ",A" + std::to_string(e) + ",2024-01-01 0" + std::to_string(e) + ":00:00,x,\"y\"\n";
     const auto planned = mine(dense, {});
-    expect("filled columns still count 640 bytes each (round LX)",
+    expect("filled columns count 512 bytes each (round LM-C33; 640 in round LX)",
            planned && planned->status == 413 && int_field(planned->body, "extra_columns") == 1 &&
-               int_field(planned->body, "estimated_bytes") == 300LL * (4608 + 640),
+               int_field(planned->body, "estimated_bytes") == 300LL * (4608 + 512),
            describe(planned));
   }
 

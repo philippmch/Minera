@@ -16678,6 +16678,82 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C33, the import/filter/statistics/export line after LM-C32 (run
+beside MA), walked with Playwright (Berlin time zone, German locale) on an
+order-to-cash CSV of 130,000 cases and 1,057,687 events with eight further
+columns (95 MB), the LM-C31 wide purchase-to-pay export (200,000 events x 42
+columns), loan applications as BPIC 2017 writes them (904,138 events, 5 and
+15 columns), Road-Traffic-like fines (541,135 events, 16 columns), a
+spaghetti log (798,536 events of 120 steps in random order, every case its
+own variant) and an XES log of 140,000 events with 17 further attributes.
+
+- The Event log answers clicks while a big log's figures are worked out.
+  Right after the order-to-cash log opened the page froze for 2.9 s, then
+  0.8, 0.9 and 0.3 s (5.4 s of long tasks; a click waited up to 3 s): Cases
+  by attribute counted its columns while the page rendered, then the longer
+  and shorter cases, the waits and (in an idle task) the whole log's counts
+  ran as one task each, and the cut-short cases note and the time span read
+  every event's time during the render too. These are now generators
+  (`slices.ts`: `attributeBreakdownSlices`, `wholeLogCountSlices`,
+  `standOutSlices`, `durationStandOutSlices`, `stepStandOutSlices`,
+  `waitStandOutSlices`, `stepDurationStandOutSlices`, `caseEndingSlices`)
+  whose loops over the cases run 128 cases at a time in a plain function
+  (`inChunks`; a loop body inside the generator ran a quarter slower) and
+  offer to pause between; `inSlices` runs them about 24 ms at a time with a
+  message turn between, `wholly` at once (the old names, same answers byte
+  for byte on both test logs). `useSliced` runs them in a component: at once
+  under 20,000 events (`SLICED_EVENTS`, no "Counting…" flicker on small
+  logs), else after the page paints, Cases by attribute saying "Counting the
+  130,000 cases by each of the log's other columns…" meanwhile. On the
+  order-to-cash log: long tasks 5.4 -> 2.4 s, the longest 2.9 -> 1.2 s (the
+  trace load's JSON, left), the longest wait for a click 3.0 -> 0.9 s, the
+  slices at most 0.1-0.2 s. A Keep before the counts are done counts them at
+  once as before; a Keep's comparison with the whole log still appears.
+- A further column planned at 512 bytes, not 640. Measured on the rebuilt
+  server, one after another and side by side: eight short columns on the
+  order-to-cash log 398 and 365 bytes each (5.83 GB against 2.46 GB without
+  them), the loan applications' ten about 400, the 42-column export 17.1
+  KiB an event against 25.7 planned. `kMineBytesPerExtraColumn` = 512 (as an
+  XES attribute), the column chooser's plan follows (`BYTES_PER_COLUMN`).
+  The per-event figures stay: most logs peak at about half of them (2.3 KiB
+  an event one after another for the order-to-cash and loan logs, 4.6 KiB
+  planned), but the spaghetti log peaks at 4.1 KiB one after another and
+  5.4 side by side, close to the 4.5 and 6 it is planned at (its models and
+  alignments, not its size; a scan cannot tell). So the 1.06M-event,
+  12-column log is still refused on 16 GB (8.8 GB planned instead of 9.8, a
+  5.8 GB peak); its refusal offers columns, a sample and a time frame.
+- Wide XES logs offered fewer attributes on the Event log. The columns line
+  read CSV headers only; an XES log of 100,000 events or more with 12 or
+  more further attributes (its own and its traces', from the log's attribute
+  statistics: `xesFurtherAttributes`) now says "It has 17 further
+  attributes, each held for every one of its 140,000 events: …" with
+  "Choose the attributes to keep…" (the chooser, its status line, group and
+  buttons say attributes for XES, as the narrowed note does). Unticking nine
+  reopened the log in 5.6 s (1,846 -> 1,230 MiB planned).
+- Choosing every column no longer rewrites the log. "Open with all columns"
+  wrote the table again with all its columns and the note said "opened with
+  22 of its 22 columns. Left out: ." Now the whole file opens as it is, and
+  on a log open with all its columns (no refusal) the button waits until one
+  is left out.
+
+Checks: vitest 11,379 incl. `tests/usability-lmc33.test.ts` (5: sliced and
+at-once answers equal incl. step starts and case endings, pauses, the
+"Counting…" panel, 512 bytes, XES attributes); LM-C31/LM-C32 plan tests at
+512; tsc clean. C++: `mine_limits.hpp` (server only); `_lmc_`, `_lmc7_`,
+`_lmc8_`, `_lk_`, `_ln_`, `_lt_` and `minera_server_parameter_contract_tests`
+pass on the rebuilt server; the rest of ctest left to CI. Harness:
+`review-harness/round-lm-c33/round-lm-c33.tgz` (genmid.py, genbpi.py,
+genrt.py, genspag.py, toxes.py, xm.sh/measure.sh, open.js, busyprof.js,
+xes2.js, keep.js, out.ts/gaps.ts for the sliced answers and slice lengths).
+
+Ideas for LM-C34: the trace load's 1.2 s task on a million events (JSON
+parse plus compactTrace; a streamed parse or a worker that hands back
+columns); a plan that knows a spaghetti log from an ordinary one (activities
+and variants from the scan) so ordinary logs of a million events open on
+16 GB; Filter views re-counting after each Keep on big logs (the "Counting…"
+line shows again; reuse the whole log's counts); the Timing and Process map
+pages' own long tasks on the same log.
+
 Round LM-C32, the import/filter/statistics/export line after LM-C31 (run
 beside MA), walked with Playwright (Berlin time zone, German locale) on the
 LM-C30 ERP export with a wider event table (events.csv with a document

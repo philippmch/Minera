@@ -1421,7 +1421,12 @@ export default function App() {
     delimiter={choice.delimiter} options={choice.options as Record<string, unknown>} estimate={choice.estimate} kept={choice.kept} lookups={combinedLogOf(choice.whole)?.lookups}
     events={choice.estimate ? undefined : data?.event_count}
     onCancel={() => setOwnColumnsChoice(null)}
-    onOpen={keep => { pendingColumns.current = {whole: choice.whole, delimiter: choice.delimiter, keep, estimate: choice.estimate, options: choice.options}; setError(null); loadFile(choice.whole, choice.xesActivityAttribute, choice.xesOptions, choice.options); }} />;
+    onOpen={(keep, whole) => {
+      // Round LM-C33: with none left out the table opens as it is (it was written again with all its columns, "Left out: .").
+      pendingColumns.current = whole ? null : {whole: choice.whole, delimiter: choice.delimiter, keep, estimate: choice.estimate, options: choice.options};
+      if (whole) setOwnColumnsChoice(null);
+      setError(null); loadFile(choice.whole, choice.xesActivityAttribute, choice.xesOptions, choice.options);
+    }} />;
   const sampleButton = sampleOffer && sampleOffer.error === error && !mining ? <>{sampleOffer.offers.map(offer => <Fragment key={offer.label}> <button className="btn-ghost landing-inspect" onClick={offer.open}>{offer.label}</button></Fragment>)}
     {chosenFrame && <SampleFrameChooser key={chosenFrame.whole.name} file={logSampleOf(chosenFrame.whole)?.whole ?? chosenFrame.whole} options={chosenFrame.options} budgetEvents={Math.round((chosenFrame.estimate.events ?? 0) * chosenFrame.share)}
       onCancel={() => setFrameChoice(null)}

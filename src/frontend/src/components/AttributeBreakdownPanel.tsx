@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOuts, durationStandOutTable, PERIOD_KEEP_VALUES, standOuts, wholeCases, wholeLogCounts,
-  inWorkingHours, otherCases, stepStandOuts, stepStandOutTable, waitStandOuts, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest, type DurationStandOut, type WaitStandOut,
+  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, standOutSlices, wholeCases, wholeLogCounts,
+  wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares,
 } from "../attribute-breakdown";
-import { stepDurationStandOuts, type PathWaitReason, type StepDurationStandOut } from "../path-reasons";
+import { stepDurationStandOutSlices, type PathWaitReason } from "../path-reasons";
+import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
+import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
@@ -31,6 +33,8 @@ const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: read
 /** Values shown before "Show all". */
 const SHOWN = 8;
 
+const NO_BREAKDOWNS: readonly AttributeBreakdown[] = [];
+
 const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case attribute" : entry.perCase ? "one value per case" : "changes within cases";
 
 /**
@@ -55,58 +59,51 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   working?: { schedule: WorkingSchedule; words: string };
 }) {
   const measure = working?.schedule.measure;
-  const breakdowns = useMemo(() => attributeBreakdowns(traces, { measure }), [traces, measure]);
+  const events = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0), [traces]);
+  const small = events < SLICED_EVENTS;
+  const counted = useSliced(() => attributeBreakdownSlices(traces, { measure }), [traces, measure], small);
+  const breakdowns = counted ?? NO_BREAKDOWNS;
   const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : formatDuration(seconds ?? null);
   // Round LM-C18: the log as opened is counted once, so its filtered views say how common each value is in all cases.
   // Counted when the browser is idle after the panel shows (half a second on 100,000 cases), or at once when a Keep comes first.
   const countsWhole = !filtered && wholeId !== undefined && traces.length > 0;
   const keepWhole = () => {
     if (!countsWhole || (wholeLog.id === wholeId && wholeLog.source === traces)) return;
-    wholeLog.counts = wholeLogCounts(traces, breakdowns); wholeLog.id = wholeId!; wholeLog.source = traces;
+    // A Keep before the columns were counted (or the whole log's counts kept) counts them now.
+    wholeLog.counts = wholeLogCounts(traces, counted ?? attributeBreakdowns(traces, { measure })); wholeLog.id = wholeId!; wholeLog.source = traces;
   };
+  // Round LM-C33: counted in slices once the columns show (the idle task it was took 0.6-2 s on a big log).
   useEffect(() => {
-    if (!countsWhole) return;
-    const idle = (window as Window & { requestIdleCallback?: (run: () => void, options?: { timeout: number }) => number }).requestIdleCallback;
-    const cancelIdle = (window as Window & { cancelIdleCallback?: (handle: number) => void }).cancelIdleCallback;
-    if (idle && cancelIdle) { const handle = idle(keepWhole, { timeout: 3000 }); return () => cancelIdle(handle); }
-    const handle = window.setTimeout(keepWhole, 200);
-    return () => window.clearTimeout(handle);
-  }, [countsWhole, wholeId, traces, breakdowns]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!countsWhole || counted === null || (wholeLog.id === wholeId && wholeLog.source === traces)) return;
+    const stop = new AbortController();
+    const handle = window.setTimeout(() => inSlices(wholeLogCountSlices(traces, counted), stop.signal).then((counts) => {
+      if (wholeLog.id === wholeId && wholeLog.source === traces) return;
+      wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces;
+    }, (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 200);
+    return () => { stop.abort(); window.clearTimeout(handle); };
+  }, [countsWhole, wholeId, traces, counted]); // eslint-disable-line react-hooks/exhaustive-deps
   const all = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
-  const outstanding = useMemo(() => all ? standOuts(traces, breakdowns, all, activities) : [], [all, traces, breakdowns, activities]);
-  // Round LM-C19: the values whose cases take notably longer or shorter than the others, worked out
+  const outstanding = useSliced(() => all && counted ? standOutSlices(traces, counted, all, activities) : known([]), [all, traces, counted, activities], small) ?? [];
+  // Round LM-C19: the values whose cases take notably longer or shorter than the other cases shown, worked out
   // once the table shows (0.2 s on 100,000 cases).
   // Round LM-C22: and the steps that go with longer or shorter cases (through a step, a step more than once).
-  const [slower, setSlower] = useState<{ traces: readonly Trace[]; breakdowns: readonly AttributeBreakdown[]; items: DurationStandOut[]; steps: StepStandOut[] } | null>(null);
-  useEffect(() => {
-    if (slower?.breakdowns === breakdowns) return;
-    const handle = window.setTimeout(() => setSlower({ traces, breakdowns, items: durationStandOuts(traces, breakdowns, activities, 5, measure), steps: stepStandOuts(traces, activities, 5, measure) }), 0);
-    return () => window.clearTimeout(handle);
-  }, [traces, breakdowns, activities]); // eslint-disable-line react-hooks/exhaustive-deps
-  const longer = slower?.breakdowns === breakdowns ? slower.items : null;
-  const byStep = slower?.breakdowns === breakdowns ? slower.steps : null;
+  // Round LM-C33: each in slices, one after another (the longer and shorter cases first).
+  const slower = useSliced(function* () {
+    if (!counted) return null;
+    return { items: yield* durationStandOutSlices(traces, counted, activities, 5, measure), steps: yield* stepStandOutSlices(traces, activities, 5, measure) };
+  }, [traces, counted, activities, measure], false);
+  const longer = slower?.items ?? null;
+  const byStep = slower?.steps ?? null;
   // Round LM-C20: the values whose cases wait notably longer or shorter at a step, worked out after
   // the longer and shorter cases (0.4 s on 100,000 cases), so the page shows those first.
-  const [waiting, setWaiting] = useState<{ breakdowns: readonly AttributeBreakdown[]; items: WaitStandOut[] } | null>(null);
-  useEffect(() => {
-    if (waiting?.breakdowns === breakdowns || slower?.breakdowns !== breakdowns) return;
-    const handle = window.setTimeout(() => setWaiting({ breakdowns, items: waitStandOuts(traces, breakdowns, activities, 5, measure) }), 0);
-    return () => window.clearTimeout(handle);
-  }, [traces, breakdowns, activities, slower]); // eslint-disable-line react-hooks/exhaustive-deps
-  const waits = waiting?.breakdowns === breakdowns ? waiting.items : null;
+  const waits = useSliced(() => counted && slower ? waitStandOutSlices(traces, counted, activities, 5, measure) : known(null), [traces, counted, activities, measure, slower !== null], false);
   // Round LM-C29: on a log with step starts, the values with which a step itself takes notably longer or shorter
   // (who did it, what it or an earlier step carried, the case's columns), worked out after the waits.
-  const [stepTimes, setStepTimes] = useState<{ traces: readonly Trace[]; measure: typeof measure; items: StepDurationStandOut[] } | null>(null);
-  useEffect(() => {
-    if ((stepTimes?.traces === traces && stepTimes.measure === measure) || waiting?.breakdowns !== breakdowns) return;
-    const handle = window.setTimeout(() => {
-      const source = findStartSource(traces);
-      const items = source ? stepDurationStandOuts(traces, activities, source, measure, 5) : [];
-      setStepTimes({ traces, measure, items });
-    }, 0);
-    return () => window.clearTimeout(handle);
-  }, [traces, breakdowns, activities, waiting, measure]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ownTimes = stepTimes?.traces === traces && stepTimes.measure === measure ? stepTimes.items : null;
+  const ownTimes = useSliced(function* () {
+    if (!counted || waits === null) return null;
+    const source = findStartSource(traces);
+    return source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
+  }, [traces, counted, activities, measure, waits !== null], false);
   // Round LM-C17: the column (and step) read stay picked when a Keep re-filters the log.
   const [picked, setPickedState] = useState<string | null>(() => remembered.picked);
   const setPicked = (id: string | null) => { remembered.picked = id; setPickedState(id); };
@@ -201,6 +198,16 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         ))}
       </ul>
     </div>
+  );
+  // Round LM-C33: a big log's columns are being counted (in slices, the page meanwhile answers clicks).
+  if (counted === null) return (
+    <section className="panel attribute-breakdown reveal" aria-label="Cases by attribute" aria-busy="true">
+      <div className="panel-head">
+        <h2>Cases by attribute</h2>
+        <span className="panel-meta">counting…</span>
+      </div>
+      <p className="filters-hint attribute-breakdown-counting">Counting the {count(traces.length)} cases by each of the log's other columns…</p>
+    </section>
   );
   if (breakdowns.length === 0 || !whole) return stepsBlock || stepTimesBlock ? (
     <section className="panel attribute-breakdown reveal" aria-label="Longer and shorter cases">

@@ -15,6 +15,7 @@
 import { apart, compareMedians, DURATION_CASES, eventTimes, type SpanMeasure } from "./attribute-breakdown";
 import { caseSteps, type StartSource } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
+import { inChunks, wholly, type Slices } from "./slices";
 
 export interface PathWaitReason {
   /** "step": the case went through `step` before; "value": the path's first step had the value (`level` "event"), or the case has it ("case"). */
@@ -266,8 +267,15 @@ export interface StepDurationStandOut { step: number; reason: PathWaitReason; }
  * case's history is no value to keep.
  */
 export function stepDurationStandOuts(traces: readonly Trace[], activities: readonly string[], source: StartSource, measure: SpanMeasure = calendar, limit = 5): StepDurationStandOut[] {
+  return wholly(stepDurationStandOutSlices(traces, activities, source, measure, limit));
+}
+
+/** Round LM-C33: `stepDurationStandOuts` in slices (see slices.ts). */
+export function* stepDurationStandOutSlices(traces: readonly Trace[], activities: readonly string[], source: StartSource, measure: SpanMeasure = calendar, limit = 5): Slices<StepDurationStandOut[]> {
   const collectors = new Map<number, ReturnType<typeof reasonCollector>>();
-  traces.forEach((trace, caseIndex) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let caseIndex = from; caseIndex < to; caseIndex++) {
+    const trace = traces[caseIndex];
     const instances = caseSteps(trace, source);
     for (const instance of instances) {
       if (instance.startEvent === undefined) continue;
@@ -277,10 +285,12 @@ export function stepDurationStandOuts(traces: readonly Trace[], activities: read
       for (const other of instances) if (other !== instance && other.end <= instance.start) earlier.set(other.activity, trace.events[other.event]);
       collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier, trace.events[instance.event], trace.events[instance.startEvent]);
     }
-  });
+  } });
   const found: StepDurationStandOut[] = [];
-  for (const [step, collector] of collectors)
+  for (const [step, collector] of collectors) {
+    yield;
     for (const reason of collector.finish(traces, 3)) if (reason.kind === "value" && reason.ids.length) found.push({ step, reason });
+  }
   const weight = ({ reason }: StepDurationStandOut) => Math.abs(reason.median - reason.othersMedian) * Math.min(reason.times, reason.others);
   return found.sort((a, b) => weight(b) - weight(a) || a.step - b.step).slice(0, limit)
     .sort((a, b) => Number(b.reason.median > b.reason.othersMedian) - Number(a.reason.median > a.reason.othersMedian) || weight(b) - weight(a));

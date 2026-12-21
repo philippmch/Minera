@@ -33,7 +33,7 @@ function serverPlan(text: string, delimiter = ","): { events: number; bytes: num
   const textBytes = bytes.length - headerEnd;
   const filled = Math.ceil(filledCells / events);
   const extra = Math.max(0, filled - 4);
-  let perEvent = 640 * extra;
+  let perEvent = 512 * extra;
   if (columns * events > filledCells) perEvent += Math.ceil(192 * (columns * events - filledCells) / events);
   const row = Math.floor(textBytes / events), covered = 96 + 48 * extra;
   if (row > covered) perEvent += 6 * (row - covered);

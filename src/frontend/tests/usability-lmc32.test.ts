@@ -44,15 +44,15 @@ describe("round LM-C32: a joined log's columns chosen together, its own and the 
     const names = csvHeaderNames(text.slice(0, text.indexOf("\n")), ",");
     const table = tableColumns(text, ",", roleColumns({ caseColumn: "order_id", activityColumn: "activity", timestampColumn: "timestamp", resourceColumn: "user" }, names), false)!;
     const by = (name: string) => table.columns.find(column => column.name === name)!;
-    // The note is on a third of the events: two of three cells empty, planned at 192 bytes each, not 640.
+    // The note is on a third of the events: two of three cells empty, planned at 192 bytes each, not 512.
     expect(by("note").fill).toBeCloseTo(1 / 3, 5);
     const all = new Set(table.columns.map(column => column.index));
     const count = 900, refused = count * (4608 + columnBytesPerEvent(table, all));
-    const fit = columnsFit(table, { events: count, bytes: refused, budgetBytes: count * (4608 + 640 * 3), limit: "mine_memory_budget" })!;
+    const fit = columnsFit(table, { events: count, bytes: refused, budgetBytes: count * (4608 + 512 * 3), limit: "mine_memory_budget" })!;
     expect(fit.planned(all)).toBe(refused);
     // One-value and id columns are not ticked first; the categories are.
     const ticked = [...fit.initial].map(index => table.columns[index].name);
-    // Categories first while they fit (two at 640 bytes under 95% of three); never one-value columns.
+    // Categories first while they fit (two at 512 bytes under 95% of three); never one-value columns.
     expect(ticked).toEqual(["workstation", "customer_id"]);
     const keep = table.columns.filter(column => column.role || ["workstation", "channel", "amount"].includes(column.name)).map(column => column.index);
     const written = await narrowedLogFile(joined, ",", keep);
@@ -80,9 +80,9 @@ describe("round LM-C32: a wide table that opened offers fewer columns", () => {
     const index = (name: string) => names.indexOf(name);
     // case, activity, time and resource only: the base plan.
     expect(plan(new Set())).toBe(1000 * 4608);
-    // Five filled columns beyond the four: 640 bytes each; f filled on half the rows rounds the filled cells up.
-    expect(plan(new Set(["a", "b", "c", "d", "e"].map(index)))).toBe(1000 * (4608 + 5 * 640));
-    expect(plan(new Set(["a", "b", "c", "d", "e", "f"].map(index)))).toBe(1000 * (4608 + 6 * 640 + 96));
+    // Five filled columns beyond the four: 512 bytes each (640 before round LM-C33); f filled on half the rows rounds the filled cells up.
+    expect(plan(new Set(["a", "b", "c", "d", "e"].map(index)))).toBe(1000 * (4608 + 5 * 512));
+    expect(plan(new Set(["a", "b", "c", "d", "e", "f"].map(index)))).toBe(1000 * (4608 + 6 * 512 + 96));
   });
 });
 

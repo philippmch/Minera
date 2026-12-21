@@ -7,8 +7,8 @@
 // activity, timestamp and resource columns when its model checks run side by
 // side, and at about 3.4 KiB one after another (round LW, BPIC 2017's
 // applications); the plans below keep about a third in hand, and add 640
-// bytes an event for every further column (more for rows of long text, round
-// LM-C7). The cap
+// bytes an event for every further column (512 since round LM-C33; more for
+// rows of long text, round LM-C7). The cap
 // refuses a mine whose estimate passes the memory budget (half the physical
 // memory, or the cgroup, address-space (RLIMIT_AS/RLIMIT_DATA) or Windows
 // job-object limit when lower, unless
@@ -65,11 +65,21 @@ constexpr std::uint64_t kMineSequentialBytesPerEvent = 4608;
 // Round LX: a cell 200 -> 152 bytes (its column name shared, its children
 // and typed dict key behind a pointer): 0.47 KiB a further filled column at
 // the peak (4.73 GB against 2.62 GB), planned at 640 bytes.
-constexpr std::uint64_t kMineBytesPerExtraColumn = 640;
+// Round LM-C33: about 0.4 KiB since round LY's 128-byte cell, one after
+// another and side by side alike: 1,057,687 order-to-cash events with eight
+// further short columns peaked at 5.83 GB against 2.46 GB without them (398
+// bytes a column, 365 side by side), loan applications with ten (some mostly
+// empty) at about 400, a 42-column purchase-to-pay export at 17.1 KiB an
+// event (planned at 25.7). Planned at 512, as an XES attribute, a quarter in
+// hand. The per-event figures keep theirs: a log of 120 steps in random order
+// (every case its own variant) peaks at 4.1 KiB an event one after another
+// and 5.4 side by side, close to the 4.5 and 6 they are planned at, although
+// most logs peak at about half of them.
+constexpr std::uint64_t kMineBytesPerExtraColumn = 512;
 // Round LM-C32: an XES attribute costs less than a CSV column (no table cell
 // beside the event's): 350,000 events with 0, 6, 12 and 24 further
 // attributes on every event peaked 397-414 bytes apart for each, side by side
-// and one after another alike, against the 640 a column is planned at (a log
+// and one after another alike, against the 640 a column was then planned at (a log
 // of 210,000 events with 24 short attributes peaked at 2.9 GB and was refused
 // at a planned 4.7 GB). An event without an attribute that others carry costs
 // about 30 bytes, not an empty cell's 192. Planned at 512, a quarter in hand.
@@ -176,8 +186,8 @@ struct MineSizeEstimate {
     }
     return columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
   }
-  // What the further columns add to an event: a KB a filled column, a quarter
-  // KB an empty cell.
+  // What the further columns add to an event: half a KB a filled column, a
+  // fifth of a KB an empty cell.
   std::uint64_t column_bytes_per_event() const {
     std::uint64_t bytes = (xes ? kMineBytesPerXesAttribute : kMineBytesPerExtraColumn) * extra_columns();
     if (cells_counted && events != 0 && columns * events > filled_cells)

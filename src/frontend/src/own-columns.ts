@@ -1,6 +1,6 @@
 // Round LM-C31: a wide table opened alone (an ERP or ticket export with dozens
 // of columns: document numbers, descriptions, comments, columns nobody filled)
-// costs the server about 640 bytes an event for every filled column beyond
+// costs the server about 640 bytes an event (512 since round LM-C33) for every filled column beyond
 // case, activity, time and resource, more for long text and 192 for an empty
 // cell (src/backend/tools/mine_limits.hpp). On a laptop such a log was refused
 // and the only way in was a sample of the cases, although most of its columns
@@ -292,7 +292,7 @@ function withoutAttributes(block: string, caseKeys: ReadonlySet<string>, eventKe
 }
 
 /** The server's plan for the columns of an event (mine_limits.hpp column_bytes_per_event), from the kept columns' means. */
-const BYTES_PER_COLUMN = 640, BYTES_PER_XES_ATTRIBUTE = 512, BYTES_PER_EMPTY_CELL = 192, BYTES_PER_LONG_TEXT = 6, ROW_COVERED = 96, CELL_COVERED = 48, BASE_COLUMNS = 4;
+const BYTES_PER_COLUMN = 512, BYTES_PER_XES_ATTRIBUTE = 512, BYTES_PER_EMPTY_CELL = 192, BYTES_PER_LONG_TEXT = 6, ROW_COVERED = 96, CELL_COVERED = 48, BASE_COLUMNS = 4;
 
 /** What the kept columns add to each event in the server's plan. */
 export function columnBytesPerEvent(table: TableColumns, kept: ReadonlySet<number>): number {
@@ -374,9 +374,9 @@ export function columnsFit(table: TableColumns, estimate: MineLimitEstimate | un
  * table's own first, then each added table with the column it joins by); any
  * other table's columns under one heading.
  */
-export function columnGroups(choices: readonly ColumnStat[], lookups: LookupInfo | undefined): Array<{ title: string; by?: string; columns: ColumnStat[] }> {
+export function columnGroups(choices: readonly ColumnStat[], lookups: LookupInfo | undefined, noun: "columns" | "attributes" = "columns"): Array<{ title: string; by?: string; columns: ColumnStat[] }> {
   const added = lookups?.added.filter(table => table.columns.length) ?? [];
-  if (!lookups || !added.length) return [{ title: "Further columns", columns: [...choices] }];
+  if (!lookups || !added.length) return [{ title: `Further ${noun}`, columns: [...choices] }];
   const from = new Map<string, number>();
   added.forEach((table, at) => { for (const name of table.choices?.map(choice => choice.name) ?? table.columns) if (!from.has(name)) from.set(name, at); });
   const own = choices.filter(column => !from.has(column.name));
@@ -407,9 +407,9 @@ export const WIDE_LOG_COLUMNS = 12, WIDE_LOG_EVENTS = 100_000;
  * purchase-to-pay events opened in 7.8 s with their 42 columns and 3.1 s with
  * 10 (3.5 GB against 1.2 GB at the peak), and every filter mines it again.
  */
-export function wideLogText(further: number, events: number): string {
+export function wideLogText(further: number, events: number, noun: "columns" | "attributes" = "columns"): string {
   if (further < WIDE_LOG_COLUMNS || events < WIDE_LOG_EVENTS) return "";
-  return `It has ${count(further)} further columns, each held for every one of its ${count(events)} events: leaving out those you do not need makes it open and filter faster.`;
+  return `It has ${count(further)} further ${noun}, each held for every one of its ${count(events)} events: leaving out those you do not need makes it open and filter faster.`;
 }
 
 /** The columns a log is read by, from its open options, with the role each plays. */
@@ -516,5 +516,7 @@ export function narrowedNotice(note: NarrowedLog, shownName: string): string {
   const why = note.estimate?.bytes && note.estimate.budgetBytes
     ? ` because mining all of them would need about ${gigabytes(note.estimate.bytes)} and this server mines up to ${gigabytes(note.estimate.budgetBytes)}`
     : "";
-  return `${shownName} opened with ${count(note.kept.length)} of its ${count(total)} columns${why}. Left out: ${quoted(note.left)}. Every case and event is in the log; only these columns are not.`;
+  // Round LM-C33: an XES log's are attributes.
+  const noun = isXesName(note.whole.name) ? "attributes" : "columns";
+  return `${shownName} opened with ${count(note.kept.length)} of its ${count(total)} ${noun}${why}. Left out: ${quoted(note.left)}. Every case and event is in the log; only these ${noun} are not.`;
 }

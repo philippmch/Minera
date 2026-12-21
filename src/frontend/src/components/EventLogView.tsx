@@ -1,13 +1,15 @@
 import { AttributeBreakdownPanel } from "./AttributeBreakdownPanel";
-import type { BreakdownFilterRequest } from "../attribute-breakdown";
+import { eventTimes, type BreakdownFilterRequest } from "../attribute-breakdown";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { downloadBlob } from "../download";
 import { caseSearchIndex, searchCases } from "../app-logic";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { clockText, clockZone, dataClock, parseInstant } from "../log-clock";
-import { caseEndings } from "../open-cases";
+import { clockText, clockZone, dataClock } from "../log-clock";
+import { caseEndingSlices } from "../open-cases";
+import { inChunks, known, SLICED_EVENTS } from "../slices";
+import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
@@ -454,7 +456,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const filtered = useMemo(() => orderCases(found, order, working?.schedule.measure), [found, order, working]);
   // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
-  const endings = useMemo(() => load.status === "ready" ? caseEndings(traces, activityNames, logSpan, working?.schedule.measure) : null, [load.status, traces, activityNames, logSpan, working]);
+  // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
+  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, working?.schedule.measure) : known(null), [load.status, traces, activityNames, logSpan, working], small);
   const runningIds = useMemo(() => {
     const kinds = new Map<string, "end" | "start" | "stopped">();
     for (const id of endings?.open?.start?.ids ?? []) kinds.set(id, "start");
@@ -468,19 +472,22 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   // (as text, times written in different offsets or spellings, such as
   // "2011-01-01 09:00 -05:00" beside "2011-01-01T12:00Z", sorted apart from
   // their instants).
-  const timeSpan = useMemo(() => {
+  // Round LM-C33: read off each case's times as Cases by attribute reads them (parsed once), in slices on a big log.
+  const timeSpan = useSliced(function* () {
     let min = "", max = "", first = Infinity, last = -Infinity;
-    for (const trace of traces) {
-      for (const event of trace.events) {
-        if (!event.timestamp) continue;
-        const time = parseInstant(event.timestamp);
-        if (time === null) continue;
-        if (time < first) { first = time; min = event.timestamp; }
-        if (time > last) { last = time; max = event.timestamp; }
+    yield* inChunks(traces.length, (from, to) => {
+      for (let index = from; index < to; index++) {
+        const events = traces[index].events, at = eventTimes(traces[index]);
+        for (let position = 0; position < events.length; position++) {
+          const time = at[position];
+          if (Number.isNaN(time) || !events[position].timestamp) continue;
+          if (time < first) { first = time; min = events[position].timestamp; }
+          if (time > last) { last = time; max = events[position].timestamp; }
+        }
       }
-    }
+    });
     return min ? { min, max } : null;
-  }, [traces]);
+  }, [traces], small);
 
   return (
     <>

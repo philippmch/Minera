@@ -143,7 +143,7 @@ int main(int argc, char** argv) {
   check(long_plan.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_plan.substr(0, 200));
 
   // Round LM-C32: the attributes an event carries on average, its own and its trace's, each planned at 512 bytes
-  // (an XES attribute peaks at about 400; 640 is a CSV column's). 100 traces with two case attributes beside their
+  // (an XES attribute peaks at about 400, as a CSV column does since round LM-C33). 100 traces with two case attributes beside their
   // name and 4 events: a bare first event (name, time) and 3 with 9 fields each. The first trace and its first
   // event alone said 5 keys (1 further column); an event carries 3 + 2 + 27/4 = 11.75, rounded up 12 (8 further).
   {

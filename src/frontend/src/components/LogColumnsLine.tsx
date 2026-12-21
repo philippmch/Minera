@@ -5,7 +5,7 @@ import { loadedTraces, useTraces } from "../mine-traces";
 import { findStartSource } from "../step-durations";
 import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } from "../app-logic";
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
-import { wideLogText } from "../own-columns";
+import { isXesName, wideLogText } from "../own-columns";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -49,6 +49,12 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept }: 
     }).catch(() => undefined);
     return () => { live = false; };
   }, [file, options?.delimiter]);
+  // Round LM-C33: an XES log's attributes too (its own and its traces', each held for every event), by the log's
+  // attribute statistics: an XES log has no header line to name them.
+  if (isXesName(file.name)) {
+    const wide = onChooseKept && data ? wideLogText(xesFurtherAttributes(data), data.event_count ?? 0, "attributes") : "";
+    return wide ? <p className="log-columns-line">{wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the attributes to keep…</button></p> : null;
+  }
   if (!names || names.length < 2) return null;
   const roles = logColumnRoles(names, options);
   const text = logColumnsText(roles, start);
@@ -61,6 +67,14 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept }: 
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>
   );
+}
+
+/** The XES attributes an event carries beyond its name, time, resource and lifecycle: its own and its trace's. */
+const XES_READ = new Set(["concept:name", "time:timestamp", "org:resource", "lifecycle:transition", "start_timestamp"]);
+export function xesFurtherAttributes(data: Pick<MineraExport, "event_attributes" | "case_attributes">): number {
+  const own = (data.event_attributes ?? []).filter(item => !XES_READ.has(item.key)).length;
+  const trace = (data.case_attributes ?? []).filter(item => item.key !== "concept:name").length;
+  return own + trace;
 }
 
 const NO_DATA = { activities: [], edges: [], variants: [], trace_count: 0, event_count: 0, dataset: "" } as unknown as MineraExport;

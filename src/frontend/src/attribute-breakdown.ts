@@ -9,6 +9,7 @@ import { clockWall, logClock, parseInstant } from "./log-clock";
 import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
+import { inChunks, wholly, type Slices } from "./slices";
 
 export interface AttributeValueRow {
   /** The value as written, or the band's label for numbers ("1,000 – 4,999"). */
@@ -152,18 +153,29 @@ function waitAt(at: Float64Array, index: number, after: boolean, measure: SpanMe
   return measure === calendar ? (end - start) / 1000 : measure(start, end);
 }
 
-const caseDurations = (traces: readonly Trace[], measure: SpanMeasure = calendar) => traces.map((trace) => {
-  const span = caseSpan(trace);
-  return span ? measure === calendar ? (span.last - span.first) / 1000 : measure(span.first, span.last) : null;
-});
+function* caseDurations(traces: readonly Trace[], measure: SpanMeasure = calendar): Slices<Array<number | null>> {
+  const durations = new Array<number | null>(traces.length);
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const span = caseSpan(traces[index]);
+      durations[index] = span ? measure === calendar ? (span.last - span.first) / 1000 : measure(span.first, span.last) : null;
+    }
+  });
+  return durations;
+}
 
 /**
  * Each column of the log's events and cases by value. `traces` are the cases
  * shown (after filters), so the figures follow them.
  */
 export function attributeBreakdowns(traces: readonly Trace[], options: BreakdownOptions = {}): AttributeBreakdown[] {
+  return wholly(attributeBreakdownSlices(traces, options));
+}
+
+/** Round LM-C33: `attributeBreakdowns` in slices (see slices.ts). */
+export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
   const { key: only, activity, measure = calendar } = options;
-  const durations = caseDurations(traces, measure);
+  const durations = yield* caseDurations(traces, measure);
   // Round LM-C19: one map per level, keyed by the column's name (no key text built per event), each
   // column remembering the case it last counted and its last value (a region written on every event of
   // a case is looked up once per case), and values counted without their durations, which only the
@@ -181,7 +193,9 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
     tally.events += events;
     if (tally.lastCase !== index) { tally.lastCase = index; tally.cases += 1; }
   };
-  traces.forEach((trace, index) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+    const trace = traces[index];
     let size = trace.events.length;
     const caseAttributes = trace.attributes;
     // Round LM-C21: on one step, a case attribute counts the cases with that step (and its events).
@@ -212,13 +226,14 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
         count(target, value, index, 1);
       }
     }
-  });
+  } });
 
   // Round LM-C32: the durations of every column's values counted in one more pass over the events, not one a
   // column (a 42-column export's 200,000 events: 2.4 s -> see the handoff, the Event log no longer stalls).
   const groups = new GroupPass(traces, durations, activity, measure);
   const built: Array<() => AttributeBreakdown> = [];
   for (const entry of [...caseColumns.values(), ...eventColumns.values()]) {
+    yield;
     const key = entry.key;
     const defer = (size: number, groupOf: (text: string) => number | null) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
@@ -246,8 +261,9 @@ export function attributeBreakdowns(traces: readonly Trace[], options: Breakdown
       return { key, level: entry.level, perCase, dates, ...(datePeriod ? { datePeriod } : {}), cases: entry.cases, events: entry.events, distinct: tallies.length, numeric, values, more };
     });
   }
-  groups.run();
-  const result = built.map((make) => make());
+  yield* groups.run();
+  const result: AttributeBreakdown[] = [];
+  for (const make of built) { yield; result.push(make()); }
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
@@ -365,13 +381,15 @@ class GroupPass {
   }
 
   /** Counts every column asked for, in one pass over the cases and their events. */
-  run(): void {
+  *run(): Slices<void> {
     const { traces, activity } = this;
     const caseCounters = this.counters.filter((counter) => counter.level === "case");
     const byKey = new Map<string, Array<(typeof this.counters)[number]>>();
     for (const counter of this.counters) if (counter.level === "event") byKey.set(counter.key, [...byKey.get(counter.key) ?? [], counter]);
     const one = byKey.size === 1 ? [...byKey][0] : null;
-    traces.forEach((trace, index) => {
+    yield* inChunks(traces.length, (from, to) => {
+      for (let index = from; index < to; index++) {
+      const trace = traces[index];
       if (caseCounters.length) {
         if (activity === undefined) for (const counter of caseCounters) counter.take(trace.attributes?.[counter.key], trace.events.length, index);
         else {
@@ -381,7 +399,7 @@ class GroupPass {
           if (first >= 0) for (const counter of caseCounters) counter.take(trace.attributes?.[counter.key], events, index, trace, first);
         }
       }
-      if (!byKey.size) return;
+      if (!byKey.size) continue;
       const events = trace.events;
       for (let position = 0; position < events.length; position += 1) {
         const event = events[position];
@@ -397,8 +415,8 @@ class GroupPass {
           if (counters) for (const counter of counters) counter.take(attributes[key], 1, index, of, at);
         }
       }
-    });
-    for (const counter of this.counters) counter.result = counter.finish();
+    } });
+    for (const counter of this.counters) { yield; counter.result = counter.finish(); }
   }
 }
 
@@ -937,12 +955,14 @@ const WHOLE_VALUES = 200_000;
  * Cases per (event column, step, value): each case counts once per value a
  * step had. Only for columns in `keys`.
  */
-function stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Map<string, Map<number, Map<string, number>>> {
+function* stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Slices<Map<string, Map<number, Map<string, number>>>> {
   const result = new Map<string, Map<number, Map<string, number>>>();
   if (keys.size === 0) return result;
   // Round LM-C19: the case each value was last counted in, instead of a key text per event.
   const last = new Map<Map<string, number>, Map<string, number>>();
-  traces.forEach((trace, index) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+    const trace = traces[index];
     for (const event of trace.events) {
       const attributes = event.attributes;
       if (!attributes) continue;
@@ -959,12 +979,17 @@ function stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Map<st
         values.set(value, (values.get(value) ?? 0) + 1);
       }
     }
-  });
+  } });
   return result;
 }
 
 /** The whole log's counts, from its cases and their breakdowns (as the unfiltered panel has them). */
 export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): WholeLogCounts {
+  return wholly(wholeLogCountSlices(traces, breakdowns));
+}
+
+/** Round LM-C33: `wholeLogCounts` in slices (see slices.ts). */
+export function* wholeLogCountSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): Slices<WholeLogCounts> {
   const columns: WholeLogCounts["columns"] = new Map();
   const perCase = new Map(breakdowns.map((entry) => [`${entry.level}:${entry.key}`, entry.perCase]));
   const column = (id: string) => {
@@ -977,7 +1002,9 @@ export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly At
   // other values it had, so a value is counted once per case without a map of each case's values.
   type State = { target: { values: Map<string, number> }; caseIndex: number; first: string; others: Set<string> | null };
   const states = new Map<string, State>();
-  traces.forEach((trace, index) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+    const trace = traces[index];
     if (trace.attributes) for (const key in trace.attributes) {
       const value = trace.attributes[key];
       if (value === null || value === undefined || value === "" || key === "concept:name") continue;
@@ -998,16 +1025,17 @@ export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly At
         }
       }
     }
-  });
+  } });
   for (const [id, column] of columns) if (column.values.size > WHOLE_VALUES) columns.delete(id);
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && columns.has(`event:${entry.key}`)).map((entry) => entry.key));
   const due: WholeLogCounts["due"] = new Map();
   for (const entry of breakdowns) {
     if (!entry.dates) continue;
+    yield;
     const rows = dueDateRows(traces, entry);
     if (rows) due.set(`${entry.level}:${entry.key}`, { by: rows[0].cases, after: rows[1].cases });
   }
-  return { cases: traces.length, columns, steps: stepCounts(traces, varying), due };
+  return { cases: traces.length, columns, steps: yield* stepCounts(traces, varying), due };
 }
 
 /**
@@ -1078,6 +1106,11 @@ const stepRow = (value: string, cases: number): AttributeValueRow => ({ label: v
  * common first. Values every case shown has (the value kept) are left out.
  */
 export function standOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5): StandOut[] {
+  return wholly(standOutSlices(traces, breakdowns, whole, activities, limit));
+}
+
+/** Round LM-C33: `standOuts` in slices (see slices.ts). */
+export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], whole: WholeLogCounts, activities: readonly string[], limit = 5): Slices<StandOut[]> {
   const total = traces.length;
   if (total === 0 || whole.cases <= total) return [];
   const found: StandOut[] = [];
@@ -1103,6 +1136,7 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
     if (gone > 0 && gone === whole.cases - total) emptied.add(id);
   };
   for (const entry of breakdowns) {
+    yield;
     const column = whole.columns.get(`${entry.level}:${entry.key}`);
     if (column && column.perCase && entry.distinct < column.values.size && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period && !entry.more) {
       const present = new Set(entry.values.map((row) => row.value));
@@ -1112,7 +1146,7 @@ export function standOuts(traces: readonly Trace[], breakdowns: readonly Attribu
   }
   // Each step of a column that changes within cases (which team did Approve).
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && whole.steps.has(entry.key)).map((entry) => entry.key));
-  for (const [key, bySteps] of stepCounts(traces, varying)) for (const [step, values] of bySteps) {
+  for (const [key, bySteps] of yield* stepCounts(traces, varying)) for (const [step, values] of bySteps) {
     const name = activities[step] ?? `step ${step + 1}`;
     // Too many values on a step to be read (an id per event) are not compared.
     if (values.size > BREAKDOWN_VALUES * 4) continue;
@@ -1277,7 +1311,12 @@ function withoutEchoes<T extends Compared>(found: T[], group: (item: T) => strin
  * written on one step only is named once, with its step.
  */
 export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): DurationStandOut[] {
-  const all = Float64Array.from(caseDurations(traces, measure).filter((value): value is number => value !== null)).sort();
+  return wholly(durationStandOutSlices(traces, breakdowns, activities, limit, measure));
+}
+
+/** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
+export function* durationStandOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<DurationStandOut[]> {
+  const all = Float64Array.from((yield* caseDurations(traces, measure)).filter((value): value is number => value !== null)).sort();
   if (all.length < 2 * DURATION_CASES) return [];
   const found: DurationStandOut[] = [];
   const parts = new Map<DurationStandOut, Float64Array>();
@@ -1291,6 +1330,7 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
   };
   const valueWords = (row: AttributeValueRow) => row.band || row.period ? `in ${row.label}` : `“${row.label}”`;
   for (const entry of breakdowns) {
+    yield;
     // Round LM-C21: a column only some cases carry (one value per case, every value listed) is read
     // against the other cases that carry it.
     let base = all;
@@ -1308,8 +1348,9 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
   }
   // Each step of a column that changes within cases (which team did Approve), in one pass over the events.
   const varying = new Set(breakdowns.filter((entry) => entry.level === "event" && !entry.perCase && entry.values.length > 0 && !entry.values[0].band && !entry.values[0].period).map((entry) => entry.key));
-  const { byKey, withStep } = stepDurations(traces, varying, measure);
+  const { byKey, withStep } = yield* stepDurations(traces, varying, measure);
   for (const [key, bySteps] of byKey) for (const [step, values] of bySteps) {
+    yield;
     if (values.size > BREAKDOWN_VALUES * 4) continue;
     const name = activities[step] ?? `step ${step + 1}`;
     // Round LM-C21: against the other cases with the step (all of them when every case has it).
@@ -1340,17 +1381,19 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
  * Round LM-C19: the durations of the cases per (event column, step, value),
  * each case once per value a step had. Only for columns in `keys`.
  */
-function stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, measure: SpanMeasure): { byKey: Map<string, Map<number, Map<string, number[]>>>; withStep: Map<number, number[]> } {
+function* stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, measure: SpanMeasure): Slices<{ byKey: Map<string, Map<number, Map<string, number[]>>>; withStep: Map<number, number[]> }> {
   const result = new Map<string, Map<number, Map<string, number[]>>>();
   // Round LM-C21: the durations of the cases with each step, each case once.
   const withStep = new Map<number, number[]>();
   if (keys.size === 0) return { byKey: result, withStep };
-  const durations = caseDurations(traces, measure);
+  const durations = yield* caseDurations(traces, measure);
   const last = new Map<Map<string, number[]>, Map<string, number>>();
   const lastStep = new Map<number, number>();
-  traces.forEach((trace, index) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+    const trace = traces[index];
     const duration = durations[index];
-    if (duration === null) return;
+    if (duration === null) continue;
     for (const event of trace.events) {
       if (lastStep.get(event.activity) !== index) {
         lastStep.set(event.activity, index);
@@ -1373,7 +1416,7 @@ function stepDurations(traces: readonly Trace[], keys: ReadonlySet<string>, meas
         if (list) list.push(duration); else values.set(value, [duration]);
       }
     }
-  });
+  } });
   return { byKey: result, withStep };
 }
 
@@ -1499,6 +1542,11 @@ const WAIT_STEP_VALUES = BREAKDOWN_VALUES * 4;
  * before shorter.
  */
 export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): WaitStandOut[] {
+  return wholly(waitStandOutSlices(traces, breakdowns, activities, limit, measure));
+}
+
+/** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
+export function* waitStandOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
   const perCase = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked);
   const lookups = perCase.map((entry) => {
     const exact = new Map(entry.values.map((row, index) => [row.value, index]));
@@ -1532,9 +1580,11 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
   const byStep = new Map<number, Map<string, Map<string, OnStep>>>();
   let seen = new Int32Array(64).fill(-1);
   const rows = new Int32Array(perCase.length);
-  traces.forEach((trace, index) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+    const trace = traces[index];
     const events = trace.events;
-    if (events.length < 2) return;
+    if (events.length < 2) continue;
     const at = eventTimes(trace);
     perCase.forEach((entry, column) => {
       let text: string | null | undefined = null;
@@ -1575,7 +1625,8 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
         if (!Number.isNaN(after)) found.after.push(after);
       }
     }
-  });
+  } });
+  yield;
   const sortedAll = new Map<Map<number, number[]>, Map<number, Float64Array>>();
   const allOf = (map: Map<number, number[]>, step: number) => {
     let cache = sortedAll.get(map);
@@ -1589,6 +1640,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
   const keep = (item: WaitStandOut, part: Float64Array) => { found.push(item); parts.set(item, part); };
   const valueWords = (row: AttributeValueRow) => row.band ? `in ${row.label}` : `“${row.label}”`;
   for (const [step, groups] of byCase) {
+    yield;
     const all = allOf(allBefore, step);
     if (all.length < 2 * DURATION_CASES) continue;
     for (let id = 0; id < groups.length; id++) {
@@ -1602,6 +1654,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
     }
   }
   for (const [step, keys] of byStep) {
+    yield;
     const name = activities[step] ?? `step ${step + 1}`;
     for (const [key, values] of keys) {
       if (values.size > WAIT_STEP_VALUES) continue;
@@ -1626,7 +1679,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
     .slice(0, limit)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
-  nameNeighbours(traces, picked, perCase, lookups);
+  yield* nameNeighbours(traces, picked, perCase, lookups);
   return picked;
 }
 
@@ -1634,7 +1687,7 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
  * Round LM-C20: the step on the other side of each wait, when 90 % or more of
  * its cases have the same one there ("from “Check credit” to “Approve”").
  */
-function nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>) {
+function* nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>): Slices<void> {
   if (items.length === 0) return;
   const counts = items.map(() => new Map<number, number>());
   const tests = items.map((item) => {
@@ -1642,9 +1695,11 @@ function nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCase
     const column = perCase.findIndex((entry) => entry.key === item.key && entry.level === item.level);
     return { entry: perCase[column], lookup: lookups[column], row: perCase[column].values.indexOf(item.row) };
   });
-  traces.forEach((trace) => {
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+    const trace = traces[index];
     const events = trace.events;
-    if (events.length < 2) return;
+    if (events.length < 2) continue;
     items.forEach((item, at) => {
       const position = events.findIndex((event) => event.activity === item.step);
       if (position < 0) return;
@@ -1658,7 +1713,7 @@ function nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCase
       const other = neighbourAt(eventTimes(trace), position, item.direction === "after");
       if (other >= 0) counts[at].set(events[other].activity, (counts[at].get(events[other].activity) ?? 0) + 1);
     });
-  });
+  } });
   items.forEach((item, at) => {
     let best: [number, number] | null = null, total = 0;
     for (const entry of counts[at]) { total += entry[1]; if (!best || entry[1] > best[1]) best = entry; }
@@ -1723,7 +1778,12 @@ const SAME_STEP_CASES = 0.9;
  * through nearly the same cases is named in the line of the first.
  */
 export function stepStandOuts(traces: readonly Trace[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): StepStandOut[] {
-  const durations = caseDurations(traces, measure);
+  return wholly(stepStandOutSlices(traces, activities, limit, measure));
+}
+
+/** Round LM-C33: `stepStandOuts` in slices (see slices.ts). */
+export function* stepStandOutSlices(traces: readonly Trace[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<StepStandOut[]> {
+  const durations = yield* caseDurations(traces, measure);
   const timed: number[] = [];
   durations.forEach((value, index) => { if (value !== null) timed.push(index); });
   if (timed.length < 2 * DURATION_CASES) return [];
@@ -1731,7 +1791,9 @@ export function stepStandOuts(traces: readonly Trace[], activities: readonly str
   // The (timed) cases through each step, and those taking it more than once, by position in `traces`.
   const through = new Map<number, number[]>(), again = new Map<number, number[]>();
   const seen = new Map<number, number>();
-  for (const index of timed) {
+  yield* inChunks(timed.length, (from, to) => {
+    for (let at = from; at < to; at++) {
+    const index = timed[at];
     seen.clear();
     for (const event of traces[index].events) seen.set(event.activity, (seen.get(event.activity) ?? 0) + 1);
     for (const [step, times] of seen) {
@@ -1739,7 +1801,7 @@ export function stepStandOuts(traces: readonly Trace[], activities: readonly str
       if (list) list.push(index); else through.set(step, [index]);
       if (times > 1) { const twice = again.get(step); if (twice) twice.push(index); else again.set(step, [index]); }
     }
-  }
+  } });
   const sortedOf = (members: readonly number[]) => Float64Array.from(members, (index) => durations[index]!).sort();
   type Found = StepStandOut & { members: readonly number[]; base: readonly number[] | null };
   const found: Found[] = [];
@@ -1764,6 +1826,7 @@ export function stepStandOuts(traces: readonly Trace[], activities: readonly str
   const marks = new Uint8Array(traces.length);
   for (const item of found) {
     if (kept.length >= limit) break;
+    yield;
     let echo = false;
     for (const lead of kept) {
       // Nearly the same cases (through "Insert Fine Notification" and through "Add penalty"): one line.

@@ -29,6 +29,7 @@
 
 import { caseSpan, eventTimes, type SpanMeasure } from "./attribute-breakdown";
 import type { Trace } from "./types";
+import { inChunks, wholly, type Slices } from "./slices";
 
 /** The share of the times a case went on from a step (came to it) within that step's usual wait. */
 export const OPEN_WAIT_SHARE = 0.95;
@@ -144,14 +145,21 @@ export function stoppedCases(traces: readonly Trace[], activities: readonly stri
 }
 
 /** Both in one pass: the cases the time frame cuts short, and those that stop early. */
-export function caseEndings(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): { open: OpenCases | null; stopped: StoppedCases | null } {
+export function caseEndings(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): CaseEndings {
+  return wholly(caseEndingSlices(traces, activities, span, measure));
+}
+
+export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null };
+
+/** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */
+export function* caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
   const steps = activities.length;
   const withStep = new Uint32Array(steps), ending = new Uint32Array(steps), starting = new Uint32Array(steps);
   const seen = new Int32Array(steps).fill(-1);
   const after: number[][] = Array.from({ length: steps }, () => []), before: number[][] = Array.from({ length: steps }, () => []);
   const lasts: Array<[number, number]> = new Array(traces.length), firsts: Array<[number, number]> = new Array(traces.length);
   let logEnd = -Infinity, logStart = Infinity;
-  for (let c = 0; c < traces.length; c++) {
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
     const trace = traces[c], at = eventTimes(trace), events = trace.events;
     for (let i = 0; i < events.length; i++) {
       const step = events[i].activity;
@@ -168,7 +176,7 @@ export function caseEndings(traces: readonly Trace[], activities: readonly strin
     if (first[0] >= 0 && first[0] < steps) starting[first[0]]++;
     if (last[1] > logEnd) logEnd = last[1];
     if (first[1] < logStart) logStart = first[1];
-  }
+  } });
   if (!Number.isFinite(logEnd)) return { open: null, stopped: null };
   const end = span && Number.isFinite(span[1]) && span[1] > logEnd ? span[1] : logEnd;
   const start = span && Number.isFinite(span[0]) && span[0] < logStart ? span[0] : logStart;
@@ -202,10 +210,14 @@ export function caseEndings(traces: readonly Trace[], activities: readonly strin
     if (!ids.length) return null;
     return { ids, steps: stepsOf(count, waits, within), at, usual: usualSteps(counts) };
   };
+  yield;
   const atEnd = side(lasts, ending, after, (time) => end - time, end, true);
+  yield;
   const atStart = side(firsts, starting, before, (time) => time - start, start, false);
+  yield;
   const length = measure ?? ((from: number, to: number) => (to - from) / 1000);
   const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending), lasts, ending, withStep, length) : null;
+  yield;
   if (!atEnd && !atStart) return { open: null, stopped };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
   const ids: string[] = [], open: number[] = [], others: number[] = [];
