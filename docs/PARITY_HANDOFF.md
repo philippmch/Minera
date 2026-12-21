@@ -17007,6 +17007,61 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C49, the import/filter/statistics/export line after LM-C48 (run
+beside ME), walked with Playwright on LM-C48's invoices (gen48.py, 3,000 and
+12,000) and on LM-C45's messy45.csv / messy45.xes:
+
+- Work over time showed only totals, so "is Team West's workload growing",
+  "who carries the January payment run" or "which priority piles up" could
+  not be read from it. It now has "Split by" (nothing, Step, Resource, or a
+  case or event attribute with 2 to 60 values, the dotted chart's "Colour
+  by" columns). Each period's events are stacked by value (`workSplit`): the
+  eight values with the most events on their own, ranked as the dotted chart
+  ranks its colours (ties in the values' sorted order, a step by its id), so
+  a value has the same colour in both, the rest as one grey "N other values".
+  The cases in progress are stacked too when every case has one value of the
+  column (a case attribute, or an event column that never changes within a
+  case: Team); by step or resource it says "Cases in progress are not split:
+  a case's step changes along it". Pointing at a period reads "week of 23 Dec
+  2024: 529 events (West 249 · Nord 143 · Süd 137), 259 cases in progress
+  (West 115 · Nord 82 · Süd 62)". A legend entry picked shows that value
+  alone on its own scale, in its colour ("Events per week · West"), with
+  "Team “West”: 7,756 events in 1,294 of 3,000 cases" and Keep these 1,294
+  cases / Leave them out (the dotted chart's routes: step via `valueStep`,
+  resource via the Resources view's Keep, an attribute's value via the
+  attribute filter). Copy / Excel / CSV add "Events · Team West" … and
+  "Cases in progress · Team West" … columns; the file is named "… - work per
+  week by Team". Values that look like one value written differently get the
+  lookalike note with Merge each (Region: Nord/nord/NORD, Süd/Sued,
+  Ost/"Ost "; Kanal: E-Mail/Email/email), steps and resources too.
+- A case id shown elsewhere opens that case in the Event log (`CaseLink`,
+  `OpenCaseContext` from App): a click on the dotted chart's case under the
+  pointer (a press without a drag; dragging still picks a time frame; the
+  readout ends "· click to open it in the Event log"), Timing's slowest
+  cases, the batches' cases, the waiting-work table, the token replay's
+  per-case diagnostics and the Declare check's cases. The Event log then
+  lists that case alone and open ("Case R02074, opened from the dotted
+  chart." with "Show all cases"; typing in the search also lets it go),
+  scrolled to it; a case the filters leave out says so.
+
+Counts (as the source counts): Team West 1,294 cases / 7,756 events, kept
+from Work over time in ~2.7 s; the payment run held over Christmas shows as
+the Zahlung spike in the week of 6 Jan 2025 (876 events). Splits on 12,000
+invoices (67,628 events) take 57-101 ms, a hover ~0.1 s; messy45 Region
+merged from the split's note: Nord / Süd / West / Ost (XES and CSV).
+
+Checks: new `tests/usability-lmc49.test.ts`; vitest 11,536/11,536 and tsc.
+No C++ change. Harness: `review-harness/round-lm-c49/round-lm-c49.tgz`
+(walk49.js FILE: split by Team, West alone, CSV, step split, Keep West, a
+dotted-chart click, Show all cases, a drag still picking a time frame,
+Timing's slowest; walk49b.js FILE [PNG]: every split timed; walk49c.js FILE:
+the lookalike note and Merge each on messy45).
+
+Ideas for LM-C50: the split on the Process map's performance view (one
+team's waits); a case opened from the Event log back to its row on the
+dotted chart; Cases by attribute's value rows opening Work over time split
+by that column.
+
 Round LM-C48, the import/filter/statistics/export line after LM-C47 (run
 beside ME), walked with Playwright on 3,000 and 12,000 invoices
 (gen48.py: "Rechnung,Schritt,Zeitpunkt,Bearbeiter,Team,Priorität,Betrag",

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { CaseLink } from "./CaseLink";
 import { type BatchDiscoveryExport, type BatchGroup, type BatchInstance, type MineraExport, numberFormat } from "../types";
 import { clockText, clockZone, dataClock, UTC_CLOCK, type LogClock } from "../log-clock";
 
@@ -97,7 +98,7 @@ function Group({ group, data, clock }: { group: BatchGroup; data: MineraExport; 
                   <ul className="batch-evidence">
                     {events.map((event, eventIndex) => (
                       <li key={`${event.case_id}-${event.trace_index}-${event.event_index}-${eventIndex}`}>
-                        <span>case {event.case_id || "(missing case)"}</span>
+                        <span>case {event.case_id ? <CaseLink id={event.case_id} from="a batch" /> : "(missing case)"}</span>
                         <span>{batchSpan(event.start, event.complete, clock)}</span>
                       </li>
                     ))}

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { CaseLink } from "./CaseLink";
 import { declareCheckSummary, declareModelJson, declareRuleSentence, type DeclareCheckCase } from "../declare-rules";
 import { downloadQueryBlob } from "../log-query";
 import {
@@ -125,7 +126,7 @@ export function DeclareModel({ model, conformance, data, title = "Declare", acti
           <div className="declare-diagnostics">
             {(allCases ? unfit : unfit.slice(0, SHOWN_CASES)).map((trace, index) => (
               <article className="declare-trace unfit" key={trace.trace_index ?? index}>
-                <header><strong>{trace.case_id || `trace ${trace.trace_index ?? index}`}</strong><span>keeps {(trace.dev_fitness * 100).toFixed(1)}% of the rules</span></header>
+                <header><strong>{trace.case_id ? <CaseLink id={trace.case_id} from="the Declare check" /> : `trace ${trace.trace_index ?? index}`}</strong><span>keeps {(trace.dev_fitness * 100).toFixed(1)}% of the rules</span></header>
                 <ul>
                   {trace.deviations.map((deviation, deviationIndex) => {
                     const binary = "source" in deviation && "target" in deviation;

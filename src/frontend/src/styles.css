@@ -3034,3 +3034,14 @@ td.attribute-breakdown-more-common { font-weight: 600; }
 tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-rename-toggle[aria-expanded="true"] { opacity: 1; }
 @media (hover: none) { .timing-rename-toggle { opacity: 1; } }
 .timing-rename-row td { padding-top: 4px; padding-bottom: 8px; }
+
+/* Round LM-C49: a case id that opens its case in the Event log; the case opened that way, shown alone. */
+.case-link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; }
+.case-link:hover { text-decoration-color: currentColor; }
+.case-pinned { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 8px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.case-pinned .btn-ghost { padding: 2px 10px; font-size: 12.5px; }
+.dotted-openable { cursor: pointer; }
+.work-split-legend { margin-top: 4px; }
+.work-stack rect { opacity: .82; }
+.work-stack.work-bar-on rect { opacity: 1; }
+.work-layer { opacity: .6; stroke: var(--surface); stroke-width: .5; }

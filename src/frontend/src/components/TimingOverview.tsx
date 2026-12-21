@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
+import { CaseLink } from "./CaseLink";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { type DurationBucket, dayDuration, longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
@@ -146,7 +147,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         </Fragment>; })}</tbody></table></div>
     </>}
     {slowest.length > 0 && <details className="timing-slowest"><summary>Slowest {slowest.length} cases</summary>
-      <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Duration</th><th>Events</th></tr></thead><tbody>{slowest.map(c => <tr key={c.caseId}><td>{c.caseId}</td><td title={`${Math.round(c.seconds)} s`}>{shown(c.seconds)}</td><td>{count(c.events)}</td></tr>)}</tbody></table></div>
+      <div className="query-table-wrap"><table className="activity-table"><thead><tr><th>Case</th><th>Duration</th><th>Events</th></tr></thead><tbody>{slowest.map(c => <tr key={c.caseId}><td><CaseLink id={c.caseId} from="Timing's slowest cases" /></td><td title={`${Math.round(c.seconds)} s`}>{shown(c.seconds)}</td><td>{count(c.events)}</td></tr>)}</tbody></table></div>
     </details>}
   </section>;
 }

@@ -75,6 +75,7 @@ import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
 import { DottedChartView } from "./components/DottedChart";
 import { WorkOverTimeView } from "./components/WorkOverTime";
+import { OpenCaseContext, type CaseRequest, type OpenCase } from "./components/CaseLink";
 import { PerformanceSpectrumView } from "./components/PerformanceSpectrum";
 import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
@@ -269,6 +270,9 @@ export default function App() {
     setMapFilterRequest((current) => ({serial: (current?.serial ?? 0) + 1, request}));
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState<Tab>("log");
+  // Round LM-C49: a case to open in the Event log, asked for from another view (the dotted chart, Timing, batches).
+  const [caseRequest, setCaseRequest] = useState<CaseRequest | null>(null);
+  const caseSerial = useRef(0);
   const reopenTab = useRef<Tab | null>(null);
   const [mining, setMining] = useState(false);
   // The mining_request_id of the load in progress, whose stages the overlay polls (GET /api/mine-progress).
@@ -1242,6 +1246,7 @@ export default function App() {
   }, [shortcut, mining, data, sourceAvailable]);
   useEffect(() => { if (error) setShortcut(null); }, [error]);
   const selectView = (view: Tab) => { setTool(null); setOwnedExactInspection(false); setTab(view); setSidebarOpen(false); setExportOpen(false); window.scrollTo?.(0, 0); };
+  const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
   // The backend let the log that was open go to make room for the one that
   // failed or was canceled: back to the start page, which offers it again.
   const previousLogClosed = useRef(() => {});
@@ -1419,8 +1424,10 @@ export default function App() {
         </div>
         {/* A render error in the view or tool stays inside it: App keeps the open data, and another route clears it. */}
         <ErrorBoundary scope="view" resetKey={routeTarget}>
-          {header}
-          {content}
+          <OpenCaseContext.Provider value={openCase}>
+            {header}
+            {content}
+          </OpenCaseContext.Provider>
         </ErrorBoundary>
       </div>
       {palette}
@@ -1730,7 +1737,8 @@ export default function App() {
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
-            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined} />
+            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
+            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} />
         </main>
       )}
       {shownTab === "model" && (
@@ -1751,7 +1759,8 @@ export default function App() {
       )}
       {shownTab === "dotted" && (
         <main className="layout-log">
-          <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} busy={mining} />
+          <WorkOverTimeView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined}
+            onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} busy={mining} />
           <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining} />
           <PerformanceSpectrumView data={data} />
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />

@@ -3,7 +3,12 @@ import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
-import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, workOverTime, type WorkOverTime, type WorkPeriod } from "../work-over-time";
+import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workOverTime, workSplit, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
+import { dottedColorColumns } from "../dotted-chart";
+import { OBJECT_TYPE_COLORS } from "../object-type-colors";
+import type { BreakdownFilterRequest } from "../attribute-breakdown";
+import { LookalikeStepsNote } from "./StepRenameFields";
+import type { LookalikeSteps } from "../step-names";
 import { TableExport } from "./TableExport";
 import type { SheetTable } from "../sheet-export";
 import { clockCaption, dataClock, UTC_CLOCK, wallInputWithOffset, type LogClock } from "../log-clock";
@@ -12,10 +17,34 @@ import type { TimeFilterMode } from "../api";
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 const WIDTH = 1000, LEFT = 56, RIGHT = 10, TOP = 8, HEIGHT = 100, AXIS = 22;
 
-export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK): string {
+export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null): string {
   const day = (time: number) => new Date(time).toISOString().slice(0, 10);
-  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished,cases open at the end\n` +
-    work.buckets.map((bucket) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished},${bucket.open - bucket.finished}`).join("\n") + "\n";
+  const quote = (text: string) => /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const extra = split ? splitHeaders(split).map((header) => `,${quote(header)}`).join("") : "";
+  return `${work.period} starting (${clockCaption(clock)}),events,cases in progress,cases started,cases finished,cases open at the end${extra}\n` +
+    work.buckets.map((bucket, i) => `${day(bucket.start)},${bucket.events},${bucket.open},${bucket.started},${bucket.finished},${bucket.open - bucket.finished}${split ? splitCells(split, i).map((n) => `,${n}`).join("") : ""}`).join("\n") + "\n";
+}
+
+/** Round LM-C49: a split and the column it splits by, for the downloads ("Events · Team West"). */
+export interface WorkSplitColumns { split: WorkSplit; label: string; }
+
+/** A part's name: the value, "no Team" for events without one, "4 other values". */
+export function splitPartName(split: WorkSplit, part: number, column: string): string {
+  if (part >= split.labels.length) return `${split.others} other ${split.others === 1 ? "value" : "values"}`;
+  const label = split.labels[part];
+  return label === WORK_SPLIT_NONE ? `no ${column}` : label;
+}
+
+function splitHeaders({ split, label }: WorkSplitColumns): string[] {
+  const names = Array.from({ length: split.parts }, (_, part) => `${label} ${splitPartName(split, part, label)}`);
+  return [...names.map((name) => `Events · ${name}`), ...(split.open ? names.map((name) => `Cases in progress · ${name}`) : [])];
+}
+
+function splitCells({ split }: WorkSplitColumns, bucket: number): number[] {
+  const cells: number[] = [];
+  for (let part = 0; part < split.parts; part++) cells.push(split.events[bucket * split.parts + part]);
+  if (split.open) for (let part = 0; part < split.parts; part++) cells.push(split.open[bucket * split.parts + part]);
+  return cells;
 }
 
 /**
@@ -23,7 +52,7 @@ export function workOverTimeCsv(work: WorkOverTime, clock: LogClock = UTC_CLOCK)
  * by name and by its first day, then events, cases in progress, started and
  * finished, so a monthly report needs no retyping.
  */
-export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOCK): SheetTable {
+export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOCK, split?: WorkSplitColumns | null): SheetTable {
   const per = work.period[0].toUpperCase() + work.period.slice(1);
   return {
     name: `Work per ${work.period}`,
@@ -33,8 +62,10 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
       { header: "Cases started", kind: "count" }, { header: "Cases finished", kind: "count" },
       // Round LM-C16: the backlog a monthly report quotes: cases still open when the period ends.
       { header: "Cases open at the end", kind: "count" },
+      // Round LM-C49: split by a column, each part's events (and cases in progress) per period.
+      ...(split ? splitHeaders(split).map((header) => ({ header, kind: "count" as const })) : []),
     ],
-    rows: work.buckets.map((bucket) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished, bucket.open - bucket.finished]),
+    rows: work.buckets.map((bucket, i) => [periodLabel(bucket.start, work.period), { date: bucket.start }, bucket.events, bucket.open, bucket.started, bucket.finished, bucket.open - bucket.finished, ...(split ? splitCells(split, i) : [])]),
   };
 }
 
@@ -42,8 +73,12 @@ export function workOverTimeTable(work: WorkOverTime, clock: LogClock = UTC_CLOC
 const MOST_PERIODS = 2_000;
 
 /** One of the two small charts: bars (events) or a filled line (cases in progress), on a shared time axis. */
-function Strip({ work, value, kind, label, hover, onHover, selected, onPick }: {
+function Strip({ work, value, kind, label, hover, onHover, selected, onPick, stack, color }: {
   work: WorkOverTime; value: (index: number) => number; kind: "bars" | "area"; label: string;
+  /** Round LM-C49: the period's value in parts (split by a column), stacked from the bottom; `value` is their sum. */
+  stack?: { parts: number; value: (index: number, part: number) => number; color: (part: number) => string };
+  /** Round LM-C49: one picked part's colour (the bars or line drawn in it). */
+  color?: string;
   hover: number | null; onHover: (index: number | null) => void;
   /** Round LM-C5: the periods picked for a time frame (first and last index), and how a press or a drag picks them. */
   selected?: readonly [number, number] | null; onPick?: (index: number, phase: "down" | "over") => void;
@@ -55,6 +90,14 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick }: {
   const x = (i: number) => LEFT + i * step;
   const gap = step >= 6 ? 2 : step >= 3 ? 1 : 0;
   const line = work.buckets.map((_, i) => `${i ? "L" : "M"}${(x(i) + step / 2).toFixed(1)},${y(value(i)).toFixed(1)}`).join(" ");
+  // Round LM-C49: stacked parts: each part's top edge is the sum of the parts up to it.
+  const below = (i: number, part: number) => { let sum = 0; for (let p = 0; p < part; p++) sum += stack!.value(i, p); return sum; };
+  const layers = stack && kind === "area" ? Array.from({ length: stack.parts }, (_, part) => {
+    const top = work.buckets.map((_, i) => `${(x(i) + step / 2).toFixed(1)},${y(below(i, part) + stack.value(i, part)).toFixed(1)}`);
+    const bottom = work.buckets.map((_, i) => `${(x(i) + step / 2).toFixed(1)},${y(below(i, part)).toFixed(1)}`).reverse();
+    return `M${top.join(" L")} L${bottom.join(" L")} Z`;
+  }) : null;
+  const tint = color ? { fill: color } : undefined;
   return (
     <svg className="work-strip" viewBox={`0 0 ${WIDTH} ${HEIGHT + AXIS}`} role="img" aria-label={label} onMouseLeave={() => onHover(null)}>
       {selected && <rect className="work-selection" x={x(Math.min(...selected))} y={TOP / 2}
@@ -62,14 +105,29 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick }: {
       <line x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} className="work-axis" />
       <text x={LEFT - 8} y={y(most) + 4} textAnchor="end" className="work-tick">{numberFormat.format(most)}</text>
       <text x={LEFT - 8} y={y(0) + 4} textAnchor="end" className="work-tick">0</text>
-      {kind === "bars"
+      {kind === "bars" && stack
+        ? work.buckets.map((_, i) => value(i) > 0 && (
+            <g key={i} className={hover === i ? "work-stack work-bar-on" : "work-stack"}>
+              {Array.from({ length: stack.parts }, (_, part) => {
+                const n = stack.value(i, part);
+                if (n <= 0) return null;
+                const base = below(i, part);
+                return <rect key={part} x={x(i) + gap / 2} y={y(base + n)} width={Math.max(0.5, step - gap)} height={y(base) - y(base + n)} style={{ fill: stack.color(part) }} />;
+              })}
+            </g>))
+        : kind === "bars"
         ? work.buckets.map((_, i) => value(i) > 0 && (
             <rect key={i} x={x(i) + gap / 2} y={y(value(i))} width={Math.max(0.5, step - gap)} height={y(0) - y(value(i))}
-              className={hover === i ? "work-bar work-bar-on" : "work-bar"} />))
-        : <>
-            <path className="work-area" d={`${line} L${(x(count - 1) + step / 2).toFixed(1)},${y(0)} L${(x(0) + step / 2).toFixed(1)},${y(0)} Z`} />
-            <path className="work-line" d={line} />
+              className={hover === i ? "work-bar work-bar-on" : "work-bar"} style={tint} />))
+        : layers
+        ? <>
+            {layers.map((d, part) => <path key={part} d={d} className="work-layer" style={{ fill: stack!.color(part) }} />)}
             {hover !== null && <circle className="work-dot" cx={x(hover) + step / 2} cy={y(value(hover))} r={4} />}
+          </>
+        : <>
+            <path className="work-area" d={`${line} L${(x(count - 1) + step / 2).toFixed(1)},${y(0)} L${(x(0) + step / 2).toFixed(1)},${y(0)} Z`} style={tint} />
+            <path className="work-line" d={line} style={color ? { stroke: color } : undefined} />
+            {hover !== null && <circle className="work-dot" cx={x(hover) + step / 2} cy={y(value(hover))} r={4} style={tint} />}
           </>}
       {hover !== null && <line className="work-cursor" x1={x(hover) + step / 2} x2={x(hover) + step / 2} y1={TOP} y2={y(0)} />}
       {/* Hit targets: the whole column of each period, wider than its bar. */}
@@ -123,8 +181,20 @@ function PeriodPick({ work, selected, clock, per, busy, onKeep, onClear }: {
  * month and the cases in progress in each, the first figures an analyst
  * checks for seasons, backlogs, and a log cut off at either end.
  */
-export function WorkOverTimeView({ data, onKeep, busy = false }: {
+const OTHER_COLOR = "#9a9a9a";
+const splitColor = (split: WorkSplit, part: number) => part < split.labels.length ? OBJECT_TYPE_COLORS[part] : OTHER_COLOR;
+const splitId = (by: WorkSplitBy) => by.kind === "step" || by.kind === "resource" ? by.kind : `${by.kind}\u0000${by.key}`;
+
+export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMergeSteps, onMergeResources, onMergeValues, busy = false }: {
   data: MineraExport;
+  /** Round LM-C49: merge the split's steps, resources or values written in more than one way ("nord", "Nord"). */
+  onMergeSteps?: (groups: LookalikeSteps[]) => void;
+  onMergeResources?: (groups: LookalikeSteps[]) => void;
+  onMergeValues?: (key: string, groups: LookalikeSteps[]) => void;
+  /** Round LM-C49: keep or leave out the cases of a picked part of the split (a step or an attribute's value). */
+  onFilter?: (request: BreakdownFilterRequest) => void;
+  /** Round LM-C49: keep or leave out the cases a resource worked on. */
+  onKeepResource?: (name: string, keep: boolean) => void;
   /**
    * Round LM-C5: filter the log to the picked periods, as the Filters panel's
    * time frame (From/To on the log's clock, with its offset) and what it keeps.
@@ -142,6 +212,14 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
   const pickedPeriod = chosen && chosen !== auto?.period && fits(chosen) ? chosen : null;
   const other = useMemo(() => pickedPeriod ? workOverTime(traces, pickedPeriod, clock) : null, [traces, clock, pickedPeriod]);
   const work = other ?? auto;
+  // Round LM-C49: split by a column (the dotted chart's "Colour by" columns): "" = not split.
+  const columns = useMemo(() => dottedColorColumns(traces), [traces]);
+  const [splitBy, setSplitBy] = useState("");
+  const column = columns.find((entry) => splitId(entry.by) === splitBy) ?? null;
+  const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
+  const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock) : null, [traces, work, column, activityNames, clock]);
+  const [focus, setFocus] = useState<number | null>(null);
+  useEffect(() => setFocus(null), [split]);
   const [hover, setHover] = useState<number | null>(null);
   const [selected, setSelected] = useState<readonly [number, number] | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -165,7 +243,30 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
   const busiest = buckets[work.busiest], mostOpen = buckets[work.mostOpen];
   const shown = hover !== null ? buckets[hover] : null;
   const per: string = period;
-  const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}`;
+  const columnLabel = column ? column.by.kind === "step" ? "step" : column.by.kind === "resource" ? "resource" : column.label : "";
+  const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}${column ? ` by ${columnLabel}` : ""}`;
+  const splitColumns = split && column ? { split, label: column.by.kind === "step" ? "Step" : column.by.kind === "resource" ? "Resource" : column.label } : null;
+  // A picked part shows alone, on its own scale; otherwise the parts stack.
+  const one = split && focus !== null && focus < split.parts ? focus : null;
+  const eventsOf = (i: number) => one !== null ? split!.events[i * split!.parts + one] : buckets[i].events;
+  const openOf = (i: number) => one !== null && split!.open ? split!.open[i * split!.parts + one] : buckets[i].open;
+  const eventStack = split && one === null ? { parts: split.parts, value: (i: number, part: number) => split.events[i * split.parts + part], color: (part: number) => splitColor(split, part) } : undefined;
+  const openStack = split?.open && one === null ? { parts: split.parts, value: (i: number, part: number) => split.open![i * split.parts + part], color: (part: number) => splitColor(split, part) } : undefined;
+  const partName = (part: number) => split ? splitPartName(split, part, columnLabel) : "";
+  const partsText = (cells: Int32Array, i: number) => split ? Array.from({ length: split.parts }, (_, part) => [part, cells[i * split.parts + part]] as const)
+    .filter(([, n]) => n > 0).map(([part, n]) => `${partName(part)} ${numberFormat.format(n)}`).join(" · ") : "";
+  const focusLabel = split && one !== null && one < split.labels.length ? split.labels[one] : null;
+  const focusTotals = split && one !== null ? split.totals[one] : null;
+  const by = column?.by;
+  const keepable = focusLabel !== null && focusLabel !== WORK_SPLIT_NONE && by !== undefined && (by.kind === "resource" ? !!onKeepResource : !!onFilter);
+  const entryText = (label: string) => !by ? "" : by.kind === "step" ? `cases through “${label}”` : by.kind === "resource" ? `cases “${label}” worked on` : `cases with ${by.key} “${label}”`;
+  const sendKeep = (keep: boolean) => {
+    if (!split || one === null || focusLabel === null || !focusTotals || !by) return;
+    if (by.kind === "resource") { onKeepResource?.(focusLabel, keep); return; }
+    const row = { label: focusLabel, value: focusLabel, cases: focusTotals.cases, events: focusTotals.events, median: null, mean: null };
+    if (by.kind === "step") onFilter?.({ key: "concept:name", level: "event", keep, row, shown: traces, valueStep: split.steps[one] });
+    else onFilter?.({ key: by.key, level: by.kind, keep, row, shown: traces });
+  };
   return (
     <section className="panel reveal work-over-time" aria-label="Work over time">
       <div className="panel-head">
@@ -184,23 +285,73 @@ export function WorkOverTimeView({ data, onKeep, busy = false }: {
           );
         })}
       </div>
+      {columns.length > 1 && (
+        <div className="dotted-controls">
+          <label>Split by{" "}
+            <select aria-label="Split by" value={column ? splitId(column.by) : ""} onChange={(event) => setSplitBy(event.target.value)}>
+              <option value="">nothing</option>
+              {columns.map((entry) => <option key={splitId(entry.by)} value={splitId(entry.by)}>{entry.label}{entry.values ? ` (${entry.values} values)` : ""}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
       <p className="query-intro">
         Busiest {per}: <strong>{periodLabel(busiest.start, period)}</strong> with {counted(busiest.events, "event")}.
         Most cases in progress at once: <strong>{numberFormat.format(mostOpen.open)}</strong> ({periodLabel(mostOpen.start, period)}).
       </p>
-      <h3 className="work-title">Events per {per}</h3>
-      <Strip work={work} value={(i) => buckets[i].events} kind="bars" label="Events" hover={hover} onHover={setHover} selected={selected} onPick={pick} />
-      <h3 className="work-title">Cases in progress</h3>
-      <Strip work={work} value={(i) => buckets[i].open} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} />
+      <h3 className="work-title">Events per {per}{one !== null ? <> · {partName(one)}</> : null}</h3>
+      <Strip work={work} value={eventsOf} kind="bars" label="Events" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
+      <h3 className="work-title">Cases in progress{one !== null && split?.open ? <> · {partName(one)}</> : null}</h3>
+      <Strip work={work} value={openOf} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={openStack} color={one !== null && split?.open ? splitColor(split, one) : undefined} />
+      {split && !split.open && <p className="work-readout">Cases in progress are not split: a case's {columnLabel} changes along it.</p>}
+      {split && (
+        <ul className="dotted-legend work-split-legend" aria-label={`${column!.label} by colour; click one to show it alone`}>
+          {Array.from({ length: split.parts }, (_, part) => (
+            <li key={part}>
+              <button type="button" className={focus === part ? "dotted-key on" : "dotted-key"} aria-pressed={focus === part}
+                onClick={() => setFocus(focus === part ? null : part)} title={`${numberFormat.format(split.totals[part].events)} events; click to show only this part`}>
+                <i style={{ background: splitColor(split, part) }} />
+                {partName(part)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <p className="work-readout" role="status">
         {shown
-          ? <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</>
+          ? split && hover !== null
+            ? one !== null
+              ? <>{periodLabel(shown.start, period)}, {partName(one)}: {counted(eventsOf(hover), "event")}{split.open ? <>, {counted(openOf(hover), "case")} in progress</> : null} (of {numberFormat.format(shown.events)} events{split.open ? ` and ${numberFormat.format(shown.open)} cases` : ""}).</>
+              : <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")} ({partsText(split.events, hover) || "none"}), {counted(shown.open, "case")} in progress{split.open && shown.open ? <> ({partsText(split.open, hover)})</> : null}.</>
+            : <>{periodLabel(shown.start, period)}: {counted(shown.events, "event")}, {counted(shown.open, "case")} in progress, {numberFormat.format(shown.started)} started, {numberFormat.format(shown.finished)} finished, {numberFormat.format(shown.open - shown.finished)} still open at its end.</>
           : <>Point at a {per} to read its figures{onKeep ? <>; press and drag across {per}s to keep only that time</> : null}.</>}
       </p>
+      {split && by && (
+        <LookalikeStepsNote key={splitId(by)} kind={by.kind === "step" ? "step" : by.kind === "resource" ? "resource" : "value"} column={by.kind === "step" || by.kind === "resource" ? undefined : by.key}
+          activities={split.values.map((value) => ({ name: value.name, count: by.kind === "step" || by.kind === "resource" ? value.events : value.cases }))}
+          where="This split and the dotted chart" busy={busy}
+          onMerge={by.kind === "step" ? onMergeSteps : by.kind === "resource" ? onMergeResources : onMergeValues ? (groups) => onMergeValues(by.key, groups) : undefined} />
+      )}
+      {split && one !== null && focusTotals && (
+        <div className="dotted-focus" role="region" aria-label="Picked part">
+          <p>
+            <strong>{focusLabel === null ? partName(one) : by?.kind === "step" ? `“${focusLabel}”` : focusLabel === WORK_SPLIT_NONE ? `No ${columnLabel}` : `${column!.label} “${focusLabel}”`}</strong>:{" "}
+            {counted(focusTotals.events, "event")} in {numberFormat.format(focusTotals.cases)} of {counted(work.cases, "case")}.
+          </p>
+          {keepable && (
+            <div className="query-actions">
+              <button className="btn-open" disabled={busy} onClick={() => sendKeep(true)} aria-label={`Keep the ${entryText(focusLabel!)}`}
+                title={`Keep only the ${entryText(focusLabel!)}`}>Keep these {numberFormat.format(focusTotals.cases)} cases</button>
+              <button className="btn-ghost" disabled={busy || focusTotals.cases >= work.cases} onClick={() => sendKeep(false)} aria-label={`Leave out the ${entryText(focusLabel!)}`}
+                title={`Leave out the ${entryText(focusLabel!)}`}>Leave them out</button>
+            </div>
+          )}
+        </div>
+      )}
       {selected && onKeep && <PeriodPick work={work} selected={selected} clock={clock} per={per} busy={busy} onKeep={onKeep} onClear={() => setSelected(null)} />}
       <div className="query-actions">
-        <TableExport tables={() => [workOverTimeTable(work, clock)]} file={fileBase} label={`the events and cases per ${per}`} />
-        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock)], { type: "text/csv" }), `${fileBase}.csv`)}>Download as CSV</button>
+        <TableExport tables={() => [workOverTimeTable(work, clock, splitColumns)]} file={fileBase} label={`the events and cases per ${per}${column ? ` by ${columnLabel}` : ""}`} />
+        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock, splitColumns)], { type: "text/csv" }), `${fileBase}.csv`)}>Download as CSV</button>
       </div>
     </section>
   );

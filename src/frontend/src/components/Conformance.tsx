@@ -1,4 +1,5 @@
 import { withInputHints } from "../input-file-hint";
+import { CaseLink } from "./CaseLink";
 import { alignProgressText, useAlignProgress, type AlignProgress } from "../align-progress";
 import { DurationValue } from "./DurationValue";
 import {OriginalBoseWorkspace} from "./OriginalBoseWorkspace";
@@ -1425,7 +1426,7 @@ export function TokenReplayDiagnostics({ traces }: { traces?: TokenReplayTraceDi
           {visible.map((trace) => (
             <li className="variant" key={trace.trace_index}>
               <div className="variant-top">
-                <strong>Source trace #{trace.trace_index} · Case {trace.case_id || "(empty ID)"}</strong>
+                <strong>Source trace #{trace.trace_index} · Case <CaseLink id={trace.case_id} from="the token replay" /></strong>
                 <span className={`conf-pill ${trace.trace_is_fit ? "good" : "poor"}`}>
                   {trace.trace_is_fit ? "fit" : "unfit"} · fitness {percent(trace.trace_fitness)}
                 </span>

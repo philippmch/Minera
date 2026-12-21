@@ -173,3 +173,120 @@ export function periodRangeCounts(work: Pick<WorkOverTime, "buckets" | "caseRang
   }
   return { events, touching, inside };
 }
+
+/**
+ * Round LM-C49: Work over time split by a column (the dotted chart's "Colour by" columns): each period's events by
+ * value, and, when every case has one value of the column (a case attribute, or an event column that never changes
+ * within a case), its cases in progress by value. The eight values with the most events are shown on their own,
+ * ranked as the dotted chart ranks its colours (most events first, ties in the values' sorted order, a step's by its
+ * id), so a value gets the same colour in both; the rest are added up as one "other values" part.
+ */
+export interface WorkSplit {
+  /** The values shown on their own, most events first. */
+  labels: string[];
+  /** Values added up in the last part (0: none, and no such part). */
+  others: number;
+  /** Parts per period: labels.length, plus one for the other values. */
+  parts: number;
+  /** Events per period and part, flat: events[bucket * parts + part]. */
+  events: Int32Array;
+  /** Cases in progress per period and part, flat as events; null when a case's value changes along it. */
+  open: Int32Array | null;
+  /** Each part's events and the cases with at least one of its events (a case attribute: the cases holding it). */
+  totals: { events: number; cases: number }[];
+  /** The step id of each shown label when split by step (to keep a step's cases), else empty. */
+  steps: number[];
+  /** Every value (events without one left out) with its events and cases, to spot one value written several ways. */
+  values: { name: string; events: number; cases: number }[];
+}
+
+export type WorkSplitBy = { kind: "step" } | { kind: "resource" } | { kind: "event" | "case"; key: string };
+
+const SPLIT_SHOWN = 8;
+const SPLIT_NONE = "(none)";
+
+export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock): WorkSplit {
+  const starts = work.buckets.map((bucket) => bucket.start);
+  const bucketOf = (time: number) => {
+    let low = 0, high = starts.length - 1;
+    while (low < high) { const mid = (low + high + 1) >> 1; if (starts[mid] <= time) low = mid; else high = mid - 1; }
+    return low;
+  };
+  const valueKey = new Map<string, number>(), values: string[] = [];
+  const keyOf = (value: string | null | undefined) => {
+    const text = value === null || value === undefined || value === "" ? SPLIT_NONE : value;
+    let key = valueKey.get(text);
+    if (key === undefined) { key = values.length; values.push(text); valueKey.set(text, key); }
+    return key;
+  };
+  // One pass: each timed event's period and value key; each timed case's first and last period and its one value.
+  const eventBuckets: number[] = [], eventKeys: number[] = [];
+  const caseFrom: number[] = [], caseTo: number[] = [], caseKey: number[] = [], caseKeys: number[][] = [];
+  let oneValue = by.kind !== "step";
+  for (const trace of traces) {
+    let first = Infinity, last = -Infinity, own = -2;
+    const seen = new Set<number>();
+    const caseValue = by.kind === "case" ? keyOf(trace.attributes?.[by.key]) : -1;
+    for (const event of trace.events) {
+      const instant = parseInstant(event.timestamp);
+      if (instant === null) continue;
+      const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
+      const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)
+        : by.kind === "resource" ? keyOf(event.resource)
+        : by.kind === "case" ? caseValue : keyOf(event.attributes?.[by.key]);
+      eventBuckets.push(bucketOf(time));
+      eventKeys.push(key);
+      seen.add(key);
+      if (own === -2) own = key; else if (own !== key) own = -1;
+      if (time < first) first = time;
+      if (time > last) last = time;
+    }
+    if (first === Infinity) continue;
+    if (own === -1) oneValue = false;
+    caseFrom.push(bucketOf(first));
+    caseTo.push(bucketOf(last));
+    caseKey.push(own);
+    caseKeys.push([...seen]);
+  }
+  // Rank the values: most events first; ties by the value's sorted place (a step's by its id), as the dotted chart.
+  const counts = new Array<number>(values.length).fill(0);
+  for (const key of eventKeys) counts[key]++;
+  const sortedPlace = new Array<number>(values.length);
+  if (by.kind === "step") values.forEach((value, key) => { const id = activities.indexOf(value); sortedPlace[key] = id < 0 ? activities.length + key : id; });
+  else values.map((value, key) => ({ value, key })).sort((a, b) => a.value.localeCompare(b.value)).forEach((entry, place) => { sortedPlace[entry.key] = place; });
+  const ranked = values.map((_, key) => key).sort((a, b) => counts[b] - counts[a] || sortedPlace[a] - sortedPlace[b]);
+  const shown = ranked.slice(0, SPLIT_SHOWN), others = ranked.length - shown.length;
+  const parts = shown.length + (others > 0 ? 1 : 0);
+  const partOf = new Int32Array(values.length).fill(shown.length);
+  shown.forEach((key, part) => { partOf[key] = part; });
+  const events = new Int32Array(starts.length * parts);
+  for (let i = 0; i < eventKeys.length; i++) events[eventBuckets[i] * parts + partOf[eventKeys[i]]]++;
+  const totals = Array.from({ length: parts }, () => ({ events: 0, cases: 0 }));
+  for (const key of eventKeys) totals[partOf[key]].events++;
+  const valueCases = new Array<number>(values.length).fill(0);
+  for (const keys of caseKeys) {
+    for (const key of keys) valueCases[key]++;
+    for (const part of new Set(keys.map((key) => partOf[key]))) totals[part].cases++;
+  }
+  let open: Int32Array | null = null;
+  if (oneValue) {
+    const change = new Int32Array((starts.length + 1) * parts);
+    caseFrom.forEach((from, i) => {
+      const part = partOf[caseKey[i]];
+      change[from * parts + part]++;
+      change[(caseTo[i] + 1) * parts + part]--;
+    });
+    open = new Int32Array(starts.length * parts);
+    const running = new Int32Array(parts);
+    for (let bucket = 0; bucket < starts.length; bucket++)
+      for (let part = 0; part < parts; part++) { running[part] += change[bucket * parts + part]; open[bucket * parts + part] = running[part]; }
+  }
+  return {
+    labels: shown.map((key) => values[key]), others, parts, events, open, totals,
+    steps: by.kind === "step" ? shown.map((key) => activities.indexOf(values[key])) : [],
+    values: ranked.filter((key) => values[key] !== SPLIT_NONE).map((key) => ({ name: values[key], events: counts[key], cases: valueCases[key] })),
+  };
+}
+
+/** Round LM-C49: the label of events without a value of the split column. */
+export const WORK_SPLIT_NONE = SPLIT_NONE;

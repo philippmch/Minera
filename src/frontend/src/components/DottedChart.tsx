@@ -8,6 +8,7 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import { clockCaption, clockDay, clockInputValue, clockText, dataClock, wallInputWithOffset } from "../log-clock";
 import type { TimeFilterMode } from "../api";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
+import { useOpenCase } from "./CaseLink";
 
 const WIDTH = 880;
 const ROW_STEP = 3; // vertical pixels per case at the natural size
@@ -220,6 +221,9 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   // Round LM-C48: the case under the pointer.
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   useEffect(() => setHoverRow(null), [chart]);
+  // Round LM-C49: a click (a press without a drag) on a case's row opens that case in the Event log.
+  const openCase = useOpenCase();
+  const pressedAt = useRef<{ x: number; y: number } | null>(null);
   // A picked colour's dots are drawn after the muted ones, so none hides under grey (the image does the same).
   const drawOrder = useMemo(() => {
     const all = chart.events.map((_, i) => i);
@@ -269,25 +273,36 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     const row = chart.rowCount <= 1 ? 0 : Math.round(((svgY - PAD) / plotH) * (chart.rowCount - 1));
     return Math.min(chart.rowCount - 1, Math.max(0, row));
   };
-  const press = pickable ? (event: ReactPointerEvent<SVGSVGElement>) => {
+  const press = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0) return;
+    pressedAt.current = { x: event.clientX, y: event.clientY };
+    if (!pickable) return;
     const share = Math.min(1, Math.max(0, shareAt(event)));
     dragging.current = true;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     setPicked([share, share]);
-  } : undefined;
+  };
   const move = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (!dragging.current) { setHoverRow(rowAt(event)); return; }
     const share = Math.min(1, Math.max(0, shareAt(event)));
     setPicked(current => current ? [current[0], share] : [share, share]);
   };
-  const release = pickable ? () => {
+  const release = () => {
     if (!dragging.current) return;
     dragging.current = false;
     // A click (no real drag) lets the pick go.
     // A new tuple, so the pick shows even when the last move left it as it was.
     setPicked(current => current && Math.abs(current[1] - current[0]) * (WIDTH - 2 * PAD) >= 3 ? [current[0], current[1]] : null);
-  } : undefined;
+  };
+  const up = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const from = pressedAt.current;
+    pressedAt.current = null;
+    release();
+    if (!openCase || !from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 4) return;
+    const row = rowAt(event);
+    const trace = row === null ? undefined : traces[chart.rowTraces?.[row] ?? -1];
+    if (trace) openCase(trace.case_id, "the dotted chart");
+  };
   const pick = picked && !dragging.current && pickable ? (() => {
     // Whole minutes, as the time frame goes to the Filters panel, so the counts are what it keeps.
     const low = Math.floor(dottedTimeAt(chart, Math.min(...picked)) / 60_000) * 60_000;
@@ -301,7 +316,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     if (!trace) return null;
     let first = Infinity, last = -Infinity;
     for (const event of trace.events) { const time = parseInstant(event.timestamp); if (time !== null) { first = Math.min(first, time); last = Math.max(last, time); } }
-    return `Case ${trace.case_id}: ${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})`;
+    return `Case ${trace.case_id}: ${counted(trace.events.length, "event")}, ${clockText(clock, first, "minute")} to ${clockText(clock, last, "minute")} (${formatDuration((last - first) / 1000)})${openCase ? " · click to open it in the Event log" : ""}`;
   })() : null;
   const by = column.by;
   const valueWord = by.kind === "step" ? "step" : "value";
@@ -344,14 +359,14 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         </label>
       </div>
       <svg
-        className={pickable ? "dotted-chart dotted-pickable" : "dotted-chart"}
+        className={pickable ? "dotted-chart dotted-pickable" : openCase ? "dotted-chart dotted-openable" : "dotted-chart"}
         viewBox={`0 0 ${WIDTH} ${height}`}
         role="img"
         aria-label={`Events plotted over ${relative ? "the time since each case started" : "time"}, one row per case, ${order === "duration" ? "the longest on top" : order === "end" ? "the first to end on top" : "the first to start on top"}`}
         onPointerDown={press}
         onPointerMove={move}
-        onPointerUp={release}
-        onPointerCancel={release}
+        onPointerUp={up}
+        onPointerCancel={() => { pressedAt.current = null; release(); }}
         onPointerLeave={() => setHoverRow(null)}
       >
         {raster
@@ -385,7 +400,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
           .map((label, i) => <span key={i}>{label}</span>)}
       </div>
       {hovered && <p className="work-readout dotted-hover-readout" role="status">{hovered}</p>}
-      {pickable && !pick && !hovered && <p className="work-readout">Press and drag across the dots to keep only that time.</p>}
+      {!pick && !hovered && (pickable || openCase) && <p className="work-readout">{pickable ? `Press and drag across the dots to keep only that time${openCase ? "; click a case to open it in the Event log" : ""}.` : "Click a case to open it in the Event log."}</p>}
       {pick && pickable && (
         <div className="work-pick" role="region" aria-label="Picked time frame">
           <p>

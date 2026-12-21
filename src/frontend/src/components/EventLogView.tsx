@@ -23,6 +23,7 @@ import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } 
 import { TraceLoadNote } from "./TraceLoadNote";
 import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet } from "../log-csv";
 import { xlsxBlob } from "../sheet-export";
+import type { CaseRequest } from "./CaseLink";
 import {
   type DfgExportOptions,
   type XesExportOptions,
@@ -81,6 +82,7 @@ function CaseRow({
   wholeMinutes = false,
   startSource,
   clock,
+  initiallyOpen = false,
 }: {
   trace: Trace;
   data: MineraExport;
@@ -98,8 +100,10 @@ function CaseRow({
   /** Round LM-C39: the log's step starts, from a start column: the case then runs from its first step's start, as in Timing. */
   startSource?: StartSource | null;
   clock?: LogClock;
+  /** Round LM-C49: a case opened from another view shows its events at once. */
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const last = trace.events[trace.events.length - 1]?.timestamp;
   const started = startSource?.kind === "column" && clock ? caseSpan(trace, startSource) : null;
   const firstEnd = trace.events[0]?.timestamp;
@@ -473,8 +477,12 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C49: a case asked for from another view (a click on its id): shown alone and open, until "Show all cases". */
+  caseRequest?: CaseRequest | null;
+  /** Round LM-C49: the asked-for case is on show (the request can go). */
+  onCaseShown?: () => void;
   /** Round LM-C43: merge steps written in more than one way ("Prüfung", "Pruefung"). */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
   /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"). */
@@ -501,6 +509,24 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [order, setOrder] = useState<CaseOrder>("log");
+  // Round LM-C49: the case opened from another view, shown alone until the reader asks for all cases or searches.
+  const [pinned, setPinned] = useState<{ id: string; from: string } | null>(caseRequest ? { id: caseRequest.id, from: caseRequest.from } : null);
+  const casesPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!caseRequest) return;
+    setPinned({ id: caseRequest.id, from: caseRequest.from });
+    setQuery("");
+    onCaseShown?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caseRequest?.serial]);
+  useEffect(() => {
+    if (!pinned) return;
+    // Again once the panels above have filled in (Cases by attribute, the notes), which pushes the case down.
+    const scroll = () => casesPanel.current?.scrollIntoView?.({ block: "start" });
+    scroll();
+    const later = setTimeout(scroll, 400);
+    return () => clearTimeout(later);
+  }, [pinned]);
 
   // Show the resource and attribute columns only when the log carries them.
   const showResource = useMemo(
@@ -532,7 +558,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   }, [workingSetting, clock]);
   // Round LM-C39: a log with a start column (see findStartSource) measures its cases from the first step's start.
   const startSource = useMemo(() => load.status === "ready" ? logStartSource(traces) : null, [load.status, traces]);
-  const filtered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource), [found, order, working, startSource]);
+  const ordered = useMemo(() => orderCases(found, order, working?.schedule.measure, startSource), [found, order, working, startSource]);
+  const pinnedRows = useMemo(() => pinned ? index.filter((row) => row.trace.case_id === pinned.id) : null, [pinned, index]);
+  const filtered = pinnedRows ?? ordered;
   // Round LM-C23: the cases the log's time frame cuts short (still running at its end, already running at its start).
   // Round LM-C24: and the cases that stop early, at a step most cases go on from, long before the end.
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
@@ -588,12 +616,12 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} />}
-    <section className="panel log-panel reveal">
+    <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">
         <h2>Cases</h2>
         <span className="panel-meta">
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
-          {deferredQuery.trim() && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
+          {(deferredQuery.trim() || pinned) && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
           {timeSpan &&
             ` · ${formatTimestamp(timeSpan.min, dateOnly, wholeMinutes)} — ${formatTimestamp(timeSpan.max, dateOnly, wholeMinutes)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
@@ -611,6 +639,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
+            setPinned(null);
             setLimit(PAGE_SIZE);
           }}
         />
@@ -620,6 +649,14 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </select>
       </div>
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
+      {pinned && !waiting && (
+        <div className="case-pinned" role="status">
+          <span>{pinnedRows?.length
+            ? <>Case <strong>{pinned.id}</strong>, opened from {pinned.from}.</>
+            : <>Case <strong>{pinned.id}</strong> is not among the {numberFormat.format(traces.length)} cases shown{logFiltered ? ": the filters leave it out" : ""}.</>}</span>
+          <button type="button" className="btn-ghost" onClick={() => setPinned(null)}>Show all cases</button>
+        </div>
+      )}
       <ol className="case-list">
         {filtered.slice(0, limit).map(({ key, trace }) => (
           <CaseRow
@@ -635,6 +672,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             wholeMinutes={wholeMinutes}
             startSource={startSource}
             clock={clock}
+            initiallyOpen={pinned !== null}
           />
         ))}
       </ol>
@@ -643,7 +681,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
           Show more · {numberFormat.format(filtered.length - limit)} remaining
         </button>
       )}
-      {filtered.length === 0 && !waiting && (
+      {filtered.length === 0 && !waiting && !pinned && (
         <div className="case-empty">No case has “{deferredQuery.trim()}” in its ID, activities or case attributes.</div>
       )}
     </section>
