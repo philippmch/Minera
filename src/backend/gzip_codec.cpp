@@ -1,10 +1,13 @@
 #include "gzip_codec.hpp"
+#include "gzip_parallel.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <exception>
 #include <limits>
 #include <optional>
+#include <thread>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -364,6 +367,83 @@ std::string gzip_compress(std::string_view bytes) {
   if (status != Z_STREAM_END) throw std::runtime_error("gzip compression did not finish");
   return output;
 }
+
+// Round LM-C35: the app's compressed XES download. Level 9 (Python's gzip,
+// above) took 7 s on a 580 MB document; this compresses parts of 8 MiB at
+// `level` on up to four threads, each part primed with the 32 KiB before it
+// (as pigz does) and ended on a byte boundary (Z_SYNC_FLUSH), the last one
+// finished, so the parts' deflate data follow one another as one stream in
+// one gzip member: any gzip reader inflates it to the same bytes.
+std::string gzip_compress_parallel(std::string_view bytes, int level) {
+  if (level < 1 || level > 9) throw std::invalid_argument("gzip level: expected 1 to 9");
+  constexpr std::size_t kPart = std::size_t{8} << 20U;
+  constexpr std::size_t kWindow = std::size_t{32} << 10U;
+  const std::size_t parts = std::max<std::size_t>(1, (bytes.size() + kPart - 1) / kPart);
+  std::vector<std::string> deflated(parts);
+  std::vector<uLong> crcs(parts, 0);
+  std::vector<std::exception_ptr> errors(parts);
+  const auto compress_part = [&](std::size_t part) {
+    try {
+      const auto begin = part * kPart;
+      const auto piece = bytes.substr(std::min(begin, bytes.size()), kPart);
+      const bool last = part + 1 == parts;
+      crcs[part] = ::crc32(0L, reinterpret_cast<const Bytef*>(piece.data()), static_cast<uInt>(piece.size()));
+      z_stream stream{};
+      // windowBits -15: raw deflate; the gzip header and trailer are written below.
+      if (deflateInit2(&stream, level, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        throw std::runtime_error("gzip compressor could not be initialised");
+      struct End { z_stream* stream; ~End() { deflateEnd(stream); } } end{&stream};
+      if (begin > 0) {
+        const auto window = bytes.substr(begin - std::min(begin, kWindow), std::min(begin, kWindow));
+        if (deflateSetDictionary(&stream, reinterpret_cast<const Bytef*>(window.data()), static_cast<uInt>(window.size())) != Z_OK)
+          throw std::runtime_error("gzip compressor could not be initialised");
+      }
+      auto& out = deflated[part];
+      out.resize(deflateBound(&stream, static_cast<uLong>(piece.size())) + 16);
+      stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(piece.data()));
+      stream.avail_in = static_cast<uInt>(piece.size());
+      stream.next_out = reinterpret_cast<Bytef*>(out.data());
+      stream.avail_out = static_cast<uInt>(out.size());
+      const int status = deflate(&stream, last ? Z_FINISH : Z_SYNC_FLUSH);
+      if (status == Z_STREAM_ERROR || (last && status != Z_STREAM_END) || stream.avail_in != 0)
+        throw std::runtime_error("gzip compression failed");
+      out.resize(out.size() - stream.avail_out);
+    } catch (...) {
+      errors[part] = std::current_exception();
+    }
+  };
+  const auto threads = std::min<std::size_t>(parts, std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 4));
+  if (threads <= 1) {
+    for (std::size_t part = 0; part < parts; ++part) compress_part(part);
+  } else {
+    std::vector<std::thread> workers;
+    for (std::size_t worker = 0; worker < threads; ++worker)
+      workers.emplace_back([&, worker] { for (auto part = worker; part < parts; part += threads) compress_part(part); });
+    for (auto& worker : workers) worker.join();
+  }
+  for (const auto& error : errors)
+    if (error) std::rethrow_exception(error);
+  std::size_t total = 18;
+  for (const auto& part : deflated) total += part.size();
+  std::string output;
+  output.reserve(total);
+  // Modification time 0 and OS 255, as gzip_compress writes; XFL as zlib sets it.
+  output.append("\x1f\x8b\x08\x00\x00\x00\x00\x00", 8);
+  output.push_back(level == 9 ? '\x02' : level == 1 ? '\x04' : '\x00');
+  output.push_back('\xff');
+  uLong crc = parts ? crcs[0] : 0;
+  for (std::size_t part = 0; part < parts; ++part) {
+    output += deflated[part];
+    std::string().swap(deflated[part]);
+    if (part > 0) {
+      const auto length = std::min(kPart, bytes.size() - part * kPart);
+      crc = crc32_combine(crc, crcs[part], static_cast<z_off_t>(length));
+    }
+  }
+  append_u32(output, static_cast<std::uint32_t>(crc));
+  append_u32(output, static_cast<std::uint32_t>(bytes.size() & 0xffffffffU));
+  return output;
+}
 #else
 // Without zlib: a valid gzip member of stored (uncompressed) deflate blocks.
 std::string gzip_compress(std::string_view bytes) {
@@ -385,6 +465,14 @@ std::string gzip_compress(std::string_view bytes) {
   append_u32(output, crc32(bytes));
   append_u32(output, static_cast<std::uint32_t>(bytes.size()));
   return output;
+}
+#endif
+
+#if !defined(MINERA_HAS_ZLIB)
+// Without zlib the parallel form is the stored-block writer (no level to choose).
+std::string gzip_compress_parallel(std::string_view bytes, int level) {
+  if (level < 1 || level > 9) throw std::invalid_argument("gzip level: expected 1 to 9");
+  return gzip_compress(bytes);
 }
 #endif
 

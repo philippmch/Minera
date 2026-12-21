@@ -80,6 +80,7 @@
 #include "httplib.h"
 #include "../secure_temp.hpp"
 #include "../gzip_codec.hpp"
+#include "../gzip_parallel.hpp"
 #include "../json_utf8.hpp"
 #include "footprints_diagnostics_frame.hpp"
 #include "frame_case_groups.hpp"
@@ -5983,11 +5984,13 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
     ticket->previous.reset();
     ticket->previous_clustering.reset();
   }
+  const auto releasing = std::chrono::steady_clock::now();
   held.reset();
   held_clustering.reset();
   minera_release_free_memory();
   if (std::getenv("MINERA_STAGE_LOG"))
-    std::fprintf(stderr, "[mine] released the previous log (%.1f GB) to make room\n", static_cast<double>(bytes) / 1e9);
+    std::fprintf(stderr, "[mine] released the previous log (%.1f GB) to make room in %.2f s\n", static_cast<double>(bytes) / 1e9,
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - releasing).count());
   return 0;
 }
 
@@ -19260,6 +19263,19 @@ void handle_xes(const httplib::Request& request, httplib::Response& response) {
     options.standard_role_keys =
         options.standard_keys && ocel_query_bool(request, "xes_standard_roles", false);
     const bool compressed = options.compress.value_or(false);
+    // Round LM-C35: xes_compress_fast=true (the app's download) compresses
+    // at zlib's default level on up to four threads instead of Python's level
+    // 9 on one (580 MB of XES: 7.1 s -> under a second, 18.8 -> 21 MB); the
+    // file inflates to the same document, its gzip bytes are not pm4py's.
+    const bool fast = ocel_query_bool(request, "xes_compress_fast", false);
+    if (fast && !compressed)
+      throw std::invalid_argument("xes_compress_fast needs xes_compress=true");
+    if (fast) {
+      options.compress = false;
+      const auto xml = minera::serialize_xes(require_prepared_log(*session), options);
+      response.set_content(minera::detail::gzip_compress_parallel(xml, 6), "application/gzip");
+      return;
+    }
     response.set_content(minera::serialize_xes(require_prepared_log(*session), options),
                          compressed ? "application/gzip" : "application/xml");
   } catch (const std::exception& error) {
@@ -20690,8 +20706,14 @@ httplib::Server::Handler api_route_handler(std::string path,
     std::size_t uploaded = request.body.size();
     for (const auto& [name, file] : request.files) {(void)name; uploaded += file.content.size();}
     if (uploaded >= large_body || response.body.size() >= large_body ||
-        std::chrono::steady_clock::now() - started >= std::chrono::seconds(1))
+        std::chrono::steady_clock::now() - started >= std::chrono::seconds(1)) {
+      const auto handled = std::chrono::steady_clock::now();
       minera_release_free_memory();
+      if (std::getenv("MINERA_STAGE_LOG"))
+        std::fprintf(stderr, "[api] %s: handler %.2f s, memory trim %.2f s\n", path.c_str(),
+                     std::chrono::duration<double>(handled - started).count(),
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - handled).count());
+    }
   };
 }
 

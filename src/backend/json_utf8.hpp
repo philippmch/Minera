@@ -11,6 +11,8 @@
 // XML and text bodies take the same U+FFFD substitution (repair_text_utf8).
 
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -57,9 +59,28 @@ inline unsigned wtf8_surrogate_at(std::string_view text, std::size_t at) {
   return 0xd000u | ((b & 63u) << 6) | (c & 63u);
 }
 
+// Round LM-C35: the index from `at` on past the plain ASCII the checks below
+// pass at once, eight bytes at a time (a byte at a time took 1.2 s of a
+// 580 MB XES download). With `controls`, a word holding a C0 control (tab
+// and line breaks included) stops too, for the byte loop to judge.
+inline std::size_t skip_plain_ascii(std::string_view text, std::size_t at, bool controls) {
+  constexpr std::uint64_t kHigh = 0x8080808080808080ULL, kSpace = 0x2020202020202020ULL;
+  while (at + 8 <= text.size()) {
+    std::uint64_t word;
+    std::memcpy(&word, text.data() + at, 8);
+    if (word & kHigh) break;
+    // A byte under 0x20 borrows into its high bit (no byte has it set here).
+    if (controls && ((word - kSpace) & ~word & kHigh)) break;
+    at += 8;
+  }
+  return at;
+}
+
 // True when the text is well-formed UTF-8 (no surrogates, nothing to repair).
 inline bool is_clean_utf8(std::string_view text) {
   for (std::size_t i = 0; i < text.size();) {
+    i = skip_plain_ascii(text, i, false);
+    if (i == text.size()) break;
     if (static_cast<unsigned char>(text[i]) < 0x80) { ++i; continue; }
     const auto [length, valid] = utf8_unit(text, i);
     if (!valid) return false;
@@ -112,6 +133,8 @@ inline bool xml_forbidden_at(std::string_view text, std::size_t at) {
 
 inline bool is_clean_text_utf8(std::string_view text, bool xml) {
   for (std::size_t i = 0; i < text.size();) {
+    i = skip_plain_ascii(text, i, xml);
+    if (i == text.size()) break;
     if (xml && xml_forbidden_at(text, i)) return false;
     if (static_cast<unsigned char>(text[i]) < 0x80) { ++i; continue; }
     const auto [length, valid] = utf8_unit(text, i);

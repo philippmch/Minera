@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -450,6 +451,13 @@ struct LogFilterOptions {
 // overload's; `event_log` is left valid but unspecified.
 [[nodiscard]] EventLog filter_event_log(EventLog&& event_log,
                                         const LogFilterOptions& options);
+// Round LM-C35: when `options` hold whole-case filters only (cases kept or
+// left out by id, by a case attribute, or by an event attribute in traces
+// mode, with or without a step), a test of one case that filter_event_log
+// would give it: the cases it refuses are the ones the filter drops, the
+// others come out of it unchanged. Empty when any other filter is set, or the
+// options are ones filter_event_log refuses (it then answers as before).
+[[nodiscard]] std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options);
 
 // Standalone trace-pattern filter preserving log- and trace-level metadata.
 [[nodiscard]] EventLog filter_trace_patterns(

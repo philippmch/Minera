@@ -3715,6 +3715,8 @@ export interface XesExportOptions {
   standardRoles?: boolean;
   variant?: "line_by_line" | "etree";
   compress?: boolean;
+  /** Round LM-C35: with compress, zlib's default level on several threads instead of Python's level 9 (same document inside, faster). */
+  compressFast?: boolean;
   inferMetadata?: boolean;
 }
 
@@ -3791,6 +3793,7 @@ export function xesExportQuery(options: XesExportOptions = {}): string {
   }
   if (options.keepOffsets) query.set("xes_keep_offsets", "true");
   if (options.standardRoles) query.set("xes_standard_roles", "true");
+  if (options.compressFast && options.compress) query.set("xes_compress_fast", "true");
   return query.toString();
 }
 

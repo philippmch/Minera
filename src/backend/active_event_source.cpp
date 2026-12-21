@@ -116,6 +116,10 @@ void collect_index(const EventTableIndexLabel& label,
 // The keys of the source's selectors, table and log (see marker_key).
 void collect_source_keys(const OriginalSource& source, MarkerKeySet& keys);
 void collect_log_keys(const EventLog& log, MarkerKeySet& keys);
+void collect_trace_keys(const Trace& trace, MarkerKeySet& keys);
+// The same keys, the table's rows and the log's traces read in parts on up to
+// four threads (defined below in_parallel_parts).
+void collect_source_keys_in_parts(const OriginalSource& source, MarkerKeySet& keys);
 
 // A provenance key outside every key of the source and `current`. With
 // `cached`, the source's own keys are collected once and kept on it (only
@@ -127,7 +131,7 @@ std::string marker_key(const OriginalSource& source, const EventLog* current,
   if (cached) {
     std::call_once(source.marker_keys_once, [&] {
       MarkerKeySet own;
-      collect_source_keys(source, own);
+      collect_source_keys_in_parts(source, own);
       source.marker_keys = std::move(own).take();
     });
     keys.merge(source.marker_keys);
@@ -169,25 +173,27 @@ void collect_source_keys(const OriginalSource& source, MarkerKeySet& keys) {
 void collect_log_keys(const EventLog& log, MarkerKeySet& keys) {
   collect_attributes(log.attributes, keys);
   collect_metadata(log.metadata, keys);
-  for (const auto& trace : log.traces) {
-    keys.insert(trace.case_id_source_key);
-    if (trace.case_id_attribute) collect_keys(*trace.case_id_attribute, keys);
-    collect_attributes(trace.attributes, keys);
-    collect_attributes(trace.properties, keys);
-    for (const auto& event : trace.events) {
-      for (const auto* key : {&event.case_id_source_key,
-                              &event.activity_source_key,
-                              &event.timestamp_source_key,
-                              &event.resource_source_key,
-                              &event.lifecycle_source_key})
-        keys.insert(*key);
-      for (const auto* selected : {&event.activity_attribute,
-                                   &event.timestamp_attribute,
-                                   &event.resource_attribute,
-                                   &event.lifecycle_attribute})
-        if (*selected) collect_keys(**selected, keys);
-      collect_attributes(event.attributes, keys);
-    }
+  for (const auto& trace : log.traces) collect_trace_keys(trace, keys);
+}
+
+void collect_trace_keys(const Trace& trace, MarkerKeySet& keys) {
+  keys.insert(trace.case_id_source_key);
+  if (trace.case_id_attribute) collect_keys(*trace.case_id_attribute, keys);
+  collect_attributes(trace.attributes, keys);
+  collect_attributes(trace.properties, keys);
+  for (const auto& event : trace.events) {
+    for (const auto* key : {&event.case_id_source_key,
+                            &event.activity_source_key,
+                            &event.timestamp_source_key,
+                            &event.resource_source_key,
+                            &event.lifecycle_source_key})
+      keys.insert(*key);
+    for (const auto* selected : {&event.activity_attribute,
+                                 &event.timestamp_attribute,
+                                 &event.resource_attribute,
+                                 &event.lifecycle_attribute})
+      if (*selected) collect_keys(**selected, keys);
+    collect_attributes(event.attributes, keys);
   }
 }
 
@@ -218,6 +224,51 @@ void in_parallel_parts(std::size_t count, const Part& part) {
   for (auto& worker : workers) worker.join();
   for (const auto& failure : failures)
     if (failure) std::rethrow_exception(failure);
+}
+
+// Round LM-C35: a source's own keys were read on one thread the first time
+// it was filtered (0.64 s of a Keep on a million events and eight columns);
+// the rows and traces are read in parts now, the sets joined (the same keys).
+void collect_source_keys_in_parts(const OriginalSource& source, MarkerKeySet& keys) {
+  std::mutex joined;
+  const auto join = [&](MarkerKeySet&& part) {
+    const auto found = std::move(part).take();
+    std::lock_guard<std::mutex> lock(joined);
+    keys.merge(found);
+  };
+  for (const auto* key : {&source.selectors.case_id_key,
+                          &source.selectors.activity_key,
+                          &source.selectors.timestamp_key,
+                          &source.selectors.resource_key,
+                          &source.selectors.lifecycle_key})
+    keys.insert(*key);
+  if (source.table) {
+    const auto& table = *source.table;
+    keys.insert(table.columns.begin(), table.columns.end());
+    collect_attributes(table.attributes, keys);
+    collect_metadata(table.metadata, keys);
+    in_parallel_parts(table.rows.size(), [&](std::size_t begin, std::size_t end) {
+      MarkerKeySet part;
+      for (std::size_t row = begin; row < end; ++row)
+        for (const auto& cell : table.rows[row])
+          if (cell) collect_keys(*cell, part);
+      join(std::move(part));
+    });
+    if (table.index)
+      for (const auto& label : table.index->labels) collect_index(label, keys);
+    for (const auto& category : table.categorical_dtypes)
+      if (category) collect_attributes(category->categories, keys);
+  }
+  if (source.log) {
+    const auto& log = *source.log;
+    collect_attributes(log.attributes, keys);
+    collect_metadata(log.metadata, keys);
+    in_parallel_parts(log.traces.size(), [&](std::size_t begin, std::size_t end) {
+      MarkerKeySet part;
+      for (std::size_t trace = begin; trace < end; ++trace) collect_trace_keys(log.traces[trace], part);
+      join(std::move(part));
+    });
+  }
 }
 
 EventAttribute ordinal_attribute(const std::string& key, std::size_t ordinal) {
@@ -1703,7 +1754,8 @@ ActiveEventSource ActiveEventSource::with_filters(const LogFilterOptions& option
 
 ActiveEventSource ActiveEventSource::with_filters(
     const NativeFilterPipeline& pipeline,
-    const std::vector<std::string>& referenced_attribute_keys) const {
+    const std::vector<std::string>& referenced_attribute_keys,
+    const std::function<bool(const Trace&)>& keeps_case) const {
   if (!pipeline) throw std::invalid_argument("active source: native filter pipeline is empty");
   const auto& checked = checked_log();
   // An unfiltered source's log is the original's, whose keys the cached set
@@ -1720,15 +1772,30 @@ ActiveEventSource ActiveEventSource::with_filters(
 #if defined(__GLIBCXX__) && defined(__x86_64__)
   static_assert(sizeof(EventLog) == 288, "copy the new EventLog field into the tagged log below");
 #endif
+  // Round LM-C35: the cases the pipeline's whole-case test drops at once are
+  // left out of the copy (its answer is the same without them).
+  std::vector<std::size_t> copied;
+  if (keeps_case) {
+    std::vector<char> kept(checked.traces.size(), 0);
+    in_parallel_parts(checked.traces.size(), [&](std::size_t begin, std::size_t end) {
+      for (std::size_t trace = begin; trace < end; ++trace) kept[trace] = keeps_case(checked.traces[trace]) ? 1 : 0;
+    });
+    for (std::size_t trace = 0; trace < kept.size(); ++trace)
+      if (kept[trace]) copied.push_back(trace);
+  } else {
+    copied.resize(checked.traces.size());
+    for (std::size_t trace = 0; trace < copied.size(); ++trace) copied[trace] = trace;
+  }
   EventLog tagged;
   tagged.attributes = checked.attributes;
   tagged.metadata = checked.metadata;
   tagged.dataframe_columns = checked.dataframe_columns;
-  tagged.traces.resize(checked.traces.size());
-  in_parallel_parts(checked.traces.size(), [&](std::size_t begin, std::size_t end) {
-    for (std::size_t trace = begin; trace < end; ++trace) {
-      tagged.traces[trace] = checked.traces[trace];
-      auto& events = tagged.traces[trace].events;
+  tagged.traces.resize(copied.size());
+  in_parallel_parts(copied.size(), [&](std::size_t begin, std::size_t end) {
+    for (std::size_t part = begin; part < end; ++part) {
+      const auto trace = copied[part];
+      tagged.traces[part] = checked.traces[trace];
+      auto& events = tagged.traces[part].events;
       for (std::size_t event = 0; event < events.size(); ++event) {
         const auto ordinal = first_ordinal[trace] + event;
         // Exactly one more slot (a push_back would double the list, and

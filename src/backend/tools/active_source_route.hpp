@@ -569,7 +569,11 @@ minera::ActiveEventSource prepare_active_event_source(
         log = minera::filter_ltl_event_log(log, ltl);
       }
       return log;
-    }, referenced);
+    }, referenced,
+    // Round LM-C35: a Keep or Leave out of the app (cases by id, a case
+    // column, a value on any step or one step) copies only the cases it keeps.
+    (params.segment_enabled && params.segment) || (params.path_enabled && params.path) || (params.ltl_enabled && params.ltl)
+        ? std::function<bool(const minera::Trace&)>{} : minera::whole_case_filter(params.filter));
   }
   return source;
 }

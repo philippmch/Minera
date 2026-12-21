@@ -16826,6 +16826,76 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C35, the import/filter/statistics/export line after LM-C34 (run
+beside MB), walked with Playwright on the LM-C33 order-to-cash CSV (130,000
+cases, 1,057,687 events, eight further columns), a BPIC-2017-like XES
+(8,000 cases) and Road-Traffic-like fines, with MINERA_STAGE_LOG=1 timing
+each request. These were slow:
+
+- The XES download is written in about half the time. The writer put text
+  out a character at a time through a stream, copied the 580 MB document
+  twice on its way out and checked every API body's UTF-8 a byte at a time;
+  it now writes the runs between the characters XML escapes at once, moves
+  the document, and the UTF-8 check skips plain ASCII eight bytes at a time
+  (`skip_plain_ascii`, json_utf8.hpp). A log of 131,072 events or more is
+  written in rounds of about 64,000 events on up to four threads, the parts
+  joined in trace order (an error in a part is raised in that order).
+  /api/xes on the million events 7.5 -> 3.4 s, the same bytes (compared on
+  the million events, quotes/control characters/non-ASCII text, an error
+  body, a fines log and an XES-read log under six option sets).
+- A big log's XES download is gzipped by default and fast: the "gzip" box is
+  ticked from 100,000 events (`XES_GZIP_DEFAULT_EVENTS`, its title says ProM,
+  Disco and pm4py read a .xes.gz as it is). The app asks for
+  `xes_compress_fast=true` (with `xes_compress=true`, else 400): the document
+  deflated at level 6 in 8 MiB parts on up to four threads, each part primed
+  with the previous 32 KiB, one gzip member (`gzip_compress_parallel`,
+  gzip_parallel.hpp). 14.7 s -> 3.7 s on the million events, 20.7 MB instead
+  of 18.8 (580 MB plain). Without the flag the level-9 bytes stay as before
+  (pm4py's).
+- A Keep copies only the cases it keeps. Re-mining a filtered log tagged a
+  copy of every event of the open's log before the filter ran; when the
+  filters only choose whole cases (case ids, a case column's values, a
+  column's values in traces mode, with or without a step) and no segment,
+  path or LTL filter is on, `whole_case_filter` (log_filter.cpp) answers per
+  case on four threads first and only the kept cases are copied. The source
+  keys the marker must avoid (0.64 s on the first filter) are collected in
+  parts on four threads too. Keep 5.4 -> 3.2 s on the million events (read stage
+  2.65 -> 1.19 s), Keep a region 3.4 -> 2.6 s, Leave out 8.2 -> 7.5 s (it
+  keeps most cases; the rest is the mine stages). Same mine answers and full
+  /api/traces bodies on 13 filter kinds on a 160,000-event CSV and 6 on an
+  XES log.
+- GET /api/traces is a little faster again from the UTF-8 check (compact
+  1.29 -> 1.08 s, full 9.6 -> 8.25 s, same bytes).
+
+Looked at, not changed: malloc_trim after a big answer costs 0.06-0.28 s on
+the response path (now printed under MINERA_STAGE_LOG with the handler's
+time; releasing a held session prints its time too); "Leave them out"
+rebuilds the table rows of the kept cases (0.88 s) and re-mines (MB's area);
+the full-shape traces an export loads (1.37 GB) were left.
+
+Checks: new `minera_server_review_lmc35_tests` (20,000-case CSV with weird
+text written per trace equal to a small template, case order, fast gzip one
+member inflating to the plain body at a tenth or less, level 9 the same,
+the flag alone and bad values 400, a control-character error the same on
+every path) and `minera_review_lmc35_tests` (with_filters with and without
+the whole-case test equal on keep/leave out/step/bare key/missing
+column/case ids/case column/stacked filters, events-mode, time frame, top
+variants, dropped activity, values without key left to the copy; an XES
+source); 62 touched server/core test programs pass (XES, gzip, UTF-8,
+traces, parameter contract, filter routes and banks, lr/ls/lt/lu/lmc10/
+lmc17, cancellation); vitest 11,391 incl. `tests/usability-lmc35.test.ts`; tsc
+clean. The rest of ctest and the fixture replay left to CI. Harness:
+`review-harness/round-lm-c35/round-lm-c35.tgz` (xcmp.sh: /api/xes bodies of
+two server binaries under six option sets; fcmp.sh + filters*.txt: mine
+answers and traces of two binaries per filter kind; ab.sh: open/Keep/Leave
+out/Keep region timings with stage logs; the LM-C34 scripts).
+
+Ideas for LM-C36: malloc_trim off the response path (after the answer is
+sent, or on a timer); "Leave them out"'s table rebuild and the mine of a
+filtered log (with MB); the full-shape traces an export loads; the app's
+download of a 20 MB gzip (check the browser's blob handling and progress
+on the button).
+
 Round LM-C34, the import/filter/statistics/export line after LM-C33 (run
 beside MA's successor), walked with Playwright (Berlin time zone, German
 locale) on the LM-C33 order-to-cash CSV (130,000 cases, 1,057,687 events,

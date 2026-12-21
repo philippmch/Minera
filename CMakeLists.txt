@@ -1075,6 +1075,15 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lmc17_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc17_tests COMMAND minera_review_lmc17_tests)
 
+  # Round LM-C35: a Keep or Leave out copies only the cases it keeps.
+  add_executable(minera_review_lmc35_tests
+    src/backend/tests/test_review_lmc35.cpp
+  )
+  target_link_libraries(minera_review_lmc35_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc35_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc35_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc35_tests COMMAND minera_review_lmc35_tests)
+
   add_executable(minera_review_lu_tests
     src/backend/tests/test_review_lu.cpp
   )
@@ -2818,6 +2827,19 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc8_tests minera_server)
     add_test(NAME minera_server_review_lmc8_tests
              COMMAND minera_server_review_lmc8_tests $<TARGET_FILE:minera_server>)
+    # Round LM-C35: the XES download written on several threads, fast gzip.
+    add_executable(minera_server_review_lmc35_tests
+      src/backend/tests/test_server_review_lmc35.cpp)
+    target_include_directories(minera_server_review_lmc35_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc35_tests PRIVATE Threads::Threads)
+    if(ZLIB_FOUND)
+      target_link_libraries(minera_server_review_lmc35_tests PRIVATE ZLIB::ZLIB)
+      target_compile_definitions(minera_server_review_lmc35_tests PRIVATE MINERA_TEST_HAS_ZLIB=1)
+    endif()
+    target_compile_features(minera_server_review_lmc35_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc35_tests minera_server)
+    add_test(NAME minera_server_review_lmc35_tests
+             COMMAND minera_server_review_lmc35_tests $<TARGET_FILE:minera_server>)
     add_executable(minera_server_mine_xes_frames_fz_tests
       src/backend/tests/test_server_mine_xes_frames_fz.cpp)
     target_include_directories(minera_server_mine_xes_frames_fz_tests PRIVATE third_party)

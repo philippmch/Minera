@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <memory>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -1728,6 +1729,49 @@ EventLog filter_event_log(const EventLog& input, const LogFilterOptions& options
 
 EventLog filter_event_log(EventLog&& input, const LogFilterOptions& options) {
   return filter_event_log_from(input, &input, options);
+}
+
+std::function<bool(const Trace&)> whole_case_filter(const LogFilterOptions& options) {
+  // Every filter but the whole-case ones, which filter_event_log_from tests
+  // first on each case as it stands (no projection, time frame or variant
+  // pass is set beside them), so the answer is the same on fewer cases.
+  LogFilterOptions rest = options;
+  rest.keep_case_ids.clear();
+  rest.remove_case_ids.clear();
+  rest.case_attribute_key.clear();
+  rest.keep_case_attribute_values.clear();
+  rest.remove_case_attribute_values.clear();
+  const bool by_attribute = !options.attribute_key.empty() && options.attribute_mode == AttributeFilterMode::traces;
+  if (by_attribute) {
+    rest.attribute_key.clear();
+    rest.keep_attribute_values.clear();
+    rest.remove_attribute_values.clear();
+    rest.attribute_activity.clear();
+  }
+  if (rest.any()) return {};
+  // Value lists without their key are refused by the filter itself.
+  if (options.case_attribute_key.empty() &&
+      (!options.keep_case_attribute_values.empty() || !options.remove_case_attribute_values.empty()))
+    return {};
+  struct Test {
+    std::unordered_set<std::string> keep_ids, remove_ids;
+    AttributeMatcher case_attribute, attribute;
+    bool by_attribute = false;
+  };
+  auto test = std::make_shared<const Test>(Test{
+      to_set(options.keep_case_ids), to_set(options.remove_case_ids),
+      AttributeMatcher{options.case_attribute_key, to_set(options.keep_case_attribute_values),
+                       to_set(options.remove_case_attribute_values), {}},
+      AttributeMatcher{by_attribute ? options.attribute_key : std::string(), to_set(options.keep_attribute_values),
+                       to_set(options.remove_attribute_values), by_attribute ? options.attribute_activity : std::string()},
+      by_attribute});
+  return [test](const Trace& trace) {
+    if (!test->keep_ids.empty() && !test->keep_ids.count(trace.case_id)) return false;
+    if (!test->remove_ids.empty() && test->remove_ids.count(trace.case_id)) return false;
+    if (test->case_attribute.active() && !test->case_attribute.keeps_case(trace)) return false;
+    if (test->by_attribute && !test->attribute.keeps_trace(trace)) return false;
+    return true;
+  };
 }
 
 }  // namespace minera

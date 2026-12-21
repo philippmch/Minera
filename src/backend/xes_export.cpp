@@ -16,6 +16,8 @@
 #include <stdexcept>
 #include <utility>
 #include <system_error>
+#include <thread>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -35,19 +37,28 @@ namespace {
 void write_xml_escaped(std::ostream& out, std::string_view value) {
   if (const auto problem = detail::xml_text_problem(value); !problem.empty())
     throw std::invalid_argument("XES cannot represent this text: " + problem);
-  for (const char c : value) {
-    switch (c) {
-      case '&': out << "&amp;"; break;
-      case '<': out << "&lt;"; break;
-      case '>': out << "&gt;"; break;
-      case '"': out << "&quot;"; break;
-      case '\'': out << "&apos;"; break;
-      case '\t': out << "&#9;"; break;
-      case '\r': out << "&#13;"; break;
-      case '\n': out << "&#10;"; break;
-      default: out << c;
+  // Round LM-C35: the text between the characters XML escapes goes out in
+  // one write (a character at a time through the stream took a fifth of a
+  // million-event download).
+  std::size_t run = 0;
+  for (std::size_t index = 0; index < value.size(); ++index) {
+    std::string_view escaped;
+    switch (value[index]) {
+      case '&': escaped = "&amp;"; break;
+      case '<': escaped = "&lt;"; break;
+      case '>': escaped = "&gt;"; break;
+      case '"': escaped = "&quot;"; break;
+      case '\'': escaped = "&apos;"; break;
+      case '\t': escaped = "&#9;"; break;
+      case '\r': escaped = "&#13;"; break;
+      case '\n': escaped = "&#10;"; break;
+      default: continue;
     }
+    if (index > run) out.write(value.data() + run, static_cast<std::streamsize>(index - run));
+    out.write(escaped.data(), static_cast<std::streamsize>(escaped.size()));
+    run = index + 1;
   }
+  if (value.size() > run) out.write(value.data() + run, static_cast<std::streamsize>(value.size() - run));
 }
 
 void write_string_attribute(std::ostream& out, std::string_view indent,
@@ -1081,7 +1092,7 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
     write_typed_attribute(out, "  ", attribute, variant, preserve_nulls);
   }
 
-  for (const auto& trace : log.traces) {
+  const auto write_trace = [&](std::ostream& out, const Trace& trace) {
     out << "  <trace>\n";
     // Looked up under its source key, written under its output key.
     const auto case_key =
@@ -1119,6 +1130,49 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
       out << "    </event>\n";
     }
     out << "  </trace>\n";
+  };
+  // Round LM-C35: a big log's traces are written on up to four threads, a
+  // round of about 64k events at a time (each thread a run of traces into a
+  // buffer of its own), the buffers going out in trace order. A trace's
+  // text depends on that trace and the log's settings alone; the first
+  // failing trace's error is the one thrown, as writing in turn would.
+  const auto threads = std::min<std::size_t>(4, std::max(1U, std::thread::hardware_concurrency()));
+  std::size_t total_events = 0;
+  for (const auto& trace : log.traces) total_events += trace.events.size();
+  constexpr std::size_t kRoundEvents = std::size_t{1} << 16;
+  if (threads < 2 || total_events < 2 * kRoundEvents) {
+    for (const auto& trace : log.traces) write_trace(out, trace);
+  } else {
+    std::size_t next = 0;
+    while (next < log.traces.size()) {
+      // [bounds[k], bounds[k + 1]): the traces of part k in this round.
+      std::vector<std::size_t> bounds{next};
+      for (std::size_t part = 0; part < threads && next < log.traces.size(); ++part) {
+        std::size_t events = 0;
+        while (next < log.traces.size() && (events == 0 || events < kRoundEvents / threads)) events += log.traces[next++].events.size();
+        bounds.push_back(next);
+      }
+      const auto parts = bounds.size() - 1;
+      std::vector<std::string> texts(parts);
+      std::vector<std::exception_ptr> errors(parts);
+      const auto write_part = [&](std::size_t part) {
+        try {
+          std::ostringstream buffer;
+          for (auto trace = bounds[part]; trace < bounds[part + 1]; ++trace) write_trace(buffer, log.traces[trace]);
+          texts[part] = std::move(buffer).str();
+        } catch (...) {
+          errors[part] = std::current_exception();
+        }
+      };
+      std::vector<std::thread> workers;
+      for (std::size_t part = 1; part < parts; ++part) workers.emplace_back(write_part, part);
+      write_part(0);
+      for (auto& worker : workers) worker.join();
+      for (std::size_t part = 0; part < parts; ++part) {
+        if (errors[part]) std::rethrow_exception(errors[part]);
+        out.write(texts[part].data(), static_cast<std::streamsize>(texts[part].size()));
+      }
+    }
   }
   out << "</log>\n";
 }
@@ -1140,8 +1194,10 @@ std::string serialize_xes(const EventLog& log,
   write_xes_with_options(out, log, options.name, options.infer_metadata, options.variant, options.preserve_nulls,
                          options.standard_keys ? (options.standard_role_keys ? kStandardRoleKeys : 1) : 0,
                          options.utc_timestamps);
-  const auto xml = out.str();
-  return options.compress.value_or(false) ? detail::gzip_compress(xml) : xml;
+  // Moved out of the stream, not copied (a 580 MB document was copied twice).
+  auto xml = std::move(out).str();
+  if (!options.compress.value_or(false)) return xml;
+  return detail::gzip_compress(xml);
 }
 
 std::filesystem::path export_xes_event_log(

@@ -147,11 +147,15 @@ export function buildXesExportOptions(
   return { variant, compress, inferMetadata, preserveNulls };
 }
 
-export function XesButton({ dataset, available = true, filtered = false }: { dataset: string; available?: boolean; filtered?: boolean }) {
+// Round LM-C35: a log this big downloads as .xes.gz unless unticked (a
+// million events: 580 MB of XES, 21 MB compressed, in the same time).
+export const XES_GZIP_DEFAULT_EVENTS = 100_000;
+
+export function XesButton({ dataset, available = true, filtered = false, events = 0 }: { dataset: string; available?: boolean; filtered?: boolean; events?: number }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [variant, setVariant] = useState<"line_by_line" | "etree">("line_by_line");
-  const [compress, setCompress] = useState(false);
+  const [compress, setCompress] = useState(() => events >= XES_GZIP_DEFAULT_EVENTS);
   const [inferMetadata, setInferMetadata] = useState(false);
   const [preserveNulls, setPreserveNulls] = useState(false);
 
@@ -160,7 +164,8 @@ export function XesButton({ dataset, available = true, filtered = false }: { dat
     setError(null);
     // The log's own offsets, as the app shows its times (round LM-C3).
     // Round LM-C12: and who did each step under org:resource, where ProM, Disco and pm4py look for it.
-    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true, standardRoles: true })
+    // Round LM-C35: and compressed on several threads (Python's level 9 took 7 s more on a million events).
+    fetchXes({ ...buildXesExportOptions(variant, compress, inferMetadata, preserveNulls), keepOffsets: true, standardRoles: true, compressFast: true })
       .then((blob) => {
         downloadBlob(blob, `${exportBaseName(dataset, filtered)}.xes${compress ? ".gz" : ""}`);
       })
@@ -170,7 +175,7 @@ export function XesButton({ dataset, available = true, filtered = false }: { dat
 
   return (
     <span className="pnml-export">
-      <label><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
+      <label title="Download a .xes.gz: ProM, Disco and pm4py read it as it is, at a 20th of the size"><input type="checkbox" checked={compress} onChange={(event) => setCompress(event.target.checked)} /> gzip</label>
       {/* The writer's own settings rarely matter; they stay folded beside the download. */}
       <details className="dfg-options">
         <summary>XES options</summary>
@@ -523,7 +528,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
         <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} />
-        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} />
+        <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} />
         <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input

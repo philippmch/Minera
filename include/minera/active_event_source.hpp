@@ -156,9 +156,14 @@ class ActiveEventSource {
   [[nodiscard]] ActiveEventSource with_filters(const LogFilterOptions& options) const;
   // The caller lists every attribute key read by a composed native pipeline.
   // Its private provenance field is chosen outside that set and the source.
+  // Round LM-C35: `keeps_case`, when given, is a test the pipeline applies
+  // first to each case as it stands, the case otherwise dropped
+  // (whole_case_filter): the cases it refuses are not copied for the
+  // pipeline (a Keep of a quarter of a million events copied every case).
   [[nodiscard]] ActiveEventSource with_filters(
       const NativeFilterPipeline& pipeline,
-      const std::vector<std::string>& referenced_attribute_keys = {}) const;
+      const std::vector<std::string>& referenced_attribute_keys = {},
+      const std::function<bool(const Trace&)>& keeps_case = {}) const;
 
  private:
   struct State;
