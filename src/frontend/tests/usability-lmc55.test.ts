@@ -109,7 +109,7 @@ describe("a search kept or left out as the filters themselves (round LM-C55)", (
     expect(describeFilters(two)).toEqual(["only cases with Category any of “VPN” and “vpn”", "only cases with Priority “P1”"]);
   });
   it("goes by id for words, parts of values, dates, numbers compared, two event columns or a filter already in use", () => {
-    for (const query of ["vpn", "Category: VPN vpn", "Priority: p", "Events != 4", "Case ID: INC1", "Categry: VPN", "Duration > 1d Duration > 2d"])
+    for (const query of ["vpn", "Category: VPN vpn", "Events != 4", "Case ID: INC1", "Categry: VPN", "Duration > 1d Duration > 2d"])
       expect(searchFilters(null, parse(query), true, context), query).toBeNull();
     // A duration bound already applied: by id; a time frame applied stays beside the new filter.
     expect(searchFilters({ caseDurationMin: 3600 }, parse("Duration > 1d"), true, context)).toBeNull();

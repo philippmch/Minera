@@ -1,6 +1,7 @@
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
+import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 
 const DATE_LIKE = [
   // 2024-03-01, 2024/03/01 13:45, 2024-03-01T13:45:10.123+01:00
@@ -104,8 +105,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       if (moving) guess.timestampColumn = moving.name;
     }
   }
+  // Round LM-C57: a change history's field column is the activity's first part (the picker joins its new values).
+  guess.activityColumn ??= changeLogColumns(names, rows)?.field;
   if (!guess.activityColumn) {
-    const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1);
+    // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
+    const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !oldValueColumn(column.name));
     const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
     const ordered = [...labels].sort((a, b) => score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
     guess.activityColumn = ordered[0]?.name ?? notDates()[0]?.name;

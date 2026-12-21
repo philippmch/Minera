@@ -60,7 +60,9 @@ cmake --build build -j4
 ./build/minera_server        # then open http://localhost:8484
 ```
 
-The start screen takes a CSV, Excel (.xlsx) or XES log. `data/sample_event_log.csv` is a
+The start screen takes a CSV, Excel (.xlsx) or XES log. A change history (one
+row for each field changed, as Jira, ServiceNow or SAP change documents export
+it) opens with a field's new values as the steps. `data/sample_event_log.csv` is a
 small order-to-cash sample to try first.
 
 <p align="center">

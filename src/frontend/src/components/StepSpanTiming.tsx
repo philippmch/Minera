@@ -29,6 +29,11 @@ export function stepSpanDurations(traces: readonly Trace[], activities: readonly
   return { durations, reachedFrom };
 }
 
+/** Remembers the pair picked (Timing and the Process map show it next). */
+export function rememberStepSpan(pair: readonly [string, string]): void {
+  if (pair[0] && pair[1]) writeStored(STORE_KEY, JSON.stringify(pair));
+}
+
 /** The pair shown first: the one picked here last, else the first "Hours from A to B" of the Event log's case table. */
 export function firstStepSpan(activities: readonly string[]): [string, string] | null {
   const present = new Set(activities);
@@ -57,13 +62,8 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
   const [from, to] = pair ?? ["", ""];
   const pick = (next: [string, string]) => {
     setPair(next);
-    if (next[0] && next[1]) writeStored(STORE_KEY, JSON.stringify(next));
+    rememberStepSpan(next);
   };
-  const result = useMemo(() => from && to ? stepSpanDurations(traces, activities, from, to, measure) : null, [traces, activities, from, to, measure]);
-  const summary = useMemo(() => result ? summarizeDurations(result.durations) : null, [result]);
-  const buckets = useMemo(() => !result?.durations.length ? [] : working ? workingBuckets(result.durations) : durationBuckets(result.durations, dateOnly), [result, working, dateOnly]);
-  const peak = Math.max(1, ...buckets.map((bucket) => bucket.count));
-  const total = traces.length;
   return (
     <div className="step-span-timing">
       <h3>From one step to another</h3>
@@ -84,12 +84,37 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
           </select>
         </label>
       </div>
-      {result && (
-        <p className="step-span-reach" role="status">
-          {count(result.durations.length)} of {count(total)} cases reached “{to}” after “{from}”
-          {result.reachedFrom > result.durations.length ? <> ({count(result.reachedFrom - result.durations.length)} reached “{from}” but not “{to}” after it)</> : null}.
-        </p>
-      )}
+      {from && to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={working} dateOnly={dateOnly}
+        shown={shown} onFilter={onFilter} busy={busy} />}
+    </div>
+  );
+}
+
+/**
+ * The figures of the time from `from` to `to`: how many cases reached it, half / nine in ten / average / longest, and
+ * the bands with Keep. Round LM-C57: shared by Timing and the Process map's details of a step ("To another step").
+ */
+export function StepSpanFigures({ traces, activities, from, to, measure, working, dateOnly, shown, onFilter, busy, compact = false }: {
+  traces: readonly Trace[]; activities: readonly string[]; from: string; to: string;
+  measure?: Measure; working: boolean; dateOnly: boolean;
+  shown: (seconds: number) => string;
+  onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
+  /** The map's card: the bands with cases only. */
+  compact?: boolean;
+}) {
+  const result = useMemo(() => stepSpanDurations(traces, activities, from, to, measure), [traces, activities, from, to, measure]);
+  const summary = useMemo(() => summarizeDurations(result.durations), [result]);
+  const buckets = useMemo(() => {
+    const all = !result.durations.length ? [] : working ? workingBuckets(result.durations) : durationBuckets(result.durations, dateOnly);
+    return compact ? all.filter((bucket) => bucket.count > 0) : all;
+  }, [result, working, dateOnly, compact]);
+  const peak = Math.max(1, ...buckets.map((bucket) => bucket.count));
+  const total = traces.length;
+  return <>
+      <p className="step-span-reach" role="status">
+        {count(result.durations.length)} of {count(total)} cases reached “{to}” after “{from}”
+        {result.reachedFrom > result.durations.length ? <> ({count(result.reachedFrom - result.durations.length)} reached “{from}” but not “{to}” after it)</> : null}.
+      </p>
       {summary && <>
         <div className="timing-figures">
           <div><strong title={`${Math.round(summary.median)} s`}>{shown(summary.median)}</strong><span className="timing-caption">half take at most</span></div>
@@ -109,7 +134,66 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
           </div>
         ))}</div>
       </>}
-      {result && !result.durations.length && <p className="query-intro">No case reached “{to}” after “{from}”.</p>}
+      {!result.durations.length && <p className="query-intro">No case reached “{to}” after “{from}”.</p>}
+  </>;
+}
+
+/**
+ * Round LM-C57: the steps cases reach after `from` (the first time they reach it), most cases first, with how many
+ * cases reach each: what the Process map's details of a step offer as "To".
+ */
+export function stepsAfter(traces: readonly Trace[], activities: readonly string[], from: string): Array<{ name: string; cases: number }> {
+  const a = activities.indexOf(from);
+  if (a < 0) return [];
+  const counts = new Map<number, number>();
+  for (const trace of traces) {
+    const at = eventTimes(trace);
+    let first = -1;
+    for (let index = 0; index < trace.events.length; index++) {
+      if (trace.events[index].activity === a && !Number.isNaN(at[index]) && (first < 0 || at[index] < at[first])) first = index;
+    }
+    if (first < 0) continue;
+    const seen = new Set<number>();
+    for (let index = 0; index < trace.events.length; index++) {
+      const activity = trace.events[index].activity;
+      if (activity === a || seen.has(activity) || Number.isNaN(at[index]) || at[index] < at[first]) continue;
+      seen.add(activity);
+    }
+    for (const activity of seen) counts.set(activity, (counts.get(activity) ?? 0) + 1);
+  }
+  return [...counts].map(([activity, cases]) => ({ name: activities[activity], cases }))
+    .sort((x, y) => y.cases - x.cases || x.name.localeCompare(y.name));
+}
+
+/** The "To" stored with `from` (Timing's pair, or one picked on the map before), when it is one of the steps `after` it. */
+function storedTo(from: string, activities: readonly string[], after: ReadonlySet<string>): string {
+  const pair = firstStepSpan(activities);
+  return pair && pair[0] === from && after.has(pair[1]) ? pair[1] : "";
+}
+
+/**
+ * Round LM-C57: in the Process map's details of a step, the time from it to another step picked there (half, nine in
+ * ten, average, longest, the bands with Keep), as Timing's "From one step to another" shows it, without leaving the map.
+ */
+export function StepSpanToAnother({ traces, activities, from, measure, dateOnly, shown, onFilter, busy }: {
+  traces: readonly Trace[]; activities: readonly string[]; from: string;
+  measure?: Measure; dateOnly: boolean; shown: (seconds: number) => string;
+  onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
+}) {
+  const after = useMemo(() => stepsAfter(traces, activities, from), [traces, activities, from]);
+  const [to, setTo] = useState(() => storedTo(from, activities, new Set(after.map((step) => step.name))));
+  if (!after.length) return null;
+  return (
+    <div className="step-span-map">
+      <label className="filters-field step-span-map-pick">
+        <span>Time from here to</span>
+        <select aria-label={`Time from ${from} to another step`} value={to} onChange={(event) => { setTo(event.target.value); rememberStepSpan([from, event.target.value]); }}>
+          <option value="">pick a later step</option>
+          {after.map((step) => <option key={step.name} value={step.name}>{step.name} ({count(step.cases)} {step.cases === 1 ? "case" : "cases"})</option>)}
+        </select>
+      </label>
+      {to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={measure !== undefined} dateOnly={dateOnly}
+        shown={shown} onFilter={onFilter} busy={busy} compact />}
     </div>
   );
 }

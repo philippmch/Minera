@@ -6,6 +6,9 @@ import { pathWaitReasons, startWaitReasons, stepDurationReasons, stepEnding, typ
 import { caseSteps, findStartSource, type StartSource } from "../step-durations";
 import { formatDuration, numberFormat, type MineraExport } from "../types";
 import type { MapFilterRequest } from "./ProcessMap";
+import { StepSpanToAnother } from "./StepSpanTiming";
+import { logDateOnly } from "../attribute-breakdown";
+import { dataClock } from "../log-clock";
 
 /** Round LM-C25: the log behind the Process map, whose cases a click on it loads. */
 export interface MapCases {
@@ -185,4 +188,23 @@ export function EndingWhy({ cases, name, end, here, withStep }: {
       {(load.status === "loading" || load.status === "idle") && <> <span className="map-details-loading">Looking at when they {end ? "end" : "start"}…</span></>}
     </p>
   );
+}
+
+/**
+ * Round LM-C57: the time from a step clicked on the Process map to another step picked in its details (Timing's
+ * "From one step to another", the bands with Keep), on the cases loaded for the card.
+ */
+export function StepSpanFromStep({ cases, step, format = formatDuration, measure, onFilter, busy }: {
+  cases: MapCases; step: string;
+  format?: (seconds: number) => string;
+  measure?: SpanMeasure;
+  onFilter?: (request: MapFilterRequest) => void;
+  busy?: boolean;
+}) {
+  const load = useTraces(cases.data);
+  const traces = loadedTraces(load);
+  const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
+  const dateOnly = useMemo(() => load.status === "ready" && logDateOnly(traces, dataClock(cases.data, traces)), [load.status, traces, cases.data]);
+  if (load.status !== "ready") return null;
+  return <StepSpanToAnother traces={traces} activities={names} from={step} measure={measure} dateOnly={dateOnly} shown={format} onFilter={onFilter} busy={busy} />;
 }

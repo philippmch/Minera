@@ -134,11 +134,51 @@ export function queryDuration(text: string): number | null {
   return unit ? amount * unit[1] : null;
 }
 
+// Round LM-C57: months and quarters in words ("February 2025", "Feb 2025", "Februar 2025", "Q1 2025", "2/2025",
+// "18 Feb 2025", "Feb 18, 2025", "18.02.2025"), and a month or quarter without a year ("February", "Q1") read as
+// the last one the log reached.
+const MONTH_NAMES: ReadonlyArray<readonly string[]> = [
+  ["january", "jan", "januar", "jänner", "janvier", "enero", "gennaio"], ["february", "feb", "februar", "février", "fevrier", "febrero", "febbraio"],
+  ["march", "mar", "märz", "maerz", "mrz", "mars", "marzo"], ["april", "apr", "avril", "abril", "aprile"],
+  ["may", "mai", "mayo", "maggio"], ["june", "jun", "juni", "juin", "junio", "giugno"],
+  ["july", "jul", "juli", "juillet", "julio", "luglio"], ["august", "aug", "août", "aout", "agosto"],
+  ["september", "sep", "sept", "septembre", "septiembre", "settembre"], ["october", "oct", "oktober", "okt", "octobre", "octubre", "ottobre"],
+  ["november", "nov", "novembre", "noviembre"], ["december", "dec", "dezember", "dez", "décembre", "decembre", "diciembre", "dicembre"],
+];
+
+/** The month (1-12) a word names ("Feb", "February", "Februar", "feb."), or null. */
+export function monthNamed(word: string): number | null {
+  const lower = word.toLowerCase().replace(/[.,]$/, "");
+  if (lower.length < 3) return null;
+  const index = MONTH_NAMES.findIndex((names) => names.includes(lower));
+  return index < 0 ? null : index + 1;
+}
+
+/** Whether a day exists in its month ("2025-02-30" does not). */
+const realDay = (year: number, month: number, day: number) => day >= 1 && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day;
+
+/** [from, to) of a month, or of `months` months from it. */
+const monthSpan = (year: number, month: number, months = 1): readonly [number, number] => [Date.UTC(year, month - 1, 1), Date.UTC(year, month - 1 + months, 1)];
+
 /**
- * A day, month or year as people type it ("2025-02-18", "2025-02-18 14:00", "2025-02", "2025") as wall-clock ms
- * [from, to); null when it reads as none.
+ * The last `months`-long period starting in `month` that began at or before `latest` (wall-clock ms): "February"
+ * in a log running to June 2025 is February 2025, in one running to January 2025 February 2024.
  */
-export function queryPeriod(text: string): readonly [number, number] | null {
+function lastPeriod(month: number, months: number, latest: number | undefined): readonly [number, number] | null {
+  if (latest === undefined || !Number.isFinite(latest)) return null;
+  let year = new Date(latest).getUTCFullYear();
+  if (Date.UTC(year, month - 1, 1) > latest) year--;
+  return monthSpan(year, month, months);
+}
+
+/**
+ * A day, month or year as people type it ("2025-02-18", "2025-02-18 14:00", "2025-02", "2025", and round LM-C57's
+ * "February 2025", "Q1 2025", "18 Feb 2025", "18.02.2025", "February" alone) as wall-clock ms [from, to); null when it
+ * reads as none. `latest` (the log's last time, wall-clock ms) gives a month or quarter without a year its year.
+ */
+export function queryPeriod(text: string, latest?: number): readonly [number, number] | null {
+  const words = queryPeriodInWords(text.trim(), latest);
+  if (words !== undefined) return words;
   const match = /^\s*(\d{4})(?:-(\d{1,2})(?:-(\d{1,2})(?:[T ](\d{1,2}):(\d{2}))?)?)?\s*$/.exec(text);
   if (!match) return null;
   const year = Number(match[1]), month = match[2] ? Number(match[2]) : null, day = match[3] ? Number(match[3]) : null;
@@ -149,6 +189,47 @@ export function queryPeriod(text: string): readonly [number, number] | null {
   if (match[4] === undefined) return [Date.UTC(year, month - 1, day), Date.UTC(year, month - 1, day + 1)];
   const from = Date.UTC(year, month - 1, day, Number(match[4]), Number(match[5]));
   return [from, from + 60000];
+}
+
+/** Round LM-C57: the forms of queryPeriod in words; undefined when `text` is none of them (the ISO forms are tried next). */
+function queryPeriodInWords(text: string, latest?: number): readonly [number, number] | null | undefined {
+  const lower = text.toLowerCase().replace(/\s+/g, " ");
+  let match: RegExpExecArray | null;
+  // "Q1 2025", "2025 Q1", "2025-Q1", "Q1/2025", "Q1" (the last first quarter the log reached).
+  if ((match = /^q([1-4])(?:[ /-]?(\d{4}))?$/.exec(lower)) || (match = /^(\d{4})[ /-]?q([1-4])$/.exec(lower))) {
+    const [quarter, year] = /^q/.test(lower) ? [Number(match[1]), match[2]] : [Number(match[2]), match[1]];
+    const month = (quarter - 1) * 3 + 1;
+    return year ? monthSpan(Number(year), month, 3) : lastPeriod(month, 3, latest);
+  }
+  // "2/2025", "02/2025", "2025/02", "02.2025".
+  if ((match = /^(\d{1,2})[/.](\d{4})$/.exec(lower))) { const month = Number(match[1]); return month >= 1 && month <= 12 ? monthSpan(Number(match[2]), month) : null; }
+  if ((match = /^(\d{4})\/(\d{1,2})$/.exec(lower))) { const month = Number(match[2]); return month >= 1 && month <= 12 ? monthSpan(Number(match[1]), month) : null; }
+  // "18.02.2025" (the day first, as written with dots), "2025/02/18".
+  if ((match = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(lower)) || (match = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(lower))) {
+    const [year, month, day] = match[1].length === 4 ? [Number(match[1]), Number(match[2]), Number(match[3])] : [Number(match[3]), Number(match[2]), Number(match[1])];
+    if (month < 1 || month > 12 || !realDay(year, month, day)) return null;
+    return [Date.UTC(year, month - 1, day), Date.UTC(year, month - 1, day + 1)];
+  }
+  const parts = lower.replace(/,/g, " ").split(" ").filter(Boolean);
+  if (!parts.length || parts.length > 3 || !parts.some((part) => monthNamed(part) !== null)) return undefined;
+  let month: number | null = null, year: number | null = null, day: number | null = null;
+  for (const part of parts) {
+    const named = monthNamed(part);
+    if (named !== null && month === null) month = named;
+    else if (/^\d{4}$/.test(part) && year === null) year = Number(part);
+    else if (/^\d{1,2}(?:st|nd|rd|th|\.)?$/.test(part) && day === null) day = Number(part.replace(/\D+$/, ""));
+    else return null;
+  }
+  if (month === null) return null;
+  if (day === null) return year !== null ? monthSpan(year, month) : lastPeriod(month, 1, latest);
+  if (year === null) {
+    // "18 Feb": the last 18 February the log reached.
+    const last = lastPeriod(month, 1, latest);
+    if (!last) return null;
+    year = new Date(last[0]).getUTCFullYear();
+  }
+  if (!realDay(year, month, day)) return null;
+  return [Date.UTC(year, month - 1, day), Date.UTC(year, month - 1, day + 1)];
 }
 
 /** Whether `text` at `at` starts a column term: a known name, spaces, an operator. */
@@ -199,7 +280,9 @@ function columnAt(text: string, at: number, columns: readonly QueryColumnName[],
  * terms ("Category: VPN", "Amount > 1000"). A column's value runs over several words when together they are a value
  * of that column ("Assignment Group: Service Desk"), else it is the next word or "quoted words".
  */
-export function parseCaseQuery(query: string, columns: readonly QueryColumnName[], values?: ColumnValues): ParsedCaseQuery {
+export function parseCaseQuery(query: string, columns: readonly QueryColumnName[], values?: ColumnValues,
+  /** Round LM-C57: the log's last time (wall-clock ms), the year of "Started: February". */
+  options: { latest?: number } = {}): ParsedCaseQuery {
   const terms: QueryTerm[] = [], unknown: string[] = [];
   let at = 0;
   const length = query.length;
@@ -230,10 +313,18 @@ export function parseCaseQuery(query: string, columns: readonly QueryColumnName[
       const kind = entry.column.kind;
       const numeric = kind === "duration" || kind === "between" || kind === "events" || kind === "started" || kind === "ended" || (op !== ":" && op !== "=" && op !== "!=");
       if (query[at] === '"' || numeric || !values) {
+        const quoted = query[at] === '"';
         value = word();
         // "Started >= 2025-02-18 14:00": the time after the date belongs to it.
         const time = /^\s+(\d{1,2}:\d{2})(?=\s|$)/.exec(query.slice(at));
         if ((kind === "started" || kind === "ended") && time && /^\d{4}-\d{1,2}-\d{1,2}$/.test(value)) { value += ` ${time[1]}`; at += time[0].length; }
+        // Round LM-C57: "Started: February 2025", "Started: Feb 18, 2025": the next words that make one date with it.
+        else if ((kind === "started" || kind === "ended") && !quoted) {
+          const rest = /^(\s+[^\s"]+)(\s+[^\s"]+)?/.exec(query.slice(at));
+          for (const extra of rest ? [rest[0], rest[1]] : []) {
+            if (extra && !columnAt(query, at + extra.search(/\S/), columns, steps) && queryPeriod(value + extra, options.latest)) { value += extra.replace(/\s+/g, " "); at += extra.length; break; }
+          }
+        }
       }
       else {
         // The longest run of the next words that is a whole value of the column; else the next word.
@@ -256,7 +347,7 @@ export function parseCaseQuery(query: string, columns: readonly QueryColumnName[
       const lower = value.toLowerCase();
       const whole = !numeric && !!values && values(entry.column).has(lower);
       const number = entry.column.kind === "duration" || entry.column.kind === "between" ? queryDuration(value) : queryNumber(value);
-      const period = kind === "started" || kind === "ended" ? queryPeriod(value) : undefined;
+      const period = kind === "started" || kind === "ended" ? queryPeriod(value, options.latest) : undefined;
       if (value !== "") terms.push({ kind: "column", column: entry.column, name: entry.name, op, value, not, whole, number, ...(period !== undefined ? { period } : {}) });
     } else {
       const text = word();
@@ -320,6 +411,18 @@ function* caseValues(trace: Trace, column: QueryColumn, activities: readonly str
   }
 }
 
+/** Round LM-C57: the log's last time on its own clock (wall-clock ms), the year of a month typed without one; undefined for none. */
+export function latestWall(traces: readonly Trace[], clock?: LogClock, startSource?: StartSource | null): number | undefined {
+  let latest = -Infinity, latestTrace: Trace | null = null;
+  for (const trace of traces) {
+    const span = caseSpan(trace, startSource);
+    if (span && span.last > latest) { latest = span.last; latestTrace = trace; }
+  }
+  if (!latestTrace) return undefined;
+  const sample = latestTrace.events.find((event) => event.timestamp)?.timestamp;
+  return (clock && sample ? wallClockMs(timeLike(latest, sample, clock)) : latest) ?? undefined;
+}
+
 /** Whether a case meets one term. `text` is its search text (see caseSearchIndex). */
 export function caseMeets(trace: Trace, text: string, term: QueryTerm, context: CaseQueryContext): boolean {
   if (term.kind === "text") return text.includes(term.text) !== term.not;
@@ -381,8 +484,10 @@ export function queryReading(parsed: ParsedCaseQuery): string {
     if (term.kind === "text") return `${term.not ? "without" : "with"} “${term.text}”`;
     const kind = term.column.kind;
     if (kind === "started" || kind === "ended") {
-      const day = /^\d{4}-\d{1,2}-\d{1,2}/.test(term.value);
-      const phrase = term.period ? `${kind} ${day && (term.op === ":" || term.op === "=") ? "on" : DATE_WORDS[term.op]} ${term.value}` : `${kind} “${term.value}” (no date: write 2025-02-18, 2025-02 or 2025)`;
+      const day = !!term.period && term.period[1] - term.period[0] <= 86_400_000;
+      // Round LM-C57: a month or quarter typed without its year says the one read ("February" -> "February 2025").
+      const year = term.period && !/\d{4}/.test(term.value) ? ` ${new Date(term.period[0]).getUTCFullYear()}` : "";
+      const phrase = term.period ? `${kind} ${day && (term.op === ":" || term.op === "=") ? "on" : DATE_WORDS[term.op]} ${term.value}${year}` : `${kind} “${term.value}” (no date: write 2025-02-18, February 2025, Q1 2025 or 2025)`;
       return term.not ? `not (${phrase})` : phrase;
     }
     let op = OP_WORDS[term.op];
@@ -461,6 +566,24 @@ function spellings(column: QueryColumn, lower: string, context: SearchFilterCont
   return [...found];
 }
 
+/** Round LM-C57: at most this many values stand for a part of a value in the filters (more go by id). */
+export const PART_VALUES = 50;
+
+/** Round LM-C57: every value of the column holding `lower` (in any case), as the log spells them, sorted. */
+function containing(column: QueryColumn, lower: string, context: SearchFilterContext): string[] {
+  const found = new Set<string>();
+  const add = (value: string | null | undefined) => { if (value && !found.has(value) && value.toLowerCase().includes(lower)) found.add(value); };
+  if (column.kind === "activity") for (const name of context.activities) add(name);
+  else if (column.kind === "resource") { for (const trace of context.traces) for (const event of trace.events) add(event.resource); }
+  else if (column.kind === "attribute") {
+    for (const trace of context.traces) {
+      add(trace.attributes?.[column.key]);
+      for (const event of trace.events) add(event.attributes?.[column.key]);
+    }
+  }
+  return [...found].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+}
+
 /** Where a column's values are written: on the cases (XES trace attributes), on the events, or both. */
 function columnLevel(key: string, traces: readonly Trace[]): "case" | "event" | "both" | null {
   let onCase = false, onEvent = false;
@@ -499,9 +622,12 @@ export function searchFilters(applied: FilterOptions | null | undefined, parsed:
     // The cases the term finds are left out, or the term itself says "not".
     const negate = term.not !== !keep;
     if (kind === "attribute" || kind === "activity" || kind === "resource") {
-      if (!term.whole || (term.op !== ":" && term.op !== "=" && term.op !== "!=")) return null;
-      const values = spellings(term.column, term.value.toLowerCase(), context);
-      if (!values.length) return null;
+      if (term.op !== ":" && term.op !== "=" && term.op !== "!=") return null;
+      // Round LM-C57: a part of a value ("Category: wi", "Priority: p") is the values holding it, each named in the
+      // filter ("Wi-Fi"; "P1", "P2", "P3", "P4"), as long as they are few enough to read.
+      if (!term.whole && (term.op === "!=" || term.number !== null)) return null;
+      const values = term.whole ? spellings(term.column, term.value.toLowerCase(), context) : containing(term.column, term.value.toLowerCase(), context);
+      if (!values.length || values.length > PART_VALUES) return null;
       // Keep the cases with the value, or leave them out.
       const withValue = (term.op !== "!=") !== negate;
       let level: "case" | "event";

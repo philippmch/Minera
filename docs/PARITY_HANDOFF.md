@@ -17286,6 +17286,71 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C57, the import/filter/statistics/export line after LM-C56 (run
+beside MH), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 tickets) and a change history of 1,500 issues (genjira.py: Jira's
+"Issue Key, Changed By, Changed At, Field, From, To", the same rows as SAP
+change documents "OBJECTID;USERNAME;UDATE;UTIME;FNAME;VALUE_NEW;VALUE_OLD"
+and a ServiceNow audit table "documentkey, fieldname, oldvalue, newvalue,
+user, sys_created_on", and as an Excel workbook), every count checked in
+Python:
+
+- A change history (one row for each field changed) opened with the old
+  value ("From") as the activity: the map read "Open", "Medium", "In
+  Progress" mixed, each a step behind. The column picker now sees one (a
+  column naming fields, "Field", "fieldname", "FNAME", beside one of new
+  values, "To", "newvalue", "VALUE_NEW"; `changeLogColumns` in
+  `csv-activity-join.ts`), says so, and reads a state field's changes alone
+  ("Changes of: status alone"; status, state, stage, phase), its new values
+  the steps: Open 1,500, In Progress 1,979, In Review 1,979, Done 1,500 on
+  all three shapes and the workbook (Python the same). "every field" reads
+  each change as the field and its new value ("status: Done", "assignee:
+  carla.m"). The old values are never guessed as an activity
+  (`oldValueColumn`), so "Changed By" stays the resource.
+- Any log can take its activity from two columns ("Activity joined with":
+  "Approve" and "Invoice" read "Approve - Invoice", either alone when the
+  other is empty). The file is rewritten in the browser with the joined
+  column added (`withJoinedActivity`, `fileWithJoinedActivity`), after which
+  the date and time columns are joined as before (SAP's UDATE + UTIME).
+- The Event log's search reads dates in words: "Started: February 2025",
+  "Feb 2025", "Februar 2025", "Q1 2025", "2/2025", "18.02.2025", "Feb 18,
+  2025", and a month or quarter without its year as the last one the log
+  reached ("Started: February" on a log running to June 2025 is February
+  2025, "December" December 2024); the line under it names the year read.
+  Kept as the time frame as before ("cases started in February 2025",
+  1,023; Q1 2,393; 18.02.2025 104, with VPN 48; ended in März 2025 871;
+  Python all).
+- A part of a value ("Category: wi", "Step: reop") was kept by case id; it
+  is now kept as the values holding it, each named ("only cases with
+  Category “Wi-Fi”", 683; Python 683), so the Filters panel shows it, a
+  saved set keeps it and the next log takes it; more than 50 such values,
+  or "!=" with a part, still go by id.
+- The Process map's details of a step add "Time from here to" (the steps
+  reached after it, with how many cases reach each): half / nine in ten /
+  average / longest and the bands with Keep, as Timing's "From one step to
+  another", which the pair picked is shared with. Triage to Resolved: half
+  within 3.6 days, the "4 days – 6 days" band kept 1,038 (LM-C56's Python
+  count). Two siblings in the card had the same key, which drew the new
+  part twice; they are keyed apart.
+- CI: LM-C56's run 50836257934 and MG's 50849758537 had their macOS job
+  cancelled after 15 minutes without a runner (no step ran); every other
+  job green. This round's push is the next macOS check.
+
+Checks: new `tests/usability-lmc57.test.ts` (dates in words and the year
+read, Keep as a time frame, parts of values as filters, the steps after a
+step and the card, change histories of three shapes, the rows of one field,
+the joined column); LM-C55's test no longer expects a part to go by id;
+vitest 11,636 and tsc. Frontend only. Harness:
+`review-harness/round-lm-c57/round-lm-c57.tgz` (walk57a.js FILE: the
+searches, Keep, the map card; walk57b.js FILE [FIELD]: the picker on a
+change history; h57check.py FILE: the counts; genjira.py OUT N).
+
+Ideas for LM-C58: a change history's other fields kept as the case's values
+at each step (who was assigned when the status changed) instead of left
+out; the handover between groups as a column in Cases by attribute; a
+person's own waits per step in the map's details card; "Choose other
+columns" on a change history offering every field again.
+
 Round LM-C56, the import/filter/statistics/export line after LM-C55 (run
 beside MG), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 and 40,000 tickets), every count checked against the CSV in Python:

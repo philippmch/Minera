@@ -5,7 +5,7 @@ import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, u
 import { readStored, writeStored } from "../storage";
 import { downloadBlob } from "../download";
 import { caseSearchIndex } from "../app-logic";
-import { columnValues, findCases, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
+import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
 import type { FilterOptions } from "../api";
 import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
@@ -725,7 +725,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   // Round LM-C54: several words, "a phrase", -word, and a column's value ("Category: VPN", "Duration > 5d").
   const queryColumns = useMemo(() => queryColumnNames(traces, columnNames), [traces, columnNames]);
   const valuesOf = useMemo(() => columnValues(traces, activityNames), [traces, activityNames]);
-  const parsedQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf), [deferredQuery, queryColumns, valuesOf]);
+  // Round LM-C57: "Started: February" reads the last February the log reached.
+  const latest = useMemo(() => latestWall(traces, clock, startSource), [traces, clock, startSource]);
+  const parsedQuery = useMemo(() => parseCaseQuery(deferredQuery, queryColumns, valuesOf, { latest }), [deferredQuery, queryColumns, valuesOf, latest]);
   const found = useMemo(() => findCases(index, parsedQuery, { activities: activityNames, startSource, measure: working?.schedule.measure, clock }),
     [index, parsedQuery, activityNames, startSource, working, clock]);
   const reading = queryReading(parsedQuery);
