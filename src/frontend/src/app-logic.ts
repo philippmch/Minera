@@ -8,7 +8,7 @@ import {
   FOOTPRINTS_DEFAULT_DISCOVERY_VARIANTS,
 } from "./types";
 
-export type Tab = "log" | "dotted" | "timing" | "behavior" | "dfg" | "model" | "conformance" | "resources" | "embeddings" | "llm" | "query" | "anonymization" | "clustering" | "transformation";
+export type Tab = "log" | "dotted" | "report" | "timing" | "behavior" | "dfg" | "model" | "conformance" | "resources" | "embeddings" | "llm" | "query" | "anonymization" | "clustering" | "transformation";
 
 /**
  * Opening tab for a freshly loaded analysis: inspect the raw event log first
@@ -449,13 +449,16 @@ const CASE_ID_NOUNS = ["vorgang", "auftrag", "bestellung", "bestell", "purchaseo
   "schaden", "claim", "meldung", "notification", "incident", "request", "anfrage", "dossier", "akte", "zaak", "caso", "instance", "trace", "beleg",
   "document", "rechnung", "invoice", "lieferung", "delivery"];
 const CASE_ID_SUFFIX = "s?(?:nr|no|num|nummer|number|id|ident|key|ref|referenz|reference)";
+// Round LM-C65: SAP's documents by their field ("VBELN", "EBELN") or its text ("Einkaufsbeleg", "Sales Document"); a
+// table export with "VBELN;VORGANG;ERDAT;ERZET;ERNAM" took its steps ("VORGANG") for the case and the user for the step.
+const SAP_CASE_NAMES = ["vbeln", "ebeln", "aufnr", "qmnum", "banfn", "belnr", "verkaufsbeleg", "vertriebsbeleg", "einkaufsbeleg", "salesdocument", "purchasingdocument"];
 const CASE_ID_PATTERNS = CASE_ID_NOUNS.map(noun => new RegExp(`^${noun}${CASE_ID_SUFFIX}$`));
 
 export const CSV_ROLE_NAMES: ReadonlyArray<{role: keyof CsvRoleColumns; native: readonly string[]; common: readonly string[]}> = [
-  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fallid", "fallnummer", "vorgangsid", "vorgangsnummer", "aktenzeichen", "auftragsnummer", "ticketid", "ticketnummer", "zaakid", "idcaso", "idcas", CASE_ID_NAMES, "fall", "akte", "auftrag", "ticket", "zaak", "caso", "cas", "dossier", "vorgang"]},
+  {role: "caseColumn", native: ["case_id"], common: ["caseid", "caseconceptname", "case", "casename", "casenumber", "caseidentifier", "caseno", "traceid", "trace", "processinstanceid", "processinstance", "instanceid", "fallid", "fallnummer", "vorgangsid", "vorgangsnummer", "aktenzeichen", "auftragsnummer", "ticketid", "ticketnummer", "zaakid", "idcaso", "idcas", CASE_ID_NAMES, ...SAP_CASE_NAMES, "fall", "akte", "auftrag", "ticket", "zaak", "caso", "cas", "dossier", "vorgang"]},
   {role: "activityColumn", native: ["activity", "concept:name"], common: ["activity", "conceptname", "activityname", "activitylabel", "eventname", "event", "task", "taskname", "action", "step", "operation", "aktivitat", "tatigkeit", "ereignis", "schritt", "vorgangsschritt", "activiteit", "actividad", "activite", "vorgang"]},
   {role: "timestampColumn", native: ["timestamp", "time:timestamp"], common: ["timestamp", "timetimestamp", "completetimestamp", "endtimestamp", "completiontime", "completetime", "endtime", "eventtime", "datetime", "time", "date", "starttimestamp", "starttime", "zeitstempel", "zeitpunkt", "datumuhrzeit", "erfasstam", "erstelltam", "datum", "tijdstempel", "tijdstip", "fechahora", "fecha", "horodatage", "dateheure"]},
-  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "userid", "performer", "performedby", "executedby", "handledby", "doneby", "assignee", "assignedto", "owner", "operator", "worker", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "sachbearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur"]},
+  {role: "resourceColumn", native: ["resource", "org:resource"], common: ["resource", "orgresource", "user", "username", "userid", "performer", "performedby", "executedby", "handledby", "doneby", "assignee", "assignedto", "owner", "operator", "worker", "originator", "employee", "agent", "actor", "ressource", "bearbeiter", "sachbearbeiter", "mitarbeiter", "benutzer", "medewerker", "recurso", "utilisateur", "ernam", "aenam", "usnam"]},
   {role: "lifecycleColumn", native: ["lifecycle", "lifecycle:transition"], common: ["lifecycle", "lifecycletransition", "lifecyclestate", "lifecyclestatus", "transition", "lebenszyklus", "levenscyclus", "ciclodevida", "cycledevie"]},
 ];
 

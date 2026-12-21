@@ -7,6 +7,7 @@ import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLa
 import { dottedColorColumns } from "../dotted-chart";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
+import { FarDatesLine, useNearDates } from "./FarDatesNote";
 import { LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { TableExport } from "./TableExport";
@@ -219,10 +220,11 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
   // Round LM-C14: the reader picks days, weeks, months or quarters (null: the one that reads best).
   const [chosen, setChosen] = useState<WorkPeriod | null>(null);
-  const auto = useMemo(() => workOverTime(traces, undefined, clock), [traces, clock]);
+  const near = useNearDates(traces), { within } = near;
+  const auto = useMemo(() => workOverTime(traces, undefined, clock, within), [traces, clock, within]);
   const fits = (period: WorkPeriod) => !auto || periodCount(auto.first, auto.last, period) <= MOST_PERIODS;
   const pickedPeriod = chosen && chosen !== auto?.period && fits(chosen) ? chosen : null;
-  const other = useMemo(() => pickedPeriod ? workOverTime(traces, pickedPeriod, clock) : null, [traces, clock, pickedPeriod]);
+  const other = useMemo(() => pickedPeriod ? workOverTime(traces, pickedPeriod, clock, within) : null, [traces, clock, pickedPeriod, within]);
   const work = other ?? auto;
   // Round LM-C49: split by a column (the dotted chart's "Colour by" columns): "" = not split.
   const columns = useMemo(() => dottedColorColumns(traces), [traces]);
@@ -232,7 +234,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const setSplitBy = (id: string) => { setSplitByState(id); setPinned(undefined); };
   const column = columns.find((entry) => splitId(entry.by) === splitBy) ?? null;
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
-  const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock, pinned) : null, [traces, work, column, activityNames, clock, pinned]);
+  const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock, pinned, within) : null, [traces, work, column, activityNames, clock, pinned, within]);
   const [focus, setFocus] = useState<number | null>(null);
   // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.
   const wantFocus = useRef<string | null>(null);
@@ -344,6 +346,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
         Busiest {per}: <strong>{periodLabel(busiest.start, period)}</strong> with {counted(busiest.events, "event")}.
         Most cases in progress at once: <strong>{numberFormat.format(mostOpen.open)}</strong> ({periodLabel(mostOpen.start, period)}).
       </p>
+      <FarDatesLine near={near} />
       <h3 className="work-title">Events per {per}{one !== null ? <> · {partName(one)}</> : null}</h3>
       <Strip work={work} value={eventsOf} kind="bars" label="Events" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
       <h3 className="work-title">Cases in progress{one !== null && split?.open ? <> · {partName(one)}</> : null}</h3>

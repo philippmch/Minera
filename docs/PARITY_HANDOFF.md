@@ -17365,6 +17365,59 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C65, the import/filter/statistics/export line after LM-C64: the
+findings of a log as one document, and dates that stand for none. Nine
+realistic logs (receipt, helpdesk, Sepsis, road traffic, BPIC 2012, 2017 and
+2019, teleclaims, billing) and SAP-like files written for the round, walked
+with Playwright and read as printed pages:
+
+- New view **Report** (Overview): what one would write down after looking at
+  every view, on one page: the log in sentences, the map, the most common
+  paths, durations, where the time goes, what longer cases have in common,
+  work over time, steps and people. A title, own notes and which sections are
+  picked above it. "Download for Word" (a .docx written here, tables and
+  pictures editable), "Print or save as PDF", "Download as web page" (one file,
+  nothing loaded), "Figures for Excel" (every row behind the report). It says
+  what the views say (their own functions, filters and working hours
+  included). `report.ts` holds the content as blocks, `report-html.ts` and
+  `report-docx.ts` write them, `report-findings.ts` works them out in slices:
+  0.1-0.4 s, 1.5-2.2 s on BPIC 2012, 2017 and 2019. The map takes as many of
+  the most frequent steps as can be read on a page (`pageMap`) and says how
+  many; a tick takes the map as set on the Process map view.
+- Dates far from all the others (`far-dates.ts`): a filler for "no date yet"
+  (1900-01-01, 9999-12-31, any share of the events) or a slip (a year or more
+  away, at most one event in a hundred: BPIC 2019 has 26, from 1948 on). One of
+  them made Work over time a single bar and the longest case run for a century,
+  and every other case "stopped long before the log ends". The Event log and
+  the report name them with "Leave these events out" (a time frame) or their
+  cases; Work over time and the dotted chart are drawn without them ("Draw them
+  too"); running and stopped cases are told without them (`source.nearSpan`
+  keeps the log's frame once filtered). A log dated in another century, or an
+  older batch of cases, is left alone.
+- Tables of one row per case: a filler date makes no step; a first column of
+  codes that never repeat is the case whatever its name ("Contract"); dates in
+  eight digits (SAP's "20240704", "00000000") are dates. They opened with an
+  amount as the case and the order number as the activity.
+- SAP's field names: VBELN, EBELN, "Einkaufsbeleg" and others as the case,
+  ERNAM, AENAM, USNAM as the resource, ERZET, AEZET, CPUTM joined with their
+  date ("VORGANG" was the case and the user the step).
+- Longer and shorter cases, waits: a value nearly the same cases hold on
+  several steps is named once (helpdesk said "seriousness_2 Value 2" four
+  times in five lines).
+- Duration bands stay uneven where even steps would put nearly every case in
+  the first one (a few cases running for years).
+
+Checks: new `tests/usability-lmc65.test.ts` (21); vitest 11,740, tsc clean.
+Word files checked by converting them with LibreOffice. Frontend only.
+Harness: `review-harness/round-lm-c65/` (report65.js FILE..., behave.js,
+far.js FILE, first.js and a2.js FILE..., files65/).
+
+Ideas for LM-C66: the time columns in Cases by attribute on filler dates; the
+performance spectrum and batches without far dates; a report comparing the
+filtered cases with the whole log; SAP lists with two lines a record; EKBE-like
+histories whose step is a one-letter code (E, Q) with its text elsewhere; a
+per-step resource picked by hand.
+
 Round LM-C64, the import/filter/statistics/export line after LM-C63 (run
 beside MI): files that hold how long things took instead of when they ended,
 and amounts written for people. Work orders, calls, time-in-status reports

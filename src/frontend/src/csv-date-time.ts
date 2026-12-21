@@ -31,7 +31,8 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Words of a date or a time-of-day column's name; what is left names what the date or time is of ("Start Date" and
 // "Start Time" both "start", "Belegdatum" "beleg", "Datum" and "Uhrzeit" nothing).
 const DATE_WORD = /datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
-const TIME_WORD = /uhrzeit|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
+// Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
+const TIME_WORD = /uhrzeit|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 const PAIR_START = /(?:^|[^a-z])(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
 const PAIR_END = /(?:^|[^a-z])(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt)|(?:^|[^a-z])(?:bis|to|until|fin|eind)(?:[^a-z]|$)/;

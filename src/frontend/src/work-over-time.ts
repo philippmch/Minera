@@ -1,3 +1,4 @@
+import { isNear } from "./far-dates";
 import type { Trace } from "./types";
 import { clockOffset, eventInstants, instantAt, type LogClock } from "./log-clock";
 
@@ -73,13 +74,15 @@ export function periodCount(min: number, max: number, period: WorkPeriod): numbe
  * was open at once. Events without a date are left out, as in the dotted chart.
  * With the log's clock the periods are its own days (round LM-C3).
  */
-export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock): WorkOverTime | null {
+export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock,
+  /** Round LM-C65: only the events within these times (the others' dates are far off: "9999-12-31"). */
+  within?: readonly [number, number] | null): WorkOverTime | null {
   const spans: [number, number][] = [];
   const times: number[] = [];
   for (const trace of traces) {
     let first = Infinity, last = -Infinity;
     for (const instant of eventInstants(trace.events)) {
-      if (Number.isNaN(instant)) continue;
+      if (Number.isNaN(instant) || (within && !isNear(within, instant))) continue;
       // Days, weeks and months on the log's own clock (round LM-C3).
       const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
       times.push(time);
@@ -209,7 +212,7 @@ const SPLIT_NONE = "(none)";
  * `pinned` (round LM-C52): a value to show on its own even when it is not among the eight with the most events (one
  * person of forty, asked for from the Resources view): it takes the eighth place.
  */
-export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string): WorkSplit {
+export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: readonly [number, number] | null): WorkSplit {
   const starts = work.buckets.map((bucket) => bucket.start);
   const bucketOf = (time: number) => {
     let low = 0, high = starts.length - 1;
@@ -234,7 +237,7 @@ export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "bu
     const instants = eventInstants(trace.events);
     for (let index = 0; index < trace.events.length; index++) {
       const event = trace.events[index], instant = instantAt(instants, index);
-      if (instant === null) continue;
+      if (instant === null || (within && !isNear(within, instant))) continue;
       const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
       const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)
         : by.kind === "resource" ? keyOf(event.resource)

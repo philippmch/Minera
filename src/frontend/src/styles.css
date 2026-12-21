@@ -3114,3 +3114,15 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .step-span-map .timing-caption { font-size: 11px; }
 .step-span-map .timing-buckets { margin: 0; }
 .step-span-map .timing-bucket, .step-span-map .timing-buckets:has(.timing-bucket-keep) .timing-bucket { grid-template-columns: 6.2rem 1fr 2.6rem 2.8rem; gap: .35rem; font-size: 11px; }
+/* Round LM-C65: the report: its controls above the page as it prints. */
+.report-controls { padding: 18px 24px; display: grid; gap: 14px; }
+.report-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
+.report-fields input, .report-fields textarea { width: 100%; box-sizing: border-box; }
+.report-fields textarea { resize: vertical; }
+.report-sections { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; }
+.report-sections legend { padding: 0; margin-bottom: 6px; }
+.report-paper { max-width: 860px; margin: 20px auto 40px; box-shadow: var(--shadow-raised); border: 1px solid var(--line-soft); background: #fff; }
+@media (max-width: 800px) { .report-fields { grid-template-columns: minmax(0, 1fr); } }
+.report-controls .table-export { margin-left: 0; }
+.report-controls .query-actions { align-items: center; }
+.report-controls .query-actions .btn-ghost { font-size: 12px; padding: 6px 12px; }

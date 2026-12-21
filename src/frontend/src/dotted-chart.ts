@@ -1,3 +1,4 @@
+import { isNear } from "./far-dates";
 import type { Trace } from "./types";
 
 /** One plotted event: a dot at `time` on the row belonging to its case. */
@@ -43,7 +44,9 @@ export { parseInstant };
  * skipped and cases left with no parseable event are dropped, so an untimed log
  * yields an empty chart rather than a fabricated one.
  */
-export function buildDottedChart(traces: Trace[], order: DottedOrder = "start"): DottedChart {
+export function buildDottedChart(traces: Trace[], order: DottedOrder = "start",
+  /** Round LM-C65: only the events within these times (the others' dates are far off: "9999-12-31"). */
+  within?: readonly [number, number] | null): DottedChart {
   const rows: { first: number; last: number; trace: number; events: { time: number; activity: number; index: number }[] }[] =
     [];
 
@@ -53,7 +56,7 @@ export function buildDottedChart(traces: Trace[], order: DottedOrder = "start"):
     const instants = eventInstants(trace.events);
     trace.events.forEach((event, index) => {
       const time = instantAt(instants, index);
-      if (time === null) return;
+      if (time === null || (within && !isNear(within, time))) return;
       events.push({ time, activity: event.activity, index });
       if (time < first) first = time;
       if (time > last) last = time;

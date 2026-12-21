@@ -75,6 +75,8 @@ import { ProcessModel } from "./components/ProcessModel";
 import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
+import { ReportView } from "./components/ReportView";
+import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
 import { DottedChartView } from "./components/DottedChart";
@@ -319,6 +321,8 @@ export default function App() {
     baseline?: KpiBaseline;
     /** Round LM-C4: the unfiltered log's first and last instant (epoch ms), for the time frame inputs. */
     span?: readonly [number, number] | null;
+    /** Round LM-C65: the time frame without the dates far from all the others, once the Event log has found some. */
+    nearSpan?: readonly [number, number];
     /**
      * Round LM-C5: the unfiltered log's clock. A filtered log's clock knows only the offsets of the events it kept,
      * so after a time frame of December the log's own first day (October, summer time) read an hour off, and a
@@ -1244,7 +1248,7 @@ export default function App() {
     onFilter: source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined,
     busy: mining,
     // Round LM-C25: the cases, loaded on a click, say why a path waits and how the cases ending at a step end.
-    cases: { data, logSpan: source?.span },
+    cases: { data, logSpan: source?.nearSpan ?? source?.span },
     stepNames: data.activities.map((activity) => activity.name),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   } : undefined, [data, mapActivities, Boolean(source), mining, source?.span]);
@@ -1348,7 +1352,7 @@ export default function App() {
 
   const views = data
     ? VIEWS.filter((view) => {
-        if (view.id === "log") return traceFacts(data).hasCases;
+        if (view.id === "log" || view.id === "report") return traceFacts(data).hasCases;
         if (view.id === "dotted") return hasDottedChart;
         if (view.id === "conformance") return Boolean(data.conformance);
         if (view.id === "resources") return Boolean(source || (data.resources && data.resources.resources.length > 0));
@@ -1661,7 +1665,7 @@ export default function App() {
   const view = viewById(shownTab);
   // Round LM-C13: the statistics tables' workbooks are named after the log ("orders - filtered - variants.xlsx").
   const tableFileBase = exportBaseName(data.dataset, filtersActive);
-  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization";
+  const exportable = shownTab!=="llm"&&shownTab!=="query"&&shownTab!=="embeddings"&&shownTab!=="anonymization"&&shownTab!=="report";
   return shell(
     <>
       <PageHeader
@@ -1807,7 +1811,8 @@ export default function App() {
     <>
       {shownTab === "log" && (
         <main className="layout-log">
-          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
+          <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
+            onKeepPeriod={source ? keepPeriod : undefined} onNearSpan={(nearSpan) => setSource((current) => current && current.nearSpan?.[0] !== nearSpan[0] ? { ...current, nearSpan } : current)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
             caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} columnNames={exportNames}
@@ -1840,8 +1845,16 @@ export default function App() {
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
+      {shownTab === "report" && (
+        <main className="layout-log">
+          {/* Round LM-C65: the map as the Process map view draws it now. */}
+          <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
+            viewNote={reportMapNote(mapPaths, mapActivities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
+            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} />
+        </main>
+      )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined}/>}
+        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">

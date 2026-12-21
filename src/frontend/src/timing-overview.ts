@@ -105,7 +105,8 @@ export function durationBuckets(durations: readonly CaseDuration[], dateOnly = f
   const peak = Math.max(...bands.map(b => b.count));
   if (durations.length >= 10 && peak > durations.length * 0.6) {
     const even = evenBuckets(durations, dateOnly);
-    if (even) return even;
+    // Round LM-C65: not where a few cases run on for years: even steps would put all the others in the first one.
+    if (even && Math.max(...even.map(b => b.count)) < peak) return even;
   }
   return bands.slice(first, last + 1);
 }

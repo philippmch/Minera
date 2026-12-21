@@ -476,8 +476,8 @@ XES without running the miners; `--xes` is also honoured together with
 `--xes-return-legacy-log-object` and `--log-convert`.
 
 **Navigation.** The left sidebar shows the open log, its views and every
-standalone tool. The views are grouped as Overview (Event log, Timeline),
-Discover (Process map, Process models, Timing, Behavior), Check (Conformance),
+standalone tool. The views are grouped as Overview (Event log, Timeline,
+Report), Discover (Process map, Process models, Timing, Behavior), Check (Conformance),
 Analyze (Resources, Clustering, Search and embeddings), Prepare (Query and
 filter, Transform, Anonymize) and Assist (Ask a model). Standalone tools take
 their own files and work without an open log; the landing page lists them by
@@ -497,6 +497,11 @@ An opened log shows the raw events first; the views are:
   a sequence of activities and every uninterrupted run a case makes through
   them draws one line between the steps' time axes, colored by flow-time
   tercile — so slow stretches and overtaking stand out,
+- **Report** — the log's main findings as one document (summary, map, common
+  paths, durations, waits, differences, work over time, steps, people), with a
+  title and notes of your own and the sections you pick. Download it for Word
+  or as a web page, print it or save it as PDF, and take every figure behind
+  it as an Excel workbook. It follows the filters and the working hours set.
 - **Process map** — an interactive process map (pan, zoom, and a
   minimum-frequency path filter) with a **frequency / performance** toggle that
   relabels edges with mean waiting times (and shows median/mean case throughput)

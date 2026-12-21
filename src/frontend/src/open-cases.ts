@@ -27,6 +27,7 @@
 // are short as well, and a filter by end activity is the usual first step of
 // an analysis that only these names.
 
+import { farDateSlices, isNear } from "./far-dates";
 import { caseSpan, eventTimes, logStartSource, type SpanMeasure } from "./attribute-breakdown";
 import type { Trace } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
@@ -151,6 +152,8 @@ export function caseEndings(traces: readonly Trace[], activities: readonly strin
 
 export type CaseEndings = { open: OpenCases | null; stopped: StoppedCases | null };
 
+const YEAR = 365 * 86_400_000;
+
 /** Round LM-C33: `caseEndings` in slices (see slices.ts): the Event log no longer waits on it (0.7 s on a million events). */
 export function* caseEndingSlices(traces: readonly Trace[], activities: readonly string[], span?: readonly [number, number] | null, measure?: SpanMeasure): Slices<CaseEndings> {
   const steps = activities.length;
@@ -159,8 +162,11 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   const after: number[][] = Array.from({ length: steps }, () => []), before: number[][] = Array.from({ length: steps }, () => []);
   const lasts: Array<[number, number]> = new Array(traces.length), firsts: Array<[number, number]> = new Array(traces.length);
   let logEnd = -Infinity, logStart = Infinity;
+  // Round LM-C65: a date far from all the others ("9999-12-31") is read as no date: the log does not end there.
+  const far = yield* farDateSlices(traces), farCases = new Set(far?.cases);
   yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
-    const trace = traces[c], at = eventTimes(trace), events = trace.events;
+    const trace = traces[c], events = trace.events;
+    const at = farCases.has(trace.case_id) ? eventTimes(trace).map((time) => isNear(far!.within, time) ? time : NaN) : eventTimes(trace);
     for (let i = 0; i < events.length; i++) {
       const step = events[i].activity;
       if (step < 0 || step >= steps) continue;
@@ -178,6 +184,8 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
     if (first[1] < logStart) logStart = first[1];
   } });
   if (!Number.isFinite(logEnd)) return { open: null, stopped: null };
+  // The log as opened held such dates too when its span goes a year beyond.
+  if (far && span && (span[0] < far.within[0] - YEAR || span[1] > far.within[1] + YEAR)) span = null;
   const end = span && Number.isFinite(span[1]) && span[1] > logEnd ? span[1] : logEnd;
   const start = span && Number.isFinite(span[0]) && span[0] < logStart ? span[0] : logStart;
   const usualSteps = (counts: Uint32Array) => {
@@ -216,7 +224,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   const atStart = side(firsts, starting, before, (time) => time - start, start, false);
   yield;
   const length = measure ?? ((from: number, to: number) => (to - from) / 1000);
-  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending), lasts, ending, withStep, length) : null;
+  const stopped = early.length ? stoppedOf(traces, early, stepsOf(earlyCount, after, earlyWithin!), usualSteps(ending), lasts, ending, withStep, length, farCases) : null;
   yield;
   if (!atEnd && !atStart) return { open: null, stopped };
   const cut = new Set([...(atEnd?.ids ?? []), ...(atStart?.ids ?? [])]);
@@ -228,7 +236,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
     const bounds = caseSpan(trace, source);
     if (!bounds) continue;
     total++;
-    const duration = length(bounds.first, bounds.last);
+    const duration = farCases.has(trace.case_id) ? NaN : length(bounds.first, bounds.last);
     const isCut = cut.has(trace.case_id);
     if (isCut) ids.push(trace.case_id);
     if (Number.isFinite(duration)) (isCut ? open : others).push(duration);
@@ -238,7 +246,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
 }
 
 function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ending: Uint32Array, withStep: Uint32Array,
-  length: (from: number, to: number) => number): StoppedCases {
+  length: (from: number, to: number) => number, farCases: ReadonlySet<string>): StoppedCases {
   const marked = new Uint8Array(traces.length);
   for (const c of early) marked[c] = 1;
   const ids: string[] = [], stopped: number[] = [], finished: number[] = [], others: number[] = [];
@@ -249,7 +257,7 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
     const bounds = caseSpan(traces[c], source);
     if (!bounds) continue;
     total++;
-    const duration = length(bounds.first, bounds.last);
+    const duration = farCases.has(traces[c].case_id) ? NaN : length(bounds.first, bounds.last);
     if (!Number.isFinite(duration)) continue;
     if (marked[c]) { stopped.push(duration); continue; }
     others.push(duration);

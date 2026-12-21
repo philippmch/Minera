@@ -1,0 +1,99 @@
+// Round LM-C65: the report's pictures as standalone SVG text: drawn from the
+// same layouts and figures as the views, with the colours written out, so a
+// page, a printer and a Word document (as PNG, see pictureBytes) all show
+// them without the app's style sheet.
+
+import { oneLine } from "./display-label";
+import { type GraphLayout } from "./layout";
+import { xmlEscape } from "./sheet-export";
+import type { DurationBucket } from "./timing-overview";
+import { numberFormat } from "./types";
+import { periodLabel, type WorkOverTime } from "./work-over-time";
+
+export interface ReportPicture { svg: string; width: number; height: number; alt: string; }
+
+export const REPORT_FONT = `"Familjen Grotesk", "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+const INK = "#201d18", SOFT = "#6b655b", COPPER = "#b04a1e", LINE = "#d9d4c8", PALE = "#fbf9f4", STEP = "#c98a63";
+
+const at = (value: number) => String(Math.round(value * 10) / 10);
+const text = (x: number, y: number, words: string, extra = "") => `<text x="${at(x)}" y="${at(y)}"${extra ? ` ${extra}` : ""}>${xmlEscape(words)}</text>`;
+
+function picture(width: number, height: number, alt: string, body: string, box = `0 0 ${at(width)} ${at(height)}`): ReportPicture {
+  const w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height));
+  return { width: w, height: h, alt, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" width="${w}" height="${h}" role="img" aria-label="${xmlEscape(alt)}" font-family="${REPORT_FONT.replace(/"/g, "'")}" fill="${INK}">${body}</svg>` };
+}
+
+/** The process map as laid out for the Process map view, with how often each path is taken. */
+export function mapPicture(layout: GraphLayout): ReportPicture {
+  const { fit } = layout, parts: string[] = [];
+  const edges = [...layout.edges].sort((a, b) => a.count - b.count);
+  for (const edge of edges) parts.push(`<path d="${edge.path}" fill="none" stroke="${COPPER}" stroke-width="${at(edge.width)}" stroke-opacity="${at(edge.opacity)}"/><polygon points="${edge.headPoints}" fill="${COPPER}" fill-opacity="${at(Math.max(0.5, edge.opacity))}"/>`);
+  for (const terminal of layout.terminals) parts.push(`<rect x="${at(terminal.x - terminal.w / 2)}" y="${at(terminal.y - terminal.h / 2)}" width="${at(terminal.w)}" height="${at(terminal.h)}" rx="${at(terminal.h / 2)}" fill="${INK}"/>`
+    + text(terminal.x, terminal.y + 3.5, terminal.label === "START" ? "Start" : "End", `text-anchor="middle" font-size="10.5" fill="#fff"`));
+  for (const node of layout.nodes) parts.push(`<rect x="${at(node.x - node.w / 2)}" y="${at(node.y - node.h / 2)}" width="${at(node.w)}" height="${at(node.h)}" rx="6" fill="${PALE}" stroke="${INK}" stroke-width="1"/>`
+    + text(node.x, node.y - 3, oneLine(node.name), `text-anchor="middle" font-size="12" font-weight="600"`)
+    + text(node.x, node.y + 13, numberFormat.format(node.count), `text-anchor="middle" font-size="10.5" fill="${SOFT}"`));
+  // The figures last, with a pale edge so a path crossing one does not strike it through.
+  if (layout.showLabels) for (const edge of edges) parts.push(text(edge.label.x, edge.label.y + 3.5, numberFormat.format(edge.count), `font-size="10" fill="${INK}" stroke="#fff" stroke-width="3" paint-order="stroke"`));
+  const names = layout.nodes.map((node) => oneLine(node.name));
+  return picture(fit.w, fit.h, `Process map with ${numberFormat.format(names.length)} steps: ${names.slice(0, 12).join(", ")}${names.length > 12 ? " and more" : ""}`, parts.join(""), `${at(fit.x)} ${at(fit.y)} ${at(fit.w)} ${at(fit.h)}`);
+}
+
+/** Cases per band of duration, a bar each. */
+export function bucketsPicture(buckets: readonly DurationBucket[]): ReportPicture | null {
+  if (!buckets.length) return null;
+  const width = 720, row = 24, left = 170, right = 70, most = Math.max(1, ...buckets.map((bucket) => bucket.count));
+  const body = buckets.map((bucket, i) => {
+    const y = i * row, long = bucket.count ? Math.max(2, (bucket.count / most) * (width - left - right)) : 0;
+    return text(left - 10, y + 16, bucket.label, `text-anchor="end" font-size="12" fill="${SOFT}"`)
+      + `<rect x="${left}" y="${y + 5}" width="${at(long)}" height="${row - 9}" fill="${STEP}"/>`
+      + text(left + long + 7, y + 16, numberFormat.format(bucket.count), `font-size="12"`);
+  }).join("");
+  return picture(width, buckets.length * row + 2, "Cases by duration", body);
+}
+
+/** One figure of Work over time per period: bars, or a filled line for the cases in progress. */
+export function workPicture(work: WorkOverTime, of: "events" | "open", label: string): ReportPicture {
+  const width = 720, height = 150, left = 52, right = 8, top = 10, floor = 122;
+  const value = (i: number) => work.buckets[i][of], size = work.buckets.length, step = (width - left - right) / size;
+  const most = Math.max(1, ...work.buckets.map((bucket) => bucket[of]));
+  const y = (n: number) => floor - (n / most) * (floor - top), x = (i: number) => left + i * step, gap = step >= 6 ? 2 : step >= 3 ? 1 : 0;
+  const parts = [`<line x1="${left}" x2="${width - right}" y1="${top}" y2="${top}" stroke="${LINE}"/>`];
+  if (of === "events") {
+    for (let i = 0; i < size; i++) if (value(i) > 0) parts.push(`<rect x="${(x(i) + gap / 2).toFixed(2)}" y="${at(y(value(i)))}" width="${Math.max(0.5, step - gap).toFixed(2)}" height="${at(floor - y(value(i)))}" fill="${STEP}"/>`);
+  } else {
+    const line = work.buckets.map((_, i) => `${(x(i) + step / 2).toFixed(1)},${at(y(value(i)))}`).join(" L");
+    parts.push(`<path d="M${(x(0) + step / 2).toFixed(1)},${floor} L${line} L${(x(size - 1) + step / 2).toFixed(1)},${floor} Z" fill="${STEP}" fill-opacity="0.35"/><path d="M${line}" fill="none" stroke="${COPPER}" stroke-width="1.5"/>`);
+  }
+  parts.push(`<line x1="${left}" x2="${width - right}" y1="${floor}" y2="${floor}" stroke="${INK}"/>`,
+    text(left - 7, top + 4, numberFormat.format(most), `text-anchor="end" font-size="11" fill="${SOFT}"`), text(left - 7, floor + 4, "0", `text-anchor="end" font-size="11" fill="${SOFT}"`));
+  // The first and last period, and one between where there is room.
+  const marks = size === 1 ? [0] : size > 4 ? [0, Math.floor((size - 1) / 2), size - 1] : [0, size - 1];
+  marks.forEach((i, k) => parts.push(text(k === 0 ? left : i === size - 1 ? width - right : x(i) + step / 2, floor + 17, periodLabel(work.buckets[i].start, work.period), `font-size="11" fill="${SOFT}" text-anchor="${k === 0 ? "start" : i === size - 1 ? "end" : "middle"}"`)));
+  return picture(width, height, label, parts.join(""));
+}
+
+/** The picture as PNG bytes, drawn by the browser at twice its size (less for a very large map). */
+export async function pictureBytes(source: ReportPicture): Promise<Uint8Array<ArrayBuffer>> {
+  const url = URL.createObjectURL(new Blob([source.svg], { type: "image/svg+xml;charset=utf-8" }));
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error("the browser could not draw one of the pictures"));
+      image.src = url;
+    });
+    const scale = Math.min(2, 6000 / source.width, 6000 / source.height);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(source.width * scale)); canvas.height = Math.max(1, Math.round(source.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("the browser could not draw one of the pictures");
+    context.fillStyle = "#fff"; context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("the browser could not draw one of the pictures");
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

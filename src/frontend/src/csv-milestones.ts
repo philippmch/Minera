@@ -45,6 +45,8 @@ export interface MilestoneColumns {
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
   dayFirst: boolean;
+  /** Round LM-C65: some dates stand for "none yet" ("9999-12-31"): no step is made of them. */
+  fillers?: boolean;
 }
 
 /** An id's name ("Issue key", "Order ID", "Ticket", "Auftragsnr", "Case"). */
@@ -63,6 +65,34 @@ const DATE_NAME = /[^a-z](at|date|datum|timestamp|dt)$/;
 /** Round LM-C60: a date the system keeps of the record ("sys_created_on", "_created_at" of a database table). */
 const SYSTEM_NAME = /^(sys[_ ]|_)|^(record|row|etl|load|insert|import)(ed)?[_ ]/;
 
+/**
+ * Round LM-C65: a date in eight digits ("20240704", as SAP's table exports write it; "00000000" and "99991231" where
+ * there is none) with its dashes, else null.
+ */
+export function dashedDate(text: string): string | null {
+  const match = /^(0000|(?:1[89]|2\d)\d\d|9999)(\d\d)(\d\d)$/.exec(text.trim());
+  if (!match) return null;
+  const [, year, month, day] = match;
+  const none = year === "0000" && month === "00" && day === "00";
+  return none || Number(month) >= 1 && Number(month) <= 12 && Number(day) >= 1 && Number(day) <= 31 ? `${year}-${month}-${day}` : null;
+}
+
+/** Round LM-C65: the values are dates, written with separators or (all of them) in eight digits. */
+const areDates = (values: readonly string[]) => values.filter(looksLikeDate).length >= values.length * 0.8 || values.length >= 3 && values.every((value) => dashedDate(value) !== null);
+
+/** Round LM-C65: the years systems fill in where there is no date yet: 0001, 1753, 1899, 1900, 1970, 2099, 2999, 9999. */
+const FILLER_YEAR = /(^|\D)(0{3}[01]|1[0-8]\d\d|190[01]|1970|2099|2[1-9]\d\d|[3-9]\d{3})(\D|$)/;
+
+/** Round LM-C65: whether a date stands for "none yet" ("1900-01-01", "9999-12-31", "01/01/1970", "0000-00-00"). */
+export function isFillerDate(text: string, dayFirst = false): boolean {
+  text = dashedDate(text) ?? text;
+  if (!FILLER_YEAR.test(text)) return false;
+  const time = changeTime(text, dayFirst);
+  if (Number.isNaN(time)) return false;
+  const date = new Date(time), year = date.getUTCFullYear();
+  return year <= 1901 || year >= 2100 || (year === 1970 && date.getUTCMonth() === 0 && date.getUTCDate() === 1) || (year === 2099 && date.getUTCMonth() === 11 && date.getUTCDate() === 31);
+}
+
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** Round LM-C62: a code ("#1001", "SO-4711"), as Shopify names its orders in a column "Name". */
@@ -77,7 +107,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   const valuesOf = (index: number) => rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "");
   const dates: MilestoneDate[] = [];
   const ids: Array<{ name: string; unique: boolean; distinct: number; filled: number }> = [];
-  let common = 0;
+  let common = 0, fillers = false;
   names.forEach((name, index) => {
     const values = valuesOf(index);
     // Round LM-C60: a record's system dates ("sys_created_on" beside ServiceNow's "opened_at") are no step either.
@@ -88,19 +118,24 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
       if (!why && rows.length && (isStageDate(name) || DATE_NAME.test(plain(name.trim())) || /[a-z]Date$/.test(name.trim()))) dates.push({ name, filled: 0, step: false, why: "empty" });
       return;
     }
-    if (values.filter(looksLikeDate).length >= values.length * 0.8) {
-      if (!why && values.length >= rows.length * 0.2) common++;
-      dates.push({ name, filled: values.length, step: !why, ...(why ? { why } : {}) });
+    if (areDates(values)) {
+      const filled = values.filter((value) => !isFillerDate(value)).length;
+      if (filled < values.length && !why) fillers = true;
+      if (!why && filled >= rows.length * 0.2) common++;
+      const none = why ?? (filled ? undefined : "empty" as const);
+      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}) });
       return;
     }
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}) }); return; }
-    if (ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name)) || plain(name.trim()) === "name" && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
+    // Round LM-C65: or a first column of codes that never repeat, whatever its name ("Contract": C-0001, C-0002, …).
+    const codes = index === 0 && new Set(values).size === values.length && values.length === rows.length && !KIND_NAME.test(plain(name));
+    if (ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
   }));
-  return { dates, ids, dayFirst, common };
+  return { dates, ids, dayFirst, common, ...(fillers ? { fillers } : {}) };
 }
 
 /**
@@ -109,8 +144,8 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
  */
 export function dateStepColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (!rows.length || names.length < 3) return null;
-  const { dates, dayFirst, common } = sampledColumns(names, rows);
-  return common >= 2 ? { caseColumn: null, dates, dayFirst } : null;
+  const { dates, dayFirst, common, fillers } = sampledColumns(names, rows);
+  return common >= 2 ? { caseColumn: null, dates, dayFirst, ...(fillers ? { fillers } : {}) } : null;
 }
 
 /** Round LM-C62: whether each case has one date at most in every date column (on one of its rows, or the same on all). */
@@ -136,7 +171,8 @@ function oneDateEach(names: readonly string[], rows: readonly string[][], caseCo
  */
 export function milestoneColumns(names: readonly string[], rows: readonly string[][]): MilestoneColumns | null {
   if (rows.length < 3 || names.length < 3) return null;
-  const { dates, ids, dayFirst, common } = sampledColumns(names, rows);
+  const { dates, ids, dayFirst, common, fillers } = sampledColumns(names, rows);
+  const filler = fillers ? { fillers } : {};
   // Two steps a case at least: a single date and a due date make no process.
   if (common < 2) {
     // Round LM-C61: unless each case's dated entries (its comments) follow the one date (issues still open).
@@ -158,7 +194,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const repeating = ids.find((id) => !id.unique && runs(id.name) >= (id.filled - id.distinct) * 0.5);
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
-  if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true } : null;
+  if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
   const named = suggested.caseColumn;
@@ -166,7 +202,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const unique = ids.filter((id) => id.unique && id.filled >= rows.length * 0.95);
   const caseColumn = unique.find((id) => id.name === named) ?? unique[0];
   if (!caseColumn) return null;
-  return { caseColumn: caseColumn.name, dates, dayFirst };
+  return { caseColumn: caseColumn.name, dates, dayFirst, ...filler };
 }
 
 /** Round LM-C62: a column's name without the zone its times are in ("Created At (UTC)", GitLab). */
@@ -246,7 +282,7 @@ export function stepByColumns(names: readonly string[], rows: readonly string[][
   pairs: readonly StepPair[] = stepPairs(steps)): Array<string | null> {
   const dated = new Set(names.filter((_, index) => {
     const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean);
-    return values.length > 0 && values.filter(looksLikeDate).length >= values.length * 0.8;
+    return values.length > 0 && areDates(values);
   }));
   const notes = new Set(names.filter((_, index) => areDatedNotes(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean))));
   const filled = (name: string) => rows.some((row) => (row[names.indexOf(name)] ?? "").trim() !== "");
@@ -361,17 +397,18 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const startOrders = new Set((plan.pairs ?? []).map((pair) => plan.steps.indexOf(pair.start)));
   const lines = [[...kept.map((index) => header[index]), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps;
+  const dateIn = (value: string | undefined) => { const text = (value ?? "").trim(); return text && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
     const rest = kept.map((column) => cell(values[column] ?? "", delimiter)).join(delimiter);
     const filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string }> => {
       if (startOrders.has(order)) return [];
-      const text = (values[column] ?? "").trim();
+      const text = dateIn(values[column]);
       const begun = startOf.get(order);
       if (begun !== undefined) {
         // A step started and not ended yet stands at its start, its duration not known.
-        const start = (values[begun] ?? "").trim();
+        const start = dateIn(values[begun]);
         return text === "" ? start === "" ? [] : [{ order, text: start }] : [{ order, text, ...(start ? { start } : {}) }];
       }
       if (text === "") return [];
@@ -419,7 +456,8 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const own = units.map((unit) => { const by = stepBy[unit.column]; return !by ? "" : by === unit.column ? `each “${unit.name}” by its author` : `“${unit.name}” by “${by}”`; }).filter(Boolean);
   const others = units.filter((unit) => !stepBy[unit.column]).length;
   const pairText = units.some((unit) => unit.start) ? " A step with a start and an end is read as one step, so Timing shows how long it took; one not ended yet stands at its start." : "";
-  const notesText = pairText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
+  const fillerText = columns.fillers ? " A date that stands for none yet (such as 1900-01-01 or 9999-12-31) makes no step." : "";
+  const notesText = pairText + fillerText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");
   const left = columns.dates.filter((date) => !steps.includes(date.name));

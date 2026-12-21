@@ -1,0 +1,162 @@
+// Round LM-C65: everything a report says, worked out as the views do it, in
+// slices (slices.ts) so a big log's report does not hold the page.
+
+import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
+import { farDateSlices } from "./far-dates";
+import { computeLayout, type GraphLayout } from "./layout";
+import { dataClock, logSpan } from "./log-clock";
+import { workOverTimeTable } from "./components/WorkOverTime";
+import { caseEndingSlices, caseEndWords } from "./open-cases";
+import type { ReportFindings, ReportSectionId, ReportText } from "./report";
+import { repeatedSteps, reportMapNote } from "./report";
+import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
+import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
+import { resourceWork } from "./resource-work";
+import type { SheetTable } from "./sheet-export";
+import type { Slices } from "./slices";
+import { startPathWaits, startVariantDurations } from "./start-durations";
+import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
+import { caseDurationsWithStarts, caseSteps, findStartSource, stepTiming } from "./step-durations";
+import { stepStays, stepStayTable } from "./step-stays";
+import { calendarSeconds, caseDurations, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
+import type { MineraExport, Trace } from "./types";
+import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
+import { periodLabel, workOverTime } from "./work-over-time";
+
+export interface ReportRequest {
+  data: MineraExport;
+  traces: readonly Trace[];
+  working: WorkingSetting;
+  /** The first and last time (ms) of the log as opened, when the cases are a filtered part of it. */
+  logSpan?: readonly [number, number] | null;
+  /** The filters in words, and the cases of the log as opened. */
+  filters?: readonly string[];
+  allCases?: number | null;
+  /** The filters already keep or leave out the cases that stop early. */
+  stoppedFiltered?: boolean;
+  map: ReportPicture | null;
+  mapNote: string | null;
+}
+
+/** Rows a table of the report shows. */
+const ROWS = 10;
+
+export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindings> {
+  const { data, traces } = request;
+  const activities = data.activities.map((activity) => activity.name);
+  const clock = dataClock(data, traces), dateOnly = logDateOnly(traces, clock);
+  yield;
+  const schedule = workingSchedule(request.working, clock), measure: Measure = schedule?.measure ?? calendarSeconds;
+  const duration = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
+  const source = findStartSource(traces), fromStarts = source?.kind === "column";
+  const durations = fromStarts ? caseDurationsWithStarts(traces, source, measure) : caseDurations(traces, measure);
+  yield;
+  const summary = summarizeDurations(durations);
+  const buckets = schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly);
+  yield;
+  const timing = source ? stepTiming(data, traces, source, ROWS, measure) : null;
+  yield;
+  const stays = source ? null : stepStays(activities, traces, measure, ROWS);
+  yield;
+  const waits = timing ? timing.waits : schedule ? traceWaits(data, traces, measure, ROWS) : waitingSteps(data, ROWS);
+  yield;
+  // Start and complete events are one step, not a step done twice.
+  const repeats = source?.kind === "lifecycle"
+    ? repeatedSteps(traces.map((trace) => ({ steps: caseSteps(trace, source).map((step) => step.activity), cases: 1 })), activities)
+    : repeatedSteps(data.variants.map((variant) => ({ steps: variant.activities, cases: variant.count })), activities);
+  yield;
+  const endings = yield* caseEndingSlices(traces, activities, request.logSpan ?? null, schedule?.measure);
+  const breakdowns = yield* attributeBreakdownSlices(traces, { measure: schedule?.measure });
+  const longer = yield* durationStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
+  const byStep = yield* stepStandOutSlices(traces, activities, 5, schedule?.measure);
+  const waitingLonger = yield* waitStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
+  const far = yield* farDateSlices(traces);
+  const work = workOverTime(traces, undefined, clock, far?.within);
+  yield;
+  const people = data.resources?.resources.length ? resourceWork(traces, activities) : null;
+  yield;
+  const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
+    `Busiest ${work.period}: `, { b: periodLabel(work.buckets[work.busiest].start, work.period) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
+    { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${periodLabel(work.buckets[work.mostOpen].start, work.period)}).`,
+  ] : null;
+  return {
+    data, clock, dateOnly, duration, fromStarts,
+    workingHours: schedule ? request.working.text.trim() : null,
+    span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
+    summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,
+    endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings,
+    longer, byStep, waitingLonger, work, resourceWork: people, map: request.map, mapNote: request.mapNote,
+    bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null,
+    workPictures: work && work.buckets.length > 1 ? [
+      { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
+      { title: "Cases in progress", picture: workPicture(work, "open", `Cases in progress per ${work.period}`) },
+    ] : [],
+    workNote,
+  };
+}
+
+/** The first and last time of the cases. */
+function caseSpanOf(traces: readonly Trace[]): readonly [number, number] | null {
+  let first = Infinity, last = -Infinity;
+  for (const trace of traces) for (const time of eventTimes(trace)) {
+    if (Number.isNaN(time)) continue;
+    if (time < first) first = time;
+    if (time > last) last = time;
+  }
+  return first <= last ? [first, last] : null;
+}
+
+/**
+ * The figures behind the report's sections as the sheets of one workbook: every row, not only the first ten, as each
+ * view's own Excel button writes them.
+ */
+export function reportTables(request: ReportRequest, findings: ReportFindings, sections: ReadonlySet<ReportSectionId>): SheetTable[] {
+  const { data, traces } = request, tables: SheetTable[] = [];
+  const activities = data.activities.map((activity) => activity.name);
+  const schedule = workingSchedule(request.working, findings.clock), measure: Measure = schedule?.measure ?? calendarSeconds, working = schedule !== null;
+  const source = findStartSource(traces), column = source?.kind === "column" ? source : null;
+  const inUnit = (table: SheetTable) => working ? inWorkingHours(table) : table;
+  if (sections.has("steps")) tables.push(activityTable(data));
+  if (sections.has("map")) tables.push(working || column
+    ? pathTable(data, column ? startPathWaits(traces, column, measure) : pathWaits(traces, measure), column ? `${working ? "working hours" : "hours"}, to the next step's start` : undefined)
+    : pathTable(data));
+  if (sections.has("variants")) tables.push(variantTable(data, column ? startVariantDurations(traces, column, data.variants) : null));
+  if (sections.has("durations")) {
+    const durations = (by: Measure) => column ? caseDurationsWithStarts(traces, column, by) : caseDurations(traces, by);
+    tables.push(caseDurationTable(traces, durations(measure), working ? durations(calendarSeconds) : null, caseEndWords(traces, activities, findings.endings), source));
+  }
+  if (sections.has("waits")) {
+    const timing = source ? stepTiming(data, traces, source, Infinity, measure) : null;
+    if (timing?.durations.length) tables.push(stepDurationTable(timing.durations, working));
+    if (findings.stays?.length) tables.push(stepStayTable(stepStays(activities, traces, measure), working));
+    const waits = timing ? timing.waits : working ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
+    if (waits.length) tables.push(waitTable(waits, working));
+  }
+  if (sections.has("differences")) {
+    if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
+    if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
+    if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
+  }
+  if (sections.has("work") && findings.work) tables.push(workOverTimeTable(findings.work, findings.clock));
+  if (sections.has("resources")) tables.push(resourceTable(data, findings.resourceWork));
+  return tables;
+}
+
+/** A map wider or taller than this (px) is too small to read once it fits a page. */
+const PAGE_MAP = { width: 900, height: 1250 };
+/** Fewer steps than this say too little of the process. */
+const FEWEST_STEPS = 5;
+
+/**
+ * The process map with as many of its most frequent steps as can be read on a page, at the path detail the Process map
+ * opens with, and in words what it leaves off. `build` lays a map out (tests pass a stand-in).
+ */
+export function pageMap(data: MineraExport, build: (data: MineraExport, hidden?: ReadonlySet<number>) => GraphLayout = computeLayout): { layout: GraphLayout; note: string | null } {
+  const total = data.activities.length;
+  for (let steps = Math.min(total, 40); ; steps--) {
+    const activities = activitiesAtDetail(data, (100 * steps) / total);
+    const paths = pathsAtDetail(activities.data, defaultPathDetail(activities.data));
+    const layout = build(withPaths(activities.data, paths.shown), activities.hidden);
+    if (steps <= FEWEST_STEPS || layout.fit.w <= PAGE_MAP.width && layout.fit.h <= PAGE_MAP.height) return { layout, note: reportMapNote(paths, activities) };
+  }
+}

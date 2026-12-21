@@ -1666,11 +1666,10 @@ export function* durationStandOutSlices(traces: readonly Trace[], breakdowns: re
     && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   const perCase = new Set(breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.list).map((entry) => `${entry.level}:${entry.key}`));
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
-  return withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
+  return toldOnce(withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
     // A column read on one step (its first value there) or one value per case: no case has two of its values.
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`))
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
-    .slice(0, limit)
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
 }
 
@@ -1737,6 +1736,24 @@ function sameCasesOnce<T extends { key: string; level: "case" | "event"; label: 
     out.push(item);
   }
   return out;
+}
+
+/**
+ * Round LM-C65: the first `limit` of `sorted`, a value that nearly the same
+ * cases hold on several steps named once: "Seriousness “High”", not again
+ * "… on “Assign”", "… on “Resolve”" and "… on “Closed”" with the same
+ * durations. The value read on the whole case stands for the others.
+ */
+function toldOnce<T extends { key: string; value: string; cases: number; median: number; othersMedian: number }>(sorted: readonly T[], limit: number, plain: (item: T) => boolean): T[] {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 0.1 * Math.max(a, b);
+  const told: T[] = [];
+  for (const item of sorted) {
+    const at = told.findIndex((other) => other.key === item.key && other.value === item.value && near(other.cases, item.cases)
+      && near(other.median, item.median) && near(other.othersMedian, item.othersMedian));
+    if (at < 0) { if (told.length < limit) told.push(item); }
+    else if (plain(item) && !plain(told[at])) told[at] = item;
+  }
+  return told;
 }
 
 /** Round LM-C19: the longer and shorter cases' values as a sheet (durations in hours). */
@@ -1971,10 +1988,9 @@ export function* waitStandOutSlices(traces: readonly Trace[], breakdowns: readon
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const picked = withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), (item) => `${item.step}:${item.direction}`), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
+  const picked = toldOnce(withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), (item) => `${item.step}:${item.direction}`), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
     (item) => allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
-    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1))
-    .slice(0, limit)
+    .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => !item.onStep)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
   yield* nameNeighbours(traces, picked, perCase, lookups);
   return picked;

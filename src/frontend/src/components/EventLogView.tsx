@@ -6,7 +6,8 @@ import { readStored, writeStored } from "../storage";
 import { downloadBlob } from "../download";
 import { caseSearchIndex } from "../app-logic";
 import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
-import type { FilterOptions } from "../api";
+import type { FilterOptions, TimeFilterMode } from "../api";
+import { farDateSlices } from "../far-dates";
 import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
@@ -16,6 +17,7 @@ import { caseEndingSlices } from "../open-cases";
 import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
+import { FarDatesNote } from "./FarDatesNote";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
@@ -635,7 +637,7 @@ export function CaseColumnsPicker({ headers, activities, choice, onChoose, worki
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters }: {
+export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames, appliedFilters = null, onApplyFilters }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
   /** Round LM-C55: the filters applied now, and how to apply others (a search's Keep / Leave out as filters of its own). */
   appliedFilters?: FilterOptions | null;
@@ -658,6 +660,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   onRenameValue?: (key: string, value: string, to: string) => void;
   /** Round LM-C23: the first and last time (ms) of the log as opened, for the cases its time frame cuts short in a filtered view. */
   logSpan?: readonly [number, number] | null;
+  /** Round LM-C65: keep only the events of a time frame; and the log's time frame without its far dates, once known. */
+  onKeepPeriod?: (from: string, to: string, mode: TimeFilterMode) => void;
+  onNearSpan?: (within: readonly [number, number]) => void;
   /** Round LM-C24: the filters already keep or leave out the cases that stop early. */
   stoppedFiltered?: boolean;
   /** Round LM-C18: names the log as opened, so Cases by attribute compares a filtered view with it. */
@@ -754,6 +759,11 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
   // Round LM-C33: on a big log worked out in slices after the page shows (0.7 s on a million events).
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, working?.schedule.measure) : known(null), [load.status, traces, activityNames, logSpan, working], small);
+  // Round LM-C65: dates years away from all the others, said first: they stretch everything below.
+  const far = useSliced(() => load.status === "ready" ? farDateSlices(traces) : known(null), [load.status, traces], small);
+  const timedEvents = useMemo(() => far ? traces.reduce((sum, trace) => sum + eventTimes(trace).filter((time) => !Number.isNaN(time)).length, 0) : 0, [far, traces]);
+  useEffect(() => { if (far && !logFiltered) onNearSpan?.(far.within); }, [far, logFiltered]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filterIds = onFilterAttribute ? (ids: string[], keep: boolean, text: string) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined;
   const runningIds = useMemo(() => {
     const kinds = new Map<string, "end" | "start" | "stopped">();
     for (const id of endings?.open?.start?.ids ?? []) kinds.set(id, "start");
@@ -803,8 +813,9 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
     )}
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
+    {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
-      onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
+      onFilter={filterIds} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} onMergeValues={onMergeValues} onRenameValue={onRenameValue} onShowOverTime={onShowOverTime} />}
     <section className="panel log-panel reveal" ref={casesPanel}>
       <div className="panel-head">

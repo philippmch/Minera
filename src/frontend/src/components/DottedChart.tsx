@@ -5,6 +5,7 @@ import { buildDottedChart, dottedColorColumns, dottedKeys, DOTTED_NONE, type Dot
 import type { AttributeValueRow, BreakdownFilterRequest } from "../attribute-breakdown";
 import { formatDuration } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { FarDatesLine, useNearDates } from "./FarDatesNote";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { clockCaption, clockDay, clockInputValue, clockText, dataClock, eventInstants, wallInputWithOffset } from "../log-clock";
 import type { TimeFilterMode } from "../api";
@@ -228,7 +229,8 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   // Round LM-C48: rows by start, length or end; time as dates or since each case started; dots coloured by a column.
   const [order, setOrder] = useState<DottedOrder>("start");
   const [relative, setRelative] = useState(false);
-  const chart = useMemo(() => buildDottedChart(traces, order), [traces, order]);
+  const near = useNearDates(traces), { within } = near;
+  const chart = useMemo(() => buildDottedChart(traces, order, within), [traces, order, within]);
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
   const columns = useMemo(() => dottedColorColumns(traces), [traces]);
   const [colorBy, setColorBy] = useState("step");
@@ -413,6 +415,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
           </select>
         </label>
       </div>
+      <FarDatesLine near={near} />
       <svg
         ref={svgRef}
         className={pickable ? "dotted-chart dotted-pickable" : openCase ? "dotted-chart dotted-openable" : "dotted-chart"}

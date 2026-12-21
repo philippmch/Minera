@@ -205,6 +205,7 @@ export const VIEW_GROUPS: readonly { id: ViewGroupId; title: string }[] = [
 export const VIEWS: readonly ViewSpec[] = [
   { id: "log", group: "overview", title: "Event log", summary: "Every case and event in the log, with exports." },
   { id: "dotted", group: "overview", title: "Timeline", summary: "Work over time, dotted chart, performance spectrum and batches." },
+  { id: "report", group: "overview", title: "Report", summary: "The main findings on one page, to print, save as PDF or open in Word." },
   { id: "dfg", group: "discover", title: "Process map", summary: "The directly-follows graph with variants and activity statistics." },
   { id: "model", group: "discover", title: "Process models", summary: "Mine Petri nets, trees, POWL, Declare and other models." },
   { id: "timing", group: "discover", title: "Timing", summary: "Discover performance spectra, batches and temporal relations." },
