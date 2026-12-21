@@ -15,6 +15,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { parseInstant } from "./dotted-chart";
+import { inSlices, type Slices } from "./slices";
 import { isMineraTrace, type MineraExport, type Trace, type TraceSummary } from "./types";
 
 export type TraceLoad =
@@ -137,14 +138,63 @@ function compactTrace(value: unknown, activities: number): Trace | null {
   return trace;
 }
 
+/** Where a compact GET /api/traces body's cases begin (traces_route.hpp: one case a line). */
+const COMPACT_CASES = ',"shape":"compact","traces":[\n';
+/** Text of the compact cases read with one JSON.parse (about a megabyte, a few thousand cases). */
+export const COMPACT_SLICE_CHARS = 1 << 20;
+
+/**
+ * Round LM-C34: a compact GET /api/traces body read a megabyte at a time.
+ * Read whole, a million events' cases took one 1.2 s task (JSON.parse and
+ * the views' objects) during which the page could not be clicked. The
+ * backend writes each case on a line of its own and escapes line breaks in
+ * text, so the cases split at ",\n{" between them. `traces` is null when a
+ * case is not one the views can read; the answer is null when the body is
+ * not in that layout (it is then read whole, as before).
+ */
+export function* compactBodySlices(text: string, activities: number): Slices<{ head: Record<string, unknown>; traces: Trace[] | null } | null> {
+  const key = text.indexOf(COMPACT_CASES);
+  if (key < 0 || !text.endsWith("]}")) return null;
+  let head: unknown;
+  try { head = JSON.parse(text.slice(0, key) + ',"shape":"compact"}'); } catch { return null; }
+  if (!record(head)) return null;
+  const start = key + COMPACT_CASES.length;
+  // "]}" right after the opening line: no cases; else the last case ends before "\n]}".
+  const stop = text.length === start + 2 ? start : text.length - 3;
+  if (stop !== start && text[stop] !== "\n") return null;
+  const traces: Trace[] = [];
+  let readable = true;
+  for (let from = start; from < stop;) {
+    let to = text.indexOf(",\n{", Math.min(stop, from + COMPACT_SLICE_CHARS));
+    if (to < 0 || to > stop) to = stop;
+    let cases: unknown;
+    try { cases = JSON.parse(`[${text.slice(from, to)}]`); } catch { return null; }
+    if (!Array.isArray(cases)) return null;
+    if (readable) {
+      for (const item of cases) {
+        const trace = compactTrace(item, activities);
+        if (!trace) { readable = false; break; }
+        traces.push(trace);
+      }
+    }
+    from = to + 2;
+    if (from < stop) yield;
+  }
+  return { head: { ...head, traces: [] }, traces: readable ? traces : null };
+}
+
 /** GET /api/traces for the source of `data`, checked against its summary. */
 export async function requestTraces(data: MineraExport, signal?: AbortSignal, shape: TraceShape = "full"): Promise<Trace[]> {
   const sourceId = data.source_id, runId = data.trace_summary?.run_id;
   if (!sourceId || !runId) throw new Error("This analysis has no backend source to load its cases from.");
   const response = await backendFetch(`/api/traces?source_id=${encodeURIComponent(sourceId)}&run_id=${encodeURIComponent(runId)}${shape === "compact" ? "&shape=compact" : ""}`, { signal });
   let text: string | null = await response.text().catch(() => "");
+  const activities = data.activities.length;
   let value: unknown = null;
-  try { value = JSON.parse(text); } catch { value = null; }
+  // Round LM-C34: compact cases are read in slices, the page answering between them.
+  const sliced = response.ok && shape === "compact" ? await inSlices(compactBodySlices(text, activities), signal) : null;
+  if (sliced) value = sliced.head;
+  else try { value = JSON.parse(text); } catch { value = null; }
   signal?.throwIfAborted();
   if (!response.ok) throw new Error(traceError(response.status, value));
   const body = value as { family?: unknown; source_id?: unknown; run_id?: unknown; trace_count?: unknown; event_count?: unknown; shape?: unknown; traces?: unknown } | null;
@@ -152,10 +202,14 @@ export async function requestTraces(data: MineraExport, signal?: AbortSignal, sh
       body.trace_count !== data.trace_count || body.event_count !== data.event_count || !Array.isArray(body.traces))
     throw new Error("The backend's cases do not belong to this analysis. Open the log again.");
   const received = body.traces as unknown[];
-  const activities = data.activities.length;
   let events = 0;
   let traces: Trace[];
-  if (body.shape === "compact") {
+  if (sliced) {
+    text = null;
+    if (!sliced.traces) throw new Error("The backend returned unreadable cases.");
+    traces = sliced.traces;
+    for (const trace of traces) events += trace.events.length;
+  } else if (body.shape === "compact") {
     // Expanded into the views' objects; the text is not kept (only full traces are exported).
     text = null;
     traces = new Array(received.length);

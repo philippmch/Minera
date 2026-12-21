@@ -4968,24 +4968,84 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
 
 }  // namespace
 
+namespace {
+
+// Round LM-C34: the compact cases are written into one string, text in runs
+// between the characters JSON escapes, instead of a character at a time
+// through a stream (a million events' 207 MB took 1.9 s, the app's cases
+// load waiting on it after every open and filter). The bytes are those
+// write_json_string and write_attribute_object write.
+void append_json_string(std::string& out, std::string_view value) {
+  constexpr char hex[] = "0123456789abcdef";
+  out += '"';
+  std::size_t run = 0;
+  for (std::size_t i = 0; i < value.size(); ++i) {
+    const auto c = static_cast<unsigned char>(value[i]);
+    if (c >= 0x20 && c != '"' && c != '\\') continue;
+    out.append(value.data() + run, i - run);
+    run = i + 1;
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        out += "\\u00";
+        out += hex[(c >> 4) & 0xF];
+        out += hex[c & 0xF];
+    }
+  }
+  out.append(value.data() + run, value.size() - run);
+  out += '"';
+}
+
+void append_attribute_object(std::string& out, const std::vector<EventAttribute>& attributes) {
+  out += '{';
+  for (std::size_t i = 0; i < attributes.size(); ++i) {
+    validate_native_na_attribute(attributes[i], "log export JSON");
+    append_json_string(out, std::string_view(attributes[i].key));
+    out += ": ";
+    if (attributes[i].is_null)
+      out += "null";
+    else
+      append_json_string(out, event_attribute_lexical_value(attributes[i]));
+    if (i + 1 < attributes.size()) out += ", ";
+  }
+  out += '}';
+}
+
+}  // namespace
+
 std::string analysis_traces_compact_json(const EventLog& log,
                                          const DirectlyFollowsGraph& graph) {
-  std::ostringstream out;
-  out << '[';
+  std::string out;
+  out += '[';
+  char digits[24];
+  // Each label's id looked up once (activity_id copies the label to look it up).
+  std::unordered_map<std::string_view, std::size_t> ids;
   for (std::size_t i = 0; i < log.traces.size(); ++i) {
     const auto& trace = log.traces[i];
-    out << (i ? ",\n" : "\n") << "{\"case_id\":";
-    write_json_string(out, trace.case_id);
+    out += i ? ",\n" : "\n";
+    out += "{\"case_id\":";
+    append_json_string(out, trace.case_id);
     if (!trace.attributes.empty()) {
-      out << ",\"attributes\":";
-      write_attribute_object(out, trace.attributes);
+      out += ",\"attributes\":";
+      append_attribute_object(out, trace.attributes);
     }
-    out << ",\"events\":[";
+    out += ",\"events\":[";
     for (std::size_t j = 0; j < trace.events.size(); ++j) {
       const auto& event = trace.events[j];
-      if (j) out << ',';
-      out << '[' << *graph.activity_id(event.activity) << ',';
-      write_json_string(out, event.timestamp);
+      if (j) out += ',';
+      out += '[';
+      auto known = ids.find(event.activity);
+      if (known == ids.end()) known = ids.emplace(event.activity, *graph.activity_id(event.activity)).first;
+      const auto id = std::to_chars(digits, digits + sizeof digits, known->second);
+      out.append(digits, id.ptr);
+      out += ',';
+      append_json_string(out, event.timestamp);
       const bool resource =
           effective_first_class_state(event.resource_state, event.resource) !=
           FirstClassAttributeState::kMissing;
@@ -4994,25 +5054,25 @@ std::string analysis_traces_compact_json(const EventLog& log,
           FirstClassAttributeState::kMissing;
       const bool attributes = !event.attributes.empty();
       if (resource || lifecycle || attributes) {
-        out << ',';
-        if (resource) write_json_string(out, event.resource);
-        else out << "null";
+        out += ',';
+        if (resource) append_json_string(out, event.resource);
+        else out += "null";
       }
       if (lifecycle || attributes) {
-        out << ',';
-        if (lifecycle) write_json_string(out, event.lifecycle);
-        else out << "null";
+        out += ',';
+        if (lifecycle) append_json_string(out, event.lifecycle);
+        else out += "null";
       }
       if (attributes) {
-        out << ',';
-        write_attribute_object(out, event.attributes);
+        out += ',';
+        append_attribute_object(out, event.attributes);
       }
-      out << ']';
+      out += ']';
     }
-    out << "]}";
+    out += "]}";
   }
-  out << "\n]";
-  return std::move(out).str();
+  out += "\n]";
+  return out;
 }
 
 std::string analysis_traces_json(const EventLog& log,

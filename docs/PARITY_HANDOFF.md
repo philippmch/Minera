@@ -16744,6 +16744,76 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C34, the import/filter/statistics/export line after LM-C33 (run
+beside MA's successor), walked with Playwright (Berlin time zone, German
+locale) on the LM-C33 order-to-cash CSV (130,000 cases, 1,057,687 events,
+eight further columns), loan applications as BPIC 2017 writes them (904,138
+events with start and complete), Road-Traffic-like fines (541,135 events) and
+a log of 120 steps in random order (5,000 cases). Case search, sorting the
+cases and the browser's memory (272 MB after the million-event open) were
+fine; these were not:
+
+- The cases load no longer freezes the page. After every open and every
+  filter the app reads the log's cases from GET /api/traces?shape=compact:
+  one JSON.parse of 207 MB plus the views' objects, a 1.2 s task on the
+  million events. The backend writes one case a line and escapes line
+  breaks in text, so `compactBodySlices` (mine-traces.ts) cuts the cases at
+  ",\n{" and reads about a megabyte at a time between the browser's turns
+  (`inSlices`); a body in any other layout is read whole as before, an
+  unreadable case or a body of another log is refused with the same words.
+  Long tasks after the open 2.4 -> 1.2 s, the longest 1.2 -> 0.26 s; after a
+  Keep the longest 0.5 -> 0.12 s.
+- The backend writes those cases in about half the time: a string with the
+  text appended in runs between the characters JSON escapes, and each
+  label's id looked up once, instead of a character at a time through a
+  stream and a label copy per event (`analysis_traces_compact_json`; the
+  same bytes, compared on the million events and on a log of quotes,
+  backslashes, tabs, line breaks, control characters and non-ASCII text).
+  GET /api/traces on the million events 2.2 -> 1.2 s, the app's load after
+  "Leave them out" 3.1 -> 1.9 s.
+- Timing opens without a 0.9 s freeze. Its case durations and waits parsed
+  every event's time again (0.3 s) and the case-end notes ran at once
+  (0.24 s); they now read the times the Event log already parsed
+  (`eventTimes`, kept per case) and the notes are worked out after the page
+  paints on a log of 20,000 events or more, as on the Event log. With start
+  and complete events, the step pairing reads the same times and the
+  medians sort a typed array: the loan applications 0.67 -> 0.29 s, the
+  million events 0.9 -> 0.22 s. Same figures.
+- "Download log as CSV" is written in slices with "Writing… N %" on the
+  button (`logCsvSlices`, parts of a few hundred cases for the Blob): the
+  million events' 95 MB froze the page for 1.4 s, now 0.17 s at most, the
+  file the same byte for byte. Small logs are written at once.
+- Headline figures fit their tiles: "1,057,687" ran into "9 activities" on
+  the Process map and the Event log. A figure now shrinks to its tile's
+  width (`--kpi-chars`, a container query), its line keeping its height so
+  the labels stay in line.
+
+Looked at, not changed: a Keep's 3.5 s and "Leave them out"'s 9.2 s are
+the server's mine of the filtered log; the full-shape traces an export
+loads are 1.37 GB and 9 s on the million events; the XES download is 580 MB
+(19 MB with gzip, 9.5 -> 14.7 s); the 120-step log opens its map with
+every activity and few paths (a black band; the map's own defaults, LM-B's
+area); the memory plan was left alone (no measured model of what a
+spaghetti log costs beyond its activities).
+
+Checks: vitest 11,388 incl. `tests/usability-lmc34.test.ts` (9: the
+compact body read in slices equals the whole read, other layouts left to
+it, unreadable and foreign cases refused, abort, the CSV byte for byte with
+its progress, Timing's durations, waits and step pairing, the figures'
+length); tsc clean. C++: `json_export.cpp`; `minera_server_traces_route_tests`
+and `minera_server_parameter_contract_tests` pass, the rest of ctest left to
+CI. Harness: `review-harness/round-lm-c34/round-lm-c34.tgz` (tabs.js: a
+page's long tasks and click lags; export.js: downloads; keepnet.js /
+clicknet.js: a filter's requests; prof.js: CPU profile of an action;
+find.js; heap.js; traces.sh: GET /api/traces bodies of one server binary to
+compare with another's; the LM-C33 generators).
+
+Ideas for LM-C35: the full-shape traces an export loads (1.37 GB on a
+million events: written by reference or streamed); the server's mine of a
+filtered log (a Keep re-mines); gzip on by default for a big log's XES
+download; the 120-step log's first map (fewer activities shown at first,
+with LM-B).
+
 Round LM-C33, the import/filter/statistics/export line after LM-C32 (run
 beside MA), walked with Playwright (Berlin time zone, German locale) on an
 order-to-cash CSV of 130,000 cases and 1,057,687 events with eight further

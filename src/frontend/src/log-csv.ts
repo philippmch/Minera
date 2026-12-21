@@ -6,6 +6,7 @@
 
 import { type Trace } from "./types";
 import { wallClockMs, type SheetCell, type SheetTable } from "./sheet-export";
+import { inChunks, wholly, type Slices } from "./slices";
 
 const FIXED = ["case_id", "activity", "timestamp", "resource", "lifecycle"] as const;
 
@@ -17,17 +18,22 @@ export function csvField(value: string | null | undefined): string {
 
 /** The columns of the log's table: the fixed ones the log has, then the event and the case attributes. */
 function logColumns(traces: readonly Trace[]) {
+  return wholly(logColumnSlices(traces));
+}
+
+function* logColumnSlices(traces: readonly Trace[]) {
   let resource = false, lifecycle = false;
   const eventKeys: string[] = [], seenEvent = new Set<string>(FIXED);
   const caseKeys: string[] = [], seenCase = new Set<string>();
-  for (const trace of traces) {
+  yield* inChunks(traces.length, (from, to) => { for (let c = from; c < to; c++) {
+    const trace = traces[c];
     for (const key of Object.keys(trace.attributes ?? {})) if (!seenCase.has(key)) {seenCase.add(key); caseKeys.push(key);}
     for (const event of trace.events) {
       resource ||= event.resource !== undefined;
       lifecycle ||= event.lifecycle !== undefined;
       for (const key of Object.keys(event.attributes ?? {})) if (!seenEvent.has(key)) {seenEvent.add(key); eventKeys.push(key);}
     }
-  }
+  } });
   // A case attribute named like a fixed or event column keeps its "case:" prefix, so no two columns share a name.
   const header = ["case_id", "activity", "timestamp", ...(resource ? ["resource"] : []), ...(lifecycle ? ["lifecycle"] : []),
     ...eventKeys, ...caseKeys.map((key) => `case:${key}`)];
@@ -36,20 +42,38 @@ function logColumns(traces: readonly Trace[]) {
 
 /** The cases as CSV text (with a header row and CRLF line ends, as spreadsheets write them). */
 export function logCsvText(traces: readonly Trace[], activityNames: readonly string[]): string {
-  const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces);
-  const lines = [header.map(csvField).join(",")];
-  for (const trace of traces) {
-    const caseCells = caseKeys.map((key) => csvField(trace.attributes?.[key]));
-    for (const event of trace.events) {
-      const row = [csvField(trace.case_id), csvField(activityNames[event.activity] ?? ""), csvField(event.timestamp)];
-      if (resource) row.push(csvField(event.resource));
-      if (lifecycle) row.push(csvField(event.lifecycle));
-      for (const key of eventKeys) row.push(csvField(event.attributes?.[key]));
-      row.push(...caseCells);
-      lines.push(row.join(","));
+  return wholly(logCsvSlices(traces, activityNames)).join("");
+}
+
+/**
+ * Round LM-C34: `logCsvText` in slices (see slices.ts), as the parts of the
+ * text, a few hundred cases each, for a Blob: a million events' CSV took one
+ * 1.4 s task in which the page could not be clicked. `progress` hears the
+ * share of the cases written, each whole percent.
+ */
+export function* logCsvSlices(traces: readonly Trace[], activityNames: readonly string[], progress?: (share: number) => void): Slices<string[]> {
+  const { resource, lifecycle, eventKeys, caseKeys, header } = yield* logColumnSlices(traces);
+  const parts = [header.map(csvField).join(",") + "\r\n"];
+  let percent = 0;
+  yield* inChunks(traces.length, (from, to) => {
+    const lines: string[] = [];
+    for (let c = from; c < to; c++) {
+      const trace = traces[c];
+      const caseCells = caseKeys.map((key) => csvField(trace.attributes?.[key]));
+      for (const event of trace.events) {
+        const row = [csvField(trace.case_id), csvField(activityNames[event.activity] ?? ""), csvField(event.timestamp)];
+        if (resource) row.push(csvField(event.resource));
+        if (lifecycle) row.push(csvField(event.lifecycle));
+        for (const key of eventKeys) row.push(csvField(event.attributes?.[key]));
+        row.push(...caseCells);
+        lines.push(row.join(","));
+      }
     }
-  }
-  return lines.join("\r\n") + "\r\n";
+    if (lines.length) parts.push(lines.join("\r\n") + "\r\n");
+    const now = Math.floor(to / traces.length * 100);
+    if (progress && now > percent) progress((percent = now) / 100);
+  });
+  return parts;
 }
 
 /** "receipt.xes" -> "receipt - filtered" when filters were applied, else "receipt"; a converted

@@ -6,6 +6,7 @@
 // which mixes the work of the next step into the wait before it.
 import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
+import { eventTimes } from "./attribute-breakdown";
 import { plannedColumnName } from "./csv-column-guess";
 
 /** Where a log's step start times come from. */
@@ -156,9 +157,11 @@ export interface StepInstance {
  */
 export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
   const steps: StepInstance[] = [];
+  // Round LM-C34: the case's times as the Event log read them (parsed once a case).
+  const times = eventTimes(trace);
   if (source.kind === "column") {
     trace.events.forEach((event, index) => {
-      const end = parseTime(event.timestamp);
+      const end = times[index];
       if (!Number.isFinite(end)) return;
       const raw = event.attributes?.[source.key];
       const start = raw ? parseStartTime(raw, source.dayFirst) : NaN;
@@ -168,7 +171,7 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
   } else {
     const open = new Map<number, Array<[number, number]>>();
     trace.events.forEach((event, index) => {
-      const time = parseTime(event.timestamp);
+      const time = times[index];
       if (!Number.isFinite(time)) return;
       const lifecycle = event.lifecycle ?? "complete";
       if (LIFECYCLE_START.test(lifecycle)) {
@@ -202,7 +205,8 @@ export interface StepTiming {
 
 const median = (values: number[]) => {
   if (!values.length) return NaN;
-  const sorted = [...values].sort((a, b) => a - b);
+  // Round LM-C34: a typed array sorts numbers several times faster than a compared copy.
+  const sorted = Float64Array.from(values).sort();
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.5 * sorted.length) - 1))];
 };
 

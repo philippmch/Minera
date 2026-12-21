@@ -405,15 +405,21 @@ body {
 
 .kpi {
   padding: 18px 20px 16px 0;
+  /* Round LM-C34: a figure shrinks to its tile ("1,057,687" ran into the next one). */
+  container-type: inline-size;
 }
 .kpi + .kpi { border-left: 1px solid var(--line); padding-left: 20px; }
 
 .kpi-value {
   font-family: var(--font-mono);
   font-size: clamp(22px, 3vw, 32px);
+  font-size: min(clamp(22px, 3vw, 32px), calc(100cqi / (var(--kpi-chars, 1) * 0.62)));
+  /* The line keeps its height, so a shrunk figure's label stays in line with the others. */
+  line-height: calc(clamp(22px, 3vw, 32px) * 1.45);
   font-weight: 500;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .kpi-label {

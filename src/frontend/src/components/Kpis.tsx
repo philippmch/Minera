@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 
 /** The overview figures of the unfiltered log, kept so a filtered view can be read against them. */
@@ -62,7 +63,7 @@ export function Kpis({ data, baseline }: { data: MineraExport; baseline?: KpiBas
     <section className="kpis reveal" aria-label={baseline ? "Log statistics, filtered" : "Log statistics"}>
       {items.map(([label, value, compare, title]) => (
         <div className="kpi" key={label} title={title}>
-          <div className="kpi-value">{value}</div>
+          <div className="kpi-value" style={{ "--kpi-chars": value.length } as CSSProperties}>{value}</div>
           <div className="kpi-label">{label}</div>
           {compare && <div className="kpi-compare">{compare}</div>}
         </div>

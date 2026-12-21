@@ -8,14 +8,14 @@ import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "..
 import { loadedTraces, useTraces } from "../mine-traces";
 import { clockText, clockZone, dataClock } from "../log-clock";
 import { caseEndingSlices } from "../open-cases";
-import { inChunks, known, SLICED_EVENTS } from "../slices";
+import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvText, logSheet } from "../log-csv";
+import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet } from "../log-csv";
 import { xlsxBlob } from "../sheet-export";
 import {
   type DfgExportOptions,
@@ -199,13 +199,23 @@ export function XesButton({ dataset, available = true, filtered = false }: { dat
 function CsvButton({ dataset, traces, activities, ready, filtered }: {
   dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean;
 }) {
+  // Round LM-C34: a big log's CSV is written in slices, the page answering meanwhile (a share from 0 to 1, null when idle).
+  const [progress, setProgress] = useState<number | null>(null);
+  const stop = useRef<AbortController | null>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const save = (parts: string[]) => downloadBlob(new Blob(parts, { type: "text/csv;charset=utf-8" }), `${exportBaseName(dataset, filtered)}.csv`);
   const download = () => {
-    const text = logCsvText(traces, activities);
-    downloadBlob(new Blob([text], { type: "text/csv;charset=utf-8" }), `${exportBaseName(dataset, filtered)}.csv`);
+    if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(wholly(logCsvSlices(traces, activities)));
+    const controller = new AbortController();
+    stop.current = controller;
+    setProgress(0);
+    inSlices(logCsvSlices(traces, activities, setProgress), controller.signal)
+      .then(save, (cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; })
+      .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
   return (
-    <button className="btn-ghost" onClick={download} disabled={!ready} title={ready ? "One row per event: case_id, activity, timestamp, resource and the other attributes" : "The cases are still loading"}>
-      Download log as CSV
+    <button className="btn-ghost" onClick={download} disabled={!ready || progress !== null} title={ready ? "One row per event: case_id, activity, timestamp, resource and the other attributes" : "The cases are still loading"}>
+      {progress !== null ? `Writing… ${Math.floor(progress * 100)} %` : "Download log as CSV"}
     </button>
   );
 }

@@ -2,6 +2,7 @@
 // log, so the Timing view answers before any setting is touched (round KP).
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
+import { eventTimes } from "./attribute-breakdown";
 
 /** Milliseconds since the epoch, or NaN; tolerates more than three fraction digits. */
 export function parseTime(text: string): number {
@@ -19,8 +20,8 @@ export function caseDurations(traces: readonly Trace[], measure: Measure = calen
   const out: CaseDuration[] = [];
   for (const trace of traces) {
     let first = Infinity, last = -Infinity;
-    for (const event of trace.events) {
-      const t = parseTime(event.timestamp);
+    // Round LM-C34: the case's times as the Event log read them (parsed once a case, 0.3 s on a million events).
+    for (const t of eventTimes(trace)) {
       if (!Number.isFinite(t)) continue;
       if (t < first) first = t;
       if (t > last) last = t;
@@ -135,8 +136,9 @@ export function traceWaits(data: MineraExport, traces: readonly Trace[], measure
   const pairs = new Map<string, {from: number; to: number; values: number[]}>();
   for (const trace of traces) {
     let previous: {activity: number; time: number} | null = null;
-    for (const event of trace.events) {
-      const time = parseTime(event.timestamp);
+    const times = eventTimes(trace);
+    for (let index = 0; index < times.length; index++) {
+      const event = trace.events[index], time = times[index];
       if (!Number.isFinite(time)) continue;
       if (previous) {
         const key = `${previous.activity}\u0000${event.activity}`;
@@ -150,7 +152,7 @@ export function traceWaits(data: MineraExport, traces: readonly Trace[], measure
   const rows = [...pairs.values()].map(entry => ({...entry, total: entry.values.reduce((a, b) => a + b, 0)}));
   const all = rows.reduce((sum, row) => sum + row.total, 0);
   return rows.filter(row => row.total > 0).map(row => {
-    const sorted = [...row.values].sort((a, b) => a - b), mid = sorted.length >> 1;
+    const sorted = Float64Array.from(row.values).sort(), mid = sorted.length >> 1;
     return {from: data.activities[row.from]?.name ?? "?", to: data.activities[row.to]?.name ?? "?", count: row.values.length,
       median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, mean: row.total / row.values.length, total: row.total, share: all > 0 ? row.total / all : 0};
   }).sort((a, b) => b.total - a.total || a.from.localeCompare(b.from)).slice(0, limit);

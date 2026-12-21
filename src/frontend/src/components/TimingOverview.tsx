@@ -3,7 +3,9 @@ import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
 import { clockText, clockZone, dataClock } from "../log-clock";
-import { caseEndings, caseEndWords } from "../open-cases";
+import { caseEndingSlices, caseEndings, caseEndWords } from "../open-cases";
+import { known, SLICED_EVENTS } from "../slices";
+import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
@@ -46,7 +48,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const summary = useMemo(() => summarizeDurations(durations), [durations]);
   // Round LM-C24: the cases the log's time frame cuts short or that stop early make "half the cases finish within" read short; say so here too.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
-  const endings = useMemo(() => load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null, [load.status, traces, activityNames, logSpan, schedule]);
+  // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
+  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
   const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations), [durations, schedule]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
   const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
@@ -81,7 +85,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       return whyText(steps ? startWaitReasons(traces, activityNames, from, to, steps.source, schedule?.measure) : pathWaitReasons(traces, activityNames, from, to, schedule?.measure));
     } } : undefined;
     return [
-      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings)),
+      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null))),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy),
     ];
