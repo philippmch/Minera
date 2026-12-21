@@ -17,7 +17,7 @@ import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShar
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
 import { ownColumnCount } from "./lookup-join";
-import { LogColumnsLine } from "./components/LogColumnsLine";
+import { LogColumnsLine, logExportNames, useCsvHeaderNames } from "./components/LogColumnsLine";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
 import {OriginalLabelSplittingWorkspace} from "./components/OriginalLabelSplittingWorkspace";
@@ -335,6 +335,9 @@ export default function App() {
   // The filters of the last applied re-mine (null for a fresh open), and a
   // serial that re-seeds the Filters bar when a notice applies filters.
   const [appliedFilters, setAppliedFilters] = useState<(FilterOptions & MinerOptions) | null>(null);
+  // Round LM-C53: the open table's own names for its case, activity, time and resource columns, for the log's downloads.
+  const sourceHeader = useCsvHeaderNames(source?.file, source?.options?.delimiter ?? source?.delimiter);
+  const exportNames = useMemo(() => logExportNames(sourceHeader, source?.options), [sourceHeader, source?.options]);
   // Round LM-C14: the filters of the log open before this one, offered on it.
   const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);
   const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean; filters?: FilterOptions & MinerOptions}>({serial: 0, removedLifecycles: []});
@@ -1761,7 +1764,7 @@ export default function App() {
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
             onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} onMergeValues={source ? mergeValues : undefined} onRenameValue={source ? renameValue : undefined}
-            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} />
+            caseRequest={caseRequest} onCaseShown={() => setCaseRequest(null)} onShowOverTime={showOverTime} columnNames={exportNames} />
         </main>
       )}
       {shownTab === "model" && (

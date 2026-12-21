@@ -8,7 +8,7 @@ import { copyText, tableTsv, xlsxBlob, type SheetTable } from "../sheet-export";
  * first one on the clipboard, Excel downloads every one as a sheet of one
  * workbook.
  */
-export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true }: {
+export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names }: {
   tables: () => SheetTable[];
   /** The workbook's file name, without ".xlsx". */
   file: string;
@@ -17,6 +17,8 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   disabled?: boolean;
   copy?: boolean;
   excel?: boolean;
+  /** Round LM-C53: the buttons' own words where "Copy" and "Excel" would be read as another export's. */
+  names?: { copy?: string; excel?: string };
 }) {
   const [state, setState] = useState<{ kind: "copied" | "error" | "busy"; text?: string } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -54,13 +56,13 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
       {copy && (
         <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doCopy()}
           title={`Copy ${label} to paste into Excel, Google Sheets or a report (every row, not only those shown)`}>
-          Copy
+          {names?.copy ?? "Copy"}
         </button>
       )}
       {excel && (
         <button type="button" className="btn-ghost" disabled={disabled || busy} onClick={() => void doExcel()}
           title={`Download ${label} as an Excel workbook (.xlsx): numbers as numbers, durations in hours`}>
-          {busy ? `Writing…${state?.text ? ` ${state.text}` : ""}` : "Excel"}
+          {busy ? `Writing…${state?.text ? ` ${state.text}` : ""}` : names?.excel ?? "Excel"}
         </button>
       )}
       {state?.kind === "copied" && <span className="table-export-note" role="status">{state.text}</span>}

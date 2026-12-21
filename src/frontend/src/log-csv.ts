@@ -40,11 +40,17 @@ export function csvField(value: string | null | undefined): string {
 }
 
 /** The columns of the log's table: the fixed ones the log has, then the event and the case attributes. */
-function logColumns(traces: readonly Trace[]) {
-  return wholly(logColumnSlices(traces));
+function logColumns(traces: readonly Trace[], names?: LogColumnNames | null) {
+  return wholly(logColumnSlices(traces, names));
 }
 
-function* logColumnSlices(traces: readonly Trace[]) {
+/**
+ * Round LM-C53: the log's own names for its fixed columns ("Ticket ID" for case_id), written in place of Minera's
+ * where given and not already a name of another column.
+ */
+export type LogColumnNames = Partial<Record<typeof FIXED[number], string>>;
+
+function* logColumnSlices(traces: readonly Trace[], names?: LogColumnNames | null) {
   let resource = false, lifecycle = false;
   const eventKeys: string[] = [], seenEvent = new Set<string>(FIXED);
   const caseKeys: string[] = [], seenCase = new Set<string>();
@@ -58,14 +64,18 @@ function* logColumnSlices(traces: readonly Trace[]) {
     }
   } });
   // A case attribute named like a fixed or event column keeps its "case:" prefix, so no two columns share a name.
-  const header = ["case_id", "activity", "timestamp", ...(resource ? ["resource"] : []), ...(lifecycle ? ["lifecycle"] : []),
+  const others = new Set([...eventKeys, ...caseKeys.map((key) => `case:${key}`)]);
+  const own = (fixed: typeof FIXED[number]) => { const name = names?.[fixed]; return name && !others.has(name) ? name : fixed; };
+  const header = [own("case_id"), own("activity"), own("timestamp"), ...(resource ? [own("resource")] : []), ...(lifecycle ? [own("lifecycle")] : []),
     ...eventKeys, ...caseKeys.map((key) => `case:${key}`)];
+  // Two fixed columns given one name (a table that read its resource from its case column) keep Minera's.
+  if (new Set(header).size !== header.length) return { resource, lifecycle, eventKeys, caseKeys, header: ["case_id", "activity", "timestamp", ...(resource ? ["resource"] : []), ...(lifecycle ? ["lifecycle"] : []), ...eventKeys, ...caseKeys.map((key) => `case:${key}`)] };
   return { resource, lifecycle, eventKeys, caseKeys, header };
 }
 
 /** The cases as CSV text (with a header row and CRLF line ends, as spreadsheets write them). */
-export function logCsvText(traces: readonly Trace[], activityNames: readonly string[]): string {
-  return wholly(logCsvSlices(traces, activityNames)).join("");
+export function logCsvText(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): string {
+  return wholly(logCsvSlices(traces, activityNames, undefined, names)).join("");
 }
 
 /**
@@ -74,8 +84,8 @@ export function logCsvText(traces: readonly Trace[], activityNames: readonly str
  * 1.4 s task in which the page could not be clicked. `progress` hears the
  * share of the cases written, each whole percent.
  */
-export function* logCsvSlices(traces: readonly Trace[], activityNames: readonly string[], progress?: (share: number) => void): Slices<string[]> {
-  const { resource, lifecycle, eventKeys, caseKeys, header } = yield* logColumnSlices(traces);
+export function* logCsvSlices(traces: readonly Trace[], activityNames: readonly string[], progress?: (share: number) => void, names?: LogColumnNames | null): Slices<string[]> {
+  const { resource, lifecycle, eventKeys, caseKeys, header } = yield* logColumnSlices(traces, names);
   const start = startCells(traces);
   const parts = [header.map(csvField).join(",") + "\r\n"];
   let percent = 0;
@@ -138,8 +148,8 @@ export function attributeCell(value: string | null | undefined): SheetCell {
  * columns: times as dates on the log's own clock (as the app lists them),
  * amounts as numbers, ids and names as text.
  */
-export function logSheet(traces: readonly Trace[], activityNames: readonly string[]): SheetTable {
-  const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces);
+export function logSheet(traces: readonly Trace[], activityNames: readonly string[], names?: LogColumnNames | null): SheetTable {
+  const { resource, lifecycle, eventKeys, caseKeys, header } = logColumns(traces, names);
   const start = startCells(traces);
   function* rows(): Generator<SheetCell[]> {
     for (const trace of traces) {

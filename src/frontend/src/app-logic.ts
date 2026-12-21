@@ -560,14 +560,14 @@ export function compareCaseIds(a: string, b: string): number {
 }
 /** The event-log case list in natural case-id order (C2 before C10); equal ids keep the log's order. Display only:
  * views that mirror a reference output keep the backend's order. */
-/** A case of the Event log view with its search text: id, activities and case attribute values, lower-cased. */
+/** A case of the Event log view with its search text: id, activities, case attribute values and (round LM-C53) its resources and event values, lower-cased. */
 export type CaseSearchRow<T> = { key: number; trace: T; text: string };
 
 /**
  * The cases sorted by id once, each with the text a search matches: its id, the names of its activities and its case
  * attribute values (round KT: sorting all cases on every keystroke took ~150 ms on 43k cases).
  */
-export function caseSearchIndex<T extends { case_id: string; events: ReadonlyArray<{ activity: number }>; attributes?: Record<string, string | null> }>(
+export function caseSearchIndex<T extends { case_id: string; events: ReadonlyArray<{ activity: number; resource?: string | null; attributes?: Record<string, string | null> | null }>; attributes?: Record<string, string | null> }>(
   traces: readonly T[], activityNames: readonly string[]): Array<CaseSearchRow<T>> {
   const lowered = activityNames.map(name => name.toLowerCase());
   return caseRowEntries(traces, "").map(({ key, trace }) => {
@@ -575,9 +575,26 @@ export function caseSearchIndex<T extends { case_id: string; events: ReadonlyArr
     const seen = new Set<number>();
     for (const event of trace.events) if (!seen.has(event.activity)) { seen.add(event.activity); parts.push(lowered[event.activity] ?? ""); }
     for (const value of Object.values(trace.attributes ?? {})) if (value) parts.push(value.toLowerCase());
+    // Round LM-C53: and who worked on it and the values of its events' columns (a CSV ticket's "VPN", written on
+    // each row, is an event value: searching for it found nothing). Long texts (comments) and times are left out,
+    // so the index stays small on a big log; each value once a case.
+    const values = new Set<string>();
+    for (const event of trace.events) {
+      if (event.resource) values.add(event.resource);
+      const attributes = event.attributes;
+      if (attributes) for (const name in attributes) {
+        const value = attributes[name];
+        if (value && value.length <= SEARCH_VALUE_LENGTH && !SEARCH_TIME.test(value)) values.add(value);
+      }
+    }
+    for (const value of values) parts.push(value.toLowerCase());
     return { key, trace, text: parts.join("\u0000") };
   });
 }
+/** Round LM-C53: event values longer than this (comments, descriptions) are not searched. */
+const SEARCH_VALUE_LENGTH = 60;
+/** Round LM-C53: an event value that is a date or a time ("2025-01-06 08:00", "03/21/2025 11:07 PM") is not searched. */
+const SEARCH_TIME = /^\d{1,4}[-./]\d{1,2}[-./]\d{1,4}(?:[T ]\d|$)/;
 
 /** The indexed cases whose id, activity or case attribute contains `query` (any case); ids first, then the rest. */
 export function searchCases<T extends { case_id: string }>(index: ReadonlyArray<CaseSearchRow<T>>, query: string): Array<CaseSearchRow<T>> {

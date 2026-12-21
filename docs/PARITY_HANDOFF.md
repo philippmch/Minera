@@ -17106,6 +17106,54 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C53, the import/filter/statistics/export line after LM-C52 (run
+beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
+4,000 and 40,000 tickets), LM-C39's German start/end exports (rueck.csv
+with "Startdatum;Startzeit;Enddatum;Endzeit", beginn_ende.csv), the tickets
+as an Excel workbook and with report footers ("(26842 rows affected)", a
+"Total" row, "Rows: 26,842"; these opened as before, the footers left out):
+
+- The Event log's search found a case by its id, its steps and its case
+  attributes only. A CSV ticket's category, priority or group is written on
+  each of its rows (an event column), so "VPN" or "Network" found nothing,
+  nor did a person's name. The search now also reads the case's resources
+  and its events' values, each once a case (values over 60 characters and
+  dates/times left out, so the index stays small): "VPN" finds 726 of 4,000
+  tickets (checked in Python), "Dan Evans" the tickets he worked on; 0.8 s
+  on 40,000 tickets.
+- Above the case list, the cases it shows come out as a table, one row per
+  case ("Copy cases", "Cases as Excel"): Case ID, Started, Ended (dates on
+  the log's own clock, from the first step's start where a start column
+  gives one), Duration (hours), Working hours when that is on, Events,
+  First step, Last step (by time), Path ("Ticket created → Triage → ..."),
+  Resources, Cut short (running at the start / end, stopped early) where any
+  is, then the case attributes and the event columns that hold one value per
+  case (Priority, Channel, Category; not Assignment Group, which changes
+  within a ticket). It follows the search and the order ("The 726 cases
+  found (longest first), one row each"); 7,132 VPN tickets of 40,000 in
+  0.4 s (`case-table.ts`). Durations checked against the CSV.
+- With a search, "Keep these cases" / "Leave them out" filter the cases it
+  found by id ("only cases found by “VPN” (7,132)"), and the search clears.
+- "Download log as CSV" / "as Excel" wrote Minera's column names (case_id,
+  timestamp, resource) in place of the file's ("Ticket ID", "Date",
+  "Agent"), so a filtered export shared with a colleague or loaded into a
+  report no longer matched its source. They now keep the names the table
+  was read with, joined date/time columns included ("Enddatum Endzeit"),
+  unless that name is another column's (`logExportNames`, LogColumnNames in
+  `log-csv.ts`). The downloaded CSV opens again with the same columns, cases
+  and time span (tickets, rueck.csv). XES and logs without a header keep
+  Minera's names.
+
+Checks: new `tests/usability-lmc53.test.ts` (11); vitest and tsc. No C++
+change. Harness: `review-harness/round-lm-c53/round-lm-c53.tgz` (walk53a.js
+FILE: search, table, Excel, Keep; dl53.js FILE: log download; open53.js
+FILE: open and print; data from LM-C50's gen50.py, LM-C39's gen39.py).
+
+Ideas for LM-C54: the case table's columns chosen (a column picker, step
+times as columns: "Resolved at"); the search by a column ("Category: VPN")
+and several words; the handover between groups as a column in Cases by
+attribute; a person's own waits per step in the map's details card.
+
 Round LM-C52, the import/filter/statistics/export line after LM-C51 (run
 beside MF), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 and 40,000 tickets; the 4,000 also as XES with org:group):

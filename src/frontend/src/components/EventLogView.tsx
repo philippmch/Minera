@@ -21,8 +21,10 @@ import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { shortWorking, useWorkingHours, workingSchedule, type WorkingSchedule } from "../working-hours";
 import { TraceLoadNote } from "./TraceLoadNote";
-import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet } from "../log-csv";
-import { xlsxBlob } from "../sheet-export";
+import { EXCEL_EVENT_LIMIT, exportBaseName, logCsvSlices, logSheet, type LogColumnNames } from "../log-csv";
+import { xlsxBlob, type SheetTable } from "../sheet-export";
+import { caseTable } from "../case-table";
+import { TableExport } from "./TableExport";
 import { type CaseRequest, ShowCaseOnChartContext } from "./CaseLink";
 import {
   type DfgExportOptions,
@@ -265,8 +267,8 @@ export function XesButton({ dataset, available = true, filtered = false, events 
 
 // The open log (after its filters) as CSV, built from the cases this view
 // loaded: spreadsheets and most process-mining tools read it.
-function CsvButton({ dataset, traces, activities, ready, filtered }: {
-  dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean;
+function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
+  dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean; names?: LogColumnNames | null;
 }) {
   // Round LM-C34: a big log's CSV is written in slices, the page answering meanwhile (a share from 0 to 1, null when idle).
   const [progress, setProgress] = useState<number | null>(null);
@@ -274,27 +276,32 @@ function CsvButton({ dataset, traces, activities, ready, filtered }: {
   useEffect(() => () => stop.current?.abort(), []);
   const save = (parts: string[]) => downloadBlob(new Blob(parts, { type: "text/csv;charset=utf-8" }), `${exportBaseName(dataset, filtered)}.csv`);
   const download = () => {
-    if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(wholly(logCsvSlices(traces, activities)));
+    if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(wholly(logCsvSlices(traces, activities, undefined, names)));
     const controller = new AbortController();
     stop.current = controller;
     setProgress(0);
-    inSlices(logCsvSlices(traces, activities, setProgress), controller.signal)
+    inSlices(logCsvSlices(traces, activities, setProgress, names), controller.signal)
       .then(save, (cause: unknown) => { if (!(cause instanceof SlicesStopped)) throw cause; })
       .finally(() => { if (stop.current === controller) { stop.current = null; setProgress(null); } });
   };
   return (
-    <button className="btn-ghost" onClick={download} disabled={!ready || progress !== null} title={ready ? "One row per event: case_id, activity, timestamp, resource and the other attributes" : "The cases are still loading"}>
+    <button className="btn-ghost" onClick={download} disabled={!ready || progress !== null} title={ready ? `One row per event: ${exportColumnsText(names)} and the other columns` : "The cases are still loading"}>
       {progress !== null ? `Writing… ${Math.floor(progress * 100)} %` : "Download log as CSV"}
     </button>
   );
+}
+
+/** Round LM-C53: the fixed columns a download writes, by the log's own names where it had them. */
+function exportColumnsText(names?: LogColumnNames | null): string {
+  return [names?.case_id ?? "case_id", names?.activity ?? "activity", names?.timestamp ?? "timestamp", names?.resource ?? "resource"].join(", ");
 }
 
 // Round LM-C13: the open log as an Excel workbook. Opening the CSV in Excel
 // splits it on semicolons in German, French or Dutch settings (one column of
 // text) and reads ids like "00123" as numbers; the workbook has its columns,
 // dates and numbers already typed.
-function ExcelButton({ dataset, traces, activities, ready, filtered, events }: {
-  dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean; events: number;
+function ExcelButton({ dataset, traces, activities, ready, filtered, events, names }: {
+  dataset: string; traces: readonly Trace[]; activities: readonly string[]; ready: boolean; filtered: boolean; events: number; names?: LogColumnNames | null;
 }) {
   // Round LM-C14: how far the workbook is (a share from 0 to 1), null when idle.
   const [progress, setProgress] = useState<number | null>(null);
@@ -308,7 +315,7 @@ function ExcelButton({ dataset, traces, activities, ready, filtered, events }: {
     stop.current = controller;
     setProgress(0);
     setError(null);
-    xlsxBlob([logSheet(traces, activities)], {
+    xlsxBlob([logSheet(traces, activities, names)], {
       signal: controller.signal,
       onProgress: ({ rows, total }) => setProgress(total ? Math.min(1, rows / total) : 0),
     })
@@ -479,12 +486,47 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
   );
 }
 
+/** Round LM-C53: a file name part from a search ("VPN" stays, "a/b" -> "a-b"). */
+function fileSafe(text: string): string {
+  return text.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 40).trim();
+}
+
+/**
+ * Round LM-C53: above the case list, the cases it shows as a table (Copy / Excel, one row per case), and with a
+ * search, Keep the cases it found or Leave them out.
+ */
+function CaseTableLine({ shown, total, query, order, busy, tables, file, onFilter }: {
+  shown: readonly unknown[]; total: number; query: string; order: CaseOrder; busy: boolean;
+  tables: () => SheetTable[]; file: string; onFilter?: (keep: boolean) => void;
+}) {
+  const count = shown.length, all = !query || count === total;
+  const ordered = order === "log" ? "" : ` (${CASE_ORDERS.find((entry) => entry.value === order)?.label.toLowerCase()})`;
+  const what = all ? `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`}` : `${count === 1 ? "The case" : `The ${numberFormat.format(count)} cases`} found`;
+  return (
+    <div className="case-table-line">
+      <span title="One row per case: start, end, duration, events, first and last step, path, resources and the columns with one value per case">{what}{ordered}, one row each:</span>
+      <TableExport tables={tables} file={file} label={`${all ? "the cases" : `the ${numberFormat.format(count)} cases found`}, one row per case`}
+        names={{ copy: "Copy cases", excel: "Cases as Excel" }} />
+      {!all && onFilter && (
+        <>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(true)}
+            title={`Keep only the ${numberFormat.format(count)} cases with “${query}” (a filter you can remove)`}>Keep these cases</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(false)}
+            title={`Leave out the ${numberFormat.format(count)} cases with “${query}” (a filter you can remove)`}>Leave them out</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 // /api/xes and /api/dfg export the backend's cached log, which belongs to this analysis only while its source is live.
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps, onMergeResources, onMergeValues, onRenameValue, caseRequest = null, onCaseShown, onShowOverTime, columnNames }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C53: the log's own names for its case, activity, time and resource columns, for its CSV and Excel downloads. */
+  columnNames?: LogColumnNames | null;
   /** Round LM-C50: Work over time split by a column of Cases by attribute (one value alone when given). */
   onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
   /** Round LM-C49: a case asked for from another view (a click on its id): shown alone and open, until "Show all cases". */
@@ -634,16 +676,16 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
             ` · ${formatTimestamp(timeSpan.min, dateOnly, wholeMinutes)} — ${formatTimestamp(timeSpan.max, dateOnly, wholeMinutes)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
-        <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} />
-        <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} />
+        <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} names={columnNames} />
+        <ExcelButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} events={data.event_count} names={columnNames} />
         <XesButton dataset={data.dataset} available={available} filtered={logFiltered} events={data.event_count} startSource={startSource} />
         <DfgButton dataset={data.dataset} available={available} filtered={logFiltered} />
         {!available && <p className="export-note" id={EXPORT_NOTE_ID}>Exports are unavailable: {UNAVAILABLE_EXPORT}</p>}
         <input
           className="case-search"
           type="search"
-          placeholder="Find cases by ID, activity or attribute…"
-          aria-label="Find cases by ID, activity or case attribute"
+          placeholder="Find cases by ID, activity, resource or value…"
+          aria-label="Find cases by ID, activity, resource or a column's value"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -657,6 +699,19 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </select>
       </div>
       {waiting && <TraceLoadNote load={load} cases={data.trace_count} />}
+      {/* Round LM-C53: the cases shown as a table (one row per case), and Keep / Leave out the cases a search found. */}
+      {load.status === "ready" && !pinned && filtered.length > 0 && (
+        <CaseTableLine shown={filtered} total={traces.length} query={deferredQuery.trim()} order={order} busy={busy}
+          tables={() => [caseTable(filtered.map((row) => row.trace), { activities: activityNames, clock, startSource, measure: working?.schedule.measure, endings: runningIds })]}
+          file={`${fileBase ?? exportBaseName(data.dataset, logFiltered)} - cases${deferredQuery.trim() ? ` with ${fileSafe(deferredQuery.trim())}` : ""}`}
+          onFilter={onFilterAttribute ? (keep) => {
+            const ids = filtered.map((row) => row.trace.case_id), text = `cases found by “${deferredQuery.trim()}”`;
+            onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } });
+            // The filter holds them now: the search would only repeat it (or, after Leave them out, find none).
+            setQuery("");
+            setLimit(PAGE_SIZE);
+          } : undefined} />
+      )}
       {pinned && !waiting && (
         <div className="case-pinned" role="status">
           <span>{pinnedRows?.length
@@ -690,7 +745,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         </button>
       )}
       {filtered.length === 0 && !waiting && !pinned && (
-        <div className="case-empty">No case has “{deferredQuery.trim()}” in its ID, activities or case attributes.</div>
+        <div className="case-empty">No case has “{deferredQuery.trim()}” in its ID, activities, resources or values.</div>
       )}
     </section>
     </>

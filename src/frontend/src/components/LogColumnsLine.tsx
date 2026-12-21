@@ -6,6 +6,7 @@ import { findStartSource } from "../step-durations";
 import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } from "../app-logic";
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
 import { isXesName, wideLogText } from "../own-columns";
+import type { LogColumnNames } from "../log-csv";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -30,25 +31,52 @@ export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, st
   return parts.length ? `Read with ${parts.join(", ").replace(/, ([^,]*)$/, " and $1")}.` : "";
 }
 
+/** The column names of a delimited text file's header (null while read, or for another kind of file). */
+export function useCsvHeaderNames(file: File | null | undefined, delimiter: string | undefined): string[] | null {
+  const [names, setNames] = useState<string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    setNames(null);
+    if (!file || !isDelimitedTextName(file.name)) return;
+    void file.slice(0, 1 << 16).text().then(sample => {
+      const header = csvHeaderLine(sample);
+      if (live && header) setNames(csvHeaderNames(header, delimiter ?? delimiterForFile(file.name) ?? ","));
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, [file, delimiter]);
+  return names;
+}
+
+/**
+ * Round LM-C53: the names the log's own table gave its case, activity, time, resource and lifecycle columns
+ * ("Ticket ID", "Date", "Agent"), for the downloads of the log: they came back as "case_id", "timestamp" and
+ * "resource", so a filtered export shared with a colleague or loaded into a report no longer matched its source.
+ * Null where the table named none of them otherwise.
+ */
+export function logExportNames(names: readonly string[] | null, options: Partial<MineOptions> | undefined): LogColumnNames | null {
+  if (!names || names.length < 2) return null;
+  const roles = logColumnRoles(names, options);
+  const fixed: Record<CsvPickerRole, keyof LogColumnNames> = { caseColumn: "case_id", activityColumn: "activity", timestampColumn: "timestamp", resourceColumn: "resource", lifecycleColumn: "lifecycle" };
+  const out: LogColumnNames = {};
+  const taken = new Set<string>();
+  for (const role of CSV_PICKER_ROLES) {
+    const name = roles[role.key];
+    if (!name || taken.has(name) || name === fixed[role.key]) continue;
+    taken.add(name);
+    out[fixed[role.key]] = name;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 export function LogColumnsLine({ file, options, onChange, data, onChooseKept }: {
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
   /** Round LM-C32: a wide table of many events offers to leave out columns (see wideLogText). */
   onChooseKept?: () => void;
 }) {
-  const [names, setNames] = useState<string[] | null>(null);
+  const names = useCsvHeaderNames(file, options?.delimiter);
   // The Event log loads the cases anyway; their start column (the Timing view's step durations) is named too.
   const traces = loadedTraces(useTraces(data ?? NO_DATA, Boolean(data)));
   const start = useMemo(() => { const found = findStartSource(traces); return found?.kind === "column" ? found.key : null; }, [traces]);
-  useEffect(() => {
-    let live = true;
-    setNames(null);
-    if (!isDelimitedTextName(file.name)) return;
-    void file.slice(0, 1 << 16).text().then(sample => {
-      const header = csvHeaderLine(sample);
-      if (live && header) setNames(csvHeaderNames(header, options?.delimiter ?? delimiterForFile(file.name) ?? ","));
-    }).catch(() => undefined);
-    return () => { live = false; };
-  }, [file, options?.delimiter]);
   // Round LM-C33: an XES log's attributes too (its own and its traces', each held for every event), by the log's
   // attribute statistics: an XES log has no header line to name them.
   if (isXesName(file.name)) {
