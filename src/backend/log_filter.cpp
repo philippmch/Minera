@@ -1328,6 +1328,40 @@ EventLog rename_steps(EventLog log, const std::vector<std::pair<std::string, std
   return log;
 }
 
+// Round LM-C44: each event whose resource is a key of `renames` takes its
+// value ("huber" and "Huber " both "Huber"), the typed resource cell becoming
+// that text as a renamed step's does; one lookup per event, no chains.
+EventLog rename_resources(EventLog log, const std::vector<std::pair<std::string, std::string>>& renames) {
+  std::unordered_map<std::string, std::string> names;
+  for (const auto& [from, to] : renames) {
+    if (from.empty() || to.empty())
+      throw std::invalid_argument("rename_resources: a resource's old and new name must not be empty");
+    if (!names.emplace(from, to).second)
+      throw std::invalid_argument("rename_resources: \"" + from + "\" is named twice");
+  }
+  for (auto& trace : log.traces) {
+    for (auto& event : trace.events) {
+      if (!event.has_resource() || event.resource_state == FirstClassAttributeState::kNull) continue;
+      const auto found = names.find(event.resource);
+      if (found == names.end() || found->second == event.resource) continue;
+      event.resource = found->second;
+      event.resource_state = FirstClassAttributeState::kPresent;
+      if (!event.resource_attribute) continue;
+      auto& selected = *event.resource_attribute;
+      selected.value = event.resource;
+      selected.is_null = false;
+      selected.container = AttributeContainerKind::kScalar;
+      selected.children.clear();
+      selected.scalar_wrapper = false;
+      selected.scalar_children_list = false;
+      if (selected.kind != AttributeKind::kString && selected.kind != AttributeKind::kId)
+        selected.kind = AttributeKind::kString;
+      selected.typed_value = std::monostate{};
+    }
+  }
+  return log;
+}
+
 namespace {
 
 // `owned` is `input` when the caller gave the log up (or null): a trace that
@@ -1342,6 +1376,9 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   if (!options.rename_activities.empty())
     sampled = owned && !sampled ? rename_steps(std::move(*owned), options.rename_activities)
                                 : rename_steps(sampled ? std::move(*sampled) : input, options.rename_activities);
+  if (!options.rename_resources.empty())
+    sampled = owned && !sampled ? rename_resources(std::move(*owned), options.rename_resources)
+                                : rename_resources(sampled ? std::move(*sampled) : input, options.rename_resources);
   const EventLog& log = sampled ? *sampled : input;
   EventLog* const movable_log = sampled ? &*sampled : owned;
   const auto keep = to_set(options.keep_activities);

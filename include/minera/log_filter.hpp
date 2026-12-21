@@ -401,6 +401,11 @@ struct LogFilterOptions {
   // is refused.
   std::vector<std::pair<std::string, std::string>> rename_activities;
 
+  // Round LM-C44: resources given another name, as (from, to) pairs, the
+  // same way ("huber" and "Huber " named "Huber" are one person). Runs right
+  // after the step renames; events without a resource are left alone.
+  std::vector<std::pair<std::string, std::string>> rename_resources;
+
   // Optional seeded sampling (pm4py.sample_cases / sample_events, see
   // minera/sampling.hpp). It runs before every other filter, on the log as
   // imported, so a seeded request reproduces the reference call on the
@@ -447,7 +452,8 @@ struct LogFilterOptions {
            attribute_value_repetition.has_value() ||
            consecutive_activity_grouping.has_value() ||
            timestamp_case_grouping.has_value() || sampling.has_value() ||
-           activity_with_lifecycle || !rename_activities.empty();
+           activity_with_lifecycle || !rename_activities.empty() ||
+           !rename_resources.empty();
   }
 };
 

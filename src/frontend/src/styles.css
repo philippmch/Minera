@@ -3021,3 +3021,9 @@ td.attribute-breakdown-more-common { font-weight: 600; }
 .step-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .step-rename-row select, .step-rename-row input { min-width: 180px; max-width: 320px; }
 .step-rename-row .filters-chip-note { flex-basis: 100%; }
+/* Round LM-C44: a name's "Rename…" in the Resources and Timing tables shows on the row under the pointer (always on touch). */
+.lookalike-steps-note p strong { margin-right: 0; }
+.timing-rename-toggle { font-size: 11px; padding: 1px 6px; margin-left: 8px; opacity: 0; transition: opacity 0.12s; }
+tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-rename-toggle[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) { .timing-rename-toggle { opacity: 1; } }
+.timing-rename-row td { padding-top: 4px; padding-bottom: 8px; }

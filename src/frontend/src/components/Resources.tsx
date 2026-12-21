@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
@@ -6,6 +6,8 @@ import { sessionResourceKey } from "../social-network-options";
 import { Advanced } from "./ui";
 import { TableExport } from "./TableExport";
 import { handoverTable, resourceTable } from "../stat-tables";
+import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
+import type { LookalikeSteps } from "../step-names";
 
 // Role discovery, resource profiles, local diagnostics and the attribute
 // network: every option exposed, so it starts folded below the overview.
@@ -21,13 +23,20 @@ function OrganizationalAnalysis({ data, available, mining }: { data: MineraExpor
 // handed from one resource to the next (the handover-of-work social network).
 const SHOWN = 15;
 
-export function Resources({ data, available = false, mining = false, fileBase }: { data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string }) {
+export function Resources({ data, available = false, mining = false, fileBase, onMergeResources, onRenameResource }: {
+  data: MineraExport; available?: boolean; mining?: boolean; fileBase?: string;
+  /** Round LM-C44: merge resources written in more than one way ("Huber", "huber"), as the filters' renames do. */
+  onMergeResources?: (groups: LookalikeSteps[]) => void;
+  /** Round LM-C44: give a resource another name, or another resource's name to merge the two ("Schulz" into "Anna Schulz"). */
+  onRenameResource?: (name: string, to: string) => void;
+}) {
   const network = data.resources;
   // Long lists hid the social network below them (receipt.xes: 48 people,
   // 286 handovers): the first rows show, the rest on demand. Work a person
   // passes to themselves is not a handover to anyone, so it is left out
   // unless asked for.
   const [allResources, setAllResources] = useState(false), [allHandovers, setAllHandovers] = useState(false), [withSelf, setWithSelf] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
   if (!network || network.resources.length === 0) {
     return (
       <div className="layout-resources"><section className="panel map-panel reveal resources-empty">
@@ -67,6 +76,8 @@ export function Resources({ data, available = false, mining = false, fileBase }:
           </span>
           {fileBase !== undefined && <TableExport file={`${fileBase} - resources`} label="every resource with its events (the workbook also lists the handovers)" tables={() => [resourceTable(data), handoverTable(data, withSelf)]} />}
         </div>
+        <LookalikeStepsNote kind="resource" activities={resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={mining}
+          where="This table and the handovers below" />
         <table className="activity-table">
           <thead>
             <tr>
@@ -77,8 +88,10 @@ export function Resources({ data, available = false, mining = false, fileBase }:
           </thead>
           <tbody>
             {(allResources ? resources : resources.slice(0, SHOWN)).map((resource) => (
-              <tr key={resource.name}>
-                <td>{resource.name}</td>
+              <Fragment key={resource.name}><tr>
+                <td>{resource.name}{onRenameResource && <button type="button" className="btn-ghost timing-rename-toggle" disabled={mining} aria-expanded={renaming === resource.name}
+                  aria-label={`Rename or merge “${resource.name}”`} title="Give the resource another name, or another resource's name to merge the two (every view and download then uses it)"
+                  onClick={() => setRenaming(renaming === resource.name ? null : resource.name)}>Rename…</button>}</td>
                 <td className="num">{numberFormat.format(resource.event_count)}</td>
                 <td className="bar-col">
                   <div className="freq-bar">
@@ -90,6 +103,9 @@ export function Resources({ data, available = false, mining = false, fileBase }:
                   </div>
                 </td>
               </tr>
+              {onRenameResource && renaming === resource.name && <tr className="timing-rename-row"><td colSpan={3}><StepRenameAction name={resource.name} names={resources.map((other) => other.name)} busy={mining} startOpen
+                onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onRenameResource(resource.name, to); }} /></td></tr>}
+              </Fragment>
             ))}
           </tbody>
         </table>

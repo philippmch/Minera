@@ -101,6 +101,9 @@ export function describeFilters(filters: FilterOptions): string[] {
   // Round LM-C43: steps given another name ("“Reminder 1”, “Reminder 2” merged as “Reminder”").
   const renamed = renamesPhrase(f.renameActivities);
   if (renamed) phrases.push(renamed);
+  // Round LM-C44: resources the same way ("“huber”, “Huber ” merged as “Huber”").
+  const people = renamesPhrase(f.renameResources, "resources");
+  if (people) phrases.push(people);
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} in ${f.caseAttributeValuesText}`
       : `only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);

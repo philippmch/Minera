@@ -15,6 +15,8 @@ import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
 import { TableExport } from "./TableExport";
 import { PathWhy, StepWhy } from "./PathWhy";
+import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
+import type { LookalikeSteps } from "../step-names";
 import { pathWaitReasons, startWaitReasons, stepDurationReasons, type PathWaitReason } from "../path-reasons";
 
 /** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
@@ -24,8 +26,10 @@ import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables"
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** Case durations and the steps where cases wait longest, shown on open. */
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
+  /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
+  onMergeSteps?: (groups: LookalikeSteps[]) => void;
   /** Round LM-C24: keep or leave out cases by id (the cases cut short or stopping early). */
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   /** The first and last time (ms) of the log as opened. */
@@ -63,7 +67,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C26: what a wait depends on, as a click on the path tells on the Process map. Round LM-C27: also with
   // step starts (the waits then run from one step's end to the next one's start), and for a step's own duration.
   const [why, setWhy] = useState<string | null>(null);
+  // Round LM-C44: the step whose row shows "Rename or merge" (a step's name from here, as from its card on the map).
+  const [renaming, setRenaming] = useState<string | null>(null);
   const canWhy = load.status === "ready" && traces.length > 0;
+  const columns = canWhy ? 6 : 5;
   // Round LM-C10: keep a band's cases, measured as these bands measure them.
   // Round LM-C42: with a start column too, as the app has the filter count from each case's first step start since
   // LM-C41 (LM-C39 kept the band's cases by id: 50,000 ids sent for a band of 100,000 orders, and no bounds to edit).
@@ -112,13 +119,17 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
     </>}
+    {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>
       <p className="query-intro">From the start of a step to its end ({startText(steps.source)}), ranked by the time all cases together spend on it. {busyText(steps.busyShare)}</p>
       <div className="query-table-wrap"><table className="activity-table timing-step-durations"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Share of all work</th>{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{steps.durations.map(d => { const key = `step\u0000${d.activity}`; return <Fragment key={key}>
-          <tr><td>{d.activity}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td>
+          <tr><td>{d.activity}{onFilter && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy} aria-expanded={renaming === d.activity} aria-label={`Rename or merge “${d.activity}”`}
+            title="Give the step another name, or another step's name to merge the two (every view and download then uses it)" onClick={() => setRenaming(renaming === d.activity ? null : d.activity)}>Rename…</button>}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td>
             {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} aria-label={why === key ? `Hide why “${d.activity}” takes long` : `Why “${d.activity}” takes long`} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button></td>}</tr>
+          {onFilter && renaming === d.activity && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction key={d.activity} name={d.activity} names={activityNames} busy={busy} startOpen
+            onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onFilter({ kind: "rename", name: d.activity, to }); }} /></td></tr>}
           {canWhy && why === key && <tr className="timing-why-row"><td colSpan={6}><StepWhy cases={{ data, logSpan }} step={d.activity} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy}
             emptyText={`Nothing stands out: “${d.activity}” takes about as long whichever steps came before, whoever does it and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></div>
@@ -150,3 +161,4 @@ function busyText(share: number): string {
   if (percent >= 100) return "Some step is being worked on for nearly all of the time cases are open.";
   return `Some step is being worked on for ${percent === 0 ? "under 1" : percent}% of the time cases are open; the rest is waiting.`;
 }
+

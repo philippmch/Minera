@@ -343,6 +343,9 @@ export interface FilterOptions extends LtlFilterOptions {
   /** Round LM-C43: steps given another name, as [old name, new name] pairs; two steps given one name merge into one
    * ("Reminder 1" and "Reminder 2" named "Reminder"). Applied before every other filter, so those use the new names. */
   renameActivities?: [string, string][];
+  /** Round LM-C44: resources given another name the same way ("huber" and "Huber " named "Huber"), applied right
+   * after the step renames, so the resource filters and the Resources view use the new names. */
+  renameResources?: [string, string][];
   startActivities?: string[];
   endActivities?: string[];
   startActivitiesPositive?: boolean;
@@ -844,6 +847,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
     add("remove_lifecycles_json", JSON.stringify(options.removeLifecycles));
   if (options.activityWithLifecycle) add("activity_with_lifecycle", "true");
   if (options.renameActivities?.length) add("rename_activities_json", JSON.stringify(options.renameActivities));
+  if (options.renameResources?.length) add("rename_resources_json", JSON.stringify(options.renameResources));
   if (options.startActivities?.length) {
     add("start_activities_json", JSON.stringify(options.startActivities));
     if (options.startActivitiesPositive !== undefined)

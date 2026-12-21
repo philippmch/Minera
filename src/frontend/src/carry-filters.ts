@@ -40,7 +40,8 @@ const quoted = (values: readonly string[]) => values.map((value) => `“${value}
 export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string }): CarriedFiltersOffer {
   const f = carried.filters;
   // Round LM-C43: the other filters name the steps as they read after the renames; the renames name the log's own.
-  const activities = new Set(renamedSteps(log.activities, f.renameActivities)), resources = new Set(log.resources);
+  // Round LM-C44: resources the same way.
+  const activities = new Set(renamedSteps(log.activities, f.renameActivities)), resources = new Set(renamedSteps(log.resources, f.renameResources));
   const unknownActivities = new Set<string>(), unknownResources = new Set<string>();
   let keepsNothing = false;
   const named = [
@@ -55,6 +56,7 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   if (!f.activityWithLifecycle && log.activities.length)
     for (const name of named) if (name && !activities.has(name)) unknownActivities.add(name);
   if (log.resources.length) for (const name of [...(f.removeResources ?? []), ...(f.keepResources ?? [])]) if (!resources.has(name)) unknownResources.add(name);
+  if (log.resources.length) for (const [from] of f.renameResources ?? []) if (!log.resources.includes(from)) unknownResources.add(from);
   if (!f.activityWithLifecycle && log.activities.length && f.keepActivities?.length && f.keepActivities.every((name) => !activities.has(name))) keepsNothing = true;
   if (log.resources.length && f.keepResources?.length && f.keepResources.every((name) => !resources.has(name))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.startActivities?.length && f.startActivitiesPositive !== false && f.startActivities.every((name) => !activities.has(name))) keepsNothing = true;

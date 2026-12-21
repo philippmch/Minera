@@ -16919,6 +16919,62 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C44, the import/filter/statistics/export line after LM-C43 (run
+beside MD), walked with Playwright on LM-C39's "Auftrag;Tätigkeit;Beginn;Ende;
+Bearbeiter" made messy (messy44.py: "Prüfung" written three ways as in
+LM-C43; 96 "huber" and 38 "Huber " beside 1,643 "Huber", 86 "KAYA" beside
+1,835 "Kaya", 65 "Schulz, Anna" beside 578 "Anna Schulz" and 1,314
+"Schulz"), as CSV and as XES:
+
+- Resources can be renamed or merged as steps are (LM-C43). Real logs write
+  one person several ways, and the Resources view, the handover network and
+  the resource filters counted each spelling as someone else. The server
+  takes `rename_resources_json` ([old, new] pairs,
+  `LogFilterOptions::rename_resources`, applied in `filter_event_log` right
+  after the step renames, so the resource filters, the views and the
+  downloads see the new names; an event without a resource stays without
+  one; the typed XES resource cell becomes the text under its own key; no
+  chains; a name listed twice or an empty name refused with 400; the step
+  and resource pairs share one parser in `request_params.cpp`). The Filters
+  form has "Rename or merge resources" rows below the resource chips (the
+  same component as the steps', `StepRenameFields kind="resource"`), the
+  chips show the names after the renames, the summary says "“huber”,
+  “Huber ” merged as “Huber”", carried filters check resource names after
+  the renames.
+- The Resources view and the Event log say when resources look like one
+  written differently: as steps are compared, and with the words in any
+  order (`resourceSpelling`: "Schulz, Anna" and "Anna Schulz" are one,
+  "User_1" and "user 1" too, "User 1" and "User 2" not): "3 resources seem
+  to be written in more than one way: “Huber” (1,643), “huber” (96),
+  “Huber ” (38); “Kaya” (1,835), “KAYA” (86); “Anna Schulz” (578), “Schulz,
+  Anna” (65)" with "Merge each" (2.6 s re-mine on 2,000 orders; Huber 1,777,
+  Kaya 1,921, Anna Schulz 643 after it, as the CSV counts). A resource's row
+  has "Rename…" (shown on the row under the pointer, always on touch) to
+  name it anew or merge it into another the spelling test cannot see
+  ("Schulz" into "Anna Schulz": 1,957).
+- A step can be renamed or merged from Timing's step table too ("Rename…"
+  on its row, the same action as the map's card; "Pruefung" into "Prüfung"
+  re-mined in 2.7 s, 1,958 times), and Timing says steps written in more
+  than one way above that table with "Merge them", since its step and wait
+  tables split them as the map does.
+- The lookalike notes no longer put a space before their colon.
+
+Checks: new `minera_review_lmc44_tests` (renames, merges, events without a
+resource, keep/remove on the new names, a moved log, a swap, steps and
+resources together, the typed cell, the refusals, the request and its
+messages) and `minera_server_review_lmc44_tests` (the app's request on a
+CSV with a resource column: merged counts, keep and drop on the new name,
+both renames, the XES download, four refusals); new
+`tests/usability-lmc44.test.ts`. CSV and XES downloads after the merges
+checked against the source counts. Harness:
+`review-harness/round-lm-c44/round-lm-c44.tgz` (messy44.py, toxes.py,
+walk44.js: the notes, Merge, Timing's rename, the form, the CSV download;
+walk44b.js: the XES log, a row's merge, the XES download).
+
+Ideas for LM-C45: lookalike values of other columns (a "Region" with
+"Nord" and "nord") in Cases by attribute, merged the same way; a resource
+filter from the Resources table (Keep / Leave out on a row).
+
 Round LM-C43, the import/filter/statistics/export line after LM-C42 (run
 beside MD), walked with Playwright on LM-C39's "Auftrag;Tätigkeit;Beginn;Ende"
 made messy (128 "Pruefung" and 35 "prüfung " beside 1,837 "Prüfung";

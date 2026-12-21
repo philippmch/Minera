@@ -781,7 +781,7 @@ function BusinessHoursNote({value, enabled}: {value: string; enabled: boolean}) 
 // compounds and every setting can always be widened again.
 export function Filters({
   activities: baseActivities,
-  resources,
+  resources: baseResources,
   lifecycles,
   attributes,
   caseAttributes,
@@ -909,6 +909,9 @@ export function Filters({
   // Round LM-C43: steps given another name; every list below offers the names as they read after them.
   const [renames, setRenames] = useState<[string, string][]>([]);
   const activities = useMemo(() => renamedSteps(baseActivities, renames), [baseActivities, renames]);
+  // Round LM-C44: resources given another name the same way ("huber" as "Huber"); the chips offer the new names.
+  const [resourceRenames, setResourceRenames] = useState<[string, string][]>([]);
+  const resources = useMemo(() => renamedSteps(baseResources, resourceRenames), [baseResources, resourceRenames]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1632,6 +1635,7 @@ export function Filters({
         removeLifecycleList.length > 0 ? removeLifecycleList : undefined,
       activityWithLifecycle: activityWithLifecycle || undefined,
       renameActivities: cleanRenames(renames).length ? cleanRenames(renames) : undefined,
+      renameResources: cleanRenames(resourceRenames).length ? cleanRenames(resourceRenames) : undefined,
       // Typed on the log's clock; sent with its offset there (round LM-C3).
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
@@ -2036,6 +2040,7 @@ export function Filters({
     setRemovedLifecycles(new Set());
     setActivityWithLifecycle(false);
     setRenames([]);
+    setResourceRenames([]);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2104,6 +2109,7 @@ export function Filters({
     if (seed.removedLifecycles) setRemovedLifecycles(new Set(seed.removedLifecycles));
     if (seed.activityWithLifecycle !== undefined) setActivityWithLifecycle(seed.activityWithLifecycle);
     if (seed.renameActivities !== undefined) setRenames(seed.renameActivities);
+    if (seed.renameResources !== undefined) setResourceRenames(seed.renameResources);
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
@@ -2754,6 +2760,8 @@ export function Filters({
               <FilterChips names={resources} dropped={(name) => removedResources.has(name)} onToggle={toggleResource} noun="resources" />
             </div>
           )}
+
+          <StepRenameFields kind="resource" base={baseResources} renames={resourceRenames} onChange={setResourceRenames} />
 
           {lifecycles.length > 0 && (
             <div className="filters-activities">

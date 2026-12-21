@@ -1,5 +1,5 @@
 import { describeFilters } from "./filter-summary";
-import { mergeLookalikes, type LookalikeSteps } from "./step-names";
+import { mergeLookalikes, renameShownStep, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
 import { breakdownFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
@@ -937,6 +937,20 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
+  // Round LM-C44: resources written in more than one way ("Huber", "huber", "Huber, Anna" beside "Anna Huber"), the same way.
+  const mergeResources = (groups: LookalikeSteps[]) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameResources: mergeLookalikes(appliedFilters?.renameResources, source.resources, groups)};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
+  // Round LM-C44: one resource named anew from the Resources view, or merged into another ("Schulz" into "Anna Schulz").
+  const renameResource = (name: string, to: string) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameResources: renameShownStep(appliedFilters?.renameResources, source.resources, name, to)};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
   // A log whose transitions are statuses (BPIC 2013) offers steps named by
   // activity and status instead.
   const statusState = source && !stepsState ? lifecycleStatusState(source.lifecycles, appliedFilters) : null;
@@ -1656,7 +1670,7 @@ export default function App() {
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
-            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} />
+            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} onMergeResources={source ? mergeResources : undefined} />
         </main>
       )}
       {shownTab === "model" && (
@@ -1683,7 +1697,7 @@ export default function App() {
           <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
         </main>
       )}
-      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} fileBase={tableFileBase}
+      {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
         logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
@@ -1713,7 +1727,7 @@ export default function App() {
       )}
       {shownTab === "resources" && (
         <main className="layout-log">
-          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} />
+          <Resources key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} fileBase={tableFileBase} onMergeResources={source ? mergeResources : undefined} onRenameResource={source ? renameResource : undefined} />
         </main>
       )}
       {shownTab === "embeddings" && (
