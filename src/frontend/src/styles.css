@@ -2322,6 +2322,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 /* Round LM-C58: the change history's "Keep them at each step". */
 .csv-carry-toggle { display: flex; align-items: center; gap: 8px; min-height: 33px; font-size: 14px; }
 .filters-field .csv-carry-toggle input { width: auto; padding: 0; }
+/* Round LM-C59: the date columns read as steps, ticked in one row under the roles. */
+.csv-milestone-steps { flex-basis: 100%; }
+.csv-milestone-list { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 
 .filters-field input,
 .filters-field select {

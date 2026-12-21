@@ -2,6 +2,7 @@ import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
+import {milestoneColumns} from "./csv-milestones";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
@@ -189,6 +190,8 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
 export function csvNeedsColumnChoice(names: readonly string[], rows: readonly string[][] = []): boolean {
   if (names.length < 2) return false;
   if (unresolvedCsvRoles(names).length > 0) return true;
+  // Round LM-C59: one row per case with a date for each milestone opens with each date read as a step.
+  if (milestoneColumns(names, rows)) return true;
   const split = splitDateTimeColumns(names, rows), timestamp = suggestCsvColumns(names).timestampColumn;
   return split !== null && timestamp !== undefined && [split.date, split.time, split.start?.date, split.start?.time].includes(timestamp);
 }

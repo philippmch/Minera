@@ -28,6 +28,11 @@ export interface ActivityJoin {
   /** Only the rows whose `first` is this value (one field of a change history), with `second` alone as the activity. */
   only?: string;
   /**
+   * Round LM-C59: with `only`, the changes of these fields read too, each as the field and its new value ("assignee:
+   * carla"; a field of more than WIDE_FIELD values as "assignee changed"): a status with the reassignments between.
+   */
+  also?: string[];
+  /**
    * Round LM-C58: a change history read as every field: a field with more than WIDE_FIELD different new values (a
    * description, a summary, a due date) is read as "description changed" rather than one step per value.
    */
@@ -130,6 +135,7 @@ export function withJoinedActivity(text: string, delimiter: string, join: Activi
   const first = at(join.first), second = at(join.second);
   const carried = history?.fields ?? [];
   const only = join.only?.trim();
+  const also = new Set(only === undefined ? [] : join.also ?? []);
   // Round LM-C58: one field read alone leaves out its field column (the same name on every row) and its new values
   // (the activity now): both came back as columns of their own in Cases by attribute.
   const shown = (values: string[]) => only === undefined ? values : values.filter((_, index) => index !== first && index !== second);
@@ -140,8 +146,9 @@ export function withJoinedActivity(text: string, delimiter: string, join: Activi
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
     const here = row++;
-    if (only !== undefined && (values[first] ?? "").trim() !== only) continue;
-    const activity = only !== undefined ? (values[second] ?? "").trim()
+    const name = (values[first] ?? "").trim();
+    if (only !== undefined && name !== only && !also.has(name)) continue;
+    const activity = only !== undefined ? name === only ? (values[second] ?? "").trim() : wide?.has(name) ? `${name} changed` : joinedActivity(name, values[second] ?? "", join.separator)
       : wide?.has((values[first] ?? "").trim()) ? `${(values[first] ?? "").trim()} changed`
       : joinedActivity(values[first] ?? "", values[second] ?? "", join.separator);
     while (values.length < header.length) values.push("");
@@ -159,16 +166,14 @@ export function withJoinedActivity(text: string, delimiter: string, join: Activi
 
 /** The file with the joined activity column (see withJoinedActivity), rewritten in pieces; with `carry`, read twice. */
 export async function fileWithJoinedActivity(file: File, delimiter: string, join: ActivityJoin): Promise<File> {
-  if (join.only === undefined && join.history) {
-    const wide = await wideFields(file, delimiter, join);
-    return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, undefined, 0, undefined, wide));
-  }
-  if (join.only === undefined || !join.carry) return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join));
+  // Every field, or (round LM-C59) one field with others beside it: a field of many values reads as "field changed".
+  const wide = join.history && (join.only === undefined || join.also?.length) ? await wideFields(file, delimiter, join) : undefined;
+  if (join.only === undefined || !join.carry) return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, undefined, 0, undefined, wide));
   const history = new FieldHistory(join);
   await forEachPieceOf(file, (text) => history.read(text, delimiter));
   history.settle();
   let row = 0;
-  return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, history, row, (next) => { row = next; }));
+  return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, history, row, (next) => { row = next; }, wide));
 }
 
 /** Round LM-C58: a field with more different new values than this reads as "field changed" when every field is read. */
@@ -372,6 +377,10 @@ export class FieldHistory {
 
 /** What the picker says of the activity taken from two columns. */
 export function activityJoinText(join: ActivityJoin, changeLog: boolean): string {
+  if (join.only !== undefined && join.also?.length) {
+    const others = join.also.map((name) => `“${name}”`).join(", ").replace(/, ([^,]*)$/, " and $1");
+    return `The changes of “${join.only}” are read as steps (its new values, “${join.second}”), and those of ${others} beside them as the field and its new value (“${join.also[0]}${join.separator}…”; a field of more than ${WIDE_FIELD} different values as “${join.also[0]} changed”).`;
+  }
   if (join.only !== undefined) return join.carry ? `Only the changes of “${join.only}” are read as steps: its new values (“${join.second}”).`
     : `Only the changes of “${join.only}” are read: its new values (“${join.second}”) are the steps, the changes of other fields left out.`;
   if (changeLog) return `Each change is read as the field and its new value together (“${join.first}${join.separator}${join.second}”, such as “status: Done”), in a new column “${join.name}”; a field with more than ${WIDE_FIELD} different values (a description, a summary, a date) as the field alone (“description changed”).`;
@@ -393,7 +402,9 @@ export function carriedFieldsText(fields: readonly string[], only: string): stri
 export interface JoinedFileChoice {
   file: File;
   roles: Record<string, string | undefined>;
-  join: { second: string; only?: string; carry?: boolean };
+  join?: { second: string; only?: string; carry?: boolean; also?: string[] };
+  /** Round LM-C59: a table of one row per case read with these date columns as steps. */
+  steps?: string[];
 }
 const joinedFiles = new WeakMap<File, JoinedFileChoice>();
 

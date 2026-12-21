@@ -17365,6 +17365,76 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C59, the import/filter/statistics/export line after LM-C58 (run
+beside MH), walked with Playwright on tables kept by hand or exported from
+trackers (gen59.py: a Jira issue export of 2,000 issues with "Created,
+Updated, Last Viewed, Resolved, Due Date" in Jira's own "09/Feb/25 12:04
+AM", an order list "Order ID, Order Date, Approval Date, Ship Date,
+Delivery Date, Invoice Date, Planned Delivery" as CSV and as an Excel
+workbook, a German "Auftragsnr;Bestelldatum;Freigabe am;Versanddatum;
+Lieferdatum" with dotted dates, an order's lines with "Created on, Ship
+date, Billing date" per line) and LM-C58's change history, every count
+checked in Python (h59check.py):
+
+- A table of one row per case with a date for each milestone opened as
+  one event a case (its "Status" at its "Created", or did not open
+  without the picker): no map, no durations. The picker now sees one (an
+  id-like column that never repeats and none repeating in runs, two date
+  columns or more that could be steps, no column named as the activity;
+  `milestoneColumns` in `csv-milestones.ts`), opens on "each date column
+  ticked below" as the activity and "the date of each step" as the
+  timestamp, and lists the date columns to tick ("Steps from"). A date
+  that says when the row last changed or was viewed ("Updated", "Last
+  Viewed", "sys_updated_on", "Last Modified Date", "Geändert am") or a
+  plan ("Due Date", "Planned Delivery") is unticked and kept as a column,
+  so Cases by attribute still reads it as a due date. The file is
+  rewritten in the browser as one row per step (`withMilestoneSteps`): the
+  column's name the step, its date the time, a case's steps in time order
+  (a tie, or a date that does not read, in the columns' order), the step
+  columns left out and the others on every step. Jira: 2,000 cases, 3,603
+  events (Resolved 1,603), median case 4.7 days (Python 114.0 h), "Cases
+  take longer with Priority Low 8.4d / Issue Type Bug 7.6d". Orders: 9,316
+  events, 8 variants (1,424 / 231 / 164 / 96 as Python), median 9.0 days
+  (216 h); the workbook the same; the German table 1,000 cases, 3,895
+  events. The columns line says "Read with case from “Issue key” and
+  resource from “Assignee”; the steps are the dates in “Created” and
+  “Resolved”." and "Choose other columns" goes back to the table as picked
+  with its ticks (`rememberJoinedFile` with `steps`).
+- Any table with two date columns that could be steps offers them the
+  same way without picking them (`dateStepColumns`): an order's lines,
+  whose case repeats, read each step at each date once a case (an order's
+  shared "Created on" once, each line's own "Ship date"): 1,500 orders,
+  6,597 events, Ship date 2,642, Billing date 2,455 (Python the same).
+- Cases by attribute read Jira's due dates ("20/Feb/25") as text: 171
+  values, no "met or missed". Dates with the month by name ("20/Feb/25",
+  "20-Feb-2025", "20 February 2025 09:30", "Feb 20, 2025", AM/PM times)
+  are dates there now (`DATE`, `namedMonthDate`, `dateMonth`, `dateWall`):
+  by month, and "1,025 cases ended by it, 173 after it" (Python 1,025 /
+  173).
+- LM-C58's idea: a change history read for one field can read other
+  fields' changes beside it ("With the changes of", `ActivityJoin.also`):
+  status with the assignee's changes as "assignee: carla.m" (more than 20
+  values: "assignee changed"), the other fields still carried. LM-C58's
+  history: 8,568 events, In Progress 2,034, "assignee: ana.silva" 264,
+  ben.ko 250, carla.m 233, dev.patel 228, eli.wong 265, finn.berg 260
+  (Python the same); "Choose other columns" keeps the ticks.
+
+Checks: new `tests/usability-lmc59.test.ts` (10: Jira, orders, German,
+ServiceNow, Salesforce, event logs left alone, an order's lines, the
+columns line, named-month due dates, status with assignee changes). A
+scan of the repository's 64 CSV files and earlier rounds' logs found no
+other table read as milestones. Frontend only. Harness:
+`review-harness/round-lm-c59/round-lm-c59.tgz` (gen59.py OUT N,
+h59check.py FILE DELIM CASE "STEP|STEP", walk59.js FILE (TAG, AGAIN=1),
+walk59b.js FILE (a chip's view), walk59c.js FILE (date columns picked by
+hand), walk59d.js FILE (status with assignee changes)).
+
+Ideas for LM-C60: an open issue's current "Status" as its last step
+(a case with "Created" only and Status "In Progress"); a one-row-per-case
+table whose resource differs per step ("Reporter" for Created, "Assignee"
+for Resolved); step names from column names ("opened_at" read as
+"Opened"); the server lead from LM-C58 stays with the server line.
+
 Round LM-C58, the import/filter/statistics/export line after LM-C57 (run
 beside MH), walked with Playwright on change histories of 1,500 issues
 (gen58.py: Jira's "Issue Key, Changed By, Changed At, Field, From, To" in

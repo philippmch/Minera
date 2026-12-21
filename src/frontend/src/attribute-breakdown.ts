@@ -84,7 +84,22 @@ export interface BreakdownOptions {
 
 /** Values listed per column; the rest are counted in one line. */
 export const BREAKDOWN_VALUES = 25;
-const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?: \d{1,2}:\d{2})?)/u;
+const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?: \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
+
+/** Round LM-C59: the month names dates are written with ("20/Feb/25" as Jira writes a due date, "Feb 20, 2025"). */
+const MONTH_ABBREVIATIONS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Round LM-C59: a date with its month by name ("20/Feb/25", "20-Feb-2025 10:00", "20 February 2025", "Feb 20, 2025"), and what follows it. */
+function namedMonthDate(value: string): { year: number; month: number; day: number; rest: string } | null {
+  const dayFirst = /^(\d{1,2})[-/ ]([a-z]{3})[a-z]*\.?[-/ ](\d{4}|\d{2})\b(.*)$/iu.exec(value);
+  const monthFirst = dayFirst ? null : /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})\b(.*)$/iu.exec(value);
+  if (!dayFirst && !monthFirst) return null;
+  const [day, name, yearText, rest] = dayFirst ? [dayFirst[1], dayFirst[2], dayFirst[3], dayFirst[4]] : [monthFirst![2], monthFirst![1], monthFirst![3], monthFirst![4]];
+  const month = MONTH_ABBREVIATIONS.indexOf(name.toLowerCase()) + 1;
+  if (!month) return null;
+  const year = Number(yearText) + (yearText.length === 2 ? (Number(yearText) < 70 ? 2000 : 1900) : 0);
+  return { year, month, day: Number(day), rest: rest.replace(/^,/u, "") };
+}
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u;
 
 const median = (sorted: ArrayLike<number>) => sorted.length === 0 ? null
@@ -524,7 +539,10 @@ export function dateMonth(text: string, dayFirst = false): { year: number; month
     return month >= 1 && month <= 12 ? { year: Number(match[1]), month } : null;
   }
   match = /^(\d{1,2})([./])(\d{1,2})\2(\d{2,4})\b/u.exec(value);
-  if (!match) return null;
+  if (!match) {
+    const named = namedMonthDate(value);
+    return named ? { year: named.year, month: named.month } : null;
+  }
   const first = Number(match[1]), second = Number(match[3]);
   const month = match[2] === "." || dayFirst ? second : first;
   let year = Number(match[4]);
@@ -607,19 +625,23 @@ export function dateWall(text: string, dayFirst = false): number | null {
   if (match) { year = Number(match[1]); month = Number(match[2]); day = Number(match[3]); rest = match[4]; }
   else {
     match = /^(\d{1,2})([./])(\d{1,2})\2(\d{2,4})(.*)$/u.exec(value);
-    if (!match) return null;
-    const first = Number(match[1]), second = Number(match[3]);
-    const dayFirstHere = match[2] === "." || dayFirst;
-    month = dayFirstHere ? second : first; day = dayFirstHere ? first : second;
-    year = Number(match[4]);
-    if (match[4].length === 2) year += year < 70 ? 2000 : 1900;
-    rest = match[5];
+    const named = match ? null : namedMonthDate(value);
+    if (named) ({ year, month, day, rest } = named);
+    else if (match) {
+      const first = Number(match[1]), second = Number(match[3]);
+      const dayFirstHere = match[2] === "." || dayFirst;
+      month = dayFirstHere ? second : first; day = dayFirstHere ? first : second;
+      year = Number(match[4]);
+      if (match[4].length === 2) year += year < 70 ? 2000 : 1900;
+      rest = match[5];
+    } else return null;
   }
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  const time = /^[T ](\d{1,2}):(\d{2})(?::(\d{2}))?/u.exec(rest);
+  const time = /^[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap])\.?m\.?)?/iu.exec(rest);
   if (!time) return Date.UTC(year, month - 1, day + 1) - 1;
   // Midnight written out ("2024-03-14 00:00") is how many exports write a date alone.
-  const [hours, minutes, seconds] = [Number(time[1]), Number(time[2]), Number(time[3] ?? 0)];
+  const hour = Number(time[1]);
+  const [hours, minutes, seconds] = [time[4] ? hour % 12 + (/p/iu.test(time[4]) ? 12 : 0) : hour, Number(time[2]), Number(time[3] ?? 0)];
   if (hours === 0 && minutes === 0 && seconds === 0) return Date.UTC(year, month - 1, day + 1) - 1;
   return Date.UTC(year, month - 1, day, hours, minutes, seconds);
 }
