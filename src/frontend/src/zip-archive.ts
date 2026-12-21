@@ -84,9 +84,9 @@ interface Named { path: string; name: string; size: number; }
 const isClutter = (entry: Named) =>
   /(^|\/)__MACOSX\//.test(entry.path) || entry.name.startsWith(".") || /^(thumbs\.db|desktop\.ini)$/i.test(entry.name);
 
-const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|parquet|xes|xes\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz)$/i;
+const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */
-const MAYBE_LOG = /\.(txt|json|xml|db|gz)$/i;
+const MAYBE_LOG = /\.(txt|json|xml|db|gz|html?|mht|mhtml)$/i;
 const MODEL = /\.(pnml|bpmn|ptml)$/i;
 
 /** The archive's logs, largest first; files that are only maybe logs when it holds no plain log. */
@@ -163,7 +163,7 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
 
 /** Round LM-C29: a table log (CSV, TSV, Excel, Parquet), as opposed to XES or object-centric. */
 export const isTableLogName = (name: string): boolean => kindOf(name) === "table";
-const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|parquet)$/i.test(name) ? "table" : /\.xes(\.gz)?$/i.test(name) ? "xes" : "other";
+const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
 const partKey = (name: string) => name.toLowerCase().replace(/\d+/g, "#");
 /** Logs all of one kind (tables or XES), which open together as one log. */

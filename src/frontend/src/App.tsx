@@ -1,3 +1,4 @@
+import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
 import {fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
@@ -690,6 +691,14 @@ export default function App() {
       const preamble = sample === null ? null : withoutPreamble(file, sample, file.size > 1 << 16);
       if (preamble) {
         file = opened = keepLeftOutColumns(file, preamble.file);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
+      // Round LM-C63: a case written on the first of its rows only is read on all of them.
+      const filledDown = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithFilledDown(file, sample, file.size > 1 << 16);
+      if (!accepts()) return;
+      if (filledDown) {
+        file = opened = keepLeftOutColumns(file, filledDown);
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
@@ -1672,6 +1681,9 @@ export default function App() {
             lists or maps, which have no one value per event; save them as text columns to keep them.
           </p>
         </div>
+      )}
+      {source && !mining && shownTab === "log" && filledDownColumns(source.file).length > 0 && (
+        <div className="lifecycle-steps-notice" role="status"><p>{filledDownText(filledDownColumns(source.file))}</p></div>
       )}
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.

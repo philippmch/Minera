@@ -8,11 +8,16 @@
 import { archiveLogFiles, isZipName } from "./zip-archive";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { xlsxTable } from "./xlsx-table";
+import { entryText, sheetsTable, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
+import { isCompoundHead, xlsSheets } from "./xls-sheets";
+import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
+import { ruledListFile } from "./ruled-text";
+import { isMxmlHead, mxmlLogFile } from "./mxml-log";
+import { keepFilledDown } from "./csv-filled-down";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { isJsonRecordsName, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
-export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "as_is";
+export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "mxml" | "as_is";
 
 /** How an opened file reaches the backend, decided by its extension. */
 export function openedFileRoute(name: string): OpenedFileRoute {
@@ -21,6 +26,8 @@ export function openedFileRoute(name: string): OpenedFileRoute {
   if (/\.sqlite3?$/i.test(name)) return "ocel_sqlite";
   if (/\.(csv|tsv)\.gz$/i.test(name)) return "gzip_table";
   if (/\.(json|jsonl|ndjson)\.gz$/i.test(name)) return "gzip_json";
+  if (/\.mxml\.gz$/i.test(name)) return "gzip_mxml";
+  if (/\.mxml$/i.test(name)) return "mxml";
   return "as_is";
 }
 
@@ -99,8 +106,8 @@ export function isOcelCsvHeader(head: string): boolean {
 
 /** Why a file cannot be opened as a log, for files people often try (spreadsheets, models, documents); null otherwise. */
 export function unsupportedLogFileMessage(name: string): string | null {
-  if (/\.(xlsb|xls|ods|numbers)$/i.test(name))
-    return "this spreadsheet format cannot be opened directly (Excel .xlsx can). Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
+  if (/\.(xlsb|numbers)$/i.test(name))
+    return "this spreadsheet format cannot be opened directly (.xlsx, .xls and .ods can). Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
   if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
   if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg)$/i.test(name))
@@ -164,6 +171,43 @@ export function utf16Order(head: Uint8Array): "utf-16le" | "utf-16be" | null {
   return null;
 }
 
+/** Round LM-C63: files read as a workbook, told by their name; what they hold is told by their first bytes. */
+const WORKBOOK_NAME = /\.(xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml)$/i;
+const isZipHead = (head: Uint8Array) => head[0] === 0x50 && head[1] === 0x4b && head[2] === 3 && head[3] === 4;
+const isWorkbookBytes = (head: Uint8Array) => isZipHead(head) || isCompoundHead(head);
+
+/** The sheets of a workbook in whatever format it is under its name (".xls" is often a web page's table), or null for plain text. */
+async function sheetsOf(data: ArrayBuffer): Promise<{ sheets: WorkbookSheet[]; page: boolean } | null> {
+  const bytes = new Uint8Array(data);
+  if (isCompoundHead(bytes)) return { sheets: xlsSheets(bytes), page: false };
+  if (isZipHead(bytes)) {
+    const entries = zipEntries(bytes), content = entries.get("content.xml");
+    if (entries.has("xl/workbook.bin")) throw new Error("this spreadsheet format (Excel binary, .xlsb) cannot be opened directly. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
+    return { sheets: content && !entries.has("xl/workbook.xml") ? openDocumentSheets(await entryText(bytes, content)) : await workbookSheets(data), page: false };
+  }
+  const kind = markupKind(new TextDecoder("latin1").decode(bytes.subarray(0, 1 << 14)));
+  if (!kind) return null;
+  const sheets = markupSheets(bytes, kind);
+  if (!sheets.length) throw new Error("this web page holds no table. Open the file the log was exported to (Excel, CSV or XES).");
+  return { sheets, page: kind !== "spreadsheetml" };
+}
+
+/** Text saved under a workbook's name (SAP and many web applications write tabs between fields as ".xls"), as a table. */
+async function textWorkbook(file: File): Promise<File> {
+  const text = await utf8TableFile(file), head = await text.slice(0, 1 << 16).text();
+  if (!head.split(/\r?\n/).slice(0, 20).some((line) => /[\t,;|]/.test(line)) || head.includes("\0")) throw new Error(/\.xls[xm]$/i.test(file.name)
+    ? "the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file."
+    : "the file is not a workbook Minera can read. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
+  const tabs = head.split(/\r?\n/).slice(0, 20).filter((line) => line.includes("\t")).length;
+  return new File([text], `${file.name}.${tabs ? "tsv" : "csv"}`, { type: tabs ? "text/tab-separated-values" : "text/csv", lastModified: file.lastModified });
+}
+
+/** A text table as opened: UTF-8, and a list drawn with bars and dashes (SAP's "unconverted" lists) as a plain CSV. */
+async function textTable(file: File, signal?: AbortSignal): Promise<File> {
+  const text = await utf8TableFile(file);
+  return await ruledListFile(text, signal) ?? text;
+}
+
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
   const unsupported = unsupportedLogFileMessage(file.name);
@@ -182,15 +226,20 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   // on a missing case column (".db" read as CSV).
   if (route === "as_is" && /\.xml$/i.test(file.name) && isOcelXmlHead(await file.slice(0, 1 << 16).text())) route = "ocel_xml";
   if (route === "as_is" && !/\.(csv|tsv|txt|xes|json|xlsx|xlsm|gz)$/i.test(file.name) &&
-      isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
-  if (/\.(xlsx|xlsm)$/i.test(file.name)) {
+      !WORKBOOK_NAME.test(file.name) && isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
+  // Round LM-C63: a workbook or web page saved or renamed as ".csv" is told by its first bytes.
+  const tableName = /\.(csv|tsv|txt)$/i.test(file.name);
+  const head = tableName ? new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer()) : null;
+  if (WORKBOOK_NAME.test(file.name) || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
     // The sheet with the log (round LM-C12: not just the first sheet with data), as the CSV it would be saved as.
-    const table = await xlsxTable(await file.arrayBuffer(), sheetPicks.get(file));
+    const found = await sheetsOf(await file.arrayBuffer());
     signal?.throwIfAborted();
+    if (!found) return textTable(await textWorkbook(file), signal);
+    const table = sheetsTable(found.sheets, sheetPicks.get(file));
     const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups });
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(found.page ? { page: true } : {}) });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -210,6 +259,9 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const name = file.name.replace(/\.gz$/i, "");
     return openableLogFile(await gunzipFile(file, name, "application/json", signal), signal);
   }
+  // Round LM-C63: MXML, the log format before XES, under its own name or as ".xml".
+  if (route === "gzip_mxml") return mxmlLogFile(await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "application/xml", signal));
+  if (route === "mxml" || route === "as_is" && /\.xml$/i.test(file.name) && isMxmlHead(await file.slice(0, 1 << 16).text())) return mxmlLogFile(file);
   if (route === "ocel_xml" || route === "ocel_sqlite" || route === "ocel_csv") {
     const format = route === "ocel_sqlite" ? "sqlite" : route === "ocel_csv" ? "csv" : ocelXmlFormat(await file.slice(0, 1 << 16).text());
     const run = await requestOcelIo({ ...defaultOcelIo("import"), format }, file, undefined, signal);
@@ -224,7 +276,7 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     if (table) return table;
     if (/\.(jsonl|ndjson)$/i.test(file.name)) throw new Error("this file holds no JSON records (one object a line). Open a CSV, XES or OCEL file, or JSON Lines with one event a line.");
   }
-  return /\.(csv|tsv|txt)$/i.test(file.name) ? utf8TableFile(file) : file;
+  return tableName ? textTable(file, signal) : file;
 }
 
 const leftOut = new WeakMap<File, string[]>();
@@ -240,6 +292,8 @@ export interface WorkbookNote {
   picked: boolean;
   /** Round LM-C29: sheets whose columns were added to the events. */
   lookups?: LookupInfo;
+  /** Round LM-C63: a web page (often named ".xls"): its tables are named as such. */
+  page?: boolean;
 }
 const workbookNotes = new WeakMap<File, WorkbookNote>();
 const sheetPicks = new WeakMap<File, string>();
@@ -259,13 +313,14 @@ const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows ==
 
 /** "Opened the sheet “Events” of report.xlsx (1,200 rows). Its other sheet: “Info” (4 rows)." */
 export function workbookNoteText(note: WorkbookNote): string {
+  const kind = note.page ? "table" : "sheet";
   const opened = note.opened.length > 1
-    ? `Opened the sheets ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
-    : `Opened the sheet ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
+    ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
+    : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
   const added = note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "";
   if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
-  return `${opened}${added} ${note.others.length === 1 ? "Its other sheet" : "Its other sheets"}: ${others}.`;
+  return `${opened}${added} ${note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;
 }
 
 /** Round LM-C5: a file rewritten from an opened one (its times made readable) names the same left-out columns. */
@@ -278,6 +333,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   if (sheets) workbookNotes.set(to, sheets);
   // Round LM-C28: and where in a JSON file its records were.
   keepJsonTableNote(from, to);
+  // Round LM-C63: and the columns filled down.
+  keepFilledDown(from, to);
   return to;
 }
 
@@ -294,7 +351,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm)\.csv$/i, ".$1");
+export const shownLogName = (name: string): string => name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

@@ -11,7 +11,7 @@ interface ZipEntry { name: string; method: number; compressed: number; offset: n
 const u16 = (bytes: Uint8Array, at: number) => bytes[at] | (bytes[at + 1] << 8);
 const u32 = (bytes: Uint8Array, at: number) => (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
 
-function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
+export function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
   let end = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 65535); at--)
     if (u32(bytes, at) === 0x06054b50) { end = at; break; }
@@ -30,7 +30,7 @@ function zipEntries(bytes: Uint8Array): Map<string, ZipEntry> {
   return entries;
 }
 
-async function entryText(bytes: Uint8Array, entry: ZipEntry): Promise<string> {
+export async function entryText(bytes: Uint8Array, entry: ZipEntry): Promise<string> {
   const local = entry.offset;
   if (u32(bytes, local) !== 0x04034b50) throw new Error("the workbook is damaged. Save the sheet as CSV (UTF-8) and open that file.");
   const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
@@ -63,7 +63,7 @@ const runsText = (xml: string) => {
   return text;
 };
 
-const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57]);
+export const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 30, 36, 45, 46, 47, 50, 57]);
 /** Whether a number format shows a date or time (quoted text and [colour] sections aside). */
 export function isDateFormat(code: string): boolean {
   const bare = code.replace(/"[^"]*"/g, "").replace(/\\./g, "").replace(/\[[^\]]*\]/g, "");
@@ -230,7 +230,11 @@ export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]
  * visible sheet that has the same header; `sheet` opens that sheet alone.
  */
 export async function xlsxTable(data: ArrayBuffer, sheet?: string): Promise<WorkbookTable> {
-  const all = await workbookSheets(data);
+  return sheetsTable(await workbookSheets(data), sheet);
+}
+
+/** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
+export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): WorkbookTable {
   const withData = all.filter((candidate) => filled(candidate.rows).length >= 2);
   if (!withData.length) throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
   let chosen: WorkbookSheet[];

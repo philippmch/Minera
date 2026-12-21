@@ -10,6 +10,7 @@ import { withoutPreamble } from "./csv-preamble";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
+import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { openableLogFile } from "./opened-log-file";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 
@@ -54,7 +55,7 @@ export function orderedFiles(files: readonly File[]): File[] {
 /** "orders_2024-01.csv" and two more make "orders_2024-01 and 2 more.csv" (".xes" for XES logs). */
 export function combinedName(files: readonly File[]): string {
   const first = files[0].name;
-  const xes = files.every(file => /\.xes(?:\.gz)?$/i.test(file.name));
+  const xes = files.every(file => /\.(?:xes|mxml)(?:\.gz)?$/i.test(file.name));
   const base = first.replace(/\.(?:csv|tsv|txt)\.gz$|\.xes\.gz$|\.[^.]+$/i, "");
   return `${base} and ${files.length - 1} more${xes ? ".xes" : /\.tsv(?:\.gz)?$/i.test(first) ? ".tsv" : ".csv"}`;
 }
@@ -87,6 +88,17 @@ function columnsDiffer(first: {name: string; names: string[]}, other: {name: str
 }
 
 /**
+ * Round LM-C63: a table whose cases are written once above their events, with the case on each row. Done file by file:
+ * "Sent, 4 March" under an order of one month's report and under another of the next were one row held twice.
+ */
+async function filledTable(file: File): Promise<File> {
+  if (!isTable(file.name)) return file;
+  const sample = await file.slice(0, 1 << 16).text(), preamble = withoutPreamble(file, sample, file.size > 1 << 16);
+  const headed = preamble?.file ?? file;
+  return await fileWithFilledDown(headed, preamble ? await headed.slice(0, 1 << 16).text() : sample, headed.size > 1 << 16) ?? file;
+}
+
+/**
  * The files opened as one log. Tables are each opened as they would be alone
  * (Excel and Parquet as CSV, any encoding as UTF-8, lines above the header
  * left out) and must share their header; XES logs keep the first file's
@@ -99,7 +111,7 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
   for (const file of files) { if (isZipName(file.name)) unpacked.push(...await archiveLogFiles(file, signal)); else unpacked.push(file); }
   const ordered = orderedFiles(unpacked);
   const opened: File[] = [];
-  for (const file of ordered) { opened.push(await openableLogFile(file, signal)); signal?.throwIfAborted(); }
+  for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal))); signal?.throwIfAborted(); }
   const name = combinedName(ordered);
   if (mode && !opened.every(file => isTable(file.name))) return fallbackLog(mode, signal);
   if (opened.every(file => isTable(file.name))) {
@@ -113,7 +125,9 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     if (new Set(heads.map(head => head.header)).size > 1) return lookupTables(ordered, opened, heads, mode, signal);
     // Gathered from a folder or archive under different names: what opens is as before (asked, or the largest).
     if (mode) return fallbackLog(mode, signal);
-    return combinedTables(ordered, opened, name, signal);
+    const combined = await combinedTables(ordered, opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
+    if (filled) keepFilledDown(filled, combined);
+    return combined;
   }
   if (opened.every(file => isXes(file.name))) return combinedXes(ordered, opened, name, signal);
   const kinds = ordered.map((file, index) => `${file.name} (${isTable(opened[index].name) ? "a table" : isXes(opened[index].name) ? "an XES log" : "an object-centric or other log"})`);

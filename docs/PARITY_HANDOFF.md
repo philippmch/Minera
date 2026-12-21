@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MF (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–MH (2026-11-05 to 2026-12-21, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17364,6 +17364,54 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C63, the import/filter/statistics/export line after LM-C62 (run
+beside MI): files old systems and spreadsheets write that were refused or
+misread. One log of 1,500 orders and 7,036 events in fourteen forms
+(gen63.py), every cell compared with the log it was written from
+(check63.mjs) and each walked with Playwright (same cases, times and
+durations):
+
+- Excel 97-2003 (.xls) opens (`xls-sheets.ts`: the compound file, shared
+  strings cut over records, formulas' results, dates by number format; Excel
+  95 and password-protected workbooks, .xlsx too, say so). A workbook is told
+  by its bytes, so one renamed ".csv" opens as well.
+- What is named .xls and is none (`markup-sheets.ts`): an HTML table (cells
+  over several rows hold for each), a web archive (SAP's "Excel in MHTML
+  format"), Excel 2003's XML, text between tabs (SAP's "Spreadsheet",
+  UTF-16). .htm/.html/.mht pages with a table open too; a page without one (a
+  sign-in page saved as log.csv) says it holds no table. LibreOffice's .ods
+  opens. All go the way of an .xlsx: the sheet (or table) with the log, sheets
+  of the same columns joined, lookups. .xlsb and .numbers still ask for .xlsx.
+- Lists drawn with bars and dashes (`ruled-text.ts`): SAP's "unconverted"
+  list with its page titles and repeated names, what the MySQL and PostgreSQL
+  clients print, a Markdown table in a .txt. A bar inside a value is kept by
+  the columns' places.
+- MXML (`mxml-log.ts`, .mxml, .mxml.gz, .xml), written as the XES it became.
+- A case written once above its events (`csv-filled-down.ts`: grouped
+  reports, merged cells): the rows below had no case and were left out, so
+  1,500 orders opened with one step each. The first columns, empty together,
+  read as the value above, and a note says which. Not where another column is
+  named as the case and is filled. Such reports opened together are filled
+  file by file, before rows held twice are left out (6 of 7,036 rows, the same
+  step at the same time under two orders, were lost otherwise). A pivot's
+  "4711 Total" rows have no step and stay out, as before.
+- A comment's or work entry's own text is kept on its step ("Entry text").
+- "See Customer over time" looked like a browser's own button (`.link-button`
+  had a style in two places only); number columns' headings were larger than
+  the others.
+
+Checks: new `tests/usability-lmc63.test.ts` (16, with
+`fixtures/excel97.xls.gz` saved by LibreOffice); vitest 11,707, tsc clean.
+188,090 events: 1.4-4.4 s in Node to read each form (a 104 MB MXML and a 72
+MB Excel 2003 XML among them). Frontend only. Harness:
+`review-harness/round-lm-c63/` (gen63.py OUT N, check63.mjs OUT,
+walk63.js FILE..., flow63.js JIRA_CSV).
+
+Ideas for LM-C64: SAP lists with two lines a record; amounts with a trailing
+minus ("1.234,50-"); the waits between steps by item of a list; Work over time
+split by a list's items; a per-step resource picked by hand; "Time in status"
+exports (one row per case, a duration per status).
 
 Round LM-C62, the import/filter/statistics/export line after LM-C61 (run
 beside MI), walked with Playwright on seven tables of one row per case

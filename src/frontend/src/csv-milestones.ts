@@ -299,6 +299,8 @@ export interface MilestonePlan {
   /** Round LM-C62: the start and end columns read as one step, and the new column of each step's start (also of work logged). */
   pairs?: StepPair[];
   startName?: string;
+  /** Round LM-C63: the new column of what each dated entry says (a comment's text, the work done). */
+  textName?: string;
 }
 
 /** A column name the table does not have yet, from the candidates. */
@@ -326,7 +328,9 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
   const pairs = apart ? [] : stepPairs(ordered);
   const timed = pairs.length > 0 || columns.dates.some((date) => date.work && ordered.includes(date.name));
   const starts = timed ? { ...(pairs.length ? { pairs } : {}), startName: freeName([...names, stepName, timeName], ["Start", "Step start", "Started"]) } : {};
-  return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts };
+  const noted = columns.dates.some((date) => date.notes && ordered.includes(date.name));
+  const texts = noted ? { textName: freeName([...names.filter((name) => !ordered.includes(name)), stepName, timeName], ["Entry text", "Step text"]) } : {};
+  return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts };
 }
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -355,7 +359,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   // Round LM-C62: the start column of each step that has one, by its end column's place; a start is no step by itself.
   const startOf = new Map((plan.pairs ?? []).map((pair) => [plan.steps.indexOf(pair.end), stepAt[plan.steps.indexOf(pair.start)]]));
   const startOrders = new Set((plan.pairs ?? []).map((pair) => plan.steps.indexOf(pair.start)));
-  const lines = [[...kept.map((index) => header[index]), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
+  const lines = [[...kept.map((index) => header[index]), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps;
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
@@ -391,7 +395,7 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
       // Round LM-C60: who did the step, from its own column ("opened_by"); a step without one, the resource picked.
       const from = byAt ? byAt[item.order] : -1;
       const who = !byAt ? null : from >= 0 && from === stepAt[item.order] ? item.note?.who ?? "" : (values[from >= 0 ? from : otherAt] ?? "").trim();
-      lines.push(`${rest}${kept.length ? delimiter : ""}${cell(named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}`);
+      lines.push(`${rest}${kept.length ? delimiter : ""}${cell(named[item.order], delimiter)}${delimiter}${cell(item.text, delimiter)}${plan.startName ? `${delimiter}${cell(item.start ?? "", delimiter)}` : ""}${who === null ? "" : `${delimiter}${cell(who, delimiter)}`}${plan.textName ? `${delimiter}${cell(item.note?.text ?? "", delimiter)}` : ""}`);
     }
   }
   return lines.join("\n") + "\n";
@@ -415,7 +419,7 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const own = units.map((unit) => { const by = stepBy[unit.column]; return !by ? "" : by === unit.column ? `each “${unit.name}” by its author` : `“${unit.name}” by “${by}”`; }).filter(Boolean);
   const others = units.filter((unit) => !stepBy[unit.column]).length;
   const pairText = units.some((unit) => unit.start) ? " A step with a start and an end is read as one step, so Timing shows how long it took; one not ended yet stands at its start." : "";
-  const notesText = pairText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own.` : "")
+  const notesText = pairText + (noted.length ? ` Each entry of ${quoted(noted)} (date, author and text) is a step of its own, its text kept beside it.` : "")
     + (worked.length ? ` Each entry of ${quoted(worked)} is a step of its own, from its start for the time logged.` : "");
   const byText = notesText + (own.length ? ` Each step's resource from its own column: ${own.join(", ")}${others && resource ? `; the other${others === 1 ? "" : "s"} by “${resource}”` : ""}.` : "");
   const left = columns.dates.filter((date) => !steps.includes(date.name));
