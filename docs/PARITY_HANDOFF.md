@@ -17365,6 +17365,53 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C64, the import/filter/statistics/export line after LM-C63 (run
+beside MI): files that hold how long things took instead of when they ended,
+and amounts written for people. Work orders, calls, time-in-status reports
+and invoices in fourteen forms (gen64.py), each compared with the log it was
+written from (check.mjs, amt.mjs) and walked with Playwright:
+
+- A step's start and how long it took ("Start time, Duration (min)",
+  "Beginn, Dauer (Std)", a call list's "Date, Start, Handle Time",
+  "completed_at, duration_seconds") opened without step durations, the work
+  counted as waiting. The missing end (or start) is written beside the other
+  (`csv-step-duration.ts`; forms and units in `csv-durations.ts`: "0:54:48",
+  "1h 30m", "PT1H30M", "2 Tage 3 Std"), so Timing shows how long each step
+  takes: the same cases, times and durations as the log with both columns.
+  The picker says which column, in what unit, and whether the timestamp
+  starts or ends a step. A "duration" without a unit is not read by itself;
+  the columns line on the Event log names it. Not read: one value a case, a
+  wait, an estimate, dates without a time of day, a log with starts of its
+  own. A step without a duration has none, not 0 s.
+- "Handle Time 0:54:48" beside "Start 07:19 AM" was joined with the date as
+  the call's time (`spanName` in `splitDateTimeColumns`).
+- Time-in-status reports (`csv-status-times.ts`: one row per case, a
+  duration for each status, "4d 11h 44m", "107:44:00" or "Open (hours)")
+  opened with "Blocked" as the case. Each status with time in it is a step
+  that long, one after the other from the created date, in the columns'
+  order; the picker says that order and dates are Minera's reading. Totals
+  and estimates are left unticked; days that never hold 8 hours beside them
+  count 8 hours; a table without a date asks for one.
+- Amounts (`csv-amounts.ts`): "$1,234.50", "($18.20)", "1.234,50-" (SAP),
+  "CHF 1'234.50", "11,000 KG", "15 %", and "1,234" in a comma file were
+  text: no numeric filter, a row per amount in Cases by attribute. A column
+  whose every cell in the whole file is such a number in one unit is written
+  as plain numbers, the unit kept in its name ("Amount ($)"), and a note says
+  so. Mixed currencies or units, sizes ("42 L"), versions and addresses stay
+  text.
+- "it start at a step" in the note on cases already running.
+
+Checks: new `tests/usability-lmc64.test.ts` (12); vitest 11,719, tsc clean.
+40,000 work orders (188,000 events) open in 11 s, 120,000 invoice events in
+7 s (1.5 s of it the amounts). Frontend only. Harness:
+`review-harness/round-lm-c64/` (gen64.py OUT N, check.mjs OUT, amt.mjs OUT,
+walk64.js FILE..., flow64.js).
+
+Ideas for LM-C65: SAP lists with two lines a record; the waits between steps
+by item of a list; Work over time split by a column's values; a per-step
+resource picked by hand; timesheets ("Date, Project, Task, Hours", no time of
+day); a status report's current "Status" as the step an open issue stands at.
+
 Round LM-C63, the import/filter/statistics/export line after LM-C62 (run
 beside MI): files old systems and spreadsheets write that were refused or
 misread. One log of 1,500 orders and 7,036 events in fourteen forms

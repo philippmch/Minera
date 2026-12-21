@@ -17,7 +17,7 @@ function Side({ side, end, when }: { side: CutSide; end: boolean; when: string }
   return (
     <>
       <strong>{numberFormat.format(side.ids.length)} case{one ? " was" : "s were"} probably {end ? "still running when the log ends" : "already running when the log begins"}</strong> ({when}):{" "}
-      {one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : "start at a step most cases come to from an earlier one, less than its usual wait after the start"}:{" "}
+      {one ? "it" : "they"} {end ? "stopped at a step most cases go on from, less than its usual wait before the end" : `${one ? "starts" : "start"} at a step most cases come to from an earlier one, less than its usual wait after the start`}:{" "}
       {steps.map((step, index) => (
         <span key={step.activity} title={`95% of the ${numberFormat.format(step.goOn)} times a case ${end ? "went on from" : "came to"} “${step.name}”, it did within ${formatDuration(step.within)}`}>
           {index > 0 ? ", " : ""}“{step.name}” ({numberFormat.format(step.cases)})

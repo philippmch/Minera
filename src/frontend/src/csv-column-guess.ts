@@ -3,6 +3,8 @@ import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUni
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 import {milestoneColumns} from "./csv-milestones";
+import {statusTimes} from "./csv-status-times";
+import {stepDurationColumns} from "./csv-step-duration";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
@@ -56,7 +58,7 @@ const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-
 const PLANNED_HINT = /plan|schedul|target|(^|[^a-z])due([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
-const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
@@ -198,6 +200,11 @@ export function csvNeedsColumnChoice(names: readonly string[], rows: readonly st
   if (unresolvedCsvRoles(names).length > 0) return true;
   // Round LM-C59: one row per case with a date for each milestone opens with each date read as a step.
   if (milestoneColumns(names, rows)) return true;
-  const split = splitDateTimeColumns(names, rows), timestamp = suggestCsvColumns(names).timestampColumn;
+  // Round LM-C64: so does one with the time spent in each status, and a log with how long each step took beside its time.
+  if (statusTimes(names, rows)) return true;
+  const suggested = suggestCsvColumns(names), timestamp = suggested.timestampColumn;
+  const native = (candidates: readonly string[]) => candidates.find(name => names.includes(name));
+  if (stepDurationColumns(names, rows, timestamp ?? native(["timestamp", "time:timestamp"]), suggested.caseColumn ?? native(["case_id"])).some(column => column.picked)) return true;
+  const split = splitDateTimeColumns(names, rows);
   return split !== null && timestamp !== undefined && [split.date, split.time, split.start?.date, split.start?.time].includes(timestamp);
 }

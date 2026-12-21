@@ -13,6 +13,7 @@
 // "Invoice" as "Approve - Invoice"). The file is rewritten in the browser
 // with the joined column added, as the date and time columns are joined.
 
+import type { StepDurationChoice } from "./csv-step-duration";
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { fileRewrittenInPieces, forEachPieceOf, writtenTimeText } from "./csv-date-time";
 
@@ -439,6 +440,10 @@ export interface JoinedFileChoice {
   stepBy?: Record<string, string>;
   /** Round LM-C62: with `steps`, a step's start and end column read as two steps. */
   stepsApart?: boolean;
+  /** Round LM-C64: how long each step took, read from a column beside the timestamp (null: such a column left alone). */
+  took?: StepDurationChoice | null;
+  /** Round LM-C64: a table with the time spent in each status read with these columns as steps, from this date on. */
+  statuses?: { columns: string[]; from: string };
 }
 const joinedFiles = new WeakMap<File, JoinedFileChoice>();
 

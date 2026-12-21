@@ -62,7 +62,8 @@ cmake --build build -j4
 
 The start screen takes a CSV, Excel (.xlsx or .xls) or XES log. A change history (one
 row for each field changed, as Jira, ServiceNow or SAP change documents export
-it) opens with a field's new values as the steps. `data/sample_event_log.csv` is a
+it) opens with a field's new values as the steps, and a time-in-status report
+with the time in each status. `data/sample_event_log.csv` is a
 small order-to-cash sample to try first.
 
 <p align="center">

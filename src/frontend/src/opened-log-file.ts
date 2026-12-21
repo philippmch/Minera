@@ -14,6 +14,7 @@ import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
 import { isMxmlHead, mxmlLogFile } from "./mxml-log";
 import { keepFilledDown } from "./csv-filled-down";
+import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { isJsonRecordsName, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
@@ -335,6 +336,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepJsonTableNote(from, to);
   // Round LM-C63: and the columns filled down.
   keepFilledDown(from, to);
+  // Round LM-C64: and the amounts read as numbers.
+  keepReadAmounts(from, to);
   return to;
 }
 

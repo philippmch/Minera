@@ -6,6 +6,7 @@
 import {CSV_HEADER_DELIMITERS, csvHeaderNames, csvRecords} from "./app-logic";
 import {utf8TableFile} from "./opened-log-file";
 import {zonedTimeText} from "./zoned-times";
+import {spanName} from "./csv-durations";
 
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
 const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
@@ -53,6 +54,10 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
   // Six digits are a time of day only under a time's name ("UTIME", "Uhrzeit"): an order number looks the same.
   const timeNamed = (index: number) => new RegExp(TIME_WORD.source).test(fold(names[index]));
   const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value))) ? [index] : []);
+  // Round LM-C64: "Handle Time 0:54:48" beside "Start 07:19 AM" is how long the call took, not when it was.
+  const clocks = times.filter(index => !spanName(names[index]));
+  if (clocks.length) times.splice(0, times.length, ...clocks);
+  else if (times.length && !times.some(index => share(index, value => /m\.?$/i.test(value)))) return null;
   if (!dates.length || !times.length) return null;
   const plan = (index: number) => PAIR_PLAN.test(fold(names[index]));
   const pairs = times.flatMap(time => {

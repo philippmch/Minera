@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import type { MineOptions } from "../api";
-import type { MineraExport } from "../types";
+import type { MineraExport, Trace } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { findStartSource } from "../step-durations";
+import { caseLevelColumn, findStartSource } from "../step-durations";
+import { tookName } from "../csv-durations";
 import { csvHeaderLine, csvHeaderNames, delimiterForFile, isDelimitedTextName } from "../app-logic";
 import { CSV_PICKER_ROLES, type CsvPickerRole } from "./CsvColumnPicker";
 import { isXesName, wideLogText } from "../own-columns";
 import type { LogColumnNames } from "../log-csv";
 import { stepUnits } from "../csv-milestones";
+import type { JoinedFileChoice } from "../csv-activity-join";
+import { stepDurationColumnsText } from "../csv-step-duration";
+import { statusColumnsText } from "../csv-status-times";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -31,7 +35,14 @@ export function logColumnRoles(names: readonly string[], options: Partial<MineOp
 export function logColumnsText(roles: Partial<Record<CsvPickerRole, string>>, startColumn?: string | null, steps?: readonly string[],
   stepBy?: Readonly<Record<string, string>>, stepResource?: string,
   /** Round LM-C62: a step's start and end column were read as two steps. */
-  stepsApart = false): string {
+  stepsApart = false,
+  /** Round LM-C64: each step's other end reckoned from how long it took, or the time in each status read as steps. */
+  choice?: Pick<JoinedFileChoice, "took" | "statuses" | "roles">, timeColumn?: string): string {
+  if (choice?.statuses || choice?.took) {
+    const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && role.key !== "timestampColumn" && !(choice.statuses && role.key === "activityColumn")).map(role => `${role.label.toLowerCase()} from “${roles[role.key]}”`);
+    if (choice.statuses) return `Read with ${parts.join(" and ")}; ${statusColumnsText(choice.statuses.columns, choice.statuses.from)}.`;
+    return `Read with ${[...parts, stepDurationColumnsText(timeColumn ?? "", choice.took!)].join(", ").replace(/, ([^,]*)$/, " and $1")}.`;
+  }
   const units = steps?.length ? stepUnits(steps, stepsApart) : [];
   const own = stepBy ? units.filter(unit => stepBy[unit.column]) : [];
   const parts = CSV_PICKER_ROLES.filter(role => roles[role.key] && !(steps?.length && (role.key === "activityColumn" || role.key === "timestampColumn")))
@@ -83,7 +94,23 @@ export function logExportNames(names: readonly string[] | null, options: Partial
   return Object.keys(out).length ? out : null;
 }
 
-export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource, stepsApart }: {
+/** Round LM-C64: a column named and filled like how long each step took, which the log was opened without reading. */
+export function tookColumnOf(names: readonly string[], used: ReadonlySet<string>, traces: readonly Trace[]): string | null {
+  return names.find(name => {
+    if (used.has(name) || !tookName(name)) return false;
+    let seen = 0, numbers = 0, clocked = 0;
+    for (const trace of traces.slice(0, 200)) for (const event of trace.events) {
+      if (/\d:\d\d/.test(event.timestamp) && !/[T ]00:00(:00)?(\.0+)?(Z|[+-]\d\d:?\d\d)?$/.test(event.timestamp)) clocked++;
+      const value = event.attributes?.[name];
+      if (!value) continue;
+      seen++;
+      if (/^\d+(\.\d+)?$|^\d+:\d\d/.test(value)) numbers++;
+    }
+    return clocked > 0 && seen > 0 && numbers >= seen * 0.95 && !caseLevelColumn(traces, name);
+  }) ?? null;
+}
+
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource, stepsApart, choice }: {
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
   /** Round LM-C59: the date columns a table of one row per case was read with as its steps. */
   steps?: readonly string[];
@@ -91,6 +118,8 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   stepBy?: Readonly<Record<string, string>>; stepResource?: string;
   /** Round LM-C62: a step's start and end column were read as two steps. */
   stepsApart?: boolean;
+  /** Round LM-C64: how the file was rewritten when it was opened (durations or statuses read as steps). */
+  choice?: JoinedFileChoice;
   /** Round LM-C32: a wide table of many events offers to leave out columns (see wideLogText). */
   onChooseKept?: () => void;
 }) {
@@ -107,13 +136,16 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   if (!names || names.length < 2) return null;
   const roles = logColumnRoles(names, options);
   // Round LM-C59: a table of one row per case names the date columns its steps came from, not the columns made of them.
-  const text = logColumnsText(roles, start, steps, stepBy, stepResource, stepsApart);
+  const text = logColumnsText(roles, start, steps, stepBy, stepResource, stepsApart, choice, choice?.took?.of);
   if (!text) return null;
-  const used = new Set([...Object.values(roles), start].filter(Boolean));
+  const used = new Set([...Object.values(roles), start].filter((name): name is string => !!name));
+  // Round LM-C64: a "duration" without a unit is not read by itself; the line says where to.
+  const took = !start && !steps?.length && !choice?.statuses && !choice?.took ? tookColumnOf(names, used, traces) : null;
   const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";
   return (
     <p className="log-columns-line">
       {text} <button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
+      {took && <> “{took}” looks like how long each step took: choose the columns again to have Timing read it, with its unit.</>}
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>
   );
