@@ -3,11 +3,17 @@ import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUni
 import {zonedTimeText} from "./zoned-times";
 import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 
+const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
+const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
 const DATE_LIKE = [
   // 2024-03-01, 2024/03/01 13:45, 2024-03-01T13:45:10.123+01:00
   /^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2}|UTC)?)?$/i,
   // 01.03.2024 13:45, 3/1/2024 1:45 PM, 01-03-24
   /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}(?:[ T,]+\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s*[AaPp]\.?[Mm]\.?)?)?$/,
+  // Round LM-C58: a month by name, as Jira writes its times ("22/Apr/25 1:43 PM"), and "18-Feb-2025 10:00",
+  // "18 Feb 2025", "Feb 18, 2025 10:09 AM" (the importer reads them all; the picker left the timestamp unpicked).
+  new RegExp(`^\\d{1,2}[-/ ]${MONTH_NAME}[-/ ]\\d{2,4}${CLOCK}$`, "i"),
+  new RegExp(`^${MONTH_NAME} \\d{1,2},? \\d{4}${CLOCK}$`, "i"),
 ];
 
 // Round LM-C5: a time that names its zone ("2024-01-15 10:00:00 CET", Java's "Mon Jan 15 10:00:00 CET 2024") is a date too.
@@ -87,9 +93,16 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // Round LM-C4: a Parquet map column ("{prio: high}") has long, varied labels and was taken for the activity.
   // Round LM-C37: nor is a time of day ("04:05", the "Uhrzeit" beside an ERP export's "Datum") a case or an activity.
   const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5 && column.clock < column.filled * 0.5);
+  // Round LM-C58: a change history's field column is the activity's first part, taken before the case is guessed: on
+  // rows not sorted by case its few field names ("status", "assignee") were guessed as the case.
+  const history = guess.activityColumn ? null : changeLogColumns(names, rows);
+  if (history) guess.activityColumn = history.field;
+  // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
+  const split = splitDateTimeColumns(names, rows);
+  const historyValues = new Set([...(history ? [history.value, history.old ?? ""] : []), ...(split ? [split.date, split.time, split.start?.date ?? "", split.start?.time ?? ""] : [])]);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
-    const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1);
+    const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name));
     const score = (column: ColumnProfile) => (hinted(column.name, CASE_HINT) ? 2 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
     const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;

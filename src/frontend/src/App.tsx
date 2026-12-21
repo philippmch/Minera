@@ -16,6 +16,7 @@ import { isXesName, narrowedLogFile, narrowedLogOf, narrowedNotice, type Narrowe
 import { logSampleOf, sampleNotice, sampleOfferLabel, sampledLogFile, sampleShare, samplesLog, type LogSample, type MineLimitEstimate, type SampleKind } from "./log-sample";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, variantStepsOnMap } from "./process-map-detail";
 import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole } from "./components/CsvColumnPicker";
+import { joinedFileChoice, type JoinedFileChoice } from "./csv-activity-join";
 import { ownColumnCount } from "./lookup-join";
 import { LogColumnsLine, logExportNames, useCsvHeaderNames } from "./components/LogColumnsLine";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
@@ -255,7 +256,9 @@ export default function App() {
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
   const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]};
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
-    initial?: Partial<Record<CsvPickerRole, string>>} | null>(null);
+    initial?: Partial<Record<CsvPickerRole, string>>;
+    /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
+    initialJoin?: JoinedFileChoice["join"]} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
   // The Process map's path detail (0-100%); null opens each log at its default (defaultPathDetail).
   const [pathDetail, setPathDetail] = useState<number | null>(null);
@@ -1583,13 +1586,21 @@ export default function App() {
       ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
     </div>
   ) : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} initial={columnChoice.initial} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {
     if (!source?.picked) return;
     const roles = new Set<string>(CSV_PICKER_ROLES.map(role => role.key));
     const kept = Object.fromEntries(Object.entries(source.openOptions ?? {}).filter(([key]) => !roles.has(key))) as MineOptions;
+    // Round LM-C58: a file whose activity was joined in the browser (a change history read for one field) goes back
+    // to the file as picked, so every field and column is offered again, starting from the choices it was opened with.
+    const joined = joinedFileChoice(source.picked);
+    if (joined) {
+      const roles = Object.fromEntries(Object.entries(joined.roles).filter(([, value]) => value)) as Partial<Record<CsvPickerRole, string>>;
+      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, initial: roles, initialJoin: joined.join});
+      return;
+    }
     setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, initial});
   };
   if (!data || !layouts) {

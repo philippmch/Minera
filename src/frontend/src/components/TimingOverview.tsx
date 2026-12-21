@@ -24,6 +24,7 @@ import { pathWaitReasons, startWaitReasons, stepDurationReasons, type PathWaitRe
 /** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
 const WHY_LARGE_LOG = 300_000;
 import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables";
+import { stepStays, stepStayTable } from "../step-stays";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
@@ -56,6 +57,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const durations = useMemo(() => startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, measure) : caseDurations(traces, measure), [traces, startSource, measure]);
   const steps = useMemo(() => startSource ? stepTiming(data, traces, startSource, 8, measure) : null, [data, traces, startSource, measure]);
   const summary = useMemo(() => summarizeDurations(durations), [durations]);
+  // Round LM-C58: a log whose steps are moments (status changes) has no step durations: how long cases stay at each
+  // step until their next one stands in for them (the time in status).
+  const stays = useMemo(() => !startSource && load.status === "ready" ? stepStays(data.activities.map((activity) => activity.name), traces, measure) : null, [startSource, load.status, data.activities, traces, measure]);
+  const [allStays, setAllStays] = useState(false);
   // Round LM-C24: the cases the log's time frame cuts short or that stop early make "half the cases finish within" read short; say so here too.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
@@ -99,6 +104,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     return [
       caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null)), startSource),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
+      ...(stays?.length ? [stepStayTable(stays, Boolean(schedule))] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy),
     ];
   };
@@ -137,6 +143,14 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
           {canWhy && why === key && <tr className="timing-why-row"><td colSpan={6}><StepWhy cases={{ data, logSpan }} step={d.activity} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy}
             emptyText={`Nothing stands out: “${d.activity}” takes about as long whichever steps came before, whoever does it and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></div>
+    </>}
+    {stays && stays.length > 0 && <>
+      <h3>How long cases stay at each step</h3>
+      <p className="query-intro">The log records each step as a moment, so this is the time from reaching a step to the case's next step (the time in status), ranked by the time all cases together stay there{schedule ? ", in working hours" : ""}. A case's last step has no next one and is counted apart.</p>
+      <div className="query-table-wrap"><table className="activity-table timing-step-stays"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>{stays.some((stay) => stay.last > 0) && <th title="Cases whose last step it is (still there, or the case ended there)">Last step of</th>}</tr></thead>
+        <tbody>{(allStays ? stays : stays.slice(0, 8)).map((stay) => <tr key={stay.activity}><td>{stay.activity}</td><td>{count(stay.count)}</td><td title={`${Math.round(stay.median)} s`}>{shown(stay.median)}</td><td title={`${Math.round(stay.mean)} s`}>{shown(stay.mean)}</td>
+          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}` : "–"}</td>}</tr>)}</tbody></table></div>
+      {stays.length > 8 && <button type="button" className="link-button" onClick={() => setAllStays(!allStays)}>{allStays ? "Show the first 8" : `Show all ${count(stays.length)} steps`}</button>}
     </>}
     {waits.length > 0 && <>
       <div className="timing-table-head"><h3>Where cases wait longest</h3>{fileBase !== undefined && <TableExport excel={false} file={`${fileBase} - waits`} label="every wait between two steps" tables={() => [waitTable(allWaits(), Boolean(schedule))]} />}</div>

@@ -17286,6 +17286,92 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C58, the import/filter/statistics/export line after LM-C57 (run
+beside MH), walked with Playwright on change histories of 1,500 issues
+(gen58.py: Jira's "Issue Key, Changed By, Changed At, Field, From, To" in
+file order and shuffled with Jira's own "22/Apr/25 01:43 PM" times, and the
+same rows as SAP change documents with UDATE "20250422" and UTIME "134338";
+the assignee set in the same entry as the move to In Progress, priority and
+team changing between status changes, a description on a fifth), every
+count checked in Python (h58check.py, h58stays.py):
+
+- A change history read for one field (LM-C57's "Changes of: status
+  alone") left the other fields out: who the issue was assigned to when its
+  status changed was lost. They are now kept at each status change as they
+  stood then ("Other fields: Keep them at each step", on by default), each a
+  column of its own (assignee, priority, team; a field whose values run
+  longer than 60 characters on average, a description, is not carried; at
+  most 12 fields, the most changed first). The value is the field's last
+  change at or before the status change (the same time counts: Jira writes
+  a status change and its new assignee as one entry), before its first
+  change its old value; a case's changes are ordered by their time (Jira's
+  "22/Apr/25 01:43 PM", "18.02.2025 10:05", SAP's eight and six digits, ISO
+  with offsets; `changeTime`), in file order where a time does not read. At
+  "In Review": ana.silva 341, ben.ko 339, carla.m 306, dev.patel 310,
+  eli.wong 376, finn.berg 362; priority High 235, Highest 242, Low 278,
+  Medium 266, none 1,013; team Payments 221, Platform 237, Support 226 on
+  all three files (Python the same). The file is read twice
+  (`FieldHistory` in `csv-activity-join.ts`, `forEachPieceOf` in
+  `csv-date-time.ts`). The field column and the new values (now the
+  activity) are left out of the rewritten file: they came back as a
+  constant "Field" and a "To" equal to the step in Cases by attribute;
+  "From" (the status before) stays, and stood out ("From “In Review” on
+  “In Progress”": the reopened tickets).
+- "Choose other columns" on a log opened that way showed the rewritten
+  file (status rows only): "every field" could not be picked again. The
+  picker now opens on the file as picked with the choices it was opened
+  with (`rememberJoinedFile` / `joinedFileChoice`, App's
+  `chooseColumnsAgain`, the picker's `initialJoin`).
+- "Every field" on a history with a description field made 302 steps
+  ("description: <text>" each its own) and the server ran out of memory
+  (13 GB, OOM-killed after 2 minutes; under an 8 GB limit a 503). A field
+  with more than 20 different new values (a description, a summary, a due
+  date) now reads as "description changed" (`wideFields`, the whole file
+  read once); the picker says so. The server side is a lead for the
+  server line: the classic Alpha miner's place search (maximal_places,
+  pm4py's own exponential closure) ran 112 s on 302 steps; with a limit
+  for the open (candidates 10,000, pair checks 50M, then the places of
+  single causal pairs; a scope like CsvUntimedRowsScope and
+  "alpha_pairs_only" in the trace summary) it took 0.08 s, but then the
+  model checks' marking exploration (packed_footprint::model_footprint in
+  check_footprints) ran out of memory on the nets of 302 steps. The patch
+  is in the harness (alpha-place-limit.patch, not applied); every.csv is
+  the log.
+- The picker guessed no timestamp for Jira's own times ("22/Apr/25 01:43
+  PM"), which the importer reads; named months now count as dates
+  ("18-Feb-2025 10:00", "18 Feb 2025", "Feb 18, 2025 10:09 AM").
+- SAP change documents in any row order: the case was guessed as FNAME
+  (and with the field taken, UTIME), the timestamp as UDATE alone. The
+  field column is taken for the activity before the case is guessed, the
+  new/old value and the joined date/time columns are no case, and an
+  eight-digit date beside a six-digit time under a time's name (UTIME,
+  Uhrzeit) is joined into "2025-04-22 13:43:38".
+- A log whose steps are moments (status changes, no step starts) had no
+  "How long each step takes" in Timing. It now shows "How long cases stay
+  at each step": from each time a case reached a step to its next step
+  (the time in status), times, typical, average, longest and share, with
+  "Last step of" where cases end at a step that others move on from; in
+  the workbook as "Time at each step" (`step-stays.ts`). The Process map's
+  details of such a step add "Stays: 1.5d typically until the next step".
+  In Progress 2,034 times, median 37.2 h (Python 37.2), In Review 36.7,
+  Open 36.6.
+
+Checks: new `tests/usability-lmc58.test.ts` (13: the fields at each
+change in time order and file order, SAP's columns, column names apart,
+the times read, Jira's times guessed, every field with a field of many
+values, SAP's date and time joined and its case guessed, the stays and
+the card); LM-C57's one-field test no longer expects the field and To
+columns. Frontend only. Harness: `review-harness/round-lm-c58/
+round-lm-c58.tgz` (gen58.py OUT N, h58check.py, h58stays.py, walk58.js
+FILE, walk58b.js FILE, alpha-place-limit.patch).
+
+Ideas for LM-C59: the server lead above (Alpha place search and model
+footprints on logs of hundreds of steps; BPIC 2015's 289-410 steps would
+show whether real logs hit it); time in status by the carried fields
+(assignee at the step) in Cases by attribute's step view; a change
+history's "every field" open offering "Changes of" for two fields
+together (status and assignee).
+
 Round LM-C57, the import/filter/statistics/export line after LM-C56 (run
 beside MH), walked with Playwright on LM-C50's service desk log (gen50.py,
 4,000 tickets) and a change history of 1,500 issues (genjira.py: Jira's

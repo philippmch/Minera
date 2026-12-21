@@ -9,6 +9,7 @@ import type { MapFilterRequest } from "./ProcessMap";
 import { StepSpanToAnother } from "./StepSpanTiming";
 import { logDateOnly } from "../attribute-breakdown";
 import { dataClock } from "../log-clock";
+import { stepStay } from "../step-stays";
 
 /** Round LM-C25: the log behind the Process map, whose cases a click on it loads. */
 export interface MapCases {
@@ -207,4 +208,19 @@ export function StepSpanFromStep({ cases, step, format = formatDuration, measure
   const dateOnly = useMemo(() => load.status === "ready" && logDateOnly(traces, dataClock(cases.data, traces)), [load.status, traces, cases.data]);
   if (load.status !== "ready") return null;
   return <StepSpanToAnother traces={traces} activities={names} from={step} measure={measure} dateOnly={dateOnly} shown={format} onFilter={onFilter} busy={busy} />;
+}
+
+/**
+ * Round LM-C58: on a log whose steps are moments (no step starts), how long cases stay at the step until their next
+ * one (the time in status), for the Process map's details of a step: "Stays: 1.2 days typically until the next step".
+ */
+export function StepStayLine({ cases, step, format = formatDuration, measure }: { cases: MapCases; step: string; format?: (seconds: number) => string; measure?: SpanMeasure }) {
+  const load = useTraces(cases.data);
+  const traces = loadedTraces(load);
+  const stay = useMemo(() => {
+    if (load.status !== "ready" || findStartSource(traces)) return null;
+    return stepStay(cases.data.activities.map((activity) => activity.name), traces, step, measure);
+  }, [load.status, traces, cases.data.activities, step, measure]);
+  if (!stay) return null;
+  return <><dt>Stays</dt><dd title={`From reaching “${step}” to the case's next step, ${numberFormat.format(stay.count)} times`}>{format(stay.median)} typically until the next step, {format(stay.mean)} on average, at most {format(stay.max)}</dd></>;
 }

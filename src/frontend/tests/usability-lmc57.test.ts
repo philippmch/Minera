@@ -173,12 +173,13 @@ describe("change histories and the activity from two columns (round LM-C57)", ()
   it("reads one field's changes alone, its new values as the steps", () => {
     const text = withJoinedActivity(jira, ",", { first: "Field", second: "To", name: "status", separator: ": ", only: "status" });
     expect(text.split("\n").filter(Boolean)).toEqual([
-      "Issue Key,Changed By,Changed At,Field,From,To,status",
-      "PAY-1,eli,2025-03-07 04:56:30,status,,Open,Open",
-      "PAY-1,dev,2025-03-09 00:55:04,status,Open,In Progress,In Progress",
-      "PAY-1,eli,2025-03-12 02:32:48,status,In Progress,Done,Done",
-      "PAY-2,ana,2025-03-08 10:00:00,status,,Open,Open",
-      "PAY-2,ana,2025-03-09 10:00:00,status,Open,\"In Review, waiting\",\"In Review, waiting\"",
+      // Round LM-C58: without the field column and the new values (now the activity).
+      "Issue Key,Changed By,Changed At,From,status",
+      "PAY-1,eli,2025-03-07 04:56:30,,Open",
+      "PAY-1,dev,2025-03-09 00:55:04,Open,In Progress",
+      "PAY-1,eli,2025-03-12 02:32:48,In Progress,Done",
+      "PAY-2,ana,2025-03-08 10:00:00,,Open",
+      "PAY-2,ana,2025-03-09 10:00:00,Open,\"In Review, waiting\"",
     ]);
   });
   it("joins every field with its new value, or any two columns", () => {

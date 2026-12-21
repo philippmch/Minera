@@ -8,7 +8,7 @@ import { placeEdgeLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 import type { SpanMeasure } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
-import { EndingWhy, PathWhy, StepCounts, StepSpanFromStep, StepWhy, type MapCases } from "./PathWhy";
+import { EndingWhy, PathWhy, StepCounts, StepSpanFromStep, StepStayLine, StepWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
   edges: Set<string>;
@@ -95,6 +95,8 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
           {/* Round LM-C28: with step starts recorded as events the map counts events; the repeats are counted in steps. */}
           {!info.service && (info.reworkCases ?? 0) > 0 && <><dt>Repeats</dt><dd>in {numberFormat.format(info.reworkCases!)} cases</dd></>}
           {info.service && source.cases && <StepCounts cases={source.cases} step={info.name} events={info.events} reworkCases={info.reworkCases} part="repeats" />}
+          {/* Round LM-C58: steps recorded as moments (status changes): the time until the next step. */}
+          {!info.service && source.cases && <StepStayLine cases={source.cases} step={info.name} format={format} measure={measure} />}
           {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average{format !== formatDuration ? " (calendar time)" : ""}</dd></>}
         </dl>
         {source.cases && info.service && info.service.max > 0 && <StepWhy cases={source.cases} step={info.name} onFilter={filter} busy={source.busy} />}

@@ -2319,6 +2319,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
   color: var(--ink-45);
 }
 .filters-field-label small { letter-spacing: 0; text-transform: none; }
+/* Round LM-C58: the change history's "Keep them at each step". */
+.csv-carry-toggle { display: flex; align-items: center; gap: 8px; min-height: 33px; font-size: 14px; }
+.filters-field .csv-carry-toggle input { width: auto; padding: 0; }
 
 .filters-field input,
 .filters-field select {

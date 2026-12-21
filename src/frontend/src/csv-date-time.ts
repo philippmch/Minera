@@ -7,7 +7,10 @@ import {CSV_HEADER_DELIMITERS, csvHeaderNames, csvRecords} from "./app-logic";
 import {utf8TableFile} from "./opened-log-file";
 import {zonedTimeText} from "./zoned-times";
 
-const DATE_ONLY = [/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/];
+// Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
+const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
+const COMPACT_CLOCK = /^([01]\d|2[0-3])([0-5]\d)([0-5]\d)$/;
+const DATE_ONLY = [/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}$/, /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/, COMPACT_DATE];
 const TIME_OF_DAY = /^\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s*[AaPp]\.?[Mm]\.?)?$/;
 
 export const looksLikeDateOnly = (value: string): boolean => DATE_ONLY.some(pattern => pattern.test(value.trim()));
@@ -47,7 +50,9 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
     return values.length > 0 && values.filter(test).length >= values.length * 0.8;
   };
   const dates = names.flatMap((_, index) => share(index, looksLikeDateOnly) ? [index] : []);
-  const times = names.flatMap((_, index) => !dates.includes(index) && share(index, looksLikeTimeOfDay) ? [index] : []);
+  // Six digits are a time of day only under a time's name ("UTIME", "Uhrzeit"): an order number looks the same.
+  const timeNamed = (index: number) => new RegExp(TIME_WORD.source).test(fold(names[index]));
+  const times = names.flatMap((_, index) => !dates.includes(index) && (share(index, looksLikeTimeOfDay) || timeNamed(index) && share(index, value => COMPACT_CLOCK.test(value))) ? [index] : []);
   if (!dates.length || !times.length) return null;
   const plan = (index: number) => PAIR_PLAN.test(fold(names[index]));
   const pairs = times.flatMap(time => {
@@ -90,6 +95,8 @@ const field = (value: string, delimiter: string) => value.includes(delimiter) ||
 const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(?:\s*([AaPp])\.?[Mm]\.?)?$/;
 /** A time of day in seconds since midnight ("14:05" 50700, "2:05 PM" 50700), NaN for other text. */
 function clockSeconds(text: string): number {
+  const compact = COMPACT_CLOCK.exec(text);
+  if (compact) return Number(compact[1]) * 3600 + Number(compact[2]) * 60 + Number(compact[3]);
   const match = CLOCK.exec(text);
   if (!match) return NaN;
   let hour = Number(match[1]);
@@ -166,7 +173,13 @@ export function withDateTimeColumn(text: string, delimiter: string, columns: Dat
   // Rows read once; only under one shared date are they all read first, to learn how its dates are written.
   const sharedRows = shared ? records.slice(1).map(record => csvHeaderNames(record, delimiter)) : null;
   const dayFirst = sharedRows !== null && dayFirstDates(sharedRows.map(values => values[date] ?? ""));
-  const cellOf = (day: string, clock: string) => day ? clock ? `${day} ${clock}` : day : "";
+  // Round LM-C58: SAP's "20250422" and "134338" join as "2025-04-22 13:43:38", which the CSV reader reads as a time.
+  const cellOf = (written: string, written2: string) => {
+    const compactDay = COMPACT_DATE.exec(written), compactClock = COMPACT_CLOCK.exec(written2);
+    const day = compactDay ? `${compactDay[1]}-${compactDay[2]}-${compactDay[3]}` : written;
+    const clock = compactClock ? `${compactClock[1]}:${compactClock[2]}:${compactClock[3]}` : written2;
+    return day ? clock ? `${day} ${clock}` : day : "";
+  };
   for (let index = 1; index < records.length; index += 1) {
     const values = sharedRows ? sharedRows[index - 1] : csvHeaderNames(records[index], delimiter);
     let day = (values[date] ?? "").trim();
@@ -393,18 +406,30 @@ export async function fileWithReadableTimes(file: File, delimiter: string, colum
  * The new file is named `name` (the file's own name by default).
  */
 export async function fileRewrittenInPieces(file: File, rewrite: (text: string) => string, name = file.name): Promise<File> {
-  const reader = (await utf8TableFile(file)).stream().pipeThrough(new TextDecoderStream()).getReader();
   const parts: string[] = [];
+  let first = true;
+  await forEachPieceOf(file, (body) => {
+    const written = rewrite(body);
+    parts.push(first ? written : written.slice(written.indexOf("\n") + 1));
+    first = false;
+  });
+  return new File(parts, name, {type: file.type || "text/csv", lastModified: file.lastModified});
+}
+
+/**
+ * Round LM-C58: each piece of a few megabytes of whole records of the file (read as UTF-8, or as Windows-1252 when
+ * it is not UTF-8), the header line ahead of each, in order: for a pass that reads the whole file before it is
+ * rewritten.
+ */
+export async function forEachPieceOf(file: File, visit: (text: string) => void): Promise<void> {
+  const reader = (await utf8TableFile(file)).stream().pipeThrough(new TextDecoderStream()).getReader();
   let carry = "", header: string | null = null;
   const take = (text: string) => {
     if (!text) return;
     // The header goes through once; later pieces are rows under it.
     const body = header === null ? text : `${header}\n${text}`;
-    const written = rewrite(body);
-    if (header === null) {
-      header = csvRecords(body, false, 1)[0] ?? "";
-      parts.push(written);
-    } else parts.push(written.slice(written.indexOf("\n") + 1));
+    if (header === null) header = csvRecords(body, false, 1)[0] ?? "";
+    visit(body);
   };
   for (;;) {
     const {done, value} = await reader.read();
@@ -417,7 +442,6 @@ export async function fileRewrittenInPieces(file: File, rewrite: (text: string) 
     carry = carry.slice(end);
   }
   take(carry);
-  return new File(parts, name, {type: file.type || "text/csv", lastModified: file.lastModified});
 }
 
 /** The file with its zone-named times written with offsets. */

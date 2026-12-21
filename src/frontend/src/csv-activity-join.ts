@@ -14,7 +14,7 @@
 // with the joined column added, as the date and time columns are joined.
 
 import { csvHeaderNames, csvRecords } from "./app-logic";
-import { fileRewrittenInPieces } from "./csv-date-time";
+import { fileRewrittenInPieces, forEachPieceOf, writtenTimeText } from "./csv-date-time";
 
 /** How the activity is taken from two columns, and which rows are read. */
 export interface ActivityJoin {
@@ -27,6 +27,28 @@ export interface ActivityJoin {
   separator: string;
   /** Only the rows whose `first` is this value (one field of a change history), with `second` alone as the activity. */
   only?: string;
+  /**
+   * Round LM-C58: a change history read as every field: a field with more than WIDE_FIELD different new values (a
+   * description, a summary, a due date) is read as "description changed" rather than one step per value.
+   */
+  history?: boolean;
+  /**
+   * Round LM-C58: with `only`, the other fields of a change history kept at each of its changes as they stood then
+   * (who the issue was assigned to when its status changed): read from the case column and the time column(s).
+   */
+  carry?: FieldCarry;
+}
+
+/** Round LM-C58: what the other fields' values at each change are read from. */
+export interface FieldCarry {
+  /** The case column (an issue key). */
+  caseColumn: string;
+  /** The time column, or a date column and a time-of-day column. */
+  timeColumns: string[];
+  /** Whether a date written with slashes reads day first ("18/02/2025"). */
+  dayFirst?: boolean;
+  /** The change history's old-value column, for a field's value before its first change. */
+  oldColumn?: string | null;
 }
 
 /** The name of a column of field names in a change history ("Field", "fieldname", "FNAME", "Feld"). */
@@ -95,7 +117,8 @@ const field = (value: string, delimiter: string) => value.includes(delimiter) ||
  * The CSV text with the joined activity column added at the end of each row; with `only`, just the rows of that field,
  * their new value as the activity (the header always kept).
  */
-export function withJoinedActivity(text: string, delimiter: string, join: ActivityJoin): string {
+export function withJoinedActivity(text: string, delimiter: string, join: ActivityJoin, history?: FieldHistory, firstRow = 0, onRows?: (next: number) => void,
+  /** Round LM-C58: fields read as "field changed" (wideFields). */ wide?: ReadonlySet<string>): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
   if (!records.length) return text;
   const header = csvHeaderNames(records[0], delimiter);
@@ -105,28 +128,277 @@ export function withJoinedActivity(text: string, delimiter: string, join: Activi
     return index;
   };
   const first = at(join.first), second = at(join.second);
-  const lines = [[...header, join.name].map((value) => field(value, delimiter)).join(delimiter)];
+  const carried = history?.fields ?? [];
   const only = join.only?.trim();
+  // Round LM-C58: one field read alone leaves out its field column (the same name on every row) and its new values
+  // (the activity now): both came back as columns of their own in Cases by attribute.
+  const shown = (values: string[]) => only === undefined ? values : values.filter((_, index) => index !== first && index !== second);
+  const lines = [[...shown(header), join.name, ...carried.map((item) => item.column)].map((value) => field(value, delimiter)).join(delimiter)];
+  const columns = history?.at(header);
+  let row = firstRow;
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
+    const here = row++;
     if (only !== undefined && (values[first] ?? "").trim() !== only) continue;
-    const activity = only !== undefined ? (values[second] ?? "").trim() : joinedActivity(values[first] ?? "", values[second] ?? "", join.separator);
+    const activity = only !== undefined ? (values[second] ?? "").trim()
+      : wide?.has((values[first] ?? "").trim()) ? `${(values[first] ?? "").trim()} changed`
+      : joinedActivity(values[first] ?? "", values[second] ?? "", join.separator);
     while (values.length < header.length) values.push("");
     values.length = header.length;
-    values.push(activity);
-    lines.push(values.map((value) => field(value, delimiter)).join(delimiter));
+    const written = [...shown(values), activity];
+    if (history && columns && carried.length) {
+      const id = (values[columns.case] ?? "").trim();
+      written.push(...history.valuesAt(id, history.timeOf(values, columns.times), here));
+    }
+    lines.push(written.map((value) => field(value, delimiter)).join(delimiter));
   }
+  onRows?.(row);
   return lines.join("\n") + "\n";
 }
 
-/** The file with the joined activity column (see withJoinedActivity), rewritten in pieces. */
-export const fileWithJoinedActivity = (file: File, delimiter: string, join: ActivityJoin): Promise<File> =>
-  fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join));
+/** The file with the joined activity column (see withJoinedActivity), rewritten in pieces; with `carry`, read twice. */
+export async function fileWithJoinedActivity(file: File, delimiter: string, join: ActivityJoin): Promise<File> {
+  if (join.only === undefined && join.history) {
+    const wide = await wideFields(file, delimiter, join);
+    return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, undefined, 0, undefined, wide));
+  }
+  if (join.only === undefined || !join.carry) return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join));
+  const history = new FieldHistory(join);
+  await forEachPieceOf(file, (text) => history.read(text, delimiter));
+  history.settle();
+  let row = 0;
+  return fileRewrittenInPieces(file, (text) => withJoinedActivity(text, delimiter, join, history, row, (next) => { row = next; }));
+}
+
+/** Round LM-C58: a field with more different new values than this reads as "field changed" when every field is read. */
+export const WIDE_FIELD = 20;
+
+/** The fields of a change history with more than WIDE_FIELD different new values (the whole file read once). */
+export async function wideFields(file: File, delimiter: string, join: Pick<ActivityJoin, "first" | "second">): Promise<Set<string>> {
+  const values = new Map<string, Set<string>>();
+  await forEachPieceOf(file, (text) => {
+    const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
+    if (!records.length) return;
+    const header = csvHeaderNames(records[0], delimiter);
+    const fieldAt = header.indexOf(join.first), valueAt = header.indexOf(join.second);
+    if (fieldAt < 0 || valueAt < 0) return;
+    for (let index = 1; index < records.length; index += 1) {
+      const row = csvHeaderNames(records[index], delimiter);
+      const field = (row[fieldAt] ?? "").trim();
+      if (!field) continue;
+      let seen = values.get(field);
+      if (!seen) values.set(field, seen = new Set());
+      if (seen.size <= WIDE_FIELD) seen.add((row[valueAt] ?? "").trim());
+    }
+  });
+  return new Set([...values].filter(([, seen]) => seen.size > WIDE_FIELD).map(([field]) => field));
+}
+
+/** Round LM-C58: the sampled fields whose new values run long on average (not carried; see FieldHistory). */
+export function longTextFields(columns: ChangeLogColumns, names: readonly string[], rows: readonly string[][]): Set<string> {
+  const fieldAt = names.indexOf(columns.field), valueAt = names.indexOf(columns.value);
+  const totals = new Map<string, { rows: number; length: number }>();
+  for (const row of rows) {
+    const field = (row[fieldAt] ?? "").trim();
+    if (!field) continue;
+    const total = totals.get(field) ?? { rows: 0, length: 0 };
+    total.rows += 1; total.length += (row[valueAt] ?? "").trim().length;
+    totals.set(field, total);
+  }
+  return new Set([...totals].filter(([, total]) => total.length / total.rows > LONG_TEXT).map(([field]) => field));
+}
+
+const MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const ISO_TIME = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
+const NUMERIC_TIME = /^(\d{1,2})([./-])(\d{1,2})\2(\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*([ap]\.?m\.?)?)?$/i;
+// Jira's own "18/Feb/25 10:00 AM" (and "18-Feb-2025 10:00").
+const NAMED_MONTH_TIME = /^(\d{1,2})[/ -]([a-z]{3})[a-z]*\.?[/ -](\d{2}|\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?)?$/i;
+
+// "Feb 18, 2025 10:09 AM".
+const MONTH_FIRST_TIME = /^([a-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})(?:[ T,]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?)?$/i;
+
+const hourOf = (hour: number, half: string | undefined) => half ? hour % 12 + (/^p/i.test(half) ? 12 : 0) : hour;
+const fullYear = (text: string) => text.length === 2 ? Number(text) + (Number(text) < 70 ? 2000 : 1900) : Number(text);
+
+/**
+ * Round LM-C58: a change's time in ms, to order the changes of one case (a wall time read as UTC, an offset applied);
+ * NaN for text it does not read.
+ */
+export function changeTime(text: string, dayFirst = false): number {
+  const value = text.trim();
+  if (!value) return Number.NaN;
+  let match = ISO_TIME.exec(value);
+  if (match) {
+    const [, y, mo, d, h, mi, s, f, zone] = match;
+    let time = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h ?? 0), Number(mi ?? 0), Number(s ?? 0), Number(((f ?? "") + "000").slice(0, 3)));
+    if (zone && zone.toUpperCase() !== "Z") {
+      const digits = zone.replace(":", "");
+      time -= (digits[0] === "-" ? -1 : 1) * (Number(digits.slice(1, 3)) * 60 + Number(digits.slice(3, 5))) * 60_000;
+    }
+    return time;
+  }
+  match = NUMERIC_TIME.exec(value);
+  if (match) {
+    const [, a, separator, b, y, h, mi, s, f, half] = match;
+    const first = separator === "." || separator === "-" || dayFirst;
+    const [day, month] = first ? [Number(a), Number(b)] : [Number(b), Number(a)];
+    return Date.UTC(fullYear(y), month - 1, day, hourOf(Number(h ?? 0), half), Number(mi ?? 0), Number(s ?? 0), Number(((f ?? "") + "000").slice(0, 3)));
+  }
+  match = NAMED_MONTH_TIME.exec(value);
+  if (match) {
+    const [, d, name, y, h, mi, s, half] = match;
+    const month = MONTH_NAMES.indexOf(name.toLowerCase());
+    if (month >= 0) return Date.UTC(fullYear(y), month, Number(d), hourOf(Number(h ?? 0), half), Number(mi ?? 0), Number(s ?? 0));
+  }
+  match = MONTH_FIRST_TIME.exec(value);
+  if (match) {
+    const [, name, d, y, h, mi, s, half] = match;
+    const month = MONTH_NAMES.indexOf(name.toLowerCase());
+    if (month >= 0) return Date.UTC(Number(y), month, Number(d), hourOf(Number(h ?? 0), half), Number(mi ?? 0), Number(s ?? 0));
+  }
+  const written = writtenTimeText(value);
+  if (written) return changeTime(written);
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+/** Round LM-C58: the fields carried at most, the most changed first. */
+const CARRIED_FIELDS = 12;
+/** A field whose new values run longer than this on average (a description, a comment) is not carried. */
+const LONG_TEXT = 60;
+
+interface FieldChange { time: number; row: number; old: string; value: string }
+
+/**
+ * Round LM-C58: every change of every field of a change history, by case, to give each change of the field read
+ * alone the other fields' values as they stood then: the last change at or before it (the same time counts: Jira
+ * writes a status change and its new assignee as one entry), or before a field's first change its old value. A
+ * case whose times do not all read is taken in file order.
+ */
+export class FieldHistory {
+  private readonly changes = new Map<string, Map<string, FieldChange[]>>();
+  private readonly untimed = new Set<string>();
+  private readonly totals = new Map<string, { rows: number; length: number }>();
+  private row = 0;
+  private header: string[] | null = null;
+  /** The fields carried, and the names of their columns. */
+  fields: Array<{ field: string; column: string }> = [];
+
+  constructor(private readonly join: ActivityJoin) {}
+
+  private columns(header: string[]) {
+    const at = (name: string) => header.indexOf(name);
+    const carry = this.join.carry!;
+    return { field: at(this.join.first), value: at(this.join.second), case: at(carry.caseColumn), times: carry.timeColumns.map(at), old: carry.oldColumn ? at(carry.oldColumn) : -1 };
+  }
+
+  /** A row's time from its time column(s). */
+  timeOf(values: string[], times: number[]): number {
+    const carry = this.join.carry!;
+    const texts = times.map((index) => (values[index] ?? "").trim());
+    if (texts.length === 1) return changeTime(texts[0], carry.dayFirst);
+    const [date, time] = texts;
+    // SAP writes UDATE "20250218" and UTIME "100000".
+    if (/^\d{8}$/.test(date) && /^\d{4,6}$/.test(time)) return changeTime(date + time.padStart(6, "0"), carry.dayFirst);
+    return changeTime(`${date} ${time}`, carry.dayFirst);
+  }
+
+  /** Pass one: a piece of the file (header first). */
+  read(text: string, delimiter: string): void {
+    const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
+    if (!records.length) return;
+    const header = csvHeaderNames(records[0], delimiter);
+    this.header ??= header;
+    const at = this.columns(header);
+    if (at.field < 0 || at.value < 0 || at.case < 0 || at.times.some((index) => index < 0)) return;
+    for (let index = 1; index < records.length; index += 1) {
+      const values = csvHeaderNames(records[index], delimiter);
+      if (values.length === 1 && values[0].trim() === "") continue;
+      const row = this.row++;
+      const id = (values[at.case] ?? "").trim(), field = (values[at.field] ?? "").trim();
+      const time = this.timeOf(values, at.times);
+      if (Number.isNaN(time)) this.untimed.add(id);
+      if (!field || field === this.join.only) continue;
+      const value = (values[at.value] ?? "").trim();
+      let byField = this.changes.get(id);
+      if (!byField) this.changes.set(id, byField = new Map());
+      let list = byField.get(field);
+      if (!list) byField.set(field, list = []);
+      list.push({ time, row, old: at.old >= 0 ? (values[at.old] ?? "").trim() : "", value });
+      const total = this.totals.get(field) ?? { rows: 0, length: 0 };
+      total.rows += 1; total.length += value.length;
+      this.totals.set(field, total);
+    }
+  }
+
+  /** After pass one: each case's changes in time order (file order for an untimed case), and the fields carried. */
+  settle(header: readonly string[] = this.header ?? []): void {
+    for (const [id, byField] of this.changes) {
+      const timed = !this.untimed.has(id);
+      for (const list of byField.values()) list.sort((a, b) => (timed ? a.time - b.time : 0) || a.row - b.row);
+    }
+    const taken = new Set([...header, this.join.name].map((name) => name.trim().toLowerCase()));
+    this.fields = [...this.totals]
+      .filter(([, total]) => total.length / total.rows <= LONG_TEXT)
+      .sort((a, b) => b[1].rows - a[1].rows || a[0].localeCompare(b[0]))
+      .slice(0, CARRIED_FIELDS)
+      .map(([field]) => {
+        let column = field;
+        if (taken.has(column.toLowerCase())) column = `${field} (at this step)`;
+        taken.add(column.toLowerCase());
+        return { field, column };
+      });
+  }
+
+  /** The carried fields' values at a change of the field read alone (the row's own time and place in the file). */
+  valuesAt(id: string, time: number, row: number): string[] {
+    const byField = this.changes.get(id);
+    const timed = !this.untimed.has(id);
+    return this.fields.map(({ field }) => {
+      const list = byField?.get(field);
+      if (!list?.length) return "";
+      // The last change at or before this one: by time (then file order), or by file order alone.
+      const before = (change: FieldChange) => timed ? change.time <= time : change.row <= row;
+      let low = 0, high = list.length;
+      while (low < high) { const mid = (low + high) >> 1; if (before(list[mid])) low = mid + 1; else high = mid; }
+      return low ? list[low - 1].value : list[0].old;
+    });
+  }
+
+  /** The case and time columns of a header, for pass two. */
+  at(header: string[]) { return this.columns(header); }
+}
 
 /** What the picker says of the activity taken from two columns. */
 export function activityJoinText(join: ActivityJoin, changeLog: boolean): string {
-  if (join.only !== undefined) return `Only the changes of “${join.only}” are read: its new values (“${join.second}”) are the steps, the changes of other fields left out.`;
-  if (changeLog) return `Each change is read as the field and its new value together (“${join.first}${join.separator}${join.second}”, such as “status: Done”), in a new column “${join.name}”.`;
+  if (join.only !== undefined) return join.carry ? `Only the changes of “${join.only}” are read as steps: its new values (“${join.second}”).`
+    : `Only the changes of “${join.only}” are read: its new values (“${join.second}”) are the steps, the changes of other fields left out.`;
+  if (changeLog) return `Each change is read as the field and its new value together (“${join.first}${join.separator}${join.second}”, such as “status: Done”), in a new column “${join.name}”; a field with more than ${WIDE_FIELD} different values (a description, a summary, a date) as the field alone (“description changed”).`;
   return `The activity joins “${join.first}” and “${join.second}” (“${join.first}${join.separator}${join.second}”), in a new column “${join.name}”.`;
 }
+
+/** Round LM-C58: whether dates written with slashes read day first ("18/02/2025"): one of them starts above 12. */
+export function slashDatesDayFirst(texts: readonly string[]): boolean {
+  return texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
+}
+
+/** Round LM-C58: what the picker says of the other fields kept at each change of the one read alone. */
+export function carriedFieldsText(fields: readonly string[], only: string): string {
+  const named = fields.slice(0, 4).map((name) => `“${name}”`).join(", ") + (fields.length > 4 ? " …" : "");
+  return `The other field${fields.length === 1 ? "" : "s"} (${named}) ${fields.length === 1 ? "is" : "are"} kept at each step as ${fields.length === 1 ? "it" : "they"} stood when ${only} changed, as columns of their own; long text fields are left out.`;
+}
+
+/** Round LM-C58: how a file rewritten with a joined activity was made: the file as picked and the choices. */
+export interface JoinedFileChoice {
+  file: File;
+  roles: Record<string, string | undefined>;
+  join: { second: string; only?: string; carry?: boolean };
+}
+const joinedFiles = new WeakMap<File, JoinedFileChoice>();
+
+/** Round LM-C58: remember the file a rewritten one came from, so its columns can be chosen again on the file as picked. */
+export function rememberJoinedFile(rewritten: File, choice: JoinedFileChoice): void { joinedFiles.set(rewritten, choice); }
+
+/** Round LM-C58: the file a rewritten one came from, and the choices it was made with (none for a file as picked). */
+export const joinedFileChoice = (file: File | null | undefined): JoinedFileChoice | undefined => file ? joinedFiles.get(file) : undefined;
