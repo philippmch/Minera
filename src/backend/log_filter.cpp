@@ -1304,6 +1304,30 @@ EventLog name_steps_with_lifecycle(EventLog log) {
   return log;
 }
 
+// Round LM-C43: each event whose activity is a key of `names` takes its
+// value, the typed activity cell becoming that text (as the status names
+// above); one lookup per event, so names never chain.
+EventLog rename_steps(EventLog log, const std::vector<std::pair<std::string, std::string>>& renames) {
+  std::unordered_map<std::string, std::string> names;
+  for (const auto& [from, to] : renames) {
+    if (from.empty() || to.empty())
+      throw std::invalid_argument("rename_activities: a step's old and new name must not be empty");
+    if (!names.emplace(from, to).second)
+      throw std::invalid_argument("rename_activities: \"" + from + "\" is named twice");
+  }
+  for (auto& trace : log.traces) {
+    for (auto& event : trace.events) {
+      const auto found = names.find(event.activity);
+      if (found == names.end() || found->second == event.activity) continue;
+      Event source;
+      source.activity_source_key = event.activity_source_key;
+      source.activity_attribute = event.activity_attribute;
+      set_event_activity_context(source, found->second, event);
+    }
+  }
+  return log;
+}
+
 namespace {
 
 // `owned` is `input` when the caller gave the log up (or null): a trace that
@@ -1315,6 +1339,9 @@ EventLog filter_event_log_from(const EventLog& input, EventLog* owned, const Log
   if (options.activity_with_lifecycle)
     sampled = owned && !sampled ? name_steps_with_lifecycle(std::move(*owned))
                                 : name_steps_with_lifecycle(sampled ? std::move(*sampled) : input);
+  if (!options.rename_activities.empty())
+    sampled = owned && !sampled ? rename_steps(std::move(*owned), options.rename_activities)
+                                : rename_steps(sampled ? std::move(*sampled) : input, options.rename_activities);
   const EventLog& log = sampled ? *sampled : input;
   EventLog* const movable_log = sampled ? &*sampled : owned;
   const auto keep = to_set(options.keep_activities);

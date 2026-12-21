@@ -2,6 +2,7 @@
 // under the Filters bar once a filter is applied ("Showing 546 of 1,434 cases
 // · duration at least 1 day"), so a smaller log never looks like the whole one.
 
+import { renamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
 import { type FilterOptions } from "./api";
 
@@ -97,6 +98,9 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.removeResources?.length) phrases.push(`${names(f.removeResources, "resources")} dropped`);
   if (f.removeLifecycles?.length) phrases.push(`${names(f.removeLifecycles, "transitions")} events dropped`);
   if (f.activityWithLifecycle) phrases.push("steps named by status");
+  // Round LM-C43: steps given another name ("“Reminder 1”, “Reminder 2” merged as “Reminder”").
+  const renamed = renamesPhrase(f.renameActivities);
+  if (renamed) phrases.push(renamed);
   if (f.caseAttributeKey && f.keepCaseAttributeValues?.length)
     phrases.push(f.caseAttributeValuesText ? `only cases with ${f.caseAttributeKey} in ${f.caseAttributeValuesText}`
       : `only cases with ${f.caseAttributeKey} ${f.keepCaseAttributeValues.length === 1 ? names(f.keepCaseAttributeValues, "") : `any of ${names(f.keepCaseAttributeValues, "values")}`}`);

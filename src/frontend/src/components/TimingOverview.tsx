@@ -88,7 +88,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       return whyText(steps ? startWaitReasons(traces, activityNames, from, to, steps.source, schedule?.measure) : pathWaitReasons(traces, activityNames, from, to, schedule?.measure));
     } } : undefined;
     return [
-      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null))),
+      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null)), startSource),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy),
     ];

@@ -6,7 +6,7 @@
 // step's work short of what Timing showed beside them.
 
 import { logStartSource } from "./attribute-breakdown";
-import { caseDurationsWithStarts, caseSteps, START_NAME, type StartSource } from "./step-durations";
+import { caseDurationsWithStarts, caseSteps, parseStartTime, START_NAME, type StartSource } from "./step-durations";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import type { DurationStats, Trace } from "./types";
 import { durationStats } from "./working-hours";
@@ -159,4 +159,19 @@ export function startVariantDurations(traces: readonly Trace[], source: ColumnSo
     lists[at].push(calendarSeconds(first, last));
   }
   return lists.map((list) => list.length ? durationStats(list) : null);
+}
+
+/**
+ * Round LM-C43: the event column a log's step starts likely come from, read off the attribute summary the log opened
+ * with (no cases loaded): named like a start ("Beginn", "Start Time") and its listed values read as times. The
+ * Filters form says with it that the case duration and a path's wait count from the starts, before anything applies.
+ */
+export function likelyStartColumn(attributes: readonly { key: string; values: readonly { value: string }[] }[]): string | null {
+  for (const attribute of attributes) {
+    if (!START_NAME.test(attribute.key) || !attribute.values.length) continue;
+    const values = attribute.values.slice(0, 20).map((entry) => entry.value);
+    const read = (dayFirst: boolean) => values.filter((value) => /\d/.test(value) && /[:T]\d\d/.test(value) && Number.isFinite(parseStartTime(value, dayFirst))).length;
+    if (Math.max(read(true), read(false)) >= Math.ceil(values.length * 0.8)) return attribute.key;
+  }
+  return null;
 }

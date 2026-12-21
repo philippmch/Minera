@@ -340,6 +340,9 @@ export interface FilterOptions extends LtlFilterOptions {
   /** Name each step "activity+transition" (BPIC 2013's "Accepted+In
    * Progress"), for logs whose transitions are statuses of the step. */
   activityWithLifecycle?: boolean;
+  /** Round LM-C43: steps given another name, as [old name, new name] pairs; two steps given one name merge into one
+   * ("Reminder 1" and "Reminder 2" named "Reminder"). Applied before every other filter, so those use the new names. */
+  renameActivities?: [string, string][];
   startActivities?: string[];
   endActivities?: string[];
   startActivitiesPositive?: boolean;
@@ -840,6 +843,7 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
   if (options.removeLifecycles?.length)
     add("remove_lifecycles_json", JSON.stringify(options.removeLifecycles));
   if (options.activityWithLifecycle) add("activity_with_lifecycle", "true");
+  if (options.renameActivities?.length) add("rename_activities_json", JSON.stringify(options.renameActivities));
   if (options.startActivities?.length) {
     add("start_activities_json", JSON.stringify(options.startActivities));
     if (options.startActivitiesPositive !== undefined)

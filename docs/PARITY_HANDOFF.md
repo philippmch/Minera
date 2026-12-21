@@ -16919,6 +16919,58 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C43, the import/filter/statistics/export line after LM-C42 (run
+beside MD), walked with Playwright on LM-C39's "Auftrag;Tätigkeit;Beginn;Ende"
+made messy (128 "Pruefung" and 35 "prüfung " beside 1,837 "Prüfung";
+"Freigabe" split into "Freigabe 1" and "Freigabe 2") and LM-C40's 100,000
+orders:
+
+- Steps can be renamed or merged. Real logs write one step several ways or
+  split one step the analyst wants as one, and nothing in the app could
+  join them (only reopening an edited file). The server takes
+  `rename_activities_json`, [old name, new name] pairs
+  (`LogFilterOptions::rename_activities`, applied in `filter_event_log`
+  right after the status names, so every other filter, the miners, the
+  Event log, Timing and the downloads see the new names; one lookup per
+  event, no chains, so a swap swaps; the typed XES activity cell becomes the
+  text as `set_event_activity_context` does; a name listed twice or an
+  empty name is refused with 400). The Filters form has "Rename or merge
+  steps" rows (a step, its new name with the other steps offered; "merges
+  with “Prüfung”" when the name is taken), the activity chips and every
+  step list in the form show the names after the renames, and a step's
+  card on the Process map has "Rename or merge…" ("Merge into “Freigabe
+  2”" when the name is another step's; a merged step renames as a whole).
+  The summary says "“Pruefung”, “prüfung” merged as “Prüfung”; “Freigabe 1”
+  named “Freigabe 2”"; carried filters check the other names after the
+  renames. 100,000 orders: a rename on the map re-mines in 7.5 s (the
+  upload itself with a rename 6.5 s, 6.3 s without).
+- The Event log says when steps look like one step written differently
+  (case, umlauts written out, spaces, dashes, dots and underscores do not
+  count; "Reminder 1" and "Reminder 2" are left apart): "A step seems to be
+  written in more than one way: “Prüfung” (1,837), “Pruefung” (128),
+  “prüfung” (35)", with "Merge them", which merges each group under its name
+  used most through the same filter (the form shows the merge to change).
+- The Filters form says on a log with a start column ("Beginn", read off
+  the attribute summary: named like a start, values with a time of day)
+  that the case duration counts from each case's first step start, and the
+  path wait to the successor's start, before anything is applied (LM-C42
+  said so only in the summary afterwards).
+- Timing's Cases sheet starts a case at its first step start on such a
+  log ("First step start", "Last step end"), as its duration counts; it
+  wrote the first end beside a duration from the start.
+
+Checks: new `minera_review_lmc43_tests` (renames, merges, swaps, status
+names, other filters on the new names, a moved log, the typed cell, the
+refusals, the request) and `minera_server_review_lmc43_tests` (the app's
+request on a CSV: merged counts, keep and rework on the new names, the XES
+download, a swap, four refusals); new `tests/usability-lmc43.test.ts`.
+Harness: `review-harness/round-lm-c43/round-lm-c43.tgz` (messy.py writes
+the messy log from LM-C39's; walk43.js: the note's Merge, a map rename, the
+form, the CSV download; big43.js: the rename's time on 100,000 orders).
+
+Ideas for LM-C44: rename steps from Timing's step table too; offer
+merging lookalike resources ("Huber", "huber") the same way.
+
 Round LM-C42, the import/filter/statistics/export line after LM-C41 (run
 beside MD), walked with Playwright on LM-C39's "Auftrag;Tätigkeit;Beginn;Ende"
 (2,000 orders) and LM-C40's 100,000 orders ("Order,Step,Start,Finish"),

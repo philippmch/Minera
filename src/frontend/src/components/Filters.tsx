@@ -8,7 +8,9 @@ import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, 
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
 import {parseDiscoveryStringVector, discoveryStringVectorValidation, type DiscoveryVectorMode} from "../discovery-string-vectors";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { cleanRenames, renamedSteps, renameShownStep } from "../step-names";
+import { StepRenameFields } from "./StepRenameFields";
 import { Advanced } from "./ui";
 import {
   type AttributeFilterMode,
@@ -165,7 +167,7 @@ interface FiltersProps {
   clock?: LogClock;
   /** Round LM-C4: the unfiltered log's first and last instant (epoch ms); the time frame opens on them. */
   span?: readonly [number, number] | null;
-  /** Activity names from the original, unfiltered log. */
+  /** Activity names from the original, unfiltered log (round LM-C43: before any step is renamed). */
   activities: string[];
   /** Resource names from the original log; empty when the log has no resources. */
   resources: string[];
@@ -194,6 +196,8 @@ interface FiltersProps {
   mapFilterRequest?: { serial: number; request: MapFilterRequest };
   /** Round LM-C15: shown at the end of the bar (the saved filter sets). */
   barExtra?: ReactNode;
+  /** Round LM-C43: the column the log's step starts come from ("Beginn"): the case duration and a path's wait count from it. */
+  startColumn?: string | null;
 }
 
 /**
@@ -776,7 +780,7 @@ function BusinessHoursNote({value, enabled}: {value: string; enabled: boolean}) 
 // Every apply re-mines the original upload with the full spec, so nothing
 // compounds and every setting can always be widened again.
 export function Filters({
-  activities,
+  activities: baseActivities,
   resources,
   lifecycles,
   attributes,
@@ -792,6 +796,7 @@ export function Filters({
   variantRequest,
   mapFilterRequest,
   barExtra,
+  startColumn = null,
   clock = UTC_CLOCK,
   span = null,
 }: FiltersProps) {
@@ -901,6 +906,9 @@ export function Filters({
     () => new Set(initialRemovedLifecycles ?? []),
   );
   const [activityWithLifecycle, setActivityWithLifecycle] = useState(Boolean(initialActivityWithLifecycle));
+  // Round LM-C43: steps given another name; every list below offers the names as they read after them.
+  const [renames, setRenames] = useState<[string, string][]>([]);
+  const activities = useMemo(() => renamedSteps(baseActivities, renames), [baseActivities, renames]);
   // Attribute filter: one key, its dropped values, and whether dropping acts
   // on events or whole cases. Values start all-selected, like the chips above.
   const [attributeKey, setAttributeKey] = useState("");
@@ -1623,6 +1631,7 @@ export function Filters({
       removeLifecycles:
         removeLifecycleList.length > 0 ? removeLifecycleList : undefined,
       activityWithLifecycle: activityWithLifecycle || undefined,
+      renameActivities: cleanRenames(renames).length ? cleanRenames(renames) : undefined,
       // Typed on the log's clock; sent with its offset there (round LM-C3).
       timeFrom: timeFrom ? wallInputWithOffset(clock, timeFrom) : undefined,
       timeTo: timeTo ? wallInputWithOffset(clock, timeTo) : undefined,
@@ -2026,6 +2035,7 @@ export function Filters({
     setRemovedResources(new Set());
     setRemovedLifecycles(new Set());
     setActivityWithLifecycle(false);
+    setRenames([]);
     setAttributeKey("");
     setRemovedValues(new Set());
     setAttributeMode("events");
@@ -2093,6 +2103,7 @@ export function Filters({
     if (seed.removedResources) setRemovedResources(new Set(seed.removedResources));
     if (seed.removedLifecycles) setRemovedLifecycles(new Set(seed.removedLifecycles));
     if (seed.activityWithLifecycle !== undefined) setActivityWithLifecycle(seed.activityWithLifecycle);
+    if (seed.renameActivities !== undefined) setRenames(seed.renameActivities);
     if (seed.timeFrom !== undefined) { setTimeFrom(wallInputText(seed.timeFrom)); setTimeTo(wallInputText(seed.timeTo ?? "")); setTimeMode(seed.timeMode ?? "events"); }
     if (seed.caseDurationUnit) { setCaseDurationMin(seed.caseDurationMin ?? ""); setCaseDurationMax(seed.caseDurationMax ?? ""); setCaseDurationUnit(seed.caseDurationUnit); }
     // A working-time filter applied under another schedule brings its schedule back.
@@ -2158,7 +2169,11 @@ export function Filters({
     // The hours of a working day of the shared schedule (whatever unit the form shows now).
     const schedule = workingFilterSchedule(workingSetting.text);
     const workingDayHours = "error" in schedule ? 8 : schedule.dayHours;
-    if (request.kind === "activity") {
+    if (request.kind === "rename") {
+      // Round LM-C43: every old name behind the step takes the new one; a step dropped or picked under the old name follows it.
+      setRenames(renameShownStep(renames, baseActivities, request.name, request.to));
+      if (removed.has(request.name)) setRemoved(new Set([...removed].map((name) => name === request.name ? request.to.trim() : name)));
+    } else if (request.kind === "activity") {
       setActivityMode(request.keep ? "keep_cases" : "remove_cases");
       setRemoved(new Set([request.name]));
     } else if (request.kind === "start") {
@@ -2611,6 +2626,7 @@ export function Filters({
           </div>
 
           <div className="filters-subhead">Case length</div>
+          {startColumn && <small className="filters-hint start-column-hint">The duration counts from each case's first step start (“{startColumn}”) to its last end, as Timing measures it.</small>}
           <div className="filters-row">
             <label className="filters-field">
               <span>Duration at least</span>
@@ -2727,6 +2743,8 @@ export function Filters({
               <div className="filters-warning" role="alert">{activityCaseValidationError}</div>
             )}
           </div>
+
+          <StepRenameFields base={baseActivities} renames={renames} onChange={setRenames} />
 
           {resources.length > 0 && (
             <div className="filters-activities">
@@ -3491,6 +3509,7 @@ export function Filters({
           </div>
 
           <div className="filters-subhead">Adjacent path filter</div>
+          {startColumn && <small className="filters-hint start-column-hint">The wait runs from the end of the predecessor to the start of the successor (“{startColumn}”), as the Process map and Timing show waits.</small>}
           <div className="filters-row">
             <label className="filters-field">
               <span>Predecessor</span>

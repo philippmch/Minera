@@ -3016,3 +3016,8 @@ td.attribute-breakdown-more-common { font-weight: 600; }
 .saved-filters-note-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 2px 0; }
 .saved-filters-note-edit input { flex: 1 1 240px; min-width: 0; }
 .attribute-breakdown-table td.attribute-breakdown-whole { color: var(--ink-45); }
+
+/* Round LM-C43: the Filters form's "Rename or merge steps" rows. */
+.step-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.step-rename-row select, .step-rename-row input { min-width: 180px; max-width: 320px; }
+.step-rename-row .filters-chip-note { flex-basis: 100%; }

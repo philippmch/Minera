@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
 import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
@@ -51,7 +52,9 @@ export type MapFilterRequest =
   /** Round LM-C11: the cases whose wait from `from` directly to `to` is in the bounds (seconds; working time when `working`). */
   | { kind: "pathWait"; from: string; to: string; min?: number; max?: number; working: boolean }
   /** Round LM-C25: the cases picked by id (those with a value on a path's first step), with the filter's words. */
-  | { kind: "cases"; ids: string[]; keep: boolean; text: string };
+  | { kind: "cases"; ids: string[]; keep: boolean; text: string }
+  /** Round LM-C43: a step given another name (another step's name merges the two). */
+  | { kind: "rename"; name: string; to: string };
 
 /** What a click on an activity or a path shows, and the filters it offers (when the log can be filtered). */
 export interface MapDetailsSource {
@@ -61,6 +64,8 @@ export interface MapDetailsSource {
   busy?: boolean;
   /** Round LM-C25: the log's cases, loaded on a click, to say why a path waits and how the cases ending at a step end. */
   cases?: MapCases;
+  /** Round LM-C43: the steps on the map, offered as names when a step is renamed (to merge it with one). */
+  stepNames?: readonly string[];
 }
 
 export type Picked = { kind: "node"; id: number } | { kind: "edge"; source: number; target: number };
@@ -97,6 +102,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
             <button className="btn-ghost" disabled={source.busy} onClick={() => filter({ kind: "activity", name: info.name, keep: false })}>Remove cases with it</button>
           </div>
         )}
+        {filter && <StepRenameAction key={info.name} name={info.name} names={source.stepNames ?? []} busy={source.busy} onRename={(to) => filter({ kind: "rename", name: info.name, to })} />}
       </div>
     );
   }

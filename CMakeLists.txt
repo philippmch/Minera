@@ -1107,6 +1107,14 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_review_lmc42_tests PRIVATE cxx_std_20)
   target_compile_options(minera_review_lmc42_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc42_tests COMMAND minera_review_lmc42_tests)
+  # Round LM-C43: steps renamed or merged before every other filter.
+  add_executable(minera_review_lmc43_tests
+    src/backend/tests/test_review_lmc43.cpp
+  )
+  target_link_libraries(minera_review_lmc43_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc43_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc43_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc43_tests COMMAND minera_review_lmc43_tests)
 
   add_executable(minera_review_lu_tests
     src/backend/tests/test_review_lu.cpp
@@ -2891,6 +2899,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc42_tests minera_server)
     add_test(NAME minera_server_review_lmc42_tests
              COMMAND minera_server_review_lmc42_tests $<TARGET_FILE:minera_server>)
+    # Round LM-C43: steps renamed or merged before the other filters (rename_activities_json).
+    add_executable(minera_server_review_lmc43_tests
+      src/backend/tests/test_server_review_lmc43.cpp)
+    target_include_directories(minera_server_review_lmc43_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc43_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_lmc43_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc43_tests minera_server)
+    add_test(NAME minera_server_review_lmc43_tests
+             COMMAND minera_server_review_lmc43_tests $<TARGET_FILE:minera_server>)
     # Round LM-C36: large answers as they are on this machine, gzipped on several threads behind a proxy.
     add_executable(minera_server_review_lmc36_tests
       src/backend/tests/test_server_review_lmc36.cpp)

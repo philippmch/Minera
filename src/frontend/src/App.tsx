@@ -1,4 +1,5 @@
 import { describeFilters } from "./filter-summary";
+import { mergeLookalikes, type LookalikeSteps } from "./step-names";
 import { CarriedFiltersNotice } from "./components/CarriedFiltersNotice";
 import { SavedFilters } from "./components/SavedFilters";
 import { breakdownFilters, type BreakdownFilterRequest } from "./attribute-breakdown";
@@ -79,7 +80,7 @@ import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
 import { BehaviorAnalysis } from "./components/BehaviorAnalysis";
 import { loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
-import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart } from "./start-durations";
+import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart, likelyStartColumn } from "./start-durations";
 import { ActivityTable } from "./components/ActivityTable";
 import { Landing, MiningStatusBar } from "./components/Landing";
 import { useMineProgress, watchMineProgress } from "./mine-progress";
@@ -929,6 +930,13 @@ export default function App() {
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
+  // Round LM-C43: steps written in more than one way, merged under the name used most (the Filters form shows the merge).
+  const mergeSteps = (groups: LookalikeSteps[]) => {
+    if (!source) return;
+    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), renameActivities: mergeLookalikes(appliedFilters?.renameActivities, filterActivities, groups)};
+    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
+    applyFilters(filters);
+  };
   // A log whose transitions are statuses (BPIC 2013) offers steps named by
   // activity and status instead.
   const statusState = source && !stepsState ? lifecycleStatusState(source.lifecycles, appliedFilters) : null;
@@ -939,8 +947,9 @@ export default function App() {
   };
   // With steps named by status, the Filters bar offers those names (the
   // log's own activities would match no event).
+  // Round LM-C43: the names before any rename (the renamed ones offered as their old names too).
   const filterActivities = source && appliedFilters?.activityWithLifecycle && data
-    ? [...new Set([...data.activities.map(a => a.name), ...(appliedFilters.removeActivities ?? [])])]
+    ? [...new Set([...data.activities.map(a => a.name), ...(appliedFilters.removeActivities ?? []), ...(appliedFilters.renameActivities ?? []).map(([from]) => from)])]
     : source?.activities ?? [];
 
   const loadSample = () => {
@@ -1114,6 +1123,7 @@ export default function App() {
     busy: mining,
     // Round LM-C25: the cases, loaded on a click, say why a path waits and how the cases ending at a step end.
     cases: { data, logSpan: source?.span },
+    stepNames: data.activities.map((activity) => activity.name),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   } : undefined, [data, mapActivities, Boolean(source), mining, source?.span]);
   const mapPaths = useMemo(() => mapActivities ? pathsAtDetail(mapActivities.data, mapDetail, selection?.edges) : null, [mapActivities, mapDetail, selection]);
@@ -1635,6 +1645,7 @@ export default function App() {
           mapFilterRequest={mapFilterRequest}
           clock={source.clock ?? dataClock(data)}
           span={source.span ?? logSpan(data)}
+          startColumn={likelyStartColumn(source.attributes)}
           barExtra={<SavedFilters dataset={source.file.name} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} span={source.span}
             mining={mining} onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }} />}
         />
@@ -1645,7 +1656,7 @@ export default function App() {
         <main className="layout-log">
           <EventLogView data={data} available={sourceAvailable} filtered={filtersActive} busy={mining} fileBase={tableFileBase} logSpan={source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)}
             wholeId={source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined}
-            onFilterAttribute={source ? filterAttribute : undefined} />
+            onFilterAttribute={source ? filterAttribute : undefined} onMergeSteps={source ? mergeSteps : undefined} />
         </main>
       )}
       {shownTab === "model" && (

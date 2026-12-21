@@ -254,6 +254,7 @@ export function hasActiveFilters(filters: FilterOptions): boolean {
       filters.removeLifecycles?.length ||
       filters.keepLifecycles?.length ||
       filters.activityWithLifecycle ||
+      filters.renameActivities?.length ||
       filters.startActivities?.length ||
       filters.endActivities?.length ||
       (filters.startActivities?.length && filters.startActivitiesPositive === false) ||

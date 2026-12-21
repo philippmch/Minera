@@ -29,6 +29,8 @@ export interface FilterFormSeed {
   removedResources?: string[];
   removedLifecycles?: string[];
   activityWithLifecycle?: boolean;
+  /** Round LM-C43: steps given another name. */
+  renameActivities?: [string, string][];
   timeFrom?: string;
   timeTo?: string;
   timeMode?: NonNullable<FilterOptions["timeMode"]>;
@@ -177,6 +179,7 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   if (applied.removeResources?.length) seed.removedResources = take("removeResources");
   if (applied.removeLifecycles?.length) seed.removedLifecycles = take("removeLifecycles");
   if (applied.activityWithLifecycle !== undefined) seed.activityWithLifecycle = take("activityWithLifecycle");
+  if (applied.renameActivities !== undefined) seed.renameActivities = take("renameActivities")?.map(([from, to]) => [from, to] as [string, string]);
 
   if (applied.timeFrom !== undefined || applied.timeTo !== undefined) {
     seed.timeFrom = take("timeFrom") ?? "";

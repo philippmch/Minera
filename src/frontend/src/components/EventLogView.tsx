@@ -14,6 +14,8 @@ import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from 
 import { useSliced } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
 import { CaseEndNotes } from "./OpenCasesNote";
+import { LookalikeStepsNote } from "./StepRenameFields";
+import type { LookalikeSteps } from "../step-names";
 import { dayDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
 import { WorkingHoursControl } from "./WorkingHoursControl";
@@ -471,8 +473,10 @@ function DfgButton({ dataset, available = true, filtered = false }: { dataset: s
 const UNAVAILABLE_EXPORT = "Open the original CSV or XES log to export it: this analysis is not the backend's active log.";
 const EXPORT_NOTE_ID = "log-export-unavailable";
 
-export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false }: {
+export function EventLogView({ data, available = true, filtered: logFiltered = false, onFilterAttribute, busy = false, fileBase, wholeId, logSpan, stoppedFiltered = false, onMergeSteps }: {
   data: MineraExport; available?: boolean; filtered?: boolean;
+  /** Round LM-C43: merge steps written in more than one way ("Prüfung", "Pruefung"). */
+  onMergeSteps?: (groups: LookalikeSteps[]) => void;
   /** Round LM-C23: the first and last time (ms) of the log as opened, for the cases its time frame cuts short in a filtered view. */
   logSpan?: readonly [number, number] | null;
   /** Round LM-C24: the filters already keep or leave out the cases that stop early. */
@@ -573,6 +577,7 @@ export function EventLogView({ data, available = true, filtered: logFiltered = f
         {!workingSetting.on && <small className="business-hours-note">Durations and waits below run on the calendar, nights and weekends included.</small>}
       </div>
     )}
+    <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
     {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} duration={shownDuration} busy={busy}
       onFilter={onFilterAttribute ? (ids, keep, text) => onFilterAttribute({ key: "", level: "case", keep, shown: traces, row: { label: text, value: "", picked: { ids, text }, cases: ids.length, events: 0, median: null, mean: null } }) : undefined} />}
     {load.status === "ready" && <AttributeBreakdownPanel traces={traces} activities={activityNames} onFilter={onFilterAttribute} busy={busy} fileBase={fileBase} filtered={logFiltered} wholeId={wholeId} working={working} dateOnly={dateOnly} />}

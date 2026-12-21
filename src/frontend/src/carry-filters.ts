@@ -5,6 +5,7 @@
 // The new log now offers "Apply the same filters", says what they are, and
 // names what would match nothing in it (an activity it does not have, a time
 // frame outside its dates).
+import { renamedSteps } from "./step-names";
 import type { FilterOptions, MinerOptions } from "./api";
 import { describeFilters } from "./filter-summary";
 import { parseInstant } from "./log-clock";
@@ -38,7 +39,8 @@ const quoted = (values: readonly string[]) => values.map((value) => `“${value}
  */
 export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string }): CarriedFiltersOffer {
   const f = carried.filters;
-  const activities = new Set(log.activities), resources = new Set(log.resources);
+  // Round LM-C43: the other filters name the steps as they read after the renames; the renames name the log's own.
+  const activities = new Set(renamedSteps(log.activities, f.renameActivities)), resources = new Set(log.resources);
   const unknownActivities = new Set<string>(), unknownResources = new Set<string>();
   let keepsNothing = false;
   const named = [
@@ -47,6 +49,8 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
     ...(f.keepDirectlyFollows ?? []).flatMap((pair) => pair.split(" -> ")), ...(f.keepEventuallyFollows ?? []).flatMap((pair) => pair.split(" -> ")),
     ...(f.admittedVariantLists ?? []).flat(),
   ];
+  if (!f.activityWithLifecycle && log.activities.length)
+    for (const [from] of f.renameActivities ?? []) if (!log.activities.includes(from)) unknownActivities.add(from);
   // Steps named by status ("Approve+complete") are not the log's activity names.
   if (!f.activityWithLifecycle && log.activities.length)
     for (const name of named) if (name && !activities.has(name)) unknownActivities.add(name);

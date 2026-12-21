@@ -5,7 +5,8 @@ import type { DurationStats, MineraExport, Trace } from "./types";
 import { cumulativeCoverage } from "./variant-insights";
 import { hours, wallClockMs, type SheetTable } from "./sheet-export";
 import type { CaseDuration, WaitingStep } from "./timing-overview";
-import type { StepDuration } from "./step-durations";
+import type { StartSource, StepDuration } from "./step-durations";
+import { caseSpan, eventTimes } from "./attribute-breakdown";
 import { edgeKey } from "./layout";
 
 const name = (data: MineraExport, id: number) => data.activities[id]?.name ?? "?";
@@ -121,18 +122,27 @@ export function handoverTable(data: MineraExport, withSelf: boolean): SheetTable
   };
 }
 
-/** Each case's first and last time on its own wall clock (epoch ms whose UTC fields are that clock). */
-function caseSpans(traces: readonly Trace[]): Map<string, [number, number]> {
+/**
+ * Each case's first and last time on its own wall clock (epoch ms whose UTC fields are that clock). Round LM-C43: with
+ * the steps' starts in a column (`source`), the first time is the first step's start, as the duration counts from it
+ * (read on the clock of the case's first event).
+ */
+function caseSpans(traces: readonly Trace[], source?: StartSource | null): Map<string, [number, number]> {
   const spans = new Map<string, [number, number]>();
   for (const trace of traces) {
-    let first = Infinity, last = -Infinity;
-    for (const event of trace.events) {
+    let first = Infinity, last = -Infinity, firstAt = -1;
+    trace.events.forEach((event, index) => {
       const wall = wallClockMs(event.timestamp);
-      if (wall === null) continue;
-      if (wall < first) first = wall;
+      if (wall === null) return;
+      if (wall < first) { first = wall; firstAt = index; }
       if (wall > last) last = wall;
+    });
+    if (!Number.isFinite(first)) continue;
+    if (source?.kind === "column") {
+      const started = caseSpan(trace, source), instant = eventTimes(trace)[firstAt];
+      if (started && Number.isFinite(instant) && started.first < instant) first += started.first - instant;
     }
-    if (Number.isFinite(first)) spans.set(trace.case_id, [first, last]);
+    spans.set(trace.case_id, [first, last]);
   }
   return spans;
 }
@@ -143,8 +153,11 @@ function caseSpans(traces: readonly Trace[]): Map<string, [number, number]> {
  */
 export function caseDurationTable(traces: readonly Trace[], durations: readonly CaseDuration[], calendar: readonly CaseDuration[] | null,
   /** Round LM-C24: each case's last step and how it ends (`caseEndWords`). */
-  ends?: ReadonlyMap<string, { last: string; ends: string }>): SheetTable {
-  const spans = caseSpans(traces);
+  ends?: ReadonlyMap<string, { last: string; ends: string }>,
+  /** Round LM-C43: the steps' starts, when a column holds them (the first time is then the first step's start). */
+  startSource?: StartSource | null): SheetTable {
+  const spans = caseSpans(traces, startSource);
+  const fromStarts = startSource?.kind === "column";
   const calendarSeconds = calendar ? new Map(calendar.map((entry) => [entry.caseId, entry.seconds])) : null;
   return {
     name: "Cases",
@@ -152,7 +165,7 @@ export function caseDurationTable(traces: readonly Trace[], durations: readonly 
       { header: "Case" },
       { header: calendarSeconds ? "Duration (working hours)" : "Duration (hours)", kind: "hours" },
       ...(calendarSeconds ? [{ header: "Duration (calendar hours)", kind: "hours" as const }] : []),
-      { header: "Events", kind: "count" }, { header: "First event", kind: "date" }, { header: "Last event", kind: "date" },
+      { header: "Events", kind: "count" }, { header: fromStarts ? "First step start" : "First event", kind: "date" }, { header: fromStarts ? "Last step end" : "Last event", kind: "date" },
       ...(ends ? [{ header: "Last step" }, { header: "Ends" }] : []),
     ],
     rows: [...durations].sort((a, b) => b.seconds - a.seconds).map((entry) => {

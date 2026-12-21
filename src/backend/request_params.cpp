@@ -15,6 +15,7 @@
 #include <limits>
 #include <climits>
 #include <set>
+#include <unordered_set>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -2588,6 +2589,26 @@ MineParams parse_mine_params(const FieldLookup& field,
   if (supplied("activity_with_lifecycle"))
     params.filter.activity_with_lifecycle =
         parse_boolean(field("activity_with_lifecycle"), "activity_with_lifecycle");
+  // Round LM-C43: steps given another name, as a JSON array of [from, to]
+  // pairs ([["Reminder 1","Reminder"],["Reminder 2","Reminder"]]).
+  if (const auto value = trim_text(field("rename_activities_json")); !value.empty()) {
+    std::vector<std::vector<std::string>> pairs;
+    try {
+      pairs = parse_admitted_variants_json(value);
+    } catch (const std::invalid_argument&) {
+      throw std::invalid_argument("rename_activities_json: expected a JSON array of [old name, new name] pairs");
+    }
+    std::unordered_set<std::string> seen;
+    for (auto& pair : pairs) {
+      if (pair.size() != 2)
+        throw std::invalid_argument("rename_activities_json: expected a JSON array of [old name, new name] pairs");
+      if (pair[0].empty() || pair[1].empty())
+        throw std::invalid_argument("rename_activities_json: a step's old and new name must not be empty");
+      if (!seen.insert(pair[0]).second)
+        throw std::invalid_argument("rename_activities_json: \"" + pair[0] + "\" is named twice");
+      params.filter.rename_activities.emplace_back(std::move(pair[0]), std::move(pair[1]));
+    }
+  }
   if (const auto value = field("attribute_key"); !value.empty()) {
     params.filter.attribute_key = value;
   }

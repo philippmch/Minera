@@ -392,6 +392,15 @@ struct LogFilterOptions {
   // runs first (after sampling), so every other filter sees the new names.
   bool activity_with_lifecycle = false;
 
+  // Round LM-C43: steps given another name, as (from, to) pairs: "Reminder
+  // 1" and "Reminder 2" both named "Reminder" merge into one step, a
+  // misspelt "Pruefung" named "Prüfung" joins it. Each event is looked up
+  // once (no chains: a -> b and b -> c rename a to b). It runs right after
+  // the status names above, so every other filter, the miners and the
+  // downloads see the new names. A name listed twice, or an empty name,
+  // is refused.
+  std::vector<std::pair<std::string, std::string>> rename_activities;
+
   // Optional seeded sampling (pm4py.sample_cases / sample_events, see
   // minera/sampling.hpp). It runs before every other filter, on the log as
   // imported, so a seeded request reproduces the reference call on the
@@ -438,7 +447,7 @@ struct LogFilterOptions {
            attribute_value_repetition.has_value() ||
            consecutive_activity_grouping.has_value() ||
            timestamp_case_grouping.has_value() || sampling.has_value() ||
-           activity_with_lifecycle;
+           activity_with_lifecycle || !rename_activities.empty();
   }
 };
 
