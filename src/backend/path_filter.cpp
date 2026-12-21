@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "minera/log_filter.hpp"
+#include "minera/step_start.hpp"
 #include "minera/timestamp.hpp"
 
 namespace minera {
@@ -82,6 +83,35 @@ bool trace_matches(const Trace& trace,
         timestamp_value(predecessor, options.timestamp_attribute);
     const auto* successor_timestamp =
         timestamp_value(successor, options.timestamp_attribute);
+    if (!options.successor_start_key.empty()) {
+      // Round LM-C42: from the predecessor's end to the successor's start.
+      const auto end = predecessor_timestamp == nullptr
+                           ? std::nullopt
+                           : event_clock_point(*predecessor_timestamp);
+      const auto own = successor_timestamp == nullptr
+                           ? std::nullopt
+                           : event_clock_point(*successor_timestamp);
+      if (!end || !own) {
+        throw std::invalid_argument(
+            "adjacent path filter: matching path has an invalid timestamp");
+      }
+      StepClockPoint start = *own;
+      if (const auto* cell = successor.attribute(options.successor_start_key)) {
+        const auto read = step_start_clock_point(*cell, options.start_day_first,
+                                                 *successor_timestamp);
+        if (read && read->instant <= own->instant) start = *read;
+      }
+      double wait = 0.0;
+      if (start.instant > end->instant)
+        wait = options.working_slots.empty()
+                   ? start.instant - end->instant
+                   : working_seconds_between_clock_points(*end, start,
+                                                          options.working_slots);
+      if (wait < options.min_elapsed_seconds.value_or(0.0)) continue;
+      if (options.max_elapsed_seconds && wait > *options.max_elapsed_seconds)
+        continue;
+      return true;
+    }
     if (!options.working_slots.empty()) {
       // Working time: each end on its own clock; a backwards pair counts 0.
       const auto working =

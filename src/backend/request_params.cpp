@@ -2110,7 +2110,9 @@ MineParams parse_mine_params(const FieldLookup& field,
                              supplied("path_positive") ||
                              supplied("path_activity_attribute") ||
                              supplied("path_timestamp_attribute") ||
-                             supplied("path_business_hour_slots");
+                             supplied("path_business_hour_slots") ||
+                             supplied("path_start_column") ||
+                             supplied("path_start_day_first");
   if (path_supplied) {
     AdjacentPathFilterOptions options;
     if (!supplied("path_predecessor") || field("path_predecessor").empty())
@@ -2156,6 +2158,16 @@ MineParams parse_mine_params(const FieldLookup& field,
            parse_business_hour_slots(value, "path_business_hour_slots"))
         options.working_slots.emplace_back(slot.start_seconds,
                                            slot.end_seconds);
+    }
+    // Round LM-C42: the waits to the successor's start on a log with a
+    // step-start column, as the app's Process map and Timing measure them.
+    options.successor_start_key = std::string(field("path_start_column"));
+    if (const auto value = trim_text(field("path_start_day_first"));
+        !value.empty()) {
+      if (value != "true" && value != "false")
+        throw std::invalid_argument(
+            "path_start_day_first: expected true or false");
+      options.start_day_first = value == "true";
     }
     params.path = std::move(options);
     params.path_enabled = true;

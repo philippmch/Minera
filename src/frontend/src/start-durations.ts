@@ -38,6 +38,9 @@ export function durationStartColumn(traces: readonly Trace[]): DurationStartColu
 type DurationFilters = {
   caseDurationMin?: number; caseDurationMax?: number;
   caseDurationStartColumn?: string; caseDurationStartDayFirst?: boolean;
+  pathPredecessor?: string; pathSuccessor?: string; pathTimestampAttribute?: string;
+  pathMinPerformance?: number; pathMaxPerformance?: number;
+  pathStartColumn?: string; pathStartDayFirst?: boolean;
 };
 
 /** Whether these filters bound the case duration (so they need the log's step-start column). */
@@ -45,16 +48,34 @@ export function boundsCaseDuration(filters: DurationFilters): boolean {
   return filters.caseDurationMin !== undefined || filters.caseDurationMax !== undefined;
 }
 
+/** Round LM-C42: whether these filters bound the wait on one path of the log's own times (so they need the start column). */
+export function boundsPathWait(filters: DurationFilters): boolean {
+  return Boolean(filters.pathPredecessor && filters.pathSuccessor && !filters.pathTimestampAttribute &&
+    (filters.pathMinPerformance !== undefined || filters.pathMaxPerformance !== undefined));
+}
+
+/** Round LM-C42: whether these filters measure anything a step-start column changes (a case's duration, a path's wait). */
+export function needsStartColumn(filters: DurationFilters): boolean {
+  return boundsCaseDuration(filters) || boundsPathWait(filters);
+}
+
 /**
  * Round LM-C41: the filters with the case duration bounds counting from each
  * case's first step start on a log with a start column ("Beginn" beside
  * "Ende"), as Timing's bands and the Event log measure it; a column carried
- * from another log is dropped, and without bounds nothing is added.
+ * from another log is dropped, and without bounds nothing is added. Round
+ * LM-C42: a path's wait bounds likewise run from the end of one step to the
+ * start of the next (the Process map's and Timing's waits), not end to end.
  */
 export function withDurationStart<T extends DurationFilters>(filters: T, column: DurationStartColumn | null): T {
-  const { caseDurationStartColumn: _key, caseDurationStartDayFirst: _dayFirst, ...rest } = filters;
-  if (!column || !boundsCaseDuration(filters)) return rest as T;
-  return { ...rest, caseDurationStartColumn: column.key, ...(column.dayFirst ? { caseDurationStartDayFirst: true } : {}) } as T;
+  const { caseDurationStartColumn: _key, caseDurationStartDayFirst: _dayFirst, pathStartColumn: _path, pathStartDayFirst: _pathDayFirst, ...rest } = filters;
+  if (!column) return rest as T;
+  const dayFirst = column.dayFirst;
+  return {
+    ...rest,
+    ...(boundsCaseDuration(filters) ? { caseDurationStartColumn: column.key, ...(dayFirst ? { caseDurationStartDayFirst: true } : {}) } : {}),
+    ...(boundsPathWait(filters) ? { pathStartColumn: column.key, ...(dayFirst ? { pathStartDayFirst: true } : {}) } : {}),
+  } as T;
 }
 
 type ColumnSource = Extract<StartSource, { kind: "column" }>;
@@ -113,4 +134,29 @@ export function startPathWaitCases(traces: readonly Trace[], source: ColumnSourc
     }
   }
   return ids;
+}
+
+/**
+ * Round LM-C42: each variant's case durations from the first step start on a
+ * log with a start column, in the order of `variants` (null where none of its
+ * cases is at hand, so the server's figure stands): the Process map's variant
+ * list and the Variants sheet said "1.9d" from the first end while Timing,
+ * the overview and the Event log measured the same cases from their starts.
+ * A case belongs to the variant of its steps in the log's order.
+ */
+export function startVariantDurations(traces: readonly Trace[], source: ColumnSource,
+  variants: readonly { activities: readonly number[] }[]): (DurationStats | null)[] {
+  const index = new Map<string, number>();
+  variants.forEach((variant, at) => index.set(variant.activities.join(","), at));
+  const lists: number[][] = variants.map(() => []);
+  for (const trace of traces) {
+    const at = index.get(trace.events.map((event) => event.activity).join(","));
+    if (at === undefined) continue;
+    const steps = caseSteps(trace, source);
+    if (!steps.length) continue;
+    let first = Infinity, last = -Infinity;
+    for (const step of steps) { if (step.start < first) first = step.start; if (step.end > last) last = step.end; }
+    lists[at].push(calendarSeconds(first, last));
+  }
+  return lists.map((list) => list.length ? durationStats(list) : null);
 }

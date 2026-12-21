@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "minera/step_start.hpp"
 #include "minera/timestamp.hpp"
 #include "dataframe_cell.hpp"
 #include "frame_cells.hpp"
@@ -563,6 +564,29 @@ std::optional<ClockPoint> step_start_point(std::string_view cell, bool day_first
 }
 
 }  // namespace
+
+std::optional<StepClockPoint> event_clock_point(std::string_view timestamp) {
+  const auto parsed = parse_timestamp_exact(timestamp);
+  if (!parsed) return std::nullopt;
+  const auto point = clock_point(*parsed);
+  return StepClockPoint{point.instant, point.wall};
+}
+
+std::optional<StepClockPoint> step_start_clock_point(
+    std::string_view cell, bool day_first, std::string_view own_timestamp) {
+  const auto own = parse_timestamp_exact(own_timestamp);
+  if (!own) return std::nullopt;
+  const auto point = step_start_point(cell, day_first, *own);
+  if (!point) return std::nullopt;
+  return StepClockPoint{point->instant, point->wall};
+}
+
+double working_seconds_between_clock_points(
+    const StepClockPoint& first, const StepClockPoint& last,
+    const std::vector<std::pair<double, double>>& slots) {
+  return working_seconds_between_points(ClockPoint{first.instant, first.wall},
+                                        ClockPoint{last.instant, last.wall}, slots);
+}
 
 std::optional<double> working_seconds_between(
     std::string_view start, std::string_view end,

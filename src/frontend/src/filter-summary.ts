@@ -60,8 +60,10 @@ export function describeFilters(filters: FilterOptions): string[] {
   // Round LM-C41: on a log with a step-start column the duration runs from the first step's start.
   const from = f.caseDurationStartColumn ? " from the first step's start" : "";
   const atLeast = f.caseDurationMin !== undefined && f.caseDurationMin > 0;
-  if (atLeast) phrases.push(`duration at least ${span(f.caseDurationMin!)}${f.caseDurationMax === undefined ? from : ""}`);
-  if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${span(f.caseDurationMax)}${from}`);
+  // Round LM-C42: a band read as one ("duration 18 hours to 1 day", as Timing's Keep sets it), not two phrases.
+  if (atLeast && f.caseDurationMax !== undefined) phrases.push(`duration ${span(f.caseDurationMin!)} to ${span(f.caseDurationMax)}${from}`);
+  else if (atLeast) phrases.push(`duration at least ${span(f.caseDurationMin!)}${from}`);
+  else if (f.caseDurationMax !== undefined) phrases.push(`duration at most ${span(f.caseDurationMax)}${from}`);
   if (f.minLength) phrases.push(`at least ${count(f.minLength)} events per case`);
   if (f.maxLength) phrases.push(`at most ${count(f.maxLength)} events per case`);
   if (f.startActivities?.length)
@@ -118,8 +120,10 @@ export function describeFilters(filters: FilterOptions): string[] {
     const bound = low !== undefined && high !== undefined ? ` ${wait(low)} to ${wait(high)}`
       : low !== undefined ? ` at least ${wait(low)}` : high !== undefined ? ` at most ${wait(high)}` : "";
     const step = `${names([f.pathPredecessor], "")} then directly ${names([f.pathSuccessor], "")}`;
+    // Round LM-C42: on a log with a step-start column the wait runs from the end of one step to the start of the next.
+    const ends = f.pathStartColumn ? ["the end of ", "the start of "] : ["", ""];
     phrases.push(bound
-      ? `cases ${f.pathPositive === false ? "without" : "with"} a wait of${bound} from ${names([f.pathPredecessor], "")} to ${names([f.pathSuccessor], "")}`
+      ? `cases ${f.pathPositive === false ? "without" : "with"} a wait of${bound} from ${ends[0]}${names([f.pathPredecessor], "")} to ${ends[1]}${names([f.pathSuccessor], "")}`
       : `cases ${f.pathPositive === false ? "without" : "with"} ${step}`);
   }
   // A path picked on the Process map: "A -> B" pairs.

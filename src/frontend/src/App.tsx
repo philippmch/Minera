@@ -79,7 +79,7 @@ import { Batches } from "./components/Batches";
 import { TimingDiscovery } from "./components/TimingDiscovery";
 import { BehaviorAnalysis } from "./components/BehaviorAnalysis";
 import { loadedTraces, loadTraces, retainTraces, traceFacts, traceLoad, useHasTimestamps } from "./mine-traces";
-import { boundsCaseDuration, durationStartColumn, type DurationStartColumn, withDurationStart } from "./start-durations";
+import { durationStartColumn, needsStartColumn, type DurationStartColumn, withDurationStart } from "./start-durations";
 import { ActivityTable } from "./components/ActivityTable";
 import { Landing, MiningStatusBar } from "./components/Landing";
 import { useMineProgress, watchMineProgress } from "./mine-progress";
@@ -961,12 +961,13 @@ export default function App() {
   // keeping the active tab. Always mines from source.file so nothing compounds.
   // Round LM-C41: the case duration bounds count from each case's first step start on a log with a start column, as
   // Timing's bands and the Event log measure it (the column read once per log, from the cases shown, loaded if need be).
+  // Round LM-C42: a path's wait bounds likewise count to the next step's start.
   const durationStarts = useRef(new Map<string, DurationStartColumn | null>());
   const applyFilters = (filters: FilterOptions & MinerOptions) => {
     if (!source) return;
     const id = `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}`;
     const known = durationStarts.current.get(id);
-    if (!boundsCaseDuration(filters) || known !== undefined || !data) {
+    if (!needsStartColumn(filters) || known !== undefined || !data) {
       applyFiltersNow(withDurationStart(filters, known ?? null));
       return;
     }

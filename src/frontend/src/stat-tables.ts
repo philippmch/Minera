@@ -63,20 +63,28 @@ export function pathTable(data: MineraExport, working?: ReadonlyMap<string, Dura
   };
 }
 
-/** Every variant, most frequent first, with its share, the running share and its case durations. */
-export function variantTable(data: MineraExport): SheetTable {
+/**
+ * Every variant, most frequent first, with its share, the running share and its case durations. Round LM-C42:
+ * `startDurations` (see startVariantDurations) measures each variant's cases from their first step's start.
+ */
+export function variantTable(data: MineraExport, startDurations?: readonly (DurationStats | null)[] | null): SheetTable {
   const coverage = cumulativeCoverage(data.variants, data.trace_count);
-  const timed = data.variants.some((variant) => (variant.duration?.count ?? 0) > 0);
+  const durationOf = (variant: MineraExport["variants"][number], index: number) => {
+    const duration = startDurations?.[index] ?? variant.duration;
+    return duration && duration.count > 0 ? duration : undefined;
+  };
+  const timed = data.variants.some((variant, index) => durationOf(variant, index) !== undefined);
+  const unit = startDurations ? "hours, from the first step's start" : "hours";
   return {
     name: "Variants",
     columns: [
       { header: "Variant", kind: "count" }, { header: "Cases", kind: "count" }, { header: "Share of cases", kind: "percent" },
       { header: "Cumulative share", kind: "percent" }, { header: "Steps", kind: "count" },
-      ...(timed ? [{ header: "Median duration (hours)", kind: "hours" as const }, { header: "Mean duration (hours)", kind: "hours" as const }] : []),
+      ...(timed ? [{ header: `Median duration (${unit})`, kind: "hours" as const }, { header: `Mean duration (${unit})`, kind: "hours" as const }] : []),
       { header: "Path" },
     ],
     rows: data.variants.map((variant, index) => {
-      const duration = variant.duration && variant.duration.count > 0 ? variant.duration : undefined;
+      const duration = durationOf(variant, index);
       return [
         index + 1, variant.count, data.trace_count > 0 ? variant.count / data.trace_count : null, coverage[index] ?? null,
         variant.activities.length,

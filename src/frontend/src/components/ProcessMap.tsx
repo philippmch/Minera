@@ -33,9 +33,8 @@ export interface MapWorking {
   dayHours: number;
   /** Round LM-C25: how the waits are counted while working hours are (for the reasons a path waits). */
   measure?: SpanMeasure;
-  /** Round LM-C41: the start column the waits run to, and the cases waiting so long on a path (its Keep). */
+  /** Round LM-C41: the start column the waits run to. */
   starts?: StartSource;
-  waitCases?: (from: number, to: number, bounds: { min?: number; max?: number }) => string[];
   /** Said beside the case figures ("in working hours, a working day is 8 h"), or while the cases load. */
   note?: ReactNode;
 }
@@ -73,7 +72,7 @@ const pathFilterable = (from: string, to: string) => ![from, to].some((name) => 
 export function DetailsCard({ picked, source, onClose, format = formatDuration, workingDayHours, measure, starts }: { picked: Picked; source: MapDetailsSource; onClose: () => void; format?: (seconds: number) => string; /** Set when the waits shown are working time (round LM-C11). */ workingDayHours?: number;
   /** Round LM-C25: how the waits shown are counted (working hours), for the reasons a path waits. */ measure?: SpanMeasure;
   /** Round LM-C41: the waits shown run to the next step's start (a start column); its Keep goes by the cases' ids. */
-  starts?: { source: StartSource; cases: (from: number, to: number, bounds: { min?: number; max?: number }) => string[] } }) {
+  starts?: { source: StartSource } }) {
   const filter = source.onFilter;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
@@ -133,16 +132,15 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         const typical = waitBound(info.wait.median, workingDayHours);
         if (!(typical > 0)) return null;
         const shown = format(typical);
-        // Round LM-C41: from the end of one step to the start of the next, as shown; the server's path filter goes end to end.
-        const keep = (bounds: { min?: number; max?: number }, words: string) => starts
-          ? filter({ kind: "cases", ids: starts.cases(picked.source, picked.target, bounds), keep: true, text: `cases waiting ${words} from the end of “${info.from}” to the start of “${info.to}”` })
-          : filter({ kind: "pathWait", from: info.from, to: info.to, ...bounds, working });
+        // Round LM-C42: on a log with a start column the app has the server's path filter count from the end of one
+        // step to the start of the next, as shown (LM-C41 kept those cases by id), so the wait stays in the Filters form.
+        const keep = (bounds: { min?: number; max?: number }) => filter({ kind: "pathWait", from: info.from, to: info.to, ...bounds, working });
         return (
           <div className="map-details-actions">
             <button className="btn-ghost" disabled={source.busy} title="Cases in which this step directly follows the other after at least this wait"
-              onClick={() => keep({ min: typical }, `${shown} or more`)}>Keep cases waiting {shown} or more</button>
+              onClick={() => keep({ min: typical })}>Keep cases waiting {shown} or more</button>
             <button className="btn-ghost" disabled={source.busy} title="Cases in which this step directly follows the other within this wait"
-              onClick={() => keep({ max: typical }, `up to ${shown}`)}>Keep cases waiting up to {shown}</button>
+              onClick={() => keep({ max: typical })}>Keep cases waiting up to {shown}</button>
           </div>
         );
       })()}
@@ -529,7 +527,7 @@ export function ProcessMap({
           const {wait: _calendar, ...rest} = info;
           return from === START || to === END || !wait ? rest : {...rest, wait};
         }} : details} format={formatTime} workingDayHours={waits && working?.measure ? working.dayHours : undefined} measure={waits && working ? working.measure : undefined}
-          starts={waits && working?.starts && working.waitCases ? { source: working.starts, cases: working.waitCases } : undefined} onClose={() => setPicked(null)} />}
+          starts={waits && working?.starts ? { source: working.starts } : undefined} onClose={() => setPicked(null)} />}
       </div>
     </section>
   );

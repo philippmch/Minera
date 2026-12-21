@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { bandCaseIds, type DurationBucket, dayDuration, longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
+import { type DurationBucket, dayDuration, longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
 import { dataClock, sentenceTime } from "../log-clock";
 import { logDateOnly } from "../attribute-breakdown";
 import { caseEndingSlices, caseEndings, caseEndWords } from "../open-cases";
@@ -64,15 +64,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // step starts (the waits then run from one step's end to the next one's start), and for a step's own duration.
   const [why, setWhy] = useState<string | null>(null);
   const canWhy = load.status === "ready" && traces.length > 0;
-  // Round LM-C10: keep a band's cases. The filter measures first to last
-  // event, as these bands do unless a start column sets the first start.
-  // Round LM-C39: with a start column, by the band's cases themselves (the filter cannot see the starts; Keep was missing).
-  const bandFilter = startSource?.kind === "column"
-    ? onFilterCases && ((b: DurationBucket) => {
-      const ids = bandCaseIds(durations, buckets, b);
-      onFilterCases(ids, true, `cases lasting ${b.label} from their first step's start${schedule ? " (working time)" : ""}`);
-    })
-    : onFilter && ((b: DurationBucket) => onFilter({ kind: "duration", min: b.from > 0 ? b.from : undefined, max: Number.isFinite(b.to) ? b.to : undefined, working: Boolean(schedule) }));
+  // Round LM-C10: keep a band's cases, measured as these bands measure them.
+  // Round LM-C42: with a start column too, as the app has the filter count from each case's first step start since
+  // LM-C41 (LM-C39 kept the band's cases by id: 50,000 ids sent for a band of 100,000 orders, and no bounds to edit).
+  const bandFilter = onFilter && ((b: DurationBucket) => onFilter({ kind: "duration", min: b.from > 0 ? b.from : undefined, max: Number.isFinite(b.to) ? b.to : undefined, working: Boolean(schedule) }));
   // Round LM-C13: the whole of it to a workbook (every case, every step, every wait), not only the first eight rows.
   const allWaits = () => steps ? stepTiming(data, traces, steps.source, Infinity, measure).waits : schedule ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
   // Round LM-C30: the workbook's step and wait sheets say what their first rows depend on, as Why? does here.

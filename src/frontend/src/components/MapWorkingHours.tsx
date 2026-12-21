@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { dataClock } from "../log-clock";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseDurations } from "../timing-overview";
-import { mayHaveStartColumn, startCaseDurationStats, startPathWaits, startPathWaitCases } from "../start-durations";
+import { mayHaveStartColumn, startCaseDurationStats, startPathWaits } from "../start-durations";
 import { logStartSource } from "../attribute-breakdown";
 import { calendarSeconds } from "../timing-overview";
 import { formatDuration } from "../types";
@@ -39,8 +39,6 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
   // Round LM-C40: a log with a start column measures its cases from their first step's start, as Timing does.
   const startCaseDuration = useMemo(() => startCaseDurationStats(traces) ?? undefined, [traces]);
   const caseDuration = useMemo(() => counted ? (startCaseDurationStats(traces, counted.measure) ?? durationStats(caseDurations(traces, counted.measure).map(entry => entry.seconds))) ?? undefined : startCaseDuration, [traces, counted, startCaseDuration]);
-  const waitCases = useMemo(() => starts && measure
-    ? (from: number, to: number, bounds: { min?: number; max?: number }) => startPathWaitCases(traces, starts, from, to, bounds, measure) : undefined, [traces, starts, measure]);
   if (!data) return undefined;
   const dayHours = schedule?.dayHours ?? 8;
   const note = !working.on || !schedule ? undefined
@@ -57,7 +55,7 @@ export function useMapWorking(data: MineraExport | null, hidden: ReadonlySet<num
     label: counted ? (seconds => shortWorking(seconds, dayHours)) : formatDuration,
     dayHours,
     ...(counted ? { measure: counted.measure } : {}),
-    ...(starts ? { starts, waitCases } : {}),
+    ...(starts ? { starts } : {}),
     note,
   };
 }

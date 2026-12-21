@@ -185,6 +185,7 @@ export function filterFormSeed(applied: Options): { seed: FilterFormSeed; carrie
   }
   // Round LM-C41: the app sets the step-start column again on every apply (it belongs to the log, not the form).
   take("caseDurationStartColumn"); take("caseDurationStartDayFirst");
+  take("pathStartColumn"); take("pathStartDayFirst");
   if ((applied.caseDurationMin !== undefined || applied.caseDurationMax !== undefined) && applied.caseDurationWorkingSlots) {
     // Working time reads back in working days when whole-ish, else working hours.
     const day = (applied.caseDurationWorkingDayHours ?? 8) * 3600;

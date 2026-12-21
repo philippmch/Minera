@@ -1099,6 +1099,14 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_review_lmc41_tests PRIVATE cxx_std_20)
   target_compile_options(minera_review_lmc41_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lmc41_tests COMMAND minera_review_lmc41_tests)
+  # Round LM-C42: the path wait filter counts to the next step's start.
+  add_executable(minera_review_lmc42_tests
+    src/backend/tests/test_review_lmc42.cpp
+  )
+  target_link_libraries(minera_review_lmc42_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lmc42_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lmc42_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lmc42_tests COMMAND minera_review_lmc42_tests)
 
   add_executable(minera_review_lu_tests
     src/backend/tests/test_review_lu.cpp
@@ -2874,6 +2882,15 @@ if(MINERA_BUILD_TESTS)
     add_dependencies(minera_server_review_lmc41_tests minera_server)
     add_test(NAME minera_server_review_lmc41_tests
              COMMAND minera_server_review_lmc41_tests $<TARGET_FILE:minera_server>)
+    # Round LM-C42: the app's path wait filter to a CSV log's step starts.
+    add_executable(minera_server_review_lmc42_tests
+      src/backend/tests/test_server_review_lmc42.cpp)
+    target_include_directories(minera_server_review_lmc42_tests PRIVATE third_party)
+    target_link_libraries(minera_server_review_lmc42_tests PRIVATE Threads::Threads)
+    target_compile_features(minera_server_review_lmc42_tests PRIVATE cxx_std_20)
+    add_dependencies(minera_server_review_lmc42_tests minera_server)
+    add_test(NAME minera_server_review_lmc42_tests
+             COMMAND minera_server_review_lmc42_tests $<TARGET_FILE:minera_server>)
     # Round LM-C36: large answers as they are on this machine, gzipped on several threads behind a proxy.
     add_executable(minera_server_review_lmc36_tests
       src/backend/tests/test_server_review_lmc36.cpp)

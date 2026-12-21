@@ -33,6 +33,13 @@ struct AdjacentPathFilterOptions {
   // end <= 604800) the elapsed-time bounds count in, each timestamp read on
   // its own written offset ("waits over 1 working day"). Empty: calendar time.
   std::vector<std::pair<double, double>> working_slots;
+  // Round LM-C42: the step-start column the elapsed-time bounds count to: the
+  // wait runs from the predecessor's end to the successor's start (a start
+  // that reads as no time or lies after its own end counts as that end; a
+  // start before the predecessor's end waits 0), as Timing and the Process
+  // map measure waits on a log with a start column. Empty: end to end.
+  std::string successor_start_key;
+  bool start_day_first = false;
   bool positive = true;
 };
 

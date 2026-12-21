@@ -16919,6 +16919,58 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C42, the import/filter/statistics/export line after LM-C41 (run
+beside MD), walked with Playwright on LM-C39's "Auftrag;Tätigkeit;Beginn;Ende"
+(2,000 orders) and LM-C40's 100,000 orders ("Order,Step,Start,Finish"),
+every count checked against the CSV read in Python:
+
+- The Filters form's path wait counts to the next step's start on a log with
+  a start column, as the Process map and Timing show waits. The server takes
+  `path_start_column` (and `path_start_day_first`;
+  `AdjacentPathFilterOptions::successor_start_key`, `start_day_first`): the
+  wait runs from the predecessor's end to the successor's start, a start that
+  reads as no time or lies after its own end counts as that end, a start
+  before the predecessor's end waits 0; working hours count the same span.
+  The step-start readings of round LM-C41 are shared through a small new
+  header (`minera/step_start.hpp`: `event_clock_point`,
+  `step_start_clock_point`, `working_seconds_between_clock_points`), so
+  `log_filter.hpp` stayed as it was. The app names the column on every apply
+  with path wait bounds (`withDurationStart` now also covers the path,
+  `needsStartColumn`), and the summary says "a wait of at least 7.3 hours
+  from the end of “Aufnahme” to the start of “Prüfung”".
+- So the Process map's "Keep cases waiting 7.3h or more" on such a log sets
+  that path filter again (LM-C41 kept the cases by id): the same 1,006 of
+  2,000 cases, and on 100,000 orders 50,191 (Python: 50,191) in 3 s without
+  sending 50,000 ids; the wait shows in the Filters form to edit.
+- Timing's duration bands keep through the duration filter on such a log too
+  (LM-C39 kept a band's cases by id; the filter counts from the starts since
+  LM-C41): "18 hours – 24 hours" keeps its 28 cases, and the summary reads a
+  band as one phrase ("duration 18 hours to 1 day from the first step's
+  start", was two).
+- The Process map's variant list and its Variants sheet measure each
+  variant's cases from their first step's start on such a log
+  (`startVariantDurations`, the cases loaded when a column is named like a
+  start): 2.1d and 1.6d (Python 2.08 and 1.63 days) where the server said
+  1.9d and 1.5d from the first end; the sheet's columns say "Median duration
+  (hours, from the first step's start)", the list's tooltip says so too.
+
+Checks: new `minera_review_lmc42_tests` (waits to the start, late and
+unreadable starts, overlapping work, month-first, ISO without seconds,
+offsets, working hours, the shared readings, the request) and
+`minera_server_review_lmc42_tests` (the app's request on a "Beginn" CSV:
+2 cases end to end, 1 to the starts, the bound the other way, day-first
+checked); new `tests/usability-lmc42.test.ts`; vitest 11,468 of 11,468, tsc
+clean; LM-C41, LM-C11, path filter and parameter-contract tests pass,
+minera_export builds (the rest of ctest left to CI). Harness:
+`review-harness/round-lm-c42/round-lm-c42.tgz` (walk42.js: variants,
+a path's Keep and the form; band42.js: Timing's band Keep; ref42.py and
+ref42iso.py: the Python counts).
+
+Ideas for LM-C43: a hint in the Filters form that the path wait and the case
+duration count from the starts on such a log (the summary says so only after
+applying); the Event log's variant view and the Cases by attribute durations
+per variant from the starts if they still go from the first end.
+
 Round LM-C41, the import/filter/statistics/export line after LM-C40 (run
 beside MD), walked with Playwright on LM-C39's logs ("Auftrag;Tätigkeit;
 Beginn;Ende", "Von;Bis", "Startdatum;Startzeit;Enddatum;Endzeit" and

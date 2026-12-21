@@ -3,6 +3,9 @@ import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { cumulativeCoverage } from "../variant-insights";
 import { TableExport } from "./TableExport";
 import { variantTable } from "../stat-tables";
+import { loadedTraces, useTraces } from "../mine-traces";
+import { logStartSource } from "../attribute-breakdown";
+import { mayHaveStartColumn, startVariantDurations } from "../start-durations";
 
 interface VariantListProps {
   data: MineraExport;
@@ -29,6 +32,14 @@ export function maxVariantCount(variants: readonly { count: number }[]): number 
 export function VariantList({ data, selected, onSelect, onFilter, busy = false, fileBase }: VariantListProps) {
   const maxCount = useMemo(() => maxVariantCount(data.variants), [data]);
   const coverage = useMemo(() => cumulativeCoverage(data.variants, data.trace_count), [data]);
+  // Round LM-C42: on a log with a step-start column ("Beginn", "Start Time") a variant's cases take from their first
+  // step's start, as Timing, the overview and the Event log measure them (the server's figure runs from the first end).
+  const named = useMemo(() => mayHaveStartColumn((data.event_attributes ?? []).map((attribute) => attribute.key)), [data]);
+  const traces = loadedTraces(useTraces(data, named));
+  const startDurations = useMemo(() => {
+    const starts = named && traces.length ? logStartSource(traces) : null;
+    return starts?.kind === "column" ? startVariantDurations(traces, starts, data.variants) : null;
+  }, [named, traces, data]);
   // A log with many distinct paths would otherwise render every one of them
   // (hundreds of thousands of nodes); the list grows a page at a time, and
   // starts over for another analysis.
@@ -44,12 +55,13 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
           {numberFormat.format(data.variants.length)} distinct paths
         </span>
         {fileBase !== undefined && data.variants.length > 0 && (
-          <TableExport file={`${fileBase} - variants`} label="every variant with its cases, share and duration" tables={() => [variantTable(data)]} />
+          <TableExport file={`${fileBase} - variants`} label="every variant with its cases, share and duration" tables={() => [variantTable(data, startDurations)]} />
         )}
       </div>
       <ol className="variant-list">
         {data.variants.slice(0, limit).map((variant, index) => {
           const share = variant.count / data.trace_count;
+          const duration = startDurations?.[index] ?? variant.duration;
           return (
             <li className={selected === index ? "variant active" : "variant"} key={index}>
               {/* A button, so the highlight can be toggled from the keyboard too. */}
@@ -67,9 +79,9 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
                     {numberFormat.format(variant.count)}{" "}
                     <small>{(share * 100).toFixed(1)}%</small>
                   </span>
-                  {variant.duration && variant.duration.count > 0 && (
-                    <span className="variant-duration" title="median throughput time">
-                      {formatDuration(variant.duration.median)}
+                  {duration && duration.count > 0 && (
+                    <span className="variant-duration" title={startDurations?.[index] ? "median time from the first step's start to the last step's end" : "median throughput time"}>
+                      {formatDuration(duration.median)}
                     </span>
                   )}
                   <span className="variant-cumulative" title="cumulative share of cases">

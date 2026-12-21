@@ -49,7 +49,7 @@ describe("case duration filter from the step starts (round LM-C41)", () => {
   it("says where the duration starts, and the form leaves the column to the app", () => {
     expect(describeFilters({ caseDurationMin: 151200, caseDurationStartColumn: "Beginn" })).toContain("duration at least 42 hours from the first step's start");
     expect(describeFilters({ caseDurationMin: 3600, caseDurationMax: 7200, caseDurationStartColumn: "Beginn" }))
-      .toEqual(expect.arrayContaining(["duration at least 1 hour", "duration at most 2 hours from the first step's start"]));
+      .toEqual(expect.arrayContaining(["duration 1 hour to 2 hours from the first step's start"]));
     expect(describeFilters({ caseDurationMin: 151200 })).toContain("duration at least 42 hours");
     const { seed, carried } = filterFormSeed({ caseDurationMin: 151200, caseDurationStartColumn: "Beginn", caseDurationStartDayFirst: true });
     expect(seed.caseDurationMin).toBeDefined();

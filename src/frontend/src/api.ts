@@ -419,6 +419,14 @@ export interface FilterOptions extends LtlFilterOptions {
   pathWorkingSlots?: string;
   pathWorkingDayHours?: number;
   pathWorkingText?: string;
+  /**
+   * Round LM-C42: the step-start column the path's wait bounds count to: from
+   * the end of the first step to the start of the next, as the Process map
+   * and Timing show waits (numeric dates day-first when pathStartDayFirst).
+   * Set by the app on a log with such a column.
+   */
+  pathStartColumn?: string;
+  pathStartDayFirst?: boolean;
   /** Keep only the first maxCases surviving cases; zero keeps none. */
   maxCases?: number;
   /** Inclusive event-count bounds for each surviving case; zero max is open. */
@@ -1383,6 +1391,10 @@ export function mineFormEntries(options: MineOptions): Array<[string, string]> {
         add("path_max_performance", String(options.pathMaxPerformance));
       if (options.pathWorkingSlots && (options.pathMinPerformance !== undefined || options.pathMaxPerformance !== undefined))
         add("path_business_hour_slots", options.pathWorkingSlots);
+      if (options.pathStartColumn && !options.pathTimestampAttribute && (options.pathMinPerformance !== undefined || options.pathMaxPerformance !== undefined)) {
+        add("path_start_column", options.pathStartColumn);
+        if (options.pathStartDayFirst) add("path_start_day_first", "true");
+      }
       if (options.pathPositive !== undefined)
         add("path_positive", String(options.pathPositive));
     }
