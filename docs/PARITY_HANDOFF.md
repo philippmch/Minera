@@ -17620,6 +17620,42 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C82, the import/filter/statistics/export line after LM-C81: more shapes an export comes in
+open right the first time, and a log read by the wrong columns no longer holds the server for
+minutes. Frontend, plus a work limit in `conformance.cpp`. Samples were generated, none is a real
+export; walked with Playwright (picker, notices, reload, the views, a filter, CSV, XES, Word, web
+page and Excel exports):
+
+- **Plain XML exports** (`xml-records.ts`): a file or a zip of XML records (orders with their
+  history, a service's envelope, mysqldump and phpMyAdmin XML, one file per order) opens as a log
+  through the JSON reader. XES, MXML, OCEL, Excel's XML and HTML keep their own readers; a BPMN or
+  PNML model is named as a model, and broken XML says which element is not closed.
+- **Steps side by side on one row** (`csv-numbered-steps.ts`): "Step 1, Date 1, User 1, Step 2 ..."
+  or the same names over and over are read as one event each.
+- **Tables without any times** (`csv-row-order.ts`): the picker asked for a timestamp the file does
+  not have and could not open it. It opens in the order of its position column, or of its rows, on
+  one made-up date; the views say so, also after a reload, and no "0s" duration, date in the report
+  or "still running" case comes from it.
+- **Two header rows** where a title stands over both, **rows wrapped in quotes as a whole**, and
+  **weeks** ("2025-W07", "KW 7/2025", read as their Monday).
+- **Ids Excel shortened** ("4.90001E+11", `csv-short-ids.ts`): the picker and the Event log say
+  that the last digits are gone and how to export the table again, and the ids are taken for the
+  case, not for the step.
+- **CloudTrail** goes by the bucket, instance or role a call was about, not by the request.
+- **The busy server**: a log opened with the status as the case and the order number as the step
+  (6 cases of about 300 steps) kept one check of its POWL net busy for minutes, one linear program
+  alone taking over a minute, and every other open was refused. On nets above 200,000 places x
+  transitions that search now stops, as at its budget, after 5e9 rewritten entries (about ten
+  seconds); smaller nets are not limited. The file opens in 34 s, 15 of them POWL discovery.
+
+Tests: `usability-lmc82.test.ts` (18), `minera_review_lm_c82_tests`.
+
+LM-C83 ideas: the POWL miner and the Inductive replay take 15 s each on that same log; a "Path" column ("A > B > C") is guessed as
+the case; steps from two header rows read "Approved Date" instead of "Approved"; a zip of JSON or
+XML files is named "orderfiles.jsonl" in its note; ";" files with ",," left at each line's end keep
+them in the last column; a duration reads "1.2d" on Event log and "29 hours" on Timing; views in an
+SQL dump are not computed. Real exports would be the best next check.
+
 Round LM-C81, the import/filter/statistics/export line after LM-C80: exports split over many JSON
 files open whole, a database opens with the log its owner prepared, and Apply stays in view in the
 filter panel. Frontend, plus one C++ file and one route. Samples were generated, none is a real

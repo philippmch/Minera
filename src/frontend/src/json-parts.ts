@@ -10,6 +10,8 @@
 import { rowHash } from "./row-hash";
 import { gunzipFile } from "./opened-log-file";
 import { isJsonRecordsName, otherDocument, recordOf } from "./json-table";
+import { inSlices } from "./slices";
+import { isKnownXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
 import { isSlackMessage, slackRecords } from "./slack-export";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -17,8 +19,8 @@ type JsonObject = { [key: string]: Json };
 
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** A name that may hold JSON records, packed or not. */
-export const isJsonPartName = (name: string): boolean => isJsonRecordsName(name.replace(/\.gz$/i, ""));
+/** A name that may hold JSON records, packed or not; round LM-C82: or records written as XML (an order or a message a file). */
+export const isJsonPartName = (name: string): boolean => isJsonRecordsName(name.replace(/\.gz$/i, "")) || /\.xml$/i.test(name);
 
 const paths = new WeakMap<File, string>();
 /** Remembers where in its archive or folder a file was: "support/2025-03-03.json" is a day of that channel. */
@@ -69,6 +71,10 @@ const linesOf = (text: string): Json[] | null => {
 
 async function readPart(given: File, signal?: AbortSignal): Promise<{ file: File; value: Json } | Part | null> {
   const file = /\.gz$/i.test(given.name) ? await gunzipFile(given, given.name.replace(/\.gz$/i, ""), "application/json", signal) : given;
+  if (/\.xml$/i.test(file.name)) {
+    if (file.size > XML_LIMIT || isKnownXml(await file.slice(0, 1 << 14).text())) return null;
+    try { const value = await inSlices(xmlDocumentSlices(await xmlText(file)), signal); return value === null ? null : { file: given, value }; } catch (cause) { if (signal?.aborted) throw cause; return null; }
+  }
   if (/\.(jsonl|ndjson)$/i.test(file.name) && file.size > HELD_LINES) {
     const head = await file.slice(0, 1 << 20).text(), items = linesOf(head.slice(0, head.lastIndexOf("\n")));
     return items && { file: given, items, lines: file, list: true, keys: fieldsOf(items) };

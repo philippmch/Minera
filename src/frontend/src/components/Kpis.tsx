@@ -66,7 +66,8 @@ export function Kpis({ data, baseline, filtered = baseline !== undefined }: { da
   // How long a case takes, the figure most questions about a process start
   // from (round LM-C: it was computed with every log but shown nowhere).
   const duration = fromStarts ?? data.performance?.case_duration;
-  if (duration && duration.count > 0) {
+  // Round LM-C82: a log whose every case lasts no time (a table without times) has no duration to show, not one of "0s".
+  if (duration && duration.count > 0 && duration.max > 0) {
     const before = !filtered ? undefined : fromStarts ? baseline?.startMedian : baseline?.medianDuration;
     const compared = before !== undefined && formatDuration(before) !== formatDuration(duration.median);
     items.push(["median case duration", formatDuration(duration.median),

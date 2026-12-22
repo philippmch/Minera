@@ -14,6 +14,7 @@ import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-b
 import { waitWords } from "./attribute-breakdown";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
+import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
@@ -127,6 +128,8 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const shareCell = (part: number, whole: number) => shareText(part, whole).replace("under ", "<").replace("over ", ">");
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** Round LM-C82: whether every event stands on the one made-up date of a table without times: no time frame is said then. */
+const madeUp = (span: readonly [number, number]) => span[0] === span[1] && span[0] === Date.parse(NO_DATE);
 /** "from 2 October 2010 to 23 January 2012"; with the times of day where the log is a day or two long. */
 export function spanWords(clock: LogClock, span: readonly [number, number], dateOnly: boolean): string {
   if (span[1] - span[0] < 2 * 86_400_000 && !dateOnly) return `from ${sentenceTime(clock, span[0])} to ${sentenceTime(clock, span[1])}`;
@@ -179,7 +182,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   const { data, duration } = f, items: ReportText[][] = [];
   items.push([
     { b: `${counted(data.trace_count, "case")} with ${counted(data.event_count, "event")}` },
-    f.span ? ` ${spanWords(f.clock, f.span, f.dateOnly)}` : "",
+    f.span && !madeUp(f.span) ? ` ${spanWords(f.clock, f.span, f.dateOnly)}` : "",
     `, going through ${counted(data.activities.length, "different step")}.`,
   ]);
   if (f.far) items.push([
@@ -433,7 +436,7 @@ const order = (id: ReportSectionId) => REPORT_SECTIONS.findIndex((section) => se
 /** The lines under the title: the log's name, its time frame, and the filters it is seen through. */
 export function reportAbout(f: ReportFindings, dataset: string, written: Date): ReportText[][] {
   const about: ReportText[][] = [[
-    { b: dataset }, f.span ? ` · ${spanWords(f.clock, f.span, f.dateOnly).replace(/^(?:from|on) /, "")}` : "",
+    { b: dataset }, f.span && !madeUp(f.span) ? ` · ${spanWords(f.clock, f.span, f.dateOnly).replace(/^(?:from|on) /, "")}` : "",
     ` · written on ${written.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`,
   ]];
   if (f.filters.length) about.push([

@@ -195,6 +195,37 @@ function zipkin(value: Json): JsonFeed | null {
   return { records, text: traceText("Zipkin", new Set(records.map((record) => record.case_id)).size, services) };
 }
 
+/** Round LM-C82: a request's own words for the thing it is about ("bucketName", "instanceId", "dBInstanceIdentifier"), not for a page or a token. */
+const THING = /(?:name|id|identifier|arn)$/i, NO_THING = /token|marker|version|session|request|policy|account|owner|client|source|image|region|key/i;
+/** The thing a call of AWS was about, by its request, what it made or the resources named; empty where none is. */
+function awsThing(event: JsonObject): string {
+  const said = (value: Json | undefined, depth = 0): string => {
+    if (!isObject(value) || depth > 3) return "";
+    for (const [key, held] of Object.entries(value)) if (typeof held === "string" && held && THING.test(key) && !NO_THING.test(key)) return held.replace(/^arn:.*[:/]/, "");
+    // Lists of instances stand in "instancesSet": {"items": [{"instanceId": …}]}.
+    for (const held of Object.values(value)) { const found = said(Array.isArray(held) ? held[0] : held, depth + 1); if (found) return found; }
+    return "";
+  };
+  const named = objects(event.resources).map((resource) => word(resource.ARN)).find(Boolean) ?? "";
+  return said(event.requestParameters) || said(event.responseElements) || named.replace(/^arn:.*?:::?|^arn:.*:/, "").replace(/^[a-z-]+\//, "");
+}
+
+/** AWS CloudTrail's records: the calls made on each bucket, instance or role. */
+function cloudTrail(value: Json): JsonFeed | null {
+  const found = under(value, "Records");
+  if (!found || !most(found.items, (event) => typeof event.eventName === "string" && typeof event.eventSource === "string" && typeof event.eventTime === "string" && isObject(event.userIdentity))) return null;
+  let without = 0;
+  const things = new Set<string>(), records = found.items.map((event) => {
+    const who = event.userIdentity, user = word(inner(who, "userName")) || word(inner(who, "sessionContext", "sessionIssuer", "userName")) || word(inner(who, "invokedBy")) || word(inner(who, "arn")).replace(/^.*[:/]/, "") || word(inner(who, "principalId")) || word(inner(who, "type"));
+    const thing = awsThing(event);
+    if (thing) things.add(thing); else without++;
+    return known({ case_id: thing || user || word(event.eventID), activity: word(event.eventName), timestamp: word(event.eventTime), resource: user, service: word(event.eventSource).replace(/\.amazonaws\.com$/, ""), region: word(event.awsRegion), error: word(event.errorCode), "read only": word(event.readOnly), "source ip": word(event.sourceIPAddress) });
+  });
+  // Calls that name nothing (lists, sign-ins) are no reason to put every one under its caller.
+  if (without > records.length * 0.7) return null;
+  return { records, plain: found.path, text: `Read as AWS CloudTrail: a case is what the calls were about, such as a bucket, an instance or a role (${things.size.toLocaleString("en-US")} of them), a step the call.${without ? ` ${count(without, "call")} that ${without === 1 ? "names" : "name"} none ${without === 1 ? "is" : "are"} under who made ${without === 1 ? "it" : "them"}.` : ""}` };
+}
+
 /** The records from the first to the last: of those at one time, the lower one of a list with the latest on top is the earlier. */
 function inOrder(records: readonly JsonObject[]): JsonObject[] {
   const timed = records.map((record) => ({ record, at: Date.parse(word(record.timestamp)) }));
@@ -204,7 +235,7 @@ function inOrder(records: readonly JsonObject[]): JsonObject[] {
 
 /** What a parsed document says when it is one of these systems'; null for any other. */
 export function jsonFeed(value: unknown): JsonFeed | null {
-  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin]) {
+  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail]) {
     const feed = read(value as Json);
     if (feed) return { ...feed, records: inOrder(feed.records) };
   }

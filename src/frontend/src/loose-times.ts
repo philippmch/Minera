@@ -105,6 +105,17 @@ function parsed(text: string, weekday: number | undefined): LooseTime | null {
   const month = monthOf(name);
   return month ? { iso: time(full(year), month, Number(day)), weekday, plain: plainClock && ENGLISH_MONTH.test(name.toLowerCase()) && !/\bde\b|\bof\b/.test(text) } : null;
 }
+const WEEK = /^(?:(\d{4})[ \-/.]?(?:W|KW|CW|WK|week|woche|semaine|semana)[ .-]?(\d{1,2})(?:-?([1-7]))?|(?:W|KW|CW|WK|week|woche|semaine|semana)[ .-]?(\d{1,2})(?:[ ,]{1,2}|[ ]?[/\-.][ ]?)(\d{4}))$/i;
+/** The Monday (or the day named) of a week of a year by ISO's count, as a day; null for any other text. */
+export function weekStart(text: string): string | null {
+  const match = WEEK.exec(text);
+  if (!match) return null;
+  const year = Number(match[1] ?? match[5]), week = Number(match[2] ?? match[4]), day = Number(match[3] ?? 1);
+  // The fourth of January is always in the first week.
+  const fourth = new Date(Date.UTC(year, 0, 4)), first = fourth.getTime() - ((fourth.getUTCDay() + 6) % 7) * 86_400_000, at = first + ((week - 1) * 7 + day - 1) * 86_400_000;
+  const thursday = new Date(first + ((week - 1) * 7 + 3) * 86_400_000);
+  return week < 1 || year < 1900 || year >= 2100 || thursday.getUTCFullYear() !== year ? null : new Date(at).toISOString().slice(0, 10);
+}
 const clockFirst = (text: string) => /^\d{1,2}[:.hH]\d{2}/.test(text) ? CLOCK_FIRST.exec(text) : null;
 
 function looseTime(value: string): LooseTime | null {
@@ -113,6 +124,9 @@ function looseTime(value: string): LooseTime | null {
   let text = value.replace(/[\u200e\u200f]/g, "").replace(/\s+/g, " ").trim();
   // JavaScript's "Mon Feb 03 2025 08:05:00 GMT+0100 (Central European Standard Time)".
   text = text.replace(/ \([^()]*\)$/, "").replace(/ (?:GMT|UTC)(?=[+-]\d)/, " ");
+  // Round LM-C82: a week ("2025-W07", "KW 7/2025", "CW07 2025") is its Monday.
+  const week = weekStart(text);
+  if (week) return { iso: week, plain: false };
   const read = (of: string, weekday?: number): LooseTime | null => {
     const last = YEAR_LAST.exec(of);
     if (!last) return parsed(of, weekday);

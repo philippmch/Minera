@@ -1,5 +1,7 @@
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
+import {hasNoTimes, rowOrderText} from "./csv-row-order";
+import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
@@ -22,6 +24,7 @@ import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole }
 import { joinedFileChoice, type JoinedFileChoice } from "./csv-activity-join";
 import { chosenColumns, columnsChosenBefore, forgetChosenColumns, forgetLogSetup, keepLogSetup, logsLike, pickBefore, setupColumns, setupLike, type ChosenColumns } from "./log-setups";
 import { ownColumnCount } from "./lookup-join";
+import { ShortenedIdsNotice } from "./components/ShortenedIdsNotice";
 import { LogColumnsLine, logColumnRoles, logExportNames, useCsvHeaderNames } from "./components/LogColumnsLine";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
@@ -788,6 +791,14 @@ export default function App() {
       if (!accepts()) return;
       if (filledDown) {
         file = opened = keepLeftOutColumns(file, filledDown);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
+      // Round LM-C82: "Step 1, Date 1, Step 2, Date 2" on one row are events of their own.
+      const steps = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithNumberedSteps(file, sample, file.size > 1 << 16);
+      if (!accepts()) return;
+      if (steps) {
+        file = opened = keepLeftOutColumns(file, steps);
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
@@ -2022,6 +2033,13 @@ export default function App() {
       {source && !mining && shownTab === "log" && filledDownColumns(source.file).length > 0 && (
         <div className="lifecycle-steps-notice" role="status"><p>{filledDownText(filledDownColumns(source.file))}</p></div>
       )}
+      {source && !mining && shownTab === "log" && numberedStepsText(source.file) && (
+        <div className="lifecycle-steps-notice" role="status"><p>{numberedStepsText(source.file)}</p></div>
+      )}
+      {source && !mining && hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "timing", "compare", "dotted", "report", "batches"].includes(shownTab) && (
+        <div className="lifecycle-steps-notice" role="status"><p>{rowOrderText(source.file)}</p></div>
+      )}
+      {source && !mining && shownTab === "log" && <ShortenedIdsNotice file={source.file} caseColumn={source.options?.caseColumn} activityColumn={source.options?.activityColumn} />}
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.
         const note = workbookNote(source.file)!;

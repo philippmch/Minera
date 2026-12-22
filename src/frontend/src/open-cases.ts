@@ -188,6 +188,8 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
   if (far && span && (span[0] < far.within[0] - YEAR || span[1] > far.within[1] + YEAR)) span = null;
   const end = span && Number.isFinite(span[1]) && span[1] > logEnd ? span[1] : logEnd;
   const start = span && Number.isFinite(span[0]) && span[0] < logStart ? span[0] : logStart;
+  // Round LM-C82: a log whose every step is at one moment (a table without times) does not end anywhere.
+  if (end === start) return { open: null, stopped: null };
   const usualSteps = (counts: Uint32Array) => {
     const usual: Array<[string, number]> = [];
     for (let step = 0; step < steps; step++) if (counts[step] && 2 * counts[step] >= withStep[step]) usual.push([activities[step], counts[step]]);

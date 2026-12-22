@@ -19,6 +19,8 @@ const unescaped = (text: string) => !text.includes("&") ? text : text.replace(/&
   const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
   return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
 });
+/** Text as written in markup, its entities as the letters they stand for. */
+export const decodedMarkup = unescaped;
 const attributeOf = (tag: string, name: string): string | undefined => {
   const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
   return match ? unescaped(match[1] ?? match[2] ?? match[3] ?? "") : undefined;

@@ -71,10 +71,14 @@ export function csvGroupHeader(records: readonly string[], at = 0): CsvGroupHead
     const top = csvHeaderNames(records[at], delimiter), row = csvHeaderNames(records[at + 1], delimiter);
     if (row.length < 2 || top.length !== row.length) continue;
     const titled = filled(top);
-    if (titled < 1 || titled * 2 > top.length) continue;
-    const names = row.map(name => name.trim());
+    // Round LM-C82: a title over both rows ("Order" beside "Received" over "Date" and "By") has nothing below it; the
+    // names under the others come again under each, which no row of data does.
+    const again = row.filter((name, i) => name.trim() !== "" && row.findIndex(other => other.trim().toLowerCase() === name.trim().toLowerCase()) !== i).length;
+    const both = again > 0 && titled < top.length && row.every((name, i) => name.trim() !== "" || top[i].trim() !== "") && top.every(title => !NUMBER_LIKE.test(title) && !looksLikeDate(title));
+    if (titled < 1 || titled * 2 > top.length && !both) continue;
+    const names = row.map((name, i) => name.trim() || (both ? top[i].trim() : ""));
     if (names.some(name => name === "" || NUMBER_LIKE.test(name) || looksLikeDate(name))) continue;
-    if (top.some((title, i) => title.trim() !== "" && title.trim() === names[i])) continue;
+    if (top.some((title, i) => title.trim() !== "" && title.trim() === row[i].trim())) continue;
     const data = records.slice(at + 2, at + 22).map(record => csvHeaderNames(record, delimiter));
     if (data.filter(cells => cells.length === row.length).length < Math.max(1, data.length * 0.8)) continue;
     // A title spans the columns to its right up to the next one (a merged cell).
@@ -88,7 +92,7 @@ export function csvGroupHeader(records: readonly string[], at = 0): CsvGroupHead
       renamed.push(`${spans[i]} ${name}`);
       return `${spans[i]} ${name}`;
     });
-    return {delimiter, groups: top.map(title => title.trim()).filter(title => title !== ""), names: merged, renamed};
+    return {delimiter, groups: top.filter((_, i) => row[i].trim() !== "").map(title => title.trim()).filter(title => title !== ""), names: merged, renamed};
   }
   return null;
 }

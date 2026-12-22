@@ -11,6 +11,7 @@ import { withoutPreamble } from "./csv-preamble";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
+import { fileWithNumberedSteps, keepNumberedSteps } from "./csv-numbered-steps";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
@@ -98,7 +99,9 @@ async function filledTable(file: File): Promise<File> {
   const sample = await file.slice(0, 1 << 16).text(), preamble = withoutPreamble(file, sample, file.size > 1 << 16);
   // Round LM-C72: parts of an extract without column names (their first events differ) share numbered ones.
   const numbered = preamble ? null : withNumberedColumns(file, sample, file.size > 1 << 16), headed = preamble?.file ?? numbered ?? file;
-  return await fileWithFilledDown(headed, headed !== file ? await headed.slice(0, 1 << 16).text() : sample, headed.size > 1 << 16) ?? numbered ?? file;
+  const start = headed !== file ? await headed.slice(0, 1 << 16).text() : sample;
+  // Round LM-C82: numbered steps too: a file whose cases had more of them has more columns than the others.
+  return await fileWithNumberedSteps(headed, start, headed.size > 1 << 16) ?? await fileWithFilledDown(headed, start, headed.size > 1 << 16) ?? numbered ?? file;
 }
 
 /** Round LM-C81: the JSON files among `files` whose records are of one kind, opened as one log; null where they are not. */
@@ -159,6 +162,7 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     if (mode) return fallbackLog(mode, signal);
     const combined = await combinedTables(ordered, opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
     if (filled) keepFilledDown(filled, combined);
+    for (const file of opened) keepNumberedSteps(file, combined);
     return combined;
   }
   if (opened.every(file => isXes(file.name))) return combinedXes(ordered, opened, name, signal);

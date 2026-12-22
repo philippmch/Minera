@@ -3654,8 +3654,11 @@ inline void for_each_bit(const std::uint64_t* words, std::size_t count, F&& f) {
 // (y with y·b = objective and c - yA >= 0 within the pivoting tolerance), read
 // off the final reduced costs of the artificial columns; nothing else
 // changes.
+// With `work_left`, every pivot takes the entries it rewrites from it, and the
+// program is given up as aborted once nothing is left.
 LpResult solve_lp_sparse(const LpRows& a, std::vector<double> b,
-                         const std::vector<double>& c, std::vector<double>* dual = nullptr) {
+                         const std::vector<double>& c, std::vector<double>* dual = nullptr,
+                         std::uint64_t* work_left = nullptr) {
   constexpr double kEps = 1e-9;
   const std::size_t m = b.size();
   const std::size_t n = c.size();
@@ -3731,8 +3734,10 @@ LpResult solve_lp_sparse(const LpRows& a, std::vector<double> b,
       if (pivot_row[j] != 0.0) nonzero.push_back(j);
     });
     bool any = false;
+    std::uint64_t rows_updated = 1;
     for_each_bit(&column_support[col * column_words], column_words, [&](std::size_t i) {
       if (i == row || std::abs(at(i, col)) < kEps) return;
+      ++rows_updated;
       double* const target = &tab[i * width];
       const double factor = target[col];
       for (const std::size_t j : nonzero) target[j] -= factor * pivot_row[j];
@@ -3754,12 +3759,14 @@ LpResult solve_lp_sparse(const LpRows& a, std::vector<double> b,
       for (const std::size_t j : nonzero) z[j] -= zf * pivot_row[j];
     }
     basis[row] = col;
+    if (work_left) *work_left -= std::min<std::uint64_t>(*work_left, rows_updated * nonzero.size());
   };
 
   std::size_t iterations_left = 200 + 50 * (m + n);
   std::size_t degenerate = 0;
   const auto iterate = [&](std::size_t allowed_cols) -> bool {
     while (iterations_left-- > 0) {
+      if (work_left && *work_left == 0) return false;
       std::size_t enter = allowed_cols;
       if (degenerate < 24) {
         double best = -1e-7;
@@ -5672,6 +5679,15 @@ class Aligner {
       exhausted = true;
       return std::nullopt;
     }
+    // Round LM-C82: on a net of hundreds of steps one program alone can take
+    // minutes (628 places and 1,479 transitions, the POWL net of a log read by
+    // the wrong columns), and nothing else is answered meanwhile. The search
+    // on such a net stops as at its budget once its programs have rewritten
+    // this many entries (some ten seconds). Smaller nets are not limited.
+    constexpr std::size_t kLimitedCells = 200'000;
+    constexpr std::uint64_t kProgramWork = 5'000'000'000;
+    const bool limited = places != 0 && tcount > kLimitedCells / places;
+    std::uint64_t work_left = kProgramWork;
     std::vector<double> c(tcount, 0.0);
     for (std::size_t t = 0; t < tcount; ++t) c[t] = net_.transitions()[t].silent() ? 0.0 : 1.0;
     // The incidence matrix as sparse rows; only b changes between markings.
@@ -5697,7 +5713,7 @@ class Aligner {
       if (!marking_equation) return 0;
       std::vector<double> b(places, 0.0);
       for (std::size_t p = 0; p < places; ++p) b[p] = double(final_[p] - marking[p]);
-      const auto lp = solve_lp_sparse(a, std::move(b), c, dual_out);
+      const auto lp = solve_lp_sparse(a, std::move(b), c, dual_out, limited ? &work_left : nullptr);
       if (lp.aborted) return 0;
       if (!lp.feasible) return std::nullopt;
       if (id != std::numeric_limits<std::uint32_t>::max() && std::abs(lp.objective - std::round(lp.objective)) < 1e-9) {
@@ -5783,6 +5799,10 @@ class Aligner {
     known.push_back({0, true, bound(initial_.data(), nullptr)});
     const auto start_bound = known[start].bound;
     if (!start_bound) return std::nullopt;
+    if (work_left == 0) {
+      exhausted = true;
+      return std::nullopt;
+    }
     frontier.push({*start_bound, 0, start, false});
     const std::size_t budget = options.max_states == 0 ? kAlignSearchCap
                                                         : options.max_states;
@@ -5806,6 +5826,10 @@ class Aligner {
         if (!marking.bounded) {
           marking.bound = bound(table.at(entry.id), &dual, entry.id);
           marking.bounded = true;
+          if (work_left == 0) {
+            exhausted = true;
+            return std::nullopt;
+          }
           // The kept duals fell short of this bound: keep this one too.
           if (marking.bound && *marking.bound > entry.f - entry.g) keep_dual();
         }

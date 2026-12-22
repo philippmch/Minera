@@ -574,8 +574,8 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   return recordsTable(file, value, signal);
 }
 
-/** The records of a parsed document as a CSV file. */
-async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
+/** The records of a parsed document as a CSV file (round LM-C82: also of an XML document, read as one). */
+export async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
   const name = `${file.name}.csv`;
   const feed = picks.get(file) === undefined ? jsonFeed(value) : null;
   if (feed) {

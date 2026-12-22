@@ -15,6 +15,9 @@ import { isCompoundHead, xlsSheets } from "./xls-sheets";
 import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
 import { isMxmlHead, mxmlLogFile } from "./mxml-log";
+import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
+import { keepRowOrder } from "./csv-row-order";
+import { keepNumberedSteps } from "./csv-numbered-steps";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
@@ -23,9 +26,10 @@ import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
 import { countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
 import { databaseView, databaseViews, preparedLog, type DatabaseView } from "./sqlite-views";
-import { isJsonRecordsName, jsonPick, jsonPickFile, jsonRecordsTable, keepJsonTableNote } from "./json-table";
+import { isJsonRecordsName, jsonPick, jsonPickFile, jsonRecordsTable, keepJsonTableNote, recordsTable } from "./json-table";
+import { isKnownXml, isModelXml, xmlDocumentSlices, XML_LIMIT, xmlText } from "./xml-records";
 
-export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "sql_dump" | "gzip_sql" | "mxml" | "as_is";
+export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "gzip_xml" | "sql_dump" | "gzip_sql" | "mxml" | "as_is";
 
 /** How an opened file reaches the backend, decided by its extension. */
 export function openedFileRoute(name: string): OpenedFileRoute {
@@ -38,6 +42,7 @@ export function openedFileRoute(name: string): OpenedFileRoute {
   if (/\.sql\.gz$/i.test(name)) return "gzip_sql";
   if (/\.mxml\.gz$/i.test(name)) return "gzip_mxml";
   if (/\.mxml$/i.test(name)) return "mxml";
+  if (/\.xml\.gz$/i.test(name)) return "gzip_xml";
   return "as_is";
 }
 
@@ -216,7 +221,7 @@ async function textWorkbook(file: File): Promise<File> {
 
 /** A text table as opened: UTF-8, and a list drawn with bars and dashes (SAP's "unconverted" lists) as a plain CSV. */
 async function textTable(file: File, signal?: AbortSignal): Promise<File> {
-  const text = await utf8TableFile(file);
+  const decoded = await utf8TableFile(file), text = await fileWithoutWrappedRows(decoded, signal) ?? decoded;
   return await ruledListFile(text, signal) ?? (/\.txt$/i.test(file.name) ? await programLogFile(text, false, signal, file) : null) ?? text;
 }
 
@@ -243,6 +248,20 @@ async function databaseLog(file: File, source: TableSource, signal?: AbortSignal
   workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...[...table.others, ...others].filter((other) => !naming.includes(other.name)), ...listed()], picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}) });
   return log;
 }
+
+/** Round LM-C82: an XML export's records as a table; an error in words where it holds none. */
+async function xmlTable(file: File, signal?: AbortSignal): Promise<File> {
+  if (file.size > XML_LIMIT) throw new Error("this XML file is larger than the browser can read (256 MB). Export the log as CSV and open that file, or in several smaller files.");
+  let value: Awaited<ReturnType<typeof readXml>>;
+  try { value = await readXml(file, signal); } catch (cause) {
+    if (signal?.aborted || outOfMemory(cause)) throw cause;
+    throw new Error(`${file.name} is not valid XML (${cause instanceof Error ? cause.message : String(cause)}).`);
+  }
+  const table = value === null ? null : await recordsTable(file, value, signal);
+  if (!table) throw new Error("this XML file holds no list of records Minera can read as events. Open a CSV, XES or OCEL file, or an XML export with an element for each event.");
+  return table;
+}
+const readXml = async (file: File, signal?: AbortSignal) => inSlices(xmlDocumentSlices(await xmlText(file)), signal);
 
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
@@ -302,7 +321,9 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   // Round LM-C63: a workbook or web page saved or renamed as ".csv" is told by its first bytes.
   const tableName = /\.(csv|tsv|txt)$/i.test(file.name);
   const head = tableName ? new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer()) : null;
-  if (WORKBOOK_NAME.test(file.name) || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
+  // Round LM-C82: Excel saves its "XML Spreadsheet 2003" as ".xml".
+  const sheetXml = /\.xml$/i.test(file.name) && markupKind(await file.slice(0, 1 << 14).text()) === "spreadsheetml";
+  if (WORKBOOK_NAME.test(file.name) || sheetXml || head && (isWorkbookBytes(head) || /^\s*<(!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(head)))) {
     // The sheet with the log (round LM-C12: not just the first sheet with data), as the CSV it would be saved as.
     const found = await sheetsOf(await file.arrayBuffer());
     signal?.throwIfAborted();
@@ -331,6 +352,7 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const name = file.name.replace(/\.gz$/i, "");
     return openableLogFile(await gunzipFile(file, name, "application/json", signal), signal);
   }
+  if (route === "gzip_xml") return openableLogFile(await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "application/xml", signal), signal);
   // Round LM-C63: MXML, the log format before XES, under its own name or as ".xml".
   if (route === "gzip_mxml") return mxmlLogFile(await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "application/xml", signal));
   if (route === "mxml" || route === "as_is" && /\.xml$/i.test(file.name) && isMxmlHead(await file.slice(0, 1 << 16).text())) return mxmlLogFile(file);
@@ -341,6 +363,13 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const converted = new File([importedOcelFile(run)], `${file.name}.json`, { type: "application/json" });
     convertedOrigins.set(converted, { name: file.name, size: file.size });
     return converted;
+  }
+  // Round LM-C82: any other XML (an ERP's orders with their history, a table written row by row) is read as records.
+  if (route === "as_is" && /\.xml$/i.test(file.name)) {
+    const start = await file.slice(0, 1 << 16).text();
+    if (isModelXml(start)) throw new Error(unsupportedLogFileMessage("model.bpmn")!);
+    const table = isKnownXml(start) ? null : await xmlTable(file, signal);
+    if (table) return table;
   }
   // Round LM-C28: events saved as JSON records (an array, JSON Lines, records under a key, pandas' layouts) open as a table.
   if (route === "as_is" && isJsonRecordsName(file.name)) {
@@ -422,6 +451,7 @@ export function keepSourceNotes(from: File, to: File): File {
   if (skipped) leftOut.set(to, skipped);
   if (sheets) workbookNotes.set(to, sheets);
   keepJsonTableNote(from, to);
+  keepNumberedSteps(from, to);
   return to;
 }
 
@@ -437,6 +467,10 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepJsonTableNote(from, to);
   // Round LM-C63: and the columns filled down.
   keepFilledDown(from, to);
+  // Round LM-C82: and that it has no times.
+  keepRowOrder(from, to);
+  // Round LM-C82: and the numbered steps read as rows.
+  keepNumberedSteps(from, to);
   // Round LM-C64: and the amounts read as numbers.
   keepReadAmounts(from, to);
   // Round LM-C79: and how a program's log was read.
@@ -459,7 +493,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|xml|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql|hl7|dat|msg|er7)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }
