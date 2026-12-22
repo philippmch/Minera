@@ -1443,6 +1443,19 @@ std::optional<DynamicOrderResult> dynamic_cluster_order(
   std::map<std::string, std::size_t> activity_index;
   for (std::size_t i = 0; i < relations.acts.size(); ++i)
     activity_index.emplace(relations.acts[i], i);
+  // The sequences by activity number: every round below counts them anew
+  // (round MK: finding each name for each pair of events took the 8 s of
+  // BPIC 2017).
+  std::vector<std::pair<std::vector<std::size_t>, std::uint64_t>> numbered;
+  if (weighted) {
+    numbered.reserve(log.size());
+    for (const auto& [sequence, count] : log) {
+      std::vector<std::size_t> numbers;
+      numbers.reserve(sequence.size());
+      for (const auto& activity : sequence) numbers.push_back(activity_index.at(activity));
+      numbered.emplace_back(std::move(numbers), count);
+    }
+  }
 
   std::function<std::optional<DynamicOrderResult>(Groups)> generate =
       [&](Groups groups) -> std::optional<DynamicOrderResult> {
@@ -1462,17 +1475,24 @@ std::optional<DynamicOrderResult> dynamic_cluster_order(
       for (const auto activity : groups[cluster]) cluster_of[activity] = cluster;
 
     if (weighted) {
-      for (const auto& [sequence, count] : log) {
-        std::set<std::pair<std::size_t, std::size_t>> seen;
-        for (std::size_t i = 0; i < sequence.size(); ++i) {
-          const auto source = activity_index.at(sequence[i]);
-          const auto source_group = cluster_of[source];
-          for (std::size_t j = i + 1; j < sequence.size(); ++j) {
-            const auto target = activity_index.at(sequence[j]);
-            const auto target_group = cluster_of[target];
-            if (!seen.insert({source_group, target_group}).second) continue;
+      // Each direction once per trace: at an event, from every group met
+      // before it.
+      std::vector<std::size_t> counted(n * n, 0), met_in(n, 0), met;
+      std::size_t trace = 0;
+      for (const auto& [sequence, count] : numbered) {
+        ++trace;
+        met.clear();
+        for (const auto activity : sequence) {
+          const auto target_group = cluster_of[activity];
+          for (const auto source_group : met) {
+            auto& last = counted[source_group * n + target_group];
+            if (last == trace) continue;
+            last = trace;
             add_checked(frequencies[source_group][target_group], count);
           }
+          if (met_in[target_group] == trace) continue;
+          met_in[target_group] = trace;
+          met.push_back(target_group);
         }
       }
       for (std::size_t i = 0; i < n; ++i)

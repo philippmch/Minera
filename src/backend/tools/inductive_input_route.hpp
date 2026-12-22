@@ -107,7 +107,8 @@ void handle_inductive_input_discovery(const httplib::Request& request,
     }
     if (!table && shape != "dfg" && shape != "variants" && shape != "log")
       table = minera::event_log_to_table(source_log);
-    const auto before = table ? minera::serialize_event_table_input_json(*table) : "null";
+    const auto left_out = log_copies_left_out(request, original_events.value_or(0));
+    const auto before = table && left_out.empty() ? minera::serialize_event_table_input_json(*table) : "null";
     const auto variant = params.inductive.variant == minera::InductiveMinerVariant::kLog ? "IM"
         : params.inductive.variant == minera::InductiveMinerVariant::kImf ? "IMF" : "IMD";
     const auto quote = minera::embedding_runtime::detail::escape_json;
@@ -151,7 +152,9 @@ void handle_inductive_input_discovery(const httplib::Request& request,
         const auto data = shape == "log" ? minera::EventDataView(grouped ? *grouped : source_log)
             : shape == "stream" ? minera::EventDataView(*stream)
             : shape == "dataframe" ? minera::EventDataView(*frame_table) : minera::EventDataView(*lazy);
-        if (shape == "log") {
+        if (!left_out.empty()) {
+          input_log_error = left_out;
+        } else if (shape == "log") {
           try {input_log = graph_alignment_log_json(grouped ? *grouped : source_log);}
           catch (const std::exception& error) {input_log_error = error.what();}
         } else if (requested_format != "table") {
@@ -187,16 +190,22 @@ void handle_inductive_input_discovery(const httplib::Request& request,
           prepared = xes_polars ? minera::prepare_inductive_event_log_xes_frame(data, params.inductive)
                                 : minera::prepare_inductive_event_log(data, params.inductive);
           prepared_events = prepared->event_count(); prepared_cases = prepared->trace_count();
-          try {prepared_log = graph_alignment_log_json(*prepared);}
-          catch (const std::exception& error) {prepared_error = error.what();}
+          if (!left_out.empty()) prepared_error = left_out;
+          else {
+            try {prepared_log = graph_alignment_log_json(*prepared);}
+            catch (const std::exception& error) {prepared_error = error.what();}
+          }
         } catch (const std::exception& error) {prepared_error = error.what();}
       }
       computed = true;
       native_tree = minera::serialize_inductive_process_tree_json(*tree);
     } catch (const std::exception& error) {native_error = error.what();}
     if (computed && prepared) {
-      try {source_xes = minera::to_xes(*prepared, "Independent Inductive native prepared source");}
-      catch (const std::exception& error) {source_xes_error = error.what();}
+      if (!left_out.empty()) source_xes_error = left_out;
+      else {
+        try {source_xes = minera::to_xes(*prepared, "Independent Inductive native prepared source");}
+        catch (const std::exception& error) {source_xes_error = error.what();}
+      }
       try {
         graph = minera::discover_directly_follows_graph(*prepared);
         native_dfg = minera::serialize_inductive_native_dfg_json(*graph);
@@ -219,6 +228,7 @@ void handle_inductive_input_discovery(const httplib::Request& request,
           // before constructing this separate legacy diagram projection.
           auto display_graph = *graph;
           for (const auto& name : tree->activities()) display_graph.ensure_activity(name);
+          const minera::OmitAnalysisTraces omit_traces(!left_out.empty());
           legacy_result = minera::analysis_json(file.filename, *prepared, display_graph, &*tree,
               nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
               nullptr, nullptr, net ? &*net : nullptr);
@@ -227,7 +237,7 @@ void handle_inductive_input_discovery(const httplib::Request& request,
         legacy_error = "Legacy event-log analysis is unavailable for direct graphs or compact variants; use the complete native model.";
       }
     }
-    const auto after = table ? minera::serialize_event_table_input_json(*table) : "null";
+    const auto after = table && left_out.empty() ? minera::serialize_event_table_input_json(*table) : "null";
     response.status = native_error.empty() ? 200 : 400;
     response.set_content(workflow_input_safe_json("{\"family\":\"INDUCTIVE_INPUT_DISCOVERY\",\"variant\":" + quote(variant) +
         ",\"computed\":" + (computed ? "true" : "false") +

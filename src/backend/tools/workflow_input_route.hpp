@@ -216,7 +216,10 @@ void handle_workflow_input_discovery(const httplib::Request& request,
     }
     if (!table && adapter != "dfg" && adapter != "log") table = minera::event_log_to_table(source_log);
     minera::record_exact_effective_options(params);
-    const auto before = table ? (exact_heuristic?minera::serialize_embedding_workbench_table_json(*table):minera::serialize_event_table_input_json(*table)) : "null";
+    // The mutable pandas call is about the table it leaves behind, so its copies stay.
+    const auto left_out = adapter == "pandas_mutable" ? std::string{}
+        : log_copies_left_out(request, table ? table->size() : source_log.event_count());
+    const auto before = table && left_out.empty() ? (exact_heuristic?minera::serialize_embedding_workbench_table_json(*table):minera::serialize_event_table_input_json(*table)) : "null";
     const auto original_events = table ? table->size() : source_log.event_count();
     const auto variant = family == "alpha" ? (params.alpha.short_loops ? "plus" : "classic") :
         (params.heuristic.variant == minera::HeuristicMinerVariant::kPlusPlus ? "plusplus" : "classic");
@@ -378,6 +381,7 @@ void handle_workflow_input_discovery(const httplib::Request& request,
             : minera::discover_directly_follows_graph(display_log);
         for (const auto& name : net->activities()) graph.ensure_activity(name);
         if (heuristics) for (const auto& name : heuristics->activities) graph.ensure_activity(name);
+        const minera::OmitAnalysisTraces omit_traces(!left_out.empty());
         legacy_result = minera::analysis_json(file.filename, display_log, graph,
             nullptr, family == "alpha" ? &*net : nullptr, heuristics ? &*heuristics : nullptr,
             nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
@@ -399,7 +403,7 @@ void handle_workflow_input_discovery(const httplib::Request& request,
       catch (const std::exception& error) {ptml_error = error.what();}
     }
     const auto optional_text = [&](const std::string& value) {return value.empty() ? std::string("null") : quote(value);};
-    const auto after = table ? (exact_heuristic?minera::serialize_embedding_workbench_table_json(*table):minera::serialize_event_table_input_json(*table)) : "null";
+    const auto after = table && left_out.empty() ? (exact_heuristic?minera::serialize_embedding_workbench_table_json(*table):minera::serialize_event_table_input_json(*table)) : "null";
     response.status = error_message.empty() ? 200 : 400;
     response.set_content(workflow_input_safe_json("{\"family\":\"WORKFLOW_INPUT_DISCOVERY\",\"method\":" + quote(family) +
         ",\"variant\":" + quote(variant) + ",\"computed\":" + (computed ? "true" : "false") +

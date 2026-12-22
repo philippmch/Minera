@@ -54,6 +54,10 @@ export function backendFetchArgumentError(init: RequestInit | undefined): string
 /** Asks the standalone token replay, Petri alignment, Declare and Monte Carlo routes to leave the
  * prepared log's echo out of their response (rounds KJ, KN). */
 export const OMIT_PREPARED_LOG_HEADER = "X-Minera-Omit-Prepared-Log";
+/** Asks the upload discovery routes to leave their copies of a log of more events than this out of the
+ * answer (round MK): they made BPIC 2012's Inductive answer 927 MB, more than a browser can read. */
+export const LOG_COPIES_UP_TO_HEADER = "X-Minera-Log-Copies-Up-To";
+export const LOG_COPIES_UP_TO = "20000";
 export async function backendFetch(...args: Parameters<typeof fetch>): Promise<Response> {
   const problem = backendFetchArgumentError(args[1]);
   if (problem) throw new TypeError(problem);

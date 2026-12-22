@@ -11547,6 +11547,21 @@ minera::EventLog workbench_xes_legacy_log(const std::string& bytes, const minera
 // pm4py's EventLog conversion of read_xes' frame (defined below with compare-petri).
 minera::EventLog xes_frame_converted_log(minera::EventLog log, const std::string& case_column = "case:concept:name");
 
+// Round MK: X-Minera-Log-Copies-Up-To: N asks an upload discovery route to
+// leave its copies of a log of more than N events out of the answer. Each copy
+// is written with every attribute, so BPIC 2012's Inductive answer was 927 MB,
+// more than a browser can read. Without the header every copy is there.
+std::string log_copies_left_out(const httplib::Request& request, std::size_t events) {
+  const auto value = request.get_header_value("X-Minera-Log-Copies-Up-To");
+  if (value.empty()) return {};
+  std::size_t limit = 0;
+  const auto [end, failure] = std::from_chars(value.data(), value.data() + value.size(), limit);
+  if (failure != std::errc{} || end != value.data() + value.size())
+    throw std::invalid_argument("X-Minera-Log-Copies-Up-To expects a number of events");
+  if (events <= limit) return {};
+  return "left out of the answer, the log has " + std::to_string(events) + " events";
+}
+
 #include "workflow_input_route.hpp"
 #include "graph_alignment_route.hpp"
 #include "saved_dfg_projection_route.hpp"

@@ -1,8 +1,10 @@
 #include "packed_alignment_search.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <limits>
 #include <queue>
 #include <unordered_map>
@@ -21,6 +23,18 @@ constexpr unsigned kMostTokens = 15;
 constexpr std::size_t kMarkingGraphBytes = std::size_t{256} << 20;
 // The table of one search's costs; past it the caller's own search answers.
 constexpr std::size_t kRowBytes = std::size_t{512} << 20;
+// The guided search solves the marking equation at its first states and then
+// now and then, and keeps the weights that raised a bound.
+constexpr std::size_t kStatesPerEquation = 200;
+constexpr std::size_t kMostEquations = 500;
+constexpr std::size_t kLanes = 8;
+constexpr std::size_t kWeightBlocks = 6;
+constexpr std::size_t kMostWeights = kLanes * kWeightBlocks;
+constexpr std::size_t kMostProgramSteps = 2'000;
+// Weights kept to tell a deviating trace without a walk.
+constexpr std::size_t kMostRootWeights = 64;
+// Taken off a bound before it is rounded up to a whole cost.
+constexpr double kBoundRounding = 1e-5;
 
 // The places of a word that hold a token, one bit each (the low one of four).
 constexpr std::uint64_t marked(std::uint64_t word) {
@@ -49,15 +63,43 @@ class PackedAlignmentSearch::Workspace {
 
   std::optional<Outcome> align(const std::vector<std::optional<std::size_t>>& trace, const Limits& limits) {
     if (marking_bytes() > kMarkingGraphBytes) forget_markings();
+    // Where the guided search follows, a place with too many tokens stops the
+    // others only: they pile up on the way to costs it need not go through.
+    const bool sooner = limits.guided != 0 && limits.states_at_last > limits.states;
+    bool overflowed = false;
+    const auto gave_up = [&] {
+      if (!overflow_) return false;
+      overflowed = true;
+      if (sooner) overflow_ = false;
+      return !sooner;
+    };
     // A trace with an activity the net lacks has no free run to look for.
-    if (std::all_of(trace.begin(), trace.end(), [](const auto& id) { return id.has_value(); })) {
+    // Nor has one whose steps alone rule it out (the marking equation).
+    if (std::all_of(trace.begin(), trace.end(), [](const auto& id) { return id.has_value(); }) &&
+        !known_to_deviate(trace)) {
       auto walked = walk(trace, limits.free_walk, false, limits);
-      if (!walked && !overflow_) walked = walk(trace, limits.guided_walk, true, limits);
-      if (overflow_) return std::nullopt;
+      if (!walked && !overflow_ && !must_deviate(trace)) walked = walk(trace, limits.guided_walk, true, limits);
+      if (gave_up()) return std::nullopt;
       if (walked) return walked;
     }
-    auto outcome = search(trace, limits, narrow_);
-    if (!outcome && too_costly_) outcome = search(trace, limits, wide_);
+    std::optional<Outcome> outcome;
+    if (!overflowed) outcome = cost_ordered(trace, limits, limits.states);
+    if (gave_up()) return std::nullopt;
+    if (!outcome) outcome.emplace().capped = true;
+    const auto may_go_on = [&] {
+      return outcome->capped && limits.guided != 0 && !(limits.stopped && limits.stopped());
+    };
+    if (may_go_on()) guided_search(trace, limits, *outcome);
+    if (sooner && !overflowed && may_go_on()) {
+      auto last = cost_ordered(trace, limits, limits.states_at_last);
+      if (last) {
+        last->visited += outcome->visited;
+        last->arcs += outcome->arcs;
+        last->queued = std::max(last->queued, outcome->queued);
+        last->closed = std::max(last->closed, outcome->closed);
+      }
+      return last;
+    }
     return outcome;
   }
 
@@ -73,6 +115,11 @@ class PackedAlignmentSearch::Workspace {
   // A marking's row in the table of this search, when `search` is its number.
   struct Row {
     std::uint32_t search = 0, number = 0;
+  };
+
+  struct RootWeights {
+    double marking = 0.0;
+    MarkingEquationBound::Weights weights;
   };
 
   // --- the marking graph, kept from trace to trace ---
@@ -282,12 +329,19 @@ class PackedAlignmentSearch::Workspace {
     return std::nullopt;
   }
 
+  std::optional<Outcome> cost_ordered(const std::vector<std::optional<std::size_t>>& trace, const Limits& limits,
+                                      std::size_t states) {
+    auto outcome = search(trace, limits, states, narrow_);
+    if (!outcome && too_costly_) outcome = search(trace, limits, states, wide_);
+    return outcome;
+  }
+
   // The cost-ordered search. Every move costs 0 or 1, so two lists in the
   // order of arrival are its queue: this cost's states and the next one's.
   // nullopt with too_costly_ set when a cost does not fit the table's cells.
   template <typename Cost>
   std::optional<Outcome> search(const std::vector<std::optional<std::size_t>>& trace, const Limits& limits,
-                                std::vector<Cost>& costs) {
+                                std::size_t states, std::vector<Cost>& costs) {
     const auto length = static_cast<std::uint32_t>(trace.size());
     begin_search(length);
     now_.clear();
@@ -314,7 +368,7 @@ class PackedAlignmentSearch::Workspace {
       (step_cost == 0 ? now_ : later_).push_back(static_cast<std::uint32_t>(records_.size() - 1));
       ++queued;
     };
-    while (expanded < limits.states && records_.size() < limits.records) {
+    while (expanded < states && records_.size() < limits.records) {
       if (head == now_.size()) {
         if (later_.empty()) break;
         now_.swap(later_);
@@ -362,6 +416,225 @@ class PackedAlignmentSearch::Workspace {
     return result;
   }
 
+  // What a trace of known steps costs at least, by weights of the initial
+  // marking.
+  static double least_cost(const RootWeights& root, const std::vector<std::optional<std::size_t>>& trace) {
+    double cost = root.marking;
+    for (const auto& id : trace) cost += root.weights.activity[*id];
+    return cost;
+  }
+
+  // Whether weights another trace needed already show that this one costs
+  // something.
+  bool known_to_deviate(const std::vector<std::optional<std::size_t>>& trace) const {
+    return std::any_of(roots_.begin(), roots_.end(),
+                       [&](const auto& root) { return least_cost(root, trace) > kBoundRounding; });
+  }
+
+  // Whether the marking equation shows it; its weights are kept.
+  bool must_deviate(const std::vector<std::optional<std::size_t>>& trace) {
+    if (roots_.size() >= kMostRootWeights || !s_.program_) return false;
+    remaining_.assign(s_.activities_, 0);
+    for (const auto& id : trace) ++remaining_[*id];
+    if (root_program_.cells.empty()) root_program_ = *s_.program_;
+    auto found = solve_equation(initial_, root_program_);
+    if (!found) return false;
+    RootWeights root{0.0, std::move(*found)};
+    const auto start = tokens(initial_);
+    for (std::size_t p = 0; p < s_.places_; ++p) root.marking += root.weights.place[p] * (s_.final_tokens_[p] - start[p]);
+    if (least_cost(root, trace) <= kBoundRounding) return false;
+    roots_.push_back(std::move(root));
+    return true;
+  }
+
+  // Reads the weights a row has not met: at its own marking, or from the
+  // marking `parent` whose `transition` led here and which has met them all.
+  void read_weights(std::uint32_t marking, std::uint32_t parent, std::uint32_t transition) {
+    const std::size_t number = rows_[marking].number, from = weighed_[number], count = weights_.size();
+    if (from == count) return;
+    for (std::size_t block = from / kLanes; block * kLanes < count; ++block) {
+      auto& values = values_[block];
+      if (values.size() < (number + 1) * kLanes) values.resize(std::max(number + 1, 2 * number) * kLanes);
+      double* const own = values.data() + number * kLanes;
+      if (parent != kNone) {
+        const double* const before = values.data() + rows_[parent].number * kLanes;
+        const double* const change = changes_.data() + (transition * kWeightBlocks + block) * kLanes;
+        for (std::size_t k = 0; k < kLanes; ++k) own[k] = before[k] - change[k];
+        continue;
+      }
+      const std::uint64_t* const words = pool_.data() + marking * s_.words_;
+      for (std::size_t k = 0; k < kLanes && block * kLanes + k < count; ++k) {
+        double value = settled_[block * kLanes + k];
+        const auto& place = weights_[block * kLanes + k].place;
+        for (std::size_t w = 0; w < s_.words_; ++w)
+          for (std::uint64_t bits = marked(words[w]); bits != 0; bits &= bits - 1) {
+            const auto shift = static_cast<unsigned>(std::countr_zero(bits));
+            value -= place[w * kPlacesPerWord + shift / 4] * static_cast<double>(words[w] >> shift & kMostTokens);
+          }
+        own[k] = value;
+      }
+    }
+    weighed_[number] = static_cast<std::uint32_t>(count);
+  }
+
+  // The least cost left from a state, by the weights found so far.
+  std::uint32_t bound(std::uint32_t marking, std::uint32_t position, std::uint32_t parent = kNone,
+                      std::uint32_t transition = 0) {
+    const std::size_t number = rows_[marking].number;
+    if (weighed_.size() <= number) weighed_.resize(std::max(number + 1, weighed_.size() * 2), 0);
+    read_weights(marking, parent, transition);
+    std::array<double, kLanes> most{};
+    for (std::size_t block = 0; block * kLanes < weights_.size(); ++block) {
+      const double* const own = values_[block].data() + number * kLanes;
+      const double* const left = left_.data() + (position * kWeightBlocks + block) * kLanes;
+      for (std::size_t k = 0; k < kLanes; ++k) {
+        const double value = own[k] + left[k];
+        most[k] = most[k] < value ? value : most[k];
+      }
+    }
+    const double least = *std::max_element(most.begin(), most.end());
+    return static_cast<std::uint32_t>(std::ceil(std::max(0.0, least - kBoundRounding)));
+  }
+
+  // The marking equation at a marking before the events of remaining_.
+  std::optional<MarkingEquationBound::Weights> solve_equation(std::uint32_t marking,
+                                                              MarkingEquationBound::Program& program) {
+    // Rounding errors grow with the steps.
+    if (program.steps > kMostProgramSteps) program = *s_.program_;
+    auto found = s_.equation_.solve(tokens(marking), remaining_, program);
+    if (!found) program = *s_.program_;
+    return found;
+  }
+
+  // Solves the marking equation at a state and keeps its weights if they
+  // bound the state better than those known.
+  void weigh(const std::vector<std::optional<std::size_t>>& trace, std::uint32_t marking, std::uint32_t position) {
+    ++equations_;
+    std::fill(remaining_.begin(), remaining_.end(), 0u);
+    for (std::size_t p = position; p < trace.size(); ++p)
+      if (trace[p]) ++remaining_[*trace[p]];
+    auto found = solve_equation(marking, program_);
+    if (!found) return;
+    const std::uint32_t before = bound(marking, position);
+    // Weights that do not raise the bound are left out again.
+    double value = 0.0;
+    const auto now = tokens(marking);
+    for (std::size_t p = 0; p < s_.places_; ++p) value += found->place[p] * (s_.final_tokens_[p] - now[p]);
+    for (std::size_t p = position; p < trace.size(); ++p) value += trace[p] ? found->activity[*trace[p]] : 1.0;
+    if (std::ceil(value - kBoundRounding) <= before) return;
+    const std::size_t k = weights_.size();
+    settled_[k] = 0.0;
+    for (std::size_t p = 0; p < s_.places_; ++p) settled_[k] += found->place[p] * s_.final_tokens_[p];
+    double left = 0.0;
+    for (std::size_t p = trace.size() + 1; p-- > 0;) {
+      if (p < trace.size()) left += trace[p] ? found->activity[*trace[p]] : 1.0;
+      left_[p * kMostWeights + k] = left;
+    }
+    for (std::size_t t = 0; t < s_.transitions_.size(); ++t) {
+      double change = 0.0;
+      for (const std::size_t p : s_.outputs_[t]) change += found->place[p];
+      for (const std::size_t p : s_.inputs_[t]) change -= found->place[p];
+      changes_[t * kMostWeights + k] = change;
+    }
+    weights_.push_back(std::move(*found));
+  }
+
+  // The cheapest alignment of a trace the cost-ordered search stopped at its
+  // bound for: the state with the least cost so far and left goes first, of
+  // those the one furthest into the trace. Fills `result` when it finds one
+  // and adds what it looked at.
+  void guided_search(const std::vector<std::optional<std::size_t>>& trace, const Limits& limits, Outcome& result) {
+    if (!s_.program_) return;
+    struct Entry {
+      std::uint32_t total, position, cost, record;
+      bool operator<(const Entry& other) const {
+        if (total != other.total) return total > other.total;
+        if (position != other.position) return position < other.position;
+        return record < other.record;
+      }
+    };
+    const auto length = static_cast<std::uint32_t>(trace.size());
+    begin_search(length);
+    weights_.clear();
+    weighed_.clear();
+    equations_ = 0;
+    // Always from the same program: which traces this workspace has met
+    // depends on the threads, the answer must not.
+    program_ = *s_.program_;
+    settled_.assign(kMostWeights, 0.0);
+    // Weights not found yet bound nothing.
+    left_.assign((trace.size() + 1) * kMostWeights, -std::numeric_limits<double>::infinity());
+    changes_.resize(s_.transitions_.size() * kMostWeights);
+    remaining_.assign(s_.activities_, 0);
+    std::priority_queue<Entry> open;
+    std::size_t expanded = 0, arcs = 0, equation_at = 0, popped = 0;
+    const auto push = [&](std::uint32_t parent, std::uint32_t marking, std::uint32_t position, std::uint32_t cost,
+                          StepKind kind, std::uint32_t transition) {
+      ++arcs;
+      std::uint32_t* const met = row(wide_, marking);
+      if (met == nullptr || met[position] <= cost) return;
+      if (met[position] == kUnmet<std::uint32_t>) ++closed_;
+      met[position] = cost;
+      records_.push_back(record(parent, marking, position, transition, kind));
+      const std::uint32_t before = parent == kNone || kind == StepKind::kLog ? kNone : records_[parent].marking;
+      open.push({cost + bound(marking, position, before, transition), position, cost,
+                 static_cast<std::uint32_t>(records_.size() - 1)});
+    };
+    push(kNone, initial_, 0, 0, StepKind::kModel, 0);
+    while (!open.empty() && !overflow_ && expanded < limits.guided && records_.size() < limits.records) {
+      if ((popped++ & 63u) == 0 && limits.stopped && limits.stopped()) break;
+      Entry entry = open.top();
+      open.pop();
+      const Record node = records_[entry.record];
+      if (entry.cost > row(wide_, node.marking)[node.position]) continue;
+      if (node.marking == final_ && node.position == length) {
+        Outcome found = outcome_of(entry.record);
+        result.capped = false;
+        result.cost = entry.cost;
+        result.steps = std::move(found.steps);
+        result.markings = std::move(found.markings);
+        break;
+      }
+      // Weights found since it was queued can put a state further back.
+      std::uint32_t total = entry.cost + bound(node.marking, node.position);
+      if (total <= entry.total && weights_.size() < kMostWeights && equations_ < kMostEquations &&
+          expanded >= equation_at) {
+        equation_at = expanded + std::min(kStatesPerEquation, 1 + expanded);
+        weigh(trace, node.marking, node.position);
+        total = entry.cost + bound(node.marking, node.position);
+      }
+      if (total > entry.total) {
+        entry.total = total;
+        open.push(entry);
+        continue;
+      }
+      ++expanded;
+      expand(node.marking);
+      if (overflow_) break;
+      const std::size_t first = first_arc_[node.marking], end = first + arc_count_[node.marking];
+      for (std::size_t a = first; a < end; ++a) {
+        const Arc arc = arcs_[a];
+        const auto& transition = s_.transitions_[arc.transition];
+        push(entry.record, arc.marking, node.position, entry.cost + (transition.silent ? 0 : 1), StepKind::kModel,
+             arc.transition);
+        if (!transition.silent && node.position < length && trace[node.position] &&
+            *trace[node.position] == transition.activity)
+          push(entry.record, arc.marking, node.position + 1, entry.cost, StepKind::kSynchronous, arc.transition);
+      }
+      if (node.position < length)
+        push(entry.record, node.marking, node.position + 1, entry.cost + 1, StepKind::kLog, 0);
+    }
+    result.visited += expanded;
+    result.queued = std::max(result.queued, records_.size());
+    result.arcs += arcs;
+    result.closed = std::max(result.closed, closed_);
+    if (overflow_) {
+      // Set aside at its bound, as it was; the markings start anew.
+      overflow_ = false;
+      forget_markings();
+    }
+  }
+
   // The silent transitions that can help the event at `position` (or, past
   // the last one, the final marking).
   const std::vector<char>& helpful(const std::vector<std::optional<std::size_t>>& trace, std::uint32_t position) {
@@ -400,6 +673,18 @@ class PackedAlignmentSearch::Workspace {
   bool too_costly_ = false;
   std::vector<Record> records_;
   std::vector<std::uint32_t> now_, later_;
+
+  // guided_search()'s weights, read kLanes at a time.
+  std::vector<MarkingEquationBound::Weights> weights_;
+  std::vector<double> settled_;  // of the final marking
+  std::vector<double> left_;     // of the events from a position on
+  std::vector<double> changes_;  // by transition: what its firing takes off
+  std::array<std::vector<double>, kWeightBlocks> values_;  // kLanes for each row
+  std::vector<std::uint32_t> weighed_;  // how many of a row's values are read
+  std::vector<std::uint32_t> remaining_;
+  MarkingEquationBound::Program program_, root_program_;
+  std::size_t equations_ = 0;
+  std::vector<RootWeights> roots_;  // kept from trace to trace
 };
 
 PackedAlignmentSearch::PackedAlignmentSearch(const PetriNet& net, const std::vector<int>& initial,
@@ -444,6 +729,14 @@ PackedAlignmentSearch::PackedAlignmentSearch(const PetriNet& net, const std::vec
     inputs_.push_back(source.inputs);
     outputs_.push_back(source.outputs);
   }
+  activities_ = net.activities().size();
+  std::vector<MarkingEquationBound::Transition> moves;
+  moves.reserve(transitions_.size());
+  for (std::size_t t = 0; t < transitions_.size(); ++t)
+    moves.push_back({transitions_[t].silent ? std::nullopt : std::optional(transitions_[t].activity), inputs_[t],
+                     outputs_[t]});
+  equation_ = MarkingEquationBound(std::move(moves), activities_, final_tokens_);
+  program_ = equation_.start(initial);
   usable_ = true;
 }
 

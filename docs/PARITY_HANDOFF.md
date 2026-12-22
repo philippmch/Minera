@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MI (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MK (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17374,6 +17374,71 @@ clustering takes 8 s on BPIC 2017, Heuristics++ 3.8 s, Declare's view 3.3 s.
 Clustering on Road Traffic 3.75 s. `/api/align` names an unknown parameter
 only after it has computed. The regions of a big ILP net could be read
 better: 44 places and 402 arcs on BPIC 2017.
+
+Round MK, the fifty-seventh usability round: "Check this model" on models
+that fit a log badly, and the tool pages on a big log (OCEL/performance
+line, beside LM-C71 and LM-C72). MJ's CI run 50946346658 was all green.
+
+- "Check this model" (`/api/align`, less-memory search at legacy costs): a
+  path that stops at a small state bound is searched again with a guide.
+  `marking_equation_bound.cpp` solves the marking equation's LP by a dual
+  simplex that starts from the last program; its dual weights (one a place,
+  one an activity) bound the cost left from every marking and position of
+  every trace, so one solution serves many states. Weights are checked
+  against every column before use, so the bound never exceeds the true cost
+  and the alignment stays optimal. A path the guide cannot settle gets the
+  old bound of states again. Paths that fit are walked first, then by how
+  many cases they have and by length. On for the default state limit and
+  above; which of several equally cheap alignments is shown can differ.
+- Declare counts occurrences per activity number and looks only at pairs a
+  case holds both sides of; POWL's dynamic clustering counts on numbered
+  sequences. Same answers.
+- Tool pages: the Inductive tool on BPIC 2012 answered 927 MB, which no
+  browser reads, and said "did not return a valid native ... envelope".
+  `/api/discover-inductive-input` and `/api/discover-workflow-input` take
+  the header `X-Minera-Log-Copies-Up-To: N` (the app sends 20000): a log of
+  more events is left out of the answer, with the reason in the `*_error`
+  fields. Without the header nothing changes. Every tool now says that an
+  answer was too large for the browser, and how large (`unusableResponse`).
+
+Measured (BPIC 2012 4,366 paths, permit log 1,478, BPIC 2019 11,973, BPIC
+2017 15,930), paths aligned against the Heuristics net: BPIC 2012 2,565 in
+22 s -> 4,308 in 6 s; Billing 875 -> all 1,020 in 0.4 s; a32f0n00 122 ->
+999 of 1,000 in 1.4 s; permit log 552 -> 984 in the minute; BPIC 2019 about
+300 -> 8,244 in 20 s; BPIC 2017 7,956 in the minute ->
+15,427 in 41 s, the other 503 at the state bound. Against Alpha BPIC 2017 0 ->
+15,930 in 4.8 s, BPIC 2019 27 -> 8,173. POWL dynamic clustering on BPIC
+2017 14.7 -> 8.8 s for the whole open; the 400-step log 40.5 -> 35.9 s. The
+Inductive tool on BPIC 2012 14.5 s and an error -> 3.4 s, 5 MB; the Alpha
+and Heuristics one 8 -> 2.3 s, 278 -> 1.2 MB.
+
+Same answers: no path has a dearer alignment than the old search gave on 17
+logs x 4 miners; `/api/mine` byte-equal on 850 random logs, and with dynamic
+clustering on 14 real logs. Where
+the minute runs out the order differs: 2 of the permit log's 552 are open now.
+Full build; ctest 865/865; vitest: every file passes (the files the change
+touches before the rebase on LM-C72 and LM-C73, the others after); fixture
+replay 2,673 unchanged.
+
+Checks: `minera_review_mk_tests` (guided cost = cheapest cost on random logs
+and nets, the same steps when asked again, valid weights),
+`minera_server_review_mk_tests` (the header), `usability-mk.test.ts`.
+
+A rare access violation on the Windows runner, open: CI 50908287910
+(`minera_petri_alignment_dispatcher_parity_tests` after 0.43 s) and
+50957010374 (`minera_petri_analysis_tests` after 0.02 s, so in or near its
+first case, `align_petri_log` on threads, which the other test uses too).
+Neither came back on the same C++. ASan + UBSan and TSan on the second test
+are clean on Linux, as they were on the first (MI). Both tests now print each
+case before it runs, so the next one names its case.
+
+Next round (ML): the paths still open against a Heuristics net (BPIC 2012
+58, BPIC 2017 about 500, the permit log 494, BPIC 2019 3,700) need a bound
+that knows the order of the steps left; the marking equation does not. Find
+links (Tools, Related logs) lists 249,113 links of BPIC 2012 in 95 MB, 8.7 s.
+The 400-step log: token replay, and the 24 MB heuristics net in its answer.
+MJ's other leads: Heuristics++ 3-4 s on BPIC 2017, Clustering on Road
+Traffic 3.75 s, `/api/align` names an unknown parameter only at the end.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

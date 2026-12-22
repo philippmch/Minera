@@ -10,6 +10,7 @@
 #include <map>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -1408,28 +1409,32 @@ void log_alignment_runs_variants_on_threads() {
 }
 
 int main() {
-  log_alignment_runs_variants_on_threads();
-  reference_log_alignment_reuses_bundle_searches();
-  weighted_marking_equation_counts_arc_objects();
-  reference_log_alignment_parallel_bpmn_flows();
-  woflan_weighted_and_parallel_arcs();
-  alignment_weighted_and_parallel_arcs();
-  alignment_parallel_arc_variants();
-  classic_equation();
-  incidence_feasible_not_realizable();
-  classic_equation_requires_integer_solutions();
-  extended_equation();
-  workflow_structure();
-  sound_models();
-  positive_invariant_diagnostics();
-  weighted_invariant_contract();
-  uniform_invariant_combination();
-  s_component_uses_distinct_places();
-  uniform_invariant_search_exhaustion_is_explicit();
-  structural_pair_diagnostics();
-  woflan_short_circuit_diagnostics();
-  woflan_ignores_dead_silent_tasks();
-  woflan_restricted_tree_artifacts();
-  unsound_models();
-  caps_markings_determinism_and_weights();
+  // Each case is named before it runs, so a crash says where it happened
+  // (round MK: an access violation seen once on the Windows runner).
+#define MINERA_RUN(name) (std::fprintf(stderr, "%s\n", #name), std::fflush(stderr), name())
+  MINERA_RUN(log_alignment_runs_variants_on_threads);
+  MINERA_RUN(reference_log_alignment_reuses_bundle_searches);
+  MINERA_RUN(weighted_marking_equation_counts_arc_objects);
+  MINERA_RUN(reference_log_alignment_parallel_bpmn_flows);
+  MINERA_RUN(woflan_weighted_and_parallel_arcs);
+  MINERA_RUN(alignment_weighted_and_parallel_arcs);
+  MINERA_RUN(alignment_parallel_arc_variants);
+  MINERA_RUN(classic_equation);
+  MINERA_RUN(incidence_feasible_not_realizable);
+  MINERA_RUN(classic_equation_requires_integer_solutions);
+  MINERA_RUN(extended_equation);
+  MINERA_RUN(workflow_structure);
+  MINERA_RUN(sound_models);
+  MINERA_RUN(positive_invariant_diagnostics);
+  MINERA_RUN(weighted_invariant_contract);
+  MINERA_RUN(uniform_invariant_combination);
+  MINERA_RUN(s_component_uses_distinct_places);
+  MINERA_RUN(uniform_invariant_search_exhaustion_is_explicit);
+  MINERA_RUN(structural_pair_diagnostics);
+  MINERA_RUN(woflan_short_circuit_diagnostics);
+  MINERA_RUN(woflan_ignores_dead_silent_tasks);
+  MINERA_RUN(woflan_restricted_tree_artifacts);
+  MINERA_RUN(unsound_models);
+  MINERA_RUN(caps_markings_determinism_and_weights);
+#undef MINERA_RUN
 }

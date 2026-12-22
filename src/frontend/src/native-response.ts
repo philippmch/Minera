@@ -14,6 +14,14 @@ export async function readNativeResponse(response:Response,request:NativeRequest
 }
 /** Why readNativeResponse returned null for this response: an unreadable, empty or unparsable body. */
 export function nativeResponseFailure(response:Response):string|undefined {return failures.get(response);}
+/** The error for an answer a caller cannot use. A successful answer whose body the browser could not hold
+ * (its text comes back empty) says so in words the reader can act on; any other gets the caller's message. */
+export function unusableResponse(response:Response,message:string):Error {
+  const failure=failures.get(response);
+  if(!response.ok||!failure||failure.includes("is not readable JSON"))return new Error(message);
+  const bytes=response.headers.get("content-encoding")?0:Number(response.headers.get("content-length"));
+  return new Error(`The result ${bytes>=1e6?`is ${nativeResponseSize(bytes)}, more than the browser can read`:"could not be read by the browser, most likely because it is too large"}. Try again with fewer cases, for example after filtering the log.`);
+}
 export function nativeResponseSize(characters:number):string {return characters>=1e6?`${(characters/1e6).toFixed(1)} MB`:characters>=1e3?`${(characters/1e3).toFixed(1)} kB`:`${characters}-character`;}
 export function nativeResponseJson(value:object):string {return captures.get(value)?.raw??nativeJson(value,2);}
 export function nativeResponseRequest(value:object):NativeRequest|undefined {return captures.get(value)?.request;}

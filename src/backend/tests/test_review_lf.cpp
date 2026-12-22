@@ -4,6 +4,7 @@
 // with scale_numeric rescales numeric attribute features to 0..1, so a large
 // amount no longer decides the groups on its own.
 
+#include "../packed_alignment_search.hpp"
 #include "minera/clustering.hpp"
 #include "minera/conformance.hpp"
 
@@ -73,10 +74,10 @@ EventLog log_of(const std::vector<std::pair<std::vector<std::string>, int>>& tra
   return log;
 }
 
-// A case of 4,800 events, half of them activities the model lacks: its search
-// takes some 45 s in a cloud container, far past a 2 s budget; the 40 quick
-// variants take 0.06 s. (Of 1,600 events it took 11 s, 5 s since round MJ, and
-// a macOS runner finished one within the budget.)
+// A case of 4,800 events, half of them activities the model lacks. Since
+// round MK the packed searches settle it at once, so total_time() turns them
+// off: the plain search takes far longer than a 2 s budget; the 40 quick
+// variants take 0.06 s.
 std::vector<std::string> heavy_case(std::size_t salt) {
   std::vector<std::string> labels;
   for (std::size_t i = 0; i < 2400; ++i) {
@@ -87,6 +88,7 @@ std::vector<std::string> heavy_case(std::size_t salt) {
 }
 
 void total_time(std::size_t quick_count) {
+  const minera::detail::ScopedPackedAlignmentSearch plain(false);
   const auto net = optional_block(10);
   std::vector<std::pair<std::vector<std::string>, int>> quick;
   for (std::size_t k = 0; k < quick_count; ++k) {

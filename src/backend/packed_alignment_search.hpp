@@ -11,7 +11,13 @@
 // each marking is stored once and keeps the list of its successors, and that
 // marking graph serves every trace of the log, so a trace mostly follows
 // numbers through lists another trace already built.
+//
+// A trace that stops at the state bound there has no answer to keep, so a
+// second search (round MK) looks for its cheapest alignment with a bound on
+// what is left to pay (marking_equation_bound.hpp): a few hundred states
+// where the first one gave up after 200,000.
 
+#include "marking_equation_bound.hpp"
 #include "minera/petri_net.hpp"
 
 #include <cstddef>
@@ -32,6 +38,12 @@ class PackedAlignmentSearch {
     std::size_t states = 0;       // expansions of the cost-ordered search
     std::size_t records = 0;      // queued states of the cost-ordered search
     std::function<bool()> stopped;  // out of time, or cancelled
+    // Expansions of the search that follows the marking equation once the
+    // cost-ordered one stopped at `states` or `records`; 0: none.
+    std::size_t guided = 0;
+    // When more than `states`: the cost-ordered search's bound once the
+    // guided one has stopped too.
+    std::size_t states_at_last = 0;
   };
   enum class StepKind : std::uint8_t { kLog, kModel, kSynchronous };
   struct Step {
@@ -78,6 +90,7 @@ class PackedAlignmentSearch {
 
   bool usable_ = false;
   std::size_t places_ = 0;
+  std::size_t activities_ = 0;
   std::size_t words_ = 0;
   std::vector<Transition> transitions_;
   // Transitions by their first input place; those without inputs apart.
@@ -86,6 +99,8 @@ class PackedAlignmentSearch {
   std::vector<std::vector<std::size_t>> inputs_, outputs_;
   std::vector<std::uint64_t> initial_, final_;
   std::vector<int> final_tokens_;
+  MarkingEquationBound equation_;
+  std::optional<MarkingEquationBound::Program> program_;  // of the initial marking
 
   // Workspaces between calls, with the marking graphs they have built.
   mutable std::mutex mutex_;

@@ -1,6 +1,6 @@
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
 import { backendFetch } from "./backend-fetch";
-import { nativeResponseJson, readNativeResponse } from "./native-response";
+import { nativeResponseJson, readNativeResponse, unusableResponse } from "./native-response";
 import { nativeObjectTables, type DiagnosticTable } from "./model-diagnostics";
 
 export type ReplayInputKind = "token" | "alignment";
@@ -83,7 +83,7 @@ export async function runReplayResultFitness(form: ReplayResultFitnessForm, sign
   });
   const value = await readNativeResponse(response, { path });
   if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Replay-result fitness request failed (${response.status}).`);
-  if (!isReplayResultFitnessValue(value)) throw new Error("The server did not return a valid native replay-result fitness response.");
+  if (!isReplayResultFitnessValue(value)) throw unusableResponse(response, "The server did not return a valid native replay-result fitness response.");
   const expected = request.fitness_variant ?? (request.input_kind === "token" ? "token_based" : "alignment_based");
   if (value.input_kind !== request.input_kind || value.result.replay_fitness.variant !== expected ||
       nativeJson(value.input) !== nativeJson(parseNativeJson(request.input_json))) throw new Error("The native replay result does not match the submitted input, method and variant.");

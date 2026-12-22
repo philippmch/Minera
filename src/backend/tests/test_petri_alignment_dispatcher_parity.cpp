@@ -278,6 +278,10 @@ int main() {
       ++compared;
       if (want.kind == Expected::kError) ++raising;
       for (const auto& row : want.rows) (row ? rows : none) += 1;
+      // Named before it runs, so a crash says where it happened (round MK: an
+      // access violation seen once on the Windows runner).
+      std::fprintf(stderr, "%s %s\n", item.name.c_str(), call.c_str());
+      std::fflush(stderr);
       const auto detail = difference(item, call, want);
       if (!detail.empty()) {
         ++failures;

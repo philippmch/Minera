@@ -1,9 +1,9 @@
 import {appendNativeMultipartField} from "./native-multipart";
-import { backendFetch } from "./backend-fetch";
+import { backendFetch, LOG_COPIES_UP_TO, LOG_COPIES_UP_TO_HEADER } from "./backend-fetch";
 import {diagnosticCsv, nativeObjectTables, type DiagnosticTable} from "./model-diagnostics";
 import {nativeCell, nativeJson} from "./native-json";
 import type {ModelGraph} from "./model-graph";
-import {nativeResponseJson, nativeResponseRequest, readNativeResponse} from "./native-response";
+import {nativeResponseJson, nativeResponseRequest, readNativeResponse, unusableResponse} from "./native-response";
 import {TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS} from "./token-replay-workbench";
 import {WORKFLOW_INPUT_XES_VARIANTS, isWorkflowInputNativeNet, isWorkflowInputTable, workflowInputNativeBytes, type WorkflowInputTable} from "./workflow-input-workbench";
 
@@ -181,8 +181,8 @@ async function fileHash(file: File): Promise<string> {return Array.from(new Uint
 export async function runInductiveInput(file: File, form: InductiveInputForm, signal?: AbortSignal): Promise<InductiveInputRun> {
   const fields = inductiveInputFields(form, file.name), hash = await fileHash(file); signal?.throwIfAborted();
   const body = new FormData(); body.append("input", file); fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value));
-  const path = "/api/discover-inductive-input", response = await backendFetch(path, {method: "POST", body, signal}), value = await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
-  if (!isInductiveInputDiscovery(value)) {if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Inductive discovery failed (${response.status}).`); throw new Error("The server did not return a valid native Inductive input discovery envelope.");}
+  const path = "/api/discover-inductive-input", response = await backendFetch(path, {method: "POST", body, signal, headers: {[LOG_COPIES_UP_TO_HEADER]: LOG_COPIES_UP_TO}}), value = await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
+  if (!isInductiveInputDiscovery(value)) {if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Inductive discovery failed (${response.status}).`); throw unusableResponse(response, "The server did not return a valid native Inductive input discovery envelope.");}
   const expectedVariant = {log: "IM", imf: "IMF", dfg: "IMD"}[form.variant];
   if (value.variant !== expectedVariant || value.input_context.adapter !== form.shape || value.input_context.format !== form.format || value.input_context.dataset !== file.name || !countLiteral(value.input_context, "original_input_bytes") || BigInt(String(nativeCell(value.input_context, "original_input_bytes"))) !== BigInt(file.size) || value.conversion_context.variant !== form.conversion) throw new Error("The Inductive response does not match the submitted input and discovery options.");
   if (!response.ok && value.computed) throw new Error(`The server returned computed Inductive discovery with failure status ${response.status}.`);

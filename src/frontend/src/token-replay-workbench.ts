@@ -3,7 +3,7 @@ import { backendFetch, OMIT_PREPARED_LOG_HEADER } from "./backend-fetch";
 import {activeMiningSourceTables} from "./active-mining-source";
 import {isWorkflowInputTable, type WorkflowInputTable} from "./workflow-input-workbench";
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
-import { nativeResponseJson, nativeResponseRequest, readNativeResponse } from "./native-response";
+import { nativeResponseJson, nativeResponseRequest, readNativeResponse, unusableResponse } from "./native-response";
 import { type DiagnosticTable } from "./model-diagnostics";
 
 export type TokenReplayAdapter = "log" | "stream" | "dataframe" | "lazyframe";
@@ -184,7 +184,7 @@ export async function runTokenReplayWorkbench(log:File,model:File,form:TokenRepl
   const value=await readNativeResponse(response,{path,fields});
   signal?.throwIfAborted();
   if(!response.ok)throw new Error(object(value)&&typeof value.error==="string"?value.error:`Token replay failed (${response.status}).`);
-  if(!isTokenReplayWorkflow(value))throw new Error("The server did not return a valid native token-replay workflow.");
+  if(!isTokenReplayWorkflow(value))throw unusableResponse(response, "The server did not return a valid native token-replay workflow.");
   const input=value.input_context;
   if(value.variant!==form.variant||input.adapter!==form.adapter||input.dataset!==log.name||input.model!==model.name||input.log_bytes!==log.size||input.model_bytes!==model.size||
       (value.variant==="forward"&&(value.full_result?.type==="tuple")!==(form.replayFields.token_replay_enable_pltr_fitness==="true")))throw new Error("The replay response does not match the submitted inputs and options.");

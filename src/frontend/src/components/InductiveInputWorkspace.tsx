@@ -90,6 +90,7 @@ function InductiveInputField({control, value, explicitEmpty, onChange, onEmptyCh
 function InductiveInputInspection({run, failed = false}: {run: InductiveInputRun; failed?: boolean}) {
   const [tableId, setTableId] = useState(failed ? "/input_after/rows" : "complete_tree_nodes"), table = run.tables.find(item => item.id === tableId) ?? run.tables[0];
   const graph = useMemo(() => run.value.computed && run.value.native_tree ? inductiveInputTreeGraph(run.value.native_tree) : null, [run.value]);
+  const leftOut = run.value.prepared_log_error?.startsWith("left out of the answer") ?? false;
   const request = nativeResponseRequest(run.value) ?? {path: "/api/discover-inductive-input", fields: run.fields}, prefix = `minera-inductive-${run.value.variant.toLowerCase()}${failed ? "-failed" : ""}`;
   const download = (text: string, suffix: string, type = "application/json") => downloadQueryBlob(new Blob([workflowInputNativeBytes(text)], {type}), `${prefix}-${suffix}`);
   return <>
@@ -108,7 +109,8 @@ function InductiveInputInspection({run, failed = false}: {run: InductiveInputRun
         <button className="btn-ghost" onClick={() => downloadQueryBlob(run.input, run.input.name)}>Download original Inductive input</button>
         {(["pnml", "bpmn", "ptml", "source_xes"] as const).map(format => <button key={format} className="btn-ghost" disabled={run.value[format] === null} onClick={() => {const file = inductiveInputArtifactFile(run, format); downloadQueryBlob(file, file.name);}}>Download this run’s {format === "source_xes" ? "prepared source XES" : format.toUpperCase() + " model"}</button>)}
       </div>
-      {(["input_log_error", "prepared_log_error", "source_xes_error", "pnml_error", "bpmn_error", "ptml_error"] as const).map(key => run.value[key] && <p key={key}>{key.replace(/_/g, " ")}: {run.value[key]}</p>)}
+      {leftOut && <p>The tables and downloads below leave out the log itself, because it has {run.value.input_context.input_event_count?.toLocaleString("en-US")} events. The model was made from all of them.</p>}
+      {(["input_log_error", "prepared_log_error", "source_xes_error", "pnml_error", "bpmn_error", "ptml_error"] as const).map(key => run.value[key] && !(leftOut && run.value[key] === run.value.prepared_log_error) && <p key={key}>{key.replace(/_/g, " ")}: {run.value[key]}</p>)}
       {run.value.conversion_context.error && <p>Petri conversion: {run.value.conversion_context.error}</p>}
       <label className="filters-field"><span>Independent Inductive result table</span><select value={table.id} onChange={event => setTableId(event.target.value)}>{run.tables.map(item => <option key={item.id} value={item.id}>{item.title} · {item.rows.length} rows</option>)}</select></label>
       <DiagnosticTableView key={table.id} table={table} noun="discovery" />

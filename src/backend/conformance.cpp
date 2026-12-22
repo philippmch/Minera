@@ -5073,8 +5073,17 @@ class Aligner {
         std::call_once(packed_once_, [&] {
           packed_ = std::make_unique<detail::PackedAlignmentSearch>(net_, initial_, final_);
         });
-        if (auto found = packed_->align(ids, {free_walk_states, std::min(kFreeWalkStates, budget), budget,
-                                              kStoredPathEntryCap, timed_out}))
+        // A trace the search cannot settle within the default bound, or a
+        // larger one, gets a second, guided search (round MK); under a
+        // smaller one it stays set aside. The app, which asks for the paths
+        // that can be aligned and waits for them, turns to it sooner, and
+        // back when it does not settle the trace either.
+        constexpr std::size_t kMostGuidedStates = 400'000, kStatesBeforeGuided = 1'000;
+        const bool guided = budget >= kAlignSearchCap;
+        const std::size_t states = guided && options.skip_unaligned_variants ? kStatesBeforeGuided : budget;
+        if (auto found = packed_->align(ids, {free_walk_states, std::min(kFreeWalkStates, budget), states,
+                                              kStoredPathEntryCap, timed_out,
+                                              guided ? std::min(budget / 2, kMostGuidedStates) : 0, budget}))
           return packed_outcome(std::move(*found), ids, names);
       }
       if (free_moves) {
@@ -7912,7 +7921,11 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
       std::stable_sort(start_order.begin(), start_order.end(),
                        [&](std::size_t a, std::size_t b) {
                          if (fits(a) != fits(b)) return fits(a);
-                         return variants[a].count > variants[b].count;
+                         if (variants[a].count != variants[b].count) return variants[a].count > variants[b].count;
+                         // Of paths as frequent the short ones: they take
+                         // milliseconds, one of hundreds of steps seconds
+                         // (round MK, BPIC 2019).
+                         return variants[a].names.size() < variants[b].names.size();
                        });
     }
     const auto work = [&] {

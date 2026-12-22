@@ -85,9 +85,11 @@ bool has(const std::set<std::string>& allowed, const char* family) {
 // A binary candidate whose activities are both absent from a trace has status
 // 0 in every family (each base template is activated only by an occurrence,
 // and the compound templates are minima/negations of statuses that are then
-// all 0), so only the pairs touching a present activity are evaluated: the
-// cost per variant is O(k * A) for k present activities instead of a
-// string-keyed map of every candidate.
+// all 0). A pair of which one activity is present has the same statuses
+// whatever the trace (kFirstOnly, kSecondOnly), so those are added at the end
+// from the number of traces each activity and each pair occurs in (round MK:
+// 400 activities, 44 of them in a trace, spent 10 s on the absent ones), and
+// a variant costs O(k * k) for its k activities.
 enum BinaryFamily : std::size_t {
   kRe, kResp, kPrec, kAltResp, kChainResp, kAltPrec, kChainPrec, kSucc,
   kAltSucc, kChainSucc, kCoex, kNonCoex, kNonSucc, kNonChainSucc, kBinaryFamilies
@@ -102,6 +104,46 @@ const char* const kBinaryFamilyNames[kBinaryFamilies] = {
     kDeclareNonSuccession, kDeclareNonChainSuccession};
 const char* const kUnaryFamilyNames[kUnaryFamilies] = {
     kDeclareExistence, kDeclareExactlyOne, kDeclareInit, kDeclareAbsence};
+
+// The statuses of a pair whose first (second) activity alone occurs.
+constexpr std::array<int, kBinaryFamilies> kFirstOnly = {-1, -1, 0, -1, -1, 0, 0, -1, -1, -1, -1, 1, 1, 1};
+constexpr std::array<int, kBinaryFamilies> kSecondOnly = {0, 0, -1, 0, 0, -1, -1, -1, -1, -1, -1, 1, 1, 1};
+
+// The weighted traces each activity, and each pair of them, occurs in.
+struct OccurrenceCounts {
+  explicit OccurrenceCounts(std::size_t n) : count(n), alone(n, 0), both(n * n, 0) {}
+
+  void add(const std::vector<std::size_t>& present, int weight) {
+    for (const auto a : present) {
+      alone[a] += weight;
+      int* const row = both.data() + a * count;
+      for (const auto b : present) row[b] += weight;
+    }
+  }
+
+  // Adds to support and confidence ([family][a][b]) of the computed families
+  // the traces where just one activity of a pair occurs.
+  template <typename Pairs>
+  void add_one_sided(const std::array<bool, kBinaryFamilies>& computed, const Pairs& pairs,
+                     std::vector<int>& support, std::vector<int>& confidence) const {
+    for (std::size_t f = 0; f < kBinaryFamilies; ++f) {
+      if (!computed[f]) continue;
+      for (std::size_t a = 0; a < count; ++a)
+        for (std::size_t b = 0; b < count; ++b) {
+          if (!pairs(a, b)) continue;
+          const int together = both[a * count + b];
+          const int first = kFirstOnly[f] != 0 ? alone[a] - together : 0;
+          const int second = kSecondOnly[f] != 0 ? alone[b] - together : 0;
+          const auto index = (f * count + a) * count + b;
+          support[index] += first + second;
+          confidence[index] += (kFirstOnly[f] == 1 ? first : 0) + (kSecondOnly[f] == 1 ? second : 0);
+        }
+    }
+  }
+
+  std::size_t count;
+  std::vector<int> alone, both;
+};
 
 bool alt_response_positions(const std::vector<int>& ia, const std::vector<int>& ib,
                             int length) {
@@ -181,9 +223,8 @@ DenseDeclareStats evaluate_dense(
 
   std::vector<std::vector<int>> positions(n);
   std::vector<char> in(n, 0);
-  std::vector<char> visited(n * n, 0);
-  std::vector<std::size_t> touched;
   std::vector<std::size_t> present;
+  OccurrenceCounts occurrences(n);
   for (const auto& [trace, count] : variants) {
     present.clear();
     for (std::size_t i = 0; i < trace.size(); ++i) {
@@ -206,25 +247,22 @@ DenseDeclareStats evaluate_dense(
       add_unary(kAbsent, a, -exists);
     }
     const auto evaluate_pair = [&](std::size_t a, std::size_t b) {
-      if (a == b || visited[a * n + b]) return;
-      visited[a * n + b] = 1;
-      touched.push_back(a * n + b);
-      const bool ia = in[a] != 0, ib = in[b] != 0;
+      if (a == b) return;
       const auto& pa = positions[a];
       const auto& pb = positions[b];
       std::array<int, kBinaryFamilies> s{};
-      s[kRe] = ia ? (ib ? 1 : -1) : 0;
-      s[kResp] = ia ? ((!ib || pa.back() >= pb.back()) ? -1 : 1) : 0;
-      s[kPrec] = ib ? ((!ia || pa.front() >= pb.front()) ? -1 : 1) : 0;
-      s[kAltResp] = ia ? (alt_response_positions(pa, pb, length) ? 1 : -1) : 0;
-      if (ia) {
+      s[kRe] = 1;
+      s[kResp] = pa.back() >= pb.back() ? -1 : 1;
+      s[kPrec] = pa.front() >= pb.front() ? -1 : 1;
+      s[kAltResp] = alt_response_positions(pa, pb, length) ? 1 : -1;
+      {
         bool ok = true;
         for (const int i : pa)
           if (i + 1 >= length || trace[static_cast<std::size_t>(i) + 1] != b) { ok = false; break; }
         s[kChainResp] = ok ? 1 : -1;
       }
-      s[kAltPrec] = ib ? (alt_precedence_positions(pa, pb) ? 1 : -1) : 0;
-      if (ib) {
+      s[kAltPrec] = alt_precedence_positions(pa, pb) ? 1 : -1;
+      {
         bool ok = true;
         for (const int i : pb)
           if (i == 0 || trace[static_cast<std::size_t>(i) - 1] != a) { ok = false; break; }
@@ -233,7 +271,7 @@ DenseDeclareStats evaluate_dense(
       s[kSucc] = std::min(s[kResp], s[kPrec]);
       s[kAltSucc] = std::min(s[kAltResp], s[kAltPrec]);
       s[kChainSucc] = std::min(s[kChainResp], s[kChainPrec]);
-      s[kCoex] = std::min(s[kRe], ib ? (ia ? 1 : -1) : 0);
+      s[kCoex] = 1;
       s[kNonCoex] = -s[kCoex];
       s[kNonSucc] = -s[kSucc];
       s[kNonChainSucc] = -s[kChainSucc];
@@ -245,17 +283,15 @@ DenseDeclareStats evaluate_dense(
       }
     };
     for (const auto a : present)
-      for (std::size_t b = 0; b < n; ++b) {
-        evaluate_pair(a, b);
-        evaluate_pair(b, a);
-      }
-    for (const auto index : touched) visited[index] = 0;
-    touched.clear();
+      for (const auto b : present) evaluate_pair(a, b);
+    occurrences.add(present, count);
     for (const auto a : present) {
       in[a] = 0;
       positions[a].clear();
     }
   }
+  occurrences.add_one_sided(stats.binary, [](std::size_t a, std::size_t b) { return a != b; },
+                            stats.binary_support, stats.binary_confidence);
   return stats;
 }
 
@@ -1902,8 +1938,9 @@ DeclareModel typed_declare_model(const TypedDeclareTraces& input, const DeclareD
   std::vector<int> bs(kBinaryFamilies * n * n, 0), bc(bs.size(), 0), us(kUnaryFamilies * n, 0), uc(us.size(), 0);
   const auto at = [&](std::size_t f, std::size_t a, std::size_t b) { return (f * n + a) * n + b; };
   std::vector<std::vector<int>> positions(n);
-  std::vector<char> in(n, 0), visited(n * n, 0);
-  std::vector<std::size_t> touched, present;
+  std::vector<char> in(n, 0);
+  std::vector<std::size_t> present;
+  OccurrenceCounts occurrences(n);
   for (const auto& [trace, count] : variants) {
     present.clear();
     for (std::size_t i = 0; i < trace.size(); ++i) {
@@ -1931,25 +1968,22 @@ DeclareModel typed_declare_model(const TypedDeclareTraces& input, const DeclareD
       return event_class == activity && !classes[activity].unequal;
     };
     const auto evaluate = [&](std::size_t a, std::size_t b) {
-      if (!pairs(a, b) || visited[a * n + b]) return;
-      visited[a * n + b] = 1;
-      touched.push_back(a * n + b);
-      const bool ia = in[a] != 0, ib = in[b] != 0;
+      if (!pairs(a, b)) return;
       const auto& pa = positions[a];
       const auto& pb = positions[b];
       std::array<int, kBinaryFamilies> s{};
-      s[kRe] = ia ? (ib ? 1 : -1) : 0;
-      s[kResp] = ia ? ((!ib || pa.back() >= pb.back()) ? -1 : 1) : 0;
-      s[kPrec] = ib ? ((!ia || pa.front() >= pb.front()) ? -1 : 1) : 0;
-      s[kAltResp] = ia ? (alt_response_positions(pa, pb, length) ? 1 : -1) : 0;
-      if (ia) {
+      s[kRe] = 1;
+      s[kResp] = pa.back() >= pb.back() ? -1 : 1;
+      s[kPrec] = pa.front() >= pb.front() ? -1 : 1;
+      s[kAltResp] = alt_response_positions(pa, pb, length) ? 1 : -1;
+      {
         bool ok = true;
         for (const int i : pa)
           if (i + 1 >= length || !is(trace[static_cast<std::size_t>(i) + 1], b)) { ok = false; break; }
         s[kChainResp] = ok ? 1 : -1;
       }
-      s[kAltPrec] = ib ? (alt_precedence_positions(pa, pb) ? 1 : -1) : 0;
-      if (ib) {
+      s[kAltPrec] = alt_precedence_positions(pa, pb) ? 1 : -1;
+      {
         bool ok = true;
         for (const int i : pb)
           if (i == 0 || !is(trace[static_cast<std::size_t>(i) - 1], a)) { ok = false; break; }
@@ -1958,7 +1992,7 @@ DeclareModel typed_declare_model(const TypedDeclareTraces& input, const DeclareD
       s[kSucc] = std::min(s[kResp], s[kPrec]);
       s[kAltSucc] = std::min(s[kAltResp], s[kAltPrec]);
       s[kChainSucc] = std::min(s[kChainResp], s[kChainPrec]);
-      s[kCoex] = std::min(s[kRe], ib ? (ia ? 1 : -1) : 0);
+      s[kCoex] = 1;
       s[kNonCoex] = -s[kCoex];
       s[kNonSucc] = -s[kSucc];
       s[kNonChainSucc] = -s[kChainSucc];
@@ -1969,17 +2003,14 @@ DeclareModel typed_declare_model(const TypedDeclareTraces& input, const DeclareD
       }
     };
     for (const auto a : present)
-      for (std::size_t b = 0; b < n; ++b) {
-        evaluate(a, b);
-        evaluate(b, a);
-      }
-    for (const auto index : touched) visited[index] = 0;
-    touched.clear();
+      for (const auto b : present) evaluate(a, b);
+    occurrences.add(present, count);
     for (const auto a : present) {
       in[a] = 0;
       positions[a].clear();
     }
   }
+  occurrences.add_one_sided(binary, pairs, bs, bc);
 
   // The columns, in (template, first, second) order.
   struct Column {

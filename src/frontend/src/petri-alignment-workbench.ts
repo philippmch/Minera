@@ -4,7 +4,7 @@ import {activeMiningSourceTables} from "./active-mining-source";
 import {isWorkflowInputTable, type WorkflowInputTable} from "./workflow-input-workbench";
 import type { Alignments, AlignmentVariant } from "./types";
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
-import { nativeResponseJson, nativeResponseRequest, readNativeResponse } from "./native-response";
+import { nativeResponseJson, nativeResponseRequest, readNativeResponse, unusableResponse } from "./native-response";
 import { type DiagnosticTable } from "./model-diagnostics";
 import { tokenReplayInputFields, TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS, type TokenReplayAdapter } from "./token-replay-workbench";
 
@@ -232,7 +232,7 @@ export async function runPetriAlignmentWorkbench(log: File, model: File, form: P
   const value = await readNativeResponse(response, {path, fields});
   signal?.throwIfAborted();
   if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Petri alignment failed (${response.status}).`);
-  if (!isPetriAlignmentWorkflow(value)) throw new Error("The server did not return a valid native Petri alignment workflow.");
+  if (!isPetriAlignmentWorkflow(value)) throw unusableResponse(response, "The server did not return a valid native Petri alignment workflow.");
   const input = value.input_context;
   if (value.result.variant !== submitted.alignment_variant || input.adapter !== submitted.alignment_input_adapter || input.dataset !== log.name || input.model !== model.name ||
     input.log_bytes !== log.size || input.model_bytes !== model.size ||

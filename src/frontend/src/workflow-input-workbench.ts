@@ -1,11 +1,11 @@
 import {hasExactFilters,hasFullHeuristic,exactFilterFields,appendExactFilterFiles,readExactFilterResponse,OwnedExactFilterResult,type ExactFilterControls,type ExactFilterRun} from "./exact-filter-controls";
-import { backendFetch } from "./backend-fetch";
+import { backendFetch, LOG_COPIES_UP_TO, LOG_COPIES_UP_TO_HEADER } from "./backend-fetch";
 import {originalEditDistanceWireFilename} from "./original-edit-distance-workbench";
 import {appendNativeMultipartField, nativeStringBytes as workflowInputNativeBytes} from "./native-multipart";
 export {workflowInputNativeBytes};
 import type { MineraExport, LogConversionTableCell } from "./types";
 import { nativeCell, nativeJson, parseNativeJson } from "./native-json";
-import { nativeResponseJson, nativeResponseRequest, readNativeResponse } from "./native-response";
+import { nativeResponseJson, nativeResponseRequest, readNativeResponse, unusableResponse } from "./native-response";
 import { diagnosticCsv, nativeObjectTables, type DiagnosticTable } from "./model-diagnostics";
 import { TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS } from "./token-replay-workbench";
 import type { ModelGraph } from "./model-graph";
@@ -281,14 +281,14 @@ export async function runWorkflowInput(file: File, form: WorkflowInputForm, sign
   signal?.throwIfAborted();
   const body = new FormData(); body.append("input", file); fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value));
   appendExactFilterFiles(body,form.exact??{});
-  const path = "/api/discover-workflow-input", response = await backendFetch(path, {method: "POST", body, signal});
+  const path = "/api/discover-workflow-input", response = await backendFetch(path, {method: "POST", body, signal, ...(form.exact && hasExactFilters(form.exact) ? {} : {headers: {[LOG_COPIES_UP_TO_HEADER]: LOG_COPIES_UP_TO}})});
   const exact = form.exact && hasExactFilters(form.exact) ? await readExactFilterResponse(response,path,body,fields,signal) : undefined;
   const value = exact?.value ?? await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
   if (exact && (!response.ok || exact.value.family === "EXACT_FILTER_DISCOVERY" || hasFullHeuristic(form.exact??{}))) throw new OwnedExactFilterResult(exact);
   if (!isWorkflowInputDiscovery(value)) {
     if (exact) throw new OwnedExactFilterResult(exact);
     if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Workflow input discovery failed (${response.status}).`);
-    throw new Error("The server did not return a valid native workflow input discovery envelope.");
+    throw unusableResponse(response, "The server did not return a valid native workflow input discovery envelope.");
   }
   const input = value.input_context;
   if (value.method !== submitted.discovery_family || value.variant !== (submitted.alpha_variant ?? submitted.heuristic_variant) || input.adapter !== submitted.input_shape || input.format !== submitted.input_format || input.dataset !== (exact ? await originalEditDistanceWireFilename(file.name) : file.name) || unsigned(input, "original_input_bytes") !== BigInt(file.size)) throw new Error("The workflow response does not match the submitted file, input shape and discovery options.");

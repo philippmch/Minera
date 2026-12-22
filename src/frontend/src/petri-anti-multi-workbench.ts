@@ -3,7 +3,7 @@ import { backendFetch } from "./backend-fetch";
 import {diagnosticCsv, nativeObjectTables, type DiagnosticTable} from "./model-diagnostics";
 import {nativeCell, nativeJson, parseNativeJson} from "./native-json";
 import type {ModelGraph} from "./model-graph";
-import {nativeResponseJson, nativeResponseRequest, readNativeResponse} from "./native-response";
+import {nativeResponseJson, nativeResponseRequest, readNativeResponse, unusableResponse} from "./native-response";
 import {processTreeAlignmentMilliseconds} from "./process-tree-alignment-workbench";
 import {TOKEN_REPLAY_IMPORT_CONTROLS, TOKEN_REPLAY_XES_BOOLEAN_CONTROLS} from "./token-replay-workbench";
 import {WORKFLOW_INPUT_XES_VARIANTS, isWorkflowInputNativeNet, isWorkflowInputTable, workflowInputNativeBytes, type WorkflowInputTable} from "./workflow-input-workbench";
@@ -173,7 +173,7 @@ async function fileHash(file: File): Promise<string> {return Array.from(new Uint
 export async function runPetriAntiMultiWorkbench(input: File, model: File, form: PetriAntiMultiForm, signal?: AbortSignal): Promise<PetriAntiMultiRun> {
   const fields = petriAntiMultiFields(form, input.name), [input_sha256, model_sha256] = await Promise.all([fileHash(input), fileHash(model)]); signal?.throwIfAborted();
   const body = new FormData(); body.append("input_file", input); body.append("model_file", model); fields.forEach(([key, value]) => appendNativeMultipartField(body, key, value)); const path = "/api/align-petri-anti-multi-workbench", response = await backendFetch(path, {method: "POST", body, signal}), value = await readNativeResponse(response, {path, fields}); signal?.throwIfAborted();
-  if (!isPetriAntiMultiWorkbench(value)) {if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Anti/multi alignment failed (${response.status}).`); throw new Error("The server did not return a valid native anti/multi alignment envelope.");}
+  if (!isPetriAntiMultiWorkbench(value)) {if (!response.ok) throw new Error(object(value) && typeof value.error === "string" ? value.error : `Anti/multi alignment failed (${response.status}).`); throw unusableResponse(response, "The server did not return a valid native anti/multi alignment envelope.");}
   if (value.algorithm !== form.algorithm || value.input_shape !== form.inputShape || value.input_context.format !== form.inputFormat || value.model_context.format !== form.modelFormat || value.input_context.dataset !== input.name || value.model_context.dataset !== model.name || BigInt(String(nativeCell(value.input_context, "original_input_bytes"))) !== BigInt(input.size) || BigInt(String(nativeCell(value.model_context, "original_input_bytes"))) !== BigInt(model.size)) throw new Error("The anti/multi alignment response does not match the submitted files and inputs.");
   const controls = petriAntiMultiControlFields(form.algorithm, form.fields, form.explicitEmptySelectors);
   for (const [key, expected] of Object.entries(controls.selectors)) if (value.input_context[key === "alignment_case_id_attribute" ? "case_id_attribute" : "activity_attribute"] !== expected || key === "activity_attribute" && value.options_context.activity_attribute !== expected) throw new Error("The anti/multi alignment response does not match the submitted literal selectors.");
