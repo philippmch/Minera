@@ -1,0 +1,79 @@
+# Temporary: finds the rare access violation of the Petri tests on Windows.
+name: Windows crash hunt
+on:
+  push:
+    branches: [claude/project-thread-vy298y]
+env:
+  SPARSE_CHECKOUT: |
+    /*
+    !/docs/**/*.jsonl.gz
+    !/docs/*.jsonl.gz
+  TESTS: minera_petri_analysis_tests minera_petri_alignment_dispatcher_parity_tests
+jobs:
+  hunt:
+    name: ${{ matrix.kind }}
+    runs-on: windows-2022
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [release, asan]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          filter: blob:none
+          sparse-checkout: ${{ env.SPARSE_CHECKOUT }}
+          sparse-checkout-cone-mode: false
+      - run: choco install ninja ccache --no-progress -y
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/cache/restore@v4
+        if: matrix.kind == 'release'
+        with:
+          path: .ccache
+          key: ccache-Windows-none
+          restore-keys: ccache-Windows-
+      - name: Configure
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: |
+          if ("${{ matrix.kind }}" -eq "asan") { cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=/EHsc /DWIN32 /D_WINDOWS /fsanitize=address /Z7" "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG /INCREMENTAL:NO" }
+          else { cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO" }
+      - name: Build
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+        run: cmake --build build -j4 --target $env:TESTS.Split(" ")
+      - name: Run many times
+        run: |
+          $dumps = "$pwd\dumps"; New-Item -ItemType Directory -Force $dumps | Out-Null
+          $key = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 1 -PropertyType DWord -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -Value 5 -PropertyType DWord -Force | Out-Null
+          Get-CimInstance Win32_Processor | Format-List Name, NumberOfLogicalProcessors
+          foreach ($test in $env:TESTS.Split(" ")) {
+            $exe = Get-ChildItem -Recurse build -Filter "$test.exe" | Select-Object -First 1 -ExpandProperty FullName
+            foreach ($width in 1, 4, 12) {
+              $until = (Get-Date).AddMinutes(4)
+              $codes = 1..$width | ForEach-Object -Parallel {
+                while ((Get-Date) -lt $using:until) {
+                  $text = & $using:exe 2>&1 | Out-String
+                  $code = $LASTEXITCODE
+                  if ($code -ne 0) { Write-Host ("exit {0:X8}" -f $code); Write-Host $text.Substring(0, [Math]::Min(6000, $text.Length)) }
+                  $code
+                }
+              } -ThrottleLimit $width
+              Write-Host "== $test, $width at a time"
+              $codes | Group-Object | ForEach-Object { Write-Host "   code $($_.Name): $($_.Count) runs" }
+            }
+          }
+          exit 0
+      - name: Show the crashes
+        run: |
+          Get-ChildItem dumps
+          $cdb = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
+          if (!$cdb) { Write-Host "no cdb here"; exit 0 }
+          Get-ChildItem dumps -Filter *.dmp | Select-Object -First 4 | ForEach-Object {
+            & $cdb.FullName -z $_.FullName -y "$pwd\build" -c ".ecxr; r; u @rip-20 L20; kn 60; ~*kn 40; lm; q"
+          }
+          exit 0
