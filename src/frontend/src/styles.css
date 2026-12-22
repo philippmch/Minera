@@ -2798,6 +2798,8 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .csv-column-picker .table-scroll { overflow-x: auto; margin: 12px 0; }
 .csv-picker-preview { border-collapse: collapse; font-size: 12.5px; }
 .csv-picker-preview th, .csv-picker-preview td { padding: 4px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
+/* Round LM-C76: a long note is cut, its cell saying the rest, so the columns after it stay in sight. */
+.csv-picker-preview td { max-width: 24em; overflow: hidden; text-overflow: ellipsis; }
 .csv-picker-preview .csv-column-name { width: 9.5em; padding: 3px 6px; font-size: 12.5px; }
 .csv-step-people summary { cursor: pointer; font-size: 13px; color: var(--copper-deep); }
 .csv-step-people > div { display: grid; gap: 6px; margin-top: 6px; max-height: 260px; overflow: auto; }
@@ -2941,7 +2943,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 /* Round LM-C14: resource names in the network table as written, not upper-cased. */
 .social-network-name { text-transform: none; letter-spacing: 0; font-size: 12px; }
 .social-network-export { justify-content: flex-end; margin: 6px 0; }
-.carried-filters-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.carried-filters-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
 .lifecycle-steps-action { flex: none; padding: 6px 12px; border: 1px solid var(--ink); border-radius: var(--radius, 6px); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .lifecycle-steps-action:hover { background: var(--ink); color: var(--paper-raised); }
 @media (max-width: 720px) { .lifecycle-steps-notice { flex-direction: column; align-items: flex-start; } .lifecycle-steps-notice p { flex-basis: auto; } }
@@ -3165,6 +3167,8 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .compare-shares i + i { background: var(--ink-45); }
 .compare-chance .compare-gap i, .compare-chance .compare-shares i { opacity: .4; }
 .compare-table .link-button { margin-top: 8px; }
+/* Round LM-C76: "72 minutes" on one line. */
+.compare-table td.num { white-space: nowrap; }
 /* Round LM-C67: every group side by side; two logs. */
 .compare-every .link-button { margin: 0; text-align: left; }
 .compare-every td.compare-label { min-width: 120px; }

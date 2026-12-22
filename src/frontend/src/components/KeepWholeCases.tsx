@@ -10,15 +10,16 @@ import type { MineraExport } from "../types";
  * Round LM-C66: keeps the cases of the log as opened (unfiltered) once a view has loaded them, so the cases a filter
  * leaves out can be compared with those it keeps, and the log with one opened after it (LM-C67). In slices, after the page shows.
  */
-export function KeepWholeCases({ data, wholeId }: { data: MineraExport; wholeId: string }) {
+export function KeepWholeCases({ data, wholeId, onKept }: { data: MineraExport; wholeId: string; onKept?: () => void }) {
   const load = useTraces(data, false), ready = load.status === "ready", traces = loadedTraces(load);
   const names = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   useEffect(() => {
     if (!ready || wholeFlatCases(wholeId)) return;
     const stop = new AbortController();
-    const handle = window.setTimeout(() => inSlices(casesOfLogSlices(traces, names), stop.signal).then((table) => keepWholeCases(wholeId, table, shownLogName(data.dataset), dataClock(data, traces)),
+    const handle = window.setTimeout(() => inSlices(casesOfLogSlices(traces, names), stop.signal).then((table) => { keepWholeCases(wholeId, table, shownLogName(data.dataset), dataClock(data, traces)); onKept?.(); },
       (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 100);
     return () => { stop.abort(); window.clearTimeout(handle); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `onKept` is told of what is kept, it does not change it
   }, [ready, traces, names, wholeId, data]);
   return null;
 }

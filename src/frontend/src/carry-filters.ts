@@ -7,14 +7,17 @@
 // frame outside its dates).
 import { renamedSteps } from "./step-names";
 import type { FilterOptions, MinerOptions } from "./api";
-import { describeFilters } from "./filter-summary";
-import { parseInstant } from "./log-clock";
+import { setupPhrases, type CarriedSetup } from "./log-setups";
+import { describeFilters, timeFrameWords } from "./filter-summary";
+import { clockDay, parseInstant, UTC_CLOCK, wallInputText, wallInputWithOffset, type LogClock } from "./log-clock";
 import { hasActiveFilters, hasActiveMinerOptions } from "./app-logic";
 
 export interface CarriedFilters {
   /** The log the filters were applied to. */
   from: string;
   filters: FilterOptions & MinerOptions;
+  /** Round LM-C76: the targets and the comparison set up on it (log-setups.ts). */
+  setup?: CarriedSetup;
 }
 
 export interface CarriedFiltersOffer {
@@ -29,6 +32,28 @@ export interface CarriedFiltersOffer {
    * process), the other filters on their own, or null.
    */
   withoutTimeFrame: (FilterOptions & MinerOptions) | null;
+  /** Round LM-C76: the filters with a time frame of whole months moved on to the next ones this log has ("in December 2025"), or null. */
+  moved: { filters: FilterOptions & MinerOptions; words: string } | null;
+}
+
+/**
+ * Round LM-C76: a time frame of one month, or as many as divide a year (a quarter, a half), or whole years, moved on by
+ * its own length to the first such period after it that the log reaches into. A report on November becomes December's.
+ */
+export function movedTimeFrame(f: FilterOptions, span: readonly [number, number] | null | undefined, clock: LogClock = UTC_CLOCK): { timeFrom: string; timeTo: string; words: string } | null {
+  if (!span || !f.timeFrom || !f.timeTo) return null;
+  const from = wallInputText(f.timeFrom), to = wallInputText(f.timeTo);
+  if (!/^in /.test(timeFrameWords(f.timeFrom, f.timeTo) ?? "")) return null;
+  const month = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
+  const first = month(from), length = month(to) - first + 1, last = month(clockDay(clock, span[1])), logFirst = month(clockDay(clock, span[0]));
+  if (length < 1 || length % 12 !== 0 && (12 % length !== 0 || first % length !== 0)) return null;
+  // The first period after the old one that ends in or after the log's first month.
+  const steps = Math.max(1, Math.ceil((logFirst - (first + length - 1)) / length)), start = first + steps * length;
+  if (start > last) return null;
+  const text = (at: number) => `${Math.floor(at / 12)}-${String(at % 12 + 1).padStart(2, "0")}`, end = start + length - 1;
+  const lastDay = new Date(Date.UTC(Math.floor(end / 12), end % 12 + 1, 0)).getUTCDate();
+  const timeFrom = wallInputWithOffset(clock, `${text(start)}-01${from.slice(10)}`), timeTo = wallInputWithOffset(clock, `${text(end)}-${lastDay}${to.slice(10)}`);
+  return { timeFrom, timeTo, words: timeFrameWords(timeFrom, timeTo) ?? "" };
 }
 
 const quoted = (values: readonly string[]) => values.map((value) => `“${value}”`).join(", ");
@@ -37,7 +62,7 @@ const quoted = (values: readonly string[]) => values.map((value) => `“${value}
  * What applying `carried` to a log with these activities, resources and time
  * span would mean. Names are matched exactly, as the filters match them.
  */
-export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string }): CarriedFiltersOffer {
+export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: readonly string[]; resources: readonly string[]; span?: readonly [number, number] | null; dataset?: string; clock?: LogClock }): CarriedFiltersOffer {
   const f = carried.filters;
   // Round LM-C43: the other filters name the steps as they read after the renames; the renames name the log's own.
   // Round LM-C44: resources the same way.
@@ -76,7 +101,7 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   if (!f.activityWithLifecycle && log.activities.length && f.startActivities?.length && f.startActivitiesPositive !== false && f.startActivities.every((name) => !activities.has(name))) keepsNothing = true;
   if (!f.activityWithLifecycle && log.activities.length && f.endActivities?.length && f.endActivitiesPositive !== false && f.endActivities.every((name) => !activities.has(name))) keepsNothing = true;
   const missing: string[] = [];
-  let withoutTimeFrame: (FilterOptions & MinerOptions) | null = null;
+  let withoutTimeFrame: (FilterOptions & MinerOptions) | null = null, onlyFrame = false;
   if (unknownActivities.size) missing.push(`has no ${unknownActivities.size === 1 ? "activity" : "activities"} ${quoted([...unknownActivities])}`);
   if (unknownResources.size) missing.push(`has no ${unknownResources.size === 1 ? "resource" : "resources"} ${quoted([...unknownResources])}`);
   // Round LM-C17: cases picked by id belong to the log they were picked in.
@@ -85,14 +110,18 @@ export function carriedFiltersOffer(carried: CarriedFilters, log: { activities: 
   // A time frame wholly before or after this log's events keeps nothing.
   if (log.span && (f.timeFrom || f.timeTo)) {
     const from = f.timeFrom ? parseInstant(f.timeFrom) : null, to = f.timeTo ? parseInstant(f.timeTo) : null;
-    const slack = 86_400_000;
+    // Round LM-C76: on the log's own clock last month's frame ends where this month's log begins.
+    const slack = log.clock ? 0 : 86_400_000;
     if ((from !== null && from > log.span[1] + slack) || (to !== null && to < log.span[0] - slack)) {
       const day = (time: number) => new Date(time).toISOString().slice(0, 10);
       missing.push(`has no events in that time frame (its events run from ${day(log.span[0])} to ${day(log.span[1])})`);
       const { timeFrom: _from, timeTo: _to, timeMode: _mode, ...rest } = f;
       if (!keepsNothing && (hasActiveFilters(rest) || hasActiveMinerOptions(rest))) withoutTimeFrame = rest;
+      onlyFrame = !keepsNothing;
       keepsNothing = true;
     }
   }
-  return { phrases: describeFilters(f), missing, keepsNothing, withoutTimeFrame };
+  const frame = (!keepsNothing || withoutTimeFrame || onlyFrame) && movedTimeFrame(f, log.span, log.clock);
+  const moved = frame ? { filters: { ...f, timeFrom: frame.timeFrom, timeTo: frame.timeTo }, words: frame.words } : null;
+  return { phrases: [...describeFilters(f), ...(carried.setup ? setupPhrases(carried.setup) : [])], missing, keepsNothing, withoutTimeFrame, moved };
 }

@@ -17558,6 +17558,39 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C76, the import/filter/statistics/export line after LM-C75: the next export of a
+process opens set up like the last one. Frontend only. Walked with Playwright on monthly
+exports (stages with columns named in no usual way, German claims and invoices, a workbook
+with several sheets, a table with a date per step) and pm4py's sample logs:
+
+- **Columns chosen by hand are taken for the next export** (`log-setups.ts`): a table with the
+  same columns opens with those chosen for the last one, also after a restart, and the columns
+  line says so ("as you chose for stages_nov.csv"). Steps put together from date columns are put
+  together again; with other columns in the table the check opens with the earlier choices filled
+  in. The sheet, table or list chosen in a file is taken for the next one named like it but for
+  its date. Columns a table fails to open with are asked for the next time.
+- **Filters, targets and the comparison are offered on the next export** in a later session, too,
+  not only right after the log before. A process is told by its columns (80% shared both ways)
+  and its steps (half shared). A time frame of whole months, a quarter or a year moves on:
+  November's filters are offered "in December 2025".
+- **Compare with an earlier export** needs neither file open: the cases of the logs the browser
+  keeps are kept beside them (up to 1.5 million events), and the notice on the new export has
+  "Compare the two". Forget on the start page removes a log's file, cases and setup.
+- **Save analysis** carries the columns, so the next export opens the same on another computer.
+- **Whole month or year** (`whole-periods.ts`): one select in the Time frame sets both ends to a
+  month, quarter or year the log reaches into; "events in the window" says that cases running
+  over its ends read shorter, with a link to keep the cases started in it instead.
+- **The report** remembers the sections left out.
+- **Smaller**: long texts in the column check's preview are cut instead of running off the
+  right edge; "72 minutes" stays on one line on Compare.
+
+No C++ change. Tests: `usability-lmc76.test.ts` (17).
+
+LM-C77 ideas: after a reload Compare starts from the case durations again, not from the other
+log; the report's title is not carried to the next export; a view stored in a database is still
+not read, nor can ids be kept instead of names; the first pass of a very large join holds the
+page about 1 s.
+
 Round LM-C75, the import/filter/statistics/export line after LM-C74: databases and their
 dumps opened as logs. Frontend only. Walked with Playwright on generated SQLite databases (a
 shop of 1,200 orders, a ticket tracker, a helpdesk with a status history), dumps as MySQL,

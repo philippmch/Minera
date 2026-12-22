@@ -1,38 +1,49 @@
 import { carriedFiltersOffer, type CarriedFilters } from "../carry-filters";
+import type { LogClock } from "../log-clock";
 
 /**
  * Round LM-C14: the filters of the log open before, offered on this one
  * ("orders_nov.csv was filtered: ... Apply the same filters"), with what in
- * them this log does not have.
+ * them this log does not have. Round LM-C76: also those of an earlier export
+ * of the same process, with its targets and what was compared on it.
  */
-export function CarriedFiltersNotice({ carried, dataset, activities, resources, span, onApply, onDismiss }: {
+export function CarriedFiltersNotice({ carried, dataset, activities, resources, span, clock, onApply, onCompare, onDismiss }: {
   carried: CarriedFilters;
   dataset: string;
   activities: readonly string[];
   resources: readonly string[];
   span?: readonly [number, number] | null;
+  clock?: LogClock;
   onApply: (filters: CarriedFilters["filters"]) => void;
+  /** Puts the two logs side by side, while the earlier one is still held by the page. */
+  onCompare?: () => void;
   onDismiss: () => void;
 }) {
-  const offer = carriedFiltersOffer(carried, { activities, resources, span, dataset });
-  const same = carried.from === dataset;
+  const offer = carriedFiltersOffer(carried, { activities, resources, span, dataset, clock });
+  const same = carried.from === dataset, more = !!carried.setup && (carried.setup.targets.length > 0 || carried.setup.compare !== null);
+  // Round LM-C76: nothing to take over, only a log to compare this one with.
+  const nothing = !!carried.setup && !more && !offer.phrases.length;
+  const did = more ? "set up" : "filtered";
+  const button = (label: string, filters: CarriedFilters["filters"], title: string) => (
+    <button type="button" className="lifecycle-steps-action" onClick={() => onApply(filters)} title={title}>{label}</button>
+  );
+  const as = `${more ? "Set up" : "Filter"} ${dataset} as ${carried.from} was`;
+  const shown = "; the Filters panel shows the filters and can change them";
+  const moved = offer.moved && button(more ? `Set this log up the same way, ${offer.moved.words}` : `Apply them ${offer.moved.words}`, offer.moved.filters, `${as}, with its time frame moved on to this log's${shown}`);
   return (
     <div className="lifecycle-steps-notice carried-filters-notice" role="status">
       <p>
-        <strong>{same ? `${carried.from} was filtered before it was opened again` : `${carried.from} was filtered`}:</strong>{" "}
-        {offer.phrases.length ? offer.phrases.join(" · ") : "its settings were changed"}.
+        {nothing ? <><strong>{carried.from}</strong> has the same columns and steps: another export of this process.</> : <><strong>{same ? `${carried.from} was ${did} before it was opened again` : `${carried.from} was ${did}`}:</strong>{" "}
+        {offer.phrases.length ? offer.phrases.join(" · ") : "its settings were changed"}.</>}
         {offer.missing.length > 0 && <> This log {offer.missing.join(" and ")}{offer.keepsNothing ? ", so the same filters would keep no case" : ""}.</>}
       </p>
       <span className="carried-filters-actions">
-        {offer.withoutTimeFrame
-          ? <button type="button" className="lifecycle-steps-action" onClick={() => onApply(offer.withoutTimeFrame!)}
-              title={`Filter ${dataset} as ${carried.from} was filtered, leaving out its time frame; the Filters panel shows them and can change them`}>
-              Apply them without the time frame
-            </button>
-          : <button type="button" className="lifecycle-steps-action" onClick={() => onApply(carried.filters)}
-              title={`Filter ${dataset} as ${carried.from} was filtered; the Filters panel shows them and can change them`}>
-              Apply the same filters
-            </button>}
+        {!nothing && offer.keepsNothing && moved}
+        {nothing ? null : offer.withoutTimeFrame
+          ? button(moved ? "Leave out the time frame" : "Apply them without the time frame", offer.withoutTimeFrame, `${as}, leaving out its time frame${shown}`)
+          : !(offer.keepsNothing && moved) && button(more ? "Set this log up the same way" : "Apply the same filters", carried.filters, `${as}${shown}`)}
+        {!offer.keepsNothing && moved}
+        {onCompare && <button type="button" className="lifecycle-steps-action" onClick={onCompare} title={`Put ${dataset} and ${carried.from} side by side: their times, steps and targets`}>Compare the two</button>}
         <button type="button" className="btn-ghost" onClick={onDismiss}>Not now</button>
       </span>
     </div>

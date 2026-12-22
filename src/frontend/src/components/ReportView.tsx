@@ -14,6 +14,7 @@ import { pageMap, reportFindingSlices, reportTables, type ReportRequest } from "
 import { keepReportWords, reportWords } from "../report-words";
 import { mapPicture, pictureBytes } from "../report-pictures";
 import { known, SLICED_EVENTS } from "../slices";
+import { readStored, writeStored } from "../storage";
 import type { MineraExport } from "../types";
 import { useWorkingHours } from "../working-hours";
 import { FarDatesNote } from "./FarDatesNote";
@@ -22,8 +23,9 @@ import { TraceLoadNote } from "./TraceLoadNote";
 import { useComparison } from "./useComparison";
 import { useSliced } from "./useSliced";
 
-/** The sections left out, kept while the app is open: other views are looked at while a report is written. */
-const leftOut = new Set<ReportSectionId>();
+/** The sections left out. Round LM-C76: kept in the browser, for every log: next month's report holds what this one does. */
+const LEFT_OUT_KEY = "minera.reportLeftOut";
+const leftOut = new Set<ReportSectionId>((readStored(LEFT_OUT_KEY) ?? "").split(",").filter((id): id is ReportSectionId => REPORT_SECTIONS.some((section) => section.id === id)));
 
 /** The report in a tree of its own, so it looks as its file does whatever the app's theme and styles. */
 function Paper({ report }: { report: Report }) {
@@ -93,6 +95,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const [off, setOff] = useState<ReadonlySet<ReportSectionId>>(() => new Set(leftOut));
   const toggle = (id: ReportSectionId) => {
     if (leftOut.has(id)) leftOut.delete(id); else leftOut.add(id);
+    writeStored(LEFT_OUT_KEY, [...leftOut].join(","));
     setOff(new Set(leftOut));
   };
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);

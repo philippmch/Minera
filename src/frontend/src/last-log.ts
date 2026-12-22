@@ -10,6 +10,7 @@
 // beside it, a few of them, and offered below it. Every access swallows storage failures: a browser
 // that refuses (private mode, a full quota) simply remembers nothing.
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
+import type { KeptLog } from "./flat-cases";
 import type { FilePick } from "./opened-log-file";
 
 export interface LastLogFile {
@@ -55,6 +56,11 @@ export interface EarlierLog { id: string; name: string; size: number; savedAt: n
 /** How many logs are kept beside the last one, and how much they may take together. */
 export const EARLIER_LOGS = 4, EARLIER_LOGS_BYTES = 256 * 1024 * 1024;
 
+/** Round LM-C76: what is kept of a log goes with it: its file, its filters and view, and its cases to compare a later export with. */
+async function forgetKept(store: LastLogStore, id: string): Promise<void> {
+  for (const part of ["file", "state", "cases"]) await store.delete(`${part}:${id}`);
+}
+
 /** The logs opened before the last one, latest first. */
 export async function readEarlierLogs(store: LastLogStore): Promise<EarlierLog[]> {
   try {
@@ -80,7 +86,9 @@ async function keepEarlier(store: LastLogStore, file: File): Promise<void> {
     let bytes = 0;
     list = list.slice(0, EARLIER_LOGS).filter((item) => (bytes += item.size) <= EARLIER_LOGS_BYTES);
     await store.put("earlier", list);
-    for (const item of known) if (!list.some((kept) => kept.id === item.id)) { await store.delete(`file:${item.id}`); await store.delete(`state:${item.id}`); }
+    for (const item of known) if (!list.some((kept) => kept.id === item.id)) await forgetKept(store, item.id);
+    // The same file opened again takes the last log's place under another id.
+    if (last && same(last.file)) await store.delete(`cases:${last.id}`);
   } catch {
     // no room for more than the last log
   }
@@ -104,8 +112,7 @@ export async function takeEarlierLog(store: LastLogStore, id: string, now = Date
 export async function forgetEarlierLog(store: LastLogStore, id: string): Promise<void> {
   try {
     await store.put("earlier", (await readEarlierLogs(store)).filter((item) => item.id !== id));
-    await store.delete(`file:${id}`);
-    await store.delete(`state:${id}`);
+    await forgetKept(store, id);
   } catch {
     // nothing remembered either way
   }
@@ -159,6 +166,37 @@ export async function saveLastLogState(store: LastLogStore, state: LastLogState)
   }
 }
 
+/** Events of a log whose cases are kept (some 20 bytes each). */
+const MOST_KEPT_EVENTS = 1_500_000;
+
+/** Round LM-C76: keeps the cases of the log `id` names, so that the next export can be compared with it in a later session. */
+export async function saveLogCases(store: LastLogStore, id: string, log: KeptLog): Promise<void> {
+  if (log.filtered || log.table.steps.length > MOST_KEPT_EVENTS) return;
+  try {
+    const last = await store.get("file") as LastLogFile | undefined;
+    if (last?.id === id || (await readEarlierLogs(store)).some((item) => item.id === id)) await store.put(`cases:${id}`, log);
+  } catch {
+    // no room: it can still be compared while the app stays open
+  }
+}
+
+/** The cases kept of the logs `wanted` names (by file name) other than `id`, the latest first. */
+export async function readLogCases(store: LastLogStore, id: string, wanted: (name: string) => boolean): Promise<KeptLog[]> {
+  const found: KeptLog[] = [];
+  try {
+    const last = await store.get("file") as LastLogFile | undefined;
+    const logs = [...last && isFile(last.file) ? [{ id: last.id, name: last.file.name }] : [], ...await readEarlierLogs(store)];
+    for (const item of logs) {
+      if (item.id === id || !wanted(item.name)) continue;
+      const log = await store.get(`cases:${item.id}`) as KeptLog | undefined;
+      if (log && typeof log.name === "string" && log.table?.offsets instanceof Int32Array && log.table.steps instanceof Int32Array) found.push(log);
+    }
+  } catch {
+    // nothing to compare with
+  }
+  return found;
+}
+
 export async function readLastLog(store: LastLogStore): Promise<LastLog | null> {
   try {
     const file = await store.get("file");
@@ -174,6 +212,8 @@ export async function readLastLog(store: LastLogStore): Promise<LastLog | null> 
 
 export async function forgetLastLog(store: LastLogStore): Promise<void> {
   try {
+    const last = await store.get("file") as LastLogFile | undefined;
+    if (last) await store.delete(`cases:${last.id}`);
     await store.delete("file");
     await store.delete("state");
   } catch {

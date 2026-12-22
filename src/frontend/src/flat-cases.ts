@@ -109,6 +109,16 @@ export function keepLog(log: KeptLog): void {
   kept = [log, ...others.filter((other, index) => { events += other.table.steps.length; return index === 0 || (index < KEPT_LOGS && events <= KEPT_EVENTS); })];
 }
 
+/** Round LM-C76: a log opened in an earlier session, behind those of this one; false where it is held already or there is no room. */
+export function keepEarlierLog(log: KeptLog): boolean {
+  const events = kept.slice(1).reduce((sum, other) => sum + other.table.steps.length, 0);
+  if (kept.some((other) => other.name === log.name || fileOf(other.id) === fileOf(log.id)) || kept.length > KEPT_LOGS || events + log.table.steps.length > KEPT_EVENTS) return false;
+  kept = [...kept, log];
+  return true;
+}
+/** Forgets the logs held (tests start each case without any). */
+export function forgetKeptLogs(): void { kept = []; }
+
 export function keepWholeCases(id: string, table: FlatCases, name = id, clock: LogClock = UTC_CLOCK): void { keepLog({ id, name, table, clock, filtered: false }); }
 export const wholeFlatCases = (id: string | undefined): FlatCases | null => kept.find((log) => log.id === id && !log.filtered)?.table ?? null;
 /** The logs opened before the one `id` names, the latest first. */

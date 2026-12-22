@@ -1,3 +1,4 @@
+import { wholePeriods, type WholePeriod } from "../whole-periods";
 import { numericAttributes } from "../numeric-attributes";
 import { businessHoursField } from "../business-hours";
 import { useWorkingHours, workingFilterSchedule } from "../working-hours";
@@ -226,6 +227,24 @@ export function TimeFrameSpan({ start, end, utc, onFrom, onTo }: {
       <button type="button" className="link-button" title="End the time frame here" onClick={() => onTo(end)}>{end.replace("T", " ")}</button>
       {utc ? " UTC" : ""}.
     </p>
+  );
+}
+
+/** Round LM-C76: "November 2025" in one pick: the whole month, quarter or year as the time frame. */
+export function WholePeriodField({ start, end, from, to, onPick }: { start?: string; end?: string; from: string; to: string; onPick: (from: string, to: string) => void }) {
+  const periods = useMemo(() => wholePeriods(start, end), [start, end]);
+  if (!periods) return null;
+  const { years, quarters, months } = periods, value = `${from}|${to}`;
+  const group = (label: string, items: readonly WholePeriod[]) => items.length > 0 && <optgroup label={label}>{items.map((item) => <option key={item.label} value={`${item.from}|${item.to}`}>{item.label}</option>)}</optgroup>;
+  const known = [...months, ...quarters, ...years].some((item) => `${item.from}|${item.to}` === value);
+  return (
+    <label className="filters-field">
+      <span>Whole month or year</span>
+      <select value={known ? value : ""} onChange={(event) => { const [first = "", last = ""] = event.target.value.split("|"); onPick(first, last); }}>
+        <option value="">{from || to ? "own dates" : "all"}</option>
+        {group("Months", months)}{group("Quarters", quarters)}{group("Years", years)}
+      </select>
+    </label>
   );
 }
 
@@ -2671,6 +2690,7 @@ export function Filters({
           <div className="filters-subhead">Time frame{clock.utc ? "" : ` (${clockCaption(clock)})`}</div>
           {logStart && logEnd && <TimeFrameSpan start={logStart} end={logEnd} utc={clock.utc} onFrom={setTimeFrom} onTo={setTimeTo} />}
           <div className="filters-row">
+            <WholePeriodField start={logStart} end={logEnd} from={timeFrom} to={timeTo} onPick={(first, last) => { setTimeFrom(first); setTimeTo(last); }} />
             <label className="filters-field">
               <span>From</span>
               <input
@@ -2708,6 +2728,8 @@ export function Filters({
               </select>
             </label>
           </div>
+
+          {timeMode === "events" && (timeFrom || timeTo) && <small className="filters-hint">A case that runs over the ends of the window loses its events outside it, and reads shorter than it was. To see cases whole, keep the <button type="button" className="link-button" onClick={() => setTimeMode("traces_starting")}>cases started in it</button>.</small>}
 
           <div className="filters-subhead">Case length</div>
           {startColumn && <small className="filters-hint start-column-hint">The duration counts from each case's first step start (“{startColumn}”) to its last end, as Timing measures it.</small>}

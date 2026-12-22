@@ -110,7 +110,9 @@ export function tookColumnOf(names: readonly string[], used: ReadonlySet<string>
   }) ?? null;
 }
 
-export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource, stepsApart, choice }: {
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource, stepsApart, choice, before }: {
+  /** Round LM-C76: the log whose columns were chosen by hand, which this one was read as. */
+  before?: string;
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
   /** Round LM-C59: the date columns a table of one row per case was read with as its steps. */
   steps?: readonly string[];
@@ -144,7 +146,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";
   return (
     <p className="log-columns-line">
-      {text} <button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
+      {before ? `${text.replace(/\.$/, "")}, as you chose for ${before}.` : text} <button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
       {took && <> “{took}” looks like how long each step took: choose the columns again to have Timing read it, with its unit.</>}
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>

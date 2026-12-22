@@ -6,6 +6,7 @@
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 import { LOGS, type CompareChoice } from "./case-groups";
 import { readTargets, type TargetSetting } from "./case-target";
+import { readChosen, type ChosenColumns } from "./log-setups";
 import { restorableRoute, storableOptions, type LastLog } from "./last-log";
 import type { FilePick } from "./opened-log-file";
 import type { ReportWords } from "./report-words";
@@ -35,6 +36,9 @@ export interface AnalysisSetup {
   pick?: FilePick;
   /** Round LM-C75: how the log was put together, in words ("This log was put together from 4 tables…"). */
   made?: string[];
+  /** Round LM-C76: the names of the log's columns as picked, and those chosen by hand: the next export opens like it. */
+  columns?: readonly string[];
+  chosen?: ChosenColumns;
 }
 
 export interface Analysis extends AnalysisSetup { file: File; }
@@ -75,7 +79,9 @@ export function readAnalysisSetup(json: string): (AnalysisSetup & { log: string 
   const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "" } : null;
   const pick: FilePick | undefined = isPlain(value.pick) ? text(value.pick.sheet) !== undefined ? { sheet: text(value.pick.sheet) } : text(value.pick.list) !== undefined ? { list: text(value.pick.list) } : undefined : undefined;
   const made = Array.isArray(value.made) ? value.made.filter((note): note is string => typeof note === "string") : [];
+  const columns = Array.isArray(value.columns) ? value.columns.filter((name): name is string => typeof name === "string") : [], chosen = readChosen(value.chosen);
   return {
+    ...(columns.length ? { columns, ...(chosen ? { chosen } : {}) } : {}),
     ...(pick ? { pick } : {}), ...(made.length ? { made } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
