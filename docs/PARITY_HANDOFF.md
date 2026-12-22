@@ -17848,6 +17848,38 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C94, the import/filter/statistics/export line after LM-C93: what the cases are worth, and logs split at
+their pauses once open. Frontend only.
+
+- **Amounts added up** (`case-amounts.ts`, `amount-text.ts`, `AmountSelect.tsx`): Minera split cases by an amount but never
+  said how much they come to. The Event log now says it ("Betrag (EUR): 4,078,010 in all for the 1,800 cases, typically
+  1,144 a case"; filtered, also the share of the whole log), with a total for each value under Cases by attribute, for each
+  group on Compare and side by side, in the report (with what the late cases of a target are worth) and in their Excel
+  sheets. The column is told by its name in a dozen languages; unit prices, rates, numbers of things and columns that
+  restate the duration are left out. "Add up" picks another number, or nothing, and is remembered.
+- **One case, one amount**: an amount written on every row counts once a case; one that is changed on the way counts as
+  last given; payments, fees and step costs are added up. Where a column changes within cases both readings can be
+  picked, and the page says which it is.
+- **Several currencies** (a currency column with more than one) are not added up unless asked for; once filtered to one,
+  they are.
+- **Splitting at pauses from the open log** (`log-pauses.ts`, `PauseNotice.tsx`): the pause of a table read as in LM-C93
+  can be changed on the page, with the cases each length makes. An XES log (or a table with a case column) whose cases
+  are people or machines who come back says so and offers "Split the cases": its bursts begin and end as the cases do. A
+  ticket that rests is not offered it. The split survives a reload and a saved analysis, and can be undone.
+- **Resources** names the machine or device where that is who the cases belong to.
+- **"Most cases leave off on the way"** is no longer said where under 1% of the cases get to any usual end (visits to a
+  site): there is nothing they stop short of.
+
+Tests: `usability-lmc94.test.ts`, `usability-lmc94-amounts.test.ts`. Totals on a purchasing log (1,800 orders, by department
+and supplier) and on 60,000 invoices in two currencies equal the files added up in Python. The split is offered on none of
+29 public XES logs and on 5 of some 190 sample tables, all of people or machines who come back. No C++ change, so no
+native tests and no fixture replay.
+
+LM-C95 ideas: sort the case list by the amount and show it there; what the cases still running or waiting at a step are worth
+(Timing, the process map: money instead of frequency); an amount over time beside Work over time; gathered lines (LM-C91)
+as steps or cases of their own; views in SQL dumps; one house's or one machine's whole log as a single XES case is
+offered no split where its pauses are not clear.
+
 Round LM-C93, the import/filter/statistics/export line after LM-C92: tables whose events belong to no case
 (clicks, the Windows event log, what users did in their programs, machine alarms, audit logs, door badges).
 Frontend only.

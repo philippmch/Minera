@@ -6,6 +6,7 @@
 // logs opened before it, to compare this year's export with last year's.
 
 import { eventTimes } from "./attribute-breakdown";
+import { amountsOfLogSlices, joinAmounts, type CaseAmounts } from "./case-amounts";
 import { caseColumnSlices, joinColumns, type CaseColumns } from "./case-columns";
 import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
@@ -29,6 +30,8 @@ export interface FlatCases {
   columns?: CaseColumns;
   /** Round LM-C70: and the dates it is due by. */
   dates?: CaseDates;
+  /** Round LM-C94: and what it is worth. */
+  amounts?: CaseAmounts;
 }
 
 /** `within` (far-dates.ts): times outside it stand for no date and are not read as times. */
@@ -69,7 +72,7 @@ export function* casesOfLogSlices(traces: readonly Trace[], names: readonly stri
   if (known) return known;
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);
-  const table = { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)) };
+  const table = { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces) };
   read.set(traces, table);
   return table;
 }
@@ -179,7 +182,7 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   });
   const ids = new Set(a.ids), usedByB = new Set([...inB].map((id) => step[id]));
   return {
-    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), dates: joinDates(a.dates, b.dates, moved) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
+    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), dates: joinDates(a.dates, b.dates, moved), amounts: joinAmounts(a.amounts, b.amounts) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
     startsLeftOut: a.starts && !b.starts ? 0 : b.starts && !a.starts ? 1 : null,
     only: [[...inA].filter((id) => !usedByB.has(id)).map((id) => names[id]), [...usedByB].filter((id) => !inA.has(id)).map((id) => names[id])],
   };

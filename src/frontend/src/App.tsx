@@ -199,6 +199,9 @@ import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileOldestFirst } from "./csv-newest-first";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
+import { BurstsNotice, PauseSelect } from "./components/PauseNotice";
+import { xesWithPauses } from "./log-pauses";
+import { findStartSource } from "./step-durations";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
 import { fileWithLivedSteps, stepMoment, tellsWholeLives, wholeLifecycle, xesWithLivedSteps } from "./step-lifecycle";
 import { fileWithStepMarks, fileWithStepsTogether, keepEveryEvent, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether } from "./csv-step-marks";
@@ -270,7 +273,7 @@ const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initia
 /** Round LM-C79: the file a log's steps were read together from, to keep beside it. */
 /** Round LM-C93: and the table its columns were chosen on, with the choices. */
 const keptTable = (file: File): Partial<Pick<LastLogFile, "table">> => { const joined = joinedFileChoice(file), chosen = joined && chosenColumns(undefined, joined); return chosen ? {table: {file: joined.file, chosen}} : {}; };
-const keptApart = (file: File): Partial<Pick<LastLogFile, "apart">> => { const read = stepsReadTogether(file); return read ? {apart: {file: read.apart, pick: filePick(read.apart), text: read.text, ...(read.back ? {back: read.back} : {}), ...(read.roles ? {roles: read.roles} : {})}} : {}; };
+const keptApart = (file: File): Partial<Pick<LastLogFile, "apart">> => { const read = stepsReadTogether(file); return read ? {apart: {file: read.apart, pick: filePick(read.apart), text: read.text, ...(read.back ? {back: read.back} : {}), ...(read.pause !== undefined ? {pause: read.pause} : {}), ...(read.roles ? {roles: read.roles} : {})}} : {}; };
 const openedWithPart = (file: File, part: FilePick, signal: AbortSignal): Promise<File | null> => openableLogFile(fileWithPick(file, part), signal).catch(() => null);
 const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || setup.compare !== null;
 /** An XES log's attributes, by which a later export of it is told (a table goes by its header). */
@@ -328,7 +331,7 @@ export default function App() {
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
   const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]}; repeated?: RepeatedColumn[];
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
-    initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean;
+    initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean; tab?: Tab;
     /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
     initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[]; initialPause?: number;
     /** Round LM-C76: the log whose columns, chosen by hand, these start from; `auto`: it opens with them without asking. */
@@ -1122,7 +1125,7 @@ export default function App() {
     restoring.current = record;
     restoreLoad.current = true;
     // Round LM-C79: a log whose steps were read together goes back to every event after a reload, too.
-    if (record.apart) keepStepsTogether(record.file, {apart: fileWithPick(record.apart.file, record.apart.pick), text: record.apart.text, back: record.apart.back, roles: record.apart.roles});
+    if (record.apart) keepStepsTogether(record.file, {apart: fileWithPick(record.apart.file, record.apart.pick), text: record.apart.text, back: record.apart.back, pause: record.apart.pause, roles: record.apart.roles});
     restoredCompare.current = record.compare ?? null;
     const file = fileWithPick(record.file, record.pick);
     if (record.table) rememberJoinedFile(file, {...record.table.chosen.made, file: record.table.file, roles: record.table.chosen.roles});
@@ -2010,10 +2013,11 @@ export default function App() {
       ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
     </div>
   ) : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined);}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={`${columnChoice.picked.name}:${columnChoice.again === true}`} before={columnChoice.before} auto={columnChoice.auto} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onReadAs={file => loadFile(file)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns}, chosen.auto ? chosen.before : undefined); if (chosen.tab) reopenTab.current = chosen.tab;}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} initialPause={columnChoice.initialPause} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
-  const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {
+  // Round LM-C94: with `split`, only the pause that starts a new case is another one, and the log opens without asking.
+  const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>, split?: {pause: number | undefined}) => {
     if (!source?.picked) return;
     const roles = new Set<string>(CSV_PICKER_ROLES.map(role => role.key));
     const kept = Object.fromEntries(Object.entries(source.openOptions ?? {}).filter(([key]) => !roles.has(key))) as MineOptions;
@@ -2022,10 +2026,19 @@ export default function App() {
     const joined = joinedFileChoice(source.picked);
     if (joined) {
       const roles = Object.fromEntries(Object.entries(joined.roles).filter(([, value]) => value)) as Partial<Record<CsvPickerRole, string>>;
-      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial: roles, ...madeColumns(joined)});
+      if (split && split.pause === undefined && roles.resourceColumn === roles.caseColumn) delete roles.resourceColumn;
+      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial: roles, ...madeColumns(joined), ...(split ? {initialPause: split.pause, auto: true, tab: shownTab} : {})});
       return;
     }
-    setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial});
+    setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial, ...(split ? {initialPause: split.pause, auto: true, tab: shownTab} : {})});
+  };
+  /** An XES log's cases split at another pause: always from the file as it was before. */
+  const splitXesAt = (pause: number | undefined) => {
+    const read = stepsReadTogether(source?.picked);
+    if (read?.pause === undefined) return;
+    if (pause === undefined) { loadFile(keepEveryEvent(read.apart), undefined, source?.xesOptions, source?.openOptions); return; }
+    const start = findStartSource(data ? loadedTraces(traceLoad(data)) : []);
+    void readXesRewritten(async () => xesWithPauses(await openableLogFile(read.apart), pause, start, read.apart));
   };
   /** Round LM-C80: the open table read again with another column as its case or step. */
   const readColumnAs = (role: "case" | "step", column: string) => {
@@ -2245,12 +2258,18 @@ export default function App() {
       {source && !mining && shownTab === "log" && untimedRowsText(source.untimedRows) && (
         <div className="lifecycle-steps-notice" role="status"><p>{untimedRowsText(source.untimedRows)} The other events opened; correct those times in the file to include them.</p></div>
       )}
-      {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} before={source.columnsAs} options={source.options} onChange={chooseColumnsAgain} data={data} steps={joinedFileChoice(source.picked)?.steps} stepBy={joinedFileChoice(source.picked)?.stepBy} stepResource={joinedFileChoice(source.picked)?.roles.resourceColumn} stepsApart={joinedFileChoice(source.picked)?.stepsApart} choice={joinedFileChoice(source.picked)}
+      {source && !mining && !columnChoice && shownTab === "log" && source.picked && !source.sample && <LogColumnsLine file={source.file} before={source.columnsAs} options={source.options} onChange={(roles) => chooseColumnsAgain(roles)} filtered={filtersActive} onPause={(pause) => chooseColumnsAgain({}, {pause})} data={data} steps={joinedFileChoice(source.picked)?.steps} stepBy={joinedFileChoice(source.picked)?.stepBy} stepResource={joinedFileChoice(source.picked)?.roles.resourceColumn} stepsApart={joinedFileChoice(source.picked)?.stepsApart} choice={joinedFileChoice(source.picked)}
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
       {/* Round LM-C32: the columns of a wide table that opened, chosen (it opens and filters faster with fewer). */}
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
       {source && !mining && shownTab === "log" && stepsReadTogether(source.picked) && (
-        <StepsApartNotice text={stepsReadTogether(source.picked)!.text} back={stepsReadTogether(source.picked)!.back} onApart={() => {const read = stepsReadTogether(source.picked)!; loadFile(keepEveryEvent(read.apart), undefined, undefined, read.roles);}} />
+        <StepsApartNotice text={stepsReadTogether(source.picked)!.text} back={stepsReadTogether(source.picked)!.back} onApart={() => {const read = stepsReadTogether(source.picked)!; loadFile(keepEveryEvent(read.apart), undefined, undefined, read.roles);}}>
+          {data && stepsReadTogether(source.picked)!.pause !== undefined && <PauseSelect key={stepsReadTogether(source.picked)!.pause} data={data} pause={stepsReadTogether(source.picked)!.pause!} of={undefined} filtered={filtersActive} onApply={splitXesAt} />}
+        </StepsApartNotice>
+      )}
+      {source && !mining && !columnChoice && !filtersActive && (canReadTogether && !joinedFileChoice(source.picked)?.visits && !joinedFileChoice(source.picked)?.steps && !joinedFileChoice(source.picked)?.statuses && !hasNoTimes(source.file, source.options?.timestampColumn) || canReadXesTogether && stepsReadTogether(source.picked)?.pause === undefined) && ["log", "dfg"].includes(shownTab) && (
+        <BurstsNotice key={`bursts${cacheGeneration.current}`} data={data} log={shownLogName(source.file.name)} of={canReadTogether ? logColumnRoles(sourceHeader ?? [], source.options).caseColumn || undefined : undefined}
+          onApply={(pause) => { if (canReadXesTogether) void readXesRewritten((file, apart) => xesWithPauses(file, pause, findStartSource(loadedTraces(traceLoad(data))), apart)); else chooseColumnsAgain(logColumnRoles(sourceHeader ?? [], source.options), {pause}); }} />
       )}
       {source && !mining && !filtersActive && (canReadTogether && !source.lifecycles.length || canReadXesTogether && source.lifecycles.every(name => /^complete$/i.test(name.trim()))) && ["log", "dfg", "timing"].includes(shownTab) && (
         <StepsTogetherNotice key={`steps${cacheGeneration.current}`} data={data} onApply={(steps) => { void readStepsTogether(steps); }} />

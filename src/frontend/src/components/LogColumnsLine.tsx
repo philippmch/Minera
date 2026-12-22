@@ -11,6 +11,7 @@ import type { LogColumnNames } from "../log-csv";
 import { stepUnits } from "../csv-milestones";
 import type { JoinedFileChoice } from "../csv-activity-join";
 import { visitsText, WHOLE_TABLE } from "../csv-visits";
+import { PauseSelect } from "./PauseNotice";
 import { stepDurationColumnsText } from "../csv-step-duration";
 import { statusColumnsText } from "../csv-status-times";
 import { stepMarksText } from "../csv-step-marks";
@@ -119,7 +120,7 @@ export function tookColumnOf(names: readonly string[], used: ReadonlySet<string>
   }) ?? null;
 }
 
-export function LogColumnsLine({ file, options, onChange, data, onChooseKept, steps, stepBy, stepResource, stepsApart, choice, before }: {
+export function LogColumnsLine({ file, options, onChange, data, onChooseKept, onPause, filtered, steps, stepBy, stepResource, stepsApart, choice, before }: {
   /** Round LM-C76: the log whose columns were chosen by hand, which this one was read as. */
   before?: string;
   file: File; options: Partial<MineOptions> | undefined; onChange: (roles: Partial<Record<CsvPickerRole, string>>) => void; data?: MineraExport;
@@ -133,6 +134,10 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   choice?: JoinedFileChoice;
   /** Round LM-C32: a wide table of many events offers to leave out columns (see wideLogText). */
   onChooseKept?: () => void;
+  /** Round LM-C94: the log is read again with another pause (undefined: none) starting a new case. */
+  onPause?: (pause: number | undefined) => void;
+  /** The data shown is of a filtered log. */
+  filtered?: boolean;
 }) {
   const names = useCsvHeaderNames(file, options?.delimiter);
   // The Event log loads the cases anyway; their start column (the Timing view's step durations) is named too.
@@ -157,6 +162,7 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   return (
     <p className="log-columns-line">
       {before ? `${text.replace(/\.$/, "")}, as you chose for ${before}.` : text} {marks && <>{marks} </>}<button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
+      {onPause && choice?.visits && data && <> <PauseSelect key={choice.visits.pause} data={data} pause={choice.visits.pause} of={choice.roles.caseColumn === WHOLE_TABLE ? null : choice.roles.caseColumn} filtered={filtered} onApply={onPause} /></>}
       {took && <> “{took}” looks like how long each step took: choose the columns again to have Timing read it, with its unit.</>}
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>

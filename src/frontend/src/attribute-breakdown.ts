@@ -5,6 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
+import { amountCell } from "./amount-text";
 import { errorsAmong } from "./chance";
 import { lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, type LogClock } from "./log-clock";
@@ -43,6 +44,8 @@ export interface AttributeValueRow {
   /** Median and mean duration of those cases (first to last event), seconds. */
   median: number | null;
   mean: number | null;
+  /** Round LM-C94: what the cases with the value are worth together, and how many of them carry the amount. */
+  amount?: { total: number; cases: number };
   /**
    * Round LM-C20: on one step's view, the typical (median) time from the
    * case's step before to that step, and from it to the next step, in
@@ -129,6 +132,8 @@ export interface BreakdownOptions {
   key?: string;
   /** Round LM-C16: event columns count only the events of this activity (index into the log's activities). */
   activity?: number;
+  /** Round LM-C94: what each case is worth (NaN: not known), added up for each value. */
+  amounts?: ArrayLike<number> | null;
   /** Round LM-C21: durations and waits in working hours (default: on the calendar). */
   measure?: SpanMeasure;
   /**
@@ -353,7 +358,7 @@ export function stepStartKey(traces: readonly Trace[]): string | null {
 }
 
 export function* attributeBreakdownSlices(traces: readonly Trace[], options: BreakdownOptions = {}): Slices<AttributeBreakdown[]> {
-  const { key: only, activity, measure = calendar, lists } = options;
+  const { key: only, activity, measure = calendar, lists, amounts = null } = options;
   // Round LM-C38: the column each step's start is read from (Timing's step durations) is a time of the event like
   // its timestamp, not a value to split the cases by ("Startdatum Startzeit" opened the panel, 13,284 values by month).
   const startKey = stepStartKey(traces);
@@ -426,7 +431,7 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
 
   // Round LM-C32: the durations of every column's values counted in one more pass over the events, not one a
   // column (a 42-column export's 200,000 events: 2.4 s -> see the handoff, the Event log no longer stalls).
-  const groups = new GroupPass(traces, durations, activity, measure);
+  const groups = new GroupPass(traces, durations, activity, measure, amounts);
   const built: Array<() => AttributeBreakdown> = [];
   for (const entry of [...caseColumns.values(), ...eventColumns.values()]) {
     yield;
@@ -631,7 +636,7 @@ function withDurations(rows: AttributeValueRow[], sorted: readonly Float64Array[
   return rows;
 }
 
-type Grouped = { tallies: Array<{ cases: number; events: number; median: number | null; mean: number | null; before?: number | null; after?: number | null }>; sorted: Float64Array[] };
+type Grouped = { tallies: Array<{ cases: number; events: number; median: number | null; mean: number | null; before?: number | null; after?: number | null; amount?: { total: number; cases: number } }>; sorted: Float64Array[] };
 /** Asks for a column's values counted by group (`groupOf` names a value's group, or null for none); the answer once the pass has run. */
 type DeferGroups = (size: number, groupOf: (text: string) => GroupOf) => () => Grouped;
 /** A value's group, or (round LM-C61) its groups: a list ("backend, urgent") counts under each of its items. */
@@ -645,11 +650,11 @@ type GroupOf = number | readonly number[] | null;
  */
 class GroupPass {
   private readonly counters: Array<{ key: string; level: "case" | "event"; take: (text: string | null | undefined, events: number, index: number, trace?: Trace, position?: number) => void; result: Grouped | null; finish: () => Grouped }> = [];
-  constructor(private readonly traces: readonly Trace[], private readonly durations: ReadonlyArray<number | null>, private readonly activity: number | undefined, private readonly measure: SpanMeasure = calendar) {}
+  constructor(private readonly traces: readonly Trace[], private readonly durations: ReadonlyArray<number | null>, private readonly activity: number | undefined, private readonly measure: SpanMeasure = calendar, private readonly amounts: ArrayLike<number> | null = null) {}
 
   add(key: string, level: "case" | "event", size: number, groupOf: (text: string) => GroupOf): () => Grouped {
-    const { durations, activity, measure } = this;
-    const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[] }));
+    const { durations, activity, measure, amounts } = this;
+    const tallies = Array.from({ length: size }, () => ({ cases: 0, events: 0, durations: [] as number[], lastCase: -1, before: [] as number[], after: [] as number[], amount: 0, worth: 0 }));
     // Round LM-C19: each value's group read once (an amount is written on every event of its case).
     const known = new Map<string, GroupOf>();
     let lastText = "", lastGroup: GroupOf = null;
@@ -669,6 +674,7 @@ class GroupPass {
       tally.lastCase = index; tally.cases += 1;
       const duration = durations[index];
       if (duration !== null) tally.durations.push(duration);
+      if (amounts && !Number.isNaN(amounts[index])) { tally.amount += amounts[index]; tally.worth += 1; }
       // Round LM-C20: on one step's view, the waits around the step's first time in the case with the value.
       if (trace && position >= 0) {
         const starts = logStartSource(this.traces), before = waitAt(trace, starts, position, false, measure), after = waitAt(trace, starts, position, true, measure);
@@ -687,6 +693,7 @@ class GroupPass {
           return {
             cases: tally.cases, events: tally.events, median: median(sorted[index]), mean: sorted[index].length ? sum / sorted[index].length : null,
             ...(activity !== undefined ? { before: typical(tally.before), after: typical(tally.after) } : {}),
+            ...(amounts ? { amount: { total: tally.amount, cases: tally.worth } } : {}),
           };
         }),
         sorted,
@@ -1318,7 +1325,7 @@ export function columnSteps(traces: readonly Trace[], key: string, level: "case"
 const hoursOf = (seconds: number | null) => seconds === null ? null : seconds / 3600;
 
 /** One column's breakdown as a sheet (every listed value, durations in hours); `step` names the step it was read on. */
-export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares): SheetTable {
+export function breakdownTable(entry: AttributeBreakdown, totalCases: number, step: string | null = null, whole?: WholeShares, amount?: { label: string; total: number } | null): SheetTable {
   const header = step !== null ? `${entry.key} on ${step}` : entry.datePeriod ? `${entry.key} (${entry.datePeriod})` : entry.key;
   return {
     name: step !== null ? `${entry.key} on ${step}` : entry.key,
@@ -1328,6 +1335,8 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       ...(whole ? [{ header: "Cases in the whole log", kind: "count" as const }, { header: "Share of all cases", kind: "percent" as const }] : []),
       { header: "Events", kind: "count" },
       { header: "Median case duration (hours)", kind: "hours" }, { header: "Mean case duration (hours)", kind: "hours" },
+      // Round LM-C94: what the value's cases are worth.
+      ...(amount ? [{ header: `${amount.label}, total`, kind: "number" as const }, { header: `Share of ${amount.label}`, kind: "percent" as const }, { header: `${amount.label}, average case`, kind: "number" as const }] : []),
       // Round LM-C20: on one step, the waits around it.
       ...(step !== null ? [{ header: `Median time before ${step} (hours)`, kind: "hours" as const }, { header: `Median time from ${step} to the next step (hours)`, kind: "hours" as const }] : []),
     ],
@@ -1336,6 +1345,7 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
         ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
         row.events, hoursOf(row.median), hoursOf(row.mean),
+        ...(amount ? row.amount?.cases ? [amountCell(row.amount.total), amount.total > 0 ? row.amount.total / amount.total : null, amountCell(row.amount.total / row.amount.cases)] : [null, null, null] : []),
         ...(step !== null ? [hoursOf(row.before ?? null), hoursOf(row.after ?? null)] : [])];
     }),
   };

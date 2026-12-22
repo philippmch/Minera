@@ -81,7 +81,7 @@ function readCompare(value: unknown): CompareChoice | null {
 }
 
 /** The setup a file's text holds; an error in words when it is none, or a newer version's. */
-export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | "table"> & { log: string; before?: { path: string; text: string; back?: string; pick?: FilePick }; from?: { path: string; chosen: ChosenColumns } }) | { error: string } {
+export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | "table"> & { log: string; before?: { path: string; text: string; back?: string; pause?: number; pick?: FilePick }; from?: { path: string; chosen: ChosenColumns } }) | { error: string } {
   let value: unknown;
   try { value = JSON.parse(json); } catch { value = null; }
   if (!isPlain(value) || value.minera !== "analysis" || typeof value.log !== "string") return { error: "its setup cannot be read. Extract the log from it and open that file." };
@@ -103,7 +103,7 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart" | 
     ...(tablePath?.startsWith(TABLE) && tableChosen ? { from: { path: tablePath, chosen: tableChosen } } : {}),
     ...(columns.length ? { columns, ...(chosen ? { chosen } : {}) } : {}),
     ...(pick ? { pick } : {}), ...(made.length ? { made } : {}),
-    ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
+    ...(path?.startsWith(BEFORE) && said !== undefined ? { before: { path, text: said, ...(back !== undefined ? { back } : {}), ...(typeof apart.pause === "number" && apart.pause >= 0 ? { pause: apart.pause } : {}), ...(partPick ? { pick: partPick } : {}) } } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
     route: restorableRoute(text(value.route)), targets: readTargets(value.targets), workingHours: hours, compare: readCompare(value.compare), report: words,
@@ -119,7 +119,7 @@ export async function readAnalysisFile(archive: File, signal?: AbortSignal): Pro
   if ("error" in setup) throw new Error(setup.error);
   const { log, before, from, ...rest } = setup, source = from && entries.find((item) => item.path === from.path), earlier = before && entries.find((item) => item.path === before.path), entry = entries.find((item) => item.path === log);
   if (!entry) throw new Error(`the log “${log}” is not in it any more.`);
-  const apart = before && earlier ? { file: await extractEntry(archive, earlier, signal), text: before.text, ...(before.back !== undefined ? { back: before.back } : {}), ...(before.pick ? { pick: before.pick } : {}) } : undefined;
+  const apart = before && earlier ? { file: await extractEntry(archive, earlier, signal), text: before.text, ...(before.back !== undefined ? { back: before.back } : {}), ...(before.pause !== undefined ? { pause: before.pause } : {}), ...(before.pick ? { pick: before.pick } : {}) } : undefined;
   return { ...rest, ...(apart ? { apart } : {}), ...(from && source ? { table: { file: await extractEntry(archive, source, signal), chosen: from.chosen } } : {}), file: await extractEntry(archive, entry, signal) };
 }
 

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { EVERY, everyGroup, LOGS, manyGroups, OTHERS, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
-import { comparisonSentences, comparisonTables, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { amountRows, comparisonSentences, comparisonTables, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
 import { setCompareChoice, useCompareChoice } from "../compare-choice";
 import { keepLog } from "../flat-cases";
@@ -18,6 +19,7 @@ import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
 import { LOG_FILE_ACCEPT } from "./ui";
 import { useComparison } from "./useComparison";
+import { AmountSelect, useChosenAmount } from "./AmountSelect";
 import { TargetControl } from "./TargetControl";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 
@@ -50,6 +52,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
   const state = useComparison({ data, traces, ready, filtered, wholeId, choice });
   const { groupings, picked, result, overview, joined, together, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
+  const amount = useChosenAmount(state.flat?.amounts);
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const choose = (next: Partial<CompareChoice>) => setCompareChoice({ ...choice, ...next });
   // Several values are first shown side by side; one of them is then compared with the others.
@@ -92,6 +95,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
         {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
         <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
         <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={state.flat?.columns} table={state.flat ?? undefined} />
+        <AmountSelect amounts={state.flat?.amounts} amount={amount} />
         {(result || overview || onOpenOther) && <div className="query-actions">
           {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
@@ -172,6 +176,7 @@ function Findings({ compared, names, both, given, byDuration, byStart, duration,
     ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
     ["Different paths", count(a.paths), count(b.paths)],
     ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]),
+    ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))] as [string, string, string]) : []),
   ];
   const widest = Math.max(1, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1])));
   const heads = <><th className="num compare-a">{names[0].short}</th><th className="num">{names[1].short}</th></>;

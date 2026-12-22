@@ -26,7 +26,7 @@ export interface LastLogFile {
   /** Round LM-C75: how the log was made from other files, in words, where the file kept no longer says (several files joined, a sample, fewer columns). */
   made?: string[];
   /** Round LM-C79: the file as it was before each step's start and end were read together, to show every event again. */
-  apart?: { file: File; pick?: FilePick; text: string; back?: string; roles?: Readonly<Record<string, string>> };
+  apart?: { file: File; pick?: FilePick; text: string; back?: string; pause?: number; roles?: Readonly<Record<string, string>> };
   /** Round LM-C93: the table the log was made of when its columns were chosen, and how, to choose them again. */
   table?: { file: File; chosen: ChosenColumns };
   savedAt: number;

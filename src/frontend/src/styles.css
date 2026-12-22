@@ -3052,6 +3052,9 @@ details.batch-card[open] > summary::before { content: "▾"; }
 
 /* Round LM-C12: the columns a table was read with, under the figures. */
 .log-columns-line { margin: 4px 0 10px; color: var(--ink-muted); font-size: 13px; }
+.pause-select { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; max-width: 100%; }
+.pause-select select { max-width: 100%; font-size: 13px; padding: 3px 6px; }
+.log-columns-line .pause-select { margin-left: 6px; }
 /* Round LM-C63: everywhere a text holds one ("See Customer over time" looked like a browser's own button). */
 .link-button {
   padding: 0; border: 0; background: none; color: var(--accent, inherit);
@@ -3280,3 +3283,9 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
   .case-row { flex-wrap: wrap; gap: 4px 14px; }
   .case-seq { margin-left: 0; max-width: 100%; }
 }
+/* Round LM-C94: what the cases are worth, added up. */
+.attribute-breakdown-worth { margin: 2px 0 10px; font-size: 14px; }
+.attribute-breakdown-worth p { margin: 0 0 6px; }
+.amount-pick { font-size: 13px; color: var(--ink-60, var(--ink-45)); }
+.amount-pick select { margin-left: 4px; max-width: min(420px, 70vw); }
+.compare-controls .amount-pick { margin-top: 10px; }

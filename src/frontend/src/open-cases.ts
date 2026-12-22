@@ -254,7 +254,7 @@ export function* caseEndingSlices(traces: readonly Trace[], activities: readonly
 }
 
 function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], usual: string[], lasts: Array<[number, number]>, ending: Uint32Array, withStep: Uint32Array,
-  length: (from: number, to: number) => number, farCases: ReadonlySet<string>): StoppedCases {
+  length: (from: number, to: number) => number, farCases: ReadonlySet<string>): StoppedCases | null {
   const marked = new Uint8Array(traces.length);
   for (const c of early) marked[c] = 1;
   const ids: string[] = [], stopped: number[] = [], finished: number[] = [], others: number[] = [];
@@ -273,6 +273,8 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
     if (step >= 0 && step < ending.length && 2 * ending[step] >= withStep[step]) finished.push(duration);
   }
   const finishedCount = finished.length;
+  // Round LM-C94: where next to no case gets to an end (visits to a site, a machine's alarms), there is none to stop short of.
+  if (2 * ids.length > total && finishedCount < 0.01 * total) return null;
   return { ids, steps, usual, median: median(stopped), finishedMedian: median(finished), othersMedian: median(others), allMedian: median([...stopped, ...others]), total, finished: finishedCount };
 }
 

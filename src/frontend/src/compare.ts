@@ -11,6 +11,7 @@
 // of them: `times` lists those, the largest first.
 
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import { amountCell, amountFigures, amountText, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import { errorsAmong } from "./chance";
 import { MET, MISSED, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
@@ -83,6 +84,8 @@ export interface Comparison {
   paths: PathShare[];
   /** Round LM-C68: the targets the cases are held to and how many of each group keep them. */
   targets: readonly { target: CaseTarget; kept: Pair<TargetCount> }[];
+  /** Round LM-C94: what the cases of each are worth, and whether a typical case of one is worth notably more. */
+  amount?: { label: string; groups: Pair<AmountFigures>; apart: boolean };
 }
 
 const middle = (values: readonly number[]) => {
@@ -142,7 +145,7 @@ export function walkCaseTimes(table: FlatCases, index: number, measure: SpanMeas
 /** Paths listed at most. */
 const PATHS = 50;
 
-export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = []): Slices<Comparison | null> {
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null): Slices<Comparison | null> {
   const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
   const cases = [0, 0], events = [0, 0], repeating = [0, 0];
@@ -214,6 +217,8 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     notable: sharesApart(through[0][step], cases[0], through[1][step], cases[1], stepErrors), notableAgain: sharesApart(again[0][step], cases[0], again[1][step], cases[1], stepErrors),
   })).filter((share) => share.cases[0] + share.cases[1] > 0)
     .sort((a, b) => Math.max(gapOf(b.cases), gapOf(b.again)) - Math.max(gapOf(a.cases), gapOf(a.again)) || b.cases[0] + b.cases[1] - a.cases[0] - a.cases[1] || a.step - b.step);
+  const worth = amount ? [1, 2].map((side) => amountFigures(amount.values, (index) => sides[index] === side)) : null;
+  yield;
   const timed: Pair<number> = [Math.max(1, sorted[0].length), Math.max(1, sorted[1].length)];
   const times: TimeShare[] = [];
   for (const entry of entries.values()) {
@@ -236,10 +241,17 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     durationsApart: compareMedians(together, sorted[0]) !== null,
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
     steps: shares, times, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })),
+    ...(amount && worth && worth[0].cases && worth[1].cases ? { amount: { label: amount.label, groups: [worth[0], worth[1]] as const, apart: worthApart(amount.values, sides) } } : {}),
   };
 }
 
-export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = []): Comparison | null => wholly(compareSlices(table, sides, measure, targets));
+/** Whether a typical case of the first group is worth notably more or less than one of the second. */
+function worthApart(values: Float64Array, sides: CaseSides): boolean {
+  const own = values.filter((value, index) => sides[index] === 1 && !Number.isNaN(value)), all = values.filter((value, index) => sides[index] > 0 && !Number.isNaN(value));
+  return compareMedians(all.sort(), own.sort()) !== null;
+}
+
+export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null): Comparison | null => wholly(compareSlices(table, sides, measure, targets, amount));
 
 /** A group's names: its column in a table ("Partner"), and in a sentence ("cases with Channel “Partner”"). */
 export interface GroupName { short: string; words: string; }
@@ -292,6 +304,10 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     const [of, ofOthers] = kept.map((count) => count.met + count.missed);
     if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them ${targetDoes(target)} ${targetGoal(target)}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
   }
+  if (compared.amount?.apart) {
+    const [own, other] = compared.amount.groups;
+    out.push([`${compared.amount.label} of a typical case: `, { b: amountText(own.median) }, `, ${amountText(other.median)} for ${others}.`]);
+  }
   const told = compared.steps.filter((step) => step.notable && step.step !== options.given).slice(0, 3);
   for (const step of told) out.push([
     { b: share(step.cases[0], a.cases) }, ` of them go through `, { b: `“${names[step.step]}”` }, `, ${share(step.cases[1], b.cases)} of ${others}.`,
@@ -307,6 +323,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   return out;
 }
 
+/** What a group is worth, a row each: in all, a typical case, an average one. */
+export const amountRows = (label: string): [string, (figures: AmountFigures) => number][] => [[`${label}, total`, (f) => f.total], [`${label}, typical case`, (f) => f.median], [`${label}, average case`, (f) => f.mean]];
+
 /** The comparison as sheets: figures, times, steps and paths, every row. */
 export function comparisonTables(compared: Comparison, group: Pair<GroupName>, working = false): SheetTable[] {
   const [a, b] = compared.groups, { names } = compared, unit = working ? "working hours" : "hours";
@@ -320,6 +339,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90)), row(`Longest case (${unit})`, (f) => hours(f.max)),
       row("Cases doing a step more than once", (f) => f.repeating), row("Different paths", (f) => f.paths),
       ...compared.targets.flatMap(({ target, kept }) => [[targetHead(target), kept[0].met, kept[1].met], [targetLateHead(target), kept[0].missed, kept[1].missed]]),
+      ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((figures) => amountCell(of(figures)))]) : []),
     ] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" },
       { header: `Average case, ${one} (${unit})`, kind: "hours" }, { header: `Average case, ${two} (${unit})`, kind: "hours" }, { header: `Difference (${unit})`, kind: "hours" }, { header: "Beyond chance" },

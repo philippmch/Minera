@@ -20,6 +20,8 @@ import { useWorkingHours } from "../working-hours";
 import { FarDatesNote } from "./FarDatesNote";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { wholeFlatCases } from "../flat-cases";
+import { useAmountPicks } from "./AmountSelect";
 import { useComparison } from "./useComparison";
 import { useSliced } from "./useSliced";
 
@@ -107,9 +109,10 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const differs = layout !== null && fitted !== null && (fitted.layout.nodes.length !== layout.nodes.length || fitted.layout.edges.length !== layout.edges.length);
   const drawn = differs && viewMap ? layout : fitted?.layout ?? null, mapNote = differs && viewMap ? viewNote : fitted?.note ?? null;
   const map = useMemo(() => drawn && drawn.nodes.length > 0 ? mapPicture(drawn) : null, [drawn]);
-  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets };
+  const allAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined, amountPicks = useAmountPicks();
+  const request: ReportRequest = { data, traces, working, logSpan, filters, allCases, stoppedFiltered, map, mapNote, targets, allAmounts };
   const worked = useSliced(() => ready ? reportFindingSlices(request) : known(null),
-    [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets], small);
+    [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote, targets, allAmounts, amountPicks], small);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
   const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });

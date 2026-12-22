@@ -10,6 +10,9 @@ import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
+import { AmountSelect, useChosenAmount } from "./AmountSelect";
+import { amountFigures, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
+import { wholeFlatCases } from "../flat-cases";
 import { caseEndingSlices, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
 import { shortWorking, type WorkingSchedule } from "../working-hours";
@@ -85,7 +88,13 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const small = events < SLICED_EVENTS;
   // Round LM-C61: a filtered view reads as lists the columns the whole log does (kept to "urgent", no other label may stand alone).
   const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.counts?.lists : undefined;
-  const counted = useSliced(() => attributeBreakdownSlices(traces, { measure, lists }), [traces, measure, lists], small);
+  // Round LM-C94: what the cases are worth, added up for each value.
+  const amounts = useSliced(() => amountsOfLogSlices(traces), [traces], small), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
+  const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small);
+  const worth = useMemo(() => worths && amountFigures(worths), [worths]);
+  const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;
+  const wholeWorth = useMemo(() => { // A log of several currencies has no total to be a share of.
+    const column = amount && (wholeAmounts?.currencies.length ?? 0) < 2 && wholeAmounts?.columns.find((item) => item.id === amount.id); return column ? amountFigures(amount.how === "added" ? column.added ?? column.last : column.last) : null; }, [wholeAmounts, amount?.id, amount?.how]);
   const breakdowns = counted ?? NO_BREAKDOWNS;
   const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
   const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
@@ -146,7 +155,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // Round LM-C21: a case attribute (an XES trace attribute) too.
   const steps = useMemo(() => whole && (whole.level === "event" && !whole.perCase || (whole.values.length > 0 && !whole.dates)) ? columnSteps(traces, whole.key, whole.level) : [], [traces, whole]);
   const stepShown = step !== null && steps.some((item) => item.activity === step) ? step : null;
-  const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown, measure, lists: new Map(whole.list ? [[`${whole.level}:${whole.key}`, whole.list.separator]] : []) })[0] ?? null : null, [traces, whole, stepShown, measure]);
+  const stepped = useMemo(() => whole && stepShown !== null ? attributeBreakdowns(traces, { key: whole.key, activity: stepShown, measure, amounts: worths, lists: new Map(whole.list ? [[`${whole.level}:${whole.key}`, whole.list.separator]] : []) })[0] ?? null : null, [traces, whole, stepShown, measure, worths]);
   // Round LM-C17: a date per case read as a deadline (met or missed by the case's last event).
   // Round LM-C23: or against one step (a delivery date is met when the order ships), the step its name points to suggested.
   const dueId = whole ? `${whole.level}:${whole.key}` : "";
@@ -298,7 +307,9 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // Round LM-C45: a text value (not a range, a period or numbers) can be named anew or merged into another.
   const renamable = (row: AttributeValueRow) => onRenameValue !== undefined && !row.band && !row.period && !row.item && !row.picked && !entry.numeric && !entry.dates;
   const renameId = (row: AttributeValueRow) => `${entry.level}:${entry.key}\u0000${row.value}`;
-  const columns = (filterable ? 7 : 6) + (all ? 1 : 0) + (stepName !== null ? 2 : 0);
+  const sheetAmount = amount && worth && worth.cases > 0 ? { label: amount.label, total: worth.total } : null;
+  const showWorth = worth !== null && worth.cases > 0;
+  const columns = (filterable ? 7 : 6) + (all ? 1 : 0) + (showWorth ? 1 : 0) + (stepName !== null ? 2 : 0);
   return (
     <section className="panel attribute-breakdown reveal" aria-label="Cases by attribute">
       <div className="panel-head">
@@ -306,9 +317,17 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown), sheetAmount), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null), sheetAmount)), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
         )}
       </div>
+      {amounts && amounts.columns.length > 0 && (
+        <div className="attribute-breakdown-worth">
+          {showWorth && <p>{amount!.label}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{amountText(worth.total)}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
+            {worth.cases > 1 && <>, typically {amountText(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountText(worth.mean)}` : ""}</>}
+            {wholeWorth && wholeWorth.total > 0 && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.</p>}
+          <AmountSelect amounts={amounts} amount={amount} />
+        </div>
+      )}
       {all && (
         <div className="attribute-breakdown-standout">
           <p className="filters-hint">
@@ -411,6 +430,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
           <table className="activity-table attribute-breakdown-table">
             <thead>
               <tr><th>{entry.key}</th><th className="num">Cases</th><th className="num">Share</th>{all && <th className="num" title={`Share of all ${count(all.cases)} cases of the log`}>Of all cases</th>}<th className="num">Events</th><th className="num">Median duration</th><th className="num">Mean duration</th>
+                {showWorth && <th className="num" title={`The ${amount!.label} of each row's cases added up`}>{amount!.label}, total</th>}
                 {stepName !== null && <><th className="num" title={`Typical time from the case's step before to “${stepName}”`}>Before it</th><th className="num" title={`Typical time from “${stepName}” to the case's next step`}>To the next step</th></>}
                 {filterable && <th aria-label="Filter" />}</tr>
             </thead>
@@ -431,6 +451,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                   <td className="num">{count(row.events)}</td>
                   <td className="num">{duration(row.median)}</td>
                   <td className="num">{duration(row.mean)}</td>
+                  {showWorth && <td className="num" title={row.amount?.cases ? `${share(row.amount.total, worth.total)} of the ${amount!.label} of all these cases; an average of ${amountText(row.amount.total / row.amount.cases)} a case` : "None of these cases has one"}>{row.amount?.cases ? amountText(row.amount.total) : "–"}</td>}
                   {stepName !== null && <><td className="num">{duration(row.before ?? null)}</td><td className="num">{duration(row.after ?? null)}</td></>}
                   {filterable && (
                     <td className="attribute-breakdown-actions">
@@ -449,12 +470,12 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
                 </Fragment>
               ))}
               {!showAll && entry.values.length > shownRows && (
-                <tr className="attribute-breakdown-more"><td colSpan={(filterable ? 7 : 6) + (all ? 1 : 0) + (stepName !== null ? 2 : 0)}>
+                <tr className="attribute-breakdown-more"><td colSpan={columns}>
                   <button type="button" className="btn-ghost" onClick={() => setAll(true)}>Show all {count(entry.values.length)} values</button>
                 </td></tr>
               )}
               {(showAll || entry.values.length <= shownRows) && entry.more && (
-                <tr className="attribute-breakdown-more"><td colSpan={(filterable ? 7 : 6) + (all ? 1 : 0) + (stepName !== null ? 2 : 0)}>{entry.datePeriod
+                <tr className="attribute-breakdown-more"><td colSpan={columns}>{entry.datePeriod
                   ? <>{count(entry.more.values)} value{entry.more.values === 1 ? "" : "s"} that {entry.more.values === 1 ? "is" : "are"} not a date ({count(entry.more.cases)} cases)</>
                   : <>{count(entry.more.values)} more {entry.list ? "item" : "value"}{entry.more.values === 1 ? "" : "s"} with fewer cases ({count(entry.more.cases)} cases in all)</>}</td></tr>
               )}

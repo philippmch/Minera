@@ -153,7 +153,7 @@ export interface TogetherColumns {
 }
 
 /** `back`: what going back to the file as it was is called, where that is not “Show every event”. */
-export interface ReadTogether { apart: File; text: string; back?: string; /** Round LM-C91: the columns that file was opened by, where they were chosen. */ roles?: Readonly<Record<string, string>>; }
+export interface ReadTogether { apart: File; text: string; back?: string; /** Round LM-C94: the pause (0: each day) after which a new case starts. */ pause?: number; /** Round LM-C91: the columns that file was opened by, where they were chosen. */ roles?: Readonly<Record<string, string>>; }
 const together = new WeakMap<File, ReadTogether>();
 /** The log a file with its steps read together came from, and what was read together in words; null for any other file. */
 export const stepsReadTogether = (file: File | null | undefined) => (file && together.get(file)) ?? null;

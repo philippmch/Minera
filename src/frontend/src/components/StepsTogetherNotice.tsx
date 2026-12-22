@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { stepsNamedTwice } from "../csv-step-marks";
@@ -25,10 +25,11 @@ export function StepsTogetherNotice({ data, onApply }: { data: MineraExport; onA
 }
 
 /** Once they are read together: which steps, and the way back. */
-export function StepsApartNotice({ text, back, onApart }: { text: string; back?: string; onApart: () => void }) {
+export function StepsApartNotice({ text, back, onApart, children }: { text: string; back?: string; onApart: () => void; children?: ReactNode }) {
   return (
     <div className="lifecycle-steps-notice" role="status">
       <p>{text}</p>
+      {children}
       <button type="button" className="lifecycle-steps-action" onClick={onApart}>{back ?? "Show every event"}</button>
     </div>
   );

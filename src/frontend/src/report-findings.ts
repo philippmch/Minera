@@ -2,7 +2,8 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
-import { caseTargets, countTarget, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
+import { amountFigures, amountReading, chosenAmount, type CaseAmounts } from "./case-amounts";
+import { caseTargets, countTarget, MISSED, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
@@ -44,6 +45,8 @@ export interface ReportRequest {
   mapNote: string | null;
   /** Round LM-C68: the times cases should keep, as typed on Timing or Compare. */
   targets?: readonly TargetSetting[];
+  /** Round LM-C94: the amounts of the log as opened, when the cases are a filtered part of it. */
+  allAmounts?: CaseAmounts | null;
 }
 
 /** Rows a table of the report shows. */
@@ -91,13 +94,18 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
+  const amount = chosenAmount(cases.table.amounts), figures = amount && amountFigures(amount.values);
+  const allOf = amount && request.allCases && (request.allAmounts?.currencies.length ?? 0) < 2 ? request.allAmounts?.columns.find((column) => column.id === amount.id) : undefined;
+  const all = allOf ? amountFigures(amount!.how === "added" ? allOf.added ?? allOf.last : allOf.last) : null;
   const late: { why: LateWhy | null; bands: ReportPicture | null }[] = [];
   for (const result of results) {
     const bands = lateBands(result, cases.table);
     late.push({ why: yield* lateWhySlices(cases.table, result, measure), bands: bands.length > 1 ? bucketsPicture(bands.map((band) => ({ label: band.label, count: band.cases.length, late: band.late })), `Cases by how early or late they are for their ${result.target.due!.label}`) : null });
   }
   return {
-    data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods,
+    data, clock, dateOnly, duration, fromStarts, targets: results.map((result, place) => ({ ...late[place], target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}),
+      ...(amount ? { lateAmount: amountFigures(amount.values, (index) => result.met[index] === MISSED) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods,
+    ...(amount && figures?.cases ? { amount: { label: amount.label, reading: amountReading(cases.table.amounts!, amount), figures, all: all && all.cases > figures.cases ? all : null } } : {}),
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,

@@ -5,11 +5,12 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
+import { amountText, type AmountFigures } from "./case-amounts";
 import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { lateSentences, type LateWhy } from "./target-late";
 import { changeSentence, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { shareText } from "./share-words";
-import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
+import { amountRows, comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { waitWords } from "./attribute-breakdown";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
@@ -106,7 +107,11 @@ export interface ReportFindings {
   /** Round LM-C68: the targets cases are held to, how many keep them (LM-C69: and, where they differ by a column, for each value). */
   targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[]; lateness?: number;
     /** Round LM-C71: what the late cases have in common, and how early or late the cases are as a picture. */
-    why?: LateWhy | null; bands?: ReportPicture | null }[];
+    why?: LateWhy | null; bands?: ReportPicture | null;
+    /** Round LM-C94: what the late cases are worth. */
+    lateAmount?: AmountFigures }[];
+  /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
+  amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null };
   /** Of the figures' list of cases: how each did against each target. */
   targetColumns?: readonly TargetColumn[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
@@ -191,6 +196,11 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   if (f.summary && f.summary.max > 0) items.push([
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
+  if (f.amount) {
+    const { label, reading, figures: { cases, total, median, mean }, all } = f.amount;
+    items.push([`${label}${reading && ` (${reading})`}: `, { b: amountText(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
+      cases > 1 ? `, typically ${amountText(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${amountText(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${amountText(all.total)} of all cases.` : "."]);
+  }
   const changed = f.periods && changeSentence(f.periods, duration);
   if (changed) items.push(changed);
   for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
@@ -247,6 +257,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
       { value: count(data.trace_count), label: "cases" }, { value: count(data.event_count), label: "events" },
       { value: count(data.activities.length), label: "different steps" }, { value: count(data.variants.length), label: "different paths" },
       ...(f.summary && f.summary.max > 0 ? [{ value: duration(f.summary.median), label: "typical case duration" }] : []),
+      ...(f.amount ? [{ value: amountText(f.amount.figures.total), label: `${f.amount.label}, total` }] : []),
     ] },
     { kind: "list", items: summaryItems(f) },
   ]);
@@ -368,6 +379,7 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       ["Steps per case", (Math.round(a.steps * 10) / 10).toLocaleString("en-US"), (Math.round(b.steps * 10) / 10).toLocaleString("en-US")],
       ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
       ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(keptCell)]),
+      ...(compared.amount ? amountRows(compared.amount.label).map(([label, of]) => [label, ...compared.amount!.groups.map((own) => amountText(of(own)))]) : []),
     ] },
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where the difference comes from" },
@@ -386,13 +398,13 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
 
 /** Round LM-C69: who keeps the targets, one row a target, or one for each value it differs by. */
 function targetBlocks(f: ReportFindings): ReportBlock[] {
-  const rows = (f.targets ?? []).flatMap(({ target, kept, values }) => {
+  const rows = (f.targets ?? []).flatMap(({ target, kept, values, lateAmount }) => {
     if (kept.met + kept.missed === 0) return [];
-    const row = (what: string, within: string, own: TargetCount) => [what, within, count(own.met + own.missed), keptCell(own), count(own.missed)];
+    const row = (what: string, within: string, own: TargetCount) => [what, within, count(own.met + own.missed), keptCell(own), count(own.missed), ...(f.amount ? [own === kept && lateAmount?.cases ? amountText(lateAmount.total) : ""] : [])];
     const what = targetHolds(target);
     return [row(what, targetLimit(target), kept), ...values.map((value) => row(`${what}, ${target.by!.label} ${value.value}`, value.words, value.kept))];
   });
-  return rows.length ? [{ kind: "subheading", text: "Targets" }, { kind: "table", columns: [{ header: "Time" }, { header: "Target" }, { header: "Cases", right: true }, { header: "In time", right: true }, { header: "Late", right: true }], rows },
+  return rows.length ? [{ kind: "subheading", text: "Targets" }, { kind: "table", columns: [{ header: "Time" }, { header: "Target" }, { header: "Cases", right: true }, { header: "In time", right: true }, { header: "Late", right: true }, ...(f.amount ? [{ header: `${f.amount.label} of the late`, right: true }] : [])], rows },
     ...(f.targets ?? []).flatMap(({ target, why, bands }): ReportBlock[] => {
       const told = why ? lateSentences(why, target, f.duration) : [];
       return told.length || bands ? [
@@ -421,15 +433,16 @@ const OVERVIEW_ROWS = 20, OVERVIEW_TIMES = 4;
 function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverview; label: string }): ReportBlock[] {
   const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const rows = value.rows.slice(0, OVERVIEW_ROWS), times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
+  const worth = (own: AmountFigures | undefined) => value.amount ? [own?.cases ? amountText(own.total) : "–"] : [];
   const drawn = label === "When they started" ? periodsPicture(value, duration) : null, unfinished = value.rows.some((row) => row.unfinished);
   return [
     { kind: "text", text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
     { kind: "list", items: overviewSentences(value, duration) },
     ...(drawn ? [{ kind: "subheading" as const, text: "Average duration by when cases started" }, { kind: "picture" as const, ...drawn }] : []),
     ...(unfinished ? [{ kind: "text" as const, small: true, text: ["Many cases of the periods drawn paler are still running when the log ends, so they read shorter than they will be; nothing is said of them above."] }] : []),
-    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), { header: "Against the others", right: true }],
-      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), row.unfinished ? "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
-        ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ""]] },
+    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, ...value.targets.map((target) => ({ header: targetHead(target), right: true })), ...(value.amount ? [{ header: `${value.amount}, total`, right: true }] : []), { header: "Against the others", right: true }],
+      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), ...row.targets.map(keptCell), ...worth(row.amount), row.unfinished ? "still running" : row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
+        ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ...value.all.targets.map(keptCell), ...worth(value.all.amount), ""]] },
     ...(times.length ? [
       { kind: "subheading" as const, text: "Where their time goes" },
       { kind: "text" as const, small: true, text: [`What an average case of each spends at the ${times.length === 1 ? "time" : `${times.length} times`} the groups differ most at.`] },

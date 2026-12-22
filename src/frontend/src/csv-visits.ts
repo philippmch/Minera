@@ -44,6 +44,8 @@ export const comesBack = (name: string): boolean => !/(^|[^a-z])(ticket|order|ca
 /** Whose way over weeks and months is a case as well: a pause is offered, and not taken by itself. */
 const HAS_A_WAY = /(^|[^a-z])(customer|kunde|client|member|mitglied|employee|mitarbeiter|person|player|student|full ?name)([^a-z]|$)/;
 export const hasAWay = (name: string): boolean => HAS_A_WAY.test(plain(name));
+/** What does the steps of its cases itself, where nobody else is named. */
+const DOES_STEPS = /(^|[^a-z])(device|gerat|machine|maschine|anlage|equipment|asset|sensor|vehicle|fahrzeug|truck|robot)([^a-z]|$)/;
 /** What an event was done with or on: never a case, though it comes back too. */
 const PART_OF_STEP = /(^|[^a-z])(application|app|program|programm|anwendung|software|window|fenster|screen|page|seite|url|path|view|site|menu|button|element|ip|address|adresse|category|kategorie|type|typ|art|level|ebene|severity|priority|source|quelle|provider|channel|kanal|module|modul|object|browser|os|platform|country|city|room|raum|door|location)([^a-z]|$)/;
 
@@ -144,7 +146,7 @@ export async function readComings(file: File, delimiter: string, columns: VisitC
 }
 
 /** Where a group's cases start, as places in its lists. */
-function starts(group: Comings["groups"][number], pause: number): number[] {
+export function pauseStarts(group: Comings["groups"][number], pause: number): number[] {
   const out = [0];
   const day = (i: number) => Math.floor((group.from[i] + group.zone[i]) / DAY);
   let until = group.to[0];
@@ -156,7 +158,7 @@ function starts(group: Comings["groups"][number], pause: number): number[] {
 }
 
 /** How many cases a pause makes. */
-export const casesByPause = ({ groups }: Comings, pause: number): number => groups.reduce((sum, group) => sum + starts(group, pause).length, 0);
+export const casesByPause = ({ groups }: Comings, pause: number): number => groups.reduce((sum, group) => sum + pauseStarts(group, pause).length, 0);
 
 /**
  * The pause that parts the bursts: hardly any pause is about that long, many are shorter and some longer. Null where the
@@ -188,14 +190,14 @@ export const newCaseText = (pause: number): string => pause === EACH_DAY ? "with
 
 const two = (value: number) => String(value).padStart(2, "0");
 /** "2025-03-01 08:12", on the clock the table is written in. */
-const startText = (at: number, day: boolean) => { const date = new Date(at); return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}${day ? "" : ` ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`}`; };
+export const startText = (at: number, day: boolean) => { const date = new Date(at); return `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())}${day ? "" : ` ${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`}`; };
 
 /** The name of each row's case: whose events they are and when they begin ("Anna Kern 2025-03-01 08:12"). */
 export function* visitNames({ groups, clock, rows }: Comings, pause: number): Slices<string[]> {
   const out = new Array<string>(rows).fill("");
   yield* inChunks(groups.length, (from, to) => {
     for (const group of groups.slice(from, to)) {
-      const begins = starts(group, pause);
+      const begins = pauseStarts(group, pause);
       begins.forEach((first, index) => {
         const name = `${group.of ? `${group.of} ` : ""}${startText(group.from[first] + group.zone[first], pause === EACH_DAY || !clock)}`, end = begins[index + 1] ?? group.rows.length;
         for (let i = first; i < end; i++) out[group.rows[i]] = name;
@@ -225,7 +227,8 @@ export async function guessedVisits(file: File, delimiter: string, names: readon
   const ids = wholly(visitNames(comings, pause)), named = "case_id", withCases = again([...names, named], rows.map((row, at) => [...names.map((_, index) => row[index] ?? ""), ids[at] ?? ""]));
   const read: VisitGuess["roles"] = { ...withCases, caseColumn: of ?? WHOLE_TABLE, timestampColumn: roles.timestampColumn };
   if (read.activityColumn === of || !read.activityColumn) read.activityColumn = roles.activityColumn;
-  if (of !== null && personNamed(of)) read.resourceColumn ??= of;
+  // Round LM-C94: a machine too: the Resources view named nobody.
+  if (of !== null && (personNamed(of) || machineNamed(of) || DOES_STEPS.test(plain(of)))) read.resourceColumn ??= of;
   if (read.resourceColumn === read.activityColumn) delete read.resourceColumn;
   if (computer) read.activityColumn = computer.source;
   return { of, pause, comings, roles: read, ...(computer ? { second: computer.number } : {}) };

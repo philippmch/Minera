@@ -5,6 +5,7 @@
 // the times between steps, so the row that waits at one step stands out.
 
 import type { SpanMeasure } from "./attribute-breakdown";
+import { amountCell, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import { gapWords, meansDiffer, sharesApart, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
@@ -47,6 +48,8 @@ export interface OverviewRow {
   unfinished: boolean;
   /** How many of its cases kept each target. */
   targets: readonly TargetCount[];
+  /** Round LM-C94: what its cases are worth. */
+  amount?: AmountFigures;
   /** The first day of a period ("2025-03-01"). */
   from?: string;
 }
@@ -68,7 +71,7 @@ export interface GroupOverview {
   /** In the order given (periods), else the groups with the longest average first. */
   rows: OverviewRow[];
   /** All the log's cases. */
-  all: { cases: number; median: number; mean: number; p90: number; running: number; targets: readonly TargetCount[] };
+  all: { cases: number; median: number; mean: number; p90: number; running: number; targets: readonly TargetCount[]; amount?: AmountFigures };
   /** Where time goes, those the groups differ most at first. */
   times: OverviewTime[];
   /** Groups left out for having fewer cases than those shown. */
@@ -80,6 +83,8 @@ export interface GroupOverview {
   started: boolean;
   /** Round LM-C68: the targets the cases are held to (LM-C69: several). */
   targets: readonly CaseTarget[];
+  /** Round LM-C94: the amount added up for each group. */
+  amount?: string;
   /** Of periods: when cases began to take longer or shorter, if they did. */
   change: OverviewChange | null;
 }
@@ -92,8 +97,8 @@ const STAND_OUTS = 4;
 const UNFINISHED = 0.1;
 
 export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder: boolean,
-  held: { running?: Uint8Array | null; targets?: readonly TargetResult[] } = {}): Slices<GroupOverview | null> {
-  const still = held.running ?? null, targets = held.targets ?? [];
+  held: { running?: Uint8Array | null; targets?: readonly TargetResult[]; amount?: ChosenAmount | null } = {}): Slices<GroupOverview | null> {
+  const still = held.running ?? null, targets = held.targets ?? [], amount = held.amount ?? null;
   const size = table.ids.length, count = table.names.length;
   const shown = groups.length <= OVERVIEW_GROUPS ? [...groups]
     : [...groups].map((group, index) => ({ group, index })).sort((a, b) => (b.group.cases ?? 0) - (a.group.cases ?? 0) || a.index - b.index).slice(0, OVERVIEW_GROUPS).sort((a, b) => a.index - b.index).map(({ group }) => group);
@@ -159,7 +164,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     return {
       name: group.name, id: group.id, cases: cases[index], timed: timed[index], median: figures[index].median, mean: figures[index].mean, p90: figures[index].p90, ...against(index, sums, squares),
       perCase: Float64Array.from(ranked, (entry) => timed[index] ? entry.sum[index] / timed[index] : NaN), gaps: Float64Array.from(parts, (part) => part.gap), notable: parts.map((part) => part.apart),
-      running: running[index], unfinished: unfinished[index], targets: kept[index], ...(group.from ? { from: group.from } : {}),
+      running: running[index], unfinished: unfinished[index], targets: kept[index], ...(amount ? { amount: amountFigures(amount.values, group.holds) } : {}), ...(group.from ? { from: group.from } : {}),
     };
   }).filter((row) => row.cases > 0);
   // One slow group makes all the others shorter "than the other cases": the one that explains most is told first, and
@@ -187,12 +192,12 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
   const { median, mean, p90 } = figures[every];
   if (!inOrder) rows.sort((a, b) => (Number.isNaN(b.mean) ? -1 : b.mean) - (Number.isNaN(a.mean) ? -1 : a.mean));
   return {
-    names: table.names, rows, all: { cases: size, median, mean, p90, running: running[every], targets: kept[every] }, targets: targets.map((result) => result.target), change, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
+    names: table.names, rows, all: { cases: size, median, mean, p90, running: running[every], targets: kept[every], ...(amount ? { amount: amountFigures(amount.values) } : {}) }, ...(amount ? { amount: amount.label } : {}), targets: targets.map((result) => result.target), change, more: groups.length - shown.length, overlap, standOut, started: table.starts !== null,
     times: ranked.map((entry) => ({ from: entry.from, to: entry.to, perCase: entry.sum[every] / timed[every] })),
   };
 }
 
-export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder = false, held: { running?: Uint8Array | null; targets?: readonly TargetResult[] } = {}): GroupOverview | null =>
+export const groupOverview = (table: FlatCases, groups: readonly CaseGroup[], measure: SpanMeasure, inOrder = false, held: { running?: Uint8Array | null; targets?: readonly TargetResult[]; amount?: ChosenAmount | null } = {}): GroupOverview | null =>
   wholly(groupOverviewSlices(table, groups, measure, inOrder, held));
 
 /** Periods on each side of a change, at least; and the share of them that lie on their own side of the middle. */
@@ -295,14 +300,16 @@ export function targetSentence(all: TargetCount, target: CaseTarget, lateness?: 
 export function overviewTables(overview: GroupOverview, label: string, working = false): SheetTable[] {
   const unit = working ? "working hours" : "hours", { names, times, rows, targets } = overview;
   const targetCells = (all: readonly TargetCount[]) => all.flatMap((kept) => [kept.met, kept.missed, kept.met + kept.missed ? kept.met / (kept.met + kept.missed) : null]);
+  const worth = (own: AmountFigures | undefined) => overview.amount ? own?.cases ? [amountCell(own.total), overview.all.amount!.total > 0 ? own.total / overview.all.amount!.total : null, amountCell(own.median)] : [null, null, null] : [];
   const heads = rows.map((row) => row.name.short), used = new Map<string, number>();
   const distinct = heads.map((head) => { const seen = (used.get(head) ?? 0) + 1; used.set(head, seen); return seen > 1 ? `${head} (${seen})` : head; });
   return [
     { name: "Side by side", columns: [{ header: label }, { header: "Cases", kind: "count" }, { header: `Typical duration (${unit})`, kind: "hours" }, { header: `Average duration (${unit})`, kind: "hours" },
       { header: `Nine in ten finish within (${unit})`, kind: "hours" }, { header: `Average against the other cases (${unit})`, kind: "hours" }, { header: "Beyond chance" }, { header: "Still running", kind: "count" },
-      ...targets.flatMap((target) => [{ header: targetHead(target), kind: "count" as const }, { header: targetLateHead(target), kind: "count" as const }, { header: targetShareHead(target), kind: "percent" as const }])],
-      rows: [...rows.map((row) => [row.name.short, row.cases, hours(row.median), hours(row.mean), hours(row.p90), hours(row.gap), row.apart ? "yes" : "no", row.running, ...targetCells(row.targets)]),
-        ["All cases", overview.all.cases, hours(overview.all.median), hours(overview.all.mean), hours(overview.all.p90), null, "", overview.all.running, ...targetCells(overview.all.targets)]] },
+      ...targets.flatMap((target) => [{ header: targetHead(target), kind: "count" as const }, { header: targetLateHead(target), kind: "count" as const }, { header: targetShareHead(target), kind: "percent" as const }]),
+      ...(overview.amount ? [{ header: `${overview.amount}, total`, kind: "number" as const }, { header: `Share of ${overview.amount}`, kind: "percent" as const }, { header: `${overview.amount}, typical case`, kind: "number" as const }] : [])],
+      rows: [...rows.map((row) => [row.name.short, row.cases, hours(row.median), hours(row.mean), hours(row.p90), hours(row.gap), row.apart ? "yes" : "no", row.running, ...targetCells(row.targets), ...worth(row.amount)]),
+        ["All cases", overview.all.cases, hours(overview.all.median), hours(overview.all.mean), hours(overview.all.p90), null, "", overview.all.running, ...targetCells(overview.all.targets), ...worth(overview.all.amount)]] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" }, { header: `All cases (${unit})`, kind: "hours" }, ...distinct.map((head) => ({ header: `${head} (${unit})`, kind: "hours" as const }))],
       rows: times.map((time, index) => [time.from === null ? "(the step itself)" : names[time.from], names[time.to], hours(time.perCase), ...rows.map((row) => hours(row.perCase[index]))]) },
   ];
