@@ -871,7 +871,9 @@ std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& val
   constexpr auto kEmpty = std::numeric_limits<std::uint32_t>::max();
   struct Slot {
     double start = 0, complete = 0;
-    std::uint32_t owner = 0, identity = kEmpty;
+    // Written out: MSVC cannot build the struct in a vector when its
+    // initializer names the function's constant.
+    std::uint32_t owner = 0, identity = std::numeric_limits<std::uint32_t>::max();
   };
   const auto hash_of = [](double start, double complete, std::uint32_t owner) {
     std::uint64_t hash = owner;
