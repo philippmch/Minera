@@ -29,7 +29,7 @@ import { stepStays, stepStayTable } from "./step-stays";
 import { calendarSeconds, caseDurations, dayDuration, durationBuckets, longDuration, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "./timing-overview";
 import type { MineraExport, Trace } from "./types";
 import { pathWaits, workingSchedule, type WorkingSetting } from "./working-hours";
-import { periodLabel, workOverTime } from "./work-over-time";
+import { workLabel, workOverTime } from "./work-over-time";
 
 export interface ReportRequest {
   data: MineraExport;
@@ -89,8 +89,8 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const people = data.resources?.resources.length ? resourceWork(traces, activities) : null;
   yield;
   const workNote: ReportText[] | null = work && work.buckets.length > 1 ? [
-    `Busiest ${work.period}: `, { b: periodLabel(work.buckets[work.busiest].start, work.period) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
-    { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${periodLabel(work.buckets[work.mostOpen].start, work.period)}).`,
+    `Busiest ${work.period}: `, { b: workLabel(work, work.buckets[work.busiest].start) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
+    { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${workLabel(work, work.buckets[work.mostOpen].start)}).`,
   ] : null;
   const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);

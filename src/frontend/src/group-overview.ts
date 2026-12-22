@@ -243,12 +243,15 @@ export function rowReasons(row: OverviewRow, most = 2): number[] {
 export const reasonWords = (overview: GroupOverview, row: OverviewRow, index: number, duration: (seconds: number) => string): string =>
   `${gapWords([row.gaps[index], 0], duration)} ${timeWords(overview.times[index], overview.names)}`;
 
+/** A period as a sentence names it: "Jun 2025", "the week of 3 Mar". */
+const sinceName = (row: OverviewRow): string => row.name.since ?? row.name.short;
+
 /** "Since Jun 2025 cases take 24 hours shorter: 30 hours on average, 2.2 days before: 24 hours less between …"; null without a change. */
 export function changeSentence(overview: GroupOverview, duration: (seconds: number) => string): ComparisonText[] | null {
   const { change, rows } = overview;
   if (!change) return null;
   const gap = change.mean[1] - change.mean[0];
-  const line: ComparisonText[] = [{ b: `Since ${rows[change.row].name.short}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
+  const line: ComparisonText[] = [{ b: `Since ${sinceName(rows[change.row])}` }, " cases take ", { b: `${duration(Math.abs(gap))} ${gap > 0 ? "longer" : "shorter"}` }, `: ${duration(change.mean[1])} on average, ${duration(change.mean[0])} before`];
   change.reasons.forEach(({ time, gap: part }, place) => line.push(place ? " and " : ": ", `${gapWords([part, 0], duration)} ${timeWords(overview.times[time], overview.names)}`));
   line.push(".");
   return line;
@@ -279,7 +282,7 @@ function targetSentences(all: TargetCount, target: CaseTarget, place: number, ro
     // Beside a change, what became of the target with it; the months follow from it.
     const side = (from: number, to: number) => rows.slice(from, to).filter((row) => !row.unfinished).reduce((sum, row) => ({ met: sum.met + row.targets[place].met, of: sum.of + row.targets[place].met + row.targets[place].missed }), { met: 0, of: 0 });
     const before = side(0, change.row), since = side(change.row, rows.length);
-    return [line, ...(before.of && since.of ? [[`Since ${rows[change.row].name.short} `, { b: shareText(since.met, since.of) }, ` of them do, ${shareText(before.met, before.of)} before${sharesApart(before.met, before.of, since.met, since.of) ? "" : ": no notable difference"}.`]] : [])];
+    return [line, ...(before.of && since.of ? [[`Since ${sinceName(rows[change.row])} `, { b: shareText(since.met, since.of) }, ` of them do, ${shareText(before.met, before.of)} before${sharesApart(before.met, before.of, since.met, since.of) ? "" : ": no notable difference"}.`]] : [])];
   }
   const shared = rows.filter((row) => !row.unfinished).map((row) => {
     const own = row.targets[place], of = own.met + own.missed, metOthers = all.met - own.met, others = all.met + all.missed - of;

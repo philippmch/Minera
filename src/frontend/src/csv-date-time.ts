@@ -38,10 +38,11 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Round LM-C69: and ISDZ beside ISDD, IEDZ beside IEDD (when a confirmed operation began and ended).
 const DATE_WORD = /i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /i[se]dz|^wi_(?:ct|aet|let)$|uhrzeit|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
+const TIME_WORD = /i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
-const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
-const PAIR_END = /ied[dz]|(?:^|[^a-z])(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt)|(?:^|[^a-z])(?:bis|to|until|fin|eind)(?:[^a-z]|$)/;
+// Round LM-C100: and "Iststart Durchf.", "IstStart Uhrz." of SAP's order information system.
+const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;
+const PAIR_END = /ied[dz]|(?:^|[^a-z])(?:ist)?(?:end|finish|complet|stop|schluss|abschluss|fertig|erledigt)|(?:^|[^a-z])(?:bis|to|until|fin|eind)(?:[^a-z]|$)/;
 // A plan or a deadline beside the facts ("Fällig am", "Due date", "Planned Start"): not the event's time.
 const PAIR_PLAN = /plan|schedul|target|(?:^|[^a-z])due(?:[^a-z]|$)|expected|deadline|soll|geplant|frist|fallig|faellig|termin|wunsch/;
 
@@ -74,7 +75,7 @@ export function splitDateTimeColumns(names: readonly string[], rows: readonly st
       const of = stem(names[date], DATE_WORD);
       // The same words ("Start Date", "Start Time") above all; a date of other words ("Start Date" for "End Time")
       // only where it is the one date and says nothing of its own beyond them.
-      const score = (own && of === own ? 1000 : !own || !of ? 100 : -1000) - (plan(date) ? 500 : 0)
+      const score = (own && of === own ? 1000 : !own || !of ? 100 : of.split(" ")[0] === own.split(" ")[0] ? 400 : -1000) - (plan(date) ? 500 : 0)
         + (date < time ? 50 - (time - date) : -(date - time) * 2);
       if (!best || score > best.score) best = {date, score};
     }

@@ -70,6 +70,9 @@ function withJsonCells(names: readonly string[], rows: readonly Row[], delimiter
   return out;
 }
 
+/** A field whose name says nothing without that of what holds it. */
+const PLAIN_FIELD = /^(id|name|title|label|type|kind|code|value|amount|total|count|number|key|status|state|description|text)$/i;
+
 const sameFields = (a: readonly JsonCells[], b: readonly JsonCells[]) => a.length === b.length && a.every((column, at) => column.index === b[at].index && column.columns.join("\n") === b[at].columns.join("\n"));
 
 const read = new WeakMap<File, JsonCells[]>();
@@ -99,7 +102,9 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
       const kept = [...all].sort((a, b) => b.count - a.count || a.order - b.order).slice(0, MOST_FIELDS).sort((a, b) => a.order - b.order);
       const columns = kept.map(({ field }) => {
         // By the field's own name where no other column has it.
-        let name = own.has(same(field)) ? `${names[index]}.${field}` : field;
+        // Round LM-C100: "name" of a plan deep in a web service's answer is "plan.name", not whose name it is left open.
+        const short = names[index].includes(".") && PLAIN_FIELD.test(field) ? `${names[index].slice(names[index].lastIndexOf(".") + 1)}.${field}` : field;
+        let name = own.has(same(short)) ? `${names[index]}.${field}` : short;
         for (let n = 2; own.has(same(name)); n++) name = `${names[index]}.${field} (${n})`;
         own.add(same(name));
         return name;

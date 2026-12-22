@@ -86,8 +86,8 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
             {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
               <select value={picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
                 {!byLog && <option value={OTHERS}>All other cases ({count(traces.length - (picked.a.cases ?? 0))})</option>}<Options groups={picked.grouping.groups} leaveOut={picked.a.id} /></select></label>}
-            {since !== null && <label className="filters-field"><span className="filters-label">Day that parts them</span>
-              <input type="date" value={choice.since ?? sinceDay(picked)} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
+            {since !== null && <label className="filters-field"><span className="filters-label">{picked?.a.from?.includes("T") ? "Time" : "Day"} that parts them</span>
+              <input type={picked?.a.from?.includes("T") ? "datetime-local" : "date"} value={picked?.a.from ?? ""} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
           </>}
         </div>
         {filtered && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
@@ -153,13 +153,6 @@ function JoinedNote({ names, joined, same, onSame }: {
       <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>
     </section>
   );
-}
-
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-/** The day in "cases started from 1 Mar 2025 on", as a date field's value. */
-function sinceDay(picked: { a: CaseGroup }): string {
-  const match = /(\d+) (\w{3}) (\d{4})/.exec(picked.a.name.words);
-  return match ? `${match[3]}-${String(MONTHS.indexOf(match[2]) + 1).padStart(2, "0")}-${match[1].padStart(2, "0")}` : "";
 }
 
 function Findings({ compared, names, both, given, byDuration, byStart, duration, working }: {

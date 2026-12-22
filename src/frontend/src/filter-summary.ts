@@ -4,6 +4,7 @@
 
 import { renamesPhrase, valueRenamesPhrase } from "./step-names";
 import { wallInputText } from "./log-clock";
+import { MADE_UP_DAY } from "./made-up-day";
 import { type AttributeCondition, type FilterOptions, type StepSpan } from "./api";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -76,6 +77,18 @@ export function timeFrameWords(from?: string, to?: string): string | null {
 }
 
 /**
+ * Round LM-C100: a time frame of hours or minutes, as Work over time picks them: "on 2025-03-04, 08:00 to 11:00",
+ * "2025-03-04, 22:00 to 2025-03-05, 02:00"; null for bounds that are no such periods. Its last minute reads up to the next one.
+ */
+function hoursWords(from?: string, to?: string): string | null {
+  const low = wallInputText(from ?? ""), high = wallInputText(to ?? "");
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(low) || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:59\.999$/.test(high)) return null;
+  const [day, start] = low.split("T"), end = new Date(Date.parse(`${high}Z`) + 1).toISOString(), endDay = end.slice(0, 10), clock = end.slice(11, 16);
+  if (day === high.slice(0, 10)) return `${day === MADE_UP_DAY ? "from " : `on ${day}, `}${start} to ${clock === "00:00" ? "24:00" : clock}`;
+  return `${day}, ${start} to ${endDay}, ${clock}`;
+}
+
+/**
  * Phrases for the applied log filters, most common first; filters without a
  * phrase of their own are counted in a last "and N more" phrase.
  */
@@ -88,12 +101,12 @@ export function describeFilters(filters: FilterOptions): string[] {
   if (f.variantCoverage) phrases.push(`variants covering ${Math.round(f.variantCoverage * 1000) / 10}% of cases`);
   if (f.timeFrom || f.timeTo) {
     // Round LM-C56: whole days, months and years read as such ("in February 2025").
-    const words = timeFrameWords(f.timeFrom, f.timeTo);
+    const words = timeFrameWords(f.timeFrom, f.timeTo) ?? hoursWords(f.timeFrom, f.timeTo);
     const span = words ?? (f.timeFrom && f.timeTo ? `${date(f.timeFrom)} to ${date(f.timeTo)}`
       : f.timeFrom ? `from ${date(f.timeFrom)}` : `until ${date(f.timeTo!)}`);
     const mode = f.timeMode === "traces_contained" ? "cases fully inside " : f.timeMode === "traces_intersecting" ? "cases touching "
       : f.timeMode === "traces_starting" ? "cases started " : f.timeMode === "traces_completing" ? "cases ended " : "events ";
-    phrases.push(mode + (words && /^(?:cases fully inside|cases touching) $/.test(mode) ? words.replace(/^(?:in|on) /, "") : span));
+    phrases.push(mode + (words && /^(?:cases fully inside|cases touching) $/.test(mode) ? words.replace(/^(?:in |on |from (?=\d\d:))/, "") : span));
   }
   // Round LM-C10: bounds in working time read in working days or hours.
   const span = (seconds: number) => f.caseDurationWorkingSlots ? workingDuration(seconds, f.caseDurationWorkingDayHours ?? 8) : plainDuration(seconds);

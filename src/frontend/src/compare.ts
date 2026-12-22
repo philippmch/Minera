@@ -254,7 +254,7 @@ function worthApart(values: Float64Array, sides: CaseSides): boolean {
 export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = [], amount: ChosenAmount | null = null): Comparison | null => wholly(compareSlices(table, sides, measure, targets, amount));
 
 /** A group's names: its column in a table ("Partner"), and in a sentence ("cases with Channel “Partner”"). */
-export interface GroupName { short: string; words: string; }
+export interface GroupName { short: string; words: string; /** After "Since", where that is not `short`. */ since?: string; }
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 

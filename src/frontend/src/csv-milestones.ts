@@ -333,6 +333,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // record within the record ("author.id" of a service's answer) is that one's; neither has the rows as its events.
   const own = ids.some((id) => id.unique && !id.name.includes(".") && id.filled >= rows.length * 0.95);
   const repeating = ids.find((id) => !id.unique && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
+  const comesBack = (name: string) => { const values = rows.map((row) => (row[names.indexOf(name)] ?? "").trim()).filter(Boolean), distinct = new Set(values).size; return values.length >= rows.length * 0.95 && distinct > 1 && values.length >= distinct * 1.5; };
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
   // Round LM-C90: rows that each hold one stay in a place ("careunit, intime, outtime" of a hospital's transfers) are the
@@ -340,6 +341,8 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const spans = dates.filter((date) => date.step).map((date) => plain(date.name.trim()));
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => PLACE_NAME.test(plain(name)))
     && ids.some((id) => !id.unique && id.filled >= rows.length * 0.95 && id.filled >= id.distinct * 1.5)) return null;
+  // Round LM-C100: so are a patient's visits, each with an id, a kind and its start and end (Synthea's "encounters").
+  if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => VISITOR_NAME.test(plain(name.trim())) && comesBack(name)) && names.some((name) => KIND_OF_VISIT.test(plain(name)) && comesBack(name))) return null;
   if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
@@ -362,6 +365,8 @@ function eachRowARun(names: readonly string[], rows: readonly string[][], ids: r
 }
 
 const SPAN_BEGIN = /^(in|start|begin|from|entry|enter|arrival|beginn|von)[ _]?(time|date|datetime|at|zeit|datum)?$/, SPAN_END = /^(out|end|stop|to|exit|leave|departure|ende|bis)[ _]?(time|date|datetime|at|zeit|datum)?$/;
+/** Who has visits, stays or courses, and what tells of which kind each was. */
+const VISITOR_NAME = /^(patient|resident|client|student|pupil|klient|bewohner|schuler)([ _-]?(id|no|nr|nummer|number|key))?$/, KIND_OF_VISIT = /description|class|type|kind|reason|service|course|leistung|grund|(^|[^a-z])art([^a-z]|$)/;
 const PLACE_NAME = /unit|ward|station|location|department|room|activity|event|step|stage|status/;
 
 const TITLE_NAME = /^(name|title|subject|page|item|deal|project|task|(task|project|item|deal|page|card|issue|ticket)[ _]?(name|title)|titel|betreff|aufgabe|projekt|vorgang|bezeichnung|nom|titre|sujet|nombre|asunto|naam|onderwerp)$/i;

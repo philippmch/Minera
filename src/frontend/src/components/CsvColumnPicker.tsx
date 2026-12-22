@@ -15,6 +15,7 @@ import {numberedStepsText} from "../csv-numbered-steps";
 import {stepsAcrossText} from "../csv-across";
 import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
+import {unknownMarksText} from "../csv-unknown-marks";
 import {clockTimesText} from "../csv-clock-times";
 import {writtenChangesText} from "../csv-written-changes";
 import {runNumbersText} from "../csv-run-numbers";
@@ -500,6 +501,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {clockTimesText(file) && <p className="filters-hint">{clockTimesText(file)}</p>}
     {writtenChangesText(file) && <p className="filters-hint">{writtenChangesText(file)}</p>}
     {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
+    {unknownMarksText(file) && <p className="filters-hint">{unknownMarksText(file)}</p>}
     {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}
     {stepTextsText(file) && <p className="filters-hint">{stepTextsText(file)}</p>}
     {numberedStepsText(file) && <p className="filters-hint">{numberedStepsText(file)}</p>}

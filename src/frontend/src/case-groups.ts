@@ -7,7 +7,8 @@ import { requestTest, tellingColumns, type AttributeBreakdown, type SpanMeasure 
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import type { CaseSides, GroupName, Pair } from "./compare";
-import { clockDay, type LogClock } from "./log-clock";
+import { clockDay, clockText, type LogClock } from "./log-clock";
+import { MADE_UP_DAY } from "./made-up-day";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -20,7 +21,7 @@ export interface CaseGroup {
   holds: (index: number) => boolean;
   /** The step every one of its cases goes through (or repeats): no finding of the comparison. */
   given?: number;
-  /** Round LM-C68: a period's first day ("2025-03-01"). */
+  /** Round LM-C68: a period's first day ("2025-03-01"); of a log of one day its first hour ("2025-03-01T14:00"). */
   from?: string;
 }
 
@@ -109,42 +110,73 @@ function durationGrouping(spans: CaseSpans, duration: (seconds: number) => strin
   return found();
 }
 
-/** "2025-03-01" as "1 Mar 2025". */
+/** "2025-03-01" as "1 Mar 2025", "2025-03-01T14:00" as "1 Mar 2025, 14:00" (round LM-C100; on the day made up for times without one "14:00"). */
 export function dayWords(day: string): string {
-  const [year, month, date] = day.split("-").map(Number);
-  return `${date} ${MONTHS[month - 1]} ${year}`;
+  const [date, time] = day.split("T"), [year, month, number] = date.split("-").map(Number);
+  return time && date === MADE_UP_DAY ? time : `${number} ${MONTHS[month - 1]} ${year}${time ? `, ${time}` : ""}`;
 }
 
-/** Cases by when they started: from a day on (against those before it), or in one month, quarter or year. */
-export function startGrouping(spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null {
-  const days: string[] = [], known: string[] = [];
-  for (const time of spans.first) { const day = Number.isNaN(time) ? "" : clockDay(clock, time); days.push(day); if (day) known.push(day); }
-  known.sort();
-  if (!known.length || known[0] === known[known.length - 1]) return null;
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], DAY = 86_400_000;
+
+/** How the periods of when cases started are told: which one a time ("2025-03-04T14:05") falls in, its name and its first moment. */
+interface StartPeriods { of: (time: string) => string; name: (period: string) => GroupName; from: (period: string) => string; }
+
+/**
+ * Months, quarters or years; round LM-C100: of a log of one month its weeks, of two weeks its days, and of a day its
+ * hours, which had no periods to look at.
+ */
+function startPeriods(first: string, last: string): StartPeriods {
+  const at = (day: string) => Date.parse(`${day.slice(0, 10)}T00:00:00Z`), dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
   const monthOf = (day: string) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1;
-  const span = monthOf(known[known.length - 1]) - monthOf(known[0]) + 1, size = span <= 24 ? 1 : span <= 72 ? 3 : 12;
-  const counts = new Map<number, number>();
-  for (const day of known) { const period = Math.floor(monthOf(day) / size); counts.set(period, (counts.get(period) ?? 0) + 1); }
-  const day = since && since > known[0] && since <= known[known.length - 1] ? since : middleDay(known);
-  const label = (period: number) => {
-    const month = period * size, year = Math.floor(month / 12);
-    return size === 1 ? `${MONTHS[month % 12]} ${year}` : size === 3 ? `Q${Math.floor((month % 12) / 3) + 1} ${year}` : String(year);
-  };
-  const later = known.reduce((sum, value) => sum + (value >= day ? 1 : 0), 0);
+  const days = Math.round((at(last) - at(first)) / DAY) + 1, months = monthOf(last) - monthOf(first) + 1;
+  if (days === 1) return { of: (time) => time.slice(0, 13), from: (hour) => `${hour}:00`, name: (hour) => {
+    const start = `${hour.slice(11)}:00`, end = `${String(Number(hour.slice(11)) + 1).padStart(2, "0")}:00`;
+    return { short: start, words: `cases started from ${start} to ${end}` };
+  } };
+  if (days <= 14) return { of: (time) => time.slice(0, 10), from: (day) => day, name: (day) => {
+    const date = new Date(at(day));
+    return { short: `${WEEKDAYS[date.getUTCDay()]} ${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`, words: `cases started on ${dayWords(day)}` };
+  } };
+  if (months === 1) return { of: (time) => dayOf(at(time) - ((new Date(at(time)).getUTCDay() + 6) % 7) * DAY), from: (week) => week, name: (week) => {
+    const date = new Date(at(week)), words = `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+    return { short: `Week of ${words}`, words: `cases started in the week of ${dayWords(week)}`, since: `the week of ${words}` };
+  } };
+  const size = months <= 24 ? 1 : months <= 72 ? 3 : 12, monthText = (month: number) => `${String(Math.floor(month / 12)).padStart(4, "0")}-${String(month % 12 + 1).padStart(2, "0")}-01`;
+  return { of: (time) => monthText(Math.floor(monthOf(time) / size) * size), from: (month) => month, name: (month) => {
+    const year = Number(month.slice(0, 4)), place = Number(month.slice(5, 7)) - 1;
+    const short = size === 1 ? `${MONTHS[place]} ${year}` : size === 3 ? `Q${Math.floor(place / 3) + 1} ${year}` : String(year);
+    return { short, words: `cases started in ${short}` };
+  } };
+}
+
+/** Cases by when they started: from a day on (against those before it), or in one of the log's months (hours, days, weeks, quarters, years). */
+export function startGrouping(spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null {
+  const times: string[] = [], known: string[] = [];
+  for (const time of spans.first) { const text = Number.isNaN(time) ? "" : clockText(clock, time, "minute").replace(" ", "T"); times.push(text); if (text) known.push(text); }
+  known.sort();
+  if (!known.length) return null;
+  const first = known[0], last = known[known.length - 1], periods = startPeriods(first, last);
+  // A day's cases are parted at an hour, longer logs at a day.
+  const oneDay = first.slice(0, 10) === last.slice(0, 10), moment = oneDay ? periods.of : (time: string) => time.slice(0, 10);
+  if (moment(first) === moment(last)) return null;
+  const counts = new Map<string, number>();
+  for (const time of known) { const period = periods.of(time); counts.set(period, (counts.get(period) ?? 0) + 1); }
+  const from = since && since > first && since <= last ? since : oneDay ? `${middleOf(known.map(moment))}:00` : middleOf(known.map(moment));
+  const later = known.reduce((sum, time) => sum + (time >= from ? 1 : 0), 0);
   return { id: "start", label: "When they started", column: false, groups: [
-    { id: "since", cases: later, holds: (index) => days[index] !== "" && days[index] >= day, name: { short: `From ${dayWords(day)} on`, words: `cases started from ${dayWords(day)} on` } },
-    { id: "before", cases: known.length - later, holds: (index) => days[index] !== "" && days[index] < day, name: { short: `Before ${dayWords(day)}`, words: `cases started before ${dayWords(day)}` } },
-    ...(counts.size > 1 ? [...counts].sort((a, b) => a[0] - b[0]).map(([period, cases]): CaseGroup => ({
-      id: `period:${label(period)}`, cases, from: `${String(Math.floor(period * size / 12)).padStart(4, "0")}-${String(period * size % 12 + 1).padStart(2, "0")}-01`, holds: (index) => days[index] !== "" && Math.floor(monthOf(days[index]) / size) === period,
-      name: { short: label(period), words: `cases started in ${label(period)}` },
-    })) : []),
+    { id: "since", from, cases: later, holds: (index) => times[index] !== "" && times[index] >= from, name: { short: `From ${dayWords(from)} on`, words: `cases started from ${dayWords(from)} on` } },
+    { id: "before", from, cases: known.length - later, holds: (index) => times[index] !== "" && times[index] < from, name: { short: `Before ${dayWords(from)}`, words: `cases started before ${dayWords(from)}` } },
+    ...(counts.size > 1 ? [...counts].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([period, cases]): CaseGroup => {
+      const name = periods.name(period);
+      return { id: `period:${name.short}`, cases, from: periods.from(period), holds: (index) => times[index] !== "" && periods.of(times[index]) === period, name };
+    }) : []),
   ] };
 }
 
-/** The day that parts the cases about in half: the first day after the first one with half the cases before it. */
-function middleDay(sorted: readonly string[]): string {
-  const day = sorted[Math.floor(sorted.length / 2)];
-  return day > sorted[0] ? day : sorted.find((other) => other > day)!;
+/** The day (or hour) that parts the cases about in half: the first one after the earliest with half the cases before it. */
+function middleOf(sorted: readonly string[]): string {
+  const middle = sorted[Math.floor(sorted.length / 2)];
+  return middle > sorted[0] ? middle : sorted.find((other) => other > middle)!;
 }
 
 /** Cases by a step they go through, or do more than once. */

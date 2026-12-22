@@ -23,6 +23,7 @@ import { keepNumberedSteps } from "./csv-numbered-steps";
 import { keepStepsAcross } from "./csv-across";
 import { keepOpenEnds } from "./csv-open-ends";
 import { keepJsonCells } from "./csv-json-cells";
+import { keepUnknownMarks } from "./csv-unknown-marks";
 import { fileCasesText, keepFileCases, markFileCases } from "./csv-file-cases";
 import { keepClockTimes } from "./csv-clock-times";
 import { keepWrittenChanges } from "./csv-written-changes";
@@ -592,6 +593,7 @@ export function keepSourceNotes(from: File, to: File): File {
   keepStepsAcross(from, to);
   keepOpenEnds(from, to);
   keepJsonCells(from, to);
+  keepUnknownMarks(from, to);
   keepStepTexts(from, to);
   keepRunNumbers(from, to);
   keepFileCases(from, to);
@@ -626,6 +628,7 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepStepsAcross(from, to);
   keepOpenEnds(from, to);
   keepJsonCells(from, to);
+  keepUnknownMarks(from, to);
   keepStepTexts(from, to);
   keepRunNumbers(from, to);
   keepFileCases(from, to);

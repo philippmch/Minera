@@ -52,7 +52,7 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
         <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started in" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>What an average case's time is made up of</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}{overview.amount && <th className="num">{overview.amount}, total</th>}<th>What an average case's time is made up of</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
             <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{shareCell(row.running, row.cases)} still running</small>}</td>
             <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}{worth(row)}
@@ -68,7 +68,7 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
         <div className="panel-head"><h2>Where the time goes</h2><span className="panel-meta">time of an average case</span></div>
         <p className="filters-hint">The {told.length === 1 ? "time" : `${told.length} times`} the groups differ most at{working ? ", in working hours" : ""}. Marked: more or less than the other cases by more than chance would have it, and by how much.</p>
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started in" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>
+          <thead><tr><th>{byStart ? "Started" : label}</th>{words.map((text, index) => <th key={index} className="num compare-time">{text}</th>)}{others && <th className="num">Everything else</th>}</tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id} title={rowReasons(row).map((index) => reasonWords(overview, row, index, duration)).join(", ") || undefined}>
             <td className="compare-label">{row.name.short}</td>
             {told.map((_, index) => { const marked = row.notable[index] && Math.abs(row.gaps[index]) >= Math.max(60, 0.02 * overview.all.mean); return <td key={index} className={marked ? row.gaps[index] > 0 ? "num compare-more" : "num compare-less" : "num"}>{time(row.perCase[index])}{marked && <small>{signed(row.gaps[index])}</small>}</td>; })}

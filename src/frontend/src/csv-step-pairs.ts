@@ -36,19 +36,24 @@ const NO_STEP = /^(case|order|ticket|issue|incident|request|project|process|job|
 /** "Check-in" and "Check-out", "Clock in" and "Clock out": two steps with a stay between them, not one step's start and end. */
 const IN_OUT_VERB = /^(check|clock|log|sign|punch|move|badge)$/;
 
-/** HubSpot's stage dates: 'Date entered "Contract Sent (Sales Pipeline)"'. */
-const QUOTED_STAGE = /^(?:(?:date|time)\s+)?(entered|exited)\s+["\u201c'](.+)["\u201d']$/i;
+/** HubSpot's stage dates: 'Date entered "Contract Sent (Sales Pipeline)"'. Round LM-C100: and Pipefy's: "First time enter phase Review". */
+const STAGE_DATES = [/^(?:(?:date|time)\s+)?(entered|exited)\s+["\u201c'](.+)["\u201d']$/i, /^(?:first|last)\s+time\s+(enter|left)(?:ed)?\s+phase\s+(.+)$/i];
+/** The stage a column's name dates, and whether it was left then; null for another column. */
+function stageOf(name: string): { label: string; end: boolean } | null {
+  for (const form of STAGE_DATES) { const found = form.exec(name.trim()); if (found) return { label: found[2].trim(), end: /^(exited|left)$/i.test(found[1]) }; }
+  return null;
+}
 const SHARED_SUFFIX = /\s*(\([^()]*\))$/;
 
 /** Whether the column is a stage's date by its form, so words inside the stage's own name ("Appointment Scheduled") say nothing of the date. */
-export const isStageDate = (name: string): boolean => QUOTED_STAGE.test(name.trim());
+export const isStageDate = (name: string): boolean => stageOf(name) !== null;
 
 interface Edge { kind: number; end: boolean; stem: string; label: string }
 
 /** The step a column's name gives a start or an end of, or null. */
 function edgeOf(name: string): Edge | null {
-  const stage = QUOTED_STAGE.exec(name.trim());
-  if (stage) return { kind: 2, end: stage[1].toLowerCase() === "exited", stem: plain(stage[2]), label: stage[2].trim() };
+  const stage = stageOf(name);
+  if (stage) return { kind: 2, end: stage.end, stem: plain(stage.label), label: stage.label };
   const parts = camelApart(name.trim()).split(/([\s_\-.]+)/);
   const words = parts.filter((_, index) => index % 2 === 0);
   const keep = words.map((word, index) => { const text = plain(word); return text !== "" && !DATE_WORD.test(text) && !(index === 0 && words.length > 1 && /^(sys|u)$/.test(text)); });
@@ -79,7 +84,7 @@ export interface StepPair { name: string; start: string; end: string }
 
 /** The labels of HubSpot's stages without the pipeline they all name: "Contract Sent" of "Contract Sent (Sales Pipeline)". */
 function stageSuffix(steps: readonly string[]): string | null {
-  const labels = steps.flatMap((step) => { const stage = QUOTED_STAGE.exec(step.trim()); return stage ? [stage[2].trim()] : []; });
+  const labels = steps.flatMap((step) => { const stage = stageOf(step); return stage ? [stage.label] : []; });
   const suffix = labels.length > 1 ? SHARED_SUFFIX.exec(labels[0])?.[1] : undefined;
   return suffix && labels.every((label) => label.endsWith(suffix) && label.length > suffix.length) ? suffix : null;
 }
@@ -87,10 +92,10 @@ const without = (label: string, suffix: string | null) => suffix && label.endsWi
 
 /** A stage's name for a stage date read alone ("Closed Won" of 'Date entered "Closed Won (Sales Pipeline)"'); null for another column. */
 export function stageStepName(name: string, steps: readonly string[]): string | null {
-  const stage = QUOTED_STAGE.exec(name.trim());
+  const stage = stageOf(name);
   if (!stage) return null;
-  const label = without(stage[2].trim(), stageSuffix(steps));
-  return stage[1].toLowerCase() === "exited" ? `${label} exited` : label;
+  const label = without(stage.label, stageSuffix(steps));
+  return stage.end ? `${label} exited` : label;
 }
 
 /** Steps between a start and an end from which on the two are steps of their own. */

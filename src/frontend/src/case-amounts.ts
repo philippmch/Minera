@@ -82,12 +82,12 @@ const ALONE = /^(?:gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
 const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hours|effort|\p{L}*(?:menge|stückzahl|gewicht|stunden|aufwand)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Adding these up says nothing: a measurement or a questionnaire's score (round LM-C99), one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|scores?|ratings?|punktzahl|temp|temperatures?|temperatur|pressure|druck|humidity|feuchte|speed|geschwindigkeit|voltage|spannung|ph|pulse|puls|bpm|bmi|spo|phq|gad|mmse|moca|gcs|sofa|nps|csat|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
-const NAMES = /^(?:at|ts|epoch|timestamp|id|ids|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|latitude|longitude|lat|lon|lng|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
+const NAMES = /^(?:at|ts|epoch|timestamp|id|ids|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|latitude|longitude|lat|lon|lng|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|documents?|dokument|beleg|belegnummer|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
 /** Amounts that come one by one, each on its own event. */
 const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
 /** Amounts that already are the sum so far, or what is left. */
 const STANDING = /^(?:totals?|cumulative|cumulated|accumulated|balance|open|outstanding|remaining|saldo|offen|kumuliert|gesamt\p{L}*|restbetrag|requested|approved)$/u;
-const RUNNING = /^(?:cumulative|cumulated|accumulated|balance|saldo|kumuliert)$/u;
+const TOTAL = /^(?:totals?|gesamt\p{L}*)$/u, RUNNING = /^(?:cumulative|cumulated|accumulated|balance|saldo|kumuliert)$/u;
 const CURRENCY_NAME = /^(?:currency|curr|waers|währung|waehrung|devise|moneda|valuta|divisa)$/u;
 
 /** Two columns that are one amount's sides, the first above nothing: the word that differs between their names. */
@@ -157,6 +157,9 @@ export function amountKind(label: string): Kind | null {
   // "Cost code" and "Payment no", but "Line total": the last word, before any unit in brackets, is what the column is.
   const own = wordsOf(label.replace(/[([].*$/u, "")), end = own[own.length - 1] ?? "";
   if (NAMES.test(end)) return null;
+  // "Total time in phase Payment (days)" is how long, not how much; "Hours" and "Effort" are.
+  const long = own.some((word) => /^(?:time|duration|zeit|dauer)$/u.test(word));
+  if (long && (/[([](?:days?|hours?|hrs?|h|minutes?|mins?|seconds?|secs?|s|tagen?|stunden|std|minuten|sekunden)[)\]]\s*$/iu.test(label) || !own.some((word) => MONEY.test(word) && !/^(?:totals?|sum|summe)$/u.test(word)))) return null;
   if (own.length === 1 && ALONE.test(end)) return 2;
   if (words.some((word) => MONEY.test(word)) || (words.some((word) => VALUE.test(word)) && words.some((word) => VALUE_OF.test(word)))) return 2;
   if (words.some((word) => QUANTITY.test(word))) return 1;
@@ -262,7 +265,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     const last = new Float64Array(size).fill(NaN), sums = level === "event" ? new Float64Array(size).fill(NaN) : null;
     const came = new Float64Array(size).fill(NaN), went = new Float64Array(size).fill(NaN), up = new Float64Array(size).fill(NaN), down = new Float64Array(size).fill(NaN);
     // Neighbouring values within a case, those that are the same, those on two sides, and events with one on a step that had one before.
-    let pairs = 0, same = 0, near = 0, flips = 0, again = 0, events = 0, cells = 0, whole = true, above = 0, below = 0;
+    let pairs = 0, same = 0, near = 0, rises = 0, falls = 0, flips = 0, again = 0, events = 0, cells = 0, whole = true, above = 0, below = 0;
     const values = new Set<number>(), steps = new Set<number>(), all = new Set<number>();
     // Round LM-C98: a number each step has its own of ("0010" beside "Sawing") is the step's, no amount.
     const codes = kind === 0 ? new Map<number, number>() : null;
@@ -288,7 +291,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
           note(value); sum += value;
           if (coded) { const own = codes!.get(event.activity); if (own === undefined) codes!.set(event.activity, value); else if (own !== value) coded = false; }
           if (value > 0) { came[index] = (came[index] || 0) + value; up[index] = value; } else if (value < 0) { went[index] = (went[index] || 0) - value; down[index] = -value; }
-          if (!Number.isNaN(before)) { pairs++; if (value === before) same++; else if (value * before < 0) flips++; if (value * before > 0 && Math.abs(value - before) <= NEAR * Math.max(Math.abs(value), Math.abs(before))) near++; }
+          if (!Number.isNaN(before)) { pairs++; if (value === before) same++; else if (value * before < 0) flips++; if (value > before) rises++; else if (value < before) falls++; if (value * before > 0 && Math.abs(value - before) <= NEAR * Math.max(Math.abs(value), Math.abs(before))) near++; }
           if (steps.has(event.activity)) again++; else steps.add(event.activity);
           all.add(event.activity);
           before = value;
@@ -306,7 +309,10 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     if (kind === 0 && whole && values.size >= 0.9 * Math.min(cells, 5000) && cells > 12) continue;
     if (kind < 2 && restatesDuration(traces, (trace) => trace.attributes?.[key] ?? lastOf(trace, key))) continue;
     // What is paid in and paid out again comes one by one, even where two payments are the same.
-    const comes = charged || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * events || again >= 0.5 * pairs));
+    // Round LM-C100: a visit's cost goes up and down with the visits, though many cost the same, and so does each one's
+    // "total cost"; a total of the case so far does not fall, and one put right stays near.
+    const swings = own.some((word) => FLOWS.test(word)) && !own.some((word) => STANDING.test(word) && !TOTAL.test(word)) && rises >= 0.1 * pairs && falls >= 0.1 * pairs && near - same < 0.5 * (rises + falls);
+    const comes = charged || swings || !own.some((word) => STANDING.test(word)) && (flips >= 0.25 * pairs && flips > 0 || same < 0.5 * pairs && (flows || near < 0.5 * pairs) && (flows || cells >= 0.8 * events || again >= 0.5 * pairs));
     const likely = kind ? varies && comes ? "added" as const : "last" as const : null, label = labelOf(key);
     let sides: AmountSides | undefined;
     if (kind && (names || Math.min(above, below) >= A_SIDE * cells && below > 0 && above > 0)) {

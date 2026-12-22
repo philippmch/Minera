@@ -192,7 +192,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined}
         late={late} onCompareLate={onCompareLate && ((target) => onCompareLate(target.id))} onKeepBand={onFilterCases && ((target, band) => onFilterCases(band.cases.map((index) => cases!.table.ids[index]), true, `cases ${target.due!.step ? `with “${target.due!.step}” ` : ""}${band.label}${band.label === "on the day" ? " of" : " for"} their ${target.due!.label}`))} />}
       {changed && <p className="timing-target">{changed.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
-        {onShowMonths && <button type="button" className="btn-ghost" title="The months beside each other on Compare: how long their cases take and where that time goes" onClick={onShowMonths}>Show the months</button>}</p>}
+        {onShowMonths && <button type="button" className="btn-ghost" title="The cases by when they started, side by side on Compare: how long they take and where that time goes" onClick={onShowMonths}>Show how it changed</button>}</p>}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}, often cases with a single event.</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}

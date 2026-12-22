@@ -13,7 +13,7 @@ import type { GroupOverview } from "./group-overview";
 import { brokenLine, CHART_TIMES, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
 import { numberFormat } from "./types";
-import { periodLabel, type WorkOverTime } from "./work-over-time";
+import { workLabel, workTicks, type WorkOverTime } from "./work-over-time";
 
 export interface ReportPicture { svg: string; width: number; height: number; alt: string; }
 
@@ -78,9 +78,14 @@ export function workPicture(work: WorkOverTime, of: "events" | "open", label: st
   parts.push(`<line x1="${left}" x2="${width - right}" y1="${at(zero)}" y2="${at(zero)}" stroke="${INK}"/>`,
     text(left - 7, top + 4, own ? own.words(most) : numberFormat.format(most), `text-anchor="end" font-size="11" fill="${SOFT}"`), ...(least === 0 || zero - top > 11 && floor - zero > 11 ? [text(left - 7, zero + 4, "0", `text-anchor="end" font-size="11" fill="${SOFT}"`)] : []),
     ...(least < 0 ? [text(left - 7, floor + 4, own ? own.words(least) : numberFormat.format(least), `text-anchor="end" font-size="11" fill="${SOFT}"`)] : []));
-  // The first and last period, and one between where there is room.
-  const marks = size === 1 ? [0] : size > 4 ? [0, Math.floor((size - 1) / 2), size - 1] : [0, size - 1];
-  marks.forEach((i, k) => parts.push(text(k === 0 ? left : i === size - 1 ? width - right : x(i) + step / 2, floor + 17, periodLabel(work.buckets[i].start, work.period), `font-size="11" fill="${SOFT}" text-anchor="${k === 0 ? "start" : i === size - 1 ? "end" : "middle"}"`)));
+  // The first and last period, and round times between them where there is room (round LM-C100).
+  const ends = size === 1 ? [0] : [0, size - 1], names = ends.map((i) => workLabel(work, work.buckets[i].start)), letter = 6.2;
+  ends.forEach((_, k) => parts.push(text(k === 0 ? left : width - right, floor + 17, names[k], `font-size="11" fill="${SOFT}" text-anchor="${k === 0 ? "start" : "end"}"`)));
+  for (const { index, label } of workTicks(work, 6)) {
+    const middle = x(index) + step / 2, half = label.length * letter / 2 + 8;
+    parts.push(`<line x1="${at(middle)}" x2="${at(middle)}" y1="${floor}" y2="${floor + 4}" stroke="${INK}"/>`);
+    if (middle - half > left + names[0].length * letter && middle + half < width - right - names[names.length - 1].length * letter) parts.push(text(middle, floor + 17, label, `font-size="11" fill="${SOFT}" text-anchor="middle"`));
+  }
   return picture(width, height, label, parts.join(""));
 }
 

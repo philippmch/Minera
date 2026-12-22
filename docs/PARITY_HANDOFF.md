@@ -17915,6 +17915,37 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C100, the import/filter/statistics/export line after LM-C99: logs of a day, a shift or two weeks get a time scale
+that fits them, and 27 more kinds of files tried. Frontend only.
+
+- **Work over time** (`work-over-time.ts`, `made-up-day.ts`): a one-day log was a single bar. Up to three days it counts by
+  the hour, up to three hours by the minute, if the log's times tell those apart (a log of dates stays by the day), in the
+  log's own clock. The axis has marks at round times. A stretch picked ("4 Mar 2025, 08:00 to 11:00") filters to the
+  moment. On the made-up day of LM-C99 only the time is said. Picture in the report and CSV follow.
+- **Cases by when they started** (`case-groups.ts` `startPeriods`, Compare, Timing, report): a one-day log in hours, up to
+  two weeks in days ("Tue 4 Mar"), a month in weeks ("Week of 3 Mar"), else months, quarters and years as before. "Since" a
+  moment takes an hour in a one-day log.
+- **Weekday columns over several weeks** (`csv-clock-times.ts` `weeksOf`): a column "Week" or "KW", or the weekdays beginning
+  again, moves a case on to the next week.
+- **Cells that say "not known"** (`csv-unknown-marks.ts`): "?", "\N", "(null)", "[null]", "<null>" in a twentieth of the rows
+  or more are read as empty, and the notice says so. In UCI's incident log "?" was the busiest person.
+- **Columns**: Pipefy's "First time enter/left phase X" are steps with a start and an end; Zammad's `value_from`/`value_to` a
+  history of changes; SAP COOIS's "Istende Durchf." and "Istende Uhrz." are joined (its times of day were lost); Epic's
+  "CSN" is the case; a patient's visits with an id, a kind, start and stop (Synthea's encounters) are events of the patient,
+  not a case each; a JSON cell's nested "name" and "amount" are called "plan.name", "total.amount".
+- **Amounts** (`case-amounts.ts`): what each visit or line cost is added up even where many cost the same or it is called
+  "total"; a total so far, or one put right a little, is still the last one. Document numbers and "Total time in phase X
+  (days)" are no amounts.
+
+Tests: `usability-lmc100.test.ts`. The column guesses of 510 older sample tables are the same as before; the amount rule has
+only the amount tests of LM-C94 to LM-C99 behind it. The new files were opened in the browser, eight short logs through Work
+over time, Compare, Timing and Report too. A log of 150,000 rows with "?" cells opens in about 5 s. No C++ change, so no
+native tests and no fixture replay.
+
+LM-C101 ideas: Work over time in ten-minute bars between the hour and the minute; views in SQL dumps; gathered lines
+(LM-C91) as steps or cases of their own; long dotted JSON names on labels in general ("content.subscription.id"); HaloPSA's
+"Outcome" beside its status; more real files.
+
 Round LM-C99, the import/filter/statistics/export line after LM-C98: files and sheets that are a case each, histories that
 write a change into one text, and tables whose times say no day. Frontend only.
 

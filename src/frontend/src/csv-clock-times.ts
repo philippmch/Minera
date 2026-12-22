@@ -7,9 +7,9 @@ import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHea
 import { guessCsvRoles, looksLikeDate } from "./csv-column-guess";
 import { forEachPieceOf, unixTimeUnit } from "./csv-date-time";
 import { looseTimeText } from "./loose-times";
+import { MADE_UP_DAY } from "./made-up-day";
 
-/** A Monday, so that a week's working hours count its times. */
-export const MADE_UP_DAY = "2000-01-03";
+export { MADE_UP_DAY };
 // A timetable goes on counting past midnight ("25:10:00").
 const CLOCK = /^(\d{1,2}):([0-5]\d)(?::([0-5]\d)(?:[.,]\d+)?)?(?:\s*([AaPp])\.?[Mm]\.?)?$/;
 const SPAN_NAME = /durat|dauer|elapsed|spent|worked|laufzeit|wartezeit|bearbeitungszeit|lead|cycle|took|taken|length|(^|[^a-z])(wait(ing)?|break|pause|overtime|total|sum|hours|minutes|mins?|hrs?)([^a-z]|$)/i;
@@ -100,9 +100,33 @@ export function dayNumber(value: string): number {
 export function dayColumn(names: readonly string[], rows: readonly (readonly string[])[]): number {
   return names.findIndex((name, at) => DAY_NAME.test(name.trim()) && rows.length > 0 && rows.every((row) => !Number.isNaN(dayNumber(row[at] ?? ""))));
 }
-/** The times where a column says the day: each row stands on its own, an end before its start is the next day's. */
-export function onNamedDays(rows: readonly (readonly string[])[], at: readonly number[], dayAt: number): number[][] {
-  const days = rows.map((row) => dayNumber(row[dayAt])), first = /\d/.test(rows[0]?.[dayAt] ?? "") ? days.reduce((least, day) => Math.min(least, day), Infinity) : 0;
+const WEEK_NAME = /^(?:(?:calendar|work(?:ing)?|study)[ _-]?)?week[ _-]?(?:no\.?|nr\.?|number)?$|^(?:kalender)?woche$|^kw$|^semaine$|^semana$|^settimana$/i;
+/** Round LM-C100: the week a cell of a column "Week" says ("2", "Week 2", "KW 09", "2025-W09"), NaN for other text. */
+export function weekNumber(value: string): number {
+  const match = /^(?:(\d{4})[-/ ]?)?(?:\p{L}+[ .]*)?(\d{1,2})$/u.exec(value.trim());
+  return match ? Number(match[1] ?? 0) * 52 + Number(match[2]) : NaN;
+}
+
+/**
+ * Round LM-C100: how many weeks after the first each row is, of a table that names its days by their weekday: as a column
+ * "Week" says, or one more where the days begin again ("Fri", then "Mon"), all rows together where they were written down
+ * as they went on, else case by case. Without it a case that waited over the weekend went back in time.
+ */
+export function weeksOf(names: readonly string[], rows: readonly (readonly string[])[], days: readonly number[], caseAt: number): number[] {
+  const weekAt = names.findIndex((name, at) => WEEK_NAME.test(name.trim()) && rows.every((row) => !Number.isNaN(weekNumber(row[at] ?? ""))));
+  if (weekAt >= 0) { const weeks = rows.map((row) => weekNumber(row[weekAt])), first = weeks.reduce((least, week) => Math.min(least, week), Infinity); return weeks.map((week) => week - first); }
+  const back = (id: (row: number) => string) => { const last = new Map<string, number>(); let count = 0, on = 0; days.forEach((day, row) => { const before = last.get(id(row)); if (before !== undefined && day < before) count++; if (before !== undefined && day > before) on++; last.set(id(row), day); }); return { count, on }; };
+  const ids = rows.map((row) => caseAt < 0 ? "" : row[caseAt] ?? ""), all = back(() => ""), own = back((row) => ids[row]);
+  // A table written case by case begins its week anew with each of them. Days in no order go back as often as on: they say nothing of weeks.
+  const byCase = caseAt >= 0 && ids.filter((id, row) => row === 0 || id !== ids[row - 1]).length === new Set(ids).size, together = !byCase && (all.count * 3 <= all.on || all.count <= 1);
+  if (!together && (caseAt < 0 || own.count >= own.on)) return days.map(() => 0);
+  const last = new Map<string, { day: number; week: number }>();
+  return days.map((day, row) => { const id = together ? "" : ids[row], before = last.get(id), week = (before?.week ?? 0) + (before && day < before.day ? 1 : 0); last.set(id, { day, week }); return week; });
+}
+
+/** The times where a column says the day: each row stands on its own, an end before its start is the next day's. `weeks`: how many weeks later each row is. */
+export function onNamedDays(rows: readonly (readonly string[])[], at: readonly number[], dayAt: number, weeks?: readonly number[]): number[][] {
+  const days = rows.map((row, index) => dayNumber(row[dayAt]) + 7 * (weeks?.[index] ?? 0)), first = /\d/.test(rows[0]?.[dayAt] ?? "") ? days.reduce((least, day) => Math.min(least, day), Infinity) : 0;
   return rows.map((row, index) => { let previous = -Infinity; return at.map((column) => { let time = clockMinutes(row[column] ?? ""); if (Number.isNaN(time)) return time; if (time < previous - BACK) time += DAY; previous = time; return time + (days[index] - first) * DAY; }); });
 }
 
@@ -120,7 +144,9 @@ export async function fileWithClockTimes(file: File, sample: string, truncated: 
   if (!found) return null;
   const rows: string[][] = [];
   await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) rows.push(csvHeaderNames(record, delimiter)); });
-  const at = found.columns.map((name) => names.indexOf(name)), dayAt = dayColumn(names, rows), times = dayAt >= 0 ? onNamedDays(rows, at, dayAt) : onDays(rows, at, found.caseColumn === undefined ? -1 : names.indexOf(found.caseColumn));
+  const at = found.columns.map((name) => names.indexOf(name)), dayAt = dayColumn(names, rows), caseAt = found.caseColumn === undefined ? -1 : names.indexOf(found.caseColumn);
+  const weekdays = dayAt >= 0 && !/\d/.test(rows[0][dayAt]), weeks = weekdays ? weeksOf(names, rows, rows.map((row) => dayNumber(row[dayAt])), caseAt) : undefined;
+  const times = dayAt >= 0 ? onNamedDays(rows, at, dayAt, weeks) : onDays(rows, at, caseAt);
   const day = (dayAt >= 0 && !/\d/.test(rows[0][dayAt]) ? null : dayOfName(file.name)) ?? MADE_UP_DAY, start = Date.parse(`${day}T00:00:00Z`);
   const parts: string[] = [`${names.map((name) => cell(name, delimiter)).join(delimiter)}\n`];
   for (let from = 0; from < rows.length; from += 20_000) parts.push(rows.slice(from, from + 20_000).map((row, index) => {
