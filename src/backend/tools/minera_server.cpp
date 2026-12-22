@@ -79,6 +79,7 @@
 #define CPPHTTPLIB_BODY_READ_TIMEOUT_SECOND 120
 #define CPPHTTPLIB_BODY_MIN_RATE_BYTES_PER_SECOND 65536
 #include "httplib.h"
+#include "../alignment_variant_search.hpp"
 #include "../secure_temp.hpp"
 #include "../gzip_codec.hpp"
 #include "../gzip_parallel.hpp"
@@ -15560,10 +15561,18 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
     if (!mined_key.empty() && session->active_source && session->active_source->file().format == "xes")
       if (const auto* shape = session_log_shape(*session)) none_silent = none_silent_net(selected, *shape, mined_key);
     const minera::PetriNet& aligned_net = none_silent ? *none_silent : selected;
+    // The Inductive net's own tree aligns what a search over the net's
+    // markings cannot (round MR).
+    const minera::ProcessTree* tree =
+        miner == "inductive" && !converted && !none_silent && session->tree_ready && options.initial_marking.empty() &&
+                options.final_marking.empty()
+            ? &session->tree
+            : nullptr;
     auto alignment =
         reference_costs
             ? minera::tools::imported_model_alignment(*alignment_log, aligned_net, options)
-            : minera::check_alignment(*alignment_log, aligned_net, options);
+        : tree ? minera::detail::check_alignment_of_tree(*alignment_log, aligned_net, *tree, options)
+               : minera::check_alignment(*alignment_log, aligned_net, options);
     // The reference's log alignments check easy soundness before reading
     // the log, so a session without traces fails on a net whose final
     // marking is unreachable as a non-empty log does (round GH, observed

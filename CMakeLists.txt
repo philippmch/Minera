@@ -125,6 +125,7 @@ add_library(minera_core
   src/backend/oc_causal_net.cpp
   src/backend/conformance.cpp
   src/backend/packed_alignment_search.cpp
+  src/backend/tree_trace_alignment.cpp
   src/backend/marking_equation_bound.cpp
   src/backend/token_replay_duration.cpp
   src/backend/replay_duration_workbench_json.cpp
@@ -1032,6 +1033,16 @@ if(MINERA_BUILD_TESTS)
   target_compile_features(minera_review_mq_tests PRIVATE cxx_std_20)
   target_compile_options(minera_review_mq_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_mq_tests COMMAND minera_review_mq_tests)
+
+  add_executable(minera_review_mr_tests
+    src/backend/tests/test_review_mr.cpp
+  )
+  target_include_directories(minera_review_mr_tests PRIVATE src/backend)
+  target_link_libraries(minera_review_mr_tests PRIVATE minera::core)
+  target_compile_features(minera_review_mr_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_mr_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_mr_tests COMMAND minera_review_mr_tests)
+
   add_executable(minera_review_mp_tests
     src/backend/tests/test_review_mp.cpp
   )

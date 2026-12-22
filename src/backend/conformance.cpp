@@ -8,10 +8,12 @@
 #include "model_decoration_internal.hpp"
 #include "model_footprints.hpp"
 #include "packed_alignment_search.hpp"
+#include "parallel_parts.hpp"
 #include "root_cause_trace_key.hpp"
 #include "root_cause_unicode.hpp"
 #include "token_replay_context.hpp"
 #include "token_replay_null_activity.hpp"
+#include "tree_trace_alignment.hpp"
 #include "reference_activity_selector.hpp"
 
 #include <algorithm>
@@ -472,6 +474,8 @@ std::optional<PetriNet> ordinary_token_replay_net(const PetriNet& net) {
 }
 
 class Replayer {
+  friend class EnabledActivitySearch;
+
  public:
   using Marking = TokenMarking;
   using MarkingHash = TokenMarkingHash;
@@ -1132,24 +1136,10 @@ class Replayer {
 
   // Activities whose transitions can be enabled from `marking` (possibly after
   // firing silent transitions) — the model's allowed next observable steps.
-  // `cache`, when given, keeps the complete answer of every marking asked so
-  // far: a silent search that meets one of them takes its activities and does
-  // not expand it again (everything silently reachable from it is covered).
-  using EnabledActivitiesCache =
-      std::unordered_map<Marking, std::unordered_set<std::size_t>, MarkingHash>;
-  [[nodiscard]] std::unordered_set<std::size_t> enabled_activities(
-      const Marking& marking, EnabledActivitiesCache* cache = nullptr) const {
-    if (cache) {
-      if (const auto hit = cache->find(marking); hit != cache->end()) return hit->second;
-      auto acts = enabled_activities_uncached(marking, cache);
-      cache->emplace(marking, acts);
-      return acts;
-    }
-    return enabled_activities_uncached(marking, nullptr);
-  }
-
-  [[nodiscard]] std::unordered_set<std::size_t> enabled_activities_uncached(
-      const Marking& marking, const EnabledActivitiesCache* cache) const {
+  // The precision of an alignment asks EnabledActivitySearch, which answers
+  // the same from the marked places alone and leaves to this search only a net
+  // or a count outside what its cells hold.
+  [[nodiscard]] std::unordered_set<std::size_t> enabled_activities(const Marking& marking) const {
     // When every silent transition moves a single token (one input, one
     // output) and every visible transition needs a single place, tokens
     // wander the silent structure independently and the closure is exact and
@@ -1262,21 +1252,6 @@ class Replayer {
         Marking next = current;
         fire_marking(next, s);
         if (!seen.insert(next).second) continue;
-        if (cache) {
-          if (const auto known = cache->find(next); known != cache->end()) {
-            for (std::size_t i = 0; i < remaining.size();) {
-              if (known->second.count(remaining[i])) {
-                acts.insert(remaining[i]);
-                remaining[i] = remaining.back();
-                remaining.pop_back();
-              } else {
-                ++i;
-              }
-            }
-            if (remaining.empty()) break;
-            continue;  // its whole silent closure is already accounted for
-          }
-        }
         collect(next);
         if (remaining.empty()) break;
         frontier.push_back(std::move(next));
@@ -3599,74 +3574,6 @@ std::vector<Variant> collect_variants(const EventLog& log,
   return variants;
 }
 
-// Alignment-based escaping-edges precision (Adriansyah, Munoz-Gama, Carmona,
-// van Dongen & van der Aalst): a prefix-automaton walk like token
-// ETConformance precision, but each prefix's model state comes from the optimal
-// alignments rather than from forced token replay — on a deviating log the
-// replay marking can be an artifact of healed tokens, while the aligned
-// marking is one the model genuinely reaches in the cheapest explanation.
-// Variants sharing a prefix may align it to different markings; the enabled
-// sets of all of them are unioned, mirroring that any of those explanations
-// is optimal.
-double compute_alignment_precision(
-    const std::vector<Variant>& variants,
-    const std::vector<std::vector<Marking>>& variant_markings,
-    const Replayer& replayer) {
-  constexpr std::size_t kAbsent = std::numeric_limits<std::size_t>::max();
-  struct Node {
-    std::unordered_map<std::size_t, std::size_t> children;  // edge -> node
-    std::uint64_t freq = 0;
-    std::unordered_set<std::size_t> observed;  // next activities the log takes
-    std::unordered_set<Marking, MarkingHash> markings;  // aligned model states
-  };
-  std::vector<Node> nodes(1);
-  for (std::size_t v = 0; v < variants.size(); ++v) {
-    const auto& variant = variants[v];
-    const auto& markings = variant_markings[v];
-    std::size_t current = 0;
-    nodes[current].freq += variant.count;
-    nodes[current].markings.insert(markings[0]);
-    for (std::size_t d = 0; d < variant.ids.size(); ++d) {
-      const auto& id = variant.ids[d];
-      if (id) nodes[current].observed.insert(*id);
-      const auto [it, inserted] =
-          nodes[current].children.emplace(id ? *id : kAbsent, nodes.size());
-      // Read before the nodes grow: MSVC's unordered_map has no noexcept move,
-      // so growing copies every node there and `it` is left on freed memory
-      // (round MK: rare crashes of "Check this model" on Windows).
-      const std::size_t next = it->second;
-      if (inserted) nodes.emplace_back();
-      current = next;
-      if (d + 1 < variant.ids.size()) {
-        nodes[current].freq += variant.count;
-        nodes[current].markings.insert(markings[d + 1]);
-      }
-    }
-  }
-
-  // Distinct prefixes routinely align to the same marking; cache the costly
-  // enabled-activities closure per marking.
-  Replayer::EnabledActivitiesCache enabled_cache;
-
-  std::uint64_t enabled_total = 0;
-  std::uint64_t escaping_total = 0;
-  for (const auto& node : nodes) {
-    std::unordered_set<std::size_t> enabled;
-    for (const auto& marking : node.markings) {
-      const auto acts = replayer.enabled_activities(marking, &enabled_cache);
-      enabled.insert(acts.begin(), acts.end());
-    }
-    std::uint64_t escaping = 0;
-    for (const std::size_t a : enabled) {
-      if (node.observed.find(a) == node.observed.end()) ++escaping;
-    }
-    enabled_total += node.freq * enabled.size();
-    escaping_total += node.freq * escaping;
-  }
-  return enabled_total == 0 ? 1.0
-                            : 1.0 - double(escaping_total) / double(enabled_total);
-}
-
 // Token-replay generalization (Buijs, van Dongen & van der Aalst): a model
 // generalizes well when replaying the log spreads executions across its
 // transitions instead of leaving parts of the net exercised only once or
@@ -4176,6 +4083,7 @@ class SparseMarkingTable {
       block_left_ = std::max(kBlockCells, cells.size());
       blocks_.push_back(std::make_unique_for_overwrite<Cell[]>(block_left_));
       next_ = blocks_.back().get();
+      if (blocks_.size() == 1) first_block_ = block_left_;
     }
     const auto id = static_cast<std::uint32_t>(rows_.size());
     rows_.emplace_back(next_, cells.size());
@@ -4186,6 +4094,27 @@ class SparseMarkingTable {
     return {id, true};
   }
   [[nodiscard]] Cells at(std::uint32_t id) const { return rows_[id]; }
+  // The marking's id, if it was added before.
+  [[nodiscard]] std::optional<std::uint32_t> find(Cells cells) const {
+    const std::uint64_t hash = hash_of(cells);
+    const std::size_t mask = slots_.size() - 1;
+    for (std::size_t slot = hash & mask; slots_[slot] != kEmpty; slot = (slot + 1) & mask) {
+      const auto other = slots_[slot];
+      const Cells row = rows_[other];
+      if (hashes_[other] == hash && std::equal(cells.begin(), cells.end(), row.begin(), row.end()))
+        return other;
+    }
+    return std::nullopt;
+  }
+  // Forgets every marking; the first block is kept for the next ones.
+  void clear() {
+    rows_.clear();
+    hashes_.clear();
+    slots_.assign(1024, kEmpty);
+    if (!blocks_.empty()) blocks_.resize(1);
+    next_ = blocks_.empty() ? nullptr : blocks_.front().get();
+    block_left_ = blocks_.empty() ? 0 : first_block_;
+  }
   // As MarkingTable, counting every place, so a search stops where it did.
   [[nodiscard]] bool full() const { return rows_.size() * places_ >= MarkingTable::kFullCells; }
   // std::vector's operator> on the two whole markings.
@@ -4228,10 +4157,446 @@ class SparseMarkingTable {
   std::vector<Cells> rows_;
   std::vector<std::unique_ptr<Cell[]>> blocks_;
   Cell* next_ = nullptr;
-  std::size_t block_left_ = 0;
+  std::size_t block_left_ = 0, first_block_ = 0;
   std::vector<std::uint64_t> hashes_;
   std::vector<std::uint32_t> slots_;
 };
+
+// What a marking lets happen next, for the precision of an alignment: the
+// activities of the transitions enabled there or after silent firings, found
+// as Replayer::enabled_activities finds them (its cuts, its order, its
+// budget) from the few places that hold tokens (round MR). The search goes
+// through markings that differ in a handful of places; copying, hashing and
+// scanning whole markings of token counts was most of "Check this model" on
+// the models of a log of 300 steps.
+class EnabledActivitySearch {
+ public:
+  using Cell = SparseMarkingTable::Cell;
+  using Cells = SparseMarkingTable::Cells;
+
+  explicit EnabledActivitySearch(const Replayer& replayer)
+      : replayer_(replayer), places_(replayer.initial_.size()),
+        activities_(replayer.transitions_by_activity_.size()), words_((activities_ + 63) / 64),
+        asked_(places_), seen_(places_) {
+    if (!replayer_.place_closure_exact_) index_net();
+  }
+
+  // A bit per activity, valid until the next call. Throws
+  // SilentSearchBudgetExhausted when the search stops at its budget.
+  [[nodiscard]] std::span<const std::uint64_t> activities_from(Cells asked) {
+    const auto id = asked_.intern(asked).first;
+    if (answer_at_.size() <= id) answer_at_.resize(id + std::size_t{1}, kNone);
+    if (answer_at_[id] == kNone) {
+      found_.assign(words_, 0);
+      const Cells marking = asked_.at(id);
+      if (replayer_.place_closure_exact_) {
+        for (const auto& cell : marking)
+          if (cell.tokens > 0)
+            for (const auto activity : replayer_.place_enables_[cell.place]) add(activity);
+      } else if (!usable_ || !search(marking)) {
+        found_.assign(words_, 0);
+        std::vector<int> whole(places_, 0);
+        for (const auto& cell : marking) whole[cell.place] = cell.tokens;
+        for (const auto activity : replayer_.enabled_activities(TokenMarking(whole))) add(activity);
+      }
+      answer_at_[id] = static_cast<std::uint32_t>(answers_.size() / std::max<std::size_t>(words_, 1));
+      answers_.insert(answers_.end(), found_.begin(), found_.end());
+    }
+    return {answers_.data() + std::size_t{answer_at_[id]} * words_, words_};
+  }
+
+ private:
+  static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+  static constexpr std::size_t kExpandedBeforePlans = 8;
+
+  static void sort_unique(std::vector<std::uint32_t>& values) {
+    std::sort(values.begin(), values.end());
+    values.erase(std::unique(values.begin(), values.end()), values.end());
+  }
+  void add(std::size_t activity) { found_[activity / 64] |= std::uint64_t{1} << (activity % 64); }
+
+  void index_net() {
+    const auto& transitions = replayer_.net_.transitions();
+    flat_.reserve(transitions.size());
+    for (std::size_t t = 0; t < transitions.size(); ++t) {
+      const auto& flat = replayer_.flat_transition(t, places_);
+      if (!flat.usable) {
+        usable_ = false;
+        return;
+      }
+      flat_.push_back(&flat);
+    }
+    readers_.resize(places_);
+    producers_.resize(places_);
+    touched_places_.resize(transitions.size());
+    activity_of_.assign(transitions.size(), kNone);
+    for (std::size_t a = 0; a < activities_; ++a)
+      for (const auto t : replayer_.transitions_by_activity_[a]) activity_of_[t] = static_cast<std::uint32_t>(a);
+    std::vector<std::uint32_t> read;
+    for (std::size_t t = 0; t < transitions.size(); ++t) {
+      const auto& flat = *flat_[t];
+      if (flat.never) continue;
+      const auto id = static_cast<std::uint32_t>(t);
+      read.clear();
+      for (const auto& check : flat.checks) read.push_back(check.first);
+      for (const auto place : flat.inhibitors) read.push_back(place);
+      sort_unique(read);
+      for (const auto place : read) readers_[place].push_back(id);
+      if (std::none_of(flat.checks.begin(), flat.checks.end(), [](const auto& check) { return check.second > 0; }))
+        unconditional_.push_back(id);
+      auto& touched = touched_places_[t];
+      for (const auto& input : flat.inputs) touched.push_back(input.first);
+      for (const auto place : flat.resets) touched.push_back(place);
+      for (const auto& output : flat.outputs) touched.push_back(output.first);
+      sort_unique(touched);
+      if (!transitions[t].silent()) continue;
+      for (const auto& output : flat.outputs) {
+        auto& producers = producers_[output.first];
+        if (producers.empty() || producers.back() != id) producers.push_back(id);
+      }
+    }
+    row_.assign(places_, 0);
+    reached_.assign(places_, 0);
+    reached_by_.assign(places_, 0);
+    way_to_.assign(activities_, 0);
+    planned_for_.assign(transitions.size(), 0);
+    relevant_.assign(places_, 0);
+    useful_.assign(transitions.size(), 0);
+    open_.assign(activities_, 0);
+  }
+
+  [[nodiscard]] bool silent(std::uint32_t t) const { return replayer_.net_.transitions()[t].silent(); }
+  [[nodiscard]] bool enabled(std::uint32_t t) const { return Replayer::flat_enabled(*flat_[t], row_.data()); }
+  void lay_out(Cells marking) {
+    for (const auto& cell : marking) row_[cell.place] = cell.tokens;
+  }
+  void take_up(Cells marking) {
+    for (const auto& cell : marking) row_[cell.place] = 0;
+  }
+  void close(std::uint32_t activity) {
+    open_[activity] = 0;
+    --open_count_;
+    add(activity);
+  }
+
+  // The activities the relaxed reachability cannot rule out: what is enabled
+  // at once goes to found_, the others stay open.
+  void open_candidates(Cells marking) {
+    pending_.clear();
+    candidates_.clear();
+    met_.clear();
+    const auto reach = [&](std::uint32_t place, std::uint32_t by) {
+      if (reached_[place] == round_) return;
+      reached_[place] = round_;
+      reached_by_[place] = by;
+      pending_.push_back(place);
+    };
+    const auto relaxed_enabled = [&](std::uint32_t t) {
+      for (const auto& [place, required] : flat_[t]->checks)
+        if (required > 0 && reached_[place] != round_) return false;
+      return true;
+    };
+    const auto meet = [&](std::uint32_t t) {
+      if (activity_of_[t] != kNone && open_[activity_of_[t]] != round_) {
+        open_[activity_of_[t]] = round_;
+        candidates_.push_back(activity_of_[t]);
+        way_to_[activity_of_[t]] = t;
+      }
+      if (!silent(t)) return;
+      const auto before = pending_.size();
+      for (const auto& output : flat_[t]->outputs) reach(output.first, static_cast<std::uint32_t>(met_.size()));
+      if (pending_.size() != before) met_.push_back(t);
+    };
+    for (const auto& cell : marking)
+      if (cell.tokens > 0) reach(cell.place, kNone);
+    for (const auto t : unconditional_) meet(t);
+    for (std::size_t at = 0; at < pending_.size(); ++at)
+      for (const auto t : readers_[pending_[at]])
+        if (relaxed_enabled(t)) meet(t);
+    open_count_ = candidates_.size();
+    for (const auto activity : candidates_) {
+      const auto& transitions = replayer_.transitions_by_activity_[activity];
+      if (std::any_of(transitions.begin(), transitions.end(),
+                      [&](std::size_t t) { return enabled(static_cast<std::uint32_t>(t)); }))
+        close(activity);
+    }
+  }
+
+  // The silent transitions that can feed an input of a still open activity
+  // (all of them on a net with reset or inhibitor arcs).
+  void mark_useful() {
+    if (replayer_.extended_arcs_) {
+      for (const auto t : replayer_.silent_transitions_) useful_[t] = round_;
+      return;
+    }
+    pending_.clear();
+    const auto need = [&](std::uint32_t t) {
+      for (const auto& input : flat_[t]->inputs)
+        if (relevant_[input.first] != round_) {
+          relevant_[input.first] = round_;
+          pending_.push_back(input.first);
+        }
+    };
+    for (const auto activity : candidates_)
+      if (open_[activity] == round_)
+        for (const auto t : replayer_.transitions_by_activity_[activity]) need(static_cast<std::uint32_t>(t));
+    while (!pending_.empty()) {
+      const auto place = pending_.back();
+      pending_.pop_back();
+      for (const auto t : producers_[place])
+        if (useful_[t] != round_) {
+          useful_[t] = round_;
+          need(t);
+        }
+    }
+  }
+
+  // False when a count outgrows its cell.
+  [[nodiscard]] bool search(Cells start) {
+    ++round_;
+    lay_out(start);
+    open_candidates(start);
+    take_up(start);
+    if (open_count_ == 0) return true;
+    mark_useful();
+    seen_.clear();
+    frontier_.assign(1, seen_.intern(start).first);
+    std::size_t expanded = 0;
+    const std::size_t budget = detail::enabled_search_budget();
+    while (!frontier_.empty() && open_count_ != 0) {
+      // As in enabled_activities: a partial set would understate what
+      // escapes, so refuse to answer.
+      if (expanded == kExpandedBeforePlans) {
+        try_plans(start);
+        if (open_count_ == 0) return true;
+      }
+      if (expanded++ >= budget) throw detail::SilentSearchBudgetExhausted();
+      const auto current = frontier_.back();
+      frontier_.pop_back();
+      if (!expand(seen_.at(current))) return false;
+    }
+    return true;
+  }
+
+  // Follows the relaxed reachability back from each open activity to the
+  // silent transitions it met on the way and fires those one after the
+  // other. Where that works the activity is reachable, however many markings
+  // lie between; on the net of a tree or a POWL model it does.
+  void try_plans(Cells start) {
+    for (const auto activity : candidates_) {
+      if (open_[activity] != round_) continue;
+      plan_.clear();
+      const auto need = [&](std::uint32_t t) {
+        for (const auto& [place, required] : flat_[t]->checks) {
+          if (required <= 0 || reached_by_[place] == kNone) continue;
+          const auto by = reached_by_[place];
+          if (planned_for_[met_[by]] == plans_) continue;
+          planned_for_[met_[by]] = plans_;
+          plan_.push_back(by);
+        }
+      };
+      ++plans_;
+      need(way_to_[activity]);
+      for (std::size_t k = 0; k < plan_.size(); ++k) need(met_[plan_[k]]);
+      std::sort(plan_.begin(), plan_.end());
+      lay_out(start);
+      changed_.clear();
+      for (const auto k : plan_) {
+        const auto t = met_[k];
+        if (open_[activity] != round_ || !enabled(t)) break;
+        changed_.insert(changed_.end(), touched_places_[t].begin(), touched_places_[t].end());
+        if (!Replayer::flat_fire(*flat_[t], row_.data())) break;
+        for (const auto place : touched_places_[t]) close_readers(place);
+      }
+      for (const auto place : changed_) row_[place] = 0;
+      take_up(start);
+    }
+  }
+  void close_readers(std::uint32_t place) {
+    for (const auto t : readers_[place])
+      if (activity_of_[t] != kNone && open_[activity_of_[t]] == round_ && enabled(t)) close(activity_of_[t]);
+  }
+
+  [[nodiscard]] bool expand(Cells marking) {
+    lay_out(marking);
+    firing_.clear();
+    for (const auto t : unconditional_)
+      if (useful_[t] == round_) firing_.push_back(t);
+    for (const auto& cell : marking)
+      for (const auto t : readers_[cell.place])
+        if (useful_[t] == round_) firing_.push_back(t);
+    sort_unique(firing_);
+    for (const auto t : firing_) {
+      if (!enabled(t)) continue;
+      const auto& touched = touched_places_[t];
+      before_.clear();
+      for (const auto place : touched) before_.push_back(row_[place]);
+      if (!Replayer::flat_fire(*flat_[t], row_.data())) {
+        std::fill(row_.begin(), row_.end(), 0);
+        return false;
+      }
+      next_.clear();
+      std::size_t own = 0;
+      for (const auto place : touched) {
+        while (own < marking.size() && marking[own].place < place) next_.push_back(marking[own++]);
+        if (own < marking.size() && marking[own].place == place) ++own;
+        if (row_[place] != 0) next_.push_back({place, row_[place]});
+      }
+      next_.insert(next_.end(), marking.begin() + static_cast<std::ptrdiff_t>(own), marking.end());
+      if (const auto [id, added] = seen_.intern(next_); added && !answered(next_)) {
+        // No open activity was enabled before the firing.
+        for (std::size_t k = 0; k < touched.size(); ++k)
+          if (row_[touched[k]] != before_[k]) close_readers(touched[k]);
+        frontier_.push_back(id);
+      }
+      for (std::size_t k = 0; k < touched.size(); ++k) row_[touched[k]] = before_[k];
+      if (open_count_ == 0) break;
+    }
+    take_up(marking);
+    return true;
+  }
+
+  // Whether the marking was asked before: its answer covers all that is
+  // silently reachable from it.
+  [[nodiscard]] bool answered(Cells marking) {
+    const auto known = asked_.find(marking);
+    if (!known || *known >= answer_at_.size() || answer_at_[*known] == kNone) return false;
+    const auto* answer = answers_.data() + std::size_t{answer_at_[*known]} * words_;
+    for (const auto activity : candidates_)
+      if (open_[activity] == round_ && (answer[activity / 64] >> (activity % 64) & 1)) close(activity);
+    return true;
+  }
+
+  const Replayer& replayer_;
+  std::size_t places_, activities_, words_;
+  SparseMarkingTable asked_, seen_;       // the markings asked about; one search's
+  std::vector<std::uint32_t> answer_at_;  // by asked id: which of answers_, or kNone
+  std::vector<std::uint64_t> answers_, found_;
+  bool usable_ = true;
+  // The net, for markings of places_ counts.
+  std::vector<const Replayer::FlatTransition*> flat_;
+  std::vector<std::vector<std::uint32_t>> readers_;         // by place
+  std::vector<std::vector<std::uint32_t>> producers_;       // by place: silent ones
+  std::vector<std::vector<std::uint32_t>> touched_places_;  // by transition
+  std::vector<std::uint32_t> unconditional_;                // need no token
+  std::vector<std::uint32_t> activity_of_;
+  // One search. The marks hold the round they were made in.
+  std::uint32_t round_ = 0;
+  std::vector<std::int32_t> row_;  // the marking laid out, zero between calls
+  std::vector<std::uint32_t> reached_, relevant_, useful_, open_;
+  std::size_t open_count_ = 0;
+  std::vector<std::uint32_t> pending_, candidates_, frontier_, firing_;
+  // What the relaxed reachability met: the silent transitions in order, by
+  // place which of them reached it, by activity its first transition.
+  std::vector<std::uint32_t> met_, reached_by_, way_to_;
+  // One plan, as positions in met_; planned_for_ holds a transition's last.
+  std::uint64_t plans_ = 0;
+  std::vector<std::uint64_t> planned_for_;
+  std::vector<std::uint32_t> plan_, changed_;
+  std::vector<std::int32_t> before_;
+  std::vector<Cell> next_;
+};
+
+// Alignment-based escaping-edges precision (Adriansyah, Munoz-Gama, Carmona,
+// van Dongen & van der Aalst): a prefix-automaton walk like token
+// ETConformance precision, but each prefix's model state comes from the optimal
+// alignments rather than from forced token replay — on a deviating log the
+// replay marking can be an artifact of healed tokens, while the aligned
+// marking is one the model genuinely reaches in the cheapest explanation.
+// Variants sharing a prefix may align it to different markings; the enabled
+// sets of all of them are unioned, mirroring that any of those explanations
+// is optimal.
+double compute_alignment_precision(
+    const std::vector<Variant>& variants,
+    const std::vector<std::vector<Marking>>& variant_markings,
+    const PetriNet& net, const AlignmentOptions& options) {
+  constexpr std::size_t kAbsent = std::numeric_limits<std::size_t>::max();
+  struct Node {
+    std::unordered_map<std::size_t, std::size_t> children;  // next activity -> node
+    std::uint64_t freq = 0;
+  };
+  std::vector<Node> nodes(1);
+  SparseMarkingTable states(net.place_count());
+  std::vector<SparseMarkingTable::Cell> cells;
+  const auto state_of = [&](const Marking& marking) {
+    cells.clear();
+    for (std::size_t place = 0; place < marking.size(); ++place)
+      if (marking[place] != 0) cells.push_back({static_cast<std::uint32_t>(place), marking[place]});
+    return states.intern(cells).first;
+  };
+  std::vector<std::pair<std::size_t, std::uint32_t>> aligned;  // node, a model state it is aligned to
+  std::size_t state_count = 0;
+  const auto align_to = [&](std::size_t node, const Marking& marking) {
+    const auto state = state_of(marking);
+    state_count = std::max<std::size_t>(state_count, state + std::size_t{1});
+    aligned.emplace_back(node, state);
+  };
+  for (std::size_t v = 0; v < variants.size(); ++v) {
+    const auto& variant = variants[v];
+    const auto& markings = variant_markings[v];
+    std::size_t current = 0;
+    nodes[current].freq += variant.count;
+    align_to(current, markings[0]);
+    for (std::size_t d = 0; d < variant.ids.size(); ++d) {
+      const auto& id = variant.ids[d];
+      const auto [it, inserted] =
+          nodes[current].children.emplace(id ? *id : kAbsent, nodes.size());
+      // Read before the nodes grow: MSVC's unordered_map has no noexcept move,
+      // so growing copies every node there and `it` is left on freed memory
+      // (round MK: rare crashes of "Check this model" on Windows).
+      const std::size_t next = it->second;
+      if (inserted) nodes.emplace_back();
+      current = next;
+      if (d + 1 < variant.ids.size()) {
+        nodes[current].freq += variant.count;
+        align_to(current, markings[d + 1]);
+      }
+    }
+  }
+  std::sort(aligned.begin(), aligned.end());
+  aligned.erase(std::unique(aligned.begin(), aligned.end()), aligned.end());
+
+  // What each state enables, a row of bits a state: side by side, as on a
+  // model of hundreds of steps every prefix of every case is a state of its
+  // own.
+  const std::size_t words = (net.activities().size() + 63) / 64;
+  std::vector<std::uint64_t> enabled_from(state_count * words);
+  constexpr std::size_t kStatesPerThread = 500;
+  detail::in_parallel_parts(
+      state_count, kStatesPerThread,
+      [&, budget = detail::enabled_search_budget()](std::size_t from, std::size_t to) {
+        const detail::ScopedEnabledSearchBudget scoped(budget);
+        const Replayer replayer(net, options.initial_marking, options.final_marking);
+        EnabledActivitySearch search(replayer);
+        for (std::size_t state = from; state < to; ++state) {
+          const auto activities = search.activities_from(states.at(static_cast<std::uint32_t>(state)));
+          std::copy(activities.begin(), activities.end(), enabled_from.begin() + static_cast<std::ptrdiff_t>(state * words));
+        }
+      });
+
+  std::uint64_t enabled_total = 0;
+  std::uint64_t escaping_total = 0;
+  std::vector<std::uint64_t> enabled(words);
+  for (std::size_t from = 0; from < aligned.size();) {
+    const auto& node = nodes[aligned[from].first];
+    std::fill(enabled.begin(), enabled.end(), 0);
+    std::size_t end = from;
+    for (; end < aligned.size() && aligned[end].first == aligned[from].first; ++end)
+      for (std::size_t word = 0; word < words; ++word)
+        enabled[word] |= enabled_from[aligned[end].second * words + word];
+    from = end;
+    std::uint64_t count = 0;
+    for (const auto word : enabled) count += static_cast<std::uint64_t>(std::popcount(word));
+    // What the log does next is where its children lead.
+    std::uint64_t observed = 0;
+    for (const auto& [activity, child] : node.children)
+      if (activity != kAbsent && (enabled[activity / 64] >> (activity % 64) & 1)) ++observed;
+    enabled_total += node.freq * count;
+    escaping_total += node.freq * (count - observed);
+  }
+  return enabled_total == 0 ? 1.0
+                            : 1.0 - double(escaping_total) / double(enabled_total);
+}
 
 // Whether every firing changes the marking by exactly its transition's
 // incidence column, so that the marking equation is a relaxation of firing
@@ -5267,12 +5632,13 @@ class Aligner {
       // which stays cheap on wide concurrent models where the walk below
       // runs out of states: BPIC 2020's permit log against its Inductive
       // model).
-      if (free_moves && replayed && replayed->size() == len + 1) {
+      const auto aligned_run = [&](const std::vector<std::vector<std::size_t>>& firings)
+          -> std::optional<ConfiguredOutcome> {
         ConfiguredOutcome result;
         State state = start;
         bool valid = true;
         for (std::size_t d = 0; d <= len && valid; ++d) {
-          const auto& step = (*replayed)[d];
+          const auto& step = firings[d];
           for (std::size_t k = 0; k < step.size() && valid; ++k) {
             const std::size_t t = step[k];
             const bool visible = d < len && k + 1 == step.size();
@@ -5309,7 +5675,20 @@ class Aligner {
           result.primary.complete_moves = result.primary.moves;
           return result;
         }
-      }
+        return std::nullopt;
+      };
+      if (free_moves && replayed && replayed->size() == len + 1)
+        if (auto run = aligned_run(*replayed)) return std::move(*run);
+      // Round MR: the model's own run of the trace, its silent moves planned
+      // one event at a time. First where the searches below seldom get
+      // through (the Inductive and POWL models of a log of 400 steps, which
+      // fit every case, aligned none of 1,200), and after them otherwise.
+      const auto routed = [&]() -> std::optional<ConfiguredOutcome> {
+        if (!free_moves) return std::nullopt;
+        const auto firings = routed_run(ids);
+        return firings ? aligned_run(*firings) : std::nullopt;
+      };
+      const bool large = initial_.size() != 0 && net_.transitions().size() > kLimitedCells / initial_.size();
       constexpr std::size_t kFreeWalkStates = 20'000;
       // A variant the token replay did not fit seldom has a free run: a
       // short look only, so a deviating log does not pay for it twice.
@@ -5317,11 +5696,23 @@ class Aligner {
           std::min(replayed && replayed->empty() ? kFreeWalkStates / 10 : kFreeWalkStates, budget);
       // Round MJ: the walks and the search below at legacy unit costs, on
       // packed markings whose successors serve every variant.
-      if (options.cost_profile == AlignmentCostProfile::kLegacyUnit && options.synchronous_dijkstra &&
+      const bool unit_costs =
+          options.cost_profile == AlignmentCostProfile::kLegacyUnit && options.synchronous_dijkstra &&
           default_trace == 1.0 && default_model == 1.0 && default_sync == 0.0 && default_silent == 0.0 &&
           options.trace_costs.empty() && options.model_costs.empty() && options.sync_costs.empty() &&
           options.trace_costs_by_position.empty() && options.model_costs_by_transition.empty() &&
-          options.sync_costs_by_transition.empty() && detail::packed_alignment_search_enabled()) {
+          options.sync_costs_by_transition.empty();
+      const auto by_tree = [&]() -> std::optional<ConfiguredOutcome> {
+        if (!unit_costs) return std::nullopt;
+        auto found = tree_alignment(ids);
+        if (!found) return std::nullopt;
+        return packed_outcome(std::move(*found), ids, names);
+      };
+      if (large) {
+        if (auto run = by_tree()) return std::move(*run);
+        if (auto run = routed()) return std::move(*run);
+      }
+      if (unit_costs && detail::packed_alignment_search_enabled()) {
         std::call_once(packed_once_, [&] {
           packed_ = std::make_unique<detail::PackedAlignmentSearch>(net_, initial_, final_);
         });
@@ -5333,10 +5724,25 @@ class Aligner {
         constexpr std::size_t kMostGuidedStates = 400'000, kStatesBeforeGuided = 1'000;
         const bool guided = budget >= kAlignSearchCap;
         const std::size_t states = guided && options.skip_unaligned_variants ? kStatesBeforeGuided : budget;
-        if (auto found = packed_->align(ids, {free_walk_states, std::min(kFreeWalkStates, budget), states,
+        const std::size_t guided_walk = std::min(kFreeWalkStates, budget);
+        if (tree_ && !large) {
+          // The tree answers what a first look at the markings does not. The
+          // look is long enough to settle most paths of everyday models, so
+          // that of several cheapest alignments they keep the one they had
+          // (it decides the precision).
+          constexpr std::size_t kGuidedStatesBeforeTree = 3'000;
+          auto found = packed_->align(ids, {free_walk_states, guided_walk, states, kStoredPathEntryCap, timed_out,
+                                            guided ? kGuidedStatesBeforeTree : 0, 0});
+          if (found && !found->capped) return packed_outcome(std::move(*found), ids, names);
+          if (auto run = by_tree()) return std::move(*run);
+        }
+        if (auto found = packed_->align(ids, {free_walk_states, guided_walk, states,
                                               kStoredPathEntryCap, timed_out,
-                                              guided ? std::min(budget / 2, kMostGuidedStates) : 0, budget}))
+                                              guided ? std::min(budget / 2, kMostGuidedStates) : 0, budget})) {
+          if (found->capped && !large)
+            if (auto run = routed()) return std::move(*run);
           return packed_outcome(std::move(*found), ids, names);
+        }
       }
       if (free_moves) {
         // Round LI: the silent moves that can help the next step. A silent
@@ -5692,6 +6098,22 @@ class Aligner {
     return result;
   }
 
+  // The tree the net was built from; align_configured asks it for what the
+  // searches over the net's markings leave open.
+  void use_tree(const ProcessTree& tree) {
+    auto aligner = std::make_unique<const detail::TreeTraceAligner>(tree);
+    if (!aligner->usable()) return;
+    tree_activity_.assign(net_.activities().size(), std::nullopt);
+    net_activity_.assign(tree.activities().size(), std::nullopt);
+    for (std::size_t a = 0; a < tree.activities().size(); ++a) {
+      const auto known = name_to_activity_.find(tree.activities()[a]);
+      if (known == name_to_activity_.end()) continue;
+      tree_activity_[known->second] = a;
+      net_activity_[a] = known->second;
+    }
+    tree_ = std::move(aligner);
+  }
+
  private:
   // The packed search's answer in the form of align_configured's own.
   [[nodiscard]] ConfiguredOutcome packed_outcome(detail::PackedAlignmentSearch::Outcome found,
@@ -5900,6 +6322,221 @@ class Aligner {
     }
     exhausted = !frontier.empty();
     return std::nullopt;
+  }
+
+  // The tree's cheapest alignment of the trace as moves of the net, whose
+  // silent moves routed_run finds. nullopt without a tree, or when either
+  // gives up.
+  [[nodiscard]] std::optional<detail::PackedAlignmentSearch::Outcome> tree_alignment(
+      const std::vector<std::optional<std::size_t>>& ids) const {
+    if (!tree_) return std::nullopt;
+    std::vector<std::optional<std::size_t>> trace(ids.size());
+    for (std::size_t d = 0; d < ids.size(); ++d) {
+      if (!ids[d]) continue;
+      trace[d] = tree_activity_[*ids[d]];
+      if (!trace[d]) return std::nullopt;
+    }
+    const auto aligned = tree_->align(trace);
+    if (!aligned) return std::nullopt;
+    std::vector<std::optional<std::size_t>> run;
+    run.reserve(aligned->run.size());
+    for (const auto& move : aligned->run) {
+      if (!net_activity_[move.activity]) return std::nullopt;
+      run.push_back(net_activity_[move.activity]);
+    }
+    const auto firings = routed_run(run);
+    if (!firings) return std::nullopt;
+    using Kind = detail::PackedAlignmentSearch::StepKind;
+    detail::PackedAlignmentSearch::Outcome outcome;
+    Marking marking = initial_;
+    const auto step = [&](Kind kind, std::size_t transition) {
+      outcome.steps.push_back({kind, static_cast<std::uint32_t>(transition)});
+      outcome.markings.push_back(marking);
+      if (kind != Kind::kLog) fire_petri_transition(net_.transitions()[transition], marking);
+    };
+    std::uint32_t event = 0;
+    for (std::size_t k = 0; k < firings->size(); ++k) {
+      const auto& fired = (*firings)[k];
+      const bool last = k + 1 == firings->size();
+      const auto at = last ? static_cast<std::uint32_t>(ids.size()) : aligned->run[k].event;
+      if (at != detail::TreeTraceAligner::kNoEvent)
+        for (; event < at; ++event) {
+          step(Kind::kLog, 0);
+          ++outcome.cost;
+        }
+      for (std::size_t i = 0; i < fired.size(); ++i) {
+        const bool visible = !last && i + 1 == fired.size();
+        const bool synchronous = visible && at != detail::TreeTraceAligner::kNoEvent;
+        if (visible && !synchronous) ++outcome.cost;
+        step(synchronous ? Kind::kSynchronous : Kind::kModel, fired[i]);
+      }
+      if (!last && at != detail::TreeTraceAligner::kNoEvent) ++event;
+    }
+    outcome.markings.push_back(marking);
+    if (marking != final_ || outcome.cost != aligned->cost) return std::nullopt;
+    outcome.visited = outcome.queued = outcome.closed = outcome.steps.size() + 1;
+    outcome.arcs = outcome.steps.size();
+    return outcome;
+  }
+
+  // The trace as a run of the model: per event the silent transitions that
+  // lead to its activity, then the activity's transition; at last those that
+  // lead to the final marking. nullopt when the plan below gets stuck, which
+  // says nothing about the trace. For nets without reset and inhibitor arcs.
+  //
+  // Silent moves wait until an event needs them. What it needs is read off
+  // the net with token counts set aside: spread from the marked places
+  // through silent transitions until the event's transition has every input,
+  // each place remembering what reached it first, and walk back from those
+  // inputs. An event behind a join of a hundred optional branches takes their
+  // hundred skips at once, where a search over markings meets every order
+  // and subset of them.
+  [[nodiscard]] std::optional<std::vector<std::vector<std::size_t>>> routed_run(
+      const std::vector<std::optional<std::size_t>>& ids) const {
+    constexpr std::uint32_t kMarked = std::numeric_limits<std::uint32_t>::max();
+    constexpr std::size_t kMostPlans = 64;  // for one event
+    const auto& transitions = net_.transitions();
+    const std::size_t places = initial_.size();
+    std::call_once(routes_once_, [&] {
+      silent_readers_.resize(places);
+      visible_of_.resize(net_.activities().size());
+      silent_inputs_.assign(transitions.size(), 0);
+      for (std::size_t t = 0; t < transitions.size(); ++t) {
+        const auto id = static_cast<std::uint32_t>(t);
+        if (!transitions[t].silent()) {
+          visible_of_[*transitions[t].activity].push_back(id);
+          continue;
+        }
+        for (const auto place : transitions[t].inputs)
+          if (silent_readers_[place].empty() || silent_readers_[place].back() != id) {
+            silent_readers_[place].push_back(id);
+            ++silent_inputs_[t];
+          }
+      }
+    });
+    Marking marking = initial_;
+    std::vector<std::uint32_t> marked;  // the places with tokens
+    for (std::size_t p = 0; p < places; ++p)
+      if (marking[p] > 0) marked.push_back(static_cast<std::uint32_t>(p));
+    const auto fire = [&](std::size_t t) {
+      for (const auto place : transitions[t].outputs)
+        if (marking[place] <= 0) marked.push_back(static_cast<std::uint32_t>(place));
+      fire_petri_transition(transitions[t], marking);
+      std::erase_if(marked, [&](std::uint32_t place) { return marking[place] <= 0; });
+      std::sort(marked.begin(), marked.end());
+      marked.erase(std::unique(marked.begin(), marked.end()), marked.end());
+    };
+    std::vector<std::uint32_t> round_of(places, 0), reached_by(places, 0);
+    std::vector<std::uint32_t> counted(transitions.size(), 0), waiting(transitions.size(), 0);
+    std::vector<std::uint32_t> spread, met, plan;
+    std::vector<char> planned(transitions.size(), 0);
+    std::uint32_t round = 0;
+    // Plans the silent transitions that lead to places `complete` accepts;
+    // `goal_places` names them.
+    const auto make_plan = [&](const auto& complete, const auto& goal_places) {
+      ++round;
+      spread.clear();
+      met.clear();
+      plan.clear();
+      for (const auto place : marked) {
+        round_of[place] = round;
+        reached_by[place] = kMarked;
+        spread.push_back(place);
+      }
+      const auto reached = [&](std::size_t place) { return round_of[place] == round; };
+      bool found = complete(reached);
+      for (std::size_t at = 0; at < spread.size() && !found; ++at)
+        for (const auto t : silent_readers_[spread[at]]) {
+          if (counted[t] != round) {
+            counted[t] = round;
+            waiting[t] = silent_inputs_[t];
+          }
+          if (--waiting[t] != 0) continue;
+          bool more = false;
+          for (const auto place : transitions[t].outputs) {
+            if (reached(place)) continue;
+            round_of[place] = round;
+            reached_by[place] = static_cast<std::uint32_t>(met.size());
+            spread.push_back(static_cast<std::uint32_t>(place));
+            more = true;
+          }
+          if (!more) continue;
+          met.push_back(t);
+          if ((found = complete(reached))) break;
+        }
+      if (!found) return false;
+      // Back from the goal; a transition was met after all it needs.
+      std::fill_n(planned.begin(), met.size(), 0);
+      const auto need = [&](std::size_t place) {
+        if (reached_by[place] != kMarked) planned[reached_by[place]] = 1;
+      };
+      goal_places(need, reached);
+      for (std::size_t k = met.size(); k-- > 0;)
+        if (planned[k])
+          for (const auto place : transitions[met[k]].inputs) need(place);
+      for (std::size_t k = 0; k < met.size(); ++k)
+        if (planned[k]) plan.push_back(met[k]);
+      return true;
+    };
+    std::vector<std::vector<std::size_t>> steps(ids.size() + 1);
+    // Fires plans until `done`; two branches that need one token make a
+    // plan stop half way, and the next one starts from there.
+    const auto route = [&](std::vector<std::size_t>& step, const auto& done, const auto& complete,
+                           const auto& goal_places) {
+      for (std::size_t plans = 0; !done(); ++plans) {
+        if (plans == kMostPlans || !make_plan(complete, goal_places)) return false;
+        std::size_t fired = 0;
+        for (const auto t : plan) {
+          if (!enabled(marking, t)) break;
+          fire(t);
+          step.push_back(t);
+          ++fired;
+        }
+        if (fired == 0) return done();
+      }
+      return true;
+    };
+    for (std::size_t d = 0; d < ids.size(); ++d) {
+      const auto& targets = visible_of_[*ids[d]];
+      const auto holds = [&](std::uint32_t t, const auto& reached) {
+        return std::all_of(transitions[t].inputs.begin(), transitions[t].inputs.end(), reached);
+      };
+      std::uint32_t chosen = kMarked;
+      const auto done = [&] {
+        for (const auto t : targets)
+          if (enabled(marking, t)) {
+            chosen = t;
+            return true;
+          }
+        return false;
+      };
+      const auto complete = [&](const auto& reached) {
+        return std::any_of(targets.begin(), targets.end(),
+                           [&](std::uint32_t t) { return holds(t, reached); });
+      };
+      const auto goal_places = [&](const auto& need, const auto& reached) {
+        for (const auto t : targets)
+          if (holds(t, reached)) {
+            for (const auto place : transitions[t].inputs) need(place);
+            return;
+          }
+      };
+      if (!route(steps[d], done, complete, goal_places)) return std::nullopt;
+      fire(chosen);
+      steps[d].push_back(chosen);
+    }
+    std::vector<std::size_t> final_places;
+    for (std::size_t p = 0; p < places; ++p)
+      if (final_[p] > 0) final_places.push_back(p);
+    const auto final_reached = [&](const auto& reached) {
+      return std::all_of(final_places.begin(), final_places.end(), reached);
+    };
+    if (!route(steps.back(), [&] { return marking == final_; }, final_reached,
+               [&](const auto& need, const auto&) {
+                 for (const auto place : final_places) need(place);
+               }))
+      return std::nullopt;
+    return steps;
   }
 
   // A net of more places times transitions than this is large: see
@@ -6278,9 +6915,18 @@ class Aligner {
   // the aligner just solves without remembering.
   mutable std::unordered_map<std::string, std::optional<std::uint64_t>>
       bound_cache_;
+  // routed_run's index, built by its first call: by place the silent
+  // transitions that read it, and by activity its transitions.
+  mutable std::once_flag routes_once_;
+  mutable std::vector<std::vector<std::uint32_t>> silent_readers_, visible_of_;
+  mutable std::vector<std::uint32_t> silent_inputs_;  // by transition: distinct input places
   // The packed search of align_configured, built by the first call it covers.
   mutable std::once_flag packed_once_;
   mutable std::unique_ptr<detail::PackedAlignmentSearch> packed_;
+  // The tree the net was built from, when the caller has it (use_tree), and
+  // the numbers its activities have in either.
+  std::unique_ptr<const detail::TreeTraceAligner> tree_;
+  std::vector<std::optional<std::size_t>> tree_activity_, net_activity_;
 };
 
 // Bounds the model-footprint exploration so a highly concurrent net cannot
@@ -8156,7 +8802,8 @@ namespace {
 AlignmentResult check_alignment_impl(const EventLog& event_log,
                                      const PetriNet& net,
                                      const AlignmentOptions& input_options,
-                                     const detail::ExternalVariantSearch* external) {
+                                     const detail::ExternalVariantSearch* external,
+                                     const ProcessTree* tree = nullptr) {
   AlignmentResult result;
   AlignmentOptions options = input_options;
   result.variant = options.variant;
@@ -8250,7 +8897,8 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
            (call_limit > 0.0 &&
             std::chrono::duration<double>(now - call_start).count() >= call_limit);
   };
-  const Aligner aligner(net, options, preflight_deadline);
+  Aligner aligner(net, options, preflight_deadline);
+  if (tree) aligner.use_tree(*tree);
   if (!aligner.reachable()) {
     result.computed = false;
     result.exhausted = aligner.reachability_exhausted();
@@ -8685,15 +9333,14 @@ AlignmentResult check_alignment_impl(const EventLog& event_log,
   result.fitness = total_worst <= 1e-12
                      ? 1.0
                      : std::clamp(1.0 - result.total_cost / total_worst, 0.0, 1.0);
-  const Replayer replayer(net, options.initial_marking, options.final_marking);
   try {
     if (result.unaligned_variants.empty()) {
-      result.precision = compute_alignment_precision(variants, variant_markings, replayer);
+      result.precision = compute_alignment_precision(variants, variant_markings, net, options);
     } else {
       std::vector<Variant> aligned;
       aligned.reserve(aligned_index.size());
       for (const std::size_t index : aligned_index) aligned.push_back(variants[index]);
-      result.precision = compute_alignment_precision(aligned, variant_markings, replayer);
+      result.precision = compute_alignment_precision(aligned, variant_markings, net, options);
     }
   } catch (const detail::SilentSearchBudgetExhausted&) {
     result.precision = std::numeric_limits<double>::quiet_NaN();
@@ -8720,6 +9367,11 @@ AlignmentResult detail::check_alignment_with_search(const EventLog& event_log,
                                                     const AlignmentOptions& options,
                                                     const ExternalVariantSearch& search) {
   return check_alignment_impl(event_log, net, options, &search);
+}
+
+AlignmentResult detail::check_alignment_of_tree(const EventLog& event_log, const PetriNet& net,
+                                                const ProcessTree& tree, const AlignmentOptions& options) {
+  return check_alignment_impl(event_log, net, options, nullptr, &tree);
 }
 
 AlignmentResult check_alignment(const EventLog& event_log,

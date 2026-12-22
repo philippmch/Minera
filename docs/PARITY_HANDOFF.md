@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MQ (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MR (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17501,6 +17501,82 @@ upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events o
 leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
+
+Round MR, the sixty-fourth usability round: the models of logs of hundreds of
+steps are checked in seconds, cases that deviate from them included
+(OCEL/performance line, beside LM-C98 to LM-C101). MQ's CI run 51171165547 was green (macOS
+cancelled without a runner).
+
+"Check this model" as the app asks for it, on MQ's logs and three real ones:
+
+| log and model | before | now |
+|---|---|---|
+| 8 cases of 255 events, 300 steps, Inductive | 6.1 s | 0.13 s |
+| the same, POWL | 15.9 s | 0.18 s |
+| permit log, 1,200 cases, 400 steps, Inductive | nothing aligned, 14-18 s | all, 5 s |
+| the same, POWL | nothing aligned | all, 7 s |
+| the same, Inductive with noise 0.2 | 467 of 1,200 cases, 60 s | all, 4-7 s |
+| BPIC 2019, Inductive with noise 0.2 | 11,917 of 11,973 paths, 35 s | all, 11 s |
+| BPIC 2020 travel permits, the same | 2.0 s | 1.2 s |
+
+(The first permit rows were measured on this round's machine with a build
+running beside.)
+
+- The precision of an alignment asks what each aligned marking lets happen.
+  `EnabledActivitySearch` (`conformance.cpp`) searches that from the few marked
+  places instead of copies of whole markings, tries a direct plan for each
+  activity before it goes through many markings, and shares the distinct
+  markings among threads.
+- A case that fits a large net is aligned by planning its silent moves event by
+  event (`Aligner::routed_run`): what an event needs is read off the net with
+  token counts set aside, so an event behind a join of a hundred optional
+  branches takes their skips at once. First on a net of over 200,000 places
+  times transitions, after the search on a smaller one. A plan that gets stuck
+  says nothing about the case, and the search goes on.
+- A case that deviates from a tree is aligned over the tree
+  (`tree_trace_alignment.hpp`): everything but a parallel node reads the trace
+  like an automaton, and the branches of a parallel node, which share no
+  activity, are aligned with their own events alone. Its cost is the true
+  minimum. `/api/align` passes the Inductive tree
+  (`detail::check_alignment_of_tree`); trees with an inclusive choice, an
+  interleaving or an activity on two parallel branches go to the search as
+  before. On an ordinary net the search looks first, and the tree answers what
+  is left after 3,000 guided states.
+
+What may differ: of several cheapest alignments a path may now get another one,
+and the precision with it (BPIC 2012 with noise 0.2: 0.343 -> 0.323; fitness and
+every path's cost are the same). The less-memory Dijkstra drops a state met
+later in the trace at the same cost, as the reference does, which in rare loops
+costs a move more than the minimum (one of 14,000 random paths); the tree does
+not, where it is asked. On nets whose silent transitions need no token, the
+precision's budget runs out at another place: mostly "not decided" becomes
+decided, once in thousands of seeds the reverse.
+
+Same answers: several thousand random POWL models and nets with small and normal
+budgets against the earlier code (`pq.cpp` in the harness); the cost of 14,000
+random paths on random trees against the exact search (`tq.cpp`); every path's
+cost on Sepsis, BPIC 2012, 2019 and the travel permits with noise 0.2; the whole
+answers of receipt, Sepsis and the travel permits for Inductive, POWL and Alpha.
+
+Looked at and left: the first grouping (3.9 s), the anonymized release (4.5 s)
+and process cubes (1.8 s) on Road Traffic. The grouping's profile is flat, its
+largest part 9 %.
+
+Checks: `minera_review_mr_tests` (the earlier code's precision on random models,
+the wide model's fitting cases, the tree's cost against the exact search on 250
+random trees, the deviating cases of a wide tree, trees left to the search; also
+clean under ASan and UBSan). Full build; ctest 878/878; the
+fixture replay (2,673 unchanged). The frontend is unchanged.
+
+Next round (MS): the heuristics net of the permit log (5,944 places, 9,142
+transitions) still cannot be checked: its cheapest run needs a linear program
+beyond the size limit. The travel permits against theirs, an ordinary log,
+take the app's whole minute and leave 503 of 1,478 paths aside (975 before and
+after this round; the guided search goes through too many states), and BPIC 2017
+the same minute on a slow machine. POWL models with deviating cases are searched on
+their net; where a POWL model is block-structured it could go through the tree
+(`to_process_tree`). MQ's and MP's other leads stand: picking a variant on the
+permit log's map 0.4 s, 1.6 million events.
 
 Round MQ, the sixty-third usability round: logs of hundreds of different steps
 open in another half of the time, and their big models can be checked

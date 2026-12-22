@@ -14,6 +14,7 @@
 #include "minera/conformance.hpp"
 #include "minera/event_log.hpp"
 #include "minera/petri_net.hpp"
+#include "minera/process_tree.hpp"
 
 #include <functional>
 #include <string>
@@ -43,5 +44,13 @@ using ExternalVariantSearch = std::function<ExternalVariantOutcome(
                                                           const PetriNet& net,
                                                           const AlignmentOptions& options,
                                                           const ExternalVariantSearch& search);
+
+// check_alignment for a net that was built from `tree`: where the search over
+// the net's markings stops at its bounds, or seldom gets through (a net of
+// hundreds of steps), the tree's own alignment answers (round MR,
+// tree_trace_alignment.hpp).
+[[nodiscard]] AlignmentResult check_alignment_of_tree(const EventLog& event_log, const PetriNet& net,
+                                                      const ProcessTree& tree,
+                                                      const AlignmentOptions& options);
 
 }  // namespace minera::detail
