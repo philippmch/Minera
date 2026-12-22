@@ -246,6 +246,7 @@
 #include "minera/ocel_features.hpp"
 #include "minera/ocel_filter.hpp"
 #include "minera/ocel_sqlite.hpp"
+#include "minera/sqlite_view.hpp"
 #include "minera/ocel_statistics.hpp"
 #include "minera/ocel_playout.hpp"
 #include "minera/ocel_query.hpp"
@@ -8143,6 +8144,44 @@ void handle_ocel_sqlite(const httplib::Request& request,
       std::error_code ignored;
       std::filesystem::remove(temporary, ignored);
     }
+    response.status = 400;
+    response.set_content(error_json(error.what()), "application/json");
+  }
+}
+
+// Round LM-C81: the views of a plain SQLite database, which the browser cannot compute.
+void handle_sqlite_views(const httplib::Request& request, httplib::Response& response) {
+  try {
+    for (const auto& [key, value] : request.params) {
+      (void)value;
+      if (key != "view" && key != "max_rows") throw std::invalid_argument("unknown SQLite view parameter: " + key);
+    }
+    minera::SqliteViewOptions options;
+    options.max_output_bytes = std::min<std::size_t>(options.max_output_bytes, kMaxResponseBytes);
+    if (request.has_param("view")) options.view = request.get_param_value("view");
+    if (request.has_param("max_rows")) {
+      const auto text = request.get_param_value("max_rows");
+      std::size_t rows = 0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), rows);
+      if (error != std::errc{} || end != text.data() + text.size() || rows < 1 || rows > 10'000'000)
+        throw std::invalid_argument("max_rows expects a number from 1 to 10,000,000");
+      options.max_rows = rows;
+    }
+    if (!request.is_multipart_form_data() || !request.has_file("log"))
+      throw std::invalid_argument("reading a database's views requires multipart field log");
+    reject_unread_multipart_parts(request, "log");
+    const auto& file = request.files.find("log")->second;
+    if (file.content.empty()) throw std::invalid_argument("empty SQLite upload");
+    // A private directory holds the database; it is removed with this handler, and on SIGTERM/SIGINT.
+    minera::secure_temp::PrivateDirectory directory("minera_view_");
+    const auto database = directory.file("log.sqlite");
+    {
+      std::ofstream output(database, std::ios::binary | std::ios::trunc);
+      output.write(file.content.data(), static_cast<std::streamsize>(file.content.size()));
+      if (!output) throw std::runtime_error("cannot write temporary SQLite upload");
+    }
+    response.set_content(minera::sqlite_views_json(database, options), "application/json");
+  } catch (const std::exception& error) {
     response.status = 400;
     response.set_content(error_json(error.what()), "application/json");
   }
@@ -21373,6 +21412,7 @@ int main(int argc, char** argv) {
   server.Options("/api/ocel/description", preflight);
   server.Options("/api/ocel/filter", preflight);
   server.Options("/api/ocel/sqlite", preflight);
+  server.Options("/api/sqlite-views", preflight);
   server.Options("/api/ocel/io", preflight);
   server.Options("/api/ocel/conformance", preflight);
   server.Options("/api/ilp-mine", preflight);
@@ -21507,6 +21547,7 @@ int main(int argc, char** argv) {
   api_post(server, "/api/ocel/description", handle_ocel_description);
   api_post(server, "/api/ocel/filter", handle_ocel_filter);
   api_post(server, "/api/ocel/sqlite", handle_ocel_sqlite);
+  api_post(server, "/api/sqlite-views", handle_sqlite_views);
   api_post(server, "/api/ocel/io", handle_ocel_exchange);
   api_post(server, "/api/ocel/conformance", [](const httplib::Request& request, httplib::Response& response) {
     if(request.has_param("otg_theta_by_relation_json")||request.has_file("otg_theta_by_relation_json"))handle_exact_otg_conformance(request,response);

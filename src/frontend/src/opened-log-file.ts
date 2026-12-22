@@ -10,7 +10,7 @@ import { hl7LogFile, isHl7Head, isHl7Name, keepHl7Note } from "./hl7-log";
 import { isProgramLogName, keepProgramLogNote, programLogFile } from "./program-log";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { entryText, sheetsTableSlices, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
+import { entryText, rowsCsv, sheetsTableSlices, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
 import { isCompoundHead, xlsSheets } from "./xls-sheets";
 import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
@@ -21,7 +21,8 @@ import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } fro
 import { inSlices } from "./slices";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
-import { databaseSheets, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
+import { countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
+import { databaseView, databaseViews, preparedLog, type DatabaseView } from "./sqlite-views";
 import { isJsonRecordsName, jsonPick, jsonPickFile, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "sql_dump" | "gzip_sql" | "mxml" | "as_is";
@@ -220,14 +221,26 @@ async function textTable(file: File, signal?: AbortSignal): Promise<File> {
 }
 
 /** Round LM-C75: a plain database's tables as a log, put together as the sheets of a workbook are; null for an OCEL database. */
-async function databaseLog(file: File, source: TableSource, signal?: AbortSignal): Promise<File | null> {
-  const picked = sheetPicks.get(file), found = await inSlices(databaseSheets(source, picked), signal);
+async function databaseLog(file: File, source: TableSource, signal?: AbortSignal, views: readonly DatabaseView[] = []): Promise<File | null> {
+  const picked = sheetPicks.get(file), prepared = views.find((view) => view.name === picked) ?? (picked === undefined ? preparedLog(views) : undefined);
+  const listed = (without?: string) => views.filter((view) => view.name !== without).map((view) => ({ name: view.name, rows: view.count }));
+  if (prepared) {
+    // Read whole only now; one too large for that is no reason not to open the tables.
+    const view = prepared.rows.length >= prepared.count ? prepared : await databaseView(file, prepared.name, signal).catch((cause: unknown) => { if (signal?.aborted || picked !== undefined) throw cause; return null; });
+    if (view) {
+      const tables = countedTables(source).counted.map(({ name, rows }) => ({ name, rows }));
+      const log = new File([rowsCsv([view.names, ...view.rows])], `${file.name}.csv`, { type: "text/csv" });
+      workbookNotes.set(log, { workbook: file, opened: [view.name], rows: view.rows.length, others: [...listed(view.name), ...tables], picked: picked !== undefined, page: true, view: true });
+      return log;
+    }
+  }
+  const found = await inSlices(databaseSheets(source, picked), signal);
   signal?.throwIfAborted();
   if (!found) return null;
   const { sheets, large, others, naming } = found, table = large ? { csv: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);
   const log = new File([table.csv].flat(), `${file.name}.csv`, { type: "text/csv" });
   if ("own" in table && table.own !== undefined) markOwnColumns(log, table.own);
-  workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...table.others, ...others].filter((other) => !naming.includes(other.name)), picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}) });
+  workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...[...table.others, ...others].filter((other) => !naming.includes(other.name)), ...listed()], picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}) });
   return log;
 }
 
@@ -269,7 +282,8 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
       !WORKBOOK_NAME.test(file.name) && isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
   if (route === "ocel_sqlite") {
     if (file.size > SQLITE_LIMIT) throw new Error("this database is larger than the browser can read (1 GB). Export the table with the log as CSV and open that file.");
-    const table = await databaseLog(file, new SqliteFile(new Uint8Array(await file.arrayBuffer())), signal);
+    const database = new SqliteFile(new Uint8Array(await file.arrayBuffer()));
+    const table = await databaseLog(file, database, signal, database.views.length && !isOcelDatabase(database.tables) ? await databaseViews(file, signal) : []);
     if (table) return table;
   }
   if (route === "gzip_sql") {
@@ -354,6 +368,8 @@ export interface WorkbookNote {
   steps?: StepTablesInfo;
   /** Round LM-C63: a web page (often named ".xls") or a database: its tables are named as such. */
   page?: boolean;
+  /** Round LM-C81: what opened is a view of the database. */
+  view?: boolean;
   /** Round LM-C75: a database's tables of names ("statuses"), whose ids the log shows as those names. */
   naming?: string[];
 }
@@ -387,13 +403,26 @@ const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows ==
 /** "Opened the sheet “Events” of report.xlsx (1,200 rows). Its other sheet: “Info” (4 rows)." */
 export function workbookNoteText(note: WorkbookNote): string {
   const kind = note.page ? "table" : "sheet";
-  const opened = note.steps ? stepTablesText(note.steps) : note.opened.length > 1
+  const opened = note.view ? `Opened the view ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", an event log prepared in the database"}.` : note.steps ? stepTablesText(note.steps) : note.opened.length > 1
     ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
   const added = (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "");
   if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
-  return `${opened}${added} ${note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;
+  return `${opened}${added} ${note.view ? "It also holds" : note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;
+}
+
+/**
+ * Round LM-C81: a file whose columns were rewritten as it was opened (its dates as steps, a date and a time joined) still
+ * says which table or list it came from. Without it a sheet of one row per case lost the way to the other sheets.
+ */
+export function keepSourceNotes(from: File, to: File): File {
+  if (from === to) return to;
+  const skipped = leftOut.get(from), sheets = workbookNotes.get(from);
+  if (skipped) leftOut.set(to, skipped);
+  if (sheets) workbookNotes.set(to, sheets);
+  keepJsonTableNote(from, to);
+  return to;
 }
 
 /** Round LM-C5: a file rewritten from an opened one (its times made readable) names the same left-out columns. */

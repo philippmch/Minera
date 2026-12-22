@@ -105,7 +105,7 @@ const isPlain = (value: Json): boolean => value === null || typeof value !== "ob
  * (activities, edges, variants), an OCEL document (events and objects, either
  * spelling) or a native EventTable (columns and rows).
  */
-function otherDocument(value: Json): boolean {
+export function otherDocument(value: Json): boolean {
   if (!isObject(value)) return false;
   if (Array.isArray(value.activities) && (Array.isArray(value.edges) || "trace_count" in value)) return true;
   if (isObject(value) && ("ocel:events" in value || "ocel:objects" in value || ("objects" in value && "events" in value) || "objectTypes" in value || "eventTypes" in value)) return true;
@@ -162,7 +162,7 @@ export function flattenRecord(record: JsonObject, out: Map<string, string> = new
 }
 
 /** An Elasticsearch hit holds its record under _source. */
-function recordOf(item: Json): JsonObject | null {
+export function recordOf(item: Json): JsonObject | null {
   if (!isObject(item)) return null;
   if (isObject(item._source) && ("_id" in item || "_index" in item)) return item._source;
   return item;

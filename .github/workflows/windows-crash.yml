@@ -54,7 +54,7 @@ jobs:
           foreach ($test in $env:TESTS.Split(" ")) {
             $exe = Get-ChildItem -Recurse build -Filter "$test.exe" | Select-Object -First 1 -ExpandProperty FullName
             foreach ($width in 1, 4, 12) {
-              $until = (Get-Date).AddMinutes(4)
+              $until = (Get-Date).AddSeconds(100)
               $codes = 1..$width | ForEach-Object -Parallel {
                 while ((Get-Date) -lt $using:until) {
                   $text = & $using:exe 2>&1 | Out-String

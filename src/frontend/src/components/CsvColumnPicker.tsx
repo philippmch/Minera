@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
-import {shownLogName, utf8TableFile} from "../opened-log-file";
+import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
 import {codeNameColumn, guessCsvRoles, neverMoves, peopleColumn} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
@@ -334,10 +334,10 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // Round LM-C72: the names typed for numbered columns go into the header of the file as it opens.
   const named = Object.entries(columnNames).some(([, name]) => name.trim() !== "");
   const onOpen = async (opened: File, options: MineOptions) => {
-    if (!numbered || !named) {onOpenFile(opened, options); return;}
+    if (!numbered || !named) {onOpenFile(keepSourceNotes(file, opened), options); return;}
     const renamed = await fileWithColumnNames(opened, preview.delimiter ?? ",", columnNames);
     const roles = Object.fromEntries(CSV_PICKER_ROLES.flatMap(role => options[role.key] ? [[role.key, columnNames[options[role.key]!]?.trim() || options[role.key]]] : []));
-    onOpenFile(renamed, {...options, ...roles});
+    onOpenFile(keepSourceNotes(file, renamed), {...options, ...roles});
   };
   const open = async () => {
     if (!("options" in outcome) || namesProblem) return;

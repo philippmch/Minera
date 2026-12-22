@@ -14,6 +14,8 @@ import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
+import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
+import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
@@ -33,6 +35,10 @@ export interface CombinedLog {
   eventFiles?: File[];
   /** Round LM-C74: the tables each held a step or more of the cases (orders, deliveries, invoices), and which. */
   steps?: StepTablesInfo;
+  /** Round LM-C81: JSON files, counted in records. */
+  records?: boolean;
+  /** Round LM-C81: files beside them that hold something else. */
+  left?: string[];
 }
 
 const combined = new WeakMap<File, CombinedLog>();
@@ -70,17 +76,6 @@ export function combinedName(files: readonly File[]): string {
 const isTable = (name: string) => /\.(?:csv|tsv|txt)$/i.test(name);
 const isXes = (name: string) => /\.xes(?:\.gz)?$/i.test(name);
 
-/** A 53-bit hash of a row (two FNV-1a passes), so millions of rows are remembered as numbers. */
-export function rowHash(text: string): number {
-  let a = 0x811c9dc5, b = 0x9747b28c;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    a = Math.imul(a ^ c, 0x01000193);
-    b = Math.imul(b ^ c, 0x5bd1e995);
-  }
-  return (a >>> 0) * 0x200000 + ((b >>> 0) & 0x1fffff);
-}
-
 /** The names of a header line, read with its own delimiter. */
 function headerNames(name: string, header: string, sample: string): string[] {
   return csvHeaderNames(header, delimiterForHeader(name, header, csvDataRows(sample, true)) ?? ",").map(field => field.trim());
@@ -104,6 +99,16 @@ async function filledTable(file: File): Promise<File> {
   // Round LM-C72: parts of an extract without column names (their first events differ) share numbered ones.
   const numbered = preamble ? null : withNumberedColumns(file, sample, file.size > 1 << 16), headed = preamble?.file ?? numbered ?? file;
   return await fileWithFilledDown(headed, headed !== file ? await headed.slice(0, 1 << 16).text() : sample, headed.size > 1 << 16) ?? numbered ?? file;
+}
+
+/** Round LM-C81: the JSON files among `files` whose records are of one kind, opened as one log; null where they are not. */
+export async function jsonPartsLog(files: readonly File[], name: string, all: boolean, signal?: AbortSignal): Promise<File | null> {
+  const parts = await joinedJsonParts(files, name, all, signal);
+  if (!parts) return null;
+  const log = await openableLogFile(parts.file, signal);
+  if (!isTable(log.name)) return null;
+  combined.set(log, {files: parts.used.map(({file, records}) => ({name: pathOf(file), rows: records})), duplicates: parts.duplicates, joinedCases: 0, kind: "table", records: true, ...(parts.left.length ? {left: parts.left.map(pathOf)} : {})});
+  return log;
 }
 
 /**
@@ -131,6 +136,11 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     const joined = await openableLogFile(new File(ordered.flatMap(file => [file, "\r"]), `${ordered[0].name.replace(/\.hl7$/i, "")} and ${ordered.length - 1} more.hl7`, {type: "text/plain"}), signal);
     combined.set(joined, {files: ordered.map(file => ({name: file.name, rows: 0})), duplicates: 0, joinedCases: 0, kind: "messages"});
     return joined;
+  }
+  // Round LM-C81: JSON in many files (an event, an hour, a page of an API each) is read record by record: their fields differ.
+  if (ordered.every(file => isJsonPartName(file.name))) {
+    const joined = await jsonPartsLog(ordered, combinedName(ordered).replace(/\.csv$/, ""), !mode, signal);
+    if (joined) return joined;
   }
   const opened: File[] = [];
   for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal))); signal?.throwIfAborted(); }
@@ -403,7 +413,7 @@ export function eventsOnlyFile(log: CombinedLog): File | undefined {
 
 /** The Event log's note on a log opened from several files. */
 export function combinedNotice(log: CombinedLog, left: readonly string[] = []): string {
-  const unit = log.kind === "xes" ? "events" : "rows";
+  const unit = log.kind === "xes" ? "events" : log.records ? "records" : "rows";
   const one = (n: number, what: string) => `${count(n)} ${n === 1 ? what.slice(0, -1) : what}`;
   const listed = (file: {name: string; rows: number}) => `${file.name} (${one(file.rows, unit)})`;
   // Round LM-C26: a zip of 33 monthly exports named every file, a paragraph long; the first and last few say the same.
@@ -419,5 +429,5 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   if (log.kind === "lines" || log.kind === "messages") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : "messages"}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
-  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}`;
+  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
 }

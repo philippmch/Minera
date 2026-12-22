@@ -2281,10 +2281,9 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-parts button { width: 24px; height: 24px; border: 0; border-radius: 999px; background: none; color: var(--ink-70); font-size: 15px; line-height: 1; cursor: pointer; flex: none; }
 .filters-parts button:hover:not(:disabled) { color: var(--copper-deep); background: var(--line-soft); }
 .filters-steps { display: inline-flex; gap: 6px; }
-.filters-steps .btn-ghost { font-size: 12px; }
-.filters-summary-clear { font-size: 12px; }
+.filters-steps .btn-ghost, .filters-summary .btn-ghost { font-size: 11px; padding: 4px 9px; }
 .saved-filters { display: contents; }
-.saved-filters-toggle { font-size: 12px; margin-left: auto; }
+.saved-filters-toggle { font-size: 11px; margin-left: auto; }
 .saved-filters-panel { flex-basis: 100%; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius, 6px); background: var(--paper-raised); font-size: 13px; color: var(--ink); }
 .saved-filters-save { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .saved-filters-save label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 320px; }
@@ -2407,7 +2406,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
   text-decoration: line-through;
 }
 
-.filters-actions { display: flex; gap: 10px; }
+.filters-actions { display: flex; gap: 10px; align-items: center; }
+/* Round LM-C81: once something is set, Apply stays in view however long the panel is. */
+.filters-actions.unapplied { position: sticky; bottom: 0; z-index: 5; padding: 10px 0; background: var(--paper); border-top: 1px solid var(--line); }
+.filters-unapplied { font-size: 13px; color: var(--ink-70); }
 
 .filters-apply,
 .filters-reset {

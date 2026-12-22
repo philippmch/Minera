@@ -180,6 +180,7 @@ import { WrongColumnsNotice } from "./components/WrongColumnsNotice";
 import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileOldestFirst } from "./csv-newest-first";
+import { xesStepWordsText, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
 import { fileWithStepMarks, fileWithStepsTogether, keepStepsTogether, lifecycleWords, stepsReadTogether } from "./csv-step-marks";
 import {
@@ -757,6 +758,9 @@ export default function App() {
         : narrowing ? narrowed = await narrowedLogFile(picked, narrowing.delimiter, narrowing.keep, narrowing.estimate, {...xesOptions, xesActivityAttribute, ...narrowing.options} as Record<string, unknown>)
         : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
+      // Round LM-C81: an XES log's own words for a step's start and end ("started", "completed").
+      if (!sampling && !narrowing) file = opened = await xesWithStepWords(file);
+      if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
       // through the local backend, and other files are mined as event logs.
       // CSV and TSV uploads take their delimiter from the header line (comma, semicolon, tab or pipe).
@@ -1059,7 +1063,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made,
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made, ...keptApart(source.kept),
         ...setupColumns(dataset),
       }), analysisFileName(base));
     } catch (cause) {
@@ -1132,9 +1136,17 @@ export default function App() {
   // Round LM-C78: a table's step written as two rows, or named as two ("Triage started", "Triage completed"), is read as
   // one with its start beside it: the map counts it once, and Timing still knows how long it takes.
   const canReadTogether = source?.picked && !source.sample && isDelimitedTextName(source.file.name);
+  const canReadXesTogether = source?.picked && !source.sample && !source.narrowed && !source.xesActivityAttribute && /\.xes(\.gz)?$/i.test(source.file.name);
   const readStepsTogether = async (steps?: ReadonlyMap<string, readonly [string, string]>) => {
     const open = source, tab = shownTab;
     if (!open?.picked) return;
+    if (steps && canReadXesTogether) {
+      const file = keepLeftOutColumns(open.file, await xesWithStepsTogether(open.file, steps, open.picked));
+      if (liveSource.current !== open.source_id) return;
+      loadFile(file, undefined, open.xesOptions, open.openOptions);
+      reopenTab.current = tab;
+      return;
+    }
     const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options);
     const {caseColumn: id, activityColumn: step, timestampColumn: time, lifecycleColumn: lifecycle, resourceColumn} = roles;
     if (!id || !step || !time || (!steps && !lifecycle)) return;
@@ -2108,10 +2120,11 @@ export default function App() {
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
       {/* Round LM-C32: the columns of a wide table that opened, chosen (it opens and filters faster with fewer). */}
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
+      {source && !mining && shownTab === "log" && xesStepWordsText(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{xesStepWordsText(source.file)}</p></div>}
       {source && !mining && shownTab === "log" && stepsReadTogether(source.picked) && (
         <StepsApartNotice text={stepsReadTogether(source.picked)!.text} back={stepsReadTogether(source.picked)!.back} onApart={() => loadFile(stepsReadTogether(source.picked)!.apart)} />
       )}
-      {source && !mining && !filtersActive && canReadTogether && !source.lifecycles.length && ["log", "dfg", "timing"].includes(shownTab) && (
+      {source && !mining && !filtersActive && (canReadTogether && !source.lifecycles.length || canReadXesTogether && source.lifecycles.every(name => /^complete$/i.test(name.trim()))) && ["log", "dfg", "timing"].includes(shownTab) && (
         <StepsTogetherNotice key={`steps${cacheGeneration.current}`} data={data} onApply={(steps) => { void readStepsTogether(steps); }} />
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (

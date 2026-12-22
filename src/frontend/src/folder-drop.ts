@@ -4,6 +4,7 @@
 // its subfolders) and the logs among them open: parts of one export as one
 // log, a single log as itself; a folder of different logs says which it holds.
 import { combinedStandIn } from "./combined-log";
+import { isJsonPartName, keepPath } from "./json-parts";
 import { isTableLogName, joinableLogs, logChoice, LogChoiceError, logEntries, partsOfOneLog } from "./zip-archive";
 
 /** The part of the File System API a drop gives (webkitGetAsEntry). */
@@ -97,6 +98,8 @@ export function folderLogFile(found: ReadonlyArray<{ path: string; file: File }>
   };
   // Round LM-C29: an event table with the tables that describe it (cases.csv, customers.csv beside events.csv)
   // opens as one log with their columns; asked as before when none of the tables describes another.
+  // Round LM-C81: JSON files are told by what is in them once they are read.
+  if (logs.every((log) => isJsonPartName(log.name))) return combinedStandIn(logs.map((log) => keepPath(log.file, log.path)), { fallback: ask });
   const tables = logs.filter((log) => isTableLogName(log.name));
   if (tables.length >= 2) return combinedStandIn(tables.map((log) => log.file), { fallback: ask });
   return ask();

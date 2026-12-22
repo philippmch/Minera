@@ -17617,6 +17617,41 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C81, the import/filter/statistics/export line after LM-C80: exports split over many JSON
+files open whole, a database opens with the log its owner prepared, and Apply stays in view in the
+filter panel. Frontend, plus one C++ file and one route. Samples were generated, none is a real
+export; before and after compared, then walked with Playwright (notices, going back, reload, saved
+analysis, CSV, Excel and XES exports opened again):
+
+- **JSON in many files** (`json-parts.ts`; an archive, a folder or several files): files whose
+  records are of one kind, told by their fields, open as one log. An archive with a file a day
+  opened only its largest file before (129 of 1,500 records; CloudTrail 25 of 470). Records held
+  twice count once; files left out are named.
+- **Slack exports** (`slack-export.ts`): a case is a thread, the steps are "Message" and "Reply",
+  people have their names; joined-the-channel notices are left out.
+- **XES with its own words for start and end** (`xes-step-marks.ts`): "started" and "completed" in
+  `lifecycle:transition` are read as start and complete, and steps named "Register started" and
+  "Register completed" can be read together, as in a table since LM-C78.
+- **Views of a SQLite database** (`sqlite_view.cpp`, `POST /api/sqlite-views`, `sqlite-views.ts`):
+  a view that is an event log opens first, the tables one click away. The server computes it,
+  read-only and hardened, with limits on rows, size and time; without a server the tables open.
+- **The way back to the other tables** (`keepSourceNotes`): a table or sheet with one row per case,
+  read with its dates as steps, lost the buttons to the other tables of its file.
+- **A saved analysis** carries the file as it was before its steps were read together, so "Show
+  every event" works after reopening it.
+- **Filter panel**: Apply was two screens below the first field, with nothing saying that a change
+  waits for it. Once something is set it stays at the bottom of the window with "Your changes are
+  not applied yet."; Enter in a number or date field applies; the options of the numeric filter
+  come once an attribute is picked, in plainer words.
+
+Tests: `usability-lmc81.test.ts` (12), `minera_sqlite_view_tests`.
+
+LM-C82 ideas: a duration reads "1.2d" on Event log and "29 hours" on Timing; CloudTrail opens with
+the request id as the case (every case one event) and the notice then offers the bucket name, so
+ids inside nested lists are still not offered; GitHub events go by the issue's id, not its number;
+views in an SQL dump are not computed; the first pass of a very large join holds the page about
+1 s. Real exports of any of these tools would be the best next check.
+
 Round LM-C80, the import/filter/statistics/export line after LM-C79: the exports of well-known
 systems open right the first time, and a log read by the wrong columns says so. Frontend only.
 Files were generated in the formats of the tools below, opened with the code before and after,
