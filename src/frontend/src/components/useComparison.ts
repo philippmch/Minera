@@ -1,10 +1,12 @@
 import { useMemo } from "react";
 import { attributeBreakdownSlices, logDateOnly } from "../attribute-breakdown";
-import { FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, pickGroups, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
+import { dayWords, everyGroup, FILTER_NAMES, filterSides, groupingSlices, groupNames, groupSides, logGroups, LOGS, pickGroups, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { compareSlices, type Comparison, type GroupName, type Pair } from "../compare";
 import { farDateSlices } from "../far-dates";
-import { flatCaseSlices, wholeFlatCases } from "../flat-cases";
-import { dataClock, type LogClock } from "../log-clock";
+import { flatCaseSlices, flatSpan, joinLogSlices, otherLogs, wholeFlatCases, type FlatCases, type JoinedLogs } from "../flat-cases";
+import { groupOverviewSlices, type GroupOverview } from "../group-overview";
+import { clockDay, dataClock, type LogClock } from "../log-clock";
+import { shownLogName } from "../opened-log-file";
 import { known, SLICED_EVENTS } from "../slices";
 import { calendarSeconds, dayDuration, longDuration, workingDuration, type Measure } from "../timing-overview";
 import type { MineraExport, Trace } from "../types";
@@ -21,11 +23,25 @@ export interface ComparisonState {
   canFilter: boolean;
   /** The filtered cases are what is compared. */
   byFilter: boolean;
-  picked: { grouping: Grouping; a: CaseGroup; b: CaseGroup | null } | null;
+  picked: { grouping: Grouping; a: CaseGroup; b: CaseGroup | null; every: boolean } | null;
+  /** Round LM-C67: every group of the picked grouping side by side (then `result` is null). */
+  overview: { value: GroupOverview; label: string } | null;
+  /** Round LM-C67: this log and those opened before it, when there are any. */
+  logs: Grouping | null;
+  /** Two logs are what is compared: what is to be known about reading them as one. */
+  joined: (Pick<JoinedLogs, "shared" | "startsLeftOut" | "only"> & { spans: Pair<string | null> }) | null;
+  /** The cases shown as arrays, once read. */
+  flat: FlatCases | null;
   /** The two groups compared, null while they are read (or when one is empty). */
   result: { compared: Comparison; names: Pair<GroupName>; ids: () => string[]; both: number; given: number | null; byDuration: boolean } | null;
   /** Still working it out. */
   pending: boolean;
+}
+
+/** "1 Jan 2024 to 31 Dec 2024": the days a log covers, on its own clock. */
+function spanOf({ table, clock }: { table: FlatCases; clock: LogClock }): string | null {
+  const span = flatSpan(table);
+  return span && `${dayWords(clockDay(clock, span[0]))} to ${dayWords(clockDay(clock, span[1]))}`;
 }
 
 /**
@@ -45,19 +61,36 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
   const whole = filtered && ready ? wholeFlatCases(wholeId) : null;
   const rest = useMemo(() => whole ? filterSides(whole, traces) : null, [whole, traces]);
   const byFilter = rest !== null && (choice.by === "filter" || choice.by === null);
-  const needed = ready && (lazy ? !byFilter && choice.by !== null && choice.by !== "filter" : true);
+  const found = otherLogs(wholeId), others = useMemo(() => found, [found.map((log) => `${log.id}\u0000${log.filtered}`).join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const byLog = choice.by === LOGS && others.length > 0;
+  const needed = ready && (lazy ? !byFilter && choice.by !== null && choice.by !== "filter" && (choice.by !== LOGS || byLog) : true);
   const activities = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const flat = useSliced(function* () {
     if (!needed) return null;
     const far = yield* farDateSlices(traces);
     return yield* flatCaseSlices(traces, activities, far?.within);
   }, [needed, traces, activities], small);
-  const breakdowns = useSliced(() => needed ? attributeBreakdownSlices(traces, { measure }) : known(null), [needed, traces, measure], small);
+  const breakdowns = useSliced(() => needed && !(lazy && byLog) ? attributeBreakdownSlices(traces, { measure }) : known(null), [needed, lazy && byLog, traces, measure], small);
   const groupings = useSliced(() => flat && breakdowns ? groupingSlices(traces, flat, breakdowns, { measure, clock, duration, since: choice.since }) : known(null),
     [traces, flat, breakdowns, measure, clock, duration, choice.since], small);
-  const picked = useMemo(() => !byFilter && groupings ? pickGroups(groupings, choice) : null, [byFilter, groupings, choice]);
-  const table = byFilter ? whole : flat;
-  const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : picked && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, picked, flat]);
+  const name = shownLogName(data.dataset);
+  const logs = useMemo(() => flat && others.length ? logGroups({ name, table: flat, filtered, clock }, others) : null, [flat, others, name, filtered, clock]);
+  const picked = useMemo(() => {
+    if (byFilter) return null;
+    if (!byLog) return groupings ? pickGroups(groupings, choice) : null;
+    if (!logs) return null;
+    const a = logs.groups.find((group) => group.id === choice.a) ?? logs.groups[0];
+    return { grouping: logs, a, b: logs.groups.find((group) => group.id === choice.b && group !== a) ?? logs.groups.find((group) => group !== a)!, every: false };
+  }, [byFilter, byLog, logs, groupings, choice]);
+  const logOf = (group: CaseGroup) => group.id === "this" ? { table: flat!, clock } : others[Number(group.id.slice(6))];
+  const joined = useSliced(function* () { return byLog && picked ? yield* joinLogSlices(logOf(picked.a), logOf(picked.b!), choice.same) : null; }, [byLog, picked, choice.same], small && others.every((log) => log.table.steps.length < SLICED_EVENTS));
+  const table = byFilter ? whole : byLog ? joined?.table ?? null : flat;
+  const sides = useMemo(() => byFilter ? { sides: rest!, both: 0 } : byLog ? joined && { sides: joined.sides, both: 0 } : picked && !picked.every && flat ? groupSides(flat.ids.length, picked.a, picked.b) : null, [byFilter, rest, byLog, joined, picked, flat]);
+  const overview = useSliced(function* () {
+    if (!picked?.every || !flat) return null;
+    const value = yield* groupOverviewSlices(flat, everyGroup(picked.grouping), measure, picked.grouping.id === "start");
+    return { picked, value: value && { value, label: picked.grouping.label } };
+  }, [picked, flat, measure], small);
   const compared = useSliced(function* () { return table && sides ? { value: yield* compareSlices(table, sides.sides, measure) } : null; }, [table, sides, measure], small);
   const result = useMemo(() => compared?.value && table && sides ? {
     compared: compared.value, names: byFilter ? FILTER_NAMES : groupNames(picked!.a, picked!.b), both: sides.both,
@@ -65,7 +98,9 @@ export function useComparison({ data, traces, ready, filtered, wholeId, choice, 
     given: byFilter ? null : picked!.a.given ?? null, byDuration: picked?.grouping.id === "duration",
   } : null, [compared, table, sides, byFilter, picked]);
   return {
-    clock, schedule, duration, groupings, canFilter: rest !== null, byFilter, picked, result,
-    pending: byFilter ? compared === null : needed && (groupings === null || (picked !== null && compared === null)),
+    clock, schedule, duration, groupings, canFilter: rest !== null, byFilter, picked, result, logs, flat,
+    overview: overview?.value ?? null,
+    joined: byLog && joined && picked ? { ...joined, spans: [spanOf(logOf(picked.a)), spanOf(logOf(picked.b!))] } : null,
+    pending: byFilter ? compared === null : needed && (picked ? picked.every ? overview === null : compared === null : byLog ? logs === null : groupings === null),
   };
 }

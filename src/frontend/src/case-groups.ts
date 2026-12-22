@@ -4,7 +4,7 @@
 // filters keep against those they leave out.
 
 import { requestTest, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
-import type { FlatCases } from "./flat-cases";
+import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
@@ -32,13 +32,23 @@ export interface Grouping {
 
 /** The other side when none is picked: every other case. */
 export const OTHERS = "others";
-/** "filter", "duration", "start", "step", "resource", or a column ("case:region", "event:Team"). */
+/** Round LM-C67: the first side when every group is looked at, each beside all the other cases (group-overview.ts). */
+export const EVERY = "\u0000every";
+/** Round LM-C67: the cases of this log beside those of a log opened before it. */
+export const LOGS = "log";
+/** "filter", LOGS, "duration", "start", "step", "resource", or a column ("case:region", "event:Team"). */
 export type GroupingId = string;
 
 /** What is compared: a grouping and two of its groups (null: not picked yet, the first one; OTHERS for the rest). */
-export interface CompareChoice { by: GroupingId | null; a: string | null; b: string; since: string | null; }
+export interface CompareChoice { by: GroupingId | null; a: string | null; b: string; since: string | null; /** Round LM-C67: steps of two logs that are one under two names. */ same?: readonly (readonly [string, string])[]; }
 
 export const NO_CHOICE: CompareChoice = { by: null, a: null, b: OTHERS, since: null };
+
+/** Whether a grouping's groups can be looked at side by side: more than two of them, and not picked by how long they take. */
+export const manyGroups = (grouping: Grouping): boolean => grouping.id !== "duration" && grouping.id !== LOGS && everyGroup(grouping).length > 2;
+
+/** The groups shown side by side: the periods of when cases started (not the two around a day), every value of a column. */
+export const everyGroup = (grouping: Grouping): readonly CaseGroup[] => grouping.id === "start" ? grouping.groups.filter((group) => group.id.startsWith("period:")) : grouping.groups;
 
 /** Each case's first and last time (ms; NaN without one) and its duration in seconds. */
 export interface CaseSpans { first: Float64Array; last: Float64Array; seconds: Float64Array; }
@@ -192,7 +202,12 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
 }
 
 /** The groups a choice stands for among `groupings`, or null when it names none of them. */
-export function pickGroups(groupings: readonly Grouping[], choice: CompareChoice): { grouping: Grouping; a: CaseGroup; b: CaseGroup | null } | null {
+export function pickGroups(groupings: readonly Grouping[], choice: CompareChoice): { grouping: Grouping; a: CaseGroup; b: CaseGroup | null; every: boolean } | null {
+  const picked = pickPair(groupings, choice);
+  return picked && { ...picked, every: choice.a === EVERY && picked.grouping.id === choice.by && manyGroups(picked.grouping) };
+}
+
+function pickPair(groupings: readonly Grouping[], choice: CompareChoice): { grouping: Grouping; a: CaseGroup; b: CaseGroup | null } | null {
   const grouping = groupings.find((item) => item.id === choice.by) ?? groupings[0];
   if (!grouping) return null;
   const chosen = grouping.id === choice.by;
@@ -215,6 +230,19 @@ export function groupSides(size: number, a: CaseGroup, b: CaseGroup | null): { s
 
 /** How the two are named; "the other cases" for the rest. */
 export const groupNames = (a: CaseGroup, b: CaseGroup | null): Pair<GroupName> => [a.name, b ? b.name : { short: "The others", words: "the other cases" }];
+
+/**
+ * The logs that can be compared, as groups to pick two of: this one (its cases shown) and those opened before it, each
+ * named by its file and, where two are named alike, the time it covers.
+ */
+export function logGroups(own: { name: string; table: FlatCases; filtered: boolean; clock: LogClock }, others: readonly KeptLog[]): Grouping {
+  const all = [{ id: "this", ...own }, ...others.map((log, index) => ({ ...log, id: `other:${index}` }))];
+  return { id: LOGS, label: "Another log", column: false, groups: all.map(({ id, name, table, filtered, clock }): CaseGroup => {
+    const alike = all.filter((log) => log.name === name && log.filtered === filtered).length > 1, span = alike ? flatSpan(table) : null;
+    const told = span ? `${name}, ${dayWords(clockDay(clock, span[0]))} to ${dayWords(clockDay(clock, span[1]))}` : name;
+    return { id, cases: table.ids.length, holds: () => false, name: { short: filtered ? `${told} (filtered)` : told, words: `cases of “${told}”${filtered ? " the filters keep" : ""}` } };
+  }) };
+}
 
 /** The cases the filters keep (1) and leave out (2) of the log as opened, or null when they leave no case out. */
 export function filterSides(whole: FlatCases, shown: readonly Trace[]): CaseSides | null {

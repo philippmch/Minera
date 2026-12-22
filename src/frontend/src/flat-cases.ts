@@ -2,9 +2,11 @@
 // when they started and ended. Two groups of cases are compared on it
 // (compare.ts), and the log as opened is kept this way beside its filtered
 // views (about 12 bytes an event, 20 with step starts), so the cases a filter
-// left out can still be read against those it kept.
+// left out can still be read against those it kept. Round LM-C67: so are the
+// logs opened before it, to compare this year's export with last year's.
 
 import { eventTimes } from "./attribute-breakdown";
+import { clockWall, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
 import { caseSteps, findStartSource } from "./step-durations";
 import type { Trace } from "./types";
@@ -52,8 +54,94 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
   };
 }
 
-/** The log as opened, kept for its filtered views; `id` names the file and how it was read. */
-let whole: { id: string; table: FlatCases } | null = null;
+/** A log (or, `filtered`, the cases of it that were shown) kept while the app is open. */
+export interface KeptLog {
+  /** Names the file and how it was read (App's wholeId). */
+  id: string;
+  /** Its file's name, as shown. */
+  name: string;
+  table: FlatCases;
+  clock: LogClock;
+  filtered: boolean;
+}
 
-export function keepWholeCases(id: string, table: FlatCases): void { whole = { id, table }; }
-export const wholeFlatCases = (id: string | undefined): FlatCases | null => whole && whole.id === id ? whole.table : null;
+/** Round LM-C67: the logs opened last, the latest first: this one for its filtered views, the others to compare it with. */
+let kept: readonly KeptLog[] = [];
+/** Logs kept beside the latest, and the events they hold together (about 20 bytes each); the last one is kept whatever its size. */
+const KEPT_LOGS = 4, KEPT_EVENTS = 4_000_000;
+
+/** The file's hash and name, the first two parts of an id: the same file read another way is not another log. */
+const fileOf = (id: string) => id.split("\u0000", 2).join("\u0000");
+
+export function keepLog(log: KeptLog): void {
+  const others = kept.filter((other) => fileOf(other.id) !== fileOf(log.id) || (other.id === log.id && other.filtered !== log.filtered));
+  let events = 0;
+  kept = [log, ...others.filter((other, index) => { events += other.table.steps.length; return index === 0 || (index < KEPT_LOGS && events <= KEPT_EVENTS); })];
+}
+
+export function keepWholeCases(id: string, table: FlatCases, name = id, clock: LogClock = UTC_CLOCK): void { keepLog({ id, name, table, clock, filtered: false }); }
+export const wholeFlatCases = (id: string | undefined): FlatCases | null => kept.find((log) => log.id === id && !log.filtered)?.table ?? null;
+/** The logs opened before the one `id` names, the latest first. */
+export const otherLogs = (id: string | undefined): readonly KeptLog[] => id === undefined ? kept : kept.filter((log) => fileOf(log.id) !== fileOf(id));
+
+const plainName = (name: string) => name.trim().replace(/[\s_]+/g, " ").toLowerCase();
+
+export interface JoinedLogs {
+  table: FlatCases;
+  /** 1 for the first log's cases, 2 for the second's. */
+  sides: Uint8Array;
+  /** Cases whose id is in both logs. */
+  shared: number;
+  /** Only one of the logs knows when steps started (its name's place): both are read by when steps ended. */
+  startsLeftOut: 0 | 1 | null;
+  /** The steps only the first and only the second log has (`same` not counted). */
+  only: readonly [readonly string[], readonly string[]];
+}
+
+/**
+ * Two logs' cases as one table. A step is the same in both when its name is, or differs only in case and spaces
+ * ("Check credit", "CHECK_CREDIT"). The second log's times are moved to the first one's clock (its wall-clock times
+ * stay), so working hours count in both as each was written. `same` pairs steps that are one under two names ("Pack",
+ * "Pack goods"), whichever log has which.
+ */
+export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, second: { table: FlatCases; clock: LogClock }, same: readonly (readonly [string, string])[] = []): Slices<JoinedLogs> {
+  const a = first.table, b = second.table, names = [...a.names];
+  const exact = new Map(names.map((name, step) => [name, step])), plain = new Map<string, number[]>(), plainB = new Map<string, number>();
+  for (const [name, step] of exact) plain.set(plainName(name), [...plain.get(plainName(name)) ?? [], step]);
+  for (const name of b.names) plainB.set(plainName(name), (plainB.get(plainName(name)) ?? 0) + 1);
+  const inA = new Set(a.steps), inB = new Set(b.steps);
+  // Two names of one log that differ in case only are two steps there: neither is taken for the other log's.
+  const alike = (name: string) => { const found = plain.get(plainName(name)); return found?.length === 1 && plainB.get(plainName(name)) === 1 ? found[0] : undefined; };
+  const paired = (name: string) => { for (const [x, y] of same) { const other = x === name ? y : y === name ? x : undefined, found = other === undefined ? undefined : exact.get(other); if (found !== undefined) return found; } return undefined; };
+  const step = b.names.map((name) => paired(name) ?? exact.get(name) ?? alike(name) ?? names.push(name) - 1);
+  yield;
+  const sizeA = a.ids.length, size = sizeA + b.ids.length, events = a.steps.length, total = events + b.steps.length;
+  const offsets = new Int32Array(size + 1), steps = new Int32Array(total), ends = new Float64Array(total);
+  const starts = a.starts && b.starts ? new Float64Array(total) : null, sides = new Uint8Array(size).fill(1, 0, sizeA).fill(2, sizeA);
+  offsets.set(a.offsets); steps.set(a.steps); ends.set(a.ends); starts?.set(a.starts!);
+  const oneClock = first.clock === second.clock || (first.clock.utc && second.clock.utc);
+  const moved = (time: number) => oneClock || Number.isNaN(time) ? time : wallToInstant(first.clock, clockWall(second.clock, time).getTime());
+  yield* inChunks(b.ids.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      offsets[sizeA + index + 1] = events + b.offsets[index + 1];
+      for (let at = b.offsets[index]; at < b.offsets[index + 1]; at++) {
+        steps[events + at] = step[b.steps[at]]; ends[events + at] = moved(b.ends[at]);
+        if (starts) starts[events + at] = moved(b.starts![at]);
+      }
+    }
+  });
+  const ids = new Set(a.ids), usedByB = new Set([...inB].map((id) => step[id]));
+  return {
+    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
+    startsLeftOut: a.starts && !b.starts ? 0 : b.starts && !a.starts ? 1 : null,
+    only: [[...inA].filter((id) => !usedByB.has(id)).map((id) => names[id]), [...usedByB].filter((id) => !inA.has(id)).map((id) => names[id])],
+  };
+}
+
+/** The first and last time in a table (ms), or null without any. */
+export function flatSpan(table: FlatCases): readonly [number, number] | null {
+  let first = Infinity, last = -Infinity;
+  for (const time of table.ends) { if (time < first) first = time; if (time > last) last = time; }
+  if (table.starts) for (const time of table.starts) if (time < first) first = time;
+  return first <= last ? [first, last] : null;
+}

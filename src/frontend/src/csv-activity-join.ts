@@ -57,14 +57,20 @@ export interface FieldCarry {
   oldColumn?: string | null;
 }
 
-/** The name of a column of field names in a change history ("Field", "fieldname", "FNAME", "Feld"). */
-const FIELD_NAME = /^(?:changed[ _-]?)?(?:field|feld)(?:[ _-]?name)?$|^fname$|^(?:changed[ _-]?)?(?:attribute|property)$/i;
-/** The name of a column of new values ("To", "New value", "newvalue", "VALUE_NEW", "Neuer Wert", "to_string"). */
-const NEW_VALUE = /^(?:to|to[ _-]?(?:string|value)|new|new[ _-]?value|newvalue|value[ _-]?new|neuer[ _-]?wert|wert[ _-]?neu|nach|after)$/i;
+/**
+ * The name of a column of field names in a change history ("Field", "fieldname", "FNAME", "Feld"). Round LM-C67:
+ * "Field/Event" (Salesforce's history reports), "Field Caption" (Dynamics beside its "Field No."), "Field Label".
+ */
+const FIELD_NAME = /^(?:changed[ _-]?)?(?:field|feld)(?:[ _-]?(?:name|caption|label|description)|\s*\/\s*event)?$|^fname$|^(?:changed[ _-]?)?(?:attribute|property)$/i;
+/** The name of a column of new values ("To", "New value", "newvalue", "VALUE_NEW", "Neuer Wert", "to_string", Odoo's "New Value Char"). */
+const NEW_VALUE = /^(?:to|to[ _-]?(?:string|value)|new|new[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?new|neuer[ _-]?wert|wert[ _-]?neu|nach|after)$/i;
 /** The name of a column of old values: never the activity of a change history. */
-const OLD_VALUE = /^(?:from|from[ _-]?(?:string|value)|old|old[ _-]?value|oldvalue|value[ _-]?old|alter[ _-]?wert|wert[ _-]?alt|von|before)$/i;
+const OLD_VALUE = /^(?:from|from[ _-]?(?:string|value)|old|(?:old|previous)[ _-]?value(?:[ _-]?(?:char|text|string))?|value[ _-]?old|alter[ _-]?wert|wert[ _-]?alt|von|before)$/i;
 /** A field that holds a state: read alone first ("status", "Status", "state", "STAT", "stage", "phase"). */
 const STATE_FIELD = /^(?:status|state|stat|stage|phase|zustand|statut|estado)$/i;
+
+/** Round LM-C67: or one named with the thing whose state it is ("Case Status", "StageName", "System.State"), where none is named so alone. */
+const OWN_STATE_FIELD = /^(?:[a-z]+[ _.-]){1,2}(?:status|state|stage)$|^stage[ _-]?name$/i;
 
 export interface ChangeLogColumns {
   /** The column of field names, and the column of new values. */
@@ -93,7 +99,7 @@ export function changeLogColumns(names: readonly string[], rows: readonly string
   if (!counts.size || counts.size > Math.max(3, filled * 0.5) || counts.size > 200) return null;
   const fields = [...counts].map(([name, count]) => ({ name, rows: count })).sort((a, b) => b.rows - a.rows || a.name.localeCompare(b.name));
   const old = names.find((name) => OLD_VALUE.test(name.trim())) ?? null;
-  const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? null;
+  const preferred = fields.find((field) => STATE_FIELD.test(field.name))?.name ?? fields.find((field) => OWN_STATE_FIELD.test(field.name))?.name ?? null;
   return { field: names[fieldAt], value: names[valueAt], old, fields, preferred };
 }
 

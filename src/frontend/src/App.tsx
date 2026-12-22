@@ -79,7 +79,7 @@ import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
 import { setCompareChoice } from "./compare-choice";
-import { NO_CHOICE, OTHERS } from "./case-groups";
+import { LOGS, NO_CHOICE, OTHERS } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -265,7 +265,7 @@ export default function App() {
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
   const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]}; repeated?: RepeatedColumn[];
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
-    initial?: Partial<Record<CsvPickerRole, string>>;
+    initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean;
     /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
     initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[]} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
@@ -401,7 +401,7 @@ export default function App() {
   // rollback window (60 s) ends.
   // Only a cancel that stopped a mine the backend was running (canceled: true) leaves a mine stopping; a newer load
   // waits for it itself (waitForCanceledMine), so a cancel that settles after one began changes nothing.
-  const cancelSourceLoad = () => {const epoch = loadEpoch.current, {previous, rollback} = abortSourceLoad(); handBackLiveSource(previous?.previousSource, rollback); void rollback.then(outcome => {if (outcome?.confirmed && outcome.canceled !== false && epoch === loadEpoch.current) setStoppingMine(true);});};
+  const cancelSourceLoad = () => {compareNext.current = false; const epoch = loadEpoch.current, {previous, rollback} = abortSourceLoad(); handBackLiveSource(previous?.previousSource, rollback); void rollback.then(outcome => {if (outcome?.confirmed && outcome.canceled !== false && epoch === loadEpoch.current) setStoppingMine(true);});};
   // A failed load: roll the backend back in case it published the session before the response failed to arrive,
   // or the response arrived but could not be applied (it was never acknowledged).
   const failSourceLoad = (pending: {request_id: string; posted: boolean; previousSource: string | null} | null) => {if (pending) handBackLiveSource(pending.previousSource, pending.posted ? sendCancel(pending.request_id) : Promise.resolve(undefined));};
@@ -747,8 +747,12 @@ export default function App() {
           setError(null);
           // Round LM-C29: columns added from a case or customer table play no role unless picked.
           const own = ownColumnCount(picked) ?? ownColumnCount(file);
-          const initial = own === undefined ? undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own);
-          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, repeated: repeated?.joined, initial});
+          // Round LM-C67: a log to compare with this one starts from this one's columns, where it has them all.
+          const like = compareNext.current && source?.options ? Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => source.options![role] ? [[role, source.options![role]!]] : [])) as Partial<Record<CsvPickerRole, string>> : null;
+          const header = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
+          const alike = own === undefined && !!like?.caseColumn && !!like.activityColumn && !!like.timestampColumn && Object.values(like).every(name => header.includes(name));
+          const initial = own === undefined ? alike ? like! : undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own);
+          setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, repeated: repeated?.joined, initial, alike});
           return;
         }
         const names = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
@@ -1301,7 +1305,16 @@ export default function App() {
   const openCase: OpenCase | null = data ? (id, from) => { setCaseRequest({ id, from, serial: ++caseSerial.current }); selectView("log"); } : null;
   const showOnChart: ShowCaseOnChart | null = data ? (id) => { setChartCase({ id, serial: ++caseSerial.current }); selectView("dotted"); } : null;
   // A mark names a case of the log that was open: another log lets it go.
-  useEffect(() => { setChartCase(null); setSplitRequest(null); setMapFocus(null); setCompareChoice(NO_CHOICE); }, [source?.file]);
+  // Round LM-C67: a log opened from the Compare view to be compared with the one before it comes back there.
+  const compareNext = useRef(false);
+  useEffect(() => {
+    setChartCase(null); setSplitRequest(null); setMapFocus(null);
+    const compare = compareNext.current && source !== null;
+    setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : NO_CHOICE);
+    compareNext.current = false;
+    if (compare) selectView("compare");
+  }, [source?.file]);
+  useEffect(() => { if (error) compareNext.current = false; }, [error]);
   // Round LM-C66: a value against the other cases, asked for from Cases by attribute; the filtered cases against the rest, from the filters' summary.
   const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
@@ -1626,7 +1639,7 @@ export default function App() {
       ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
     </div>
   ) : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => setColumnChoice(null)} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed asBefore={columnChoice.alike} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {
@@ -1866,7 +1879,8 @@ export default function App() {
       )}
       {shownTab === "compare" && (
         <main className="layout-log">
-          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")} />
+          <CompareView key={cacheGeneration.current} data={data} filtered={filtersActive} wholeId={wholeId} busy={mining} onFilterCases={source ? filterCases : undefined} onShowReport={() => selectView("report")}
+            onOpenOther={source ? (file) => { compareNext.current = true; loadFile(file); } : undefined} />
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}

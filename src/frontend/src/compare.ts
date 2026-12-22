@@ -97,19 +97,48 @@ export function sharesApart(a: number, ofA: number, b: number, ofB: number): boo
 }
 
 /** Whether two averages differ beyond chance, from their sums and sums of squares over `ofA` and `ofB` cases. */
-function meansDiffer(sumA: number, squaresA: number, ofA: number, sumB: number, squaresB: number, ofB: number): boolean {
+export function meansDiffer(sumA: number, squaresA: number, ofA: number, sumB: number, squaresB: number, ofB: number, errors = 3): boolean {
   if (ofA < FEWEST || ofB < FEWEST) return false;
   const meanA = sumA / ofA, meanB = sumB / ofB;
   const variance = Math.max(0, squaresA / ofA - meanA * meanA) / ofA + Math.max(0, squaresB / ofB - meanB * meanB) / ofB;
   const gap = Math.abs(meanA - meanB);
-  return gap > 0 && gap >= 3 * Math.sqrt(variance);
+  return gap > 0 && gap >= errors * Math.sqrt(variance);
+}
+
+/**
+ * The times a case is made up of, in order: between each two steps (`from`, `to`), and of the steps themselves (`from`
+ * null) where their starts are known. `shown` is how long it took, `own` the part of the case's duration it accounts
+ * for (a step worked on beside the one before counts once). Returns the case's duration, NaN without a time.
+ */
+export function walkCaseTimes(table: FlatCases, index: number, measure: SpanMeasure, visit: (from: number | null, to: number, shown: number, own: number) => void): number {
+  const { offsets, steps, ends, starts } = table;
+  let first = Infinity, last = -Infinity, before = -1;
+  for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+    const ended = ends[at];
+    if (Number.isNaN(ended)) continue;
+    const step = steps[at], own = starts ? starts[at] : NaN, started = own <= ended ? own : NaN;
+    if (ended > last) last = ended;
+    if ((Number.isNaN(started) ? ended : started) < first) first = Number.isNaN(started) ? ended : started;
+    const previous = before < 0 ? NaN : ends[before];
+    if (!Number.isNaN(started)) {
+      // The part of the step's work not already covered by the step before.
+      const from = previous > started ? Math.min(previous, ended) : started;
+      visit(null, step, measure(started, ended), measure(from, ended));
+    }
+    if (before >= 0) {
+      const until = Number.isNaN(started) ? ended : started, wait = until > previous ? measure(previous, until) : 0;
+      visit(steps[before], step, wait, wait);
+    }
+    before = at;
+  }
+  return first <= last ? measure(first, last) : NaN;
 }
 
 /** Paths listed at most. */
 const PATHS = 50;
 
 export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure): Slices<Comparison | null> {
-  const { names, offsets, steps, ends, starts } = table, count = names.length;
+  const { names, offsets, steps, starts } = table, count = names.length;
   const cases = [0, 0], events = [0, 0], repeating = [0, 0];
   const durations: [number[], number[]] = [[], []];
   const through = [new Int32Array(count), new Int32Array(count)], again = [new Int32Array(count), new Int32Array(count)];
@@ -133,30 +162,15 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
       if (side < 0) continue;
       const begin = offsets[index], end = offsets[index + 1];
       cases[side]++; events[side] += end - begin;
-      let first = Infinity, last = -Infinity, before = -1, repeats = false;
+      let repeats = false;
       for (let at = begin; at < end; at++) {
         const step = steps[at];
         if (seen[step] !== index) { seen[step] = index; through[side][step]++; }
         else if (repeated[step] !== index) { repeated[step] = index; again[side][step]++; repeats = true; }
-        const ended = ends[at];
-        if (Number.isNaN(ended)) continue;
-        const own = starts ? starts[at] : NaN, started = own <= ended ? own : NaN;
-        if (ended > last) last = ended;
-        if ((Number.isNaN(started) ? ended : started) < first) first = Number.isNaN(started) ? ended : started;
-        const previous = before < 0 ? NaN : ends[before];
-        if (!Number.isNaN(started)) {
-          // The part of the step's work not already covered by the step before.
-          const from = previous > started ? Math.min(previous, ended) : started;
-          add(index, side, null, step, measure(started, ended), measure(from, ended));
-        }
-        if (before >= 0) {
-          const until = Number.isNaN(started) ? ended : started, wait = until > previous ? measure(previous, until) : 0;
-          add(index, side, steps[before], step, wait, wait);
-        }
-        before = at;
       }
       if (repeats) repeating[side]++;
-      if (first <= last) durations[side].push(measure(first, last));
+      const seconds = walkCaseTimes(table, index, measure, (from, to, shown, own) => add(index, side, from, to, shown, own));
+      if (!Number.isNaN(seconds)) durations[side].push(seconds);
       for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
       touched.length = 0;
       const path = steps.subarray(begin, end).join(",");

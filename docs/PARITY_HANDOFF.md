@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MI (2026-11-05 to 2026-12-21, cloud container)
+## Review-fix loop, rounds T–MI (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17428,6 +17428,53 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C67, the import/filter/statistics/export line after LM-C66: every group
+of cases side by side, this log beside another file, and event logs as other
+tools export them. Walked with Playwright on generated orders of two years
+(2,500 and 3,000 cases, then 100,000 and 150,000) and 17 exports written with
+the tools' own column names (gen67.py):
+
+- **Compare** shows every value of a column, every month the cases started in,
+  every person or step at once ("Every one, side by side",
+  `group-overview.ts`, `GroupOverviewPanel.tsx`): how long each group's cases
+  take, a bar of what that time is made up of, and a table of the six times the
+  groups differ most at, with what is beyond chance marked. The sentences tell
+  the group that explains most first and the next beside what is left without
+  it, so one slow group does not make all the others "shorter" (`standOut`).
+  Picking a column starts here; a group's name compares it with the rest. In the
+  report and as a workbook with every group and every time too. More rows, more
+  chance finds: the bar rises from 3 to 3.5 and 4 standard errors.
+- **Compare with another log…** opens a second file in place of this one and
+  comes back to Compare with the two beside each other. Logs opened before stay
+  as arrays (`keepLog`, up to four besides the latest and 4 million events), so
+  a log opened from the start page is offered too ("Another log"). Steps go by
+  name (case and spaces aside), a step under another name can be matched on the
+  spot, times are read on each log's own clock, starts only where both have
+  them; what only one log has, the time each covers and ids in both are said.
+  A filter counts for the log it was set on. The second file starts from this
+  one's columns where it has them all.
+- 100,000 beside 150,000 cases: 9 s from picking the file, its open included,
+  longest hold 0.3 s; every group of 150,000 cases 0.15-0.35 s.
+- Exports that read wrong at first and now open as they should without a change:
+  Azure DevOps revisions (the "Reason" was the step, not the "State"), Camunda's
+  ACT_HI_ACTINST (`PARENT_ACT_INST_ID_` was the case), Google Analytics
+  (`event_date` instead of `event_timestamp` in microseconds: no time of day),
+  Salesforce history reports ("Field/Event"), Dynamics' change log ("Field
+  Caption") and Odoo's tracking ("New Value Char"), which were not taken for
+  change histories, Planner's task list (the board's columns were the cases),
+  ward stays ("Time In", "Time Out" had no stay). People named "CreatedById",
+  "actor_login", "Attending" are resources, never the step.
+
+Checks: new `tests/usability-lmc67.test.ts` (17); vitest 11,772, tsc clean.
+Frontend only. Harness: `review-harness/round-lm-c67/` (gen67.py, roles67.test.ts,
+walk67.js, logs67.js, tools67.js, big67.js).
+
+Ideas for LM-C68: a chart of the months on Compare (the bars are per group, not
+over time); the filters of this log set on the other one too; more than two logs
+at once; HubSpot's "Create Date" and "Close Date" beside the stages of the same
+moment; the code column of a step named in words still in Cases by attribute;
+names for SAP's one-letter codes; a per-step resource picked by hand.
 
 Round LM-C66, the import/filter/statistics/export line after LM-C65: two
 groups of cases side by side, and what LM-C65 left open on filler dates and SAP

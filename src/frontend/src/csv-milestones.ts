@@ -182,7 +182,12 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   }
   // A column named as the activity ("Activity", "Event", "Task") is an event log's.
   const suggested = suggestCsvColumns(names);
-  if (suggested.activityColumn) return null;
+  // Round LM-C67: unless it is a title: a task list's "Task Name", another on nearly every row (Planner's export opened
+  // with its board's columns as the cases).
+  if (suggested.activityColumn) {
+    const titles = rows.map((row) => (row[names.indexOf(suggested.activityColumn!)] ?? "").trim()).filter(Boolean);
+    if (titles.length < 5 || new Set(titles).size < titles.length * 0.9 || !ids.some((id) => id.unique && id.filled >= rows.length * 0.95)) return null;
+  }
   // An id column repeating (a customer's id beside an order's) does not rule out a table of orders; one whose repeats
   // come in runs, the events of one case together, does.
   const runs = (name: string) => {

@@ -3151,4 +3151,28 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .compare-shares i + i { background: var(--ink-45); }
 .compare-chance .compare-gap i, .compare-chance .compare-shares i { opacity: .4; }
 .compare-table .link-button { margin-top: 8px; }
+/* Round LM-C67: every group side by side; two logs. */
+.compare-every .link-button { margin: 0; text-align: left; }
+.compare-every td.compare-label { min-width: 120px; }
+.compare-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 12px; font-size: 13px; }
+.compare-legend span { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.compare-legend i { flex: none; width: 11px; height: 11px; }
+.compare-made { min-width: 200px; width: 45%; }
+.compare-made div { display: flex; height: 14px; min-width: 2px; gap: 1px; }
+.compare-made i { flex-basis: 0; min-width: 0; }
+.compare-total td { font-weight: 600; border-top: 1px solid var(--line); }
+.compare-every th.compare-time { min-width: 110px; max-width: 180px; white-space: normal; vertical-align: bottom; text-transform: none; letter-spacing: 0; }
+.compare-every td small { display: block; font-size: 11.5px; font-weight: 400; color: var(--ink-70); }
+.compare-every td.compare-more { background: var(--copper-soft); font-weight: 600; }
+.compare-logs { padding: 14px 24px; }
+.compare-logs ul { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
+.compare-same { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px 20px; margin: 0 0 10px; font-size: 14px; }
+.compare-same label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.compare-same span { overflow-wrap: anywhere; }
+.compare-same select { flex: 1; min-width: 110px; max-width: 260px; }
+.compare-same-done { margin: 0 0 8px; font-size: 14px; }
+.compare-same-done span { margin-right: 14px; }
+.compare-other { cursor: pointer; }
+.compare-other.disabled { opacity: .5; pointer-events: none; }
+.compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
 @media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }

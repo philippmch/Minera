@@ -49,16 +49,19 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
 
 const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
-const ACTIVITY_HINT = /activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
+// Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
+const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
+// Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
 // Round LM-C39: "Bis" ("Von;Bis" of a timesheet), "until", "erledigt": the earlier "Von" had become the timestamp.
-const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)/;
+const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|exited/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
 const PLANNED_HINT = /plan|schedul|target|(^|[^a-z])due([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
 /** Whether a column name says it holds a plan ("Planned Start", "Due date", "Soll-Beginn"), not what happened. */
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
-const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+// Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
+const RESOURCE_HINT = /(^|[^a-z])who([^a-z]|$)|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
@@ -84,7 +87,11 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const ordered = [...dates].sort((a, b) => Number(hinted(a.name, PLANNED_HINT)) - Number(hinted(b.name, PLANNED_HINT)) ||
       Number(hinted(b.name, END_HINT)) - Number(hinted(a.name, END_HINT)) ||
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
-    guess.timestampColumn = ordered[0]?.name;
+    // Round LM-C67: a day beside the moment itself ("event_date" and "event_timestamp" in microseconds, Google
+    // Analytics' export): the moment.
+    const moment = free().find(column => hinted(column.name, TIME_HINT) && !hinted(column.name, PLANNED_HINT) && unixTimeUnit(rows, column.index) !== null && writtenTimeColumn(rows, column.index) === false);
+    const day = ordered[0] && rows.every(row => !/\d:\d\d/.test(row[ordered[0].index] ?? ""));
+    guess.timestampColumn = moment && (!ordered[0] || day) ? moment.name : ordered[0]?.name;
     dated = ordered;
     // Round LM-C5: Unix times ("1293715920") under a time-like name ("created_at", "event_time"); a number column
     // named otherwise (an order number of ten digits) is not taken for one.
@@ -126,7 +133,8 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
     const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !oldValueColumn(column.name));
-    const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
+    // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
+    const score = (column: ColumnProfile) => (hinted(column.name, ACTIVITY_HINT) ? 2 : hinted(column.name, RESOURCE_HINT) ? -2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;

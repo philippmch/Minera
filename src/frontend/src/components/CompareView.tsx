@@ -1,19 +1,27 @@
 import { useMemo, useState } from "react";
-import { OTHERS, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
+import { EVERY, everyGroup, LOGS, manyGroups, OTHERS, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
+import { combinedStandIn } from "../combined-log";
 import { comparisonSentences, comparisonTables, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
 import { setCompareChoice, useCompareChoice } from "../compare-choice";
+import { keepLog } from "../flat-cases";
 import { exportBaseName } from "../log-csv";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { overviewTables } from "../group-overview";
+import { shownLogName } from "../opened-log-file";
 import { pathWords, shareCell, shareText } from "../report";
 import type { MineraExport } from "../types";
 import { useWorkingHours } from "../working-hours";
+import { GroupOverviewPanel } from "./GroupOverviewPanel";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { LOG_FILE_ACCEPT } from "./ui";
 import { useComparison } from "./useComparison";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const counted = (value: number) => `${count(value)} case${value === 1 ? "" : "s"}`;
+/** Steps only the other log has that can be matched. */
+const SAME_STEPS = 12;
 /** Rows of a table before "Show all". */
 const SHOWN = 8;
 
@@ -24,7 +32,7 @@ function Options({ groups, leaveOut }: { groups: readonly CaseGroup[]; leaveOut?
 }
 
 /** Round LM-C66: two groups of cases side by side: how long they take, where the difference comes from, what each does. */
-export function CompareView({ data, filtered, wholeId, busy = false, onFilterCases, onShowReport }: {
+export function CompareView({ data, filtered, wholeId, busy = false, onFilterCases, onShowReport, onOpenOther }: {
   data: MineraExport;
   /** The cases shown are a filtered part of the log. */
   filtered: boolean;
@@ -32,17 +40,26 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
   busy?: boolean;
   onFilterCases?: (ids: string[], keep: boolean, text: string) => void;
   onShowReport?: () => void;
+  /** Round LM-C67: opens another log in place of this one and comes back here with the two compared. */
+  onOpenOther?: (file: File) => void;
 }) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready";
   const choice = useCompareChoice(), [working, setWorking] = useWorkingHours();
   const state = useComparison({ data, traces, ready, filtered, wholeId, choice });
-  const { groupings, picked, result, byFilter, canFilter, duration } = state;
+  const { groupings, picked, result, overview, joined, logs, byFilter, canFilter, duration } = state, byLog = picked?.grouping.id === LOGS;
   if (!ready) return <TraceLoadNote load={load} cases={data.trace_count} />;
   const choose = (next: Partial<CompareChoice>) => setCompareChoice({ ...choice, ...next });
-  const pickBy = (by: string) => setCompareChoice({ by, a: null, b: OTHERS, since: choice.since });
-  const now: CompareChoice = { by: byFilter ? "filter" : picked?.grouping.id ?? null, a: picked?.a.id ?? null, b: picked?.b?.id ?? OTHERS, since: choice.since };
+  // Several values are first shown side by side; one of them is then compared with the others.
+  const pickBy = (by: string) => { const item = groupings?.find((entry) => entry.id === by); setCompareChoice({ by, a: item && manyGroups(item) && (item.column || by === "resource") ? EVERY : null, b: OTHERS, since: choice.since }); };
+  const openOther = (files: File[]) => {
+    if (!files.length || !onOpenOther) return;
+    // The cases shown are what the other log is compared with; the whole of this one is kept by itself.
+    if (state.flat && wholeId) keepLog({ id: wholeId, name: shownLogName(data.dataset), table: state.flat, clock: state.clock, filtered });
+    onOpenOther(files.length > 1 ? combinedStandIn(files) : files[0]);
+  };
+  const now: CompareChoice = { by: byFilter ? "filter" : picked?.grouping.id ?? null, a: picked?.every ? EVERY : picked?.a.id ?? null, b: picked?.b?.id ?? OTHERS, since: choice.since, same: choice.same };
   const own = groupings?.filter((item) => !item.column) ?? [], columns = groupings?.filter((item) => item.column) ?? [];
-  const since = picked?.grouping.id === "start" && (picked.a.id === "since" || picked.a.id === "before") ? picked.a.name.words : null;
+  const since = picked?.grouping.id === "start" && !picked.every && (picked.a.id === "since" || picked.a.id === "before") ? picked.a.name.words : null;
   const optionOf = (item: Grouping) => <option key={item.id} value={item.id}>{item.label}</option>;
   return (
     <>
@@ -52,33 +69,69 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
             <select value={now.by ?? ""} disabled={!groupings && !canFilter} onChange={(event) => pickBy(event.target.value)}>
               {now.by === null && <option value="">…</option>}
               {canFilter && <option value="filter">The filters (cases shown and left out)</option>}
+              {logs && optionOf(logs)}
               {own.map(optionOf)}
               {columns.length > 0 && <optgroup label="Columns of the log">{columns.map(optionOf)}</optgroup>}
             </select></label>
           {picked && <>
             <label className="filters-field"><span className="filters-label">Compare</span>
-              <select value={picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: event.target.value === now.b ? OTHERS : now.b })}><Options groups={picked.grouping.groups} /></select></label>
-            <label className="filters-field"><span className="filters-label">With</span>
+              <select value={picked.every ? EVERY : picked.a.id} onChange={(event) => choose({ ...now, a: event.target.value, b: event.target.value === now.b ? byLog ? picked.a.id : OTHERS : now.b })}>
+                {manyGroups(picked.grouping) && <option value={EVERY}>{picked.grouping.id === "start" ? "Every period" : "Every one"}, side by side ({count(everyGroup(picked.grouping).length)})</option>}<Options groups={picked.grouping.groups} /></select></label>
+            {!picked.every && <label className="filters-field"><span className="filters-label">With</span>
               <select value={picked.b?.id ?? OTHERS} onChange={(event) => choose({ ...now, b: event.target.value })}>
-                <option value={OTHERS}>All other cases ({count(traces.length - (picked.a.cases ?? 0))})</option><Options groups={picked.grouping.groups} leaveOut={picked.a.id} /></select></label>
+                {!byLog && <option value={OTHERS}>All other cases ({count(traces.length - (picked.a.cases ?? 0))})</option>}<Options groups={picked.grouping.groups} leaveOut={picked.a.id} /></select></label>}
             {since !== null && <label className="filters-field"><span className="filters-label">Day that parts them</span>
               <input type="date" value={choice.since ?? sinceDay(picked)} onChange={(event) => { if (event.target.value) choose({ ...now, since: event.target.value }); }} /></label>}
           </>}
         </div>
         {filtered && !canFilter && <p className="filters-hint">The filters leave out no whole case, or the log was opened with them already set. To compare the cases shown with those left out, clear the filters and set them again.</p>}
-        {filtered && !byFilter && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
+        {filtered && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
+        {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
         <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
-        {result && <div className="query-actions">
-          {!byFilter && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
+        {(result || overview || onOpenOther) && <div className="query-actions">
+          {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
-          {onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
-          <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`} tables={() => comparisonTables(result.compared, result.names, state.schedule !== null)} />
+          {(result || overview) && onShowReport && <button type="button" className="btn-ghost" title="The report holds this comparison as a section, to print or open in Word" onClick={() => { setCompareChoice(now); onShowReport(); }}>Show in the report</button>}
+          {(result || overview) && <TableExport copy={false} label="the comparison" file={`${exportBaseName(data.dataset, false)} - comparison`}
+            tables={() => result ? comparisonTables(result.compared, result.names, state.schedule !== null) : overviewTables(overview!.value, overview!.label, state.schedule !== null)} />}
+          {onOpenOther && <label className={busy ? "btn-ghost compare-other disabled" : "btn-ghost compare-other"} title="Pick another log, such as last year's export of the same process. It opens in place of this one, and the two are compared here">
+            Compare with another log…<input type="file" className="visually-hidden" accept={LOG_FILE_ACCEPT} multiple disabled={busy} onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; openOther(files); }} /></label>}
         </div>}
       </section>
-      {result ? <Findings compared={result.compared} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
+      {joined && picked?.b && <JoinedNote names={[picked.a.name.short, picked.b.name.short]} joined={joined} same={choice.same ?? []} onSame={(same) => choose({ ...now, same })} />}
+      {overview ? <GroupOverviewPanel overview={overview.value} label={overview.label} byStart={picked?.grouping.id === "start"}
+          duration={duration} working={state.schedule !== null} onPick={(id) => choose({ ...now, a: id, b: OTHERS })} />
+        : result ? <Findings compared={result.compared} names={result.names} both={result.both} given={result.given} byDuration={result.byDuration} byStart={picked?.grouping.id === "start"} duration={duration} working={state.schedule !== null} />
         : state.pending ? <p className="empty-note" role="status">Comparing the cases…</p>
         : <p className="empty-note" role="status">{picked ? "One of the two groups has no case of its own. Pick another." : "There is nothing in this log to tell its cases apart by."}</p>}
     </>
+  );
+}
+
+/** Round LM-C67: the time each log covers, and what does not match between them. */
+function JoinedNote({ names, joined, same, onSame }: {
+  names: Pair<string>; joined: NonNullable<ReturnType<typeof useComparison>["joined"]>;
+  /** Steps read as one under two names, and to change them. */
+  same: readonly (readonly [string, string])[]; onSame: (same: readonly (readonly [string, string])[]) => void;
+}) {
+  const list = (steps: readonly string[]) => `${steps.slice(0, 6).map((step) => `“${step}”`).join(", ")}${steps.length > 6 ? ` and ${count(steps.length - 6)} more` : ""}`;
+  const { spans, only, shared, startsLeftOut } = joined;
+  return (
+    <section className="panel compare-logs reveal" aria-label="The two logs">
+      <ul>
+        {names.map((name, side) => <li key={side}><strong>{name}</strong>{spans[side] ? `: ${spans[side]}` : ""}{only[side].length ? `. Only here: ${list(only[side])}` : ""}</li>)}
+      </ul>
+      {only[0].length > 0 && only[1].length > 0 && <>
+        <p className="filters-hint">A step under another name in one of the logs counts as another step. Say which are the same:</p>
+        <div className="compare-same">{only[1].slice(0, SAME_STEPS).map((step) => <label key={step}><span>“{step}” is</span>
+          <select value="" aria-label={`“${step}” of ${names[1]} is the same step as`} onChange={(event) => { if (event.target.value) onSame([...same, [event.target.value, step]]); }}>
+            <option value="">a step of its own</option>{only[0].map((other) => <option key={other} value={other}>the same as “{other}”</option>)}</select></label>)}</div>
+      </>}
+      {same.length > 0 && <p className="compare-same-done">Read as one step: {same.map((pair, index) => <span key={index}>“{pair[0]}” and “{pair[1]}” <button type="button" className="link-button" aria-label={`Read “${pair[0]}” and “${pair[1]}” as two steps again`} onClick={() => onSame(same.filter((_, at) => at !== index))}>Undo</button></span>)}</p>}
+      {shared > 0 && <p className="filters-hint">{counted(shared)} {shared === 1 ? "has its id" : "have their ids"} in both logs, and {shared === 1 ? "counts" : "count"} in each.</p>}
+      {startsLeftOut !== null && <p className="filters-hint">Only “{names[startsLeftOut]}” knows when steps started, so both are read by when steps ended.</p>}
+      <p className="filters-hint">Cases still running where an export ends read shorter than they will be.</p>
+    </section>
   );
 }
 

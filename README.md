@@ -67,8 +67,9 @@ with the time in each status. `data/sample_event_log.csv` is a
 small order-to-cash sample to try first.
 
 **Report** puts the main findings on one page for Word or PDF, and **Compare**
-sets two groups of cases side by side (one customer group and the others, before
-and after a change) and says where the difference in time comes from.
+sets groups of cases side by side (one customer group and the others, every region
+at once, before and after a change, this year's export and last year's) and says
+where the difference in time comes from.
 
 <p align="center">
   <img src="docs/images/minera-start.png" alt="Minera's start screen with a drop zone for event logs, three sample logs and the tool catalogue" width="900">

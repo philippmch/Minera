@@ -107,8 +107,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     [ready, data, traces, working, logSpan?.[0], logSpan?.[1], filters.join("\n"), allCases, stoppedFiltered, map, mapNote], small);
   // Round LM-C66: the filtered cases beside the rest, or what the Compare view was set to.
   const choice = useCompareChoice();
-  const { result, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
-  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result } : null, [worked, pending, result]);
+  const { result, overview, pending } = useComparison({ data, traces, ready, filtered, wholeId, choice, lazy: true });
+  const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview } : null, [worked, pending, result, overview]);
   const sections = useMemo(() => findings ? reportSections(findings) : null, [findings]);
   const report = useMemo<Report | null>(() => findings && sections ? {
     title: title?.trim() || `${name}: process report`, about: reportAbout(findings, data.dataset, new Date()), notes,

@@ -5,6 +5,7 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
+import { overviewSentences, type GroupOverview } from "./group-overview";
 import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { waitWords } from "./attribute-breakdown";
@@ -50,7 +51,7 @@ export const REPORT_SECTIONS: readonly { id: ReportSectionId; title: string }[] 
   { id: "durations", title: "How long cases take" },
   { id: "waits", title: "Where the time goes" },
   { id: "differences", title: "Longer and shorter cases" },
-  { id: "comparison", title: "Two groups compared" },
+  { id: "comparison", title: "Groups of cases compared" },
   { id: "work", title: "Work over time" },
   { id: "steps", title: "Steps" },
   { id: "resources", title: "Who does the work" },
@@ -95,6 +96,8 @@ export interface ReportFindings {
   workNote: ReportText[] | null;
   /** Round LM-C66: the filtered cases beside the rest, or the two groups picked on the Compare view. */
   comparison?: ReportComparison | null;
+  /** Round LM-C67: or every group side by side, as the Compare view shows them. */
+  overview?: { value: GroupOverview; label: string } | null;
 }
 
 export interface ReportComparison { compared: Comparison; names: Pair<GroupName>; given: number | null; byDuration: boolean; }
@@ -285,6 +288,7 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   add("differences", differences);
 
   if (f.comparison) add("comparison", comparisonBlocks(f, f.comparison));
+  else if (f.overview) add("comparison", overviewBlocks(f, f.overview));
 
   if (f.workPictures.length) add("work", [
     ...(f.workNote ? [{ kind: "text" as const, text: f.workNote }] : []),
@@ -346,6 +350,31 @@ function comparisonBlocks(f: ReportFindings, { compared, names, given, byDuratio
       { kind: "table" as const, columns: [{ header: "Step" }, ...heads, { header: `Repeat it: ${names[0].short}`, right: true }, { header: `Repeat it: ${names[1].short}`, right: true }],
         rows: taken.map((item) => [steps[item.step], shareCell(item.cases[0], a.cases), shareCell(item.cases[1], b.cases), shareCell(item.again[0], a.cases), shareCell(item.again[1], b.cases)]) },
     ] : []),
+  ];
+}
+
+/** What Minera reads from every log, not a column's name (case-groups.ts). */
+const OWN_GROUPS: ReadonlySet<string> = new Set(["When they started", "The steps they take", "Who worked on them"]);
+/** Groups in the report's tables, and the times beside them. */
+const OVERVIEW_ROWS = 20, OVERVIEW_TIMES = 4;
+
+/** Every group side by side: how long its cases take, and the times the groups differ most at. */
+function overviewBlocks(f: ReportFindings, { value, label }: { value: GroupOverview; label: string }): ReportBlock[] {
+  const { duration } = f, time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
+  const rows = value.rows.slice(0, OVERVIEW_ROWS), times = value.times.slice(0, OVERVIEW_TIMES), left = value.rows.length + value.more - rows.length;
+  return [
+    { kind: "text", text: [`Groups of cases (${OWN_GROUPS.has(label) ? label.charAt(0).toLowerCase() + label.slice(1) : `by ${label}`}), each beside all the others.${f.workingHours ? ` Durations count working hours only (${f.workingHours}).` : ""}`] },
+    { kind: "list", items: overviewSentences(value, duration) },
+    { kind: "table", columns: [{ header: label }, { header: "Cases", right: true }, { header: "Half finish within", right: true }, { header: "Average", right: true }, { header: "Against the others", right: true }],
+      rows: [...rows.map((row) => [row.name.short, count(row.cases), time(row.median), time(row.mean), row.apart && Math.abs(row.gap) >= 60 ? `${row.gap > 0 ? "+" : "−"}${duration(Math.abs(row.gap))}` : "no notable difference"]),
+        ["All cases", count(value.all.cases), time(value.all.median), time(value.all.mean), ""]] },
+    ...(times.length ? [
+      { kind: "subheading" as const, text: "Where their time goes" },
+      { kind: "text" as const, small: true, text: [`What an average case of each spends at the ${times.length === 1 ? "time" : `${times.length} times`} the groups differ most at.`] },
+      { kind: "table" as const, columns: [{ header: label }, ...times.map((item) => ({ header: upper(timeWords(item, value.names)), right: true }))],
+        rows: rows.map((row) => [row.name.short, ...times.map((_, index) => time(row.perCase[index]))]) },
+    ] : []),
+    ...(left > 0 ? [{ kind: "text" as const, small: true, text: [`${count(left)} more groups are left out.`] }] : []),
   ];
 }
 

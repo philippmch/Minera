@@ -211,7 +211,7 @@ export const VIEWS: readonly ViewSpec[] = [
   { id: "timing", group: "discover", title: "Timing", summary: "Discover performance spectra, batches and temporal relations." },
   { id: "behavior", group: "discover", title: "Behavior", summary: "Temporal profiles, minimum self-distances and activity correlations." },
   { id: "conformance", group: "check", title: "Conformance", summary: "Replay and align the log against the mined or an imported model." },
-  { id: "compare", group: "analyze", title: "Compare", summary: "Two groups of cases side by side: how long they take, where the difference comes from, what each does." },
+  { id: "compare", group: "analyze", title: "Compare", summary: "Groups of cases, or two logs, side by side: how long they take, where the difference comes from, what each does." },
   { id: "resources", group: "analyze", title: "Resources", summary: "Social networks, roles and organizational mining." },
   { id: "clustering", group: "analyze", title: "Clustering", summary: "Cluster cases and test hypotheses on the clusters." },
   { id: "embeddings", group: "analyze", title: "Search and embeddings", summary: "Find similar cases and embed the log." },
