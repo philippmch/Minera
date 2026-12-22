@@ -11,6 +11,7 @@ import { diagnosticCsv } from "../model-diagnostics";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { PerformanceSpectrumView } from "./PerformanceSpectrum";
 import { Batches } from "./Batches";
+import { batchError } from "../batches-on-demand";
 import type { LookalikeSteps } from "../step-names";
 import { TimingOverview } from "./TimingOverview";
 import type { MapFilterRequest } from "./ProcessMap";
@@ -54,7 +55,7 @@ export function TimingDiscovery({data,available,mining,onFilter,onFilterCases,lo
         {fields.map(([key,label,placeholder])=><label key={key}>{label}<input value={String(form[key])} disabled={key==='start'&&!form.overrideStart} placeholder={placeholder} onChange={event=>change(key,event.target.value)}/></label>)}
         {family==='spectrum'?<label><input type="checkbox" checked={form.sort} onChange={event=>change('sort',event.target.checked)}/> Sort native spectrum events</label>:<label><input type="checkbox" checked={form.overrideStart} onChange={event=>change('overrideStart',event.target.checked)}/> Override batch start-time field</label>}
       </div><p>Blank fields retain native defaults. An enabled blank start-time override uses completion times for starts. Event identities require a table adapter.</p><button className="btn-ghost" onClick={()=>void discover()}>Run native timing discovery</button></Advanced></fieldset>
-      {pending&&<p role="status">{family==='spectrum'?'Drawing the spectrum…':'Looking for batches…'} <button className="btn-ghost" onClick={cancel}>Cancel timing discovery</button></p>}{error&&<div className="error-banner" role="alert">{/selected event has an invalid timestamp/.test(error)?'Some events of these steps have no readable time, so they cannot be placed on the spectrum. Check the timestamp field under Timing settings.':error}</div>}
+      {pending&&<p role="status">{family==='spectrum'?'Drawing the spectrum…':'Looking for batches…'} <button className="btn-ghost" onClick={cancel}>Cancel timing discovery</button></p>}{error&&<div className="error-banner" role="alert">{/selected event has an invalid timestamp/.test(error)?'Some events of these steps have no readable time, so they cannot be placed on the spectrum. Check the timestamp field under Timing settings.':family==='batches'?batchError(error):error}</div>}
     </section>
     {run&&<TimingInspection key={sequence.current} run={run}/>}
   </main>;

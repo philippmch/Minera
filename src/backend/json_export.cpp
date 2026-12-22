@@ -37,6 +37,7 @@
 #include <unordered_set>
 #include <utility>
 #include <variant>
+#include <string_view>
 #include <vector>
 
 #include "minera/version.hpp"
@@ -2149,9 +2150,16 @@ std::string_view move_type_name(AlignmentMoveType type) {
   return "sync";
 }
 
+// With `by_reference` (round MJ, the app's answer) each distinct move and each
+// distinct step is written once, under "move_list" and "step_list", and the
+// variants name them by position: "moves": [0, 3, ...] and "path": [0, 1, ...]
+// for "activities" and "activity_names". "optimal_alignments" is written only
+// where it holds more than the variant's own moves. The moves of 4,366 paths
+// were 125 MB written out, of 60 distinct moves.
 void write_alignments(std::ostream& out,
                       const AlignmentResult& alignments,
-                      const DirectlyFollowsGraph& graph) {
+                      const DirectlyFollowsGraph& graph,
+                      bool by_reference = false) {
   const auto variant_name = [](AlignmentVariant variant) {
     switch (variant) {
       case AlignmentVariant::kStateEquationAStar: return "state_equation_a_star";
@@ -2182,11 +2190,31 @@ void write_alignments(std::ostream& out,
     }
     out << '}';
   };
+  std::vector<const AlignmentMove*> move_list;
+  std::unordered_map<std::string_view, std::size_t> move_numbers[3];  // by type, then activity
   const auto write_moves = [&](const std::vector<AlignmentMove>& moves) {
     out << '[';
     for (std::size_t j = 0; j < moves.size(); ++j) {
-      write_move(moves[j]);
+      if (by_reference) {
+        const auto [known, added] =
+            move_numbers[static_cast<std::size_t>(moves[j].type)].emplace(moves[j].activity, move_list.size());
+        if (added) move_list.push_back(&moves[j]);
+        out << known->second;
+      } else {
+        write_move(moves[j]);
+      }
       out << (j + 1 < moves.size() ? ", " : "");
+    }
+    out << ']';
+  };
+  std::vector<std::string_view> step_list;
+  std::unordered_map<std::string_view, std::size_t> step_numbers;
+  const auto write_path = [&](const std::vector<std::string>& activities) {
+    out << "\"path\": [";
+    for (std::size_t j = 0; j < activities.size(); ++j) {
+      const auto [known, added] = step_numbers.emplace(activities[j], step_list.size());
+      if (added) step_list.push_back(activities[j]);
+      out << (j ? ", " : "") << known->second;
     }
     out << ']';
   };
@@ -2230,12 +2258,18 @@ void write_alignments(std::ostream& out,
     for (std::size_t i = 0; i < alignments.unaligned_variants.size(); ++i) {
       const auto& item = alignments.unaligned_variants[i];
       unaligned_traces += item.count;
-      out << (i ? ", " : "") << "{\"activity_names\": [";
-      for (std::size_t j = 0; j < item.activities.size(); ++j) {
-        if (j) out << ", ";
-        write_activity_label(out, item.activities[j]);
+      out << (i ? ", {" : "{");
+      if (by_reference) {
+        write_path(item.activities);
+      } else {
+        out << "\"activity_names\": [";
+        for (std::size_t j = 0; j < item.activities.size(); ++j) {
+          if (j) out << ", ";
+          write_activity_label(out, item.activities[j]);
+        }
+        out << ']';
       }
-      out << "], \"count\": " << item.count << ", \"time_limit_reached\": "
+      out << ", \"count\": " << item.count << ", \"time_limit_reached\": "
           << (item.time_limit_reached ? "true" : "false");
       if (item.total_time_reached) out << ", \"total_time_reached\": true";
       out << '}';
@@ -2254,19 +2288,25 @@ void write_alignments(std::ostream& out,
   const auto& variants = alignments.variants;
   for (std::size_t i = 0; i < variants.size(); ++i) {
     const auto& variant = variants[i];
-    out << "{\"activities\": [";
-    for (std::size_t j = 0; j < variant.activities.size(); ++j) {
-      const auto id = graph.activity_id(variant.activities[j]);
-      if (id) out << *id;
-      else out << "null";
-      out << (j + 1 < variant.activities.size() ? ", " : "");
+    out << '{';
+    if (by_reference) {
+      write_path(variant.activities);
+    } else {
+      out << "\"activities\": [";
+      for (std::size_t j = 0; j < variant.activities.size(); ++j) {
+        const auto id = graph.activity_id(variant.activities[j]);
+        if (id) out << *id;
+        else out << "null";
+        out << (j + 1 < variant.activities.size() ? ", " : "");
+      }
+      out << "], \"activity_names\": [";
+      for (std::size_t j = 0; j < variant.activities.size(); ++j) {
+        write_activity_label(out, variant.activities[j]);
+        out << (j + 1 < variant.activities.size() ? ", " : "");
+      }
+      out << ']';
     }
-    out << "], \"activity_names\": [";
-    for (std::size_t j = 0; j < variant.activities.size(); ++j) {
-      write_activity_label(out, variant.activities[j]);
-      out << (j + 1 < variant.activities.size() ? ", " : "");
-    }
-    out << "], \"count\": " << variant.count << ", \"cost\": " << variant.cost
+    out << ", \"count\": " << variant.count << ", \"cost\": " << variant.cost
         << ", \"fitness\": ";
     write_round_trip_double(out, variant.fitness);
     out << ", \"diagnostics\": {\"visited_states\": "
@@ -2278,12 +2318,22 @@ void write_alignments(std::ostream& out,
         << ", \"num_visited_markings\": " << variant.diagnostics.num_visited_markings
         << "}, \"moves\": ";
     write_moves(variant.moves);
-    out << ", \"optimal_alignments\": [";
-    for (std::size_t k = 0; k < variant.optimal_alignments.size(); ++k) {
-      write_moves(variant.optimal_alignments[k]);
-      if (k + 1 < variant.optimal_alignments.size()) out << ", ";
+    const auto same_moves = [](const std::vector<AlignmentMove>& left, const std::vector<AlignmentMove>& right) {
+      return std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                        [](const AlignmentMove& a, const AlignmentMove& b) {
+                          return a.type == b.type && a.activity == b.activity;
+                        });
+    };
+    if (!by_reference || variant.optimal_alignments.size() != 1 ||
+        !same_moves(variant.optimal_alignments.front(), variant.moves)) {
+      out << ", \"optimal_alignments\": [";
+      for (std::size_t k = 0; k < variant.optimal_alignments.size(); ++k) {
+        write_moves(variant.optimal_alignments[k]);
+        if (k + 1 < variant.optimal_alignments.size()) out << ", ";
+      }
+      out << ']';
     }
-    out << "]}" << (i + 1 < variants.size() ? ", " : "");
+    out << '}' << (i + 1 < variants.size() ? ", " : "");
   }
   out << "], \"activity_deviations\": [";
   // The log-level aggregate of the moves above: which activities the model
@@ -2302,7 +2352,26 @@ void write_alignments(std::ostream& out,
         << ", \"model_moves\": " << entry.model_moves << '}'
         << (i + 1 < deviations.size() ? ", " : "");
   }
-  out << "]}";
+  out << ']';
+  if (by_reference) {
+    out << ", \"move_list\": [";
+    for (std::size_t i = 0; i < move_list.size(); ++i) {
+      if (i) out << ", ";
+      write_move(*move_list[i]);
+    }
+    out << "], \"step_list\": [";
+    for (std::size_t i = 0; i < step_list.size(); ++i) {
+      const auto id = graph.activity_id(step_list[i]);
+      out << (i ? ", " : "") << "{\"activity\": ";
+      if (id) out << *id;
+      else out << "null";
+      out << ", \"activity_name\": ";
+      write_activity_label(out, step_list[i]);
+      out << '}';
+    }
+    out << ']';
+  }
+  out << '}';
 }
 
 // Serializes the log↔model footprint (directly-follows relation) comparison:
@@ -5845,6 +5914,89 @@ std::string alignment_json(const AlignmentResult& alignment,
   std::ostringstream out;
   out.precision(float_precision);
   write_alignments(out, alignment, graph);
+  return out.str();
+}
+
+std::string batch_discovery_json(const BatchDiscovery& discovery) {
+  std::string out;
+  const auto number = [&](auto value) {
+    if constexpr (std::is_floating_point_v<decltype(value)>)
+      if (!std::isfinite(value)) { out += "null"; return; }
+    char text[32];
+    out.append(text, std::to_chars(text, text + sizeof text, value).ptr);
+  };
+  const auto string = [&](std::string_view value) {
+    std::ostringstream text;
+    write_json_string(text, value);
+    out += text.str();
+  };
+  std::vector<std::string_view> cases;
+  std::unordered_map<std::string_view, std::size_t> case_index;
+  out += "{\"groups\":[";
+  for (std::size_t i = 0; i < discovery.groups.size(); ++i) {
+    const auto& group = discovery.groups[i];
+    out += i ? ",{\"activity_label\":" : "{\"activity_label\":";
+    string(group.activity);
+    out += ",\"resource\":";
+    if (group.resource_is_null) out += "null";
+    else string(group.resource);
+    out += ",\"event_count\":";
+    number(group.event_count);
+    out += ",\"batch_count\":";
+    number(group.batch_count);
+    out += ",\"batches\":[";
+    for (std::size_t j = 0; j < group.batches.size(); ++j) {
+      const auto& batch = group.batches[j];
+      out += j ? ",{\"type\":" : "{\"type\":";
+      string(batch_type_name(batch.type));
+      out += ",\"start\":";
+      number(batch.start);
+      out += ",\"complete\":";
+      number(batch.complete);
+      out += ",\"events\":[";
+      for (std::size_t k = 0; k < batch.events.size(); ++k) {
+        const auto& event = batch.events[k];
+        const auto [at, added] = case_index.try_emplace(event.case_id, cases.size());
+        if (added) cases.push_back(event.case_id);
+        if (k) out += ',';
+        number(event.start);
+        out += ',';
+        number(event.complete);
+        out += ',';
+        number(at->second);
+        out += ',';
+        number(event.trace_index);
+        out += ',';
+        number(event.event_index);
+      }
+      out += "]}";
+    }
+    out += "]}";
+  }
+  out += "],\"cases\":[";
+  for (std::size_t i = 0; i < cases.size(); ++i) {
+    if (i) out += ',';
+    string(cases[i]);
+  }
+  out += "],\"variant\":";
+  string(batch_variant_name(discovery.variant));
+  for (const auto& [name, value] : {std::pair{"activity_attribute", &discovery.options.activity_attribute},
+                                    std::pair{"resource_attribute", &discovery.options.resource_attribute},
+                                    std::pair{"timestamp_attribute", &discovery.options.timestamp_attribute},
+                                    std::pair{"case_id_attribute", &discovery.options.case_id_attribute},
+                                    std::pair{"start_timestamp_attribute", &discovery.options.start_timestamp_attribute},
+                                    std::pair{"event_id_attribute", &discovery.options.event_id_attribute}}) {
+    out += std::string(",\"") + name + "\":";
+    string(*value);
+  }
+  out += '}';
+  return out;
+}
+
+std::string alignment_reference_json(const AlignmentResult& alignment,
+                                     const DirectlyFollowsGraph& graph) {
+  std::ostringstream out;
+  write_alignments(out, alignment, graph, true);
   return out.str();
 }
 

@@ -16,6 +16,7 @@
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 
@@ -750,6 +751,69 @@ void merge_in_time_order(IntervalList& intervals, double distance,
   intervals.order = std::move(merged);
 }
 
+// The same batches as heapified_intervals + merge_in_time_order, for a group
+// whose set order decides nothing (round MJ). One sweep only ever grows the
+// last batch, so a batch is its bounds and member rows, and a repeated event
+// is one the batch already holds; no set is kept per event.
+struct TimedBatch {
+  double start = 0.0;
+  double end = 0.0;
+  std::vector<std::size_t> members;
+};
+
+std::vector<TimedBatch> batches_in_time_order(const std::vector<IndexedEvent>& values,
+                                              const std::vector<std::size_t>& rows, double distance,
+                                              const std::vector<std::uint32_t>& identities) {
+  if (rows.size() > std::numeric_limits<std::uint32_t>::max() / 2)
+    throw std::invalid_argument("batches: too many events in one activity and resource group");
+  struct Item {
+    double start, end;
+    std::size_t row;
+  };
+  std::vector<Item> items;
+  items.reserve(rows.size());
+  for (const auto row : rows) items.push_back({values[row].event.start, values[row].event.complete, row});
+  // heapq.heapify, which decides the order events with the same bounds meet
+  // in: sets of one event are never proper subsets of each other.
+  const auto less = [](const Item& left, const Item& right) {
+    return left.start != right.start ? left.start < right.start : left.end != right.end && left.end < right.end;
+  };
+  for (auto index = items.size() / 2; index > 0; --index) {
+    auto position = index - 1;
+    const auto start = position;
+    const auto item = items[position];
+    for (auto child = 2 * position + 1; child < items.size(); child = 2 * position + 1) {
+      if (child + 1 < items.size() && !less(items[child], items[child + 1])) ++child;
+      items[position] = items[child];
+      position = child;
+    }
+    for (; position > start; position = (position - 1) / 2) {
+      if (!less(item, items[(position - 1) / 2])) break;
+      items[position] = items[(position - 1) / 2];
+    }
+    items[position] = item;
+  }
+  const auto key = [](double value) { return std::make_pair(std::isnan(value), std::isnan(value) ? 0.0 : value); };
+  std::stable_sort(items.begin(), items.end(), [&](const Item& a, const Item& b) {
+    if (const auto left = key(a.start), right = key(b.start); left != right) return left < right;
+    return key(a.end) < key(b.end);
+  });
+  std::vector<TimedBatch> out;
+  std::unordered_set<std::uint32_t> held;  // of the last batch, once it has a second event
+  for (const auto& item : items) {
+    if (!out.empty() && (item.start < out.back().end || item.start - out.back().end <= distance)) {
+      auto& last = out.back();
+      if (last.members.size() == 1) held = {identities[last.members.front()]};
+      if (held.insert(identities[item.row]).second) last.members.push_back(item.row);
+      last.start = std::min(last.start, item.start);
+      last.end = std::max(last.end, item.end);
+      continue;
+    }
+    out.push_back({item.start, item.end, {item.row}});
+  }
+  return out;
+}
+
 // The reference's min() and max() of the sorted events' starts and ends,
 // compared with ==: Python's min keeps its first item unless a later one is
 // smaller (max: larger), so a NaN bound is kept when it comes first and
@@ -845,13 +909,6 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
   // Group by (activity, resource) as pandas does (python::groupby): labels
   // are the first equal value in each column, groups are ordered by key, and
   // int labels in a level with floats can become floats.
-  std::vector<std::vector<ScalarValue>> keys;
-  keys.reserve(values.size());
-  bool nulls = false;
-  for (const auto& value : values) {
-    keys.push_back({value.activity_value, value.resource_is_null ? python::none() : value.resource_value});
-    nulls = nulls || value.resource_is_null;
-  }
   std::vector<python::Group> groups;
   if (!include_event_id) {
     // The log variant (an EventLog's events, no event ids) groups the
@@ -874,6 +931,13 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
       groups[it->second].rows.push_back(row);
     }
   } else {
+    std::vector<std::vector<ScalarValue>> keys;
+    keys.reserve(values.size());
+    bool nulls = false;
+    for (const auto& value : values) {
+      keys.push_back({value.activity_value, value.resource_is_null ? python::none() : value.resource_value});
+      nulls = nulls || value.resource_is_null;
+    }
     try {
       groups = python::groupby(keys, nulls);
     } catch (const python::TypeError& error) {
@@ -914,7 +978,25 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
   };
   std::vector<KeyedGroup> result;
   for (const auto& group : groups) {
-    auto intervals = heapified_intervals(values, group.rows, identities);
+    std::vector<Batch> batches;
+    const auto keep = [&](std::vector<std::size_t>& ordered, double start, double end) {
+      python::sort(ordered, [&](std::size_t left, std::size_t right) {
+        return compare_events(values[left], left, values[right], right, include_event_id) < 0;
+      });
+      Batch batch;
+      batch.events.reserve(ordered.size());
+      for (const auto member : ordered) batch.events.push_back(values[member].event);
+      batch.start = start;
+      batch.complete = end;
+      batch.type = classify(batch.events);
+      batches.push_back(std::move(batch));
+    };
+    const bool timed = options.time_ordered && !set_order_matters(values, group.rows);
+    if (timed) {
+      for (auto& batch : batches_in_time_order(values, group.rows, options.merge_distance_seconds, identities))
+        if (batch.members.size() >= options.min_batch_size) keep(batch.members, batch.start, batch.end);
+    }
+    auto intervals = timed ? IntervalList{} : heapified_intervals(values, group.rows, identities);
     if (options.time_ordered) {
       merge_in_time_order(intervals, options.merge_distance_seconds, identities);
     } else {
@@ -922,7 +1004,6 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
       merge_near(intervals, options.merge_distance_seconds, identities);
     }
 
-    std::vector<Batch> batches;
     for (const auto handle : intervals.order) {
       const auto& interval = intervals.pool[handle];
       // An interval's events are a set, so repeated events count once and
@@ -937,15 +1018,7 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
         for (const auto& slot : interval.table.slots)
           if (slot) ordered.push_back(slot->member);
       }
-      python::sort(ordered, [&](std::size_t left, std::size_t right) {
-        return compare_events(values[left], left, values[right], right, include_event_id) < 0;
-      });
-      Batch batch;
-      for (const auto member : ordered) batch.events.push_back(values[member].event);
-      batch.start = interval.start;
-      batch.complete = interval.end;
-      batch.type = classify(batch.events);
-      batches.push_back(std::move(batch));
+      keep(ordered, interval.start, interval.end);
     }
     if (batches.empty()) continue;
     // Batches are listed by start; the reference lists them per type in its

@@ -321,6 +321,17 @@ void write_analysis_json(std::ostream& out,
 [[nodiscard]] std::string alignment_json(const AlignmentResult& alignment,
                                          const DirectlyFollowsGraph& graph,
                                          int float_precision);
+// The same alignment with its moves and steps named by position in
+// "move_list" and "step_list" (the server's by_reference=true).
+[[nodiscard]] std::string alignment_reference_json(const AlignmentResult& alignment,
+                                                   const DirectlyFollowsGraph& graph);
+
+// The analysis' "batch_discovery" section in short form (/api/discover-timing's
+// batches_only=true): a group names its activity by "activity_label" alone,
+// and a batch's "events" are five numbers each (start, complete, position in
+// "cases", trace index, event index). The event ids of the table variants are
+// not in it.
+[[nodiscard]] std::string batch_discovery_json(const BatchDiscovery& discovery);
 
 // Serializes the conformance of an imported (user-supplied) model for the
 // server's model-checking endpoint: `model` holds the same object written per

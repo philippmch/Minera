@@ -10602,7 +10602,7 @@ void handle_timing_discovery(const httplib::Request& request,
     const auto family = request.get_param_value("family");
     if (family != "spectrum" && family != "batches") throw std::invalid_argument("timing discovery family expects spectrum or batches");
     static const std::set<std::string> spectrum_fields = {"spectrum_activities", "spectrum_variant", "spectrum_sample_size", "spectrum_sort_log", "spectrum_activity_key", "spectrum_timestamp_key", "spectrum_case_id_key", "spectrum_only"};
-    static const std::set<std::string> batch_fields = {"batch_variant", "batch_merge_distance_seconds", "batch_min_size", "batch_start_timestamp_attribute", "batch_activity_attribute", "batch_resource_attribute", "batch_timestamp_attribute", "batch_case_id_attribute", "batch_event_id_attribute"};
+    static const std::set<std::string> batch_fields = {"batch_variant", "batch_merge_distance_seconds", "batch_min_size", "batch_start_timestamp_attribute", "batch_activity_attribute", "batch_resource_attribute", "batch_timestamp_attribute", "batch_case_id_attribute", "batch_event_id_attribute", "batch_time_order", "batches_only"};
     const auto& fields = family == "spectrum" ? spectrum_fields : batch_fields;
     for (const auto& [key, value] : request.params) {
       (void)value;
@@ -10620,6 +10620,16 @@ void handle_timing_discovery(const httplib::Request& request,
       if (value != "true" && value != "false") throw std::invalid_argument("spectrum_only expects true or false");
       spectrum_only = value == "true";
     }
+    // Round MJ: "Find batches" looks for them on the opened log, filters
+    // applied, as /api/mine's batches=true does; with batches_only=true the
+    // answer is that section alone, so a big log is not mined once more for
+    // it (BPIC 2017: 22 s).
+    bool batches_only = false;
+    if (request.has_param("batches_only")) {
+      const auto value = request.get_param_value("batches_only");
+      if (value != "true" && value != "false") throw std::invalid_argument("batches_only expects true or false");
+      batches_only = value == "true";
+    }
     const auto lookup = [&](std::string_view name) { if (name == "batches" && family == "batches") return std::string("true"); return request.has_param(std::string(name)) ? request.get_param_value(std::string(name)) : std::string{}; };
     const auto present = [&](std::string_view name) { return (name == "batches" && family == "batches") || request.has_param(std::string(name)); };
     auto params = minera::parse_mine_params(lookup, present);
@@ -10629,6 +10639,16 @@ void handle_timing_discovery(const httplib::Request& request,
           params.spectrum.variant == minera::PerformanceSpectrumVariant::kLazyframe ||
           params.spectrum.variant == minera::PerformanceSpectrumVariant::kLazyframeDisconnected
         : params.batch_options.variant != minera::BatchDiscoveryVariant::kLog;
+    if (batches_only) {
+      if (params.batch_options.variant != minera::BatchDiscoveryVariant::kLog)
+        throw std::invalid_argument("batches_only expects the log variant");
+      const auto& log = require_prepared_log(*session);
+      const auto batches = discover_selected_batches(log, params.batch_options);
+      response.set_content("{\"family\":\"TIMING_DISCOVERY\",\"method\":\"batches\",\"source_id\":" +
+          minera::embedding_runtime::detail::escape_json(std::to_string(session->query_source_id)) +
+          ",\"batch_discovery\":" + minera::batch_discovery_json(batches) + '}', "application/json");
+      return;
+    }
     overlay_cached_source_selectors(request, *session, params, flat_timing);
     auto graph = session->log_ready && !spectrum_only ? minera::discover_directly_follows_graph(require_prepared_log(*session)) : minera::DirectlyFollowsGraph{};
     std::optional<minera::PerformanceSpectrum> spectrum;
@@ -15237,6 +15257,15 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
         throw std::invalid_argument("skip_unaligned: expected true or false");
       options.skip_unaligned_variants = value == "true";
     }
+    // The app reads the moves by reference (round MJ): 125 MB of moves on
+    // BPIC 2012 are 60 distinct ones.
+    bool by_reference = false;
+    if (audited_has_param(request, "by_reference")) {
+      const auto value = audited_param_value(request, "by_reference");
+      if (value != "true" && value != "false")
+        throw std::invalid_argument("by_reference: expected true or false");
+      by_reference = value == "true";
+    }
     // A supplied model aligns with the reference's public default variant
     // (state-equation A*) unless alignment_variant chose another.
     if (miner == "imported" && !present("alignment_variant"))
@@ -15355,7 +15384,8 @@ void handle_align(const httplib::Request& request, httplib::Response& response) 
     auto graph = session->graph;
     register_activity_selector_values(graph, *alignment_log,
                                       options.activity_attribute);
-    response.set_content(minera::alignment_json(alignment, graph),
+    response.set_content(by_reference ? minera::alignment_reference_json(alignment, graph)
+                                      : minera::alignment_json(alignment, graph),
                          "application/json");
   } catch (const std::exception& error) {
     response.status = 400;

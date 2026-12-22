@@ -1,3 +1,4 @@
+import { expandAlignmentReferences } from "./alignment-references";
 import {appendNativeMultipartField} from "./native-multipart";
 import {hasExactFilters,exactFilterFields,appendExactFilterFiles,readExactFilterResponse,OwnedExactFilterResult,type ExactFilterControls} from "./exact-filter-controls";
 import {hasExactKnowledge,exactKnowledgeQuery,requestExactKnowledge,type ExactKnowledgeRequest,type ExactKnowledgeEnvelope,type KnowledgeRequest} from "./exact-knowledge";
@@ -2142,6 +2143,7 @@ export function alignmentQuery(options: AlignmentOptions = {}): string {
   add("sync_cost", options.sync_cost);
   if (options.skip_unaligned !== undefined) add("skip_unaligned", options.skip_unaligned);
   add("progress_id", options.progress_id);
+  add("by_reference", options.by_reference);
   if (options.activity_attribute !== undefined) {
     const value = options.activity_attribute.trim();
     if (!value) throw new Error("activity_attribute must not be empty");
@@ -2179,6 +2181,7 @@ export async function alignModel(miner: string, options: AlignmentOptions = {}, 
   if (parsed === null || typeof parsed !== "object" || !("computed" in parsed)) {
     throw new Error("the Minera backend returned an invalid alignment");
   }
+  expandAlignmentReferences(parsed);
   return parsed as Alignments;
 }
 

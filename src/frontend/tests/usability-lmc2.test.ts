@@ -124,7 +124,7 @@ describe("batches on the Timeline (round LM-C2)", () => {
   const batch = (start: number, complete: number, cases: string[]) => ({ type: "concurrent" as const, start, complete,
     events: cases.map((case_id, i) => ({ start: start + i, complete: start + i, case_id, trace_index: i, event_index: 0 })) });
   it("offers to look for batches instead of pointing at a setting", () => {
-    const html = renderToStaticMarkup(createElement(Batches, { data, onFind: () => undefined }));
+    const html = renderToStaticMarkup(createElement(Batches, { data, sourceId: "1" }));
     expect(html).toContain("Find batches");
     expect(html).not.toContain("Enable batch discovery");
   });

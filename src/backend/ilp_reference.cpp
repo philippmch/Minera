@@ -1,10 +1,13 @@
 #include "minera/ilp_reference.hpp"
 
 #include "minera/cancellation.hpp"
+#include "parallel_parts.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <optional>
@@ -503,6 +506,110 @@ LpResult solve_pair(const RegionModel& model, const std::vector<double>& lo,
   return solve_generated(model.objective, model.final_rows, model.prefix_rows, lo, hi, cancelled);
 }
 
+// The region LPs of a log with many distinct prefixes (round MJ). BPIC 2017
+// has a row for each of its 200,000 prefixes, and a dual tableau of them all
+// is rewritten at every pivot: minutes for one net. Nearly all rows hold at
+// the optimum without being asked for, so the LP is solved with a few of
+// them, and those its point breaks are added until it breaks none. That point
+// is optimal for the whole LP as well. Of several optima (the contract above
+// allows any) it then takes one with the least arcs, so pairs with the same
+// optimum share a place and the net stays readable.
+class ManyRowRegions {
+ public:
+  // Rows x variables past which the regions are solved this way. Below it
+  // (Sepsis 150,000, half a second) the whole LP stays the quicker to trust.
+  static constexpr std::size_t kManyCells = 400'000;
+  static bool worth_it(const RegionModel& model) {
+    return (model.final_rows.size() + model.prefix_rows.size()) * model.objective.size() > kManyCells;
+  }
+
+  explicit ManyRowRegions(const RegionModel& model) : model_(model) {
+    const auto add = [&](const LpRow& row) {
+      double size = 1;
+      for (std::size_t j = 0; j < row.a.size(); ++j) {
+        if (row.a[j] == 0) continue;
+        entries_.push_back({static_cast<std::uint32_t>(j), row.a[j]});
+        size += std::abs(row.a[j]);
+      }
+      ends_.push_back(entries_.size());
+      sizes_.push_back(size);
+    };
+    ends_.reserve(count());
+    for (const auto& row : model.final_rows) add(row);
+    for (const auto& row : model.prefix_rows) add(row);
+  }
+
+  // The rows the solve ended with are left in `active`, a start for the next
+  // pair's. nullopt when a solve does not check out.
+  std::optional<LpResult> solve(const std::vector<double>& lo, const std::vector<double>& hi,
+                                std::vector<std::size_t>& active, const std::function<bool()>* cancelled) const {
+    const auto& objective = model_.objective;
+    const auto best = minimize(objective, nullptr, lo, hi, active, cancelled);
+    if (!best || best->status != LpStatus::kOptimal) return best;
+    double largest = 1;
+    for (const double c : objective) largest = std::max(largest, std::abs(c));
+    LpRow as_good{objective, Sense::kLe, best->value / largest};
+    for (double& c : as_good.a) c /= largest;
+    as_good.b += 1e-9 * std::max(1.0, std::abs(as_good.b));
+    auto fewest = minimize(std::vector<double>(objective.size(), 1.0), &as_good, lo, hi, active, cancelled);
+    if (!fewest || fewest->status != LpStatus::kOptimal) return best;
+    return fewest;
+  }
+
+ private:
+  std::optional<LpResult> minimize(const std::vector<double>& objective, const LpRow* also,
+                                   const std::vector<double>& lo, const std::vector<double>& hi,
+                                   std::vector<std::size_t>& active, const std::function<bool()>* cancelled) const {
+    std::vector<char> used(count(), 0);
+    std::vector<LpRow> rows;
+    if (also) rows.push_back(*also);
+    for (const std::size_t r : active) {
+      used[r] = 1;
+      rows.push_back(row(r));
+    }
+    std::vector<std::pair<double, std::size_t>> broken;
+    for (;;) {
+      if (cancelled) throw_if_cancelled(*cancelled, "ILP discovery was cancelled");
+      auto result = solve_through_dual(objective, rows, lo, hi, cancelled);
+      if (!result || result->status != LpStatus::kOptimal) return result;
+      broken.clear();
+      for (std::size_t r = 0, first = 0; r < ends_.size(); first = ends_[r], ++r) {
+        double value = 0;
+        for (std::size_t e = first; e < ends_[r]; ++e) value += entries_[e].second * result->x[entries_[e].first];
+        const double off = (r < model_.final_rows.size() ? std::abs(value) : -value) / sizes_[r];
+        if (off <= kTolerance) continue;
+        // Asked for and still broken: beyond what the solve can keep to.
+        if (used[r]) {
+          if (off > 1e-6) return std::nullopt;
+          continue;
+        }
+        broken.emplace_back(-off, r);
+      }
+      if (broken.empty()) return result;
+      const auto added = std::min(broken.size(), 2 * objective.size());
+      std::partial_sort(broken.begin(), broken.begin() + static_cast<std::ptrdiff_t>(added), broken.end());
+      for (std::size_t k = 0; k < added; ++k) {
+        const std::size_t r = broken[k].second;
+        used[r] = 1;
+        active.push_back(r);
+        rows.push_back(row(r));
+      }
+    }
+  }
+
+  static constexpr double kTolerance = 1e-9;
+
+  std::size_t count() const { return model_.final_rows.size() + model_.prefix_rows.size(); }
+  const LpRow& row(std::size_t r) const {
+    return r < model_.final_rows.size() ? model_.final_rows[r] : model_.prefix_rows[r - model_.final_rows.size()];
+  }
+
+  const RegionModel& model_;
+  std::vector<std::pair<std::uint32_t, double>> entries_;  // the rows' coefficients, one after another
+  std::vector<std::size_t> ends_;
+  std::vector<double> sizes_;  // 1 + the sum of a row's magnitudes
+};
+
 std::pair<std::vector<double>, std::vector<double>> pair_bounds(const RegionModel& model,
                                                                std::size_t producer,
                                                                std::size_t consumer) {
@@ -710,13 +817,38 @@ ReferenceIlpNet reference_ilp_net(const std::vector<std::vector<std::string>>& t
   net.places.push_back({"source", {}, {options.artificial_start_activity}, 1, 0});
   net.places.push_back({"sink", {options.artificial_end_activity}, {}, 0, 1});
 
-  std::set<std::pair<std::set<std::string>, std::set<std::string>>> found;
-  for (const auto& [producer, consumer] : pairs) {
-    const std::size_t a = activity_index(model, producer);
-    const std::size_t b = activity_index(model, consumer);
+  std::vector<LpResult> regions(pairs.size());
+  const auto solve_region = [&](std::size_t k, const std::function<bool()>& cancelled, const auto& solve) {
+    const std::size_t a = activity_index(model, pairs[k].first);
+    const std::size_t b = activity_index(model, pairs[k].second);
     const auto [lo, hi] = pair_bounds(model, a, b);
-    throw_if_cancelled(options.cancelled, "ILP discovery was cancelled");
-    const auto result = solve_pair(model, lo, hi, &options.cancelled);
+    throw_if_cancelled(cancelled, "ILP discovery was cancelled");
+    regions[k] = solve(lo, hi, cancelled);
+  };
+  if (!pairs.empty() && ManyRowRegions::worth_it(model)) {
+    const ManyRowRegions many(model);
+    std::vector<std::size_t> first_rows;  // what the first pair needed; every other pair starts with them
+    const auto solve = [&](std::size_t k, const std::function<bool()>& cancelled, std::vector<std::size_t> rows) {
+      solve_region(k, cancelled, [&](const auto& lo, const auto& hi, const auto& poll) {
+        auto solved = many.solve(lo, hi, rows, &poll);
+        return solved ? *solved : solve_pair(model, lo, hi, &poll);
+      });
+      return rows;
+    };
+    first_rows = solve(0, options.cancelled, {});
+    detail::in_parallel_parts_polled(pairs.size() - 1, 1, options.cancelled,
+                                     [&](std::size_t begin, std::size_t end, const std::function<bool()>& cancelled) {
+                                       for (std::size_t k = begin; k < end; ++k) solve(k + 1, cancelled, first_rows);
+                                     });
+  } else {
+    for (std::size_t k = 0; k < pairs.size(); ++k)
+      solve_region(k, options.cancelled, [&](const auto& lo, const auto& hi, const auto& poll) {
+        return solve_pair(model, lo, hi, &poll);
+      });
+  }
+
+  std::set<std::pair<std::set<std::string>, std::set<std::string>>> found;
+  for (const auto& result : regions) {
     if (result.status != LpStatus::kOptimal) continue;
     auto place = round_place(model, result.x);
     if (!found.insert(place).second) continue;

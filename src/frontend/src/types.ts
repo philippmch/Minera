@@ -3297,6 +3297,8 @@ export interface AlignmentOptions {
    * many cases are aligned while it waits. Not part of what is computed.
    */
   progress_id?: string;
+  /** Moves and steps named by position in the answer (alignment-references.ts); alignModel puts them back. */
+  by_reference?: boolean;
 }
 
 export const DEFAULT_ALIGNMENT_OPTIONS: Required<Pick<AlignmentOptions, "variant" | "cost_profile">> = {

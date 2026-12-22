@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { batchesOf, findBatches, NO_PEOPLE } from "../batches-on-demand";
 import { farDates } from "../far-dates";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { CaseLink } from "./CaseLink";
@@ -166,32 +167,63 @@ function BatchGroups({ analysis, data, clock }: { analysis: BatchDiscoveryExport
   );
 }
 
-export function Batches({ data, onFind, busy }: { data: MineraExport; onFind?: () => void; busy?: boolean }) {
-  const found: BatchDiscoveryExport | undefined = data.batch_discovery;
+/**
+ * `sourceId` names the log the backend holds, which the button looks through;
+ * `wanted` says the reader asked for this log's batches before, so a view of
+ * it with other filters looks for them without being asked again.
+ */
+export function Batches({ data, sourceId, wanted, onFind, busy }: { data: MineraExport; sourceId?: string; wanted?: boolean; onFind?: () => void; busy?: boolean }) {
+  const [run, setRun] = useState<{ data: MineraExport; error?: string } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const found = batchesOf(data), looking = run?.data === data && !run.error && !found;
+  const error = run?.data === data ? run.error : undefined;
+  const find = () => {
+    if (!sourceId) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setRun({ data });
+    findBatches(data, sourceId, controller.signal).then(
+      () => { if (request.current === controller) setRun(null); },
+      (cause: unknown) => { if (request.current === controller) setRun({ data, error: cause instanceof Error ? cause.message : String(cause) }); },
+    );
+  };
+  useEffect(() => {
+    if (wanted && !found && !busy) find();
+    return () => { request.current?.abort(); request.current = null; };
+    // Once per view of the log.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, busy]);
   // Not loaded for this (the Timeline's other charts have them); without the cases every batch is listed.
   const traces = loadedTraces(useTraces(data, false));
   const kept = useMemo(() => { const far = found && traces.length ? farDates(traces) : null; return found && far ? nearBatches(found, far.within) : null; }, [found, traces]);
-  const analysis = kept?.analysis ?? found, left = kept?.left ?? 0;
+  const all = kept?.analysis ?? found, left = kept?.left ?? 0;
+  // Round MJ: events that name no person are not one person's work (BPIC 2012 without its resources: 17,095 "batches").
+  // A batch analysis set up in Filters & miner settings still lists them.
+  const unnamed = data.batch_discovery || !all ? 0 : all.groups.filter((group) => !group.resource?.trim()).reduce((sum, group) => sum + group.batch_count, 0);
+  const analysis = all && unnamed ? { ...all, groups: all.groups.filter((group) => group.resource?.trim()) } : all;
   // The log's own clock, from its times' offsets (round LM-C3).
   const clock = useMemo(() => dataClock(data), [data]);
   return (
     <section className="panel reveal batches-panel">
       <div className="panel-head">
         <h2>Batches</h2>
-        {analysis && <span className="panel-meta">{analysis.groups.length} step-and-person pair{analysis.groups.length === 1 ? "" : "s"}</span>}
+        {analysis && analysis.groups.length > 0 && <span className="panel-meta">{analysis.groups.length} step-and-person pair{analysis.groups.length === 1 ? "" : "s"}</span>}
       </div>
       {left > 0 && <p className="work-readout far-dates-line">{numberFormat.format(left)} batch{left === 1 ? " is" : "es are"} left out: {left === 1 ? "it is" : "they are"} dated far from all the other events, a date that usually stands for “no date yet”.</p>}
+      {unnamed > 0 && analysis && analysis.groups.length > 0 && <p className="work-readout">{numberFormat.format(unnamed)} more {unnamed === 1 ? "is" : "are"} left out: the events do not say who did them.</p>}
       {!analysis ? (
-        onFind ? (
+        sourceId ? (
           <div className="batches-find">
-            <p className="empty-note">Batches are steps one person does for several cases in one go (several invoices sent at once, say). Looking for them takes a moment on a large log, so it runs on request.</p>
-            <button className="btn-ghost" onClick={onFind} disabled={busy}>{busy ? "Working…" : "Find batches"}</button>
+            <p className="empty-note">Batches are steps one person does for several cases in one go (several invoices sent at once, say). Looking for them takes a few seconds on a large log, so it runs on request.</p>
+            <button className="btn-ghost" onClick={() => { onFind?.(); find(); }} disabled={busy || looking}>{looking ? "Looking for batches…" : "Find batches"}</button>
+            {error && <div className="error-banner" role="alert">{error}</div>}
           </div>
         ) : (
           <p className="empty-note">No batch analysis was returned. Enable batch discovery in Filters &amp; miner settings.</p>
         )
       ) : analysis.groups.length === 0 ? (
-        <p className="empty-note">No batches found in this analysis.</p>
+        <p className="empty-note">{unnamed > 0 ? NO_PEOPLE : "No batches found in this analysis."}</p>
       ) : (
         <BatchGroups analysis={analysis} data={data} clock={clock} />
       )}

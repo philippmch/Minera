@@ -6,6 +6,7 @@
 #include "evaluation_internal.hpp"
 #include "petri_replay_internal.hpp"
 #include "model_decoration_internal.hpp"
+#include "packed_alignment_search.hpp"
 #include "root_cause_trace_key.hpp"
 #include "root_cause_unicode.hpp"
 #include "token_replay_context.hpp"
@@ -5057,8 +5058,26 @@ class Aligner {
           return result;
         }
       }
+      constexpr std::size_t kFreeWalkStates = 20'000;
+      // A variant the token replay did not fit seldom has a free run: a
+      // short look only, so a deviating log does not pay for it twice.
+      const std::size_t free_walk_states =
+          std::min(replayed && replayed->empty() ? kFreeWalkStates / 10 : kFreeWalkStates, budget);
+      // Round MJ: the walks and the search below at legacy unit costs, on
+      // packed markings whose successors serve every variant.
+      if (options.cost_profile == AlignmentCostProfile::kLegacyUnit && options.synchronous_dijkstra &&
+          default_trace == 1.0 && default_model == 1.0 && default_sync == 0.0 && default_silent == 0.0 &&
+          options.trace_costs.empty() && options.model_costs.empty() && options.sync_costs.empty() &&
+          options.trace_costs_by_position.empty() && options.model_costs_by_transition.empty() &&
+          options.sync_costs_by_transition.empty() && detail::packed_alignment_search_enabled()) {
+        std::call_once(packed_once_, [&] {
+          packed_ = std::make_unique<detail::PackedAlignmentSearch>(net_, initial_, final_);
+        });
+        if (auto found = packed_->align(ids, {free_walk_states, std::min(kFreeWalkStates, budget), budget,
+                                              kStoredPathEntryCap, timed_out}))
+          return packed_outcome(std::move(*found), ids, names);
+      }
       if (free_moves) {
-        constexpr std::size_t kFreeWalkStates = 20'000;
         // Round LI: the silent moves that can help the next step. A silent
         // transition helps an activity when tokens it produces can reach,
         // through silent transitions only, a place the activity's transitions
@@ -5187,11 +5206,7 @@ class Aligner {
         }
         return std::nullopt;
         };
-        // A variant the token replay did not fit seldom has a free run: a
-        // short look only, so a deviating log does not pay for it twice.
-        if (auto walked = free_walk(
-                std::min(replayed && replayed->empty() ? kFreeWalkStates / 10 : kFreeWalkStates, budget), false))
-          return std::move(*walked);
+        if (auto walked = free_walk(free_walk_states, false)) return std::move(*walked);
         if (auto walked = free_walk(std::min(kFreeWalkStates, budget), true)) return std::move(*walked);
       }
     }
@@ -5417,6 +5432,49 @@ class Aligner {
   }
 
  private:
+  // The packed search's answer in the form of align_configured's own.
+  [[nodiscard]] ConfiguredOutcome packed_outcome(detail::PackedAlignmentSearch::Outcome found,
+                                                 const std::vector<std::optional<std::size_t>>& ids,
+                                                 const std::vector<std::string>& names) const {
+    using Kind = detail::PackedAlignmentSearch::StepKind;
+    ConfiguredOutcome result;
+    result.diagnostics.visited_states = found.visited;
+    result.diagnostics.queued_states = found.queued;
+    result.diagnostics.traversed_arcs = found.arcs;
+    result.diagnostics.closed_set_length = found.closed;
+    result.diagnostics.num_visited_markings = found.closed;
+    if (found.capped) {
+      result.primary.capped = true;
+      return result;
+    }
+    result.primary.cost = found.cost;
+    result.primary.moves.reserve(found.steps.size());
+    result.primary.prefix_markings.reserve(ids.size() + 1);
+    std::size_t position = 0;
+    for (std::size_t i = 0; i < found.steps.size(); ++i) {
+      const auto& step = found.steps[i];
+      if (step.kind == Kind::kLog) {
+        result.primary.moves.push_back({AlignmentMoveType::kLog, names[position]});
+      } else {
+        const auto& activity = net_.transitions()[step.transition].activity;
+        const std::string& name = activity ? net_.activities()[*activity] : std::string{};
+        if (!name.empty())
+          result.primary.projected_model_moves.push_back(
+              {name, step.transition, found.markings[i], found.markings[i + 1]});
+        result.primary.moves.push_back({step.kind == Kind::kSynchronous ? AlignmentMoveType::kSynchronous
+                                                                        : AlignmentMoveType::kModel,
+                                        name, step.transition});
+      }
+      if (step.kind != Kind::kModel) {
+        result.primary.prefix_markings.push_back(std::move(found.markings[i]));
+        ++position;
+      }
+    }
+    result.primary.prefix_markings.push_back(final_);
+    result.primary.complete_moves = result.primary.moves;
+    return result;
+  }
+
   [[nodiscard]] bool enabled(const Marking& marking, std::size_t t) const {
     return petri_transition_enabled(net_.transitions()[t], marking);
   }
@@ -5844,6 +5902,9 @@ class Aligner {
   // the aligner just solves without remembering.
   mutable std::unordered_map<std::string, std::optional<std::uint64_t>>
       bound_cache_;
+  // The packed search of align_configured, built by the first call it covers.
+  mutable std::once_flag packed_once_;
+  mutable std::unique_ptr<detail::PackedAlignmentSearch> packed_;
 };
 
 // Bounds the model-footprint exploration so a highly concurrent net cannot

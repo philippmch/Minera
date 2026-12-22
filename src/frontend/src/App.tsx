@@ -346,6 +346,8 @@ export default function App() {
     picked?: File;
     openOptions?: MineOptions;
   } | null>(null);
+  // Round MJ: the log whose batches were asked for on the Timeline; its filtered views look for them again.
+  const [batchesFor, setBatchesFor] = useState<string | null>(null);
   const [filtersActive, setFiltersActive] = useState(false);
   // The filters of the last applied re-mine (null for a fresh open), and a
   // serial that re-seeds the Filters bar when a notice applies filters.
@@ -436,7 +438,7 @@ export default function App() {
       // gives an unset global timeout its own budget so a hard model cannot hang the view.
       // A case that needs more search states than the limit is set aside
       // instead of leaving every other case unaligned (the result lists it).
-      const result = await alignModel(minerId, withAlignmentTimeBudget({ ...options, skip_unaligned: true, ...(progressId ? { progress_id: progressId } : {}) }), signal); assertMiningSourceBinding(sourceId, liveSource.current, generation, cacheGeneration.current); sameModel();
+      const result = await alignModel(minerId, withAlignmentTimeBudget({ ...options, skip_unaligned: true, by_reference: true, ...(progressId ? { progress_id: progressId } : {}) }), signal); assertMiningSourceBinding(sourceId, liveSource.current, generation, cacheGeneration.current); sameModel();
       // A search a time limit stopped may finish on another try (on a less
       // loaded machine, say), so it is not cached and reopening the view asks
       // again. Older servers do not say which bound
@@ -971,15 +973,6 @@ export default function App() {
     if (!source) return;
     const filters = merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {};
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
-    applyFilters(filters);
-  };
-  // Round LM-C2: the Timeline's Batches panel looks for batches itself
-  // instead of sending the reader to a checkbox in the Filters panel; the
-  // applied filters stay and the Filters form shows the setting ticked.
-  const findBatches = () => {
-    if (!source) return;
-    const filters: FilterOptions & MinerOptions = {...(appliedFilters ?? {}), batches: true, batchTimeOrder: true};
-    setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters}));
     applyFilters(filters);
   };
   // Round LM-C5: periods picked on the Work over time chart become the
@@ -1871,7 +1864,7 @@ export default function App() {
           <DottedChartView data={data} onKeep={source ? keepPeriod : undefined} onFilter={source ? filterAttribute : undefined} onKeepResource={source ? keepResource : undefined} busy={mining}
             marked={chartCase} onClearMark={() => setChartCase(null)} />
           <PerformanceSpectrumView data={data} />
-          <Batches data={data} onFind={source ? findBatches : undefined} busy={mining} />
+          <Batches data={data} sourceId={sourceAvailable ? source?.source_id : undefined} wanted={source !== null && batchesFor === source.sha256} onFind={() => setBatchesFor(source?.sha256 ?? null)} busy={mining} />
         </main>
       )}
       {shownTab === "report" && (

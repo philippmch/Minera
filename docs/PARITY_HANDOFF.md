@@ -17311,6 +17311,70 @@ Clustering is the slowest view on Road Traffic (3.75 s), the spectrum
 0.26 s, filtered re-mines on Road Traffic ~5 s in the model stages, the
 Query page's GROUP BY 0.37 s.
 
+Round MJ, the fifty-sixth usability round: the actions behind the views on
+big logs (OCEL/performance line, beside LM-C66 and LM-C67). Earlier rounds
+timed the open and each view; this one pressed the buttons: every miner
+card, "Check this model", Find batches, clustering, filters, the report
+(`act.js` in the round's harness). MI's CI run 50923659663 failed on Linux
+(the cancellation test took a busy runner for a finished route) and macOS
+(MI's pins drew two random numbers in one argument list, which clang
+evaluates in the other order); e813cc0 fixed both checks, all green.
+
+- "Check this model" (`/api/align`, less-memory search at legacy unit
+  costs): new `packed_alignment_search.cpp`. Markings of four bits a place,
+  each stored once with its successors, one marking graph for every trace;
+  a cost row per marking by trace position and two lists for costs 0 and 1.
+  It stands in for the walk and search of `Aligner::align_configured` move
+  for move, counters included; a net with other than plain arcs, more than
+  512 places, or a place over 15 tokens keeps the old search.
+- `/api/align` takes `by_reference=true` (the app sends it): each distinct
+  move and step is written once and named by position
+  (`alignment_reference_json`; `alignment-references.ts` puts them back).
+- ILP Miner: past 400,000 rows x variables a pair's region is solved by row
+  generation (`ManyRowRegions`: the broken rows are added until none is),
+  then a second LP takes, among the optima, one with the fewest arcs; the
+  first pair's rows start the others, on four threads. Smaller logs keep
+  their nets. The contract of tied optima is unchanged.
+- Find batches on the Timeline asks `/api/discover-timing` with
+  `batches_only=true` (new, log variant only) for the batches of the log the
+  server holds, where it mined the whole log again. The time-ordered merge
+  keeps no set per event. Batches whose events name no person are left out
+  there, and a log that names nobody says so (BPIC 2012 without resources
+  had 17,095 batches "by (missing resource)"; the Timing view showed
+  "KeyError: 'org:resource'").
+
+Measured beside no build (BPIC 2012: 4,366 paths, 182,467 events; BPIC 2017:
+15,930 paths, 771,148 events): BPIC 2012 checked against Inductive 6.0 s,
+126 MB -> 1.4 s, 4.7 MB; against Heuristics 488 paths aligned in the 60 s
+the app allows -> 2,834 in 19.5 s, the other 1,532 stop at the state bound.
+ILP Miner: BPIC 2012 8.2 -> 0.6 s, the 2020 permit log 31.7 -> 4.9 s, BPIC
+2017 no answer in minutes -> 4.2 s, BPIC 2019 3.1 s; all sound, every case
+fits. Find batches on BPIC 2017: 22 s -> 2.8 s.
+
+Same answers: `/api/align` bodies byte-equal on 15 real logs x 4 models,
+but for the Heuristics nets of four logs whose old search ran out of time:
+there every path the old search aligned has the same alignment. Batches
+equal to `/api/mine`'s on BPIC 2012 (filtered too), 2017, receipt and
+teleclaims.
+Full build; ctest 863/863; vitest 11,792/11,792 (before the rebase on LM-C69); fixture replay 2,673 unchanged.
+
+Checks: `minera_review_mj_tests` (the packed search against the old one on
+random logs and nets of four miners with small bounds, steps the net lacks
+and a place of forty tokens; the regions of a log of 10,000 distinct
+prefixes; batches against a plain sweep), `minera_server_review_mj_tests`
+(`by_reference`, `batches_only`, their refusals), `usability-mj.test.ts`.
+
+Next round (MK): the 1,532 deviating BPIC 2012 paths (and Billing's, the
+permit log's and a32f0n00's) that stop at the bound against a Heuristics
+net need a search with a guide (the marking equation, or the remaining
+steps the net can still run); raising the bound to 1.6 million covered
+fewer paths in the minute. MI's open leads on the 400-step log (Declare,
+POWL, token replay, its 24 MB heuristics net in the answer). POWL's dynamic
+clustering takes 8 s on BPIC 2017, Heuristics++ 3.8 s, Declare's view 3.3 s.
+Clustering on Road Traffic 3.75 s. `/api/align` names an unknown parameter
+only after it has computed. The regions of a big ILP net could be read
+better: 44 places and 402 arcs on BPIC 2017.
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.
