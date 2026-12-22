@@ -4,6 +4,7 @@
 // zip of XML parts; the cells, shared strings and date formats are all this
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
+import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { inSlices, wholly, type Slices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
@@ -193,6 +194,8 @@ export interface WorkbookTable {
   own?: number;
   /** Round LM-C74: sheets that each hold a step (Orders, Deliveries, Invoices), put together as one log. */
   steps?: StepTablesInfo;
+  /** Round LM-C87: columns not every one of the sheets has. */
+  union?: UnionNote;
 }
 
 const filled = (rows: readonly string[][]) => rows.filter((row) => row.some((text) => text !== ""));
@@ -267,12 +270,13 @@ export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?
 export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
   const withData = all.filter((candidate) => filled(candidate.rows).length >= 2);
   if (!withData.length) throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
-  let chosen: WorkbookSheet[];
+  let chosen: WorkbookSheet[], union: UnionNote | undefined;
   const named = sheet === undefined ? undefined : withData.find((candidate) => candidate.name === sheet);
   if (sheet !== undefined && !named) throw new Error(`the workbook has no sheet “${sheet}” with a header row and data.`);
   if (named) chosen = [named];
   else {
-    const visible = withData.filter((candidate) => !candidate.hidden);
+    const own = withData.filter((candidate) => !candidate.hidden), aligned = kind === "sheet" && own.length > 1 ? sheetsUnderOneHeader(own) : null, visible = aligned?.sheets ?? own;
+    union = aligned?.note;
     const stepped = visible.length > 1 ? yield* stepSheets(visible, kind) : null;
     if (stepped) return stepped;
     const pool = visible.length ? visible : withData;
@@ -283,7 +287,7 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
   }
   const header = headerAndBody(chosen[0].rows).header;
   const body = besideClocks(chosen.flatMap((part) => headerAndBody(part.rows).body));
-  const opened = new Set(chosen.map((part) => part.name));
+  const opened = new Set(chosen.map((part) => part.name)), told = union && opened.size > 1 ? { union } : {};
   let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
   // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
   // unless one sheet was asked for.
@@ -300,7 +304,7 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
       const info = lookupInfo(plan, chosen.map((part) => part.name).join(", "), body.length, matched);
       info.added = info.added.map((added) => ({ ...added, name: `the ${kind} “${added.name}”`, via: added.via && `the ${kind} “${added.via}”` }));
       info.skipped = [];
-      return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length };
+      return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told };
     }
     // Round LM-C74: the events beside sheets with more of the cases' steps (their payments).
     const stepped = isEventTable(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
@@ -311,7 +315,28 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     opened: chosen.map((part) => part.name),
     rows: body.length,
     others: others.map(sheetRowsOf),
+    ...told,
   };
+}
+/**
+ * Round LM-C87: a sheet a month where some months have a column more, or two in another order: their rows under one
+ * header. A sheet that mostly repeats another's rows (the raw export beside its worked-over copy) is no part of it.
+ */
+function sheetsUnderOneHeader(sheets: readonly WorkbookSheet[]): { sheets: WorkbookSheet[]; note: UnionNote } | null {
+  const read = sheets.map((sheet) => { const { header, body } = headerAndBody(sheet.rows), names = JSON.parse(headerKey(header)) as string[]; return { names, rows: body.slice(0, 5000), delimiter: ",", body }; });
+  const plan = unionPlan(read, sheets.map((sheet) => `“${sheet.name}”`));
+  if (!plan || plan.note.renamed.length) return null;
+  const held = new Map<string, number>(), written = [...sheets];
+  for (const { index, from } of plan.members) {
+    const rows = read[index].body.map((row) => from.map((at) => at < 0 ? "" : row[at] ?? ""));
+    const keys = rows.map((row) => JSON.stringify(plan.common.map((at) => row[at])));
+    // Sheets of the same columns are taken as they are, as before.
+    const again = keys.filter((key) => held.has(key) && held.get(key) !== index).length;
+    if (again * 2 > keys.length) return null;
+    keys.forEach((key) => held.set(key, index));
+    written[index] = { ...sheets[index], rows: [plan.names, ...rows] };
+  }
+  return { sheets: written, note: plan.note };
 }
 /** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
 function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false): Slices<WorkbookTable | null> {

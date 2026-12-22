@@ -1,3 +1,4 @@
+import { numberFormat } from "./types";
 import { type ViewBox } from "./layout";
 
 /** The on-screen box of a graph's SVG element. */
@@ -72,7 +73,7 @@ export function zoomViewBoxAt(
  * Fit still shows everything.
  */
 export function readableViewBox(full: ViewBox, rect: ViewportRect, centerX = full.x + full.w / 2, maxScale = 1.35): ViewBox {
-  if (!usable(full, rect) || fit(full, rect).scale <= maxScale) return full;
+  if (!usable(full, rect) || fit(full, rect).scale <= maxScale) return unmagnifiedViewBox(full, rect); // Round LM-C87: a small graph at its own size
   const w = Math.min(full.w, rect.width * maxScale);
   const h = Math.min(full.h, rect.height * maxScale);
   const x = Math.min(Math.max(centerX - w / 2, full.x), full.x + full.w - w);
@@ -85,7 +86,7 @@ export function readableViewBox(full: ViewBox, rect: ViewportRect, centerX = ful
  * start node (a wide rank can push the start far below the top).
  */
 export function readableViewBoxAt(full: ViewBox, rect: ViewportRect, anchorY: number, maxScale = 1.35): ViewBox {
-  if (!usable(full, rect) || fit(full, rect).scale <= maxScale) return full;
+  if (!usable(full, rect) || fit(full, rect).scale <= maxScale) return unmagnifiedViewBox(full, rect); // Round LM-C87: a small graph at its own size
   const w = Math.min(full.w, rect.width * maxScale);
   const h = Math.min(full.h, rect.height * maxScale);
   const y = Math.min(Math.max(anchorY - h / 2, full.y), full.y + full.h - h);
@@ -109,4 +110,14 @@ export function outOfView<Box extends { x: number; y: number; w: number; h: numb
   if (!usable(view, rect)) return [];
   const from = clientToViewBox(view, rect, rect.left, rect.top), to = clientToViewBox(view, rect, rect.left + rect.width, rect.top + rect.height);
   return boxes.filter((box) => box.x < from.x || box.x > to.x || box.y < from.y || box.y > to.y);
+}
+
+/** Round LM-C86: what of the map lies outside the view, in words ("5 of 14 activities and the end are out of view."); null when nothing does. */
+export function outOfViewWords(activities: number, of: number, terminals: readonly string[]): string | null {
+  const parts = [
+    ...(activities ? [activities === of ? "all activities" : `${numberFormat.format(activities)} of ${numberFormat.format(of)} activities`] : []),
+    ...(terminals.includes("START") ? ["the start"] : []), ...(terminals.includes("END") ? ["the end"] : []),
+  ];
+  if (!parts.length) return null;
+  return `${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`} ${activities > 1 || parts.length > 1 ? "are" : "is"} out of view.`.replace(/^./, (first) => first.toUpperCase());
 }

@@ -78,7 +78,8 @@ describe("round LM-C29: an event table opens with the tables that describe it", 
     const other = csv("notes.csv", ["code,text", "1,a", "2,b"]);
     await expect(combinedLogFile([EVENTS, other])).rejects.toThrow(/notes.csv could not be added to events.csv: it shares no ids/);
     const part = csv("events_feb.csv", ["order_id,activity,timestamp,user,extra", "1,a,2024-01-01,x,y"]);
-    await expect(combinedLogFile([EVENTS, part])).rejects.toThrow(/share one header/);
+    // Round LM-C87: a part with one column more opens with the others.
+    expect((await (await combinedLogFile([EVENTS, part])).text()).split("\n")[0]).toMatch(/,extra$/);
   });
 
   it("a folder's tables that describe nothing fall back", async () => {

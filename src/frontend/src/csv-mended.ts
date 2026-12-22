@@ -23,6 +23,12 @@ const notes = new WeakMap<File, MendedNote>();
 export const mendedNote = (file: File | null | undefined): MendedNote | undefined => file ? notes.get(file) : undefined;
 export function keepMended(from: File, to: File): void { const note = notes.get(from); if (note) notes.set(to, note); }
 
+/** Round LM-C87: what was mended in each of the files a log was put together from. */
+export function noteMended(parts: readonly (MendedNote | undefined)[], to: File): void {
+  const found = parts.filter((part): part is MendedNote => !!part);
+  if (found.length) notes.set(to, { rows: found.reduce((sum, part) => sum + part.rows, 0), lines: found.reduce((sum, part) => sum + part.lines, 0), delimiter: found[0].delimiter, columns: [...new Set(found.flatMap((part) => part.columns))] });
+}
+
 const SEPARATOR_WORD: Readonly<Record<string, string>> = { ",": "comma", ";": "semicolon", "|": "vertical bar", "\t": "tab" };
 const counted = (rows: number, one: string, more: string) => rows === 1 ? `One row ${one}` : `${rows.toLocaleString("en-US")} rows ${more}`;
 export function mendedText({ rows, columns, delimiter, lines }: MendedNote): string {

@@ -76,6 +76,9 @@ export function keepJsonTableNote(from: File, to: File): void {
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
+/** Round LM-C87: where the records are said to come from: "40 files", not the name their joined text was given. */
+export function nameJsonSource(file: File, name: string): void { const note = notes.get(file); if (note) notes.set(file, { ...note, name }); }
+
 /** The note in words. */
 export function jsonTableNoteText(note: JsonTableNote): string {
   if (note.feed) return note.feed.text;

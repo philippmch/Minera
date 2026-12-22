@@ -78,6 +78,13 @@ describe("round LM-C65: what the report says", () => {
     ]);
   });
 
+  it("says how many cases get to the end where most leave off (round LM-C87)", () => {
+    const stopped = { ids: Array.from({ length: 25 }, (_, i) => `O-${i}`), steps: [{ activity: 1, name: "Check & pack", cases: 25, goOn: 0.9, within: 60 }], usual: ["Ship"], median: 60, finishedMedian: 120, allMedian: 60, othersMedian: 120, total: 40, finished: 15 };
+    const summary = listOf(reportSections({ ...findings(), endings: { open: null, stopped } }), "summary");
+    expect(summary).toContain("15 of 40 cases (38%) end with “Ship”; the others leave off earlier, most often at “Check & pack” (25).");
+    expect(summary.join(" ")).not.toContain("long before the log ends");
+  });
+
   it("keeps the sections in order and leaves out those with nothing to say", () => {
     expect(reportSections(findings()).map((section) => section.id)).toEqual(["summary", "map", "variants", "durations", "waits", "differences", "work", "steps", "resources"]);
     const bare = { ...data, resources: undefined, performance: undefined } as unknown as MineraExport;

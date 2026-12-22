@@ -24,6 +24,7 @@ import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { inSlices } from "./slices";
+import { unionTells, unionText, type UnionNote } from "./csv-union";
 import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
@@ -442,7 +443,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -506,6 +507,8 @@ export interface WorkbookNote {
   lookups?: LookupInfo;
   /** Round LM-C74: the sheets each held a step of the cases (Orders, Deliveries, Invoices). */
   steps?: StepTablesInfo;
+  /** Round LM-C87: columns not every one of the sheets has. */
+  union?: UnionNote;
   /** Round LM-C63: a web page (often named ".xls") or a database: its tables are named as such. */
   page?: boolean;
   /** Round LM-C81: what opened is a view of the database. */
@@ -551,7 +554,7 @@ const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows ==
 export function workbookNoteText(note: WorkbookNote): string {
   const kind = note.page ? "table" : "sheet";
   const opened = note.view ? `Opened the view ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", an event log prepared in the database"}.` : note.steps ? stepTablesText(note.steps) : note.opened.length > 1
-    ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
+    ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)})${note.union && unionTells(note.union) ? `. ${unionText(note.union, `${kind}s`)}` : ": they have the same columns."}`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
   const added = (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "") + (note.secret?.length ? ` Passwords and sign-in keys (${quoted(note.secret)}) are left out.` : "");
   if (!note.others.length) return opened + added;

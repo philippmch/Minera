@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { STOPPED_CASES_TEXT, type CutSide, type OpenCases, type StoppedCases } from "../open-cases";
+import { mostStop, STOPPED_CASES_TEXT, type CutSide, type OpenCases, type StoppedCases } from "../open-cases";
 import { formatDuration, numberFormat } from "../types";
 
 const SHOWN_STEPS = 3;
@@ -113,6 +113,25 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
   // The median case duration with and without them, said when it moves by 5 % or more.
   const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
     && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);
+  // Round LM-C87: where most cases leave off (visits to a shop, applications), they are no exception to be left out: how many get to the end is the finding.
+  if (mostStop(stopped)) return (
+    <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
+      <p>
+        <strong>{stopped.finished && usual ? `${numberFormat.format(stopped.finished)} of ${numberFormat.format(stopped.total)} cases (${Math.round(100 * stopped.finished / stopped.total) || "under 1"}%) end with ${usual}` : `Most cases (${percent}) leave off on the way`}</strong>.{" "}
+        {count} leave off earlier, at a step most cases go on from:{" "}
+        {steps.map((step, index) => <span key={step.activity}>{index > 0 ? ", " : ""}“{step.name}” ({numberFormat.format(step.cases)})</span>)}
+        {more > 0 ? ` and ${more} more step${more === 1 ? "" : "s"}` : ""}.
+        {durations ? <> They run typically {shown(stopped.median)}, the cases that get to the end <strong>{shown(stopped.finishedMedian)}</strong>.</> : ""}
+      </p>
+      <span className="carried-filters-actions">
+        {onFilter && <>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, false, text)} title={`Leave out the ${count} cases that leave off earlier; the filter shows among the others and can be removed`}>Keep those that end</button>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => onFilter(stopped.ids, true, text)} title={`Keep only the ${count} cases that leave off earlier, to see where and why`}>Keep those that leave off</button>
+        </>}
+        <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+      </span>
+    </div>
+  );
   return (
     <div className="lifecycle-steps-notice open-cases-note stopped-cases-note reveal" role="note" aria-label="Cases that stop early">
       <p>
@@ -157,7 +176,8 @@ export function CaseEndNotes({ endings, timeText, duration, onFilter, busy, stop
   busy?: boolean;
 }) {
   return <>
-    {endings.open && <OpenCasesNote open={endings.open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />}
+    {/* A visit still going on cannot be told from one that left off, as most do. */}
+    {endings.open && !mostStop(endings.stopped) && <OpenCasesNote open={endings.open} timeText={timeText} duration={duration} onFilter={onFilter} busy={busy} />}
     {endings.stopped && !stoppedFiltered && <StoppedCasesNote stopped={endings.stopped} duration={duration} onFilter={onFilter} busy={busy} />}
   </>;
 }

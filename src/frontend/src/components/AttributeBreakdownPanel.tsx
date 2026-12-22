@@ -1,7 +1,7 @@
 import { dottedColorColumns } from "../dotted-chart";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import {
-  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, standOutSlices, wholeCases, wholeLogCounts,
+  attributeBreakdownSlices, attributeBreakdowns, breakdownTable, columnSteps, dateColumnKind, dueDateRows, dueDateStep, dueDateTable, startDateRows, durationStandOutSlices, durationStandOutTable, PERIOD_KEEP_VALUES, onSteps, standOutSlices, wholeCases, wholeLogCounts,
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
@@ -33,7 +33,7 @@ const remembered: { picked: string | null; step: number | null; dueSteps: Map<st
  * Round LM-C18: the whole log's counts, kept from the log as opened (unfiltered) for the filtered views of
  * the same log (`id` names the file and how it was read).
  */
-const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: readonly Trace[] | null } = { id: null, counts: null, source: null };
+const wholeLog: { id: string | null; counts: WholeLogCounts | null; source: readonly Trace[] | null; activities: readonly string[] } = { id: null, counts: null, source: null, activities: [] };
 
 /** Values shown before "Show all". */
 const SHOWN = 8;
@@ -95,7 +95,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   const keepWhole = () => {
     if (!countsWhole || (wholeLog.id === wholeId && wholeLog.source === traces)) return;
     // A Keep before the columns were counted (or the whole log's counts kept) counts them now.
-    wholeLog.counts = wholeLogCounts(traces, counted ?? attributeBreakdowns(traces, { measure })); wholeLog.id = wholeId!; wholeLog.source = traces;
+    wholeLog.counts = wholeLogCounts(traces, counted ?? attributeBreakdowns(traces, { measure })); wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
   };
   // Round LM-C33: counted in slices once the columns show (the idle task it was took 0.6-2 s on a big log).
   useEffect(() => {
@@ -103,11 +103,12 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
     const stop = new AbortController();
     const handle = window.setTimeout(() => inSlices(wholeLogCountSlices(traces, counted), stop.signal).then((counts) => {
       if (wholeLog.id === wholeId && wholeLog.source === traces) return;
-      wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces;
+      wholeLog.counts = counts; wholeLog.id = wholeId!; wholeLog.source = traces; wholeLog.activities = activities;
     }, (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; }), 200);
     return () => { stop.abort(); window.clearTimeout(handle); };
   }, [countsWhole, wholeId, traces, counted]); // eslint-disable-line react-hooks/exhaustive-deps
-  const all = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
+  const wholeCounts = filtered && wholeId !== undefined && wholeLog.id === wholeId && wholeLog.counts && wholeLog.counts.cases > traces.length ? wholeLog.counts : null;
+  const all = useMemo(() => wholeCounts && onSteps(wholeCounts, wholeLog.activities, activities), [wholeCounts, activities]);
   const outstanding = useSliced(() => all && counted ? standOutSlices(traces, counted, all, activities) : known([]), [all, traces, counted, activities], small) ?? [];
   // Round LM-C19: the values whose cases take notably longer or shorter than the other cases shown, worked out
   // once the table shows (0.2 s on 100,000 cases).

@@ -13,7 +13,7 @@ import { type MineraExport, type Trace, formatDuration, numberFormat } from "../
 import { CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { dataClock, sentenceTime, timeLike, type LogClock } from "../log-clock";
-import { caseEndingSlices } from "../open-cases";
+import { caseEndingSlices, mostStop } from "../open-cases";
 import { inChunks, inSlices, known, SLICED_EVENTS, SlicesStopped, wholly } from "../slices";
 import { useSliced } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
@@ -780,6 +780,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   const runningIds = useMemo(() => {
     const kinds = new Map<string, "end" | "start" | "stopped">();
     for (const id of endings?.open?.start?.ids ?? []) kinds.set(id, "start");
+    if (mostStop(endings?.stopped)) return kinds;
     for (const id of endings?.stopped?.ids ?? []) kinds.set(id, "stopped");
     for (const id of endings?.open?.end?.ids ?? []) kinds.set(id, "end");
     return kinds;

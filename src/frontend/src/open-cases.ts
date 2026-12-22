@@ -89,6 +89,9 @@ export interface StoppedCases {
   finished: number;
 }
 
+/** Round LM-C87: whether most of the cases leave off on the way: then stopping there is how cases go, not an exception. */
+export const mostStop = (stopped: Pick<StoppedCases, "ids" | "total"> | null | undefined): boolean => !!stopped && 2 * stopped.ids.length > stopped.total;
+
 export interface OpenCases {
   /** The cases still running at the log's end, or null. */
   end: CutSide | null;

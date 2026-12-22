@@ -119,7 +119,7 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true,fi
   const keepsTie=(from:string|undefined,to:string|undefined)=>tieKind!==null&&from!==undefined&&to!==undefined&&known.has(from)&&known.has(to);
   return <section className="panel social-network-section">
     <div className="panel-head"><h2>Social network discovery</h2><span className="panel-meta">Resource relationships</span></div>
-    <p className="model-graph-note">Choose how to compare the people or teams performing the work. Each graph uses the native metric weights.</p>
+    <p className="model-graph-note">Choose how to compare the people or teams performing the work.</p>
     {!available&&<p className="model-empty">Open a CSV or XES log to build a social network. Saved JSON exports retain their aggregate resource tables.</p>}
     <form onSubmit={event=>{event.preventDefault();void run();}}><fieldset className="social-network-controls" disabled={!available||mining||pending}>
       <label className="filters-field"><span>Network metric</span><select value={settings.variant} onChange={event=>change("variant",event.target.value)}>{SOCIAL_NETWORK_VARIANTS.map(variant=><option key={variant.id} value={variant.id}>{variant.label}</option>)}</select></label>

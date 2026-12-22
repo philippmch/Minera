@@ -41,11 +41,11 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
       <button className="btn-ghost" aria-label={`Zoom out ${title}`} onClick={() => zoom(1.25)}>−</button>
       <button className="btn-ghost" onClick={() => setView(layout.fit)}>Fit graph</button>{actions}
     </div></div>
-    <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length} / {layout.totalNodes} nodes · {layout.edges.length} / {layout.totalEdges} native entries</span>
+    <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length < layout.totalNodes ? `${layout.nodes.length} of ${layout.totalNodes}` : layout.totalNodes} nodes · {layout.edges.length < layout.totalEdges ? `${layout.edges.length} of ${layout.totalEdges}` : layout.totalEdges} arrows</span>
       <label>{minimumLabel} <input type="number" min="0" step="any" value={Number((minimum * minimumScale).toPrecision(12))} onChange={event => { const value = Number(event.target.value) / minimumScale; setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>
     </div>
     {strong > 0 && minimum === strong && <p className="model-graph-note">Showing the {layout.edges.length} strongest of {layout.totalEdges} ties. <button className="btn-ghost" onClick={() => setMinimum(0)}>Show every tie</button></p>}
-    {(layout.edges.length < layout.qualifiedEdges || (minimum === 0 && layout.nodes.length < layout.totalNodes)) && <p className="model-graph-note">The diagram shows a bounded selection. Tables and JSON retain every native entry; selecting a node brings its neighborhood into view.</p>}
+    {(layout.edges.length < layout.qualifiedEdges || (minimum === 0 && layout.nodes.length < layout.totalNodes)) && <p className="model-graph-note">The drawing shows a selection. The tables and the JSON hold everything; picking a node brings its neighbours into view.</p>}
     {!layout.nodes.length ? <p className="model-empty">No nodes in this model.</p> : <div className="model-graph-wrap">
       <svg ref={svg} role="group" aria-label={`${title} diagram`} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
         onPointerDown={event => { if (event.button !== 0 || (event.target as Element).closest(".model-graph-node")) return; pan.current = {x:event.clientX,y:event.clientY}; event.currentTarget.setPointerCapture(event.pointerId); }}

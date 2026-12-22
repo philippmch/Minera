@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
-import { outOfView, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { outOfView, outOfViewWords, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeEdgeLabels } from "../edge-labels";
@@ -172,15 +172,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
   );
 }
 
-/** Round LM-C86: what of the map lies outside the view, in words ("5 of 14 activities and the end are out of view."); null when nothing does. */
-export function outOfViewWords(activities: number, of: number, terminals: readonly string[]): string | null {
-  const parts = [
-    ...(activities ? [activities === of ? "all activities" : `${numberFormat.format(activities)} of ${numberFormat.format(of)} activities`] : []),
-    ...(terminals.includes("START") ? ["the start"] : []), ...(terminals.includes("END") ? ["the end"] : []),
-  ];
-  if (!parts.length) return null;
-  return `${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`} ${activities > 1 || parts.length > 1 ? "are" : "is"} out of view.`.replace(/^./, (first) => first.toUpperCase());
-}
+export { outOfViewWords };
 
 interface ProcessMapProps {
   layout: GraphLayout;

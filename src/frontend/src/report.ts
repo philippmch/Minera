@@ -16,7 +16,7 @@ import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
-import type { CaseEndings } from "./open-cases";
+import { mostStop, type CaseEndings } from "./open-cases";
 import type { ResourceWork } from "./resource-work";
 import type { StepDuration, StepWait } from "./step-durations";
 import type { StepStay } from "./step-stays";
@@ -221,8 +221,13 @@ function summaryItems(f: ReportFindings): ReportText[][] {
     ` take ${longerWord(f.byStep[0].median, f.byStep[0].othersMedian)}: typically ${duration(f.byStep[0].median)}, the others ${duration(f.byStep[0].othersMedian)}.`,
   ]);
   const running = f.endings?.open?.end?.ids.length ?? 0, stopped = f.endings?.stopped?.ids.length ?? 0;
-  if (running) items.push([{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
-  if (stopped) items.push([{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
+  if (running && !mostStop(f.endings?.stopped)) items.push([{ b: counted(running, "case") }, ` ${running === 1 ? "was" : "were"} probably still running when the log ends, so ${running === 1 ? "its duration reads" : "their durations read"} short.`]);
+  if (mostStop(f.endings?.stopped)) {
+    // Round LM-C87: where most cases leave off, how many get to the end is the finding.
+    const { finished, total, usual, steps } = f.endings!.stopped!;
+    items.push([{ b: finished && usual.length ? `${finished.toLocaleString("en-US")} of ${counted(total, "case")} (${shareText(finished, total)}) end with ${usual.slice(0, 3).map((name) => `“${name}”`).join(", ")}` : `Most cases (${shareText(stopped!, total)}) leave off on the way` },
+      `; the others leave off earlier, most often at ${steps.slice(0, 2).map((step) => `“${step.name}” (${step.cases.toLocaleString("en-US")})`).join(" and ")}.`]);
+  } else if (stopped) items.push([{ b: `${counted(stopped, "case")} (${shareText(stopped, f.endings!.stopped!.total)})` }, ` stop${stopped === 1 ? "s" : ""} at a step most cases go on from, long before the log ends.`]);
   return items;
 }
 

@@ -1421,6 +1421,18 @@ function* stepCounts(traces: readonly Trace[], keys: ReadonlySet<string>): Slice
   return result;
 }
 
+/**
+ * Round LM-C87: the whole log's counts with its steps numbered as the filtered log numbers them. The server lists a log's
+ * activities by how often they occur, so a filter that changes their order (cases of one region reject less) gave each
+ * step the counts of another: "18% of these cases (59), 1.6% of all (14)".
+ */
+export function onSteps(counts: WholeLogCounts, from: readonly string[], to: readonly string[]): WholeLogCounts {
+  if (to.length <= from.length && to.every((name, step) => from[step] === name)) return counts;
+  const at = new Map(to.map((name, step) => [name, step])), steps: WholeLogCounts["steps"] = new Map();
+  for (const [key, byStep] of counts.steps) steps.set(key, new Map([...byStep].flatMap(([step, values]) => { const now = at.get(from[step]); return now === undefined ? [] : [[now, values] as const]; })));
+  return { ...counts, steps };
+}
+
 /** The whole log's counts, from its cases and their breakdowns (as the unfiltered panel has them). */
 export function wholeLogCounts(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[]): WholeLogCounts {
   return wholly(wholeLogCountSlices(traces, breakdowns));

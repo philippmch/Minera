@@ -16,11 +16,14 @@ import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-fil
 import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
+import { nameJsonSource } from "./json-table";
 import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isZipName } from "./zip-archive";
+import { keepMended, mendedNote, mendedTable, noteMended, tableFaults } from "./csv-mended";
+import { partColumns, underOneHeader, unionTells, unionText, type UnionNote } from "./csv-union";
 
 export interface CombinedLog {
   /** The files as given, in the order they were read (by name). */
@@ -36,6 +39,8 @@ export interface CombinedLog {
   eventFiles?: File[];
   /** Round LM-C74: the tables each held a step or more of the cases (orders, deliveries, invoices), and which. */
   steps?: StepTablesInfo;
+  /** Round LM-C87: columns not every file has. */
+  union?: UnionNote;
   /** Round LM-C81: JSON files, counted in records. */
   records?: boolean;
   /** Round LM-C81: files beside them that hold something else. */
@@ -94,14 +99,19 @@ function columnsDiffer(first: {name: string; names: string[]}, other: {name: str
  * Round LM-C63: a table whose cases are written once above their events, with the case on each row. Done file by file:
  * "Sent, 4 March" under an order of one month's report and under another of the next were one row held twice.
  */
-async function filledTable(file: File): Promise<File> {
+async function filledTable(file: File, signal?: AbortSignal): Promise<File> {
   if (!isTable(file.name)) return file;
   const sample = await file.slice(0, 1 << 16).text(), preamble = withoutPreamble(file, sample, file.size > 1 << 16);
   // Round LM-C72: parts of an extract without column names (their first events differ) share numbered ones.
-  const numbered = preamble ? null : withNumberedColumns(file, sample, file.size > 1 << 16), headed = preamble?.file ?? numbered ?? file;
-  const start = headed !== file ? await headed.slice(0, 1 << 16).text() : sample;
+  const numbered = preamble ? null : withNumberedColumns(file, sample, file.size > 1 << 16);
+  let headed = preamble?.file ?? numbered ?? file, start = headed !== file ? await headed.slice(0, 1 << 16).text() : sample;
+  // Round LM-C87: rows broken by a comma in a text, one more separator at each line's end: each file by itself.
+  const faults = tableFaults(headed.name, start, headed.size > 1 << 16), mended = faults && await mendedTable(headed, faults, signal);
+  if (mended) { headed = mended; start = await headed.slice(0, 1 << 16).text(); }
   // Round LM-C82: numbered steps too: a file whose cases had more of them has more columns than the others.
-  return await fileWithNumberedSteps(headed, start, headed.size > 1 << 16) ?? await fileWithFilledDown(headed, start, headed.size > 1 << 16) ?? numbered ?? file;
+  const read = await fileWithNumberedSteps(headed, start, headed.size > 1 << 16) ?? await fileWithFilledDown(headed, start, headed.size > 1 << 16);
+  if (read && mended) keepMended(mended, read);
+  return read ?? mended ?? numbered ?? file;
 }
 
 /** Round LM-C81: the JSON files among `files` whose records are of one kind, opened as one log; null where they are not. */
@@ -110,6 +120,7 @@ export async function jsonPartsLog(files: readonly File[], name: string, all: bo
   if (!parts) return null;
   const log = await openableLogFile(parts.file, signal);
   if (!isTable(log.name)) return null;
+  nameJsonSource(log, `the ${count(parts.used.length)} files`);
   combined.set(log, {files: parts.used.map(({file, records}) => ({name: pathOf(file), rows: records})), duplicates: parts.duplicates, joinedCases: 0, kind: "table", records: true, ...(parts.left.length ? {left: parts.left.map(pathOf)} : {})});
   return log;
 }
@@ -117,7 +128,7 @@ export async function jsonPartsLog(files: readonly File[], name: string, all: bo
 /**
  * The files opened as one log. Tables are each opened as they would be alone
  * (Excel and Parquet as CSV, any encoding as UTF-8, lines above the header
- * left out) and must share their header; XES logs keep the first file's
+ * left out) and put under one header (csv-union.ts); XES logs keep the first file's
  * head (extensions, globals, classifiers) and gather every file's traces.
  */
 export async function combinedLogFile(files: readonly File[], signal?: AbortSignal): Promise<File> {
@@ -145,33 +156,49 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     const joined = await jsonPartsLog(ordered, combinedName(ordered).replace(/\.csv$/, ""), !mode, signal);
     if (joined) return joined;
   }
-  const opened: File[] = [];
-  for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal))); signal?.throwIfAborted(); }
+  let opened: File[] = [];
+  for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal), signal)); signal?.throwIfAborted(); }
   const name = combinedName(ordered);
   if (mode && !opened.every(file => isTable(file.name))) return fallbackLog(mode, signal);
   if (opened.every(file => isTable(file.name))) {
     // Round LM-C29: tables with different columns: an event table and the tables that describe its cases.
-    const heads: Array<{header: string; names: string[]}> = [];
-    for (const file of opened) {
-      const sample = await (await headedTable(file)).slice(0, 1 << 16).text();
-      const header = csvHeaderLine(sample).replace(/\s+$/, "");
-      heads.push({header, names: headerNames(file.name, header, sample)});
-    }
-    if (new Set(heads.map(head => head.header)).size > 1) return lookupTables(ordered, opened, heads, mode, signal);
+    let heads = await headsOf(opened);
+    // Round LM-C87: parts of one export whose columns, dates or amounts are not quite written the same are written alike first.
+    const aligned = await underOneHeader(ordered, opened, signal);
+    if (aligned) { opened = aligned.files; heads = await headsOf(opened); }
+    const noted = (log: File) => {
+      const info = combined.get(log);
+      if (aligned && info && unionTells(aligned.note)) info.union = aligned.note;
+      noteMended(opened.map(mendedNote), log);
+      return log;
+    };
+    if (new Set(heads.map(head => head.header)).size > 1) return noted(await lookupTables(ordered, opened, heads, mode, signal));
     // Gathered from a folder or archive under different names: what opens is as before (asked, or the largest).
     if (mode) return fallbackLog(mode, signal);
-    const combined = await combinedTables(ordered, opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
-    if (filled) keepFilledDown(filled, combined);
-    for (const file of opened) keepNumberedSteps(file, combined);
-    return combined;
+    const log = await combinedTables(ordered, opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
+    if (filled) keepFilledDown(filled, log);
+    for (const file of opened) keepNumberedSteps(file, log);
+    return noted(log);
   }
   if (opened.every(file => isXes(file.name))) return combinedXes(ordered, opened, name, signal);
   const kinds = ordered.map((file, index) => `${file.name} (${isTable(opened[index].name) ? "a table" : isXes(opened[index].name) ? "an XES log" : "an object-centric or other log"})`);
   throw new Error(`these files cannot open as one log: ${kinds.join(", ")}. Several files open together when they are all tables (CSV, Excel, Parquet) or all XES logs.`);
 }
 
+async function headsOf(tables: readonly File[]): Promise<Array<{header: string; names: string[]}>> {
+  const heads: Array<{header: string; names: string[]}> = [];
+  for (const file of tables) {
+    const sample = await (await headedTable(file)).slice(0, 1 << 16).text();
+    const header = csvHeaderLine(sample).replace(/\s+$/, "");
+    heads.push({header, names: headerNames(file.name, header, sample)});
+  }
+  return heads;
+}
+
 async function combinedTables(given: readonly File[], opened: readonly File[], name: string, signal?: AbortSignal): Promise<File> {
   const parts: string[] = [], seen = new Set<number>(), info: CombinedLog = {files: [], duplicates: 0, joinedCases: 0, kind: "table"};
+  // Round LM-C87: a row of a file with more or fewer columns is the same row where the columns both have say so.
+  const shared = new Map<number, number>();
   let first: {name: string; header: string; names: string[]} | null = null;
   for (let index = 0; index < opened.length; index += 1) {
     let file = opened[index];
@@ -184,7 +211,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
     else if (header !== first.header) throw new Error(columnsDiffer(first, {name: given[index].name, names}));
     // Only rows an earlier file held are left out: a file's own repeated rows are its data.
     let rows = 0, skippedHeader = false, carry = "";
-    const own: number[] = [];
+    const own: number[] = [], columns = partColumns(opened[index]), ownShared: number[] = [];
     const take = (text: string) => {
       const kept: string[] = [];
       for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY)) {
@@ -192,6 +219,11 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
         rows += 1;
         const hash = rowHash(record);
         if (seen.has(hash)) { info.duplicates += 1; continue; }
+        if (columns) {
+          const values = csvHeaderNames(record, columns.delimiter), common = rowHash(columns.common.map(at => values[at] ?? "").join("\u0001")), set = shared.get(common);
+          if (set !== undefined && set !== columns.set) { info.duplicates += 1; continue; }
+          ownShared.push(common);
+        }
         own.push(hash);
         kept.push(record);
       }
@@ -211,6 +243,7 @@ async function combinedTables(given: readonly File[], opened: readonly File[], n
     }
     take(carry);
     for (const hash of own) seen.add(hash);
+    for (const hash of ownShared) shared.set(hash, columns!.set);
     info.files.push({name: given[index].name, rows});
   }
   const result = new File(parts, name, {type: name.endsWith(".tsv") ? "text/tab-separated-values" : "text/csv"});
@@ -433,5 +466,5 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   if (log.kind === "lines" || log.kind === "messages") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : "messages"}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
-  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
+  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
 }

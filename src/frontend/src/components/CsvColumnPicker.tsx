@@ -244,7 +244,10 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       setStatuses(inStatus);
       setStatusColumns(initialStatuses ? [...initialStatuses] : inStatus ? inStatus.columns.filter(column => column.step).map(column => column.name) : []);
       if (inStatus && !initial) {roles.caseColumn = inStatus.caseColumn; roles.activityColumn = STATUS_ACTIVITY; roles.timestampColumn = inStatus.dateColumn ?? undefined; roles.resourceColumn = peopleColumn(result!.names, rows, [inStatus.caseColumn]);}
-      else if (table?.caseColumn && !initial) {roles.caseColumn = table.caseColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME; roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);}
+      else if (table?.caseColumn && !initial) {roles.caseColumn = table.caseColumn; roles.activityColumn = MILESTONE_ACTIVITY; roles.timestampColumn = MILESTONE_TIME;
+        // Round LM-C87: "Employee ID" names people and is the case (a joiners' list): both at once kept the log from opening.
+        if (!table.caseDay && roles.resourceColumn === table.caseColumn) delete roles.resourceColumn;
+        roles.resourceColumn ??= peopleColumn(result!.names, rows, [table.caseColumn]);}
       // Round LM-C57: a change history reads the field and its new value as the activity, a state field's changes alone.
       const history = result ? changeLogColumns(result.names, rows) : null;
       setChangeLog(history);

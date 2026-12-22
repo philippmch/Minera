@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
-import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { outOfView, outOfViewWords, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type TreeLayout } from "../tree-layout";
 
 const OPERATOR_NAME: Record<string, string> = {
@@ -63,6 +63,12 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
   }, [layout]);
+
+  // Round LM-C87: a tree that opens on its root says what lies outside the view, as the process map does.
+  const hidden = useMemo(() => {
+    const rect = svgRef.current?.getBoundingClientRect(), steps = layout.nodes.filter((node) => node.kind !== "operator" && node.kind !== "tau");
+    return rect ? outOfViewWords(outOfView(view, rect, steps).length, steps.length, []) : null;
+  }, [view, layout]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
   const [panning, setPanning] = useState(false);
@@ -197,7 +203,10 @@ export function ProcessTree({ layout, title, actions }: ProcessTreeProps) {
             })}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan</div>
+        <div className="map-hint">
+          {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole tree</button></span>}
+          <span>scroll to zoom · drag to pan</span>
+        </div>
       </div>
     </section>
   );

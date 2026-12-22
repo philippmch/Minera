@@ -1,6 +1,6 @@
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type ViewBox } from "../layout";
-import { panViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
+import { outOfView, outOfViewWords, panViewBox, readableViewBoxAt, zoomViewBoxAt } from "../graph-viewport";
 import { type PetriLayout } from "../petri-layout";
 import {
   decorationCoverage,
@@ -87,6 +87,14 @@ export function PetriNet({ layout, title, actions, decoration, annotations,
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
   }, [layout]);
+
+  // Round LM-C87: a net that opens on its start says what lies outside the view, as the process map does.
+  const hidden = useMemo(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const steps = layout.transitions.filter((transition) => !transition.silent), ends = layout.places.filter((place) => place.kind !== "place").map((place) => ({ ...place, w: 0, h: 0 }));
+    return outOfViewWords(outOfView(view, rect, steps).length, steps.length, outOfView(view, rect, ends).map((place) => place.kind === "source" ? "START" : "END"));
+  }, [view, layout]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
   const [panning, setPanning] = useState(false);
@@ -327,7 +335,10 @@ export function PetriNet({ layout, title, actions, decoration, annotations,
             })}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan</div>
+        <div className="map-hint">
+          {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole net</button></span>}
+          <span>scroll to zoom · drag to pan</span>
+        </div>
       </div>
     </section>
   );

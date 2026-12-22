@@ -17725,6 +17725,44 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C87, the import/filter/statistics/export line after LM-C86: several files of one export
+opened together, and figures a person would have believed. Generated samples (insurance claims by
+month, a workbook with a sheet per month, twelve files with 612,000 rows, a joiners' list, clicks of a
+shop, tickets, a plant, purchasing in German). Frontend only. Walked with Playwright (picker, reload,
+filters, the saved analysis reopened, CSV, Excel and XES downloads, phone width):
+
+- **Wrong figures after a filter** (`onSteps` in `attribute-breakdown.ts`): "Compared with all 900
+  cases, these differ most in" could say "18% of these cases (59), 1.6% of all (14)". The whole log's
+  counts are kept by activity number, and the server numbers activities by how often they occur, so a
+  filter that changed their order compared one step with another. The counts now follow the filtered
+  log's numbers. In the claims sample four of the findings were counted again from the file's rows.
+  Anything else kept from the whole log beside a filtered one must go by name, not by number.
+- **Parts of one export with differing columns** (`csv-union.ts`): files opened together were refused
+  unless their headers were the same. Now a column added later is empty in the earlier files, columns
+  may stand in another order or spelling, a case, activity or time column may have another name, and dates
+  and amounts written another way (dd.mm.yyyy, decimal commas) are written one way. A notice says which
+  columns are only in some of the files and which were read as the same. At least half of the columns
+  must be shared; two unrelated logs are still refused with the reason. Each file is mended first
+  (LM-C86's `csv-mended.ts`). The same goes for a workbook with a sheet per month (`xlsx-table.ts`).
+- **A joiners' list** (one row per employee, a date per step): "Employee ID" was taken for the
+  case and the person at once, which left the Open button disabled.
+- **Logs whose cases mostly leave off** (visits to a shop): the note called most of the cases an
+  exception that "stops early". It now says how many get to the end ("571 of 4,000 cases (14%) end with
+  “purchase”"), in the report too, with Keep those that end / that leave off (`mostStop`).
+- **Small process trees and nets** are drawn at most 1.2 times their size instead of filling the
+  panel, and say what is out of view, as the map does since LM-C86.
+- **Phone width**: the rows of Cases by attribute were 130 px tall; now 74.
+- The networks and model graphs no longer speak of "native entries"; the note of a zip of JSON files
+  names "the 40 files", not "orderfiles.jsonl".
+
+Tests: `usability-lmc87.test.ts`, `usability-lmc87-views.test.ts`, one in `usability-lmc65.test.ts`;
+`usability-lmc29.test.ts` pinned the old refusal and now expects the files to open. The joiners' list
+was checked in the browser only. No C++ change, so no native tests and no fixture replay.
+
+LM-C88 ideas: views in an SQL dump are not computed; a list of runs and a list of jobs cannot be
+opened together; edge labels of paths side by side on the map and the networks stand close; the
+report's map can show 7 of 9 steps without naming the two; lists of commits have no cases of their own.
+
 Round LM-C86, the import/filter/statistics/export line after LM-C85: tables as small programs and
 people write them, and what a map leaves out of its view. Generated samples (a help desk sorted by
 time, loans, a shop's SQL dump, nineteen badly written variants of one table). Frontend only. Walked
