@@ -6,6 +6,7 @@ import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, peopleColumn} 
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
+import {TextEncodingNotice} from "./TextEncodingNotice";
 import {filledDownColumns, filledDownText} from "../csv-filled-down";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
 import {numberedStepsText} from "../csv-numbered-steps";
@@ -164,7 +165,7 @@ export function stepByText(steps: ReadonlyArray<{name: string; by?: string}>, re
   return `${own.map(step => `${step.name} by ${step.by}`).join(", ")}${resource && others ? `; the other${others === 1 ? "" : "s"} by ${resource}` : ""}`;
 }
 
-export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onCancel, guessed = false, asBefore = false, again = true, skippedLines = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
+export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: onOpenFile, onCancel, onReadAs, guessed = false, asBefore = false, again = true, skippedLines = [], groupTitles, repeated = [], initial, initialJoin, initialSteps, initialStepBy, initialStepsApart = false, initialTook, initialStatuses}: {file: File; disabled: boolean; onOpen: (file: File, options: MineOptions) => void; onCancel?: () => void; guessed?: boolean;
   /** Round LM-C76: the log these columns were chosen on before; `auto`: this one has the same and opens by itself. */
   before?: string; auto?: boolean;
   /** Round LM-C67: the starting columns are those of the log this one is to be compared with. */
@@ -177,6 +178,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   initialStatuses?: readonly string[];
   /** Round LM-C59: the date columns read as steps, as the log was opened with. */
   initialSteps?: readonly string[];
+  /** Round LM-C84: opens the file with its text read in another encoding. */
+  onReadAs?: (file: File) => void;
   /** Round LM-C60: who did each step, from its own column, as the log was opened with (empty: the resource picked for all). */
   initialStepBy?: Readonly<Record<string, string>>;
   /** Round LM-C62: a step's start and end column read as two steps, as the log was opened with. */
@@ -394,6 +397,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   return <section className="panel csv-column-picker" aria-label="Choose the log columns">
     <div className="panel-head"><h2>Choose the columns</h2><span className="panel-meta">{shownLogName(file.name)} · {preview.names.length} columns</span></div>
     <p>{before && !again ? `The columns are picked as they were chosen for ${before}. Check them and open the log.` : asBefore ? "The file has the columns of the log it is compared with, so they are picked as they were there. Check them and open the log." : initial ? again ? "These are the columns the log was read with. Choose others and open it again; the other columns are kept as event attributes." : "Minera filled in the columns it knows. Check them and open the log; the other columns are kept as event attributes." : <>{split && !stepsFromDates && (split.start ? `Each step's start and end are written as a date and a time of day; Minera joins them into two timestamps. ` : `The date and the time of day are in two columns (${split.date} and ${split.time}); Minera joins them into one timestamp. `)}{milestones?.caseColumn && stepsFromDates && (milestones.lines ? `This looks like a table of cases and their lines, with a date for each milestone of the case: the dates are read as the steps. ` : `This looks like a table of one row per case with a ${milestones.dates.some(date => date.day) ? "time" : "date"} for each milestone: the ${milestones.dates.some(date => date.day) ? "times" : "dates"} are read as the steps. `)}{statuses && stepsFromStatuses && `This looks like a time-in-status report, one row per case with the time spent in each status: the statuses are read as the steps. `}{changeLog && history && `This looks like a change history, one row for each field changed (${changeLog.field}, ${changeLog.value}${changeLog.old ? `, ${changeLog.old}` : ""}): the steps are read from the new values, not the old ones. `}{(milestones?.caseColumn && stepsFromDates) || stepsFromStatuses ? "Check the steps ticked below and open the log; the other columns are kept on every step." : numbered ? "The file starts with its first event, without a row of column names, so the columns are numbered. Check what Minera guessed from the values, name the columns above their values where it helps, and open the log." : guessed && unresolvedCsvRoles(preview.names).length > 0 ? "The header does not use the usual column names, so Minera guessed from the values. Check the guesses and open the log; the other columns are kept as event attributes." : split ? "Check the columns and open the log; the other columns are kept as event attributes." : "Tell Minera which column holds each part of an event. The other columns are kept as event attributes."}</>}</p>
+    {onReadAs && <TextEncodingNotice picker file={file} onOpen={onReadAs} />}
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}

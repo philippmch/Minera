@@ -1,3 +1,4 @@
+import { csvBlob } from "./download";
 import { trieQuery,intervalTreeQuery,type TrieOptions,type IntervalTreeOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isTrieResult,isTriePetriConversionResult,isIntervalTreeResult,type TrieResult,type TrieNode,type TriePetriConversionResult,type IntervalTreeResult } from "./types";
@@ -52,5 +53,5 @@ export function structuralCsv(run:StructuralRun):Blob {
   if(run.result.family==="LOG_TO_TRIE"){columns=["node_id","parent_id","label","depth","terminal","children","path_json"];rows=trieRows(run.result).map(row=>[row.id,row.parent,row.node.label,row.node.depth,row.node.final,row.node.children.length,JSON.stringify(row.path)]);}
   else if(run.result.family==="TRIE_CONVERSION"){const net=run.result;columns=["transition_index","activity_index","activity","silent","inputs_json","outputs_json"];rows=net.transitions.map((t,i)=>[i,t.activity,t.activity===null?null:net.activities[t.activity],t.activity===null,JSON.stringify(t.inputs),JSON.stringify(t.outputs)]);}
   else {const result=run.result,point=new Set(result.point_matches),range=new Set(result.range_matches);columns=["interval_index","trace_index","case_id","source_event_index","target_event_index","source_activity","target_activity","start","end","point_match","range_match"];rows=result.intervals.map((interval,i)=>[i,interval.trace_index,interval.case_id,interval.source_event_index,interval.target_event_index,interval.source_activity,interval.target_activity,interval.start,interval.end,result.point_query===undefined?null:point.has(i),result.range_query===undefined?null:range.has(i)]);}
-  const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';return new Blob([[columns,...rows].map(row=>row.map(quote).join(",")).join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});
+  const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';return csvBlob([[columns,...rows].map(row=>row.map(quote).join(",")).join("\r\n")+"\r\n"]);
 }

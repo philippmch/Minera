@@ -3582,6 +3582,10 @@ CsvEventData import_csv_event_data_impl(
     if (!row_kept(row)) {
       // A row with a case and an activity left out for its empty or NA time.
       if (untimed_record && case_id && activity) ++untimed_record->missing;
+      // Round LM-C84: or for its empty case or activity, unless it is a blank line.
+      else if (untimed_record && case_id) ++untimed_record->without_activity;
+      else if (untimed_record && (activity || (timestamp_index && !row.blank_timestamp && !row.event.timestamp.empty())))
+        ++untimed_record->without_case;
       continue;
     }
     if (timestamp_index) {

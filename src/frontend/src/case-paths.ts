@@ -3,6 +3,7 @@
 // read from the log's variants), and which cases were waiting between two
 // steps at a moment (the native open-path intervals, matched here so the
 // moment can move without a new request).
+import { csvBlob } from "./download";
 import { clockText, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { type IntervalTreeResult, type OpenPathInterval } from "./types";
 
@@ -106,7 +107,7 @@ export function casePathCsv(tree: PathTree): Blob {
     }
   };
   walk(tree.root, []);
-  return new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+  return csvBlob([lines.join("\r\n") + "\r\n"]);
 }
 
 // ---- waiting work ----

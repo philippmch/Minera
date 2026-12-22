@@ -85,7 +85,12 @@ export function readAnalysisSetup(json: string): (Omit<AnalysisSetup, "apart"> &
   const options = <T>(entry: unknown) => isPlain(entry) && Object.keys(entry).length ? entry as T : undefined;
   const hours = isPlain(value.workingHours) && typeof value.workingHours.text === "string" ? { on: value.workingHours.on === true, text: value.workingHours.text } : null;
   const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "" } : null;
-  const readPick = (entry: unknown): FilePick | undefined => isPlain(entry) ? text(entry.sheet) !== undefined ? { sheet: text(entry.sheet) } : text(entry.list) !== undefined ? { list: text(entry.list) } : undefined : undefined;
+  const readPick = (entry: unknown): FilePick | undefined => {
+    if (!isPlain(entry)) return undefined;
+    const sheet = text(entry.sheet), list = text(entry.list), encoding = text(entry.encoding);
+    const pick: FilePick = { ...(sheet !== undefined ? { sheet } : list !== undefined ? { list } : {}), ...(encoding !== undefined ? { encoding } : {}) };
+    return Object.keys(pick).length ? pick : undefined;
+  };
   const pick = readPick(value.pick), apart = isPlain(value.apart) ? value.apart : {}, path = text(apart.file), said = text(apart.text), back = text(apart.back), partPick = readPick(apart.pick);
   const made = Array.isArray(value.made) ? value.made.filter((note): note is string => typeof note === "string") : [];
   const columns = Array.isArray(value.columns) ? value.columns.filter((name): name is string => typeof name === "string") : [], chosen = readChosen(value.chosen);

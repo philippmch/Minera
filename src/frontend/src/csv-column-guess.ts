@@ -77,7 +77,7 @@ const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|
  */
 const STEP_WORD = /(^|[^a-z])(cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement|statut|statuto|estado|situacao|stato)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계|ενεργεια|δραστηριοτητα|βημα|σταδιο|κατασταση|إجراء|نشاط|خطوة|مرحلة|حالة|פעולה|שלב|סטטוס|אירוע/;
 /** Round LM-C69: and who did it. Round LM-C70: "Gewijzigd door", "Geändert von", "Modifié par", Maximo's "CHANGEBY". */
-const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(geandert|erstellt|bearbeitet|erfasst|angelegt|genehmigt|gebucht|erledigt) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
+const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist|technicien|technicus|techniker|tecnico|monteur|werker|sachbearbeitung)([^a-z]|$)|(^|[^a-z])(door|durch|par)$|(geandert|erstellt|bearbeitet|erfasst|angelegt|genehmigt|gebucht|erledigt) von$|(chang|updat|creat|modifi|enter|approv|mod|upd|chg|crt)(e|ed|y)?by$|исполнитель|пользователь|сотрудник|работник|оператор|менеджер|специалист|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자|χρηστη|υπαλληλο|χειριστη|υπευθυνο|موظف|مستخدم|منفذ|مسؤول|עובד|משתמש|מבצע/;
 /** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
 const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
@@ -164,7 +164,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
     const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name));
-    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
+    // Round LM-C84: a row without a case is no event, so a column most rows leave empty is none unless it is named so.
+    const most = Math.max(...repeating.map(column => column.filled));
+    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : column.filled < most * 0.4 ? -3 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
     const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
   }
@@ -189,8 +191,10 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const person = (column: ColumnProfile) => personNamed(column.name) && !stepNamed(column.name.replace(/name/i, ""));
     // Round LM-C80: a text that is another one on every row (a Kubernetes event's "metadata.name") names the row, not a step.
     const eachItsOwn = (column: ColumnProfile) => column.filled >= 20 && column.distinct > column.filled * 0.9;
+    // Round LM-C84: a text most rows go without (the "source" of a few entries of a timeline) is no step of theirs.
+    const most = Math.max(...labels.map(column => column.filled));
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : stepNamed(column.name) ? 2 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : stepNamed(column.name) ? 2 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;

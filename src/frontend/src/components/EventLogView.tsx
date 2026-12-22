@@ -3,7 +3,7 @@ import { caseSpan, eventTimes, logStartSource, type BreakdownFilterRequest } fro
 import type { StartSource } from "../step-durations";
 import { type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { readStored, writeStored } from "../storage";
-import { downloadBlob } from "../download";
+import { csvBlob, downloadBlob } from "../download";
 import { caseSearchIndex } from "../app-logic";
 import { columnValues, findCases, latestWall, parseCaseQuery, queryColumnNames, queryReading, searchFilters } from "../case-search";
 import type { FilterOptions, TimeFilterMode } from "../api";
@@ -288,7 +288,7 @@ function CsvButton({ dataset, traces, activities, ready, filtered, names }: {
   const [progress, setProgress] = useState<number | null>(null);
   const stop = useRef<AbortController | null>(null);
   useEffect(() => () => stop.current?.abort(), []);
-  const save = (parts: string[]) => downloadBlob(new Blob(parts, { type: "text/csv;charset=utf-8" }), `${exportBaseName(dataset, filtered)}.csv`);
+  const save = (parts: string[]) => downloadBlob(csvBlob(parts), `${exportBaseName(dataset, filtered)}.csv`);
   const download = () => {
     if (traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS) return save(wholly(logCsvSlices(traces, activities, undefined, names)));
     const controller = new AbortController();

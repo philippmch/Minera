@@ -23,6 +23,7 @@ import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
 import { inSlices } from "./slices";
+import { encodingPick, keepEncodingPick, likelyEncoding, pieceDecoder, readsGarbled, TWICE } from "./text-encoding";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { DUMP_LIMIT, readDump } from "./sql-dump";
 import { countedTables, databaseSheets, isOcelDatabase, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
@@ -135,24 +136,103 @@ export function unsupportedLogFileMessage(name: string): string | null {
   return null;
 }
 
+/** Round LM-C84: how a file's text was read when it was not plain UTF-8. */
+export interface EncodingNote {
+  /** The file as picked, to read it in another encoding. */
+  source: File;
+  encoding: string;
+  /** Chosen by the user, not told by the text. */
+  picked: boolean;
+}
+const encodingNotes = new WeakMap<File, EncodingNote>(), knownUtf8 = new WeakSet<File>();
+export const encodingNote = (file: File | null | undefined): EncodingNote | undefined => file ? encodingNotes.get(file) : undefined;
+const keepEncodingNote = (from: File, to: File): File => {
+  const note = encodingNotes.get(from);
+  if (note && from !== to) encodingNotes.set(to, note);
+  return to;
+};
+
+/** The file set to be read in `encoding`, whatever its text looks like. */
+export function fileInEncoding(file: File, encoding: string): File {
+  const { encoding: _before, ...part } = filePick(file) ?? {};
+  return fileWithPick(file, { ...part, encoding });
+}
+
+/** Bytes read at a time while a whole file is checked or decoded. */
+const TEXT_PIECE = 1 << 23;
+/** How much of a text's foreign words tells its encoding. */
+const TELLING_BYTES = 1 << 21;
+
 /**
- * A CSV whose bytes are not UTF-8 (Excel's "CSV" on Windows saves Windows-1252) re-encoded as UTF-8, so
- * "Aktivität" stays readable instead of failing or turning into replacement characters; otherwise the file itself.
+ * A table whose bytes are not UTF-8 (Excel's "CSV" saves the code page of its country) re-encoded as UTF-8, so
+ * "Aktivität" and "Проверка" stay readable instead of failing or turning into replacement characters; otherwise the
+ * file itself. Round LM-C84: the encoding is told by the text (text-encoding.ts) or chosen, and one that shows only
+ * after the first megabyte is found as well. `declared` is the encoding a file names itself.
  */
-export async function utf8TableFile(file: File): Promise<File> {
+export async function utf8TableFile(file: File, signal?: AbortSignal, declared?: string): Promise<File> {
+  if (knownUtf8.has(file)) return file;
+  // A choice carried over from the last export does not hold for one that is UTF-8.
+  const picked = encodingPick(file);
   const head = new Uint8Array(await file.slice(0, 1 << 20).arrayBuffer());
   // Excel's "Unicode Text" and some database exports write UTF-16: every
   // character takes two bytes, half of them zero, which reads as valid UTF-8
   // (columns not found). Its byte order mark, or zeros in every other byte, tells it apart.
   const utf16 = utf16Order(head);
-  if (utf16) return decodedTableFile(file, utf16);
-  try {
-    // stream: a multi-byte character cut at the end of the slice is not an error.
-    new TextDecoder("utf-8", {fatal: true}).decode(head, {stream: true});
-    return file;
-  } catch {
-    return decodedTableFile(file, "windows-1252");
+  if (utf16) return decodedTableFile(file, utf16, false, signal);
+  const strict = new TextDecoder("utf-8", { fatal: true });
+  let garbled = false, seen = false;
+  for (let at = 0; at < file.size || at === 0; at += TEXT_PIECE) {
+    const piece = at + TEXT_PIECE > file.size && file.size <= head.length ? head : new Uint8Array(await file.slice(at, at + TEXT_PIECE).arrayBuffer());
+    signal?.throwIfAborted();
+    try {
+      // stream: a multi-byte character cut at the end of the slice is not an error.
+      const text = strict.decode(piece, { stream: at + TEXT_PIECE < file.size });
+      if (!seen && text.length < piece.length) { seen = true; garbled = picked !== "utf-8" && readsGarbled(text.slice(0, TELLING_BYTES)); if (garbled) break; }
+    } catch {
+      return decodedTableFile(file, picked ?? declared ?? likelyEncoding(await tellingBytes(file, at, signal)), picked !== undefined, signal);
+    }
   }
+  if (garbled) return decodedTableFile(file, TWICE, false, signal);
+  knownUtf8.add(file);
+  return file;
+}
+
+/** Round LM-C84: an XES log in the encoding it names (or is found to be in), as the UTF-8 the server reads. */
+async function readableXes(file: File, signal?: AbortSignal): Promise<File> {
+  const named = /^[^<]*<\?xml[^>]*\sencoding=["']([\w.:-]+)["']/i.exec(new TextDecoder("latin1").decode(await file.slice(0, 1 << 10).arrayBuffer()))?.[1];
+  let declared: string | undefined;
+  if (named && !/^utf-?(8|16)$/i.test(named)) try { declared = new TextDecoder(named).encoding; } catch { /* an unknown name: told by the text */ }
+  const readable = await utf8TableFile(file, signal, declared), note = encodingNotes.get(readable);
+  // What the file says of itself is no guess to be checked.
+  if (note && !note.picked && note.encoding === declared) encodingNotes.delete(readable);
+  if (readable === file) return file;
+  const head = await readable.slice(0, 1 << 10).text(), prolog = head.slice(0, head.indexOf("?>") + 2), said = prolog.replace(/(\sencoding=["'])[\w.:-]+/i, "$1UTF-8");
+  if (said === prolog) return readable;
+  // The prolog is ASCII: as many bytes as characters.
+  const log = new File([said, readable.slice(prolog.length)], file.name, { type: file.type, lastModified: file.lastModified });
+  knownUtf8.add(log);
+  return keepEncodingNote(readable, log);
+}
+
+/** Lines with bytes beyond ASCII from `from` on: a big table's first megabytes may hold only a few. */
+async function tellingBytes(file: File, from: number, signal?: AbortSignal): Promise<Uint8Array> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (let at = from; at < file.size && size < TELLING_BYTES && at < from + 8 * TEXT_PIECE; at += TEXT_PIECE) {
+    const piece = new Uint8Array(await file.slice(at, at + TEXT_PIECE).arrayBuffer());
+    signal?.throwIfAborted();
+    for (let i = 0; i < piece.length && size < TELLING_BYTES; i++) {
+      if (piece[i] < 0x80) continue;
+      const start = piece.lastIndexOf(10, i) + 1, stop = piece.indexOf(10, i), line = piece.subarray(start, Math.min(stop < 0 ? piece.length : stop + 1, start + (1 << 16)));
+      parts.push(line);
+      size += line.length;
+      i = start + line.length - 1;
+    }
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) { all.set(part, at); at += part.length; }
+  return all;
 }
 
 /**
@@ -160,20 +240,17 @@ export async function utf8TableFile(file: File): Promise<File> {
  * mark), piece by piece: round LM-C6, a Windows-1252 export of a few hundred
  * megabytes no longer becomes one string longer than a browser holds.
  */
-async function decodedTableFile(file: File, encoding: string): Promise<File> {
-  const parts: string[] = [];
-  if (typeof TextDecoderStream === "undefined" || typeof file.stream !== "function") {
-    parts.push(new TextDecoder(encoding).decode(await file.arrayBuffer()));
-  } else {
-    const reader = file.stream().pipeThrough(new TextDecoderStream(encoding)).getReader();
-    for (;;) {
-      const {done, value} = await reader.read();
-      if (done) break;
-      parts.push(value);
-    }
+async function decodedTableFile(file: File, encoding: string, picked: boolean, signal?: AbortSignal): Promise<File> {
+  const parts: string[] = [], decode = pieceDecoder(encoding);
+  for (let at = 0; at < file.size || at === 0; at += TEXT_PIECE) {
+    parts.push(decode(new Uint8Array(await file.slice(at, at + TEXT_PIECE).arrayBuffer()), at + TEXT_PIECE >= file.size));
+    signal?.throwIfAborted();
   }
-  if (parts.length) parts[0] = parts[0].replace(/^\uFEFF/, "");
-  return new File(parts, file.name, {type: file.type || "text/csv"});
+  parts[0] = parts[0].replace(/^\uFEFF/, "");
+  const decoded = new File(parts, file.name, {type: file.type || "text/csv", lastModified: file.lastModified});
+  knownUtf8.add(decoded);
+  encodingNotes.set(decoded, { source: file, encoding, picked });
+  return decoded;
 }
 
 /** "utf-16le" or "utf-16be" when the bytes are UTF-16 text (by its byte order mark, or by zero bytes in every other place), else null. */
@@ -217,13 +294,13 @@ async function textWorkbook(file: File): Promise<File> {
     ? "the file is not a valid Excel workbook (.xlsx). Save the sheet as CSV (UTF-8) and open that file."
     : "the file is not a workbook Minera can read. Save the sheet as .xlsx or as CSV (UTF-8) and open that file.");
   const tabs = head.split(/\r?\n/).slice(0, 20).filter((line) => line.includes("\t")).length;
-  return new File([text], `${file.name}.${tabs ? "tsv" : "csv"}`, { type: tabs ? "text/tab-separated-values" : "text/csv", lastModified: file.lastModified });
+  return keepEncodingNote(text, new File([text], `${file.name}.${tabs ? "tsv" : "csv"}`, { type: tabs ? "text/tab-separated-values" : "text/csv", lastModified: file.lastModified }));
 }
 
 /** A text table as opened: UTF-8, and a list drawn with bars and dashes (SAP's "unconverted" lists) as a plain CSV. */
 async function textTable(file: File, signal?: AbortSignal): Promise<File> {
-  const decoded = await utf8TableFile(file), text = await fileWithoutWrappedRows(decoded, signal) ?? decoded;
-  return await ruledListFile(text, signal) ?? (/\.txt$/i.test(file.name) ? await programLogFile(text, false, signal, file) : null) ?? text;
+  const decoded = await utf8TableFile(file, signal), text = await fileWithoutWrappedRows(decoded, signal) ?? decoded;
+  return keepEncodingNote(decoded, await ruledListFile(text, signal) ?? (/\.txt$/i.test(file.name) ? await programLogFile(text, false, signal, file) : null) ?? text);
 }
 
 /** Round LM-C75: a plain database's tables as a log, put together as the sheets of a workbook are; null for an OCEL database. */
@@ -297,7 +374,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const start = new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer());
     if (isWorkbookBytes(start) || /^\s*<(\?xml|log|!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(start)))
       throw new Error("the lines of this log are not text Minera can read. Open the file under the name of its format (.xes, .xlsx, .html), or a CSV, XES or OCEL file.");
-    const table = (await programLogFile(await utf8TableFile(file), true, signal, picked))!;
+    const readable = await utf8TableFile(keepEncodingPick(picked, file), signal), table = keepEncodingNote(readable, (await programLogFile(readable, true, signal, picked))!);
     return isJsonRecordsName(table.name) ? openableLogFile(table, signal) : table;
   }
   let route: OpenedFileRoute | "ocel_csv" = openedFileRoute(file.name);
@@ -322,10 +399,10 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     if (file.size > DUMP_LIMIT) throw new Error("this dump is larger than the browser can read (400 MB). Export the table with the log as CSV and open that file.");
     const start = new Uint8Array(await file.slice(0, 8).arrayBuffer());
     if (String.fromCharCode(...start.subarray(0, 5)) === "PGDMP") throw new Error("this is a PostgreSQL archive, not a text dump. Write it as text with “pg_restore -f dump.sql” and open that file.");
-    const dump = await inSlices(readDump(await (await utf8TableFile(file)).text()), signal);
+    const readable = await utf8TableFile(file, signal), dump = await inSlices(readDump(await readable.text()), signal);
     if (!dump.tables.some((table) => dump.count(table) > 0)) throw new Error("this SQL file holds no rows of a table (INSERT or COPY statements). Dump the database with its data, or export the table with the log as CSV.");
     const table = await databaseLog(file, dump, signal);
-    if (table) return table;
+    if (table) return keepEncodingNote(readable, table);
   }
   // Round LM-C63: a workbook or web page saved or renamed as ".csv" is told by its first bytes.
   const tableName = /\.(csv|tsv|txt)$/i.test(file.name);
@@ -354,7 +431,7 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   }
   if (route === "gzip_table") {
     const name = file.name.replace(/\.gz$/i, "");
-    return utf8TableFile(await gunzipFile(file, name, /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv", signal));
+    return utf8TableFile(keepEncodingPick(file, await gunzipFile(file, name, /\.tsv$/i.test(name) ? "text/tab-separated-values" : "text/csv", signal)), signal);
   }
   if (route === "gzip_json") {
     // Round LM-C28: JSON exports travel gzipped (BigQuery's JSON Lines, API dumps): decompressed, then opened by content.
@@ -382,11 +459,12 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
   }
   // Round LM-C28: events saved as JSON records (an array, JSON Lines, records under a key, pandas' layouts) open as a table.
   if (route === "as_is" && isJsonRecordsName(file.name)) {
-    const table = await jsonRecordsTable(file, signal);
-    if (table) return table;
+    // Round LM-C84: PowerShell writes JSON as UTF-16; what was chosen in the file still counts.
+    const readable = await utf8TableFile(file, signal), table = await jsonRecordsTable(readable === file ? file : fileWithPick(readable, filePick(file)), signal);
+    if (table) return keepEncodingNote(readable, table);
     if (/\.(jsonl|ndjson)$/i.test(file.name)) throw new Error("this file holds no JSON records (one object a line). Open a CSV, XES or OCEL file, or JSON Lines with one event a line.");
   }
-  return tableName ? textTable(file, signal) : file;
+  return tableName ? textTable(file, signal) : /\.xes$/i.test(file.name) ? readableXes(file, signal) : file;
 }
 
 const leftOut = new WeakMap<File, string[]>();
@@ -420,19 +498,24 @@ const sheetPicks = new WeakMap<File, string>();
 export function workbookSheetFile(workbook: File, sheet: string): File {
   const copy = new File([workbook], workbook.name, { type: workbook.type, lastModified: workbook.lastModified });
   sheetPicks.set(copy, sheet);
-  return copy;
+  return keepEncodingPick(workbook, copy);
 }
 
 /** Round LM-C75: the part of a file chosen to open instead of the one Minera took: a sheet or table, or a list of a JSON file. */
-export interface FilePick { sheet?: string; list?: string; }
+export interface FilePick { sheet?: string; list?: string; /** Round LM-C84: the encoding its text is read in. */ encoding?: string; }
 /** What was chosen in `file`. A reload and a saved analysis open the same part again: they opened the first choice, under the other's filters. */
 export function filePick(file: File): FilePick | undefined {
-  const sheet = sheetPicks.get(file), list = jsonPick(file);
-  return sheet !== undefined ? { sheet } : list !== undefined ? { list } : undefined;
+  const sheet = sheetPicks.get(file), list = jsonPick(file), encoding = encodingPick(file);
+  return sheet === undefined && list === undefined && encoding === undefined ? undefined
+    : { ...(sheet !== undefined ? { sheet } : list !== undefined ? { list } : {}), ...(encoding !== undefined ? { encoding } : {}) };
 }
 /** The file set to open that part. */
-export const fileWithPick = (file: File, pick: FilePick | undefined): File =>
-  pick?.sheet !== undefined ? workbookSheetFile(file, pick.sheet) : pick?.list !== undefined ? jsonPickFile(file, pick.list) : file;
+export function fileWithPick(file: File, pick: FilePick | undefined): File {
+  if (!pick) return file;
+  const part = pick.sheet !== undefined ? workbookSheetFile(file, pick.sheet) : pick.list !== undefined ? jsonPickFile(file, pick.list) : file;
+  if (pick.encoding === undefined) return part;
+  return keepEncodingPick(file, part === file ? new File([file], file.name, { type: file.type, lastModified: file.lastModified }) : part, pick.encoding);
+}
 
 /** The sheets an opened workbook log came from, when the workbook has other sheets or several were joined. */
 export const workbookNote = (file: File | null | undefined): WorkbookNote | undefined => file ? workbookNotes.get(file) : undefined;
@@ -459,6 +542,7 @@ export function workbookNoteText(note: WorkbookNote): string {
 export function keepSourceNotes(from: File, to: File): File {
   if (from === to) return to;
   const skipped = leftOut.get(from), sheets = workbookNotes.get(from);
+  keepEncodingNote(from, to);
   if (skipped) leftOut.set(to, skipped);
   if (sheets) workbookNotes.set(to, sheets);
   keepJsonTableNote(from, to);
@@ -470,6 +554,7 @@ export function keepSourceNotes(from: File, to: File): File {
 export function keepLeftOutColumns(from: File, to: File): File {
   const skipped = leftOut.get(from);
   if (skipped) leftOut.set(to, skipped);
+  keepEncodingNote(from, to);
   keepOwnColumns(from, to);
   // Round LM-C12: and the workbook sheets it came from.
   const sheets = workbookNotes.get(from);

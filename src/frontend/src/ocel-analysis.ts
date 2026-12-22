@@ -1,3 +1,4 @@
+import { csvBlob } from "./download";
 import { ocelFeaturesQuery,ocelStatisticsQuery,ocelDescriptionQuery,ocelObjectGraphQuery,ocelEventObjectGraphQuery,type OcelFeatureOptions,type OcelStatisticsOptions,type OcelDescriptionOptions,type OcelObjectGraphOptions,type OcelEventObjectGraphOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isOcelFeatureResult,isOcelStatisticsResult,isOcelDescriptionResult,isOcelObjectGraphResult,isOcelHeterogeneousGraphResult,type OcelFeatureResult,type OcelStatisticsResult,type OcelDescriptionResult,type OcelObjectGraphResult,type OcelHeterogeneousGraphResult } from "./types";
@@ -50,7 +51,7 @@ export function analysisTables(result:OcelAnalysisResult):Record<string,OcelAnal
   if(result.variant==="OBJECT_TYPE_ACTIVITY_ASSOCIATIONS")return {statistics:table(["object_type","activity","event_id","object_id"],Object.entries(result.associations as Record<string,Record<string,[string,string][]>>).flatMap(([type,activities])=>Object.entries(activities).flatMap(([activity,pairs])=>pairs.map(pair=>[type,activity,...pair]))))};
   const fields=['event_couples','unique_objects','event_objects','performance','total_objects','performance_event_couples','performance_total_objects'] as const;return {statistics:table(["object_type","native_edge_key",...fields.map(field=>field+"_json")],Object.entries(result.edges!).flatMap(([type,edges])=>Object.entries(edges).map(([key,metric])=>[type,key,...fields.map(field=>json(metric[field]))])))};
 }
-export function analysisCsv(result:OcelAnalysisResult,selection:string):Blob {const table=analysisTables(result)[selection];if(!table)throw new Error("Select an available native table.");const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[table.columns.map(quote).join(",")];for(let i=0;i<table.count;i++)lines.push(table.rowAt(i).map(quote).join(","));return new Blob([lines.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});}
+export function analysisCsv(result:OcelAnalysisResult,selection:string):Blob {const table=analysisTables(result)[selection];if(!table)throw new Error("Select an available native table.");const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[table.columns.map(quote).join(",")];for(let i=0;i<table.count;i++)lines.push(table.rowAt(i).map(quote).join(","));return csvBlob([lines.join("\r\n")+"\r\n"]);}
 // A number or bool qualifier (an OCEL SQLite relation table with a numeric
 // affinity, OCEL JSON) is labelled as the backend wrote it ("2.0", True).
 function qualifierLabel(edge:{qualifier?:string|number|boolean}):string {const q=nativeCell(edge,"qualifier");if(q===undefined||q==="")return "";return ": "+(typeof q==="boolean"?(q?"True":"False"):String(q));}

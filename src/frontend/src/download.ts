@@ -25,3 +25,12 @@ export function downloadBlob(blob: Blob, filename: string): void {
 export function downloadText(text: string, filename: string, type: string): void {
   downloadBlob(new Blob([text], { type }), filename);
 }
+
+/**
+ * A table as CSV for people to open. Round LM-C84: with a byte order mark where it holds letters beyond ASCII. Excel
+ * reads a CSV without one in the code page of its country, and "Größe" and "Проверка" came out garbled.
+ */
+export function csvBlob(parts: readonly string[]): Blob {
+  const foreign = parts.some((part) => /[^\0-\x7f]/.test(part)) && !parts[0].startsWith("\uFEFF");
+  return new Blob(foreign ? ["\uFEFF", ...parts] : [...parts], { type: "text/csv;charset=utf-8" });
+}

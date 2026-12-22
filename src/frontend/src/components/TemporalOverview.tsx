@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { csvBlob } from "../download";
 import { requestLogQuerySchema, downloadQueryBlob } from "../log-query";
 import { checkTemporalProfile, discoverTemporalPairs, sortPairs, unusualTiming, unusualTimingCsv, type PairOrder, type ProfileTuple, type TemporalPair } from "../temporal-overview";
 import type { TemporalConformanceDeviation } from "../types";
@@ -45,7 +46,7 @@ export function TemporalOverview({ available, mining, dataset }: { available: bo
   const unusual = useMemo(() => traces && profile ? unusualTiming(traces, profile.pairs) : null, [traces, profile]);
   const shown = all ? sorted : sorted.slice(0, SHOWN);
   const unusualShown = unusual ? (allUnusual ? unusual.pairs : unusual.pairs.slice(0, SHOWN)) : [];
-  const download = () => { if (traces && profile) downloadQueryBlob(new Blob([unusualTimingCsv(traces, profile.pairs)], { type: "text/csv;charset=utf-8" }), `${dataset.replace(/\.[^.]+$/, "") || "log"}-unusual-timing.csv`); };
+  const download = () => { if (traces && profile) downloadQueryBlob(csvBlob([unusualTimingCsv(traces, profile.pairs)]), `${dataset.replace(/\.[^.]+$/, "") || "log"}-unusual-timing.csv`); };
   return <section className="panel temporal-overview" aria-label="Typical time between steps">
     <div className="panel-head"><h2>Typical time between steps</h2><span className="panel-meta">Temporal profile</span></div>
     <p>For every two steps that occur in the same case, one after the other (not only directly), the average time between them and how much it varies. Cases far from these typical times are listed below.</p>

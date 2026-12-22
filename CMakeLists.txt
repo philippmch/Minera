@@ -4762,6 +4762,13 @@ if(MINERA_BUILD_TESTS)
   target_compile_options(minera_review_lm_c82_tests PRIVATE ${MINERA_TEST_OPTIONS})
   add_test(NAME minera_review_lm_c82_tests COMMAND minera_review_lm_c82_tests)
 
+  # Round LM-C84: rows without a case or an activity are counted.
+  add_executable(minera_review_lm_c84_tests src/backend/tests/test_review_lm_c84.cpp)
+  target_link_libraries(minera_review_lm_c84_tests PRIVATE minera::core)
+  target_compile_features(minera_review_lm_c84_tests PRIVATE cxx_std_20)
+  target_compile_options(minera_review_lm_c84_tests PRIVATE ${MINERA_TEST_OPTIONS})
+  add_test(NAME minera_review_lm_c84_tests COMMAND minera_review_lm_c84_tests)
+
   add_executable(minera_windows_event_log_tests
     src/backend/tests/test_windows_event_log.cpp
   )

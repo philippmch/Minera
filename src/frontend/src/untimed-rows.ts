@@ -3,7 +3,7 @@
 // time it cannot read; the app's open leaves such rows out instead and says
 // how many it left out, so a log that lost a few percent of its events
 // does not pass for complete.
-import type { UntimedRows } from "./types";
+import type { IncompleteRows, UntimedRows } from "./types";
 import { numberFormat } from "./types";
 
 const rows = (count: number) => `${numberFormat.format(count)} row${count === 1 ? "" : "s"}`;
@@ -34,4 +34,16 @@ export function untimedRowsText(untimed: UntimedRows | null | undefined): string
   if (!unreadable) return `${rows(missing)} of the file ${missing === 1 ? "was" : "were"} left out because ${missing === 1 ? "its" : "their"} time is empty.`;
   if (!missing) return `${rows(unreadable)} of the file ${unreadable === 1 ? "was" : "were"} left out because ${unreadable === 1 ? "its" : "their"} time is not a date${example}.`;
   return `${rows(missing + unreadable)} of the file were left out for their time: ${numberFormat.format(missing)} had none and ${numberFormat.format(unreadable)} had text that is not a date${example}.`;
+}
+
+/**
+ * Round LM-C84: the rows left out for an empty case or activity, with the column picked for it. A timeline opened by a
+ * column most of its rows leave empty lost nine of ten events without a word.
+ */
+export function incompleteRowsText(incomplete: IncompleteRows | null | undefined, caseColumn?: string, activityColumn?: string): string | null {
+  const noCase = Math.max(0, incomplete?.without_case || 0), noActivity = Math.max(0, incomplete?.without_activity || 0);
+  if (!noCase && !noActivity) return null;
+  const empty = (column: string | undefined, fallback: string) => column ? `${quoted(column)} is empty` : `the ${fallback} is empty`;
+  const parts = [noCase ? `${rows(noCase)} where ${empty(caseColumn, "case")}` : "", noActivity ? `${rows(noActivity)} where ${empty(activityColumn, "activity")}` : ""].filter(Boolean);
+  return `The log is without ${parts.join(" and ")}: an event needs a case and an activity.${noCase ? " If these rows belong in the log, choose another column for the case." : ""}`;
 }

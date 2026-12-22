@@ -17669,6 +17669,39 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C84, the import/filter/statistics/export line after LM-C83: text in other encodings, and
+what a file says that the log left out without a word. Real files again (Russian insurance claims
+of 80 MB, BPIC 2017, software logs, workflow timelines, the running example). Frontend, plus a
+count in the CSV importer. Walked with Playwright (picker, notices, search, filters, the views,
+every export); CSV, Excel and XES exports of six logs reopened with the same figures:
+
+- **Encodings** (`text-encoding.ts`, `TextEncodingNotice.tsx`): a table not in UTF-8 was read as
+  Windows-1252 whatever it held, so every Russian, Greek, Polish or Japanese name was garbled. The
+  whole file is checked now and the encoding told by its letters: Windows and DOS code pages, KOI8-R,
+  Mac, the East Asian ones, UTF-8 read twice, and UTF-8 with Windows-1252 lines behind it. A menu in
+  the picker (and over the log, where it is not Windows-1252) reads it another way; the choice is
+  kept over a reload, in a saved analysis and for the next export. A few short words are not enough
+  to tell Romanian, Croatian or Polish from Western European: the menu is for those.
+- **XES not in UTF-8** was refused with an error; it opens, by its declaration or by its text.
+  JSON in UTF-16 (PowerShell) opens too.
+- **CSV downloads** start with a byte order mark where they hold letters beyond ASCII, so Excel
+  shows the accents.
+- **Rows left out are named**: rows with an empty case or activity were dropped silently. The
+  server counts them (`incomplete_rows` in the trace summary) and the Event log says how many.
+- **Times**: "30-12-2010:11.02" (the running example) and "10/Oct/2025:13:55:36 +0200" were not
+  read, so the log had no durations and a wrong order.
+- **Column guesses**: a mostly empty column is not taken for the case (a timeline opened with 59
+  of its 500 events) or the step, nor long texts for the step; Russian names of people are known.
+
+Tests: `usability-lmc84.test.ts` (34), `test_review_lm_c84.cpp`. The 55 native tests that name the
+importer, the summary or the mine route pass; fixture replay 2,673 unchanged.
+
+LM-C85 ideas: `.xes.gz` in another encoding is still refused; GitHub's list of commits and
+`git log` text have no cases of their own; a "Path" column ("A > B > C") is guessed as the case; a
+list of runs and a list of jobs cannot be opened together; views in an SQL dump are not computed; a
+zip of JSON files is named "orderfiles.jsonl" in its note; the POWL miner and the Inductive replay
+take 15 s each on 6 cases of 300 steps.
+
 Round LM-C83, the import/filter/statistics/export line after LM-C82: real exports. The samples of
 the rounds before were generated; this one opened what this project's workflow runs, GitLab's own
 projects and public repositories hold (GitHub and GitLab API answers, a PostgreSQL dump, a service

@@ -1,3 +1,4 @@
+import { csvBlob } from "./download";
 import { logToFeaturesQuery,logToTargetQuery,labelSplittingQuery,type LogToFeaturesOptions,type LogToTargetOptions,type LabelSplittingOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isLogToFeaturesResult,isLogToTargetResult,isLabelSplittingResult,type LogToFeaturesResult,type LogToTargetResult,type LabelSplittingResult } from "./types";
@@ -115,7 +116,7 @@ export function transformationMatrix(run:TransformationRun):TransformationMatrix
 }
 export function transformationCsv(run:TransformationRun):Blob {
   const matrix=transformationMatrix(run);const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[[...matrix.metadataNames,...matrix.columns].map(quote).join(",")];
-  for(let index=0;index<matrix.count;index++){const row=matrix.rowAt(index);lines.push([...row.metadata,...row.values].map(quote).join(","));}return new Blob([lines.join("\r\n")+"\r\n"],{type:"text/csv;charset=utf-8"});
+  for(let index=0;index<matrix.count;index++){const row=matrix.rowAt(index);lines.push([...row.metadata,...row.values].map(quote).join(","));}return csvBlob([lines.join("\r\n")+"\r\n"]);
 }
 export function transformedXes(run:TransformationRun):Blob {if(run.transformed_xes===null)throw new Error(typeof run.transformed_xes_error==="string"?`XES export is unavailable: ${run.transformed_xes_error}`:"This transformation does not produce an XES log.");return new Blob([run.transformed_xes],{type:"application/xml"});}
 /** A deferred XES: the server's error in words, or the log. */

@@ -1,3 +1,4 @@
+import { csvBlob } from "./download";
 import { ocelEnrichmentQuery,ocelFlattenQuery,type OcelFilterSelector,type OcelEnrichmentOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isOcelFilterResult,isOcelSplitResult,isOcelEnrichmentResult,type OcelFilterResult,type OcelSplitResult,type OcelEnrichmentResult } from "./types";
@@ -84,7 +85,7 @@ export function flattenedXesTables(raw:string):Record<string,OcelPreparedTable> 
  const traces=Array.from(document.documentElement.children).filter(child=>child.localName==='trace');const rows:unknown[][]=[];const cases=traces.map((trace,i)=>{const attrs=xesFields(trace),id=attrs.find(a=>a.key==='concept:name')?.value??'';const events=Array.from(trace.children).filter(child=>child.localName==='event');events.forEach((event,k)=>{const fields=xesFields(event);rows.push([i,id,k,fields.find(a=>a.key==='concept:name')?.value??null,fields.find(a=>a.key==='time:timestamp')?.value??null,JSON.stringify(fields)]);});return [i,id,events.length,JSON.stringify(attrs)];});
  return {events:table(['trace_position','case_id','event_position','activity','timestamp','typed_attributes_json'],rows),cases:table(['trace_position','case_id','event_count','typed_attributes_json'],cases),metadata:table(['root_attributes_json','native_log_fields_json'],[[JSON.stringify(xmlAttrs(document.documentElement)),JSON.stringify(xesFields(document.documentElement))]])};
 }
-export function ocelPreparedCsv(selected:OcelPreparedTable):Blob {const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[selected.columns.map(quote).join(',')];for(let i=0;i<selected.count;i++)lines.push(selected.rowAt(i).map(quote).join(','));return new Blob([lines.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'});}
+export function ocelPreparedCsv(selected:OcelPreparedTable):Blob {const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[selected.columns.map(quote).join(',')];for(let i=0;i<selected.count;i++)lines.push(selected.rowAt(i).map(quote).join(','));return csvBlob([lines.join('\r\n')+'\r\n']);}
 export interface OcelPreparedOutput {position:number;central_object?:string;log:Record<string,unknown>;open_log:Record<string,unknown>;tables:Record<string,OcelPreparedTable>;}
 export interface OcelPreparationRun {method:OcelPreparationMethod;variant:string;source:{name:string;size:number;sha256:string};raw:string;report_json:string;result?:OcelFilterResult|OcelSplitResult|OcelEnrichmentResult;outputs:OcelPreparedOutput[];flattened?:Record<string,OcelPreparedTable>;
  /** The request's query, for the result's wording and file names. */

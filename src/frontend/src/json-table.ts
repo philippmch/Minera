@@ -14,6 +14,7 @@
 // Round LM-C74: records that hold several dated lists (an order's payments and
 // shipments), or a document of such lists, have a step in each of them.
 
+import { keepEncodingPick } from "./text-encoding";
 import { nameWords } from "./csv-step-pairs";
 import { isJsonFeed, jsonFeed } from "./json-feeds";
 import { inSlices } from "./slices";
@@ -60,7 +61,7 @@ const picks = new WeakMap<File, string>();
 export function jsonPickFile(source: File, path: string): File {
   const file = new File([source], source.name, { type: source.type, lastModified: source.lastModified });
   picks.set(file, path);
-  return file;
+  return keepEncodingPick(source, file);
 }
 /** The list a JSON file was set to open, if any. */
 export const jsonPick = (file: File): string | undefined => picks.get(file);

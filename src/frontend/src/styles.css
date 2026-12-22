@@ -2958,6 +2958,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .lifecycle-steps-action { flex: none; padding: 6px 12px; border: 1px solid var(--ink); border-radius: var(--radius, 6px); background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .lifecycle-steps-action:hover { background: var(--ink); color: var(--paper-raised); }
 @media (max-width: 720px) { .lifecycle-steps-notice { flex-direction: column; align-items: flex-start; } .lifecycle-steps-notice p { flex-basis: auto; } }
+/* Round LM-C84: how a file's text was read, with a menu to read it another way. */
+.csv-column-picker .text-encoding-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0; }
+.csv-column-picker .text-encoding-line p { margin: 0; }
+.text-encoding-line select { flex: 0 1 auto; max-width: 100%; }
 
 /* How far a running alignment has come (round LG). */
 .conf-progress {

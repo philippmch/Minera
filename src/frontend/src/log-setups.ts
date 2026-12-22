@@ -50,7 +50,7 @@ function readSetup(value: unknown): LogSetup | null {
   if (!plain(value) || typeof value.log !== "string" || !texts(value.columns).length) return null;
   const chosen = readChosen(value.chosen);
   const compare = plain(value.compare) && typeof value.compare.by === "string" && typeof value.compare.b === "string" ? value.compare as unknown as CompareChoice : null;
-  const pick = plain(value.pick) && (typeof value.pick.sheet === "string" || typeof value.pick.list === "string") ? value.pick as FilePick : undefined;
+  const pick = plain(value.pick) && (typeof value.pick.sheet === "string" || typeof value.pick.list === "string" || typeof value.pick.encoding === "string") ? value.pick as FilePick : undefined;
   return { log: value.log, columns: texts(value.columns), steps: texts(value.steps), ...(chosen ? { chosen } : {}), ...(pick ? { pick } : {}), filters: plain(value.filters) ? value.filters as FilterOptions & MinerOptions : null, compare };
 }
 

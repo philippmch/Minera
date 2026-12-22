@@ -7049,9 +7049,13 @@ export interface TraceSummary {
    * that could not be read with the first such text and its row.
    */
   untimed_rows?: UntimedRows;
+  /** Round LM-C84: the CSV rows left out because they name no case, or no activity. */
+  incomplete_rows?: IncompleteRows;
   /** The server run holding the traces; GET /api/traces requires it back. */
   run_id?: string;
 }
+
+export interface IncompleteRows { without_case: number; without_activity: number; }
 
 export interface UntimedRows {
   missing: number; unreadable: number; example?: string; example_row?: number;

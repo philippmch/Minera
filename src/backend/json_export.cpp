@@ -5035,6 +5035,11 @@ void write_analysis_trace_summary(std::ostream& out, const EventLog& log) {
     }
     out << '}';
   }
+  // Round LM-C84: and those that name no case or no activity.
+  if (const auto* gaps = active_csv_untimed_rows_scope();
+      gaps && (gaps->rows().without_case || gaps->rows().without_activity))
+    out << ", \"incomplete_rows\": {\"without_case\": " << gaps->rows().without_case
+        << ", \"without_activity\": " << gaps->rows().without_activity << '}';
   // The server run these traces live in: GET /api/traces refuses another.
   if (!g_analysis_trace_run_id.empty()) {
     out << ", \"run_id\": ";

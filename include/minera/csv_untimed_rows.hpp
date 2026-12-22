@@ -26,6 +26,11 @@ struct CsvUntimedRows {
   // log has times), and a case that had one.
   bool events = false;
   std::string example_case;
+  // Round LM-C84: CSV rows left out because they name no case, or a case but
+  // no activity (pm4py drops both without a word). Rows with neither and no
+  // time are blank lines and not counted.
+  std::size_t without_case = 0;
+  std::size_t without_activity = 0;
 };
 
 // While alive on this thread (the app's open sends

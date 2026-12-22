@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
+import { csvBlob } from "../download";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
 import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workOverTimeSlices, workSplitSlices, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
@@ -413,7 +414,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       {selected && onKeep && <PeriodPick work={work} selected={selected} clock={clock} per={per} busy={busy} onKeep={onKeep} onClear={() => setSelected(null)} />}
       <div className="query-actions">
         <TableExport tables={() => [workOverTimeTable(work, clock, splitColumns)]} file={fileBase} label={`the events and cases per ${per}${split ? ` by ${columnLabel}` : ""}`} />
-        <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock, splitColumns)], { type: "text/csv" }), `${fileBase}.csv`)}>Download as CSV</button>
+        <button className="btn-ghost" onClick={() => downloadQueryBlob(csvBlob([workOverTimeCsv(work, clock, splitColumns)]), `${fileBase}.csv`)}>Download as CSV</button>
       </div>
     </section>
   );

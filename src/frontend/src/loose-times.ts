@@ -53,7 +53,8 @@ const weekdayOf = (name: string) => { const word = fold(name); return WEEKDAY_OF
 const LETTERS = "[A-Za-z\\u00c0-\\u024f]";
 const CLOCK = "(\\d{1,2})(?:([:.hH])(\\d{2})(?:[:.](\\d{2})(?:[.,](\\d{1,9}))?)?)(?: ?([AaPp])\\.? ?[Mm]\\b\\.?)?(?: ?(?:[Uu]hr|[Uu]ur|[Hh]rs?|h))?(?: ?(Z|UTC|GMT)(?![A-Za-z]))?(?: ?([+-]\\d{2})(?::?(\\d{2}))?)?";
 const DATE = `(?:(\\d{4})([-/.])(\\d{1,2})\\2(\\d{1,2})|(\\d{1,2})([-/.])(\\d{1,2})\\6(\\d{4}|\\d{2})|(\\d{1,2})(?:\\.|st|nd|rd|th|er|º)?[ /-]?(?:de |of )?(${LETTERS}{3,12})\\.?,?[ /-]?(?:de |del )?(\\d{4}|\\d{2})|(${LETTERS}{3,12})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4}))`;
-const BETWEEN = "(,? ?(?:um|at|à|om|kl\\.?|klo|a las|alle|às|den|@|T|-|–|\\|)? ?)";
+// Round LM-C84: a colon too ("30-12-2010:11.02", the running example of the textbooks; "10/Oct/2025:13:55:36 +0200", web servers).
+const BETWEEN = "(,? ?(?:um|at|à|om|kl\\.?|klo|a las|alle|às|den|@|T|-|–|:|\\|)? ?)";
 const DATE_FIRST = new RegExp(`^${DATE}(?:${BETWEEN}${CLOCK})?$`);
 const CLOCK_FIRST = new RegExp(`^${CLOCK}${BETWEEN}${DATE.replace("\\2", "\\12").replace("\\6", "\\16")}$`);
 const WEEKDAY = new RegExp(`^(${LETTERS}{2,12})\\.?,? (?=.*\\d)`);
