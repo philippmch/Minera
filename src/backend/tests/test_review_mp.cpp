@@ -166,9 +166,12 @@ void inductive_trees_as_before(bool print) {
           if (kind == 3 || random.next(4) != 0) steps.push_back(a);
         for (std::size_t s = steps.size(); kind == 3 && s > 1; --s)
           if (random.next(3) == 0) std::swap(steps[s - 1], steps[random.next(static_cast<std::uint32_t>(s))]);
-        if (kind == 2 && !steps.empty())
-          steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(random.next(static_cast<std::uint32_t>(steps.size()))),
-                       random.next(activities));
+        if (kind == 2 && !steps.empty()) {
+          // One after the other: compilers differ in which argument of a call they evaluate first.
+          const auto activity = random.next(activities);
+          const auto place = random.next(static_cast<std::uint32_t>(steps.size()));
+          steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(place), activity);
+        }
       }
       data.variants.push_back(std::move(trace));
     }
