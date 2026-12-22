@@ -9,6 +9,7 @@
 // Logs written in UTC or without offsets keep UTC. XES logs opened in the app
 // keep their offsets too since round LM-C4 (xes_keep_offsets; the reference
 // reads their wall clock and labels it UTC).
+import { inChunks, type Slices } from "./slices";
 import type { MineraExport, Trace } from "./types";
 
 export interface LogClock {
@@ -154,6 +155,12 @@ export function dataClock(data: Pick<MineraExport, "trace_summary" | "traces"> |
 }
 
 const clocks = new WeakMap<readonly Trace[], LogClock>();
+
+/** Round LM-C70: a big log's clock in slices: its times read a few cases at a time, then the clock from them. */
+export function* logClockSlices(traces: readonly Trace[]): Slices<LogClock> {
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) eventInstants(traces[index].events); });
+  return logClock(traces);
+}
 
 /** The clock of a log's cases (cached per traces array). */
 export function logClock(traces: readonly Trace[] | null | undefined): LogClock {

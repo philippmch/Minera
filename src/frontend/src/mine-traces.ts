@@ -15,7 +15,8 @@ import { useEffect, useSyncExternalStore } from "react";
 import { backendFetch } from "./backend-fetch";
 import { wasCompactAnalysis } from "./compact-analysis";
 import { parseInstant } from "./dotted-chart";
-import { inSlices, type Slices } from "./slices";
+import { inSlices, SLICED_EVENTS, type Slices } from "./slices";
+import { warmTraceSlices } from "./warm-traces";
 import { isMineraTrace, type MineraExport, type Trace, type TraceSummary } from "./types";
 
 export type TraceLoad =
@@ -247,7 +248,11 @@ export function loadTraces(data: MineraExport, shape: TraceShape = "compact"): P
   const controller = new AbortController();
   const current: Entry = { summary, sourceId: data.source_id!, state: LOADING, controller, promise: Promise.resolve() };
   entry = current;
-  current.promise = requestTraces(data, controller.signal, shape).then(
+  // Round LM-C70: a big log's times, clock and search index are read before the views draw, the page answering meanwhile.
+  current.promise = requestTraces(data, controller.signal, shape).then(async (traces) => {
+    if ((data.event_count ?? 0) >= SLICED_EVENTS) await inSlices(warmTraceSlices(traces, data.activities.map((activity) => activity.name)), controller.signal);
+    return traces;
+  }).then(
     (traces) => { if (entry === current) { current.state = { status: "ready", traces }; current.controller = null; emit(); } },
     (cause: unknown) => {
       if (entry !== current || controller.signal.aborted) return;

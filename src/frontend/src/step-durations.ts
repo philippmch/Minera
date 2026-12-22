@@ -9,6 +9,7 @@ import type { MineraExport, Trace } from "./types";
 import { calendarSeconds, parseTime, type CaseDuration, type Measure } from "./timing-overview";
 import { eventTimes, namedMonthDate } from "./attribute-breakdown";
 import { caseLevelDate, plannedColumnName } from "./csv-column-guess";
+import { inChunks, wholly, type Slices } from "./slices";
 
 /** Where a log's step start times come from. */
 export type StartSource =
@@ -285,68 +286,79 @@ const median = (values: number[]) => {
 };
 
 /** Step durations, waits between steps and how much of the case time is work, from the log's start times. */
-export function stepTiming(data: MineraExport, traces: readonly Trace[], source: StartSource, limit = 8, measure: Measure = calendarSeconds): StepTiming {
+export const stepTiming = (data: Pick<MineraExport, "activities">, traces: readonly Trace[], source: StartSource, limit = 8, measure: Measure = calendarSeconds): StepTiming =>
+  wholly(stepTimingSlices(data, traces, source, limit, measure));
+
+export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces: readonly Trace[], source: StartSource, limit = 8, measure: Measure = calendarSeconds): Slices<StepTiming> {
   const name = (activity: number) => data.activities[activity]?.name ?? "?";
   const byActivity = new Map<number, number[]>();
   const byPair = new Map<string, { from: number; to: number; values: number[] }>();
   let busy = 0, open = 0, measured = 0, steps = 0;
-  for (const trace of traces) {
-    const instances = caseSteps(trace, source);
-    if (!instances.length) continue;
-    steps += instances.length;
-    let first = Infinity, last = -Infinity;
-    for (const step of instances) {
-      first = Math.min(first, step.start); last = Math.max(last, step.end);
-      if (step.end > step.start) measured++;
-      // Round LM-C62: a step whose start cell is empty (one still running, or never started by hand) took an unknown time,
-      // not none: counted as 0 s it pulled the typical time down.
-      if (source.kind === "column" && step.startEvent === undefined) continue;
-      const list = byActivity.get(step.activity);
-      const seconds = measure(step.start, step.end);
-      if (list) list.push(seconds); else byActivity.set(step.activity, [seconds]);
+  yield* inChunks(traces.length, (lower, upper) => {
+    for (let place = lower; place < upper; place++) {
+      const trace = traces[place];
+      const instances = caseSteps(trace, source);
+      if (!instances.length) continue;
+      steps += instances.length;
+      let first = Infinity, last = -Infinity;
+      for (const step of instances) {
+        first = Math.min(first, step.start); last = Math.max(last, step.end);
+        if (step.end > step.start) measured++;
+        // Round LM-C62: a step whose start cell is empty (one still running, or never started by hand) took an unknown time,
+        // not none: counted as 0 s it pulled the typical time down.
+        if (source.kind === "column" && step.startEvent === undefined) continue;
+        const list = byActivity.get(step.activity);
+        const seconds = measure(step.start, step.end);
+        if (list) list.push(seconds); else byActivity.set(step.activity, [seconds]);
+      }
+      open += measure(first, last);
+      // Busy time: the union of the steps' intervals (parallel work counts once).
+      const ordered = [...instances].sort((a, b) => a.start - b.start);
+      let from = ordered[0].start, to = ordered[0].end;
+      for (const step of ordered.slice(1)) {
+        if (step.start > to) { busy += measure(from, to); from = step.start; to = step.end; } else to = Math.max(to, step.end);
+      }
+      busy += measure(from, to);
+      for (let i = 1; i < instances.length; i++) {
+        const prev = instances[i - 1], next = instances[i];
+        const key = `${prev.activity}\u0000${next.activity}`;
+        let entry = byPair.get(key);
+        if (!entry) byPair.set(key, entry = { from: prev.activity, to: next.activity, values: [] });
+        entry.values.push(next.start > prev.end ? measure(prev.end, next.start) : 0);
+      }
     }
-    open += measure(first, last);
-    // Busy time: the union of the steps' intervals (parallel work counts once).
-    const ordered = [...instances].sort((a, b) => a.start - b.start);
-    let from = ordered[0].start, to = ordered[0].end;
-    for (const step of ordered.slice(1)) {
-      if (step.start > to) { busy += measure(from, to); from = step.start; to = step.end; } else to = Math.max(to, step.end);
-    }
-    busy += measure(from, to);
-    for (let i = 1; i < instances.length; i++) {
-      const prev = instances[i - 1], next = instances[i];
-      const key = `${prev.activity}\u0000${next.activity}`;
-      let entry = byPair.get(key);
-      if (!entry) byPair.set(key, entry = { from: prev.activity, to: next.activity, values: [] });
-      entry.values.push(next.start > prev.end ? measure(prev.end, next.start) : 0);
-    }
-  }
-  const workTotal = [...byActivity.values()].reduce((sum, list) => sum + list.reduce((a, b) => a + b, 0), 0);
-  const durations = [...byActivity].map(([activity, values]) => {
-    const total = values.reduce((a, b) => a + b, 0);
-    return { activity: name(activity), count: values.length, median: median(values), mean: total / values.length, total, share: workTotal > 0 ? total / workTotal : 0 };
-  }).filter(d => d.total > 0).sort((a, b) => b.total - a.total || a.activity.localeCompare(b.activity)).slice(0, limit);
-  const pairs = [...byPair.values()].map(entry => {
-    const total = entry.values.reduce((a, b) => a + b, 0);
-    return { from: entry.from, to: entry.to, values: entry.values, total };
   });
-  const waitTotal = pairs.reduce((sum, pair) => sum + pair.total, 0);
-  const waits = pairs.filter(pair => pair.total > 0).map(pair => ({
-    from: name(pair.from), to: name(pair.to), count: pair.values.length, median: median(pair.values), mean: pair.total / pair.values.length,
-    total: pair.total, share: waitTotal > 0 ? pair.total / waitTotal : 0,
-  })).sort((a, b) => b.total - a.total || a.from.localeCompare(b.from)).slice(0, limit);
-  return { source, durations, waits, busyShare: open > 0 ? Math.min(1, busy / open) : 0, measured, steps };
+  const workTotal = [...byActivity.values()].reduce((sum, list) => sum + list.reduce((a, b) => a + b, 0), 0);
+  const durations: StepDuration[] = [];
+  for (const [activity, values] of byActivity) {
+    yield;
+    const total = values.reduce((a, b) => a + b, 0);
+    if (total > 0) durations.push({ activity: name(activity), count: values.length, median: median(values), mean: total / values.length, total, share: workTotal > 0 ? total / workTotal : 0 });
+  }
+  durations.sort((a, b) => b.total - a.total || a.activity.localeCompare(b.activity));
+  const pairs = [...byPair.values()].map(entry => ({ ...entry, total: entry.values.reduce((a, b) => a + b, 0) })).filter(pair => pair.total > 0);
+  const waitTotal = pairs.reduce((sum, pair) => sum + pair.total, 0), waits: StepWait[] = [];
+  for (const pair of pairs) {
+    yield;
+    waits.push({ from: name(pair.from), to: name(pair.to), count: pair.values.length, median: median(pair.values), mean: pair.total / pair.values.length, total: pair.total, share: pair.total / waitTotal });
+  }
+  waits.sort((a, b) => b.total - a.total || a.from.localeCompare(b.from));
+  return { source, durations: durations.slice(0, limit), waits: waits.slice(0, limit), busyShare: open > 0 ? Math.min(1, busy / open) : 0, measured, steps };
 }
 
 /** First start to last end of every case, for a log with start times. */
-export function caseDurationsWithStarts(traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): CaseDuration[] {
+export const caseDurationsWithStarts = (traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): CaseDuration[] => wholly(caseDurationWithStartSlices(traces, source, measure));
+
+export function* caseDurationWithStartSlices(traces: readonly Trace[], source: StartSource, measure: Measure = calendarSeconds): Slices<CaseDuration[]> {
   const out: CaseDuration[] = [];
-  for (const trace of traces) {
-    const instances = caseSteps(trace, source);
-    if (!instances.length) continue;
-    let first = Infinity, last = -Infinity;
-    for (const step of instances) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
-    out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
-  }
+  yield* inChunks(traces.length, (lower, upper) => {
+    for (let place = lower; place < upper; place++) {
+      const trace = traces[place], instances = caseSteps(trace, source);
+      if (!instances.length) continue;
+      let first = Infinity, last = -Infinity;
+      for (const step of instances) { first = Math.min(first, step.start); last = Math.max(last, step.end); }
+      out.push({ caseId: trace.case_id, seconds: measure(first, last), events: trace.events.length });
+    }
+  });
   return out;
 }

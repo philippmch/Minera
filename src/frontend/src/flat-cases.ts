@@ -7,8 +7,9 @@
 
 import { eventTimes } from "./attribute-breakdown";
 import { caseColumnSlices, joinColumns, type CaseColumns } from "./case-columns";
+import { caseDateSlices, joinDates, type CaseDates } from "./case-dates";
 import { farDateSlices } from "./far-dates";
-import { clockWall, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
+import { clockWall, logClock, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
 import { caseSteps, findStartSource } from "./step-durations";
 import type { Trace } from "./types";
@@ -26,6 +27,8 @@ export interface FlatCases {
   starts: Float64Array | null;
   /** Round LM-C69: each case's value in the columns that tell cases apart. */
   columns?: CaseColumns;
+  /** Round LM-C70: and the dates it is due by. */
+  dates?: CaseDates;
 }
 
 /** `within` (far-dates.ts): times outside it stand for no date and are not read as times. */
@@ -65,9 +68,20 @@ export function* casesOfLogSlices(traces: readonly Trace[], names: readonly stri
   const known = read.get(traces);
   if (known) return known;
   const far = yield* farDateSlices(traces);
-  const table = { ...yield* flatCaseSlices(traces, names, far?.within), columns: yield* caseColumnSlices(traces) };
+  const flat = yield* flatCaseSlices(traces, names, far?.within);
+  const table = { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)) };
   read.set(traces, table);
   return table;
+}
+
+/** The first time of each case (ms), NaN without one. */
+function firstTimes({ offsets, ends, starts, ids }: FlatCases): Float64Array {
+  const firsts = new Float64Array(ids.length).fill(NaN);
+  for (let index = 0; index < firsts.length; index++) for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+    const time = starts && starts[at] <= ends[at] ? starts[at] : ends[at];
+    if (!(time >= firsts[index])) firsts[index] = Number.isNaN(time) ? firsts[index] : time;
+  }
+  return firsts;
 }
 
 /** A log (or, `filtered`, the cases of it that were shown) kept while the app is open. */
@@ -148,7 +162,7 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   });
   const ids = new Set(a.ids), usedByB = new Set([...inB].map((id) => step[id]));
   return {
-    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
+    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns), dates: joinDates(a.dates, b.dates, moved) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
     startsLeftOut: a.starts && !b.starts ? 0 : b.starts && !a.starts ? 1 : null,
     only: [[...inA].filter((id) => !usedByB.has(id)).map((id) => names[id]), [...usedByB].filter((id) => !inA.has(id)).map((id) => names[id])],
   };

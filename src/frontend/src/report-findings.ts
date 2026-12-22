@@ -2,7 +2,7 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
-import { caseTargets, countTarget, targetByValue, targetColumns, type TargetSetting } from "./case-target";
+import { caseTargets, countTarget, targetByValue, targetColumns, targetLateness, type TargetSetting } from "./case-target";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
@@ -89,7 +89,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
   const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   return {
-    data, clock, dateOnly, duration, fromStarts, targets: results.map((result) => ({ target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns) })), targetColumns: targetColumns(cases.table.ids, results), periods,
+    data, clock, dateOnly, duration, fromStarts, targets: results.map((result) => ({ target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns), ...(result.target.due ? { lateness: targetLateness(result) } : {}) })), targetColumns: targetColumns(cases.table.ids, results), periods,
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,

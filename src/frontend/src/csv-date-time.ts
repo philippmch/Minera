@@ -291,6 +291,13 @@ export function unixTimeText(value: string, unit: {ms: number}): string | null {
   return time % 1000 === 0 ? `${iso.slice(0, 19)}Z` : iso;
 }
 
+/** Round LM-C70: a Unix time of any unit as an ISO UTC time (the units' numbers lie far apart); null for other text, compact digits ("202404180816") too. */
+export function anyUnixTimeText(value: string): string | null {
+  if (!UNIX_NUMBER.test(value.trim()) || writtenTimeText(value) !== null) return null;
+  for (const unit of UNIX_UNITS) { const text = unixTimeText(value, unit); if (text !== null) return text; }
+  return null;
+}
+
 // Round LM-C11: Excel date serials. A sheet whose time cells have the General
 // (or a number) format, saved as CSV or opened as .xlsx, writes each time as
 // days since 1899-12-30 ("45400.344444" is 2024-04-18 08:16); the CSV reader

@@ -6,22 +6,27 @@
 // step's work short of what Timing showed beside them.
 
 import { logStartSource } from "./attribute-breakdown";
-import { caseDurationsWithStarts, caseSteps, parseStartTime, START_NAME, type StartSource } from "./step-durations";
+import { caseDurationWithStartSlices, caseSteps, parseStartTime, START_NAME, type StartSource } from "./step-durations";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import type { DurationStats, Trace } from "./types";
-import { durationStats } from "./working-hours";
+import { durationStats, statsOfPaths } from "./working-hours";
+import { inChunks, wholly, type Slices } from "./slices";
 import { edgeKey } from "./layout";
 
 const calendar = new WeakMap<readonly Trace[], DurationStats | null>();
 
 /** Case duration statistics from the first step start, or null when the log's starts are not a column. */
-export function startCaseDurationStats(traces: readonly Trace[], measure?: Measure): DurationStats | null {
+export const startCaseDurationStats = (traces: readonly Trace[], measure?: Measure): DurationStats | null => wholly(startCaseDurationStatSlices(traces, measure));
+
+/** Round LM-C70: startCaseDurationStats in slices, for a big log. */
+export function* startCaseDurationStatSlices(traces: readonly Trace[], measure?: Measure): Slices<DurationStats | null> {
   if (!traces.length) return null;
   const source = logStartSource(traces);
   if (source?.kind !== "column") return null;
-  if (measure && measure !== calendarSeconds) return durationStats(caseDurationsWithStarts(traces, source, measure).map((entry) => entry.seconds));
-  let stats = calendar.get(traces);
-  if (stats === undefined) calendar.set(traces, stats = durationStats(caseDurationsWithStarts(traces, source).map((entry) => entry.seconds)));
+  const onCalendar = !measure || measure === calendarSeconds, known = onCalendar ? calendar.get(traces) : undefined;
+  if (known !== undefined) return known;
+  const stats = durationStats((yield* caseDurationWithStartSlices(traces, source, measure)).map((entry) => entry.seconds));
+  if (onCalendar) calendar.set(traces, stats);
   return stats;
 }
 
@@ -95,24 +100,27 @@ export function mayHaveStartColumn(keys: Iterable<string>): boolean {
  * (Aufnahme → Prüfung "11.4h" beside Timing's 7.3 hours). A start before the
  * previous end waits 0.
  */
-export function startPathWaits(traces: readonly Trace[], source: ColumnSource, measure: Measure = calendarSeconds, hidden?: ReadonlySet<number>): Map<string, DurationStats> {
+export const startPathWaits = (traces: readonly Trace[], source: ColumnSource, measure: Measure = calendarSeconds, hidden?: ReadonlySet<number>): Map<string, DurationStats> => wholly(startPathWaitSlices(traces, source, measure, hidden));
+
+/** Round LM-C70: startPathWaits in slices, for a big log. */
+export function* startPathWaitSlices(traces: readonly Trace[], source: ColumnSource, measure: Measure = calendarSeconds, hidden?: ReadonlySet<number>): Slices<Map<string, DurationStats>> {
   const values = new Map<string, number[]>();
-  for (const trace of traces) {
-    let previous: { activity: number; end: number } | null = null;
-    for (const step of caseSteps(trace, source)) {
-      if (hidden?.has(step.activity)) continue;
-      if (previous) {
-        const key = edgeKey(previous.activity, step.activity);
-        let list = values.get(key);
-        if (!list) values.set(key, list = []);
-        list.push(step.start > previous.end ? measure(previous.end, step.start) : 0);
+  yield* inChunks(traces.length, (from, to) => {
+    for (let place = from; place < to; place++) {
+      let previous: { activity: number; end: number } | null = null;
+      for (const step of caseSteps(traces[place], source)) {
+        if (hidden?.has(step.activity)) continue;
+        if (previous) {
+          const key = edgeKey(previous.activity, step.activity);
+          let list = values.get(key);
+          if (!list) values.set(key, list = []);
+          list.push(step.start > previous.end ? measure(previous.end, step.start) : 0);
+        }
+        previous = { activity: step.activity, end: step.end };
       }
-      previous = { activity: step.activity, end: step.end };
     }
-  }
-  const out = new Map<string, DurationStats>();
-  for (const [key, list] of values) out.set(key, durationStats(list)!);
-  return out;
+  });
+  return yield* statsOfPaths(values);
 }
 
 /**

@@ -3,6 +3,7 @@ import { type FilterOptions, type MinerOptions } from "./api";
 import { type MineraExport, type Trace } from "./types";
 import { findCases, parseCaseQuery } from "./case-search";
 import { traceFacts } from "./mine-traces";
+import { inChunks, wholly, type Slices } from "./slices";
 import {
   DECLARE_TEMPLATES,
   FOOTPRINTS_DEFAULT_DISCOVERY_VARIANTS,
@@ -567,35 +568,54 @@ export function compareCaseIds(a: string, b: string): number {
 /** The event-log case list in natural case-id order (C2 before C10); equal ids keep the log's order. Display only:
  * views that mirror a reference output keep the backend's order. */
 /** A case of the Event log view with its search text: id, activities, case attribute values and (round LM-C53) its resources and event values, lower-cased. */
+type IndexedCase = { case_id: string; events: ReadonlyArray<{ activity: number; resource?: string | null; attributes?: Record<string, string | null> | null }>; attributes?: Record<string, string | null> };
 export type CaseSearchRow<T> = { key: number; trace: T; text: string };
 
 /**
  * The cases sorted by id once, each with the text a search matches: its id, the names of its activities and its case
  * attribute values (round KT: sorting all cases on every keystroke took ~150 ms on 43k cases).
  */
-export function caseSearchIndex<T extends { case_id: string; events: ReadonlyArray<{ activity: number; resource?: string | null; attributes?: Record<string, string | null> | null }>; attributes?: Record<string, string | null> }>(
-  traces: readonly T[], activityNames: readonly string[]): Array<CaseSearchRow<T>> {
+export function caseSearchIndex<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Array<CaseSearchRow<T>> {
+  return knownIndex(traces, activityNames) ?? wholly(caseSearchIndexSlices(traces, activityNames));
+}
+
+const searchIndexes = new WeakMap<object, { names: readonly string[]; rows: unknown[] }>();
+
+function knownIndex<T>(traces: readonly T[], names: readonly string[]): Array<CaseSearchRow<T>> | null {
+  const known = searchIndexes.get(traces);
+  return known && known.names.length === names.length && known.names.every((name, index) => name === names[index]) ? known.rows as Array<CaseSearchRow<T>> : null;
+}
+
+/** Round LM-C70: caseSearchIndex in slices; the index is kept with the cases, for these names of their steps. */
+export function* caseSearchIndexSlices<T extends IndexedCase>(traces: readonly T[], activityNames: readonly string[]): Slices<Array<CaseSearchRow<T>>> {
   const lowered = activityNames.map(name => name.toLowerCase());
-  return caseRowEntries(traces, "").map(({ key, trace }) => {
-    const parts = [trace.case_id.toLowerCase()];
-    const seen = new Set<number>();
-    for (const event of trace.events) if (!seen.has(event.activity)) { seen.add(event.activity); parts.push(lowered[event.activity] ?? ""); }
-    for (const value of Object.values(trace.attributes ?? {})) if (value) parts.push(value.toLowerCase());
-    // Round LM-C53: and who worked on it and the values of its events' columns (a CSV ticket's "VPN", written on
-    // each row, is an event value: searching for it found nothing). Long texts (comments) and times are left out,
-    // so the index stays small on a big log; each value once a case.
-    const values = new Set<string>();
-    for (const event of trace.events) {
-      if (event.resource) values.add(event.resource);
-      const attributes = event.attributes;
-      if (attributes) for (const name in attributes) {
-        const value = attributes[name];
-        if (value && value.length <= SEARCH_VALUE_LENGTH && !SEARCH_TIME.test(value)) values.add(value);
-      }
-    }
-    for (const value of values) parts.push(value.toLowerCase());
-    return { key, trace, text: parts.join("\u0000") };
+  const entries = caseRowEntries(traces, ""), rows: Array<CaseSearchRow<T>> = new Array(entries.length);
+  yield* inChunks(entries.length, (from, to) => {
+    for (let index = from; index < to; index++) rows[index] = { ...entries[index], text: caseSearchText(entries[index].trace, lowered) };
   });
+  searchIndexes.set(traces, { names: activityNames, rows });
+  return rows;
+}
+
+function caseSearchText(trace: IndexedCase, lowered: readonly string[]): string {
+  const parts = [trace.case_id.toLowerCase()];
+  const seen = new Set<number>();
+  for (const event of trace.events) if (!seen.has(event.activity)) { seen.add(event.activity); parts.push(lowered[event.activity] ?? ""); }
+  for (const value of Object.values(trace.attributes ?? {})) if (value) parts.push(value.toLowerCase());
+  // Round LM-C53: and who worked on it and the values of its events' columns (a CSV ticket's "VPN", written on
+  // each row, is an event value: searching for it found nothing). Long texts (comments) and times are left out,
+  // so the index stays small on a big log; each value once a case.
+  const values = new Set<string>();
+  for (const event of trace.events) {
+    if (event.resource) values.add(event.resource);
+    const attributes = event.attributes;
+    if (attributes) for (const name in attributes) {
+      const value = attributes[name];
+      if (value && value.length <= SEARCH_VALUE_LENGTH && !SEARCH_TIME.test(value)) values.add(value);
+    }
+  }
+  for (const value of values) parts.push(value.toLowerCase());
+  return parts.join("\u0000");
 }
 /** Round LM-C53: event values longer than this (comments, descriptions) are not searched. */
 const SEARCH_VALUE_LENGTH = 60;

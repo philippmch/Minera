@@ -17493,6 +17493,50 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C70, the import/filter/statistics/export line after LM-C69: cases held to
+their own due date, SAP's step codes in words, more exports, and a big log that
+opens without holding the page. Frontend only. Walked with Playwright on a
+generated service desk with due dates (1,500 cases, 421 late, counted apart in
+Python), 150,000 cases, a phone's width and 22 exports with the tools' own column
+names:
+
+- **Due dates as targets** (`case-dates.ts`, `case-target.ts`, `TargetControl.tsx`):
+  a log with a date per case ("Due date", "Liefertermin", "Frist bis",
+  "Streefdatum") offers "Hold cases to their “Due date”" on Timing and Compare, for
+  the end of the case or for one step (the step the name speaks of is picked
+  first). "71% of the cases finish by their Due date; 421 are late, typically by 32
+  hours", with "Keep only those 421", per group and month, in the report and the
+  workbooks. The dates are arrays beside `FlatCases`, so it holds on a filtered
+  view and across two logs. A date alone runs to the end of its day; a date put
+  off counts as it was last; a case still running past its date is late.
+- **Dates as they are written**: "Fr, 14.03.2025", "3. Februar 2025", "14/03/2025
+  17h00" and SAP's "20250314" read as dates in Cases by attribute and as due dates
+  (eight digits were shown as amounts).
+- **SAP codes in words** (`sap-codes.ts`): steps that are transactions, order
+  statuses, movement types (BWART) or purchase order history types (VGABE, BEWTP)
+  are offered their words on the Event log ("Use the words" / "Keep the codes"). Codes
+  that are plain numbers only when the column's name says which list they are from.
+- **Exports**: Maximo's CHANGEBY, TOPdesk, French, Dutch and German maintenance and
+  production lists (Statut, Technicien, Werker, Sachbearbeitung, "gewijzigd door").
+  HubSpot's Create and Close Date are not ticked where at least nine in ten say
+  again when a stage was entered; a lost deal's close date stays a step. Jenkins
+  and other logs with a Unix time beside a duration open with each step's start and
+  end (the columns line promised that, the picker did not offer it).
+- **Big logs** (150,000 cases of 0.68 million events): the 1.1 s hold blamed on
+  Timing was the page drawing the Event log as the cases arrived. Their times, the
+  clock, the search index and the colour columns are now read in slices first
+  (`warm-traces.ts`): longest hold 1.33 -> 0.18 s. "Count working hours only" 1.29 ->
+  0.42 s (the Process map's waits were measured at once on every view), Timing's own
+  figures in slices ("Counting the N cases…"): opening it 0.37 -> 0.23 s at most.
+
+No C++ change. Tests: `usability-lmc70.test.ts` (14).
+
+LM-C71 ideas: more than two logs at once on Compare; the resource picked per step by
+hand; how late cases are as a chart (days before and after the due date); which
+steps the late cases lost their time at, told on Timing; the rest of the working
+hours hold (0.4 s: `useMapWorking` and the breakdown start together); eight-digit
+dates in the filters' own date fields.
+
 Round LM-C69, the import/filter/statistics/export line after LM-C68: targets as
 they are promised (several, from one step to another, different by a column),
 since when cases take longer on Timing and in the report, and more exports.

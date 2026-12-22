@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import type { CaseColumn, CaseColumns } from "../case-columns";
-import { columnLabel, MOST_TARGETS, NO_TARGET, TARGET_UNITS, targetAmount, type TargetSetting, type TargetUnit, type TimeLimit } from "../case-target";
+import { stepOfDate } from "../case-dates";
+import { columnLabel, MOST_TARGETS, NO_TARGET, TARGET_UNITS, targetAmount, withDueTarget, type TargetSetting, type TargetUnit, type TimeLimit } from "../case-target";
+import type { FlatCases } from "../flat-cases";
 
 const count = (value: number) => value.toLocaleString("en-US");
 const wrong = ({ amount }: TimeLimit) => amount.trim() !== "" && targetAmount(amount) === null;
@@ -27,15 +29,17 @@ function OwnLimits({ setting, column, onChange, working }: { setting: TargetSett
 
 /**
  * Round LM-C68: the time cases should finish within, the same on Timing and Compare; the report holds it too.
- * Round LM-C69: also from one step to another, and different by a column.
+ * Round LM-C69: also from one step to another, and different by a column. Round LM-C70: or by a date of each case.
  */
-export function TargetControl({ settings, onChange, working, steps, columns }: {
+export function TargetControl({ settings, onChange, working, steps, columns, table }: {
   /** The first is the whole case's. */
   settings: readonly TargetSetting[]; onChange: (next: readonly TargetSetting[]) => void;
   /** Working hours are counted: a day is a working day. */
   working: boolean;
   steps: readonly { name: string }[];
   columns?: CaseColumns;
+  /** The cases shown, with their dates. */
+  table?: FlatCases;
 }) {
   const names = useMemo(() => [...new Set(steps.map((step) => step.name))].sort((a, b) => a.localeCompare(b)), [steps]);
   const change = (place: number, next: TargetSetting) => onChange(settings.map((setting, index) => index === place ? next : setting));
@@ -55,6 +59,21 @@ export function TargetControl({ settings, onChange, working, steps, columns }: {
     </>;
   };
   const [whole] = settings;
+  // The log's deadlines no target is set by yet: the first is offered by its name.
+  const dates = [...table?.dates ?? []], offered = dates.find(([id, { named }]) => named && !settings.some((setting) => setting.due === id));
+  const dueRow = (setting: TargetSetting, place: number) => {
+    const { step: held, ...ends } = setting, label = columnLabel(setting.due!);
+    return <div key={place} className="timing-working-hours target-control" role="group" aria-label={`${held || "The end of the case"} by ${label}`}>
+      <select className="target-step" aria-label={`Target ${place + 1}: what is due`} value={held ?? ""} onChange={(event) => change(place, event.target.value ? { ...ends, step: event.target.value } : ends)}>
+        <option value="">Cases should finish</option>
+        <optgroup label="Cases should get to">{held && !names.includes(held) && <option value={held}>{held} (not among these cases)</option>}{names.map((name) => <option key={name} value={name}>{name}</option>)}</optgroup></select>
+      <span>by their</span>
+      <select aria-label={`Target ${place + 1}: date`} value={setting.due} onChange={(event) => change(place, { ...setting, due: event.target.value })}>
+        {!table?.dates?.has(setting.due!) && <option value={setting.due}>{label} (not in this log)</option>}
+        {dates.map(([id, date]) => <option key={id} value={id}>{date.label}</option>)}</select>
+      <button type="button" className="link-button" aria-label={`Remove the target by ${label}`} onClick={() => onChange(settings.filter((_, at) => at !== place))}>Remove</button>
+    </div>;
+  };
   return <div className="target-controls">
     <div className="timing-working-hours target-control">
       <label htmlFor="case-target">Cases should finish within</label>
@@ -64,6 +83,7 @@ export function TargetControl({ settings, onChange, working, steps, columns }: {
       {below(whole, 0)}
     </div>
     {settings.slice(1).map((setting, index) => {
+      if (setting.due !== undefined) return dueRow(setting, index + 1);
       const place = index + 1, [from, to] = setting.span ?? ["", ""], span = `from ${from || "a step"} to ${to || "another"}`;
       const step = (label: string, value: string, pick: (name: string) => void) => <select className="target-step" aria-label={label} value={value} onChange={(event) => pick(event.target.value)}>
         <option value="">pick a step</option>{value && !names.includes(value) && <option value={value}>{value} (not among these cases)</option>}{names.map((name) => <option key={name} value={name}>{name}</option>)}</select>;
@@ -76,6 +96,8 @@ export function TargetControl({ settings, onChange, working, steps, columns }: {
         {below(setting, place)}
       </div>;
     })}
+    {settings.length < MOST_TARGETS && offered && <button type="button" className="link-button target-add" title={`How many cases are done by their ${offered[1].label}, and how late the others are; also per month and group on Compare, and in the report`}
+      onClick={() => onChange(withDueTarget(settings, offered[0], stepOfDate(offered[1], table!)))}>Hold cases to their “{offered[1].label}”</button>}
     {settings.length < MOST_TARGETS && names.length > 1 && <button type="button" className="link-button target-add" title="Such as a first reply within 4 hours: the time from the first time a case reaches one step to the first time it reaches another after it"
       onClick={() => onChange([...settings, { amount: "", unit: "hours", span: ["", ""] }])}>Add a target from one step to another</button>}
   </div>;

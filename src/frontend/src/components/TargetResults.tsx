@@ -1,5 +1,5 @@
 import type { CaseColumns } from "../case-columns";
-import { countTarget, MISSED, OPEN, targetByValue, targetCasesWords, type CaseTarget, type TargetResult } from "../case-target";
+import { countTarget, MISSED, OPEN, targetByValue, targetCasesWords, targetLateness, type CaseTarget, type TargetResult } from "../case-target";
 import { targetSentence } from "../group-overview";
 import { shareText } from "../share-words";
 
@@ -14,9 +14,10 @@ export function TargetResults({ results, columns, duration, busy, onKeepLate }: 
   onKeepLate?: (target: CaseTarget, late: number[]) => void;
 }) {
   return <>{results.map((result) => {
-    const { target, met } = result, kept = countTarget(result), sentence = targetSentence(kept, target), values = targetByValue(result, columns);
+    const { target, met } = result, kept = countTarget(result), lateness = targetLateness(result), sentence = targetSentence(kept, target, lateness > 0 ? duration(lateness) : undefined), values = targetByValue(result, columns);
     const running = met.reduce((sum, did) => sum + (did === OPEN ? 1 : 0), 0);
     const late = () => { const ids: number[] = []; met.forEach((did, index) => { if (did === MISSED) ids.push(index); }); return ids; };
+    if (!sentence && target.due) return <p key={target.id} className="timing-target" role="status">{running ? `The ${count(running)} cases with a ${target.due.label} are all still running within it.` : `No case shown ${target.due.step ? `with a ${target.due.label} gets to “${target.due.step}”` : `has a ${target.due.label}`}.`}</p>;
     if (!sentence) return <p key={target.id} className="timing-target" role="status">{running ? `The ${count(running)} cases this target is for are all still running within it.` : target.span ? `No case shown goes from “${target.span[0]}” to “${target.span[1]}”.` : "No case shown has a time to hold to the target."}</p>;
     return <div key={target.id} className="timing-target-block">
       <p className="timing-target" role="status">{sentence.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}{running > 0 && ` ${count(running)} still running within it ${running === 1 ? "is" : "are"} not counted.`}

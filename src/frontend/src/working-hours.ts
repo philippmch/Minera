@@ -3,9 +3,10 @@
 // schedule), so turning it on in one view shows the other in working hours too.
 import { useSyncExternalStore } from "react";
 import { businessHoursText, parseBusinessHours, weeklySecondsText, workingSeconds, type WeeklySlots } from "./business-hours";
-import { clockOffset, type LogClock } from "./log-clock";
+import { clockOffset, eventInstants, type LogClock } from "./log-clock";
+import { inChunks, wholly, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
-import { parseTime, type Measure } from "./timing-overview";
+import { type Measure } from "./timing-overview";
 import { formatDuration, type DurationStats, type Trace } from "./types";
 import { edgeKey } from "./layout";
 
@@ -79,8 +80,9 @@ export function workingFilterSchedule(text: string): { wire: string; dayHours: n
 /** Count, total, mean, median (middle of two), min and max of some durations; null for none. */
 export function durationStats(values: readonly number[]): DurationStats | null {
   if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b), mid = sorted.length >> 1;
-  const total = sorted.reduce((sum, value) => sum + value, 0);
+  const sorted = Float64Array.from(values).sort(), mid = sorted.length >> 1;
+  let total = 0;
+  for (const value of sorted) total += value;
   return { count: sorted.length, total, mean: total / sorted.length, median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, min: sorted[0], max: sorted[sorted.length - 1] };
 }
 
@@ -90,25 +92,35 @@ export function durationStats(values: readonly number[]): DurationStats | null {
  * are passed through, as the map draws them), keyed like the map's edges. A
  * step back in time waits 0, events without a readable time are skipped.
  */
-export function pathWaits(traces: readonly Trace[], measure: Measure, hidden?: ReadonlySet<number>): Map<string, DurationStats> {
+export const pathWaits = (traces: readonly Trace[], measure: Measure, hidden?: ReadonlySet<number>): Map<string, DurationStats> => wholly(pathWaitSlices(traces, measure, hidden));
+
+/** Round LM-C70: pathWaits in slices (0.5 s at once on 150,000 cases as "Count working hours only" was ticked). */
+export function* pathWaitSlices(traces: readonly Trace[], measure: Measure, hidden?: ReadonlySet<number>): Slices<Map<string, DurationStats>> {
   const values = new Map<string, number[]>();
-  for (const trace of traces) {
-    let previous: {activity: number; time: number} | null = null;
-    for (const event of trace.events) {
-      if (hidden?.has(event.activity)) continue;
-      const time = parseTime(event.timestamp);
-      if (!Number.isFinite(time)) continue;
-      if (previous) {
-        const key = edgeKey(previous.activity, event.activity);
-        let list = values.get(key);
-        if (!list) values.set(key, list = []);
-        list.push(time > previous.time ? measure(previous.time, time) : 0);
+  yield* inChunks(traces.length, (from, to) => {
+    for (let place = from; place < to; place++) {
+      const events = traces[place].events, times = eventInstants(events);
+      let previous: {activity: number; time: number} | null = null;
+      for (let index = 0; index < events.length; index++) {
+        const activity = events[index].activity, time = times[index];
+        if (hidden?.has(activity) || !Number.isFinite(time)) continue;
+        if (previous) {
+          const key = edgeKey(previous.activity, activity);
+          let list = values.get(key);
+          if (!list) values.set(key, list = []);
+          list.push(time > previous.time ? measure(previous.time, time) : 0);
+        }
+        previous = {activity, time};
       }
-      previous = {activity: event.activity, time};
     }
-  }
+  });
+  return yield* statsOfPaths(values);
+}
+
+/** Each path's waits as their statistics, a path at a time. */
+export function* statsOfPaths(values: ReadonlyMap<string, readonly number[]>): Slices<Map<string, DurationStats>> {
   const out = new Map<string, DurationStats>();
-  for (const [key, list] of values) out.set(key, durationStats(list)!);
+  for (const [key, list] of values) { yield; out.set(key, durationStats(list)!); }
   return out;
 }
 

@@ -1,4 +1,5 @@
 import { isNear } from "./far-dates";
+import { inChunks, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 
 /** One plotted event: a dot at `time` on the row belonging to its case. */
@@ -107,6 +108,13 @@ const NONE = "(none)";
  * case and event attributes with 2 to 60 different values (dates and times left out: each would be its own colour).
  */
 export function dottedColorColumns(traces: readonly Trace[]): DottedColorColumn[] {
+  return colorColumns.get(traces) ?? wholly(dottedColorColumnSlices(traces));
+}
+
+const colorColumns = new WeakMap<readonly Trace[], DottedColorColumn[]>();
+
+/** Round LM-C70: dottedColorColumns in slices; the answer is kept with the cases. */
+export function* dottedColorColumnSlices(traces: readonly Trace[]): Slices<DottedColorColumn[]> {
   const columns: DottedColorColumn[] = [{ by: { kind: "step" }, label: "Step", values: 0 }];
   const resources = new Set<string>();
   const seen = new Map<string, { level: "case" | "event"; key: string; values: Set<string>; dates: number; texts: number }>();
@@ -120,13 +128,16 @@ export function dottedColorColumns(traces: readonly Trace[]): DottedColorColumn[
     entry.texts++;
     if (DATE_LIKE.test(value)) entry.dates++;
   };
-  for (const trace of traces) {
-    for (const [key, value] of Object.entries(trace.attributes ?? {})) note("case", key, value);
-    for (const event of trace.events) {
-      if (event.resource && resources.size <= DOTTED_MAX_VALUES) resources.add(event.resource);
-      for (const [key, value] of Object.entries(event.attributes ?? {})) note("event", key, value);
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const trace = traces[index];
+      for (const [key, value] of Object.entries(trace.attributes ?? {})) note("case", key, value);
+      for (const event of trace.events) {
+        if (event.resource && resources.size <= DOTTED_MAX_VALUES) resources.add(event.resource);
+        for (const [key, value] of Object.entries(event.attributes ?? {})) note("event", key, value);
+      }
     }
-  }
+  });
   if (resources.size > 1) columns.push({ by: { kind: "resource" }, label: "Resource", values: resources.size });
   const caseKeys = new Set([...seen.values()].filter((entry) => entry.level === "case").map((entry) => entry.key));
   for (const entry of seen.values()) {
@@ -136,6 +147,7 @@ export function dottedColorColumns(traces: readonly Trace[]): DottedColorColumn[
     if (entry.level === "event" && caseKeys.has(entry.key)) continue;
     columns.push({ by: { kind: entry.level, key: entry.key }, label: entry.key, values: count });
   }
+  colorColumns.set(traces, columns);
   return columns;
 }
 

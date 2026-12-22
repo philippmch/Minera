@@ -283,10 +283,11 @@ function targetSentences(all: TargetCount, target: CaseTarget, place: number, ro
   return [line, ...told.map((item): ComparisonText[] => [{ b: item.row.name.short }, ` keeps it ${item.gap < 0 ? "less" : "more"} often: `, { b: shareText(item.met, item.of) }, ` of its cases, ${shareText(item.metOthers, item.others)} of the others.`])];
 }
 
-/** How many cases keep a target, in words; null when none has finished. */
-export function targetSentence(all: TargetCount, target: CaseTarget): ComparisonText[] | null {
+/** How many cases keep a target, in words; null when none has finished. `lateness`: how late those are that miss it, of a target by a date. */
+export function targetSentence(all: TargetCount, target: CaseTarget, lateness?: string): ComparisonText[] | null {
   const of = all.met + all.missed;
-  return of ? [{ b: shareText(all.met, of) }, ` of the cases ${targetDoes(target)} within ${targetGoal(target)}`, all.missed ? `; ${all.missed.toLocaleString("en-US")} ${all.missed === 1 ? "takes" : "take"} longer.` : "."] : null;
+  return of ? [{ b: shareText(all.met, of) }, ` of the cases ${targetDoes(target)} ${targetGoal(target)}`,
+    all.missed ? `; ${all.missed.toLocaleString("en-US")} ${target.due ? `${all.missed === 1 ? "is" : "are"} late${lateness ? `, ${all.missed === 1 ? "" : "typically "}by ${lateness}` : ""}` : `${all.missed === 1 ? "takes" : "take"} longer`}.` : "."] : null;
 }
 
 /** Every group and every time, as sheets. */

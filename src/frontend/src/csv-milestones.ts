@@ -27,9 +27,10 @@ export interface MilestoneDate {
   name: string;
   /** Sampled rows with a date in it. */
   filled: number;
-  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "empty": no date in the sampled rows). */
+  /** Read as a step at first; otherwise why not ("plan": a planned or due date, "last": a last update or view, "notes": dated entries, "birth": a birthday, "same": at the moment of the step `as`, "empty": no date in the sampled rows). */
   step: boolean;
-  why?: "plan" | "last" | "system" | "notes" | "birth" | "empty";
+  why?: "plan" | "last" | "system" | "notes" | "birth" | "same" | "empty";
+  as?: string;
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
   notes?: boolean;
   /** Round LM-C62: its entries are work logged ("text;date;author;seconds", Jira's "Log Work"), each with the time it took. */
@@ -131,6 +132,20 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     const codes = index === 0 && new Set(values).size === values.length && values.length === rows.length && !KIND_NAME.test(plain(name));
     if (ID_NAME.test(plain(name)) && !KIND_NAME.test(plain(name)) || (codes || plain(name.trim()) === "name") && values.every((value) => CODE.test(value))) ids.push({ name, unique: new Set(values).size === values.length, distinct: new Set(values).size, filled: values.length });
   });
+  // Round LM-C70: HubSpot's "Create Date" and "Close Date" say again when a deal entered its first and its last stage:
+  // each case began and ended with two steps at one moment.
+  const stages = dates.filter((date) => date.step && isStageDate(date.name));
+  if (stages.length > 1) for (const date of dates) {
+    if (!date.step || isStageDate(date.name)) continue;
+    const own = names.indexOf(date.name), twins = new Map<string, number>();
+    let same = 0;
+    for (const row of rows) {
+      const value = (row[own] ?? "").trim(), equal = value ? stages.filter((stage) => (row[names.indexOf(stage.name)] ?? "").trim() === value) : [];
+      if (equal.length) same++;
+      for (const { name } of equal) twins.set(name, (twins.get(name) ?? 0) + 1);
+    }
+    if (same >= 0.9 * date.filled) { date.step = false; date.why = "same"; date.as = [...twins].sort((x, y) => y[1] - x[1])[0][0]; }
+  }
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
     return date.notes ? values.flatMap((value) => datedNotes(value).map((note) => note.date)) : values;
@@ -471,12 +486,14 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   const system = left.filter((date) => date.why === "system").map((date) => date.name);
   const entries = left.filter((date) => date.why === "notes").map((date) => date.name);
   const birth = left.filter((date) => date.why === "birth").map((date) => date.name);
-  const other = left.filter((date) => !date.why && !date.notes).map((date) => date.name);
+  const same = left.filter((date) => date.why === "same" && steps.includes(date.as!)).map((date) => `“${date.name}” (the moment of “${stepNames(steps)[steps.indexOf(date.as!)]}”)`);
+  const other = left.filter((date) => (!date.why || date.why === "same" && !steps.includes(date.as!)) && !date.notes).map((date) => date.name);
   const kept = [
     ...(last.length ? [`${quoted(last)} (when the row last changed, no step)`] : []),
     ...(plans.length ? [`${quoted(plans)} (a plan or due date)`] : []),
     ...(system.length ? [`${quoted(system)} (the record's own dates, no step)`] : []),
     ...(entries.length ? [`${quoted(entries)} (dated entries: tick to read each as a step by its author)`] : []),
+    ...same,
     ...(birth.length ? [`${quoted(birth)} (a birthday, no step)`] : []),
     ...(other.length ? [quoted(other)] : []),
   ];

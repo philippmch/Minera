@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { lookalikeSteps, renamedSteps, resourceSpelling, type LookalikeSteps } from "../step-names";
+import { codedSteps } from "../sap-codes";
 import { numberFormat } from "../types";
 import type { AttributeCondition } from "../api";
 import { conditionPhrases } from "../filter-summary";
@@ -127,6 +128,27 @@ export function LookalikeStepsNote({ activities, onMerge, busy = false, kind = "
       {onMerge && <button type="button" className="lifecycle-steps-action" disabled={busy} onClick={() => onMerge(groups)}
         title={mergeTitle ?? (kind === "value" ? "Merge them in the filters (Values renamed or merged), where the merge can be removed" : `Merge them in the filters (Rename or merge ${noun}s), where the merge can be changed or removed`)}>Merge {one ? "them" : "each"}</button>}
       <button type="button" className="btn-ghost" onClick={() => setDismissed(key)}>Not now</button>
+    </span>
+  </div>;
+}
+
+/** Round LM-C70: steps that are SAP's codes ("101", "ME21N"), with one click to call them by their words. */
+export function CodedStepsNote({ activities, column, onName, busy = false }: {
+  activities: readonly { name: string }[];
+  /** The column the steps came from ("BWART"). */
+  column?: string;
+  onName?: (groups: LookalikeSteps[]) => void; busy?: boolean;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  const coded = codedSteps(activities.map((activity) => activity.name), column);
+  if (!coded || !onName || dismissed) return null;
+  const { what, groups, unknown } = coded, shown = groups.slice(0, 4), more = groups.length - shown.length;
+  return <div className="lifecycle-steps-notice lookalike-steps-note reveal" role="note" aria-label="Steps written as codes">
+    <p><strong>The steps are {what}</strong>: {shown.map((group) => `“${group.names[0]}” is “${group.target}”`).join(", ")}{more > 0 ? ` and ${numberFormat.format(more)} more` : ""}.
+      {unknown.length > 0 && ` ${unknown.length === 1 ? `“${unknown[0]}” is not known here and keeps its code` : `${numberFormat.format(unknown.length)} others are not known here and keep their codes`}.`}</p>
+    <span className="carried-filters-actions">
+      <button type="button" className="lifecycle-steps-action" disabled={busy} title="Every view and download then uses the words; the filters hold them (Rename or merge steps), where each can be changed or removed" onClick={() => onName(groups)}>Use the words</button>
+      <button type="button" className="btn-ghost" onClick={() => setDismissed(true)}>Keep the codes</button>
     </span>
   </div>;
 }

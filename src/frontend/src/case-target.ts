@@ -8,6 +8,9 @@
 // the time from one step to another, there can be several, and each can differ
 // by the values of a column (priority, customer group).
 //
+// Round LM-C70: and as they are made to one customer: by the case's own date
+// (its due date, the promised delivery), for the end of the case or a step.
+//
 // A case still running when the log ends has not missed its target yet, nor
 // kept it, unless it has run longer already: such cases are not counted.
 // `runningCaseSlices` tells them as open-cases.ts does, on the flat cases, so
@@ -33,6 +36,9 @@ export interface TargetSetting extends TimeLimit {
   /** The column (case-columns.ts) whose values have times of their own, and those; `amount` holds for the others. */
   by?: string;
   own?: Readonly<Record<string, TimeLimit>>;
+  /** Round LM-C70: the column (case-dates.ts) with the date each case is to be done by, in place of a time; and the step it is for (none: the end of the case). */
+  due?: string;
+  step?: string;
 }
 
 export interface CaseTarget {
@@ -44,6 +50,8 @@ export interface CaseTarget {
   span: readonly [string, string] | null;
   /** The column that decides and the times of its values. */
   by: { id: string; label: string; own: ReadonlyMap<string, number>; words: ReadonlyMap<string, string> } | null;
+  /** The date the cases are held to instead of a time, and the step to be reached by it (null: the end of the case). */
+  due?: { id: string; label: string; step: string | null };
   /** "5 days", "5 working days"; with times by a column, "4 hours to 5 days". */
   words: string;
 }
@@ -65,12 +73,13 @@ const isLimit = (value: unknown): value is TimeLimit => {
 /** A stored target, without what cannot be read of it. */
 function readTarget(value: unknown): TargetSetting | null {
   if (!isLimit(value)) return null;
-  const { amount, unit, span, by, own } = value as TargetSetting;
+  const { amount, unit, span, by, own, due, step } = value as TargetSetting;
   return {
     amount, unit,
     ...(Array.isArray(span) && span.length === 2 && span.every((name) => typeof name === "string") ? { span: [span[0], span[1]] as const } : {}),
     ...(typeof by === "string" ? { by } : {}),
     ...(typeof own === "object" && own !== null ? { own: Object.fromEntries(Object.entries(own).filter(([, limit]) => isLimit(limit))) } : {}),
+    ...(typeof due === "string" ? { due } : {}), ...(typeof step === "string" ? { step } : {}),
   };
 }
 
@@ -118,6 +127,10 @@ export function withSpanTarget(targets: readonly TargetSetting[], from: string, 
   return [...targets, { amount: "", unit: "hours", span: [from, to] }];
 }
 
+/** Round LM-C70: adds a target by a date the cases have, for `step` (null: their end). */
+export const withDueTarget = (targets: readonly TargetSetting[], due: string, step: string | null): readonly TargetSetting[] =>
+  targets.length >= MOST_TARGETS ? targets : [...targets, { amount: "", unit: "days", due, ...(step === null ? {} : { step }) }];
+
 /** The amount typed ("5", "1.5", "1,5"), or null for none or one that is no time. */
 export function targetAmount(text: string): number | null {
   const plain = text.trim().replace(/^(\d+),(\d{1,2})$/, "$1.$2");
@@ -141,7 +154,8 @@ export const columnLabel = (id: string) => id.slice(id.indexOf(":") + 1);
 
 /** A target in effect, or null for one without a time (or steps). */
 export function caseTarget(setting: TargetSetting, schedule: DayHours, id = "0"): CaseTarget | null {
-  const { span = null, by, own } = setting;
+  const { span = null, by, own, due, step } = setting;
+  if (due !== undefined) return { id, seconds: null, allWords: null, span: null, by: null, due: { id: due, label: columnLabel(due), step: step || null }, words: columnLabel(due) };
   if (span && (!span[0] || !span[1])) return null;
   const all = limitOf(setting, schedule), ownLimits = by && own ? Object.entries(own).flatMap(([value, limit]) => { const read = limitOf(limit, schedule); return read ? [[value, read] as const] : []; }) : [];
   if (!all && !ownLimits.length) return null;
@@ -157,20 +171,26 @@ export function caseTarget(setting: TargetSetting, schedule: DayHours, id = "0")
 export const caseTargets = (settings: readonly TargetSetting[], schedule: DayHours): CaseTarget[] =>
   settings.map((setting, index) => caseTarget(setting, schedule, String(index))).filter((target): target is CaseTarget => target !== null);
 
-/** What a case does in time ("finish", "get from “Open” to “Reply”"), and the time it has ("the target of 5 days"). */
-export const targetDoes = ({ span }: CaseTarget) => span ? `get from “${span[0]}” to “${span[1]}”` : "finish";
-export const targetGoal = ({ by, words }: CaseTarget) => by ? `the target for their ${by.label} (${words})` : `the target of ${words}`;
-/** In a line: "within 5 days", "“Open” to “Reply” within 4 hours", "in time by Priority"; and as a column heads it. */
-export function targetInLine({ span, by, words }: CaseTarget): string {
+/** What a case does ("finish", "get from “Open” to “Reply”", "get to “Ship”"), and in what time ("within the target of 5 days", "by their Due date"). */
+export const targetDoes = ({ span, due }: CaseTarget) => span ? `get from “${span[0]}” to “${span[1]}”` : due?.step ? `get to “${due.step}”` : "finish";
+export const targetGoal = ({ by, due, words }: CaseTarget) => due ? `by their ${due.label}` : by ? `within the target for their ${by.label} (${words})` : `within the target of ${words}`;
+/** In a line: "within 5 days", "“Open” to “Reply” within 4 hours", "in time by Priority", "“Ship” by Due date"; and as a column heads it. */
+export function targetInLine({ span, by, due, words }: CaseTarget): string {
+  if (due) return `${due.step ? `“${due.step}” ` : ""}by ${due.label}`;
   const within = by ? `in time by ${by.label}` : `within ${words}`;
   return span ? `“${span[0]}” to “${span[1]}” ${within}` : within;
 }
 export function targetHead(target: CaseTarget): string { const line = targetInLine(target); return line.charAt(0).toUpperCase() + line.slice(1); }
 /** As a column of the cases that miss it is headed, and one of the share that keeps it. */
-export const targetLateHead = (target: CaseTarget) => target.by ? `${target.span ? `“${target.span[0]}” to “${target.span[1]}” late` : "Late"} by ${target.by.label}` : target.span ? `Late: ${targetHead(target)}` : `Over ${target.words}`;
+export const targetLateHead = (target: CaseTarget) => target.due ? target.due.step ? `“${target.due.step}” after ${target.due.label}` : `After ${target.due.label}`
+  : target.by ? `${target.span ? `“${target.span[0]}” to “${target.span[1]}” late` : "Late"} by ${target.by.label}` : target.span ? `Late: ${targetHead(target)}` : `Over ${target.words}`;
 export const targetShareHead = (target: CaseTarget) => `Share ${targetInLine(target)}`;
+/** What it holds ("The whole case", "“Open” to “Reply”", "“Ship”"), and to what ("5 days", "by Priority", "by Due date"), as a table lists it. */
+export const targetHolds = ({ span, due }: CaseTarget) => span ? `“${span[0]}” to “${span[1]}”` : due?.step ? `“${due.step}”` : "The whole case";
+export const targetLimit = ({ by, due, words }: CaseTarget) => by ? `by ${by.label}` : due ? `by ${due.label}` : words;
 /** The cases that keep it or miss it, in words. */
-export function targetCasesWords({ span, by, words }: CaseTarget, met: boolean): string {
+export function targetCasesWords({ span, by, due, words }: CaseTarget, met: boolean): string {
+  if (due) return `cases that ${met ? "keep" : "miss"} their ${due.label}${due.step ? ` with “${due.step}”` : ""}`;
   const between = span ? ` from “${span[0]}” to “${span[1]}”` : "";
   if (by) return `cases that ${met ? "keep" : "miss"} the target${between} for their ${by.label}`;
   return met ? span ? `cases that get${between} within ${words}` : `cases that finish within ${words}` : `cases that take over ${words}${between}`;
@@ -187,7 +207,7 @@ export interface TargetResult {
   target: CaseTarget;
   /** MET, MISSED, OPEN or NOT_FOR for each case of the table. */
   met: Int8Array;
-  /** The time each took (seconds; so far, for a case still running past its target), NaN without one. */
+  /** The time each took (seconds; so far, for a case still running past its target), NaN without one. Of a target by a date: how long after it (0 for those in time). */
   took: Float64Array;
 }
 
@@ -204,6 +224,7 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
   const results: TargetResult[] = [];
   for (const target of targets) {
     const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN);
+    if (target.due) { yield* dueSlices(table, target.due, met, took, measure, running, logEnds); results.push({ target, met, took }); continue; }
     const column = target.by ? table.columns?.get(target.by.id) : undefined, own = column?.values.map((value) => target.by!.own.get(value) ?? target.seconds);
     const from = target.span ? names.indexOf(target.span[0]) : -1, to = target.span ? names.indexOf(target.span[1]) : -1;
     let log = 0;
@@ -245,6 +266,37 @@ export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarg
     results.push({ target, met, took });
   }
   return results;
+}
+
+/** Round LM-C70: the same for a target by each case's date: against its last step, or the last time it reached the target's. */
+function* dueSlices(table: FlatCases, due: NonNullable<CaseTarget["due"]>, met: Int8Array, took: Float64Array, measure: (start: number, end: number) => number, running: Uint8Array,
+  logEnds: readonly { until: number; end: number }[]): Slices<void> {
+  const { offsets, steps, ends } = table, dates = table.dates?.get(due.id)?.at, wanted = due.step === null ? -1 : table.names.indexOf(due.step);
+  if (!dates || (due.step !== null && wanted < 0)) return;
+  let log = 0;
+  yield* inChunks(met.length, (lower, upper) => {
+    for (let index = lower; index < upper; index++) {
+      while (index >= logEnds[log].until && log < logEnds.length - 1) log++;
+      const date = dates[index];
+      if (Number.isNaN(date)) continue;
+      let reached = -Infinity;
+      for (let at = offsets[index]; at < offsets[index + 1]; at++) if ((wanted < 0 || steps[at] === wanted) && ends[at] > reached) reached = ends[at];
+      // Not there yet: late once the date has passed. A case that stopped long ago is done when all of it counts, and never got to a step.
+      const waits = wanted < 0 ? running[index] === RUNNING && reached <= date : reached === -Infinity;
+      if (waits && !running[index]) continue;
+      if (waits) { reached = logEnds[log].end; if (reached <= date) { met[index] = OPEN; continue; } }
+      if (reached === -Infinity) continue;
+      met[index] = reached > date ? MISSED : MET;
+      took[index] = reached > date ? measure(date, reached) : 0;
+    }
+  });
+}
+
+/** Of a target by a date: how late half of its late cases are at most (seconds), NaN without any. */
+export function targetLateness({ target, met, took }: TargetResult): number {
+  if (!target.due) return NaN;
+  const late = took.filter((_, index) => met[index] === MISSED).sort();
+  return late.length ? late[Math.ceil(0.5 * late.length) - 1] : NaN;
 }
 
 /** How many cases (of those `holds` names) kept and missed a target. */

@@ -10,7 +10,7 @@
 import { csvHeaderNames, csvRecords } from "./app-logic";
 import { changeTime } from "./csv-activity-join";
 import { caseLevelDate, looksLikeDate } from "./csv-column-guess";
-import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { anyUnixTimeText, fileRewrittenInPieces, forEachPieceOf, unixTimeUnit, writtenTimeColumn } from "./csv-date-time";
 import { DURATION_UNIT_WORDS, durationColumn, durationSeconds, tookName, wallTimeText, writtenZone, type DurationColumn, type DurationReading } from "./csv-durations";
 import { sampleStartColumn, START_NAME } from "./step-durations";
 
@@ -60,6 +60,8 @@ function timestampSide(names: readonly string[], rows: readonly string[][], time
 export function stepDurationColumns(names: readonly string[], rows: readonly string[][], timeColumn: string | undefined, caseColumn?: string): StepDurationColumn[] {
   const at = timeColumn === undefined ? -1 : names.indexOf(timeColumn);
   if (at < 0) return [];
+  // Round LM-C70: Jenkins, traces and other machine logs write the time in seconds or milliseconds since 1970.
+  if (unixTimeUnit(rows, at) && !writtenTimeColumn(rows, at)) rows = rows.map((row) => row.map((value, index) => index === at ? anyUnixTimeText(value) ?? value : value));
   const times = rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
   if (!times.length || times.filter((time) => looksLikeDate(time) && /\d:\d\d/.test(time) && Number.isFinite(changeTime(time))).length < times.length * 0.9) return [];
   if (sampleStartColumn(names, rows, timeColumn, caseColumn) !== null) return [];
@@ -138,6 +140,8 @@ export function withStepDurations(text: string, delimiter: string, plan: StepDur
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
     while (values.length < header.length) values.push("");
+    const unix = anyUnixTimeText(values[timeAt] ?? "");
+    if (unix !== null) values[timeAt] = unix;
     const time = (values[timeAt] ?? "").trim(), took = durationSeconds(values[tookAt] ?? "", plan.reading);
     const moved = time && took !== null ? movedTime(time, plan.side === "start" ? took : -took, plan.dayFirst) : null;
     if (plan.side === "start") {

@@ -283,7 +283,7 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
   // Picked by how long they take, the groups keep a target or miss it by that.
   if (!options.byDuration) for (const { target, kept } of compared.targets) {
     const [of, ofOthers] = kept.map((count) => count.met + count.missed);
-    if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them ${targetDoes(target)} within ${targetGoal(target)}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
+    if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them ${targetDoes(target)} ${targetGoal(target)}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
   }
   const told = compared.steps.filter((step) => step.notable && step.step !== options.given).slice(0, 3);
   for (const step of told) out.push([

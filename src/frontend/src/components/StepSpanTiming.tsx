@@ -3,29 +3,37 @@ import type { Trace } from "../types";
 import { eventTimes } from "../attribute-breakdown";
 import { stepToStep } from "../case-table";
 import { durationBuckets, summarizeDurations, workingBuckets, type CaseDuration, type Measure } from "../timing-overview";
+import { inChunks, SLICED_EVENTS, wholly, type Slices } from "../slices";
+import { useSliced } from "./useSliced";
 import { readStored, writeStored } from "../storage";
 import { readCaseTableChoice } from "./EventLogView";
 import type { MapFilterRequest } from "./ProcessMap";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const STORE_KEY = "minera.timingStepSpan";
+const NOT_COUNTED: StepSpans = { durations: [], reachedFrom: 0 };
 
 /** Round LM-C56: each case's time from the first time it reached `from` to the first time it reached `to` after it. */
-export function stepSpanDurations(traces: readonly Trace[], activities: readonly string[], from: string, to: string, measure?: Measure): { durations: CaseDuration[]; reachedFrom: number } {
+export const stepSpanDurations = (traces: readonly Trace[], activities: readonly string[], from: string, to: string, measure?: Measure): StepSpans => wholly(stepSpanSlices(traces, activities, from, to, measure));
+interface StepSpans { durations: CaseDuration[]; reachedFrom: number; }
+
+function* stepSpanSlices(traces: readonly Trace[], activities: readonly string[], from: string, to: string, measure?: Measure): Slices<StepSpans> {
   const a = activities.indexOf(from), b = activities.indexOf(to);
   const durations: CaseDuration[] = [];
   let reachedFrom = 0;
   if (a < 0 || b < 0) return { durations, reachedFrom };
-  for (const trace of traces) {
-    const at = eventTimes(trace);
-    // A case reached the first step when it did so at a readable time.
-    if (!trace.events.some((event, index) => event.activity === a && !Number.isNaN(at[index]))) continue;
-    reachedFrom++;
-    const span = stepToStep(trace.events, at, a, b);
-    if (!span) continue;
-    const seconds = span[1] > span[0] ? (measure ? measure(span[0], span[1]) : (span[1] - span[0]) / 1000) : 0;
-    durations.push({ caseId: trace.case_id, seconds, events: trace.events.length });
-  }
+  yield* inChunks(traces.length, (lower, upper) => {
+    for (let place = lower; place < upper; place++) {
+      const trace = traces[place], at = eventTimes(trace);
+      // A case reached the first step when it did so at a readable time.
+      if (!trace.events.some((event, index) => event.activity === a && !Number.isNaN(at[index]))) continue;
+      reachedFrom++;
+      const span = stepToStep(trace.events, at, a, b);
+      if (!span) continue;
+      const seconds = span[1] > span[0] ? (measure ? measure(span[0], span[1]) : (span[1] - span[0]) / 1000) : 0;
+      durations.push({ caseId: trace.case_id, seconds, events: trace.events.length });
+    }
+  });
   return { durations, reachedFrom };
 }
 
@@ -105,7 +113,8 @@ export function StepSpanFigures({ traces, activities, from, to, measure, working
   /** The map's card: the bands with cases only. */
   compact?: boolean;
 }) {
-  const result = useMemo(() => stepSpanDurations(traces, activities, from, to, measure), [traces, activities, from, to, measure]);
+  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const counted = useSliced(() => stepSpanSlices(traces, activities, from, to, measure), [traces, activities, from, to, measure], small), result = counted ?? NOT_COUNTED;
   const summary = useMemo(() => summarizeDurations(result.durations), [result]);
   const buckets = useMemo(() => {
     const all = !result.durations.length ? [] : working ? workingBuckets(result.durations) : durationBuckets(result.durations, dateOnly);
@@ -113,6 +122,7 @@ export function StepSpanFigures({ traces, activities, from, to, measure, working
   }, [result, working, dateOnly, compact]);
   const peak = Math.max(1, ...buckets.map((bucket) => bucket.count));
   const total = traces.length;
+  if (!counted) return <p className="step-span-reach" role="status">Counting the {count(total)} cases…</p>;
   return <>
       <p className="step-span-reach" role="status">
         {count(result.durations.length)} of {count(total)} cases reached “{to}” after “{from}”

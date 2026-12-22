@@ -19,7 +19,7 @@ import { useSliced } from "./useSliced";
 import { xesStartRewrite } from "../xes-starts";
 import { FarDatesNote } from "./FarDatesNote";
 import { CaseEndNotes } from "./OpenCasesNote";
-import { LookalikeStepsNote } from "./StepRenameFields";
+import { CodedStepsNote, LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { dayDuration } from "../timing-overview";
 import { businessHoursText, parseBusinessHours } from "../business-hours";
@@ -813,6 +813,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
         {!workingSetting.on && <small className="business-hours-note">Durations and waits below run on the calendar, nights and weekends included.</small>}
       </div>
     )}
+    <CodedStepsNote activities={data.activities} column={columnNames?.activity} onName={onMergeSteps} busy={busy} />
     <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} />
     {data.resources && <LookalikeStepsNote kind="resource" activities={data.resources.resources.map((resource) => ({ name: resource.name, count: resource.event_count }))} onMerge={onMergeResources} busy={busy} />}
     {far && <FarDatesNote far={far} clock={clock} dateOnly={dateOnly} events={timedEvents} onKeep={onKeepPeriod} busy={busy} onFilter={filterIds} />}

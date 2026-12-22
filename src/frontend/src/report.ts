@@ -5,7 +5,7 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
-import { targetHead, type CaseTarget, type TargetCount, type TargetValueRow } from "./case-target";
+import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetCount, type TargetValueRow } from "./case-target";
 import { changeSentence, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
 import { shareText } from "./share-words";
 import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
@@ -99,7 +99,7 @@ export interface ReportFindings {
   workPictures: readonly { title: string; picture: ReportPicture }[];
   workNote: ReportText[] | null;
   /** Round LM-C68: the targets cases are held to, how many keep them (LM-C69: and, where they differ by a column, for each value). */
-  targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[] }[];
+  targets?: readonly { target: CaseTarget; kept: TargetCount; values: readonly TargetValueRow[]; lateness?: number }[];
   /** Of the figures' list of cases: how each did against each target. */
   targetColumns?: readonly { header: string; of: ReadonlyMap<string, string> }[];
   /** Round LM-C69: the periods the cases started in, when cases take longer or shorter from one of them on. */
@@ -184,7 +184,7 @@ function summaryItems(f: ReportFindings): ReportText[][] {
   ]);
   const changed = f.periods && changeSentence(f.periods, duration);
   if (changed) items.push(changed);
-  for (const { target, kept } of f.targets ?? []) { const line = targetSentence(kept, target); if (line) items.push(line); }
+  for (const { target, kept, lateness } of f.targets ?? []) { const line = targetSentence(kept, target, lateness ? f.duration(lateness) : undefined); if (line) items.push(line); }
   const [top] = data.variants;
   if (top && data.variants.length > 1) {
     const names = top.activities.map((id) => data.activities[id]?.name ?? "?");
@@ -367,8 +367,8 @@ function targetBlocks(f: ReportFindings): ReportBlock[] {
   const rows = (f.targets ?? []).flatMap(({ target, kept, values }) => {
     if (kept.met + kept.missed === 0) return [];
     const row = (what: string, within: string, own: TargetCount) => [what, within, count(own.met + own.missed), keptCell(own), count(own.missed)];
-    const what = target.span ? `“${target.span[0]}” to “${target.span[1]}”` : "The whole case";
-    return [row(what, target.by ? `by ${target.by.label}` : target.words, kept), ...values.map((value) => row(`${what}, ${target.by!.label} ${value.value}`, value.words, value.kept))];
+    const what = targetHolds(target);
+    return [row(what, targetLimit(target), kept), ...values.map((value) => row(`${what}, ${target.by!.label} ${value.value}`, value.words, value.kept))];
   });
   return rows.length ? [{ kind: "subheading", text: "Targets" }, { kind: "table", columns: [{ header: "Time" }, { header: "Target" }, { header: "Cases", right: true }, { header: "In time", right: true }, { header: "Late", right: true }], rows }] : [];
 }

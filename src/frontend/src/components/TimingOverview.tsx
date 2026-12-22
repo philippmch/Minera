@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { CaseLink } from "./CaseLink";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { type DurationBucket, dayDuration, longDuration, caseDurations, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, waitingSteps, workingBuckets, workingDuration, type Measure } from "../timing-overview";
+import { type DurationBucket, dayDuration, longDuration, caseDurations, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
 import { dataClock, sentenceTime } from "../log-clock";
 import { logDateOnly } from "../attribute-breakdown";
 import { caseEndingSlices, caseEndings, caseEndWords } from "../open-cases";
@@ -19,7 +19,7 @@ import { TargetResults } from "./TargetResults";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
-import { caseDurationsWithStarts, findStartSource, stepTiming, type StartSource } from "../step-durations";
+import { caseDurationsWithStarts, caseDurationWithStartSlices, findStartSource, stepTiming, stepTimingSlices, type StartSource } from "../step-durations";
 import { TableExport } from "./TableExport";
 import { StepSpanTiming } from "./StepSpanTiming";
 import { PathWhy, StepWhy } from "./PathWhy";
@@ -30,9 +30,10 @@ import { pathWaitReasons, startWaitReasons, stepDurationReasons, type PathWaitRe
 /** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
 const WHY_LARGE_LOG = 300_000;
 import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables";
-import { stepStays, stepStayTable } from "../step-stays";
+import { stepStaySlices, stepStayTable } from "../step-stays";
 
 const count = (n: number) => n.toLocaleString("en-US");
+const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep[] = [];
 
 /** Case durations and the steps where cases wait longest, shown on open. */
 export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths }: {
@@ -62,17 +63,19 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const measure: Measure = schedule?.measure ?? calendarSeconds;
   const shown = (seconds: number) => schedule ? workingDuration(seconds, schedule.dayHours) : dateOnly ? dayDuration(seconds) : longDuration(seconds);
   const startSource = useMemo(() => findStartSource(traces), [traces]);
-  const durations = useMemo(() => startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, measure) : caseDurations(traces, measure), [traces, startSource, measure]);
-  const steps = useMemo(() => startSource ? stepTiming(data, traces, startSource, 8, measure) : null, [data, traces, startSource, measure]);
+  // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
+  // Round LM-C70: so is everything read from every case here: Timing held the page still for 1.1 s on 150,000 of them.
+  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
+  const counted = useSliced(() => startSource?.kind === "column" ? caseDurationWithStartSlices(traces, startSource, measure) : caseDurationSlices(traces, measure), [traces, startSource, measure], small);
+  const durations = counted ?? NO_DURATIONS;
+  const steps = useSliced(() => startSource ? stepTimingSlices(data, traces, startSource, 8, measure) : known(null), [data, traces, startSource, measure], small);
   const summary = useMemo(() => summarizeDurations(durations), [durations]);
   // Round LM-C58: a log whose steps are moments (status changes) has no step durations: how long cases stay at each
   // step until their next one stands in for them (the time in status).
-  const stays = useMemo(() => !startSource && load.status === "ready" ? stepStays(data.activities.map((activity) => activity.name), traces, measure) : null, [startSource, load.status, data.activities, traces, measure]);
+  const stays = useSliced(() => !startSource && load.status === "ready" ? stepStaySlices(data.activities.map((activity) => activity.name), traces, measure) : known(null), [startSource, load.status, data.activities, traces, measure], small);
   const [allStays, setAllStays] = useState(false);
   // Round LM-C24: the cases the log's time frame cuts short or that stop early make "half the cases finish within" read short; say so here too.
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
-  // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
-  const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
   // Round LM-C68: the times cases should keep, shared with Compare and the report. Round LM-C69: several of them, and
   // since when cases take longer or shorter, both read as Compare reads them.
@@ -92,8 +95,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   };
   const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly), [durations, schedule, dateOnly]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
-  const serverWaits = useMemo(() => schedule ? traceWaits(data, traces, measure) : waitingSteps(data), [data, traces, schedule, measure]);
-  const waits = steps ? steps.waits : serverWaits;
+  const caseWaits = useSliced(() => schedule && !startSource ? traceWaitSlices(data, traces, measure) : known(null), [data, traces, startSource, schedule, measure], small);
+  const serverWaits = useMemo(() => waitingSteps(data), [data]);
+  const waits = startSource ? steps?.waits ?? NO_WAITS : schedule ? caseWaits ?? NO_WAITS : serverWaits;
   const peak = Math.max(1, ...buckets.map(b => b.count));
   // Round LM-C26: what a wait depends on, as a click on the path tells on the Process map. Round LM-C27: also with
   // step starts (the waits then run from one step's end to the next one's start), and for a step's own duration.
@@ -138,8 +142,9 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   return <section className="panel timing-overview" aria-label="How long cases take">
     <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
     {workingControl}
-    {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} />}
+    {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} table={cases?.table} />}
     {!summary && <TraceLoadNote load={load} />}
+    {!counted && <p className="empty-note" role="status">Counting the {count(traces.length)} cases…</p>}
     {summary && <>
       <div className="timing-figures">
         <div><strong title={`${Math.round(summary.median)} s`}>{shown(summary.median)}</strong><span className="timing-caption">half the cases finish within</span></div>

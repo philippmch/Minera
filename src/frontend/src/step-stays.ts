@@ -11,6 +11,7 @@ import type { Trace } from "./types";
 import { eventTimes } from "./attribute-breakdown";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import { hours, type SheetTable } from "./sheet-export";
+import { inChunks, wholly, type Slices } from "./slices";
 
 export interface StepStay {
   activity: string;
@@ -26,30 +27,37 @@ export interface StepStay {
 }
 
 /** Each step's stays (from reaching it to the case's next event), the longest in all first; `limit` rows. */
-export function stepStays(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY): StepStay[] {
+export const stepStays = (activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY): StepStay[] =>
+  wholly(stepStaySlices(activities, traces, measure, limit));
+
+export function* stepStaySlices(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY): Slices<StepStay[]> {
   const values = new Map<number, number[]>(), last = new Map<number, number>();
-  for (const trace of traces) {
-    const times = eventTimes(trace);
-    let previous = -1;
-    for (let index = 0; index < times.length; index++) {
-      const time = times[index];
-      if (!Number.isFinite(time)) continue;
-      if (previous >= 0) {
-        const activity = trace.events[previous].activity, from = times[previous];
-        let list = values.get(activity);
-        if (!list) values.set(activity, list = []);
-        list.push(time > from ? measure(from, time) : 0);
+  yield* inChunks(traces.length, (lower, upper) => {
+    for (let place = lower; place < upper; place++) {
+      const trace = traces[place], times = eventTimes(trace);
+      let previous = -1;
+      for (let index = 0; index < times.length; index++) {
+        const time = times[index];
+        if (!Number.isFinite(time)) continue;
+        if (previous >= 0) {
+          const activity = trace.events[previous].activity, from = times[previous];
+          let list = values.get(activity);
+          if (!list) values.set(activity, list = []);
+          list.push(time > from ? measure(from, time) : 0);
+        }
+        previous = index;
       }
-      previous = index;
+      if (previous >= 0) { const activity = trace.events[previous].activity; last.set(activity, (last.get(activity) ?? 0) + 1); }
     }
-    if (previous >= 0) { const activity = trace.events[previous].activity; last.set(activity, (last.get(activity) ?? 0) + 1); }
-  }
-  const rows = [...values].map(([activity, list]) => {
+  });
+  const rows: StepStay[] = [];
+  for (const [activity, list] of values) {
+    yield;
     const sorted = Float64Array.from(list).sort(), mid = sorted.length >> 1;
     const total = list.reduce((sum, value) => sum + value, 0);
-    return { activity: activities[activity] ?? "?", count: list.length, last: last.get(activity) ?? 0,
-      median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, mean: total / list.length, max: sorted[sorted.length - 1], total, share: 0 };
-  });
+    rows.push({ activity: activities[activity] ?? "?", count: list.length, last: last.get(activity) ?? 0,
+      median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, mean: total / list.length, max: sorted[sorted.length - 1], total, share: 0 });
+  }
   const all = rows.reduce((sum, row) => sum + row.total, 0);
   for (const row of rows) row.share = all > 0 ? row.total / all : 0;
   return rows.filter((row) => row.total > 0).sort((a, b) => b.total - a.total || a.activity.localeCompare(b.activity)).slice(0, limit);

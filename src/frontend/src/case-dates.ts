@@ -1,0 +1,133 @@
+// Round LM-C70: the dates each case has beside its events (a due date, a
+// promised delivery) as arrays beside the flat cases (flat-cases.ts), so cases
+// are held to their own date as they are to a time ("finish within 5 days"):
+// on Timing and Compare, per month and group, also for the cases a filter
+// leaves out and for a log opened earlier.
+
+import { dateWall, dayFirstDates, deadlineName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
+import { parseInstant, wallToInstant, type LogClock } from "./log-clock";
+import { inChunks, type Slices } from "./slices";
+import type { Trace } from "./types";
+
+export interface CaseDate {
+  /** The column's name ("Due date"). */
+  label: string;
+  /** When each case's date runs out (ms): the end of that day for a date alone; NaN without one. */
+  at: Float64Array;
+  /** Its name says that it is a deadline. */
+  named: boolean;
+}
+
+/** By "case:Due date" or "event:Due date", as the breakdowns name columns; those whose name says deadline first. */
+export type CaseDates = ReadonlyMap<string, CaseDate>;
+
+/** Cases read to find the columns that hold dates, spread over the log. */
+const SAMPLED = 400;
+/** A date that changes within more of the cases than this is one of their steps ("Planned end" of each). */
+const MOVED = 0.4;
+const ZONED = /\d:\d\d.*(?:Z|[+-]\d\d:?\d\d)$/;
+
+const filled = (value: string | null | undefined): value is string => value !== null && value !== undefined && value !== "";
+
+/**
+ * The columns that hold one date a case that lies ahead of it: named as a deadline, or neither when the case began nor
+ * mostly before that. A date put off counts as it was at the case's last row that has one.
+ */
+export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, firsts: ArrayLike<number>): Slices<CaseDates> {
+  const size = traces.length, seen = new Map<string, { level: "case" | "event"; key: string; filled: number; dates: number }>();
+  const see = (level: "case" | "event", key: string, value: string | null | undefined) => {
+    if (!filled(value)) return;
+    const id = `${level}:${key}`;
+    let column = seen.get(id);
+    if (!column) seen.set(id, column = { level, key, filled: 0, dates: 0 });
+    column.filled++;
+    if (readsAsDate(value)) column.dates++;
+  };
+  const step = Math.max(1, Math.floor(size / SAMPLED));
+  for (let index = 0; index < size; index += step) {
+    const { attributes, events } = traces[index];
+    if (attributes) for (const key in attributes) see("case", key, attributes[key]);
+    const last = events[events.length - 1]?.attributes;
+    if (last) for (const key in last) see("event", key, last[key]);
+  }
+  const found = new Map<string, CaseDate>();
+  for (const [id, { level, key, filled: cells, dates }] of seen) {
+    const named = deadlineName(key);
+    if (dates < 0.9 * cells || (!named && startDateName(key))) continue;
+    yield;
+    const texts: (string | null)[] = new Array(size).fill(null);
+    let dated = 0, moved = 0;
+    yield* inChunks(size, (from, to) => {
+      for (let index = from; index < to; index++) {
+        const { attributes, events } = traces[index];
+        let text: string | null = null;
+        if (level === "case") text = attributes?.[key] ?? null;
+        else for (let at = events.length - 1; at >= 0; at--) {
+          const value = events[at].attributes?.[key];
+          if (!filled(value)) continue;
+          if (text === null) text = value; else if (text !== value) { moved++; break; }
+        }
+        if (filled(text)) { texts[index] = text; dated++; }
+      }
+    });
+    if (!dated || moved > MOVED * dated) continue;
+    const dayFirst = dayFirstDates(texts), read = new Map<string, number>(), at = new Float64Array(size).fill(NaN);
+    let before = 0, known = 0;
+    yield* inChunks(size, (from, to) => {
+      for (let index = from; index < to; index++) {
+        const text = texts[index];
+        if (text === null) continue;
+        let time = read.get(text);
+        if (time === undefined) read.set(text, time = dateInstant(text, dayFirst, clock));
+        if (Number.isNaN(time)) continue;
+        at[index] = time; known++;
+        if (time < firsts[index]) before++;
+      }
+    });
+    // A birth date or the day a contract began is nothing cases are to be done by.
+    if (known && 2 * before <= known) found.set(id, { label: key, at, named });
+  }
+  return new Map([...found].sort(([, a], [, b]) => Number(b.named) - Number(a.named)));
+}
+
+/** When a written date runs out (ms), NaN for none or one that stands for none ("9999-12-31"). */
+function dateInstant(text: string, dayFirst: boolean, clock: LogClock): number {
+  const wall = dateWall(text, dayFirst);
+  if (wall === null) return NaN;
+  // A date alone is the end of its day where the log was written; a time with its own offset is that moment.
+  const instant = (wall + 1) % 86_400_000 !== 0 && ZONED.test(text) ? parseInstant(text) : null;
+  return instant ?? wallToInstant(clock, wall);
+}
+
+/** Two logs' dates as one, the second log's cases after the first's, its times on the first one's clock (`moved`): those both have. */
+export function joinDates(a: CaseDates | undefined, b: CaseDates | undefined, moved: (time: number) => number): CaseDates {
+  const joined = new Map<string, CaseDate>();
+  for (const [id, first] of a ?? []) {
+    const second = b?.get(id);
+    if (!second) continue;
+    const at = new Float64Array(first.at.length + second.at.length);
+    at.set(first.at);
+    second.at.forEach((time, index) => { at[first.at.length + index] = moved(time); });
+    joined.set(id, { ...first, at });
+  }
+  return joined;
+}
+
+/** The step a date is most likely for by its name ("Promised delivery": when the order ships), if half its cases reach one; null: the end of the case. */
+export function stepOfDate({ label, at }: CaseDate, table: { names: readonly string[]; offsets: ArrayLike<number>; steps: ArrayLike<number> }): string | null {
+  const matching = stepsNamedLike(label, table.names);
+  if (!matching) return null;
+  const reached = new Int32Array(table.names.length), last = new Int32Array(table.names.length).fill(-1);
+  let dated = 0;
+  for (let index = 0; index < at.length; index++) {
+    if (Number.isNaN(at[index])) continue;
+    dated++;
+    for (let place = table.offsets[index]; place < table.offsets[index + 1]; place++) {
+      const step = table.steps[place];
+      if (matching[step] && last[step] !== index) { last[step] = index; reached[step]++; }
+    }
+  }
+  let best = -1;
+  reached.forEach((cases, step) => { if (cases > 0 && 2 * cases >= dated && (best < 0 || cases > reached[best])) best = step; });
+  return best < 0 ? null : table.names[best];
+}

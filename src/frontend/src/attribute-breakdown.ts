@@ -6,10 +6,11 @@
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
 import { lookalikeSteps } from "./step-names";
-import { clockWall, logClock, parseInstant, type LogClock } from "./log-clock";
+import { clockWall, eventInstants, logClock, type LogClock } from "./log-clock";
 import type { FilterOptions } from "./api";
 import type { SheetTable } from "./sheet-export";
 import type { Trace } from "./types";
+import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { inChunks, wholly, type Slices } from "./slices";
 import { findStartSource, parseStartTime, type StartSource } from "./step-durations";
 
@@ -107,6 +108,16 @@ export const BREAKDOWN_VALUES = 25;
 const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:,? \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
 /** Round LM-C69: a line of a system's log begins with its time ("2025-01-02T08:05:00 INC001498 opened by ana") and is none. */
 const LONGEST_DATE = 36;
+/** Round LM-C70: an SAP day ("20250304", "20250304.0" where a column with gaps was read as numbers) as "2025-03-04"; other text as it is. */
+const compactDay = (text: string): string => {
+  const match = /^((?:19|20)\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:\.0)?$/u.exec(text);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : text;
+};
+/** Round LM-C70: and dates as people write them ("Fr, 14.03.2025", "3. Februar 2025", "14/03/2025 17h00"). */
+export const readsAsDate = (value: string): boolean => {
+  const text = compactDay(value.trim());
+  return text.length <= LONGEST_DATE && (DATE.test(text) || (!NUMBER.test(text) && looksLikeLooseTime(text)));
+};
 
 /** Round LM-C59: the month names dates are written with ("20/Feb/25" as Jira writes a due date, "Feb 20, 2025"). */
 const MONTH_ABBREVIATIONS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -192,9 +203,8 @@ const times = new WeakMap<Trace, Float64Array>();
 export function eventTimes(trace: Trace): Float64Array {
   let found = times.get(trace);
   if (found) return found;
-  const events = trace.events;
-  found = new Float64Array(events.length);
-  for (let index = 0; index < events.length; index++) found[index] = parseInstant(events[index].timestamp) ?? NaN;
+  // Round LM-C70: the same times the log's clock reads, parsed once for both.
+  found = eventInstants(trace.events);
   times.set(trace, found);
   return found;
 }
@@ -371,10 +381,10 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     const key = entry.key;
     const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
-    const numeric = tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
-    const many = tallies.length > Math.max(50, entry.cases / 2) || (!numeric && entry.level === "event" && entry.varies && tallies.length > 12 && tallies.length >= 0.9 * entry.events);
     // Dates (a deadline, a planned end) differ in most cases: broken down by month instead (round LM-C16).
-    const dates = tallies.length > 12 && tallies.filter(([value]) => value.length <= LONGEST_DATE && DATE.test(value.trim())).length >= 0.9 * tallies.length;
+    const dates = tallies.length > 12 && tallies.filter(([value]) => readsAsDate(value)).length >= 0.9 * tallies.length;
+    const numeric = !dates && tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
+    const many = tallies.length > Math.max(50, entry.cases / 2) || (!numeric && entry.level === "event" && entry.varies && tallies.length > 12 && tallies.length >= 0.9 * entry.events);
     // Whole numbers different in (nearly) every case are numbers of orders or tickets, not amounts.
     const perCase = entry.level === "case" || !entry.varies;
     // Round LM-C69: nor are those different in (nearly) every event amounts of a step (a row's id), nor texts different in each a value to split by.
@@ -660,7 +670,7 @@ const MONTHS = ["January", "February", "March", "April", "May", "June", "July", 
  * are day first; slashed ones day first when `dayFirst`.
  */
 export function dateMonth(text: string, dayFirst = false): { year: number; month: number } | null {
-  const value = text.trim();
+  const value = compactDay(text.trim());
   let match = /^(\d{4})-(\d{1,2})-\d{1,2}/u.exec(value);
   if (match) {
     const month = Number(match[2]);
@@ -669,7 +679,9 @@ export function dateMonth(text: string, dayFirst = false): { year: number; month
   match = /^(\d{1,2})([./])(\d{1,2})\2(\d{2,4})\b/u.exec(value);
   if (!match) {
     const named = namedMonthDate(value);
-    return named ? { year: named.year, month: named.month } : null;
+    if (named) return { year: named.year, month: named.month };
+    const loose = looseTimeText(value, dayFirst);
+    return loose === null ? null : { year: Number(loose.slice(0, 4)), month: Number(loose.slice(5, 7)) };
   }
   const first = Number(match[1]), second = Number(match[3]);
   const month = match[2] === "." || dayFirst ? second : first;
@@ -695,7 +707,7 @@ export const PERIOD_KEEP_VALUES = 2_000;
  */
 function datePeriods(texts: readonly string[], defer: DeferGroups): () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period: DatePeriod | undefined } {
   // Slashed dates are day first when any first number is past 12 (31/12/2024).
-  const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
+  const dayFirst = dayFirstDates(texts);
   const months = new Map<string, number>();
   // Round LM-C66: a filler ("9999-12-31", "1900-01-01") is no month: it made every other date one of a few thousand years.
   const fillers = texts.filter((text) => fillerDate(text, dayFirst)), none = new Set(fillers);
@@ -777,7 +789,7 @@ function fillerDate(text: string, dayFirst: boolean): boolean {
 }
 
 function writtenWall(text: string, dayFirst: boolean): number | null {
-  const value = text.trim();
+  const value = compactDay(text.trim());
   let year: number, month: number, day: number, rest: string;
   let match = /^(\d{4})-(\d{1,2})-(\d{1,2})(.*)$/u.exec(value);
   if (match) { year = Number(match[1]); month = Number(match[2]); day = Number(match[3]); rest = match[4]; }
@@ -792,7 +804,11 @@ function writtenWall(text: string, dayFirst: boolean): number | null {
       year = Number(match[4]);
       if (match[4].length === 2) year += year < 70 ? 2000 : 1900;
       rest = match[5];
-    } else return null;
+    } else {
+      // Round LM-C70: "Fr, 14.03.2025", "3. Februar 2025", "14/03/2025 17h00".
+      const loose = looseTimeText(value, dayFirst);
+      return loose === null ? null : writtenWall(loose.endsWith("T00:00:00") ? loose.slice(0, 10) : loose, dayFirst);
+    }
   }
   if (month < 1 || month > 12 || day < 1 || day > 31) return null;
   const time = /^[T ]+(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([ap])\.?m\.?)?/iu.exec(rest);
@@ -811,9 +827,12 @@ function dueTexts(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key
     for (const event of trace.events) { const value = event.attributes?.[entry.key]; if (value) return value; }
     return null;
   });
-  const dayFirst = texts.some((text) => { const match = text ? /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()) : null; return match !== null && Number(match[1]) > 12; });
-  return { texts, dayFirst };
+  return { texts, dayFirst: dayFirstDates(texts) };
 }
+
+/** Whether slashed dates are day first: some first number is past 12 (31/12/2024). */
+export const dayFirstDates = (texts: readonly (string | null)[]): boolean =>
+  texts.some((text) => { const match = text ? /^(?:\p{L}{2,12}\.?,? )?(\d{1,2})\/\d{1,2}\//u.exec(text.trim()) : null; return match !== null && Number(match[1]) > 12; });
 
 /** Round LM-C23: the last time (ms) the case reached a step, or NaN. */
 function stepTime(trace: Trace, step: number): number {
@@ -887,11 +906,17 @@ function dateStartWall(text: string, dayFirst: boolean): number | null {
 }
 
 /** Words of a column's name that say it is a deadline ("Due date", "Requested delivery", "SLA"). */
-const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|frist|soll|termin|wunsch|wunschtermin|faellig|fallig|falligkeit|echeance|vencimiento)(?:[^a-z]|$)/;
+const DEADLINE_NAME = /(?:^|[^a-z])(due|deadline|need[ _-]?by|streefdatum|sla|planned|plan|target|promised|requested|expected|agreed|latest|until|committed|needed|required|breach|breaches|overdue|vencimiento|vence|prazo|scadenza|uiterlijk|vervaldatum|termin|wymagany|forfall|forfallsdato|forfaldsdato|forfallodatum|eindt|vdatu|edatu)(?:[^a-z]|$)|(?:^|[^a-z])(?:soll|wunsch|frist|fallig|faellig|echeance|zieldatum|gewunscht)|(?:frist|termin|faellig|fallig|falligkeit)(?:sdatum|datum)?(?:[^a-z]|$)|(?:resolve|complete|finish|deliver|ship|respond|reply|close)[ _-]?by(?:[^a-z]|$)/;
 /** Words of the end of a case, which a start word beside them does not make a start ("Order delivery date"). */
 const END_NAME = /deliver|ship|dispatch|clos|(?:^|[^a-z])end|complet|finish|resolv|(?:^|[^a-z])pa(?:y|id)|liefer|versand/;
 /** Words that say it is when the case began ("order_date", "Created", "Received on", "Posting date"). */
 const START_NAME = /(?:^|[^a-z])(order|ordered|created?|creation|creat|received?|receipt|submitted|submission|opened?|start|started|begin|registered|registration|reported|logged|posting|posted|document|entry|booked|issued?|raised|placed|bestell|bestelldatum|erstellt|erfasst|eingang|anlage|angelegt|auftragsdatum|belegdatum)(?:[^a-z]|$)/;
+
+/** "OrderDate" as "order date", "Fälligkeit" as "falligkeit". */
+const plainWords = (key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+/** Whether a column's name says that it is a deadline, or that it is when the case began. */
+export const deadlineName = (key: string): boolean => DEADLINE_NAME.test(plainWords(key));
+export function startDateName(key: string): boolean { const name = plainWords(key); return START_NAME.test(name) && !END_NAME.test(name); }
 
 /**
  * Round LM-C30: whether a date column (one date a case) says when each case
@@ -905,10 +930,8 @@ const START_NAME = /(?:^|[^a-z])(order|ordered|created?|creation|creat|received?
  */
 export function dateColumnKind(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">): "start" | "deadline" | null {
   if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
-  // "OrderDate" as "order date", "Fälligkeit" as "falligkeit".
-  const name = entry.key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
-  if (DEADLINE_NAME.test(name)) return "deadline";
-  if (START_NAME.test(name) && !END_NAME.test(name)) return "start";
+  if (deadlineName(entry.key)) return "deadline";
+  if (startDateName(entry.key)) return "start";
   const clock = logClock(traces);
   const source = logStartSource(traces);
   const { texts, dayFirst } = dueTexts(traces, entry);
@@ -992,6 +1015,12 @@ function stepWords(text: string): Set<string> {
   return words;
 }
 
+/** Which steps' names share a word (or one for the same thing) with a date column's; null when none does. */
+export function stepsNamedLike(key: string, activities: readonly string[]): boolean[] | null {
+  const wanted = stepWords(key), matching = wanted.size ? activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word))) : [];
+  return matching.some(Boolean) ? matching : null;
+}
+
 /**
  * Round LM-C23: the step a date column most likely is the deadline of, by
  * its name: "Promised delivery" is met when the order ships, "Payment due"
@@ -1002,10 +1031,8 @@ function stepWords(text: string): Set<string> {
  */
 export function dueDateStep(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">, activities: readonly string[]): number | null {
   if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
-  const wanted = stepWords(entry.key);
-  if (!wanted.size) return null;
-  const matching = activities.map((name) => [...stepWords(name)].some((word) => wanted.has(word)));
-  if (!matching.some(Boolean)) return null;
+  const matching = stepsNamedLike(entry.key, activities);
+  if (!matching) return null;
   const { texts, dayFirst } = dueTexts(traces, entry);
   const reached = new Uint32Array(activities.length), seen = new Int32Array(activities.length).fill(-1);
   let dated = 0;
@@ -1410,7 +1437,7 @@ export function wholeCases(whole: WholeLogCounts, entry: Pick<AttributeBreakdown
   }
   const period = entry.datePeriod ?? "month";
   const texts = [...column.values.keys()];
-  const dayFirst = texts.some((text) => { const match = /^(\d{1,2})\/(\d{1,2})\//u.exec(text.trim()); return match !== null && Number(match[1]) > 12; });
+  const dayFirst = dayFirstDates(texts);
   for (const [value, cases] of column.values) {
     // Round LM-C66: the fillers are a row of their own.
     const filler = fillerDate(value, dayFirst), at = filler ? null : dateMonth(value, dayFirst);
