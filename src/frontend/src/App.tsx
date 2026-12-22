@@ -1006,6 +1006,7 @@ export default function App() {
   const restoreLastLog = (record: LastLog) => {
     restoring.current = record;
     restoreLoad.current = true;
+    restoredCompare.current = record.compare ?? null;
     loadFile(fileWithPick(record.file, record.pick), record.xesActivityAttribute, record.xesOptions, record.miningOptions);
     const route = record.route ? parseRoute(record.route) : null;
     if (route?.kind === "view") reopenTab.current = route.id as Tab;
@@ -1014,7 +1015,7 @@ export default function App() {
   const restoredCompare = useRef<CompareChoice | null>(null);
   const keptAnalysis = async (analysis: Analysis): Promise<LastLog> => {
     const store = lastLogStore.current, id = store ? await saveLastLog(store, analysis) : null;
-    if (store && id) await saveLastLogState(store, { id, filters: analysis.filters, route: analysis.route });
+    if (store && id) await saveLastLogState(store, { id, filters: analysis.filters, route: analysis.route, compare: analysis.compare });
     return analysisLog(analysis, id ?? UNKEPT_LOG);
   };
   const openAnalysis = (analysis: Analysis, record: LastLog) => {
@@ -1023,8 +1024,7 @@ export default function App() {
     if (analysis.report) keepReportWords(exportBaseName(analysis.dataset, false), analysis.report);
     // Round LM-C76: the next export of the process is offered this one's setup, on this computer too.
     if (analysis.columns) keepLogSetup({log: analysis.dataset, columns: analysis.columns, steps: [], chosen: analysis.chosen, filters: analysis.filters, compare: analysis.compare});
-    restoredCompare.current = analysis.compare;
-    restoreLastLog(record);
+    restoreLastLog({...record, compare: analysis.compare});
   };
   const [savingAnalysis, setSavingAnalysis] = useState(false);
   const saveAnalysis = async () => {
@@ -1506,6 +1506,16 @@ export default function App() {
     if (!source || mining || restoring.current) return;
     keepLogSetup({log: shownLogName(source.file.name), columns: source.columns ?? null, steps: source.activities, chosen: source.chosen, pick: source.picked && filePick(source.picked), filters: appliedFilters, compare: comparedNow});
   }, [source, appliedFilters, comparedNow, mining]);
+  // Round LM-C77: the title typed for the report on the export before this one.
+  const titleBefore = useMemo(() => {
+    const name = source && shownLogName(source.file.name);
+    if (!name || tab !== "report") return null;
+    for (const log of logsLike({columns: source.columns ?? setupColumns(name)?.columns ?? [], steps: source.activities}, name)) {
+      const title = reportWords(exportBaseName(log, false))?.title?.trim();
+      if (title) return {log, title};
+    }
+    return null;
+  }, [source, tab]);
   // Its cases are kept beside its file, and those of the earlier exports the browser still has come back to be compared.
   const [casesKept, setCasesKept] = useState(0), [, setEarlierCases] = useState(0);
   useEffect(() => {
@@ -1513,7 +1523,9 @@ export default function App() {
     if (!store || !own || !source || filtersActive) return undefined;
     let live = true;
     const like = new Set(logsLike({columns: source.columns ?? setupColumns(own.name)?.columns ?? [], steps: source.activities}, own.name));
-    void saveLogCases(store, lastLogSaved, own).then(() => like.size ? readLogCases(store, lastLogSaved, (name) => like.has(shownLogName(name))) : []).then((logs) => {
+    // Round LM-C77: compared with another log before the page was reloaded, it may be with one of other columns.
+    const any = compareChoice().by === LOGS;
+    void saveLogCases(store, lastLogSaved, own).then(() => like.size || any ? readLogCases(store, lastLogSaved, (name) => any || like.has(shownLogName(name))) : []).then((logs) => {
       if (live && logs.filter(keepEarlierLog).length) setEarlierCases((count) => count + 1);
     });
     return () => { live = false; };
@@ -1625,8 +1637,8 @@ export default function App() {
   useEffect(() => {
     const store = lastLogStore.current;
     if (!store || !lastLogSaved || !data || mining || restoring.current) return;
-    void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null });
-  }, [lastLogSaved, data, mining, appliedFilters, routeTarget]);
+    void saveLastLogState(store, { id: lastLogSaved, filters: appliedFilters, route: routeTarget || null, compare: comparedNow });
+  }, [lastLogSaved, data, mining, appliedFilters, routeTarget, comparedNow]);
   const datasetCard: SidebarDataset | null = data
     ? { kind: "Event log", name: shownLogName(data.dataset), detail: `${countLabel(data.trace_count, "case")} · ${countLabel(data.event_count, "event")}`,
         ...(objectTypeParent ? { from: { label: `Cases are the ${objectTypeParent.type} objects of ${objectTypeParent.name}.`, back: "Back to the object-centric log", onBack: () => loadFile(objectTypeParent.file) } } : {}) }
@@ -2095,7 +2107,7 @@ export default function App() {
           {/* Round LM-C65: the map as the Process map view draws it now. */}
           <ReportView key={cacheGeneration.current} data={data} layout={layouts.processMap(mapPaths && mapPaths.shown.size < mapPaths.total ? mapPaths.shown : undefined, activityDetail)}
             viewNote={reportMapNote(mapPaths, mapActivities)} fonts={fontsReady} filters={filtersActive && appliedFilters ? describeFilters(appliedFilters) : []} allCases={filtersActive ? source?.totalCases ?? null : null}
-            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={filtersActive} wholeId={wholeId} />
+            logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onKeepPeriod={source ? keepPeriod : undefined} busy={mining} filtered={filtersActive} wholeId={wholeId} titleBefore={titleBefore} />
         </main>
       )}
       {shownTab === "compare" && (
@@ -2171,7 +2183,9 @@ export default function App() {
             working={mapWorking}
             onModeChange={mode => setMapPerformance(mode === "performance")}
           />
-          <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
+          <div className="variants-side">
+            <VariantList data={data} selected={selectedVariant} onSelect={(variant) => { setSelectedVariant(variant); if (variant !== null) setMapFocus(null); }} onFilter={source ? filterVariant : undefined} busy={mining} fileBase={tableFileBase} />
+          </div>
           <ActivityTable data={data} fileBase={tableFileBase} workingWaits={mapWorking?.allWaits}
             waitUnit={mapWorking?.starts ? `${mapWorking.measure ? "working hours" : "hours"}, to the next step's start` : undefined} />
           <DfgVariants data={data} />

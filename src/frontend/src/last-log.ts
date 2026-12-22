@@ -10,6 +10,7 @@
 // beside it, a few of them, and offered below it. Every access swallows storage failures: a browser
 // that refuses (private mode, a full quota) simply remembers nothing.
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
+import type { CompareChoice } from "./case-groups";
 import type { KeptLog } from "./flat-cases";
 import type { FilePick } from "./opened-log-file";
 
@@ -31,11 +32,14 @@ export interface LastLogState {
   filters: (FilterOptions & MinerOptions) | null;
   /** A view route such as "#/view/timing", or null. */
   route: string | null;
+  /** Round LM-C77: what the Compare view and the report compare, null for nothing chosen. */
+  compare?: CompareChoice | null;
 }
 
 export interface LastLog extends LastLogFile {
   filters: (FilterOptions & MinerOptions) | null;
   route: string | null;
+  compare?: CompareChoice | null;
 }
 
 /** A small async key-value store; IndexedDB in the browser, a Map in tests. */
@@ -159,7 +163,7 @@ export async function saveLastLogState(store: LastLogStore, state: LastLogState)
     // Round LM-C72: the log of another tab, opened before the last one.
     const last = !!file && typeof file === "object" && (file as LastLogFile).id === state.id;
     if (!last && !(await readEarlierLogs(store)).some((item) => item.id === state.id)) return false;
-    await store.put(last ? "state" : `state:${state.id}`, { id: state.id, filters: state.filters ? storableOptions(state.filters) ?? null : null, route: restorableRoute(state.route) });
+    await store.put(last ? "state" : `state:${state.id}`, { id: state.id, filters: state.filters ? storableOptions(state.filters) ?? null : null, route: restorableRoute(state.route), ...(state.compare?.by ? { compare: state.compare } : {}) });
     return true;
   } catch {
     return false;
@@ -204,7 +208,7 @@ export async function readLastLog(store: LastLogStore): Promise<LastLog | null> 
     const record = file as LastLogFile;
     const state = await store.get("state");
     const matching = state && typeof state === "object" && (state as LastLogState).id === record.id ? state as LastLogState : null;
-    return { ...record, filters: matching?.filters ?? null, route: restorableRoute(matching?.route) };
+    return { ...record, filters: matching?.filters ?? null, route: restorableRoute(matching?.route), compare: matching?.compare ?? null };
   } catch {
     return null;
   }

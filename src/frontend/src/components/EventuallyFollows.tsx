@@ -2,10 +2,12 @@ import { useMemo } from "react";
 import { type MineraExport, numberFormat } from "../types";
 import { buildEfgMatrix } from "../eventually-follows";
 
-// Shortens an activity name for a matrix axis; the full name stays available
-// via the cell tooltips.
-const short = (name: string) =>
-  name.length > 14 ? `${name.slice(0, 13)}…` : name;
+// An activity's name on a matrix axis; a long one is cut, its full name stays
+// in the tooltips. Round LM-C77: a column's name wraps instead of being cut at
+// 14 letters, where "Create Purchase Requisition" and "Create Purchase Order"
+// read the same.
+const short = (name: string, most = 40) =>
+  name.length > most ? `${name.slice(0, most - 1)}…` : name;
 
 /**
  * The eventually-follows matrix: how often each activity (row) is followed —

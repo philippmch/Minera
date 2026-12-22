@@ -10,6 +10,7 @@ import { computeLayout, type GraphLayout } from "./layout";
 import { dataClock, logSpan } from "./log-clock";
 import { workOverTimeTable } from "./components/WorkOverTime";
 import { caseEndingSlices, caseEndWords } from "./open-cases";
+import { stepDurationStandOutSlices, stepDurationStandOutTable } from "./path-reasons";
 import type { ReportFindings, ReportSectionId, ReportText } from "./report";
 import { repeatedSteps, reportMapNote } from "./report";
 import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from "./process-map-detail";
@@ -77,6 +78,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
   const longer = yield* durationStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
   const byStep = yield* stepStandOutSlices(traces, activities, 5, schedule?.measure);
   const waitingLonger = yield* waitStandOutSlices(traces, breakdowns, activities, 5, schedule?.measure);
+  const stepsLonger = source ? yield* stepDurationStandOutSlices(traces, activities, source, measure, 5) : [];
   const far = yield* farDateSlices(traces);
   const work = workOverTime(traces, undefined, clock, far?.within);
   yield;
@@ -100,7 +102,7 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,
     endings: request.stoppedFiltered ? { ...endings, stopped: null } : endings,
-    longer, byStep, waitingLonger, work, resourceWork: people, map: request.map, mapNote: request.mapNote,
+    longer, byStep, waitingLonger, stepsLonger, work, resourceWork: people, map: request.map, mapNote: request.mapNote,
     bucketsPicture: summary && summary.max > 0 ? bucketsPicture(buckets) : null,
     workPictures: work && work.buckets.length > 1 ? [
       { title: `Events per ${work.period}`, picture: workPicture(work, "events", `Events per ${work.period}`) },
@@ -151,6 +153,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
     if (findings.longer.length) tables.push(inUnit(durationStandOutTable(findings.longer)));
     if (findings.byStep.length) tables.push(inUnit(stepStandOutTable(findings.byStep)));
     if (findings.waitingLonger.length) tables.push(inUnit(waitStandOutTable(findings.waitingLonger, activities)));
+    if (findings.stepsLonger?.length) tables.push(inUnit(stepDurationStandOutTable(findings.stepsLonger, activities)));
   }
   if (sections.has("comparison") && findings.comparison) tables.push(...comparisonTables(findings.comparison.compared, findings.comparison.names, working));
   else if (sections.has("comparison") && findings.overview) tables.push(...overviewTables(findings.overview.value, findings.overview.label, working).map((table) => table.name === "Side by side" ? table : { ...table, name: "Time by group" }));

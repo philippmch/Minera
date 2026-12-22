@@ -17558,6 +17558,42 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C77, the import/filter/statistics/export line after LM-C76: what the app says about a
+log holds up. Frontend only. Four logs with known causes planted in them (work orders on
+machines, purchase-to-pay, emergency visits, a small onboarding sheet) were walked with
+Playwright, every view, and the findings read against what was planted:
+
+- **Findings that were only chance are gone** (`leaveOutChance` in `attribute-breakdown.ts`): a
+  machine or a ward drawn anew at every step was named as going with longer cases, because long
+  cases meet every value sooner or later, or because only one path has it. A value of a column
+  that changes within cases is now read at the first time a case does each step, against the
+  cases that did that step with another value.
+- **Waits are compared with cases that came the same way** (`alongTheSameWay`): "from
+  Resuscitation to Doctor exam, 14 minutes, the other cases 26" where the others had been those
+  that never saw Resuscitation.
+- **What makes a step itself longer**: one value is one line for all the steps it lengthens
+  ("and so do Mill, Pack and 4 more"), each column's heaviest value comes first, and a finding
+  is no longer dropped as an echo when too few times are left to test but its gap is as wide as
+  before (`GAP_STAYS` in `path-reasons.ts`; a mill twice as slow at every quantity went
+  unnamed). These lines are in the report and the Excel download too.
+- **One median**: the case tile said 4.2 days and Timing 4.1 for the same cases. Timing, Compare
+  and the report now take the middle of the two middle cases, as everything else does.
+- **The comparison survives a reload**, and a report title typed for one export is offered for the
+  next one ("Use “…” again").
+- **The variants list no longer lies over** the Eventually Follows matrix while scrolling the
+  Process map. The matrix keeps its step names in view, and long step names are no longer cut
+  to the same few letters there and in the variants.
+- **The resource network opens whole**: people stand on a wide oval sized for the panel (26
+  people fit) instead of a circle whose lower half was cut off.
+
+No C++ change. Tests: `usability-lmc77.test.ts` (8); lmc67 pins the new median.
+
+LM-C78 ideas: a view stored in a SQLite database is still not read, nor can ids be kept instead
+of names; the first pass of a very large join holds the page about 1 s; among many columns
+one or two findings at three standard errors are still chance (an "arrival mode" on random
+data), which a correction for the number of values tried would take out; scrap or another
+result of the quantity is named beside the quantity itself.
+
 Round LM-C76, the import/filter/statistics/export line after LM-C75: the next export of a
 process opens set up like the last one. Frontend only. Walked with Playwright on monthly
 exports (stages with columns named in no usual way, German claims and invoices, a workbook

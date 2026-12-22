@@ -64,7 +64,7 @@ function printReport(report: Report) {
 }
 
 /** Round LM-C65: the log's main findings as one document, to print, send or edit further. */
-export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId }: {
+export function ReportView({ data, layout, viewNote, fonts, filters, allCases, logSpan, stoppedFiltered = false, onKeepPeriod, busy = false, filtered = false, wholeId, titleBefore = null }: {
   data: MineraExport;
   /** The process map as its view shows it. */
   layout: GraphLayout | null;
@@ -77,6 +77,8 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   /** Round LM-C66: the cases are a filtered part of the log `wholeId` names: compared with the rest of it. */
   filtered?: boolean;
   wholeId?: string;
+  /** Round LM-C77: the title typed for the report on the export before this one, offered for this one's. */
+  titleBefore?: { log: string; title: string } | null;
   logSpan?: readonly [number, number] | null;
   stoppedFiltered?: boolean;
   /** Keep only the events of a time frame (leaves out dates far from all the others). */
@@ -117,6 +119,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     title: title?.trim() || `${name}: process report`, about: reportAbout(findings, data.dataset, new Date()), notes,
     sections: sections.filter((section) => !off.has(section.id)),
   } : null, [findings, sections, title, notes, off, name, data.dataset]);
+  const titleField = useRef<HTMLInputElement | null>(null);
   const [state, setState] = useState<{ busy?: boolean; error?: string } | null>(null);
   const file = (title?.trim() || `${name} - process report`).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "process report"; // eslint-disable-line no-control-regex
   const word = async () => {
@@ -133,8 +136,11 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
     <>
       <section className="panel report-controls reveal" aria-label="What the report holds">
         <div className="report-fields">
-          <label className="filters-field"><span className="filters-label">Title</span>
-            <input type="text" value={title ?? ""} placeholder={`${name}: process report`} onChange={(event) => setTitle(event.target.value)} /></label>
+          <div className="report-title">
+            <label className="filters-field"><span className="filters-label">Title</span>
+              <input type="text" ref={titleField} value={title ?? ""} placeholder={`${name}: process report`} onChange={(event) => setTitle(event.target.value)} /></label>
+            {titleBefore && !title?.trim() && <button type="button" className="link-button" title={`The title of the report on ${titleBefore.log}`} onClick={() => { setTitle(titleBefore.title); titleField.current?.focus(); }}>Use “{titleBefore.title}” again</button>}
+          </div>
           <label className="filters-field"><span className="filters-label">Your notes (shown under the title)</span>
             <textarea rows={3} value={notes} placeholder="What this is about, what you conclude, what should happen next" onChange={(event) => setNotes(event.target.value)} /></label>
         </div>

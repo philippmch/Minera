@@ -94,7 +94,7 @@ describe("round LM-C67: two logs", () => {
     expect(compared.groups[1].mean).toBeCloseTo(compared.groups[0].mean + 20 * 3600, -3);
     const names = logGroups({ name: "2025.csv", filtered: true, ...own }, [{ id: "x", name: "2024.csv", table: table(NAMES), clock: UTC_CLOCK, filtered: false }]).groups.map((group) => group.name);
     expect(names.map((name) => name.words)).toEqual(["cases of “2025.csv” the filters keep", "cases of “2024.csv”"]);
-    expect(words(comparisonSentences(compared, [names[0], names[1]], { duration: longDuration, share: shareText })[0])).toBe("Cases of “2025.csv” the filters keep take about as long as cases of “2024.csv”: typically 16 hours and 36 hours, no more apart than chance would have them.");
+    expect(words(comparisonSentences(compared, [names[0], names[1]], { duration: longDuration, share: shareText })[0])).toBe("Cases of “2025.csv” the filters keep take about as long as cases of “2024.csv”: typically 17 hours and 37 hours, no more apart than chance would have them.");
   });
 
   it("reads two names as one step where told to, whichever log comes first", () => {

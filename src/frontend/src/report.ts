@@ -12,6 +12,7 @@ import { shareText } from "./share-words";
 import { comparisonSentences, timeWords, type Comparison, type GroupName, type Pair } from "./compare";
 import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-breakdown";
 import { waitWords } from "./attribute-breakdown";
+import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import type { CaseEndings } from "./open-cases";
@@ -89,6 +90,8 @@ export interface ReportFindings {
   longer: readonly DurationStandOut[];
   byStep: readonly StepStandOut[];
   waitingLonger: readonly WaitStandOut[];
+  /** Round LM-C77: on a log with step starts, the values with which steps themselves take longer or shorter. */
+  stepsLonger?: readonly StepDurationStandOut[];
   /** Events dated years away from all the others (`span` is the others'). */
   far?: FarDates | null;
   work: WorkOverTime | null;
@@ -294,6 +297,10 @@ export function reportSections(f: ReportFindings): ReportSection[] {
   if (cases.length) differences.push({ kind: "text", text: ["Cases take notably longer or shorter with:"] }, { kind: "list", items: cases });
   if (f.waitingLonger.length) differences.push({ kind: "text", text: ["Cases wait notably longer or shorter with:"] }, { kind: "list", items: f.waitingLonger.map((item) => [
     { b: item.label }, `, ${waitWords(item, data.activities.map((activity) => activity.name))}: typically ${duration(item.median)} (${counted(item.cases, "case")}), the others ${duration(item.othersMedian)} (${count(item.others)}).`,
+  ]) });
+  if (f.stepsLonger?.length) differences.push({ kind: "text", text: ["Steps take notably longer or shorter with:"] }, { kind: "list", items: f.stepsLonger.map(({ step, reason, too }) => [
+    { b: reason.short }, `: “${name(step)}” typically takes ${duration(reason.median)} (${counted(reason.times, "time")}), its other times ${duration(reason.othersMedian)} (${count(reason.others)})`,
+    too ? `, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), data.activities.map((activity) => activity.name))}.` : ".",
   ]) });
   if (differences.length) differences.push({ kind: "text", small: true, text: ["Differences go together with these values; they need not be caused by them."] });
   add("differences", differences);

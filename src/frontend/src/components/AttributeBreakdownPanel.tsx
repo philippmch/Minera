@@ -5,7 +5,7 @@ import {
   wholeLogCountSlices, inWorkingHours, otherCases, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable, waitWords, type AttributeBreakdown, type StepStandOut, type AttributeValueRow, type BreakdownFilterRequest,
   type WholeLogCounts, type WholeShares, stepStartKey,
 } from "../attribute-breakdown";
-import { stepDurationStandOutSlices, type PathWaitReason } from "../path-reasons";
+import { stepDurationStandOutSlices, stepDurationStandOutTable, stepsTooWords, type StepDurationStandOut } from "../path-reasons";
 import { inSlices, known, SLICED_EVENTS, SlicesStopped } from "../slices";
 import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
@@ -178,8 +178,10 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
     );
   };
   // Round LM-C29: a step-time stand-out's Keep / Leave out: the cases where the step had the value, by id.
-  const timeKeep = (step: number, reason: PathWaitReason) => {
+  const timeKeep = ({ step, reason: lead, too }: StepDurationStandOut) => {
     if (!onFilter) return null;
+    // Round LM-C77: a value several steps take longer with: the cases where any of them had it.
+    const reason = too ? { ...lead, label: lead.short, ids: [...new Set([lead, ...too.map((other) => other.reason)].flatMap(({ ids }) => ids))] } : lead;
     const words = `with ${reason.label}`;
     const send = (keep: boolean) => {
       keepWhole();
@@ -196,15 +198,16 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
     <div className="attribute-breakdown-standout attribute-breakdown-step-times">
       <p className="filters-hint">Steps take notably longer or shorter{filtered ? " (among these cases)" : ""} with:</p>
       <ul>
-        {ownTimes.map(({ step, reason }) => (
+        {ownTimes.map((item) => { const { step, reason, too } = item; return (
           <li key={`${step}:${reason.label}`}>
             <span className="attribute-breakdown-step-label">{reason.short}</span>
             {reason.also && <span className="attribute-breakdown-also">{` (also ${reason.also.join(", ")})`}</span>}
             {`: “${stepOfName(step)}” typically takes `}<strong>{duration(reason.median)}</strong> ({count(reason.times)} time{reason.times === 1 ? "" : "s"}), its other times {duration(reason.othersMedian)} ({count(reason.others)})
             <span className={reason.median > reason.othersMedian ? "attribute-breakdown-more-common" : "attribute-breakdown-less-common"}>{reason.median > reason.othersMedian ? " longer" : " shorter"}</span>
-            {timeKeep(step, reason)}
+            {too && <span className="attribute-breakdown-also">{`, and so ${too.length === 1 ? "does" : "do"} ${stepsTooWords(too.map((other) => other.step), activities)}`}</span>}
+            {timeKeep(item)}
           </li>
-        ))}
+        ); })}
       </ul>
     </div>
   );
@@ -299,7 +302,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <span className="panel-meta">{count(breakdowns.length)} column{breakdowns.length === 1 ? "" : "s"} besides case, activity, time{stepStartKey(traces) !== null ? ", step start" : ""} and resource</span>
         {entry.values.length > 0 && (
           <TableExport label={`the cases by ${entry.key}`} file={`${fileBase ?? "log"} - by ${entry.key}`}
-            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
+            tables={() => [breakdownTable(entry, total, stepName, wholeShares(entry, stepShown)), ...(due && stepName === null ? [dueDateTable(entry.key, due, total, wholeShares(entry, null))] : []), ...breakdowns.filter((other) => other !== whole && other.values.length > 0).map((other) => breakdownTable(other, total, null, wholeShares(other, null))), ...(longer && longer.length ? [durationStandOutTable(longer)] : []), ...(byStep && byStep.length ? [stepStandOutTable(byStep)] : []), ...(waits && waits.length ? [waitStandOutTable(waits, activities)] : []), ...(ownTimes && ownTimes.length ? [stepDurationStandOutTable(ownTimes, activities)] : [])].map((table) => working ? inWorkingHours(table) : table)} />
         )}
       </div>
       {all && (

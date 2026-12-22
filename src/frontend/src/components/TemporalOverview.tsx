@@ -75,12 +75,12 @@ export function TemporalOverview({ available, mining, dataset }: { available: bo
       {unusual && <div role="status">
         <p><strong>{unusual.flagged === 0 ? `No case of ${unusual.cases.toLocaleString("en-US")} has unusual timing.` : `${unusual.flagged.toLocaleString("en-US")} of ${unusual.cases.toLocaleString("en-US")} cases (${percent(unusual.cases ? unusual.flagged / unusual.cases : 0)}) have at least one pair of steps with unusual timing.`}</strong></p>
         {unusual.pairs.length > 0 && <>
-          <table className="temporal-unusual"><thead><tr><th>From</th><th>To</th><th>Cases</th><th>Typical time</th><th>Furthest off</th></tr></thead><tbody>
+          <div className="activity-table-scroll"><table className="temporal-unusual"><thead><tr><th>From</th><th>To</th><th>Cases</th><th>Typical time</th><th>Furthest off</th></tr></thead><tbody>
             {unusualShown.map((pair) => <tr key={pair.source + "\u0000" + pair.target}><td>{pair.source}</td><td>{pair.target}</td>
               <td>{pair.cases.toLocaleString("en-US")}{pair.shorter > 0 && pair.longer > 0 ? <small className="muted"> ({pair.longer} longer, {pair.shorter} shorter)</small> : <small className="muted"> ({pair.longer > 0 ? "longer" : "shorter"})</small>}</td>
               <td><DurationValue seconds={pair.mean} /></td>
               <td>{/^case/i.test(pair.example.caseId) ? pair.example.caseId : `Case ${pair.example.caseId}`}: <DurationValue seconds={pair.example.elapsed} /> <small className="muted">({pair.example.distance.toFixed(1)} standard deviations)</small></td></tr>)}
-          </tbody></table>
+          </tbody></table></div>
           <div className="query-actions">
             {unusual.pairs.length > SHOWN && <button className="btn-ghost" onClick={() => setAllUnusual(!allUnusual)}>{allUnusual ? `Show the first ${SHOWN}` : `Show all ${unusual.pairs.length.toLocaleString("en-US")} pairs`}</button>}
             <button className="btn-ghost" onClick={download}>Download unusual timings (CSV)</button>

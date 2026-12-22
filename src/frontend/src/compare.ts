@@ -16,6 +16,7 @@ import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
+import { middleOf } from "./timing-overview";
 
 /** Which group a case belongs to: 1 the first, 2 the second, 0 neither. */
 export type CaseSides = Uint8Array;
@@ -192,7 +193,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     for (const share of paths.values()) if (share[side]) distinct++;
     return {
       cases: cases[side], steps: events[side] / cases[side], timed: size, repeating: repeating[side], paths: distinct,
-      median: size ? all[Math.ceil(0.5 * size) - 1] : NaN, p90: size ? all[Math.ceil(0.9 * size) - 1] : NaN,
+      median: middleOf(all), p90: size ? all[Math.ceil(0.9 * size) - 1] : NaN,
       mean: size ? all.reduce((sum, value) => sum + value, 0) / size : NaN, max: size ? all[size - 1] : NaN,
     };
   });

@@ -27,10 +27,17 @@ export interface ModelGraphEdgeLayout extends ModelGraphEdge { path: string; x: 
 export function strongTieMinimum(graph: ModelGraph): number {
   const weights = graph.edges.map(edge => Math.abs(edge.value)).filter(value => Number.isFinite(value) && value > 0).sort((a, b) => b - a);
   const keep = Math.max(20, Math.min(60, Math.round(graph.nodes.length * 1.5)));
-  return weights.length > keep ? weights[keep - 1] : 0;
+  if (weights.length <= keep) return 0;
+  // Round LM-C77: a figure that can be read ("0.567", not "0.567341624614"), at or below the weakest tie shown.
+  const unit = 10 ** (Math.floor(Math.log10(weights[keep - 1])) - 2), floored = Number((Math.floor(weights[keep - 1] / unit + 1e-9) * unit).toPrecision(3));
+  return floored > 0 ? floored : weights[keep - 1];
 }
 
 /** Geometry only: native identities, parallel edges and signed weights survive. */
+/** The room a person's box (190 by 76) takes on the network's oval, and the steps the oval is measured in. */
+const OVAL_ROOM = { w: 208, h: 92 };
+const OVAL_STEPS = 720;
+
 export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", minimum = 0, focusId?: string, maxNodes = 120, maxEdges = 360) {
   const qualified = graph.edges.filter(edge => Number.isFinite(edge.value) && Math.abs(edge.value) >= minimum);
   const priority = new Set<string>();
@@ -52,11 +59,18 @@ export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", m
   const edges = [...available.filter(incident), ...available.filter(edge => !incident(edge))].slice(0, Math.max(0, maxEdges));
   const nodes: ModelGraphNodeLayout[] = selected.map(node => ({ ...node, x: 0, y: 0, w: 190, h: 76 }));
   if (style === "network") {
-    const radius = nodes.length > 1 ? Math.max(160, nodes.length * 26) : 0;
+    // Round LM-C77: on a wide oval, as the panel is, with the same room between neighbours all the way round: names are
+    // wider than high, so a circle spaced for the top left the sides empty and most people below the panel's edge.
+    const turn = (step: number) => { const angle = -Math.PI / 2 + step * 2 * Math.PI / OVAL_STEPS; return { x: OVAL_ROOM.w * Math.cos(angle), y: OVAL_ROOM.h * Math.sin(angle) }; };
+    const passed = [0];
+    for (let step = 1; step <= OVAL_STEPS; ++step) { const a = turn(step - 1), b = turn(step); passed.push(passed[step - 1] + Math.max(Math.abs(b.x - a.x) / OVAL_ROOM.w, Math.abs(b.y - a.y) / OVAL_ROOM.h)); }
+    const round = passed[OVAL_STEPS], size = nodes.length > 1 ? Math.max(1.6, nodes.length / round) : 0;
+    let step = 0;
     nodes.forEach((node, i) => {
-      const angle = -Math.PI / 2 + i * 2 * Math.PI / nodes.length;
-      node.x = radius + 160 + radius * Math.cos(angle);
-      node.y = radius + 130 + radius * Math.sin(angle);
+      while (step < OVAL_STEPS && passed[step] < i * round / nodes.length) ++step;
+      const at = turn(step);
+      node.x = size * (OVAL_ROOM.w + at.x) + 160;
+      node.y = size * (OVAL_ROOM.h + at.y) + 130;
     });
   } else {
     const rank = new Map<string, number>();
@@ -115,9 +129,11 @@ export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", m
   const spots = style === "network" ? placeEdgeLabels(drawn.map(edge => ({ key: edge.id, x: (edge.x - wide(edge) / 2) / size, y: (edge.y - 4) / size, text: edge.label, weight: Math.abs(edge.value) })),
     nodes.map(node => ({ x: node.x / size, y: node.y / size, w: node.w / size, h: node.h / size }))) : null;
   const routed = drawn.map(edge => { const spot = spots?.get(edge.id); return spot ? { ...edge, x: spot.x * size + wide(edge) / 2, y: spot.y * size + 4 } : edge; });
-  const minX = Math.min(0, ...nodes.map(node => node.x-node.w/2), ...routeBounds.map(point => point.x), ...routed.map(edge => edge.x-130));
-  const minY = Math.min(0, ...nodes.map(node => node.y-node.h/2), ...routeBounds.map(point => point.y), ...routed.map(edge => edge.y-20));
-  const maxX = Math.max(300, ...nodes.map(node => node.x+node.w/2), ...routeBounds.map(point => point.x), ...routed.map(edge => edge.x+130));
+  // An oval of many people needs the panel's whole width.
+  const margin = style === "network" ? { x: 16, y: 24 } : { x: 50, y: 70 }, aside = style === "network" ? 40 : 130;
+  const minX = Math.min(style === "network" ? Infinity : 0, ...nodes.map(node => node.x-node.w/2), ...routeBounds.map(point => point.x), ...routed.map(edge => edge.x-aside));
+  const minY = Math.min(style === "network" ? Infinity : 0, ...nodes.map(node => node.y-node.h/2), ...routeBounds.map(point => point.y), ...routed.map(edge => edge.y-20));
+  const maxX = Math.max(300, ...nodes.map(node => node.x+node.w/2), ...routeBounds.map(point => point.x), ...routed.map(edge => edge.x+aside));
   const maxY = Math.max(200, ...nodes.map(node => node.y+node.h/2), ...routeBounds.map(point => point.y), ...routed.map(edge => edge.y+20));
-  return { nodes, edges: routed, fit: { x: minX-50, y: minY-70, w: maxX-minX+100, h: maxY-minY+140 }, totalNodes: graph.nodes.length, totalEdges: graph.edges.length, qualifiedEdges: qualified.length };
+  return { nodes, edges: routed, fit: { x: minX-margin.x, y: minY-margin.y, w: maxX-minX+2*margin.x, h: maxY-minY+2*margin.y }, totalNodes: graph.nodes.length, totalEdges: graph.edges.length, qualifiedEdges: qualified.length };
 }

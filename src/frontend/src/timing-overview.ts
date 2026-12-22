@@ -45,6 +45,12 @@ export function quantile(sorted: ArrayLike<number>, share: number): number {
   return sorted[rank];
 }
 
+/** The middle of the sorted values, halfway between the two middle ones of an even number (as every other typical time in Minera). */
+export function middleOf(sorted: ArrayLike<number>): number {
+  const size = sorted.length, mid = size >> 1;
+  return !size ? NaN : size % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
 export interface DurationSummary { count: number; median: number; mean: number; p90: number; max: number; instant: number; }
 
 export function summarizeDurations(durations: readonly CaseDuration[]): DurationSummary | null {
@@ -53,7 +59,7 @@ export function summarizeDurations(durations: readonly CaseDuration[]): Duration
   const sorted = Float64Array.from(durations, d => d.seconds).sort();
   return {
     count: sorted.length,
-    median: quantile(sorted, 0.5),
+    median: middleOf(sorted),
     mean: sorted.reduce((a, b) => a + b, 0) / sorted.length,
     p90: quantile(sorted, 0.9),
     max: sorted[sorted.length - 1],

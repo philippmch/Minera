@@ -12,6 +12,7 @@ import type { FlatCases } from "./flat-cases";
 import { hours, type SheetTable } from "./sheet-export";
 import { shareText } from "./share-words";
 import { inChunks, wholly, type Slices } from "./slices";
+import { middleOf } from "./timing-overview";
 
 export interface OverviewTime {
   /** The time between two steps, or (null) the time step `to` itself takes. */
@@ -131,7 +132,7 @@ export function* groupOverviewSlices(table: FlatCases, groups: readonly CaseGrou
     const sorted = Float64Array.from(values).sort(), rank = (share: number) => sorted.length ? sorted[Math.ceil(share * sorted.length) - 1] : NaN;
     let sum = 0, squares = 0;
     for (const value of sorted) { sum += value; squares += value * value; }
-    return { median: rank(0.5), p90: rank(0.9), mean: sorted.length ? sum / sorted.length : NaN, sum, squares };
+    return { median: middleOf(sorted), p90: rank(0.9), mean: sorted.length ? sum / sorted.length : NaN, sum, squares };
   });
   yield;
   // Many rows hold a difference of three standard errors by chance now and then.

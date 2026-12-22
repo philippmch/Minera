@@ -1753,7 +1753,8 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
 export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<DurationStandOut[]> {
   const breakdowns = tellingColumns(columns);
-  const all = Float64Array.from((yield* caseDurations(traces, measure)).filter((value): value is number => value !== null)).sort();
+  const durationsOf = yield* caseDurations(traces, measure);
+  const all = Float64Array.from(durationsOf.filter((value): value is number => value !== null)).sort();
   if (all.length < 2 * DURATION_CASES) return [];
   const found: DurationStandOut[] = [];
   const parts = new Map<DurationStandOut, Float64Array>();
@@ -1799,6 +1800,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
       consider(key, "event", step, `${key} “${value}” on “${name}”`, value, Float64Array.from(durations).sort(), stepRow(value, durations.length), base, `with “${name}”`);
     }
   }
+  yield* leaveOutChance(traces, found, varying, durationsOf);
   // A value written on one step only is named once, with its step.
   const sameCases = (item: DurationStandOut) => `${item.key}\u0000${item.value}\u0000${item.cases}\u0000${item.median}`;
   const onStep = new Set(found.filter((item) => item.step !== null).map(sameCases));
@@ -1813,6 +1815,92 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+}
+
+/** The part of a value's difference that must be left between cases alike but for the value. */
+const FAIR_SHARE = 0.4;
+
+/**
+ * Round LM-C77: takes out of `found` the values of columns that change within
+ * cases whose cases are longer only because they hold more events, or take
+ * another path. A shift, a ward or a machine drawn anew at every step is met
+ * sooner or later by any long case ("Shift “Late”" on 9 cases of 10), and a
+ * machine only castings go through goes with whatever takes castings longer.
+ * So each value is read again at the first time a case does each step: the
+ * cases that had the value then against those that did the same step with
+ * another one, over all the steps that ever had it. What is left of the
+ * difference (in the cases' rank by duration) must go the same way and be a
+ * good part of it. A value no step shares with another is left as it is.
+ */
+function* leaveOutChance(traces: readonly Trace[], found: DurationStandOut[], varying: ReadonlySet<string>, durations: readonly (number | null)[]): Slices<void> {
+  const asked = found.filter((item) => item.level === "event" && varying.has(item.key));
+  if (!asked.length) return;
+  // Each case's place among all by duration, 0 to 1 (equal ones share the middle of theirs).
+  const timed = Float64Array.from(durations.filter((value): value is number => value !== null)).sort();
+  const below = (value: number, orEqual: boolean) => {
+    let low = 0, high = timed.length;
+    while (low < high) { const mid = (low + high) >> 1; if (orEqual ? timed[mid] <= value : timed[mid] < value) low = mid + 1; else high = mid; }
+    return low;
+  };
+  type Sums = { cases: number; places: number };
+  interface Asked { item: DurationStandOut; /** The cases holding the value (on the item's step). */ holding: Sums; /** Per step: the cases whose first time there had the value. */ first: Map<number, Sums>; lastCase: number }
+  const values = new Map<string, Map<string, Asked[]>>(), tests: Asked[] = [];
+  for (const item of asked) {
+    const test: Asked = { item, holding: { cases: 0, places: 0 }, first: new Map(), lastCase: -1 };
+    tests.push(test);
+    let byValue = values.get(item.key);
+    if (!byValue) values.set(item.key, byValue = new Map());
+    byValue.set(item.value, [...byValue.get(item.value) ?? [], test]);
+  }
+  const keys = [...values], steps = new Map<number, Sums>(), seen = new Map<number, number>();
+  const add = (sums: Sums, place: number) => { sums.cases++; sums.places += place; };
+  const every: Sums = { cases: 0, places: 0 };
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const duration = durations[index];
+      if (duration === null) continue;
+      const place = (below(duration, false) + below(duration, true)) / (2 * timed.length);
+      add(every, place);
+      for (const { activity, attributes } of traces[index].events) {
+        const again = seen.get(activity) === index;
+        if (!again) {
+          seen.set(activity, index);
+          let step = steps.get(activity);
+          if (!step) steps.set(activity, step = { cases: 0, places: 0 });
+          add(step, place);
+        }
+        if (!attributes) continue;
+        for (const [key, byValue] of keys) {
+          const value = attributes[key], held = value ? byValue.get(value) : undefined;
+          if (held) for (const test of held) {
+            if (test.item.step !== null && test.item.step !== activity) continue;
+            if (test.lastCase !== index) { test.lastCase = index; add(test.holding, place); }
+            if (again) continue;
+            let first = test.first.get(activity);
+            if (!first) test.first.set(activity, first = { cases: 0, places: 0 });
+            add(first, place);
+          }
+        }
+      }
+    }
+  });
+  const apartBy = (some: Sums, whole: Sums) => some.places / some.cases - (whole.places - some.places) / (whole.cases - some.cases);
+  const chance = new Set<DurationStandOut>();
+  for (const { item, holding, first } of tests) {
+    const whole = item.step === null ? every : steps.get(item.step)!;
+    if (!holding.cases || holding.cases >= whole.cases) continue;
+    let weights = 0, sum = 0;
+    for (const [activity, some] of first) {
+      const step = steps.get(activity)!, others = step.cases - some.cases;
+      if (!others) continue;
+      const weight = some.cases * others / step.cases;
+      weights += weight; sum += weight * apartBy(some, step);
+    }
+    // Too few cases did the same steps with another value to tell.
+    if (weights < DURATION_CASES / 2) continue;
+    if (sum / weights / apartBy(holding, whole) < FAIR_SHARE) chance.add(item);
+  }
+  if (chance.size) found.splice(0, found.length, ...found.filter((item) => !chance.has(item)));
 }
 
 /**
@@ -2132,47 +2220,71 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
   const complement = (item: WaitStandOut) => found.some((other) => other !== item && other.key === item.key && other.level === item.level && other.step === item.step
     && other.direction === item.direction && other.cases === item.others && other.others === item.cases && (other.cases < item.cases || (other.cases === item.cases && other.median > item.median)));
   // Each case has one value of a column there (its value, or the step's value the first time): none share.
-  const picked = toldOnce(withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), (item) => `${item.step}:${item.direction}`), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
+  const told = withoutEchoes(sameCasesOnce(found.filter((item) => !complement(item)), (item) => `${item.step}:${item.direction}`), (item) => `${item.level}:${item.key}\u0000${item.step}\u0000${item.direction}`, parts,
     (item) => allOf(item.direction === "before" ? allBefore : allAfter, item.step), () => true)
+    .sort(byGap).slice(0, WAITS_TOLD_APART);
+  const picked = toldOnce((yield* alongTheSameWay(traces, told, perCase, lookups, measure))
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => !item.onStep)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
-  yield* nameNeighbours(traces, picked, perCase, lookups);
   return picked;
 }
 
+/** The widest waits told apart by the step on their other side before the few shown are picked. */
+const WAITS_TOLD_APART = 24;
+const byGap = (a: { median: number; othersMedian: number }, b: { median: number; othersMedian: number }) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian);
+
 /**
- * Round LM-C20: the step on the other side of each wait, when 90 % or more of
- * its cases have the same one there ("from “Check credit” to “Approve”").
+ * Round LM-C20: names the step on the other side of each wait, when 90 % or
+ * more of its cases have the same one there ("from “Check credit” to
+ * “Approve”"). Round LM-C77: the other cases are then those that came the same
+ * way: cases sent through "Resuscitation" first wait less for the doctor than
+ * those straight from "Triage" whatever their triage level, and the line said
+ * both waits were "from “Resuscitation”". A value that waits as the others do
+ * along that way is left out; where hardly any other case takes it, the line
+ * compares with all of them and names no step.
  */
-function* nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>): Slices<void> {
-  if (items.length === 0) return;
-  const counts = items.map(() => new Map<number, number>());
+function* alongTheSameWay(traces: readonly Trace[], items: readonly WaitStandOut[], perCase: readonly AttributeBreakdown[], lookups: ReadonlyArray<(text: string | null | undefined) => number>, measure: SpanMeasure): Slices<WaitStandOut[]> {
+  if (items.length === 0) return [];
+  type Sides = { part: number[]; others: number[] };
+  const ways = items.map(() => new Map<number, Sides>());
   const tests = items.map((item) => {
     if (item.onStep) return null;
-    const column = perCase.findIndex((entry) => entry.key === item.key && entry.level === item.level);
-    return { entry: perCase[column], lookup: lookups[column], row: perCase[column].values.indexOf(item.row) };
+    const column = perCase.findIndex((entry) => entry.key === item.key && entry.level === item.level), entry = perCase[column], nothing = new Set(entry.values.flatMap((row, index) => saysNothing(row.value) ? [index] : []));
+    return { entry, lookup: lookups[column], row: entry.values.indexOf(item.row), nothing };
   });
   yield* inChunks(traces.length, (from, to) => {
     for (let index = from; index < to; index++) {
-    const trace = traces[index];
-    const events = trace.events;
-    if (events.length < 2) continue;
-    items.forEach((item, at) => {
-      const position = events.findIndex((event) => event.activity === item.step);
-      if (position < 0) return;
-      const test = tests[at];
-      if (test) {
-        if (test.lookup(valueInCase(trace, test.entry)) !== test.row) return;
-      } else if (events[position].attributes?.[item.key] !== item.value) return;
-      const other = neighbourAt(eventTimes(trace), position, item.direction === "after");
-      if (other >= 0) counts[at].set(events[other].activity, (counts[at].get(events[other].activity) ?? 0) + 1);
-    });
-  } });
-  items.forEach((item, at) => {
-    let best: [number, number] | null = null, total = 0;
-    for (const entry of counts[at]) { total += entry[1]; if (!best || entry[1] > best[1]) best = entry; }
-    item.neighbour = best && best[1] >= 0.9 * total ? best[0] : null;
+      const trace = traces[index], events = trace.events;
+      if (events.length < 2) continue;
+      items.forEach((item, at) => {
+        const position = events.findIndex((event) => event.activity === item.step);
+        if (position < 0) return;
+        const times = eventTimes(trace), after = item.direction === "after";
+        const other = neighbourAt(times, position, after), wait = waitAt(times, position, after, measure);
+        if (other < 0 || Number.isNaN(wait)) return;
+        const test = tests[at], row = test ? test.lookup(valueInCase(trace, test.entry)) : -1;
+        // A value that stands for none is no other value.
+        if (test?.nothing.has(row)) return;
+        const way = events[other].activity;
+        let sides = ways[at].get(way);
+        if (!sides) ways[at].set(way, sides = { part: [], others: [] });
+        (test ? row === test.row : events[position].attributes?.[item.key] === item.value) ? sides.part.push(wait) : sides.others.push(wait);
+      });
+    }
   });
+  const kept: WaitStandOut[] = [];
+  items.forEach((item, at) => {
+    let way = -1, most = 0, total = 0, others = 0;
+    for (const [step, { part, others: rest }] of ways[at]) { total += part.length; others += rest.length; if (part.length > most) { most = part.length; way = step; } }
+    const sides = ways[at].get(way);
+    if (!sides || most < 0.9 * total) { kept.push(item); return; }
+    if (sides.others.length === others && most === total) { kept.push({ ...item, neighbour: way }); return; }
+    if (sides.others.length < DURATION_CASES) { kept.push(item); return; }
+    const all = Float64Array.from([...sides.part, ...sides.others]).sort(), part = Float64Array.from(sides.part).sort();
+    const compared = apart(all, part) ? compareMedians(all, part) : null;
+    if (compared && Math.sign(compared.median - compared.othersMedian) === Math.sign(item.median - item.othersMedian)) kept.push({ ...item, ...compared, neighbour: way });
+  });
+  return kept;
 }
 
 /** Round LM-C20: the waits' stand-outs as a sheet (waits in hours). */

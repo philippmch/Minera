@@ -459,9 +459,10 @@ body {
 
 .map-panel { grid-area: map; }
 .dfg-discovery-section { grid-area: dfgdiscovery; min-width: 0; }
+/* Round LM-C77: the list stays in view beside the map and the activities only: sticky as a grid item itself, it went on
+   over the matrix below them. */
+.variants-side { grid-area: variants; align-self: stretch; border-left: 1px solid var(--line); }
 .variants-panel {
-  grid-area: variants;
-  border-left: 1px solid var(--line);
   position: sticky;
   top: 0;
   max-height: 100vh;
@@ -481,7 +482,8 @@ body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "map" "variants" "activities" "dfgvariants" "correlation" "efg" "dfgdiscovery" "dfgdataframe";
   }
-  .variants-panel { border-left: none; border-top: 1px solid var(--line); position: static; max-height: none; }
+  .variants-side { border-left: none; border-top: 1px solid var(--line); }
+  .variants-panel { position: static; max-height: none; }
   .kpis { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); column-gap: 20px; }
   /* Two columns: every figure starts at its column edge, so none is indented. */
   .kpi, .kpi + .kpi { border-left: none !important; padding-left: 0; }
@@ -910,6 +912,10 @@ main p, main li, main summary { overflow-wrap: break-word; }
   letter-spacing: 0.1em;
   color: var(--ink-45);
   pointer-events: none;
+  /* Read on the steps and arrows it lies over. */
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--paper-raised) 82%, transparent);
 }
 
 /* map elements (SVG) */
@@ -1337,8 +1343,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
   white-space: nowrap;
   color: var(--ink-70);
 }
-.efg-table thead th { vertical-align: bottom; border-bottom: 1px solid var(--line); }
+.efg-table thead th { vertical-align: bottom; border-bottom: 1px solid var(--line); white-space: normal; min-width: 7ch; max-width: 18ch; overflow-wrap: normal; }
+.efg-table thead .efg-corner { white-space: nowrap; max-width: none; }
 .efg-table tbody th { border-right: 1px solid var(--line); }
+/* The steps' names stay beside a wide matrix as it is scrolled. */
+.efg-table tbody th, .efg-table thead .efg-corner { position: sticky; left: 0; background: var(--paper); z-index: 1; }
 .efg-corner { color: var(--ink-45); font-weight: 400; }
 .efg-cell {
   padding: 4px 8px;
@@ -1784,7 +1793,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
   padding: 1px 6px;
   border-radius: 2px;
   white-space: nowrap;
-  max-width: 17ch;
+  max-width: min(34ch, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3135,6 +3144,7 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .report-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
 .report-fields input, .report-fields textarea { width: 100%; box-sizing: border-box; }
 .report-fields textarea { resize: vertical; }
+.report-title .link-button { margin-top: 8px; font-size: 13px; text-align: left; }
 .report-sections { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 14px; }
 .report-sections legend { padding: 0; margin-bottom: 6px; }
 .report-paper { max-width: 860px; margin: 20px auto 40px; box-shadow: var(--shadow-raised); border: 1px solid var(--line-soft); background: #fff; }

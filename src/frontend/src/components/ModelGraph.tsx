@@ -3,6 +3,8 @@ import { readableViewBox, readableViewBoxAt } from "../graph-viewport";
 import { modelGraphLayout, strongTieMinimum, type ModelGraph as Graph } from "../model-graph";
 import { oneLine } from "../display-label";
 
+/** Round LM-C77: people stand in a ring, so the upper half of one says little: smaller names before a part of it. */
+const NETWORK_SCALE = 2.2;
 const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max - 1) + "…" : text;
 
 export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight", minimumScale = 1 }: { graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string; /** Round LM-C72: what the field shows for a weight of 1 (100: percent). */ minimumScale?: number }) {
@@ -21,7 +23,7 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
   useLayoutEffect(() => {
     const element = svg.current; if (!element) { setView(layout.fit); return; }
     const rect = element.getBoundingClientRect(), start = layout.nodes.find(node => node.start) ?? layout.nodes[0];
-    setView(style === "flow" && start ? readableViewBoxAt(layout.fit, rect, start.y) : readableViewBox(layout.fit, rect));
+    setView(style === "flow" && start ? readableViewBoxAt(layout.fit, rect, start.y) : readableViewBox(layout.fit, rect, undefined, NETWORK_SCALE));
   }, [layout.fit]);
   useEffect(() => {
     const element = svg.current; if (!element) return;
