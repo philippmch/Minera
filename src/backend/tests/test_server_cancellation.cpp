@@ -145,7 +145,8 @@ void disconnect_stops(pid_t server, int port, const std::string& name, const std
   }
   std::cout << name << ": " << (busy_to - busy_from) << " s CPU in the 0.4 s before the disconnect, "
             << (idle_to - idle_from) << " s in 0.5 s from 1 s after it\n";
-  check(busy_to - busy_from > 0.2, name + ": the route was still computing before the disconnect");
+  // Beside the other tests on a CI runner the server got 0.15 s of these 0.4 s (round MJ); a finished route takes none.
+  check(busy_to - busy_from > 0.05, name + ": the route was still computing before the disconnect");
   check(idle_to - idle_from < 0.1, name + ": the server stopped within a second of the disconnect");
 }
 

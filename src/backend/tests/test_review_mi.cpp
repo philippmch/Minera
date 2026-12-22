@@ -223,9 +223,10 @@ void models_unchanged() {
     std::string text;
     for (int k = 0; k < (wide ? 1 : 4); ++k) {
       const auto alphabet = wide ? 30 + random.next(31) : 2 + random.next(9);
-      text += models_text(make_log(random_traces(random, alphabet, wide ? 25 : 2 + random.next(20), wide ? 5 : 8,
-                                                 wide || random.next(2) == 0)),
-                          !wide);
+      // One draw a statement: compilers draw a call's arguments in different orders (macOS had other logs).
+      const bool rare = wide || random.next(2) == 0;
+      const auto count = wide ? 25 : 2 + random.next(20);
+      text += models_text(make_log(random_traces(random, alphabet, count, wide ? 5 : 8, rare)), !wide);
     }
     const auto hash = fnv1a(text);
 #ifdef MI_PRINT_PINS
