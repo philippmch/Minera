@@ -12,11 +12,12 @@
 // before it, and the map shows that already). Who did the first step, the
 // columns it carried and the case's own columns are compared the same way.
 
-import { apart, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
+import { apart, comparable, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseSteps, type StartSource } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
 import type { SheetTable } from "./sheet-export";
 import { inChunks, wholly, type Slices } from "./slices";
+import { standIns, STANDING_TIMES } from "./stand-ins";
 
 export interface PathWaitReason {
   /** "step": the case went through `step` before; "value": the path's first step had the value (`level` "event"), or the case has it ("case"). */
@@ -135,21 +136,41 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
     if (event.attributes) for (const key in event.attributes) addValue("event", key, event.attributes[key], position);
     if (trace.attributes) for (const key in trace.attributes) addValue("case", key, trace.attributes[key], position);
   };
-  const finishSlices = function* (traces: readonly Trace[], limit: number): Slices<PathWaitReason[]> {
+  /** What the candidate is a value of; a step taken before (or not) is a column of its own. */
+  const columnOf = (candidate: Candidate) => candidate.kind === "step" ? `step\u0000${candidate.step}` : candidate.column ?? `${candidate.level}\u0000${candidate.name}`;
+  const told = (candidate: Candidate) => candidate.kind !== "value" || !saysNothing(candidate.value) && (columnValues.get(columnOf(candidate))?.size ?? 0) <= PATH_VALUES;
+  /** Round LM-C78: the findings that only stand in for another column's value (stand-ins.ts). */
+  const standInsOf = function* <F extends { column: string; value: string; members: readonly number[] }>(found: readonly F[]): Slices<Set<F>> {
+    const stride = Math.ceil(waits.length / STANDING_TIMES), columns = new Map<string, { values: Int32Array; places: Map<string, number> }>();
+    for (const { column } of found) if (!columns.has(column)) columns.set(column, { values: new Int32Array(Math.ceil(waits.length / stride)).fill(-1), places: new Map() });
+    for (const candidate of candidates.values()) {
+      const read = columns.get(columnOf(candidate));
+      if (!read) continue;
+      const place = read.places.size;
+      read.places.set(candidate.value, place);
+      // Cases without the step are the step's other value.
+      if (candidate.kind === "step") read.values.fill(1);
+      for (const position of candidate.members) if (position % stride === 0) read.values[position / stride] = place;
+      yield;
+    }
+    return yield* standIns(found, stride > 1 ? waits.filter((_, index) => index % stride === 0) : waits, ({ column, value }) => { const { values, places } = columns.get(column)!; return { column, values, value: places.get(value)! }; });
+  };
+  /** Round LM-C78: the steps and values there are to look at (chance.ts). */
+  const looked = () => { let count = 0; for (const candidate of candidates.values()) if (comparable(waits.length, candidate.members.length) && told(candidate)) count++; return count; };
+  const finishSlices = function* (traces: readonly Trace[], limit: number, among = looked()): Slices<PathWaitReason[]> {
     if (waits.length < 2 * DURATION_CASES) return [];
     const sorted = (positions: Iterable<number>) => Float64Array.from(positions, (position) => waits[position]).sort();
     const all = sorted(waits.keys());
-    type Found = Omit<PathWaitReason, "ids"> & { members: number[] };
+    type Found = Omit<PathWaitReason, "ids"> & { members: number[]; column: string };
     const found: Found[] = [];
     for (const candidate of candidates.values()) {
       yield;
       const members = candidate.members;
-      if (candidate.kind === "value" && (saysNothing(candidate.value) || (columnValues.get(candidate.column ?? `${candidate.level}\u0000${candidate.name}`)?.size ?? 0) > PATH_VALUES)) continue;
-      if (members.length < DURATION_CASES || waits.length - members.length < DURATION_CASES) continue;
+      if (!comparable(waits.length, members.length) || !told(candidate)) continue;
       const part = sorted(members);
-      const compared = apart(all, part) ? compareMedians(all, part, false) : null;
+      const compared = apart(all, part, among) ? compareMedians(all, part, false) : null;
       if (compared) found.push({ kind: candidate.kind, step: candidate.step, name: candidate.name, value: candidate.value, ...(candidate.level ? { level: candidate.level } : {}), label: candidate.label, short: candidate.short,
-        times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members });
+        times: compared.cases, median: compared.median, others: compared.others, othersMedian: compared.othersMedian, members, column: columnOf(candidate) });
     }
     const gap = (item: Found) => item.median - item.othersMedian;
     // The time a finding accounts for: its gap over the smaller side (a resource on 42 of 17,228 times
@@ -158,7 +179,8 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
     const byWeight = (a: Found, b: Found) => weight(b) - weight(a) || a.times - b.times || (a.label < b.label ? -1 : 1);
     // The weightiest few are told apart widest gap first: the cause has the widest (Risk approvals at 2.2d, not
     // Finance ones at 5.0h, which look quick only beside them), and its echoes are then left out.
-    const shortlist = found.sort(byWeight).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
+    const heaviest = found.sort(byWeight).slice(0, 2 * SHORTLIST), standing = yield* standInsOf(heaviest);
+    const shortlist = heaviest.filter((item) => !standing.has(item)).slice(0, SHORTLIST).sort((a, b) => Math.abs(gap(b)) - Math.abs(gap(a)) || byWeight(a, b));
     const kept: Found[] = [];
     const marks = new Uint8Array(waits.length);
     // Round LM-C29: every time's position in wait order, found once: the times left once a lead's are set aside
@@ -199,9 +221,9 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
     }
     return kept.sort(byWeight).slice(0, limit)
       .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || weight(b) - weight(a))
-      .map(({ members, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(members.map((position) => traces[caseOf[position]].case_id))] : [] }));
+      .map(({ members, column: _column, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(members.map((position) => traces[caseOf[position]].case_id))] : [] }));
   };
-  return { time, finishSlices, finish: (traces: readonly Trace[], limit: number) => wholly(finishSlices(traces, limit)) };
+  return { time, looked, finishSlices, finish: (traces: readonly Trace[], limit: number) => wholly(finishSlices(traces, limit)) };
 }
 
 /**
@@ -322,9 +344,11 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
     }
   } });
   const found: StepDurationStandOut[] = [];
+  let looked = 0;
+  for (const collector of collectors.values()) looked += collector.looked();
   for (const [step, collector] of collectors) {
     yield;
-    for (const reason of yield* collector.finishSlices(traces, SHORTLIST)) if (reason.kind === "value" && reason.ids.length) found.push({ step, reason });
+    for (const reason of yield* collector.finishSlices(traces, SHORTLIST, looked)) if (reason.kind === "value" && reason.ids.length) found.push({ step, reason });
   }
   const weight = ({ reason }: StepDurationStandOut) => Math.abs(reason.median - reason.othersMedian) * Math.min(reason.times, reason.others);
   const told = new Map<string, StepDurationStandOut>();

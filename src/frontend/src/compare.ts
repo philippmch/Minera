@@ -11,6 +11,7 @@
 // of them: `times` lists those, the largest first.
 
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import { errorsAmong } from "./chance";
 import { MET, MISSED, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
@@ -59,7 +60,7 @@ export interface TimeShare {
   median: Pair<number>;
   /** Seconds an average case spends on it (cases without it count 0). */
   perCase: Pair<number>;
-  /** The averages differ beyond chance (three standard errors). */
+  /** The averages differ beyond chance (three standard errors, more among many times). */
   notable: boolean;
 }
 
@@ -93,11 +94,11 @@ const middle = (values: readonly number[]) => {
 /** Cases a group needs before a difference is called one. */
 const FEWEST = 5;
 
-/** Whether two shares differ by 5 points or more, beyond chance (three standard errors of their difference). */
-export function sharesApart(a: number, ofA: number, b: number, ofB: number): boolean {
+/** Whether two shares differ by 5 points or more, beyond chance (three standard errors of their difference; more among many, chance.ts). */
+export function sharesApart(a: number, ofA: number, b: number, ofB: number, errors = 3): boolean {
   if (ofA < FEWEST || ofB < FEWEST) return false;
   const gap = Math.abs(a / ofA - b / ofB), all = (a + b) / (ofA + ofB);
-  return gap >= 0.05 && gap >= 3 * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB));
+  return gap >= 0.05 && gap >= errors * Math.sqrt(all * (1 - all) * (1 / ofA + 1 / ofB));
 }
 
 /** Whether two averages differ beyond chance, from their sums and sums of squares over `ofA` and `ofB` cases. */
@@ -203,9 +204,14 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
   const total = (values: Float64Array) => values.reduce((sum, value) => sum + value, 0), squares = (values: Float64Array) => values.reduce((sum, value) => sum + value * value, 0);
   yield;
   const gapOf = (pair: Pair<number>) => Math.abs(pair[0] / cases[0] - pair[1] / cases[1]);
+  // Round LM-C78: steps every case (or none) of both groups goes through once are nothing to look at.
+  const between = (some: number, others: number) => some + others > 0 && some + others < cases[0] + cases[1];
+  let looked = 0;
+  for (let step = 0; step < count; step++) looked += Number(between(through[0][step], through[1][step])) + Number(between(again[0][step], again[1][step]));
+  const stepErrors = errorsAmong(looked), timeErrors = errorsAmong([...entries.values()].filter(({ values: [a, b] }) => a.length + b.length >= 2 * FEWEST).length);
   const shares: StepShare[] = names.map((_, step) => ({
     step, cases: [through[0][step], through[1][step]] as const, again: [again[0][step], again[1][step]] as const,
-    notable: sharesApart(through[0][step], cases[0], through[1][step], cases[1]), notableAgain: sharesApart(again[0][step], cases[0], again[1][step], cases[1]),
+    notable: sharesApart(through[0][step], cases[0], through[1][step], cases[1], stepErrors), notableAgain: sharesApart(again[0][step], cases[0], again[1][step], cases[1], stepErrors),
   })).filter((share) => share.cases[0] + share.cases[1] > 0)
     .sort((a, b) => Math.max(gapOf(b.cases), gapOf(b.again)) - Math.max(gapOf(a.cases), gapOf(a.again)) || b.cases[0] + b.cases[1] - a.cases[0] - a.cases[1] || a.step - b.step);
   const timed: Pair<number> = [Math.max(1, sorted[0].length), Math.max(1, sorted[1].length)];
@@ -215,7 +221,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     times.push({
       from: entry.from, to: entry.to, times: [entry.values[0].length, entry.values[1].length], median: [middle(entry.values[0]), middle(entry.values[1])],
       perCase: [entry.sum[0] / timed[0], entry.sum[1] / timed[1]],
-      notable: meansDiffer(entry.sum[0], entry.squares[0], timed[0], entry.sum[1], entry.squares[1], timed[1]),
+      notable: meansDiffer(entry.sum[0], entry.squares[0], timed[0], entry.sum[1], entry.squares[1], timed[1], timeErrors),
     });
   }
   const gain = (time: TimeShare) => Math.abs(time.perCase[0] - time.perCase[1]);

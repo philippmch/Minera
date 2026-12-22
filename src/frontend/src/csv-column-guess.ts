@@ -1,3 +1,4 @@
+import { stepMark } from "./csv-step-marks";
 import {looksLikeLooseTime} from "./loose-times";
 import {suggestCsvColumns, unresolvedCsvRoles, type CsvRoleColumns} from "./app-logic";
 import {excelSerialColumn, looksLikeTimeOfDay, splitDateTimeColumns, unixTimeUnit, writtenTimeColumn} from "./csv-date-time";
@@ -295,7 +296,9 @@ export function guessLifecycleColumn(names: readonly string[], rows: readonly st
     if (taken.has(name)) return;
     const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
     if (values.length < Math.max(1, rows.length * 0.5)) return;
-    const words = values.filter(value => LIFECYCLE_VALUE.test(value));
+    // Round LM-C78: or the start and end words of other languages and tools ("Beginn", "Ende"; "done"), both of them.
+    const marks = values.map(stepMark), marked = marks.includes("start") && marks.includes("complete");
+    const words = values.filter((value, at) => LIFECYCLE_VALUE.test(value) || (marked && marks[at] !== null));
     if (words.length < values.length * 0.95) return;
     const distinct = new Set(words.map(value => value.toLowerCase())).size;
     if (distinct < 2 && !hinted(name, LIFECYCLE_NAME)) return;

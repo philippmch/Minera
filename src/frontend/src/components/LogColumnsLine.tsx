@@ -12,6 +12,7 @@ import { stepUnits } from "../csv-milestones";
 import type { JoinedFileChoice } from "../csv-activity-join";
 import { stepDurationColumnsText } from "../csv-step-duration";
 import { statusColumnsText } from "../csv-status-times";
+import { stepMarksText } from "../csv-step-marks";
 
 /**
  * Round LM-C12: the columns a table was read with. Minera opens a CSV whose
@@ -143,10 +144,11 @@ export function LogColumnsLine({ file, options, onChange, data, onChooseKept, st
   const used = new Set([...Object.values(roles), start].filter((name): name is string => !!name));
   // Round LM-C64: a "duration" without a unit is not read by itself; the line says where to.
   const took = !start && !steps?.length && !choice?.statuses && !choice?.took ? tookColumnOf(names, used, traces) : null;
+  const marks = stepMarksText(file);
   const wide = onChooseKept ? wideLogText(names.filter(name => !used.has(name)).length, data?.event_count ?? 0) : "";
   return (
     <p className="log-columns-line">
-      {before ? `${text.replace(/\.$/, "")}, as you chose for ${before}.` : text} <button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
+      {before ? `${text.replace(/\.$/, "")}, as you chose for ${before}.` : text} {marks && <>{marks} </>}<button type="button" className="link-button" onClick={() => onChange(roles)}>Choose other columns</button>
       {took && <> “{took}” looks like how long each step took: choose the columns again to have Timing read it, with its unit.</>}
       {wide && <> {wide} <button type="button" className="link-button" onClick={onChooseKept}>Choose the columns to keep…</button></>}
     </p>

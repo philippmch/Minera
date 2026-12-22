@@ -17558,6 +17558,45 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C78, the import/filter/statistics/export line after LM-C77: findings are no longer
+chance, the cause is named once, and steps written as two rows are one step. Frontend only.
+Logs drawn at random (nothing in them to find) and logs with planted causes were read by the
+same code before and after, then five realistic files (loans, a help desk, parcels, a bakery's
+orders, an operating theatre) were walked with Playwright:
+
+- **A finding has to stand out among all the values looked at** (`chance.ts`, `errorsAmong`): 3
+  standard errors for a few values, 3.5 for 100, 4.1 for 1,000, so that a log with nothing in it
+  names something about once in 20. In random logs, findings per log went from 0.2-0.7 to
+  0.1-0.25 for durations, 0.4-0.8 to under 0.1 for waits and 1.1-2.2 to none for the steps' own
+  times. The price: an effect at the edge of what 600 cases can show is named less often
+  (durations 10 of 30 logs before, 6 of 30 now; waits 26 and 25); with 3,000 cases as often as
+  before. Durations, waits, paths, Compare, late cases and steps' times all use it.
+- **The cause is named, not what goes along with it** (`stand-ins.ts`): a finding is dropped when
+  less than 40 % of its difference is left among cases alike in another finding's column (scrap
+  beside quantity, an agent beside their group). At most the 48 widest differences are looked at.
+- **People and handovers are not "longer" because long cases meet everyone** (`longerByChance`):
+  in random logs with much rework 65 of 72 people were marked, now none.
+- **Steps written as two rows are read as one** (`csv-step-marks.ts`): start and end words in many
+  languages ("Beginn/Ende", "started/completed") are understood, and also steps named "Triage
+  started" and "Triage completed". "Read start and end together" makes one row a step, its end,
+  with the start in a column beside it, so steps are counted once and keep their duration;
+  "Show every event" goes back. "Count each step once" does the same where a table has only
+  starts and ends (it used to drop the starts, and with them how long steps took).
+- **Waits run up to when the next step starts** where the log has a start column; they ran to
+  its end and so counted the step's own work as waiting.
+- The case list and the log's span no longer show fractions of a second.
+- Rewriting a large file gives the browser a turn between pieces (`forEachPieceOf`): 1.2 million
+  rows read together hold the page 0.24 s at most (2.8 s at first), 5 s in all.
+
+Slower for it: steps' own times on 100,000 cases 3.8 to 4.4 s, waits 0.8 to 1.2 s, in slices.
+No C++ change. Tests: `usability-lmc78.test.ts` (7), `usability-lmc78-steps.test.ts` (11).
+
+LM-C79 ideas: after a reload the note about steps read together stays but "Show every event" is
+gone (the file as picked is not kept); an XES log with "started/completed" words is not offered
+it; it is offered, never done by itself; a view stored in a SQLite database is still not read,
+nor can ids be kept instead of names; the first pass of a very large join holds the page about
+1 s; the duration classes of very small logs are coarse.
+
 Round LM-C77, the import/filter/statistics/export line after LM-C76: what the app says about a
 log holds up. Frontend only. Four logs with known causes planted in them (work orders on
 machines, purchase-to-pay, emergency visits, a small onboarding sheet) were walked with

@@ -8,6 +8,7 @@
 
 import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { NO_VALUE } from "./case-columns";
+import { errorsAmong } from "./chance";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
 import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } from "./compare";
 import type { FlatCases } from "./flat-cases";
@@ -79,7 +80,8 @@ const OUTCOME = /(?:^|[^a-z])(?:sla|(?:is)?late|on[ _-]?time|in[ _-]?time|met|mi
 
 /** The value whose cases miss the target most often, weighed by its cases; null when none does beyond chance. */
 function mostOften({ target, met }: TargetResult, table: FlatCases): LateWhy["often"] {
-  let best: LateWhy["often"] = null, most = 0;
+  const found: { often: NonNullable<LateWhy["often"]>; weight: number }[] = [];
+  let looked = 0;
   for (const [id, column] of table.columns ?? []) {
     // Where the target differs by a column, Timing has a table of its values beside it.
     if (!column.tells || id === target.by?.id) continue;
@@ -93,13 +95,17 @@ function mostOften({ target, met }: TargetResult, table: FlatCases): LateWhy["of
     }
     column.values.forEach((value, place) => {
       const others = all - of[place], lateOthers = allLate - late[place];
-      if (saysNothing(value) || !sharesApart(late[place], of[place], lateOthers, others)) return;
+      if (saysNothing(value) || of[place] < FEWEST || others < FEWEST) return;
+      looked++;
+      if (!sharesApart(late[place], of[place], lateOthers, others)) return;
       if (OUTCOME.test(column.label) && late[place] >= 0.9 * of[place] && lateOthers <= 0.1 * others) return;
       const gap = late[place] / of[place] - lateOthers / others, weight = gap * gap * of[place] * others / all;
-      if (gap > 0 && weight > most) { most = weight; best = { label: column.label, value, late: late[place], of: of[place], lateOthers, others }; }
+      if (gap > 0) found.push({ weight, often: { label: column.label, value, late: late[place], of: of[place], lateOthers, others } });
     });
   }
-  return best;
+  // Round LM-C78: beyond chance among as many values as were looked at.
+  const errors = errorsAmong(looked);
+  return found.filter(({ often }) => sharesApart(often.late, often.of, often.lateOthers, often.others, errors)).sort((a, b) => b.weight - a.weight)[0]?.often ?? null;
 }
 
 /** What the cases late for a target have in common, or null while too few are late (or in time) to tell. */

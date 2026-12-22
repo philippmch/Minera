@@ -5,7 +5,8 @@
 // typically take notably longer or shorter than the cases they did not work on.
 
 import type { Trace } from "./types";
-import { caseSpan, compareMedians, logStartSource } from "./attribute-breakdown";
+import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
+import { wholly } from "./slices";
 
 /** How many of a resource's steps are named. */
 export const RESOURCE_STEPS = 3;
@@ -20,7 +21,8 @@ export interface ResourceWork {
   steps: { name: string; events: number }[];
   /**
    * Their cases' typical time against the other cases', when notably apart and beyond chance (see compareMedians), for
-   * a resource on at most 80 % of the cases.
+   * a resource on at most 80 % of the cases. Round LM-C78: and not only because long cases meet more people
+   * (longerByChance).
    */
   versus: { median: number; othersMedian: number } | null;
 }
@@ -34,11 +36,12 @@ function median(sorted: Float64Array): number | null {
 /** Each resource's cases, their typical time, the resource's main steps and how its cases compare, by name. */
 export function resourceWork(traces: readonly Trace[], activityNames: readonly string[]): Map<string, ResourceWork> {
   const source = logStartSource(traces);
-  const all: number[] = [];
+  const all: number[] = [], durations: (number | null)[] = [];
   const people = new Map<string, { cases: number; times: number[]; steps: Map<number, number> }>();
   for (const trace of traces) {
     const span = caseSpan(trace, source);
     const time = span ? (span.last - span.first) / 1000 : null;
+    durations.push(time);
     if (time !== null) all.push(time);
     const seen = new Set<string>();
     for (const event of trace.events) {
@@ -55,10 +58,16 @@ export function resourceWork(traces: readonly Trace[], activityNames: readonly s
   }
   const sortedAll = Float64Array.from(all).sort();
   const result = new Map<string, ResourceWork>();
+  // Someone on nearly every case (the system that closes them) leaves only odd ones out: no comparison.
+  const asked = [...people].filter(([, person]) => person.cases <= 0.8 * traces.length && comparable(all.length, person.times.length));
+  const apart = asked.flatMap(([value, person]) => {
+    const compared = compareMedians(sortedAll, Float64Array.from(person.times).sort(), true, asked.length);
+    return compared ? [{ key: "", value, step: null, compared }] : [];
+  });
+  const chance = wholly(longerByChance(traces, durations, apart, (events, at) => events[at].resource));
+  const versus = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.compared]));
   for (const [name, person] of people) {
-    const times = Float64Array.from(person.times).sort();
-    // Someone on nearly every case (the system that closes them) leaves only odd ones out: no comparison.
-    const compared = person.cases <= 0.8 * traces.length ? compareMedians(sortedAll, times) : null;
+    const times = Float64Array.from(person.times).sort(), compared = versus.get(name);
     result.set(name, {
       name,
       cases: person.cases,

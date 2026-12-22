@@ -1,0 +1,212 @@
+// Round LM-C78: words that say whether a row is the start or the end of a step.
+//
+// Tools write a step as two rows, "started" and "completed", "Begin" and
+// "End", "Beginn" and "Ende"; the log's readers (the server's and Timing's)
+// know "start" and "complete". Such a log opened with every step counted
+// twice, no step durations, and an offer to name the steps by "status". The
+// words are now written as "start" and "complete" when the log opens. Where
+// they are part of the step's name ("Assess credit started", "Assess credit
+// completed"), the steps can be read together in one click.
+
+import { csvHeaderNames, csvRecords } from "./app-logic";
+import { fileRewrittenInPieces, fileWithReadableTimes, forEachPieceOf } from "./csv-date-time";
+import { inChunks, inSlices } from "./slices";
+import { dayFirstColumn, parseStartTime } from "./step-durations";
+
+export type StepMark = "start" | "complete";
+
+const START_WORDS = ["start", "started", "starting", "begin", "began", "begun", "beginning", "beginn", "begonnen", "gestartet", "angefangen", "anfang", "début", "debut", "commencé", "commence", "démarré", "demarre", "démarrage",
+  "inicio", "início", "iniciado", "iniciada", "comienzo", "inizio", "iniziato", "avviato", "gestart", "rozpoczęto", "rozpoczęcie", "startad", "startet"];
+const END_WORDS = ["complete", "completed", "completion", "end", "ended", "ending", "finish", "finished", "stop", "stopped", "done", "ende", "beendet", "abgeschlossen", "fertig", "fertiggestellt", "fin", "terminé", "termine", "terminée", "achevé",
+  "finalizado", "finalizada", "terminado", "terminada", "completado", "fim", "concluído", "concluido", "concluída", "fine", "completato", "terminato", "finito", "einde", "voltooid", "afgerond", "beëindigd", "koniec", "zakończono", "zakończenie", "slut", "avslutad", "afsluttet"];
+const MARKS = new Map<string, StepMark>([...START_WORDS.map((word) => [word, "start"] as const), ...END_WORDS.map((word) => [word, "complete"] as const)]);
+
+/** What a word says of its row, or null: "Started" is the start of a step, "END" its end. */
+export const stepMark = (value: string): StepMark | null => MARKS.get(value.trim().toLocaleLowerCase("en")) ?? null;
+
+/** Rows of one step of a case that are its start, each followed by its end, among those with one or the other (0 to 1). */
+function paired(rows: readonly { id: string; step: string; mark: StepMark }[]): number {
+  const open = new Map<string, number>();
+  let pairs = 0, ends = 0;
+  // An export may list the latest row first: whichever of the two comes first is held for the other.
+  for (const { id, step, mark } of rows) {
+    const key = `${id}\u0000${step}`, held = open.get(key) ?? 0, one = mark === "start" ? 1 : -1;
+    if (mark === "complete") ends++;
+    if (held && Math.sign(held) !== one) pairs++;
+    open.set(key, held + one);
+  }
+  return ends ? pairs / ends : 0;
+}
+
+/** Share of the sample's ends that must have their start: the sample cuts cases off, and a few starts are never written. */
+const PAIRED = 0.3;
+
+/** The start and end words of a lifecycle column that the readers do not know ("started", "completed"), and what they are read as; null where there is nothing to write anew. */
+export function lifecycleWords(names: readonly string[], rows: readonly string[][], columns: { id: string; step: string; lifecycle: string }): Map<string, StepMark> | null {
+  const [id, step, lifecycle] = [columns.id, columns.step, columns.lifecycle].map((name) => names.indexOf(name));
+  if (id < 0 || step < 0 || lifecycle < 0) return null;
+  const words = new Map<string, StepMark>(), marked: { id: string; step: string; mark: StepMark }[] = [];
+  for (const row of rows) {
+    const value = (row[lifecycle] ?? "").trim(), mark = stepMark(value);
+    if (!mark) continue;
+    words.set(value, mark);
+    marked.push({ id: row[id] ?? "", step: row[step] ?? "", mark });
+  }
+  const known = [...words].every(([word, mark]) => word.toLowerCase() === mark);
+  // One word for each: "finished" beside "completed" are two statuses.
+  if (known || new Set(words.values()).size < 2 || [...words.values()].filter((mark) => mark === "complete").length > 1 || [...words.values()].filter((mark) => mark === "start").length > 1) return null;
+  return paired(marked) >= PAIRED ? words : null;
+}
+
+/** The file with the words of `column` written as "start" and "complete". */
+export async function fileWithStepMarks(file: File, delimiter: string, column: string, words: ReadonlyMap<string, StepMark>): Promise<File> {
+  const written = await fileWithReadableTimes(file, delimiter, column, (value) => words.get(value.trim()) ?? null);
+  readWords.set(written, { column, words });
+  return written;
+}
+
+const readWords = new WeakMap<File, { column: string; words: ReadonlyMap<string, StepMark> }>();
+
+/** "“started” and “completed” read as its start and end", for the line that names the columns; "" for any other file. */
+export function stepMarksText(file: File): string {
+  const read = readWords.get(file);
+  if (!read) return "";
+  const word = (mark: StepMark) => [...read.words].find(([, as]) => as === mark)![0];
+  return `“${word("start")}” and “${word("complete")}” in “${read.column}” are the start and the end of a step.`;
+}
+
+/** The words a step's name may begin or end with, apart from it: "started", "(start)", "- END", "Begin". */
+const AROUND = /^[\s\-–—:._/()[\]]+|[\s\-–—:._/()[\]]+$/gu;
+
+/** A step's name without the word that says which end of it this is ("Assess credit started": "Assess credit", its start); null for any other name. */
+export function namedMark(name: string): { step: string; mark: StepMark } | null {
+  const text = name.trim(), last = /^(.*[\s\-–—:._/([])([^\s\-–—:._/()[\]]+)[)\]]?$/u.exec(text), first = /^([^\s\-–—:._/()[\]]+)([\s\-–—:._/].*)$/u.exec(text);
+  for (const [word, rest] of [[last?.[2], last?.[1]], [first?.[1], first?.[2]]]) {
+    const mark = word ? stepMark(word) : null, step = (rest ?? "").replace(AROUND, "").trim();
+    if (mark && step) return { step, mark };
+  }
+  return null;
+}
+
+/** The part of a log's events that must be of steps written as a start and an end before they are offered to be read together. */
+const MOST_NAMED = 0.5;
+
+/**
+ * The steps whose start and end are two steps of their names ("Triage started", "Triage completed"), each with both
+ * names: null where they are few, or where the end does not come next in most cases (an "Order started" that begins
+ * the case and an "Order completed" that closes it are no one step).
+ */
+export function stepsNamedTwice(activities: readonly string[], traces: readonly { events: readonly { activity: number }[] }[]): Map<string, readonly [string, string]> | null {
+  const marks = activities.map(namedMark), found = new Map<string, [string | null, string | null]>();
+  marks.forEach((mark, index) => {
+    if (!mark) return;
+    const names = found.get(mark.step) ?? [null, null];
+    names[mark.mark === "start" ? 0 : 1] ??= activities[index];
+    found.set(mark.step, names);
+  });
+  const both = new Map([...found].flatMap(([step, [start, end]]) => start !== null && end !== null && !activities.includes(step) ? [[step, [start, end] as const]] : []));
+  if (!both.size) return null;
+  let events = 0, named = 0, starts = 0, next = 0;
+  for (const trace of traces) trace.events.forEach((event, at) => {
+    events++;
+    const mark = marks[event.activity];
+    if (!mark || !both.has(mark.step)) return;
+    named++;
+    if (mark.mark !== "start") return;
+    starts++;
+    const after = trace.events[at + 1] ? marks[trace.events[at + 1].activity] : null;
+    if (after?.step === mark.step && after.mark === "complete") next++;
+  });
+  return named >= MOST_NAMED * events && next >= 0.6 * starts ? both : null;
+}
+
+const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
+/** The columns a log was read by, and how each row says which end of its step it is: a lifecycle column, or the steps' names. */
+export interface TogetherColumns {
+  id: string; step: string; time: string;
+  lifecycle?: string;
+  steps?: ReadonlyMap<string, readonly [string, string]>;
+}
+
+const together = new WeakMap<File, { apart: File; text: string }>();
+/** The log a file with its steps read together came from, and what was read together in words; null for any other file. */
+export const stepsReadTogether = (file: File | null | undefined) => (file && together.get(file)) ?? null;
+
+export function togetherText({ lifecycle, steps }: Pick<TogetherColumns, "lifecycle" | "steps">): string {
+  if (!steps) return `The start and end of each step are read together: a step is one event at its end, with when it started beside it (as “${lifecycle}” had them).`;
+  const [step, [start, end]] = [...steps][0];
+  return `${steps.size === 1 ? "A step's start and end are" : `The start and end of ${steps.size} steps are`} read together: “${start}” and “${end}” are the start and the end of “${step}”.`;
+}
+
+/** The names a step's start is written under, the first the table does not have yet. */
+const START_COLUMNS = ["start_timestamp", "step start", "step start time"];
+
+/**
+ * The file with one row for each step: its end, and the time it started in a column of its own. In each case the first
+ * start of a step goes with its first end (as Timing pairs them); a start without an end stays a row, as a step
+ * begun and not yet done. `apart` is the file as it was picked, to go back to.
+ */
+export async function fileWithStepsTogether(file: File, delimiter: string, columns: TogetherColumns, apart: File): Promise<File> {
+  const named = new Map<string, readonly [string, StepMark]>();
+  for (const [step, [start, end]] of columns.steps ?? []) { named.set(start, [step, "start"]); named.set(end, [step, "complete"]); }
+  type Ends = { times: string[]; rows: number[] };
+  const steps = new Map<string, Record<StepMark, Ends>>();
+  const at = (names: readonly string[]) => ({ id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time), lifecycle: columns.lifecycle ? names.indexOf(columns.lifecycle) : -1 });
+  const read = (values: readonly string[], where: ReturnType<typeof at>): readonly [string, StepMark | null] => {
+    const step = (values[where.step] ?? "").trim();
+    return columns.steps ? named.get(step) ?? [step, null] : [step, stepMark(values[where.lifecycle] ?? "")];
+  };
+  const sample: string[] = [];
+  let row = 0;
+  await forEachPieceOf(file, (text) => {
+    const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY), where = at(csvHeaderNames(header, delimiter));
+    for (const record of records) {
+      const values = csvHeaderNames(record, delimiter), [step, mark] = read(values, where), time = (values[where.time] ?? "").trim();
+      if (mark) {
+        const key = `${(values[where.id] ?? "").trim()}\u0000${step}`;
+        let ends = steps.get(key);
+        if (!ends) steps.set(key, ends = { start: { times: [], rows: [] }, complete: { times: [], rows: [] } });
+        ends[mark].times.push(time); ends[mark].rows.push(row);
+        if (sample.length < 1000) sample.push(time);
+      }
+      row++;
+    }
+  });
+  // In the order of time, whatever order the file is in; of one time, the row written first.
+  const dayFirst = dayFirstColumn(sample), startOf = new Map<number, string>(), paired = new Set<number>();
+  const inOrder = ({ times, rows }: Ends) => times.map((text, index) => ({ text, row: rows[index], time: parseStartTime(text, dayFirst) })).sort((a, b) => a.time - b.time || a.row - b.row);
+  const pairs = [...steps.values()];
+  steps.clear();
+  await inSlices(inChunks(pairs.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const { start, complete } = pairs[index];
+      if (!start.rows.length || !complete.rows.length) continue;
+      const starts = inOrder(start);
+      let next = 0;
+      for (const end of inOrder(complete)) {
+        if (next >= starts.length) break;
+        // An end before any start left is one whose start was never written.
+        if (starts[next].time > end.time) continue;
+        startOf.set(end.row, starts[next].text); paired.add(starts[next].row); next++;
+      }
+    }
+  }));
+  row = 0;
+  const written = await fileRewrittenInPieces(file, (text) => {
+    const [header, ...records] = csvRecords(text, false, Number.POSITIVE_INFINITY), names = csvHeaderNames(header, delimiter), where = at(names);
+    const line = (values: readonly string[], start: string) => [...values.filter((_, index) => index !== where.lifecycle), start].map((value) => cell(value, delimiter)).join(delimiter);
+    const lines = [line(names, START_COLUMNS.find((name) => !names.includes(name)) ?? "begun")];
+    for (const record of records) {
+      const index = row++;
+      if (paired.has(index)) continue;
+      const values = csvHeaderNames(record, delimiter);
+      while (values.length < names.length) values.push("");
+      if (columns.steps) values[where.step] = read(values, where)[0];
+      lines.push(line(values, startOf.get(index) ?? ""));
+    }
+    return lines.join("\n") + "\n";
+  });
+  together.set(written, { apart, text: togetherText(columns) });
+  return written;
+}

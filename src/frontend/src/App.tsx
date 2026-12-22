@@ -22,7 +22,7 @@ import { CSV_PICKER_ROLES, CsvColumnPicker, ownColumnRoles, type CsvPickerRole }
 import { joinedFileChoice, type JoinedFileChoice } from "./csv-activity-join";
 import { chosenColumns, columnsChosenBefore, forgetChosenColumns, forgetLogSetup, keepLogSetup, logsLike, pickBefore, setupColumns, setupLike, type ChosenColumns } from "./log-setups";
 import { ownColumnCount } from "./lookup-join";
-import { LogColumnsLine, logExportNames, useCsvHeaderNames } from "./components/LogColumnsLine";
+import { LogColumnsLine, logColumnRoles, logExportNames, useCsvHeaderNames } from "./components/LogColumnsLine";
 import {OriginalLogQueryWorkspace} from "./components/OriginalLogQueryWorkspace";
 import { backendFetch } from "./backend-fetch";
 import {OriginalLabelSplittingWorkspace} from "./components/OriginalLabelSplittingWorkspace";
@@ -172,6 +172,8 @@ import { type VisualizationDraft } from "./visualization-explanation";
 import { lifecycleStatusState, lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
 import { LifecycleStatusNotice, LifecycleStepsNotice } from "./components/LifecycleStepsNotice";
 import { TextTimesNotice } from "./components/TextTimesNotice";
+import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
+import { fileWithStepMarks, fileWithStepsTogether, lifecycleWords, stepsReadTogether } from "./csv-step-marks";
 import {
   alignModel,
   alignDfg,
@@ -848,6 +850,13 @@ export default function App() {
           file = opened = keepLeftOutColumns(file, await fileWithReadableTimes(file, usedDelimiter ?? ",", column, rewrite.convert));
           if (!accepts()) return;
         }
+        // Round LM-C78: a step's "started" and "completed" (Beginn, Ende…) are written as the start and complete the readers know.
+        const roles = logColumnRoles(names, options), {caseColumn: id, activityColumn: step, lifecycleColumn: lifecycle} = roles;
+        const words = id && step && lifecycle ? lifecycleWords(names, rows, {id, step, lifecycle}) : null;
+        if (words) {
+          file = opened = keepLeftOutColumns(file, await fileWithStepMarks(file, usedDelimiter ?? ",", lifecycle!, words));
+          if (!accepts()) return;
+        }
       }
       if (isJsonExport(file.name) && options.miningInputFormat !== "table") {
         const classified = classifyMiningJson(activeMiningSourceText(await file.arrayBuffer()));
@@ -893,7 +902,7 @@ export default function App() {
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
-        const made = restored?.made ?? [archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
@@ -1104,8 +1113,23 @@ export default function App() {
   // A start/complete log offers one event per step; the Filters bar is
   // re-seeded so its lifecycle chips show what the notice applied.
   const stepsState = source ? lifecycleStepsState(source.lifecycles, appliedFilters) : null;
+  // Round LM-C78: a table's step written as two rows, or named as two ("Triage started", "Triage completed"), is read as
+  // one with its start beside it: the map counts it once, and Timing still knows how long it takes.
+  const canReadTogether = source?.picked && !source.sample && isDelimitedTextName(source.file.name);
+  const readStepsTogether = async (steps?: ReadonlyMap<string, readonly [string, string]>) => {
+    const open = source, tab = shownTab;
+    if (!open?.picked) return;
+    const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options);
+    const {caseColumn: id, activityColumn: step, timestampColumn: time, lifecycleColumn: lifecycle, resourceColumn} = roles;
+    if (!id || !step || !time || (!steps && !lifecycle)) return;
+    const file = keepLeftOutColumns(open.file, await fileWithStepsTogether(open.file, delimiter, {id, step, time, ...(steps ? {steps} : {lifecycle})}, open.picked));
+    if (liveSource.current !== open.source_id) return;
+    loadFile(file, undefined, undefined, {...Object.fromEntries(Object.entries(open.openOptions ?? {}).filter(([key]) => key !== "lifecycleColumn")), caseColumn: id, activityColumn: step, timestampColumn: time, ...(resourceColumn ? {resourceColumn} : {})});
+    reopenTab.current = tab;
+  };
   const applyStepFilters = (merge: boolean) => {
     if (!source) return;
+    if (merge && canReadTogether && source.lifecycles.every(name => /^(start|complete)$/i.test(name.trim()))) { void readStepsTogether(); return; }
     const filters = merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {};
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
     applyFilters(filters);
@@ -2032,6 +2056,12 @@ export default function App() {
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
       {/* Round LM-C32: the columns of a wide table that opened, chosen (it opens and filters faster with fewer). */}
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
+      {source && !mining && shownTab === "log" && stepsReadTogether(source.picked) && (
+        <StepsApartNotice text={stepsReadTogether(source.picked)!.text} onApart={() => loadFile(stepsReadTogether(source.picked)!.apart)} />
+      )}
+      {source && !mining && !filtersActive && canReadTogether && !source.lifecycles.length && ["log", "dfg", "timing"].includes(shownTab) && (
+        <StepsTogetherNotice key={`steps${cacheGeneration.current}`} data={data} onApply={(steps) => { void readStepsTogether(steps); }} />
+      )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}
       {source && wholeId && !filtersActive && !mining && <KeepWholeCases data={data} wholeId={wholeId} onKept={() => setCasesKept((count) => count + 1)} />}

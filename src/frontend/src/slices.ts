@@ -35,7 +35,7 @@ export class SlicesStopped extends Error {
 }
 
 /** Lets the browser paint and handle input before going on (a message, not a timer: no 4 ms clamp). */
-function nextTurn(): Promise<void> {
+export function nextTurn(): Promise<void> {
   if (typeof MessageChannel === "undefined") return new Promise((resolve) => setTimeout(resolve, 0));
   return new Promise((resolve) => {
     const channel = new MessageChannel();

@@ -8,6 +8,7 @@ import {utf8TableFile} from "./opened-log-file";
 import {zonedTimeText} from "./zoned-times";
 import {spanName} from "./csv-durations";
 import {looseTimeConverter, wallTime} from "./loose-times";
+import {nextTurn} from "./slices";
 
 // Round LM-C58: SAP tables write a date as eight digits ("20250422", CDHDR's UDATE) and a time as six ("134338", UTIME).
 const COMPACT_DATE = /^((?:19|20)\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
@@ -454,6 +455,8 @@ export async function forEachPieceOf(file: File, visit: (text: string) => void):
     if (!end) continue;
     take(carry.slice(0, end));
     carry = carry.slice(end);
+    // A file in memory is read without a pause of its own: the page paints and answers between the pieces.
+    await nextTurn();
   }
   take(carry);
 }

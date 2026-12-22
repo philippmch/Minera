@@ -7,7 +7,8 @@
 
 import type { MineraExport, Trace } from "./types";
 import { parseInstant } from "./log-clock";
-import { caseSpan, compareMedians, logStartSource } from "./attribute-breakdown";
+import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
+import { wholly } from "./slices";
 
 /** Names of columns that hold a team or group ("Assignment Group", "Team", "org:group", "Abteilung"). */
 const GROUP_WORDS = /group|team|department|\bdept\b|division|\bunit\b|\brole\b|queue|\btier\b|abteilung|gruppe|bereich|referat|équipe|equipo/i;
@@ -138,11 +139,12 @@ export function caseHasGroup(trace: Trace, key: string, group: string): boolean 
 export function groupWork(traces: readonly Trace[], key: string): GroupWork {
   const groups = new Map<string, { events: number; cases: number; people: Set<string>; times: number[] }>();
   const handovers = new Map<string, { from: string; to: string; times: number; cases: number; waits: number[]; caseTimes: number[] }>();
-  const source = logStartSource(traces), caseTimes: number[] = [];
+  const source = logStartSource(traces), caseTimes: number[] = [], durations: (number | null)[] = [];
   const bounceTriples = new Map<string, { path: [string, string, string]; cases: number }>();
   let total = 0, casesHanded = 0, casesWithGroup = 0, bounced = 0;
   for (const trace of traces) {
     const span = caseSpan(trace, source), caseTime = span ? (span.last - span.first) / 1000 : null;
+    durations.push(caseTime);
     if (caseTime !== null) caseTimes.push(caseTime);
     const inCase = new Set<string>(), handedInCase = new Set<string>();
     // Round LM-C51: the time each group held the case, turn by turn.
@@ -199,15 +201,23 @@ export function groupWork(traces: readonly Trace[], key: string): GroupWork {
   }
   const byName = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   const sortedTimes = Float64Array.from(caseTimes).sort();
+  // Round LM-C78: a handover's cases are not longer only because long cases are handed on more often (longerByChance).
+  const asked = [...handovers].filter(([, { caseTimes: withIt }]) => comparable(caseTimes.length, withIt.length));
+  const apart = asked.flatMap(([value, { caseTimes: withIt }]) => {
+    const compared = compareMedians(sortedTimes, Float64Array.from(withIt).sort(), true, asked.length);
+    return compared ? [{ key, value, step: null, othersMedian: compared.othersMedian }] : [];
+  });
+  const chance = wholly(longerByChance(traces, durations, apart, (events, at) => {
+    const from = at > 0 ? valueOf(events[at - 1], key) : null, to = from === null ? null : valueOf(events[at], key);
+    return to === null || from === to ? null : `${from}\u0000${to}`;
+  }));
+  const othersTime = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.othersMedian]));
   const returns = [...bounceTriples.values()].sort((a, b) => b.cases - a.cases || byName(a.path.join("\u0000"), b.path.join("\u0000"))).slice(0, GROUP_RETURNS);
   return {
     key,
     groups: [...groups.entries()].map(([name, group]) => ({ name, events: group.events, cases: group.cases, people: group.people.size, time: median(group.times) }))
       .sort((a, b) => b.events - a.events || byName(a.name, b.name)),
-    handovers: [...handovers.values()].map(({ from, to, times, cases, waits, caseTimes: withIt }) => {
-      const part = Float64Array.from(withIt).sort(), compared = compareMedians(sortedTimes, part);
-      return { from, to, times, cases, wait: median(waits), caseTime: median(withIt), othersTime: compared ? compared.othersMedian : null };
-    })
+    handovers: [...handovers].map(([id, { from, to, times, cases, waits, caseTimes: withIt }]) => ({ from, to, times, cases, wait: median(waits), caseTime: median(withIt), othersTime: othersTime.get(id) ?? null }))
       .sort((a, b) => b.times - a.times || byName(a.from, b.from) || byName(a.to, b.to)),
     total,
     casesHanded,

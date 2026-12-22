@@ -61,6 +61,15 @@ export function formatTimestamp(value: string, dateOnly = false, wholeMinutes = 
 }
 
 /**
+ * Round LM-C78: one end of a span from `value` to `other`: without its fraction of a second where the two are in
+ * different minutes ("2025-09-03 13:06:41 → 2025-09-03 15:15:24"; a workbook's times all carry one). The events of an
+ * opened case keep theirs.
+ */
+export function spanTime(value: string, other: string, dateOnly = false, wholeMinutes = false): string {
+  return formatTimestamp(value.slice(0, 16) === other.slice(0, 16) ? value : value.replace(/^(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d)\.\d+/, "$1"), dateOnly, wholeMinutes);
+}
+
+/**
  * Round LM-C36: a time written at midnight on its own clock ("2005-11-21",
  * "2005-11-21 00:00:00", "2006-07-24T00:00:00.000+02:00"). A log whose every
  * time is one records dates only (fines, hospital and ERP extracts), so the
@@ -129,8 +138,8 @@ function CaseRow({
           {numberFormat.format(trace.events.length)} {trace.events.length === 1 ? "event" : "events"}
         </span>
         <span className="case-span">
-          {formatTimestamp(first, dateOnly, wholeMinutes)}
-          {last && last !== first ? ` → ${formatTimestamp(last, dateOnly, wholeMinutes)}` : ""}
+          {spanTime(first, last, dateOnly, wholeMinutes)}
+          {last && last !== first ? ` → ${spanTime(last, first, dateOnly, wholeMinutes)}` : ""}
         </span>
         {working ? calendar !== undefined && calendar > 0 && duration !== undefined && (
           <span className="case-duration" title={`${spanWords} in working hours (${working.words}); ${formatDuration(calendar)} on the calendar`}>{shortWorking(duration, working.schedule.dayHours)}</span>
@@ -827,7 +836,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
           {(deferredQuery.trim() || pinned) && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} {(waiting ? data.trace_count : deferredQuery.trim() || pinned ? traces.length : filtered.length) === 1 ? "case" : "cases"}
           {timeSpan &&
-            ` · ${formatTimestamp(timeSpan.min, dateOnly, wholeMinutes)} — ${formatTimestamp(timeSpan.max, dateOnly, wholeMinutes)}`}
+            ` · ${spanTime(timeSpan.min, timeSpan.max, dateOnly, wholeMinutes)} — ${spanTime(timeSpan.max, timeSpan.min, dateOnly, wholeMinutes)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}
         </span>
         <CsvButton dataset={data.dataset} traces={traces} activities={activityNames} ready={load.status === "ready"} filtered={logFiltered} names={columnNames} />
