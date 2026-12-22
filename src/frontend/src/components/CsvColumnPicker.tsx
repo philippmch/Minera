@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, peopleColumn} from "../csv-column-guess";
+import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, peopleColumn, surelyStep} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
@@ -11,6 +11,8 @@ import {TextEncodingNotice} from "./TextEncodingNotice";
 import {filledDownColumns, filledDownText} from "../csv-filled-down";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
 import {numberedStepsText} from "../csv-numbered-steps";
+import {jsonCellsText} from "../csv-json-cells";
+import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
 import {dateStepColumns, fileWithMilestoneSteps, MILESTONE_ACTIVITY, MILESTONE_TIME, milestoneColumns, milestonePlan, milestoneText, stepByColumns, stepUnits, type MilestoneColumns} from "../csv-milestones";
@@ -233,7 +235,11 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       const dateTime = result ? splitDateTimeColumns(result.names, rows) : null;
       setSplit(dateTime);
       setSampleRows(rows);
-      const roles = result ? startingCsvRoles(guessedCsvRoles(result.names, rows), initial, result.names) : {};
+      // Round LM-C89: steps told in sentences go by the column that has them without their values, which is nothing else than that.
+      const told = stepTexts(file)?.column, toldAt = result && told !== undefined ? result.names.indexOf(told) : -1, others = <T,>(row: readonly T[]) => toldAt < 0 ? [...row] : row.filter((_, at) => at !== toldAt);
+      const roles = result ? startingCsvRoles(guessedCsvRoles(others(result.names), rows.map(others)), initial, result.names) : {};
+      // Unless a column says the step surely ("Operation" beside its "Details").
+      if (told && !initial && toldAt >= 0 && !(roles.activityColumn && roles.activityColumn !== stepTexts(file)!.name && surelyStep(roles.activityColumn))) roles.activityColumn = told;
       // A table whose case repeats (an order's lines) offers its date columns as steps without picking them.
       const sheet = result ? milestoneColumns(result.names, rows) : null;
       // Round LM-C71: a sheet of times of day on one date is read time by time, not as one date and time joined.
@@ -405,6 +411,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}
+    {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}
+    {stepTextsText(file) && <p className="filters-hint">{stepTextsText(file)}</p>}
     {numberedStepsText(file) && <p className="filters-hint">{numberedStepsText(file)}</p>}
     {shortened.length > 0 && <p className="miner-card-error" role="alert">{shortenedIdsText(shortened)}</p>}
     {mendedNote(file) && <p className="filters-hint">{mendedText(mendedNote(file)!)}</p>}

@@ -128,7 +128,7 @@ const ending = (step: string) => step.replace(/(?:[\s,;:=–-]+(?:for|of|on|to|b
 
 /** `tidied`, once for all texts that differ in their numbers only; "" where no word is left. */
 const tidy = new Map<string, string>();
-function stepOf(whole: string): string {
+export function stepOf(whole: string): string {
   const text = whole.length > 300 ? whole.slice(0, 300) : whole;
   // A version in an address ("/api/v2") stays as it is.
   const key = /\/v\d/.test(text) ? text : text.replace(/\d+/g, "0");

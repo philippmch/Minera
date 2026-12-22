@@ -1,6 +1,8 @@
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
 import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
+import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
+import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
@@ -183,6 +185,8 @@ import { TextTimesNotice } from "./components/TextTimesNotice";
 import { IdSpellingsNotice } from "./components/IdSpellingsNotice";
 import { fileWithIdsAlike } from "./csv-id-spellings";
 import { WrongColumnsNotice } from "./components/WrongColumnsNotice";
+import { UsualOrderNotice } from "./components/UsualOrderNotice";
+import { fileInUsualOrder } from "./csv-usual-order";
 import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileOldestFirst } from "./csv-newest-first";
@@ -816,6 +820,16 @@ export default function App() {
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
+      // Round LM-C89: the fields of a record kept as JSON in a cell ("AuditData", "payload") are columns of their own, and
+      // steps told in sentences ("Posted invoice INV-482 …") are read without the values that change in them.
+      for (const readApart of [fileWithJsonCells, fileWithStepTexts]) {
+        const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
+        if (!accepts()) return;
+        if (!apart) continue;
+        file = opened = keepLeftOutColumns(file, apart);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
       // Round LM-C60: columns of one name (Jira's "Labels, Labels, Labels") are read as one, their values joined.
       const repeated = sample === null ? null : await fileWithRepeatedColumnsJoined(file, sample, file.size > 1 << 16);
       if (!accepts()) return;
@@ -846,7 +860,7 @@ export default function App() {
           columnsAs = before.log;
           options = {...options, ...roles};
           miningOptions = {...miningOptions, ...roles};
-        } else if (before || !programLogNote(file) && !hl7Note(file) && csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")))) {
+        } else if (before || !programLogNote(file) && !hl7Note(file) && (stepTexts(file) !== undefined || csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ","))))) {
           // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
           // columns are chosen.
           const pending = sourceRequest.current;
@@ -1188,12 +1202,12 @@ export default function App() {
     reopenTab.current = tab;
   };
   // Round LM-C79: rows an export holds twice, read once; cases whose ids differ in spelling, read as one.
-  const readRewritten = async (rewrite: (file: File, delimiter: string, caseColumn: string, apart: File) => Promise<File>) => {
+  const readRewritten = async (rewrite: (file: File, delimiter: string, caseColumn: string, apart: File, roles: {activityColumn?: string; timestampColumn?: string}) => Promise<File>) => {
     const open = source, tab = shownTab;
     if (!open?.picked) return;
     const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options);
     if (!roles.caseColumn) return;
-    const file = keepLeftOutColumns(open.file, await rewrite(open.file, delimiter, roles.caseColumn, open.picked));
+    const file = keepLeftOutColumns(open.file, await rewrite(open.file, delimiter, roles.caseColumn, open.picked, roles));
     if (liveSource.current !== open.source_id) return;
     loadFile(file, undefined, undefined, {...(open.openOptions ?? {}), ...Object.fromEntries(Object.entries(roles).filter(([, name]) => name))});
     reopenTab.current = tab;
@@ -2058,6 +2072,12 @@ export default function App() {
       {source && !mining && shownTab === "log" && filledDownColumns(source.file).length > 0 && (
         <div className="lifecycle-steps-notice" role="status"><p>{filledDownText(filledDownColumns(source.file))}</p></div>
       )}
+      {source && !mining && shownTab === "log" && jsonCellsText(source.file) && (
+        <div className="lifecycle-steps-notice" role="status"><p>{jsonCellsText(source.file)}</p></div>
+      )}
+      {source && !mining && shownTab === "log" && stepTexts(source.file) && source.options?.activityColumn === stepTexts(source.file)!.column && (
+        <div className="lifecycle-steps-notice" role="status"><p>{stepTextsText(source.file)}</p></div>
+      )}
       {source && !mining && shownTab === "log" && numberedStepsText(source.file) && (
         <div className="lifecycle-steps-notice" role="status"><p>{numberedStepsText(source.file)}</p></div>
       )}
@@ -2181,6 +2201,9 @@ export default function App() {
       )}
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} />
+      )}
+      {source && !mining && !filtersActive && canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg"].includes(shownTab) && (
+        <UsualOrderNotice key={`order${cacheGeneration.current}`} data={data} onApply={() => { void readRewritten((file, delimiter, column, apart, roles) => fileInUsualOrder(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />
       )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}

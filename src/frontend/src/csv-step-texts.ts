@@ -1,0 +1,97 @@
+// Round LM-C89: steps told in sentences.
+//
+// A robot's log, a shop's order notes and many systems' histories exported as
+// a table say each step in a text with its values in it: "Posted invoice
+// INV-482 amount 310.50 EUR", "Assigned to Anna Berg". Read as they stand
+// nearly every row was a step of its own, so there was no map, or the column
+// beside it (the computer's name) was taken for the step. A program's own log
+// file has been read without such values since round LM-C79; the texts of a
+// table are now too, in a column beside the texts, which stay as they are.
+import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
+import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { mergedSteps, stepOf } from "./program-log";
+
+const TEXT_NAME = /(?:^|[^a-z])(?:message|msg|note|notes|text|log|entry|description|desc|details?|event|activity|action|meldung|nachricht|notiz|beschreibung|ereignis|aktivitat|aktion|mensaje|descripcion|libelle|evenement|bericht|omschrijving)(?:$|[^a-z])/;
+const plain = (name: string) => name.normalize("NFD").replace(/\p{M}/gu, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+/** Different texts from which on they are read without their values, and how many steps may be left. */
+const MANY_TEXTS = 40, MOST_STEPS = 60;
+const SAMPLE_ROWS = 400;
+
+export interface StepTexts { index: number; name: string; column: string; /** The column of what the texts are about ("SHOP-224"), where most name one. */ about?: string; texts: number; steps: number; /** A text and the step it is read as. */ example: [string, string] }
+
+/** Whether a column's texts are sentences that differ in the values they name, not names, codes or free comments. */
+function tellsSteps(name: string, values: readonly string[]): boolean {
+  if (!TEXT_NAME.test(plain(name)) || values.length < 20) return false;
+  const texts = new Set(values);
+  if (texts.size < Math.min(MANY_TEXTS, values.length * 0.2) || values.filter((value) => /\p{L}{2,}\s+\S/u.test(value) && value.length <= 300 && !/\n/.test(value)).length < values.length * 0.6) return false;
+  const steps = stepsOf(texts), counts = new Map<string, number>();
+  for (const value of values) { const step = steps(value); counts.set(step, (counts.get(step) ?? 0) + 1); }
+  // What is left must come back: comments people write do not.
+  const again = [...counts.values()].filter((count) => count >= 3).reduce((sum, count) => sum + count, 0);
+  return counts.size >= 2 && counts.size <= MOST_STEPS && counts.size * 3 <= texts.size && again >= values.length * 0.8;
+}
+
+/** Each text without its changing values, learned from `texts`; as it is where nothing would be left. */
+function stepsOf(texts: Iterable<string>): (text: string) => string {
+  const merged = mergedSteps([...texts].map((text) => stepOf(text.trim())).filter(Boolean));
+  // The number a text begins with ("SHOP-224: fix typo") leaves nothing behind.
+  return (text) => { const step = stepOf(text.trim()); return ((step && merged(step).step) || text.trim()).replace(/^…[\s:;,.\-–]*(?=\p{L}{2})/u, ""); };
+}
+
+/** Ids a text can name: "SHOP-224", "#4711", "order 4711". The words before a number that measure something name none. */
+const NAMED = /\b([A-Z][A-Z\d]{1,9})-(\d+)\b|(\p{L}{3,})\s*(?:(?:no|nr|number|id)\.?\s*)?[#:]?\s*(\d{3,})\b/gu;
+/** What the texts are about: the id most of them name, each of several texts; null where they name none. */
+export function aboutTexts(texts: readonly string[]): ((text: string) => string) | null {
+  const named = (text: string) => [...text.matchAll(NAMED)].map((match) => match[1] ? { kind: match[1], id: match[0] } : { kind: match[3].toLowerCase(), id: match[4] });
+  const kinds = new Map<string, string[]>();
+  for (const text of texts) for (const [kind, id] of new Map(named(text).reverse().map(({ kind, id }) => [kind, id]))) kinds.set(kind, [...kinds.get(kind) ?? [], id]);
+  const [best] = [...kinds].filter(([, ids]) => ids.length >= texts.length * 0.6 && new Set(ids).size > 2 && new Set(ids).size <= ids.length * 0.6).sort((a, b) => b[1].length - a[1].length);
+  return best ? (text) => named(text).find(({ kind }) => kind === best[0])?.id ?? "" : null;
+}
+
+const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
+const read = new WeakMap<File, StepTexts>();
+export function keepStepTexts(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
+/** The column of steps made from a file's texts, and the column of the texts. */
+export const stepTexts = (file: File | null | undefined): StepTexts | undefined => file ? read.get(file) : undefined;
+
+/** The table with a column of its texts' steps beside them, or null for one whose texts are steps as they are. */
+export async function fileWithStepTexts(file: File, sample: string, truncated: boolean): Promise<File | null> {
+  const header = csvHeaderLine(sample);
+  if (!header) return null;
+  const lines = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
+  const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter));
+  const index = names.findIndex((name, at) => tellsSteps(name, rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)));
+  if (index < 0) return null;
+  // Every text decides what changes: a value may come back on the first rows only.
+  const texts = new Set<string>();
+  await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[index] ?? "").trim()); });
+  texts.delete("");
+  const steps = stepsOf(texts), kinds = new Set([...texts].map(steps));
+  if (kinds.size > Math.max(MOST_STEPS * 2, 2) || kinds.size * 3 > texts.size) return null;
+  let column = `${names[index].trim()} (step)`;
+  for (let n = 2; names.includes(column); n++) column = `${names[index].trim()} (step ${n})`;
+  const about = aboutTexts(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
+  let aboutColumn = `${names[index].trim()} (id)`;
+  for (let n = 2; names.includes(aboutColumn); n++) aboutColumn = `${names[index].trim()} (id ${n})`;
+  const changed = [...texts].find((text) => steps(text) !== text);
+  if (changed === undefined) return null;
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
+    const values = csvHeaderNames(record, delimiter);
+    if (row > 0 && values.length === 1) return record;
+    while (values.length <= index) values.push("");
+    values.splice(index + 1, 0, row === 0 ? column : values[index].trim() ? steps(values[index]) : "", ...(about ? [row === 0 ? aboutColumn : about(values[index])] : []));
+    return values.map((value) => cell(value, delimiter)).join(delimiter);
+  }).join("\n") + "\n");
+  read.set(written, { index, name: names[index].trim(), column, ...(about ? { about: aboutColumn } : {}), texts: texts.size, steps: kinds.size, example: [changed, steps(changed)] });
+  return written;
+}
+
+/** What is said of a table read so, or null. */
+export function stepTextsText(file: File | null | undefined): string | null {
+  const found = stepTexts(file);
+  if (!found) return null;
+  const short = (text: string) => text.length > 90 ? `${text.slice(0, 89)}…` : text;
+  return `The ${found.texts.toLocaleString("en-US")} different texts in “${found.name}” say ${found.steps} kind${found.steps === 1 ? "" : "s"} of step with changing values in them. “${found.column}” holds them without the values: “${short(found.example[0])}” is “${short(found.example[1])}”.${found.about ? ` “${found.about}” holds the number most of them name.` : ""}`;
+}

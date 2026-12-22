@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MM (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MN (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17724,6 +17724,44 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C89, the import/filter/statistics/export line after LM-C88: 18 exports no round had tried (a
+Purview audit log, UiPath's robots, Okta, PagerDuty, Kibana, a carrier's tracking list, Business Central,
+WooCommerce, Freshdesk, FHIR, Toggl, permits by day, commits, runs and jobs of a build server, a repair
+shop) and the figures of one of them counted again outside the app. Frontend only.
+
+- **Records kept as JSON in a cell** (`csv-json-cells.ts`): an audit log's "AuditData", an event store's
+  "payload". Each field is a column of its own in place of the record, under its own name where no other
+  column has it; a field that says what a column says already is left out; at most 40 a column, the most
+  often filled. The document or order an event is about was in there, so no case could be picked.
+- **Steps told in sentences** (`csv-step-texts.ts`): "Posted invoice INV-482 amount 310.50 EUR". Nearly
+  every row was a step of its own, or the computer's name was taken for the step. A column beside the texts
+  holds them without their values (`stepOf` and `mergedSteps` of `program-log.ts`), and one more the id most
+  of them name, if it comes back ("SHOP-224" of a list of commits, which so has cases). Only for a text
+  column with many different texts of few kinds. Of 106 older sample tables only the list of commits is read so.
+- **Steps of one day in no order** (`csv-usual-order.ts`, `UsualOrderNotice.tsx`): a table that keeps days
+  only opened with its rows' order, unsaid (400 permits of four steps: 23 variants where there is one). Cases
+  with the steps on different days tell which usually comes first; where those on one day go against that
+  well beyond what cases do for real, a notice says so and one click puts them in that order, another goes
+  back. A day on which a case has a step twice is left as it is.
+- **A list of runs beside a list of jobs** (`lookup-join.ts`): long numbers under an id's name that 95% of
+  the events share join two tables though their columns are named otherwise ("run_id", "databaseId").
+- **FHIR bundles and Freshdesk's activities** (`json-care.ts`, `json-feeds.ts`): cases are stays or visits
+  (patients where none is named), steps admission, discharge, procedures, reports, prescriptions.
+- **Guesses and dates**: "runner_name" and "Hostname" are no steps, a log's "message" is; officers are
+  people; an address under an id's name is the case where nothing else comes back; "5-May-25" beside a time
+  is joined with it (a tracking list opened without any durations).
+- **Figures**: of the repair shop's 3,000 cases, cases, events, variants, medians, step times, waits and
+  handovers agree with pandas, and so do the CSV downloads of the whole log, of one region and of that
+  region's cases of 3 to 4 days (ids, rows and the sum of the costs).
+
+Tests: `usability-lmc89.test.ts`. The guesses of 105 sample tables were compared before and after: only
+those of this round changed. No C++ change, so no native tests and no fixture replay.
+
+LM-C90 ideas: reading JSON cells takes 12 s for 500,000 rows (two passes, each parses every record); a
+table of runs alone opens with its three branches as cases though each row is a run; views in SQL dumps;
+bupaR logs still need the click on "Count each step once"; XES logs with days only get no offer to order
+their steps.
 
 Round LM-C88, the import/filter/statistics/export line after LM-C87: exports of tools no round had
 tried (Moodle, a Celonis activity table, bupaR, Disco, a call centre, a hospital's workbook, Greenhouse,

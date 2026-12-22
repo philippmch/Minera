@@ -19,6 +19,8 @@ import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
 import { fileWithoutPadding } from "./csv-padded";
 import { keepRowOrder } from "./csv-row-order";
 import { keepNumberedSteps } from "./csv-numbered-steps";
+import { keepJsonCells } from "./csv-json-cells";
+import { keepStepTexts } from "./csv-step-texts";
 import { keepMended } from "./csv-mended";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
@@ -574,6 +576,8 @@ export function keepSourceNotes(from: File, to: File): File {
   if (sheets) workbookNotes.set(to, sheets);
   keepJsonTableNote(from, to);
   keepNumberedSteps(from, to);
+  keepJsonCells(from, to);
+  keepStepTexts(from, to);
   return to;
 }
 
@@ -594,6 +598,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepRowOrder(from, to);
   // Round LM-C82: and the numbered steps read as rows.
   keepNumberedSteps(from, to);
+  keepJsonCells(from, to);
+  keepStepTexts(from, to);
   // Round LM-C86: and the separators read as part of a text.
   keepMended(from, to);
   // Round LM-C64: and the amounts read as numbers.

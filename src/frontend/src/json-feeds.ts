@@ -7,6 +7,7 @@
 // column of nested JSON and no step at all. Each is known by its own keys and
 // read into records with a case, a step, a time and who did it.
 
+import { careFeeds } from "./json-care";
 import { forgeFeeds } from "./json-forges";
 import { capital, count, inner, inWords, isObject, known, listed, most, objects, under, word, type Json, type JsonFeed, type JsonObject } from "./json-values";
 
@@ -118,6 +119,23 @@ function zendesk(value: Json): JsonFeed | null {
   return { records, plain: found.path, text: `Read as Zendesk's ticket audits: a case is a ticket (${new Set(records.map((record) => record.case_id)).size.toLocaleString("en-US")} of them), its steps are each status it was given and each comment.${others ? ` ${capital(count(others, "change"))} of other fields (${listed([...left].sort((a, b) => b[1] - a[1]).map(([name]) => name))}) ${others === 1 ? "is" : "are"} left out.` : ""}` };
 }
 
+/** Round LM-C89: Freshdesk's export of ticket activities: when each ticket came in, its statuses, who it was given to and the notes on it. */
+function freshdesk(value: Json): JsonFeed | null {
+  const found = under(value, "activities_data");
+  if (!found || !most(found.items, (item) => "ticket_id" in item && typeof item.performed_at === "string" && isObject(item.activity))) return null;
+  // "16-05-2025 06:48:44 +0000": the day first.
+  const time = (text: string) => text.replace(/^(\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d:\d\d) ?([+-]\d\d):?(\d\d)$/, "$3-$2-$1T$4$5:$6"), records: JsonObject[] = [];
+  let left = 0;
+  for (const item of found.items) {
+    const said = item.activity as JsonObject, status = word(said.status), agent = word(said.agent);
+    const steps = said.new_ticket ? ["Created"] : [...(status ? [status] : []), ...(agent && !/^none$/i.test(agent) ? ["Assigned"] : []), ...(isObject(said.note) ? ["Note or reply"] : [])];
+    if (!steps.length) left++;
+    for (const activity of steps) records.push(known({ case_id: word(item.ticket_id), activity, timestamp: time(word(item.performed_at)), resource: agent || word(item.performer_id) || word(item.performer_type), group: word(said.group), priority: word(said.priority) }));
+  }
+  if (!records.length) return null;
+  return { records, plain: found.path, text: `Read as Freshdesk's ticket activities: a case is a ticket (${new Set(records.map((record) => record.case_id)).size.toLocaleString("en-US")} of them), its steps are when it came in, each status it was given, who it was assigned to and each note or reply.${left ? ` ${capital(count(left, "other change"))} (tags, automations) ${left === 1 ? "is" : "are"} left out.` : ""}` };
+}
+
 /** Nanoseconds since 1970, written as a text because no number of JSON holds them, as ISO in microseconds. */
 function nanoTime(value: Json | undefined): string {
   const digits = word(value);
@@ -206,7 +224,7 @@ function inOrder(records: readonly JsonObject[], ordered = false): JsonObject[] 
 
 /** What a parsed document says when it is one of these systems'; null for any other. */
 export function jsonFeed(value: unknown): JsonFeed | null {
-  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, ...forgeFeeds]) {
+  for (const read of [jira, trello, stripe, kubernetes, zendesk, openTelemetry, zipkin, cloudTrail, freshdesk, ...careFeeds, ...forgeFeeds]) {
     const feed = read(value as Json);
     if (feed) return { ...feed, records: inOrder(feed.records, feed.ordered) };
   }

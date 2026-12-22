@@ -250,7 +250,9 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
           const named = !ownId && namesTheKey(column.name, table.names[key], table.name);
           // Plain numbers match by chance (an order number against a product number): only under a name that says so,
           // or a case table's (cases.csv, "Case number") numbers against the case column.
-          if (!named && numeric && !(column.name === caseColumn && CASE_TABLE.test(`${plain(table.name)} ${plain(table.names[key])}`))) return;
+          // Round LM-C89: or long ones that nearly all of the events' rows share ("run_id" of jobs.csv and the "databaseId" of runs.csv).
+          const long = () => /(id|key|nr|no|number|ref)$/i.test(column.name.trim()) && filled.every((value) => /^\d{7,}$/.test(value)) && new Set(filled).size >= 10 && filled.filter((value) => ids.has(value)).length >= filled.length * 0.95;
+          if (!named && numeric && !(column.name === caseColumn && CASE_TABLE.test(`${plain(table.name)} ${plain(table.names[key])}`)) && !long()) return;
           let hits = 0;
           const distinct = new Set<string>();
           for (const value of filled) if (ids.has(value)) { hits += 1; distinct.add(value); }
