@@ -99,7 +99,7 @@ export const tiedHeader = (label: string) => `${label} waiting there on an avera
  */
 export function* tiedUpSlices(table: FlatCases, amount: ChosenAmount | null): Slices<TiedUp | null> {
   const span = flatSpan(table);
-  if (!amount || !span || span[1] <= span[0]) return null;
+  if (!amount || amount.difference || !span || span[1] <= span[0]) return null;
   const { offsets, ends, steps, starts, names, ids } = table, { values } = amount, length = span[1] - span[0], count = names.length;
   // Round LM-C96: what is left of money in and out ties nothing up where it is as often below nothing.
   let above = 0, below = 0;

@@ -3296,3 +3296,12 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .timing-standing-cases ul { margin: 6px 0; padding-left: 18px; columns: 2 260px; }
 .work-over-time .amount-pick { margin: 14px 0 10px; }
 .map-working .amount-pick { display: inline-block; }
+/* Round LM-C97: the cases behind a path or a step, on the map's card. */
+.map-cases { margin-top: 8px; font-size: 12px; }
+.map-cases .btn-ghost { font-size: 11px; padding: 3px 8px; }
+.map-cases ol { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px 12px; }
+.map-cases li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; font-variant-numeric: tabular-nums; }
+.map-cases li > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.map-cases li > :not(:first-child) { text-align: right; white-space: nowrap; }
+.step-span-order { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.step-span-order .work-period-on { border-color: var(--accent); color: var(--accent); font-weight: 600; }

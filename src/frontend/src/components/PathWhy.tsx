@@ -19,6 +19,8 @@ export interface MapCases {
   data: MineraExport;
   /** The first and last time (ms) of the log as opened, so a filtered view reads its ends against the whole log. */
   logSpan?: readonly [number, number] | null;
+  /** Round LM-C97: the activities the map leaves off, its paths running through them. */
+  hidden?: ReadonlySet<number>;
 }
 
 const percent = (part: number, whole: number) => {

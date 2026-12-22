@@ -17848,6 +17848,33 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C97, the import/filter/statistics/export line after LM-C96: the cases behind the map, sides written in an
+amount, planned beside actual. Frontend only.
+
+- **The cases on the map's card** (`map-cases.ts`, `MapCaseList.tsx`): "Show the cases" on a path or a step lists which
+  cases go that way, the longest wait or the largest amount first, each opening in the Event log, with what they are worth
+  together, and all of them to copy or as an Excel sheet. The times are those of the card (working hours, step starts,
+  paths past hidden steps); on a path from the start or to the end it is the whole case's.
+- **Sides written with the amount** (`csv-amounts.ts`, `seeSide`): "1,204.00 Dr" and "50.00(Cr)" (Indian statements), "54.20CR"
+  beside bare debits (American ones), "1.204,00 S" and "50,00 H" are numbers now; the side goes to a column of its own,
+  "Amount Dr/Cr", which `case-amounts.ts` reads for that amount alone. A balance is above or below nothing instead. "4.5 Cr"
+  without a "Dr" anywhere stays 45 million, "12C" a seat.
+- **Planned beside actual** (`differences`, `againstPlan` in `case-amounts.ts`): budget and cost, ordered and invoiced,
+  claimed, approved and paid, told by their names in several languages, get "Cost less Budget" to add up on every view, over
+  the cases that have both. The Event log and the report say how far apart they are and in how many cases it is more. It is
+  never picked by itself, and ties nothing up.
+- **Shares** of a total are left out where parts are below nothing.
+- **Column guesses**: a "Loan Account No" is a case and no longer split at pauses; a ledger's "Vorgang" ("Zahlung verbucht")
+  beside its "Beleg" is the step.
+
+Tests: `usability-lmc97.test.ts`. The totals of five generated exports (loan accounts, a card statement, a German ledger,
+project budgets, purchase orders) equal the files added up in Python, and the five were walked in the browser. On 150,000
+cases the list takes 0.3 s, no piece longer than 17 ms; 600,000 rows with sides are rewritten in 3.5 s. No C++ change, so no
+native tests and no fixture replay.
+
+LM-C98 ideas: gathered lines (LM-C91) as steps or cases of their own; views in SQL dumps; the difference in percent, so
+that a small order 80% over stands out; the case list on the paths table and in the variants panel; try more real files.
+
 Round LM-C96, the import/filter/statistics/export line after LM-C95: amounts written short, and money that comes in and
 goes out. Frontend only.
 

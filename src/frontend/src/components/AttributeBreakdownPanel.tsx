@@ -11,7 +11,7 @@ import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
-import { amountFigures, amountReading, amountsOfLogSlices, amountText, amountValues, otherSide } from "../case-amounts";
+import { againstPlan, againstWords, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
 import { caseEndingSlices, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
@@ -98,6 +98,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const wholeWorth = useMemo(() => { // A log of several currencies has no total to be a share of.
     const column = amount && (wholeAmounts?.currencies.length ?? 0) < 2 && wholeAmounts?.columns.find((item) => item.id === amount.id); return column ? amountFigures(amountValues(column, amount)) : null; }, [wholeAmounts, amount?.id, amount?.how, amount?.step]);
   const besides = useMemo(() => amounts && amount ? otherSide(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
+  // Round LM-C97: what was planned beside what it came to.
+  const plan = useMemo(() => amounts && amount ? againstPlan(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
   const breakdowns = counted ?? NO_BREAKDOWNS;
   const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
   const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
@@ -327,7 +329,9 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
         <div className="attribute-breakdown-worth">
           {showWorth && <p>{amount!.label}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{amountText(worth.total)}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
             {worth.cases > 1 && <>, typically {amountText(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountText(worth.mean)}` : ""}</>}
-            {wholeWorth && wholeWorth.total > 0 && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
+            {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
+          {showWorth && plan && <p>{plan.cases < total ? `For the ${count(plan.cases)} case${plan.cases === 1 ? "" : "s"} with both, ` : ""}{plan.names.actual} comes to <strong>{amountText(plan.actual)}</strong> against {amountText(plan.planned)} of {plan.names.planned}: <strong>{againstWords(plan)}</strong>. It is more in {count(plan.more)} case{plan.more === 1 ? "" : "s"} and less in {count(plan.less)}.
+            {amount!.id !== plan.id && <>{" "}<button type="button" className="link-button" onClick={() => pickAmount({ ids: [plan.id], how: "last" })}>Add up the difference</button></>}</p>}
           <AmountSelect amounts={amounts} amount={amount} />
         </div>
       )}
@@ -454,7 +458,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
                   <td className="num">{count(row.events)}</td>
                   <td className="num">{duration(row.median)}</td>
                   <td className="num">{duration(row.mean)}</td>
-                  {showWorth && <td className="num" title={row.amount?.cases ? `${share(row.amount.total, worth.total)} of the ${amount!.label} of all these cases; an average of ${amountText(row.amount.total / row.amount.cases)} a case` : "None of these cases has one"}>{row.amount?.cases ? amountText(row.amount.total) : "–"}</td>}
+                  {showWorth && <td className="num" title={row.amount?.cases ? `${amountShare(row.amount.total, worth.total) === null ? "" : `${share(row.amount.total, worth.total)} of the ${amount!.label} of all these cases; `}an average of ${amountText(row.amount.total / row.amount.cases)} a case` : "None of these cases has one"}>{row.amount?.cases ? amountText(row.amount.total) : "–"}</td>}
                   {stepName !== null && <><td className="num">{duration(row.before ?? null)}</td><td className="num">{duration(row.after ?? null)}</td></>}
                   {filterable && (
                     <td className="attribute-breakdown-actions">

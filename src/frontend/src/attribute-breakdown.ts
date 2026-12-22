@@ -5,7 +5,7 @@
 // log now lists each column's values with their cases, share, events and
 // typical duration; numbers with many values are put in five bands; each value
 // keeps or leaves out its cases in one click.
-import { amountCell } from "./amount-text";
+import { amountCell, amountShare } from "./amount-text";
 import { errorsAmong } from "./chance";
 import { lookalikeSteps } from "./step-names";
 import { clockWall, eventInstants, logClock, type LogClock } from "./log-clock";
@@ -1345,7 +1345,7 @@ export function breakdownTable(entry: AttributeBreakdown, totalCases: number, st
       return [row.label, row.cases, totalCases > 0 ? row.cases / totalCases : null,
         ...(whole ? [all, all !== null && whole.cases > 0 ? all / whole.cases : null] : []),
         row.events, hoursOf(row.median), hoursOf(row.mean),
-        ...(amount ? row.amount?.cases ? [amountCell(row.amount.total), amount.total > 0 ? row.amount.total / amount.total : null, amountCell(row.amount.total / row.amount.cases)] : [null, null, null] : []),
+        ...(amount ? row.amount?.cases ? [amountCell(row.amount.total), amountShare(row.amount.total, amount.total), amountCell(row.amount.total / row.amount.cases)] : [null, null, null] : []),
         ...(step !== null ? [hoursOf(row.before ?? null), hoursOf(row.after ?? null)] : [])];
     }),
   };

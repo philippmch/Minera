@@ -7,7 +7,8 @@
 // name says it is an amount, or the one picked.
 
 import { useSyncExternalStore } from "react";
-export { amountCell, amountShort, amountText } from "./amount-text";
+import { amountText } from "./amount-text";
+export { amountCell, amountShare, amountShort, amountText } from "./amount-text";
 import { restatesDuration } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -48,7 +49,12 @@ export interface AmountColumn {
   running?: boolean;
   /** Where the number differs along the way and several steps carry one. */
   steps?: AmountSteps;
+  /** Round LM-C97: a difference of two of the others, each case's actual amount less what was planned; NaN where one is missing. */
+  against?: PlannedActual;
 }
+
+/** What was planned (budgeted, ordered, asked for) of each case, and what it came to. */
+export interface PlannedActual { ids: { planned: string; actual: string }; names: { planned: string; actual: string }; planned: Float64Array; actual: Float64Array; }
 
 export interface CaseAmounts {
   /** Amounts of money first, then quantities, then the other numbers. */
@@ -57,7 +63,7 @@ export interface CaseAmounts {
   currencies: readonly string[];
 }
 
-export interface ChosenAmount { id: string; how: AmountHow; label: string; values: Float64Array; /** Only what this step carries. */ step?: string; }
+export interface ChosenAmount { id: string; how: AmountHow; label: string; values: Float64Array; /** Only what this step carries. */ step?: string; /** Actual less planned: not a sum of money anywhere. */ difference?: boolean; }
 
 /** What some cases come to: `cases` of them carry the amount. */
 export interface AmountFigures { cases: number; total: number; median: number; mean: number; }
@@ -92,7 +98,7 @@ const SIDE_WORDS: readonly (readonly [string, string])[] = [
 ];
 /** A column beside the amount that says which side it is on: SAP's S and H, a bank's CRDT and DBIT. */
 const SIDE_VALUES: readonly (readonly [string, string])[] = [
-  ["s", "h"], ["d", "c"], ["dr", "cr"], ["debit", "credit"], ["soll", "haben"], ["crdt", "dbit"], ["in", "out"], ["incoming", "outgoing"], ["income", "expense"], ["einnahme", "ausgabe"], ["eingang", "ausgang"], ["+", "-"],
+  ["s", "h"], ["d", "c"], ["dr", "cr"], ["db", "cr"], ["debit", "credit"], ["soll", "haben"], ["crdt", "dbit"], ["in", "out"], ["incoming", "outgoing"], ["income", "expense"], ["einnahme", "ausgabe"], ["eingang", "ausgang"], ["+", "-"],
 ];
 /** From this share of a column's numbers on is a sign a side, and not a slip; and from this share of the larger side on is their sum mostly what cancels out. */
 const A_SIDE = 0.01, OPPOSED = 0.5;
@@ -100,6 +106,48 @@ const A_SIDE = 0.01, OPPOSED = 0.5;
 const NEAR = 0.2;
 /** Steps whose amounts can be picked one by one, at most. */
 const MOST_STEPS = 40;
+
+/**
+ * Round LM-C97: what an amount's name says of how far along it is: asked for, estimated or budgeted, agreed on or ordered,
+ * and what it came to. Two amounts of the same thing at two of these are compared: what was planned and what came of it.
+ */
+const STAGES: readonly RegExp[] = [
+  /^(?:requested|claimed|asked|applied|beantragt\p{L}*|gefordert\p{L}*|demandé|solicitado|aangevraagd)$/u,
+  /^(?:planned|plan|budget|budgeted|estimated|estimate|expected|forecast|forecasted|quoted|quote|soll|geplant\p{L}*|geschätzt\p{L}*|erwartet\p{L}*|angebots|prévu|estimé|previsto|estimado|presupuesto|begroot|gepland|geraamd)$/u,
+  /^(?:approved|granted|authori[sz]ed|contracted|contract|agreed|ordered|order|po|bestell|bestellt\p{L}*|auftrags|genehmigt\p{L}*|bewilligt\p{L}*|commandé|aprobado|pedido|goedgekeurd|besteld)$/u,
+  /^(?:actual|actuals|real|final|invoiced|invoice|billed|spent|paid|settled|delivered|received|ist|tatsächlich\p{L}*|rechnungs|berechnet\p{L}*|bezahlt\p{L}*|gezahlt\p{L}*|geliefert\p{L}*|réel|facturé|payé|facturado|pagado|gefactureerd|betaald|werkelijk\p{L}*)$/u,
+];
+/** "Istkosten", "Bestellwert": the stage and the thing in one word. */
+const STAGE_COMPOUND = /^(plan|soll|ist|budget|bestell|auftrags|angebots|rechnungs)(\p{L}{4,})$/u;
+/** Words that say no more than that it is an amount, or of what currency: "Order value" and "Invoiced amount (EUR)" are of the same thing. */
+const PLAIN_AMOUNT = /^(?:amounts?|amt|values?|costs?|totals?|sum|price|spend|expenses?|budget|betrag|wert|kosten|summe|preis|aufwand|montant|coûts?|importe|valor|costes?|costos?|bedrag|hours|stunden|quantity|qty|menge|units|net|gross|netto|brutto|in|eur|usd|gbp|chf|inr|k|of|the)$/u;
+/** An amount without a stage that is what was spent: "Cost" beside "Budget". */
+const SPENT = /^(?:amounts?|costs?|spend|expenses?|kosten|aufwand|coûts?|costes?|costos?|hours|stunden)$/u;
+
+/** How far along an amount is (-1 where its name does not say) and what it is of. */
+function stageOf(label: string): { stage: number; thing: string; spent: boolean } {
+  const words = wordsOf(label).flatMap((word) => { const parts = STAGE_COMPOUND.exec(word); return parts ? [parts[1], parts[2]] : [word]; });
+  const stage = words.reduce((found, word) => found >= 0 ? found : STAGES.findIndex((stage) => stage.test(word)), -1);
+  return { stage, thing: words.filter((word) => !PLAIN_AMOUNT.test(word) && !STAGES.some((stage) => stage.test(word))).sort().join(" "), spent: words.some((word) => SPENT.test(word)) };
+}
+
+/** At most this many differences are offered. */
+const DIFFERENCES = 3;
+/** Each amount against the one before it: "Cost less Budget", "Paid less Approved" and "Approved less Claimed". */
+function differences(found: readonly { column: AmountColumn; kind: Kind }[]): { column: AmountColumn; kind: Kind }[] {
+  const named = found.filter(({ column, kind }) => kind > 0 && !column.running && !column.id.includes("|")).map((item) => ({ ...item, ...stageOf(item.column.label) })), out: { column: AmountColumn; kind: Kind }[] = [];
+  for (const { column: planned, kind, stage, thing } of named) {
+    if (stage < 0) continue;
+    const same = named.filter((other) => other.column !== planned && other.kind === kind && other.thing === thing);
+    const next = same.filter((other) => other.stage > stage).sort((a, b) => a.stage - b.stage)[0] ?? (stage === 1 ? same.find((other) => other.stage < 0 && other.spent) : undefined);
+    if (!next || out.length === DIFFERENCES) continue;
+    const actual = next.column, before = amountValues(planned, { how: planned.likely ?? "last" }), after = amountValues(actual, { how: actual.likely ?? "last" });
+    const last = after.map((value, index) => { const less = value - before[index]; return Math.abs(less) < 1e-9 * Math.abs(value) ? 0 : less; });
+    if (!last.some((value) => value)) continue;
+    out.push({ kind, column: { id: `less:${actual.id}|${planned.id}`, label: `${actual.label} less ${planned.label}`, last, added: null, likely: null, against: { ids: { planned: planned.id, actual: actual.id }, names: { planned: planned.label, actual: actual.label }, planned: before, actual: after } } });
+  }
+  return out;
+}
 
 type Kind = 0 | 1 | 2;
 /** 2 for money, 1 for a quantity, 0 for another number; null for one that names something or cannot be added up. */
@@ -114,6 +162,9 @@ export function amountKind(label: string): Kind | null {
   if (words.some((word) => QUANTITY.test(word))) return 1;
   return words.some((word) => NAMES.test(word)) ? null : 0;
 }
+
+/** Round LM-C97: the column csv-amounts.ts keeps an amount's side in, where the file wrote it behind the number: "Amount Dr/Cr". */
+export const SIDE_COLUMN = /^(.+) (?:dr|db|debit|d|s|soll)\/(?:cr|credit|c|h|haben)$/iu;
 
 const filled = (value: string | null | undefined): value is string => value !== null && value !== undefined && value !== "";
 
@@ -178,10 +229,13 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // A case's own amount before the same one on its events.
     .filter(([, column]) => column.level === "case" || !seen.has(`case:${column.key}`)).map(([, column]) => column);
   // Which side an amount is on, where another column says so and the amounts themselves have no sign.
-  const side = [...words.values()].flatMap((column) => {
+  const allSides = [...words.values()].flatMap((column) => {
     const pair = column?.level === "event" ? SIDE_VALUES.find((pair) => [...column.values.keys()].every((value) => pair.includes(value))) : undefined;
     return column && pair ? [{ key: column.key, pair, names: pair.map((value) => column.values.get(value) ?? value.toUpperCase()) }] : [];
-  })[0];
+  });
+  // Round LM-C97: "Amount Dr/Cr" is the side of "Amount" alone (csv-amounts.ts); a balance has its sign.
+  const ofColumn = new Map(allSides.flatMap((side) => { const own = SIDE_COLUMN.exec(side.key)?.[1]; return own && numbers.some((column) => column.key === own) ? [[own, side] as const] : []; }));
+  const sideFor = (key: string) => wordsOf(key).some((word) => RUNNING.test(word)) ? undefined : ofColumn.get(key) ?? allSides.find((side) => ![...ofColumn.values()].includes(side));
   const sources: Source[] = [], paired = new Set<Seen>();
   for (const [first, second] of sidePairs(numbers)) {
     // One of the two on each row (or a nothing): a revenue beside its cost is two amounts.
@@ -198,6 +252,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   for (const column of numbers) {
     if (paired.has(column)) continue;
     const { level, key, kind } = column, label = labelOf(key), plain: Source = { id: `${level}:${key}`, level, key, kind, words: wordsOf(key), read: (cells) => numberIn(cells[key]) };
+    const side = sideFor(key);
     if (!side || level !== "event" || !kind || sampled.some((cells) => numberIn(cells[key]) < 0)) { sources.push(plain); continue; }
     sources.push({ ...plain, read: (cells) => { const value = numberIn(cells[key]); return value && cells[side.key]?.trim().toLowerCase() === side.pair[1] ? -value : value; },
       names: sideNames(label, side.names[0], side.names[1]) });
@@ -276,7 +331,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
   });
   // Of the amounts, the one that most cases carry: the invoice before the reminder fee.
   const carried = ({ last }: AmountColumn) => last.reduce((sum, value) => sum + (Number.isNaN(value) ? 0 : 1), 0);
-  return { columns: found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases).map(({ column }) => column), currencies: [...currencies].sort() };
+  return { columns: [...found.map((item) => ({ ...item, cases: carried(item.column) })).sort((a, b) => b.kind - a.kind || b.cases - a.cases), ...differences(found)].map(({ column }) => column), currencies: [...currencies].sort() };
 }
 
 const lastOf = (trace: Trace, key: string) => { for (let at = trace.events.length - 1; at >= 0; at--) { const value = trace.events[at].attributes?.[key]; if (filled(value)) return value; } return null; };
@@ -329,9 +384,10 @@ export function joinAmounts(a: CaseAmounts | undefined, b: CaseAmounts | undefin
     const second = b?.columns.find((column) => column.id === first.id) ?? b?.columns.find((column) => column.label === first.label);
     // One that changes within the cases of one log only: there added up, in the other what it is.
     if (!second) return [];
-    const { sides, steps, ...own } = first, nothing = (like: Float64Array) => new Float64Array(like.length).fill(NaN);
+    const { sides, steps, against, ...own } = first, nothing = (like: Float64Array) => new Float64Array(like.length).fill(NaN);
     return [{ ...own, last: join(first.last, second.last), added: first.added || second.added ? join(first.added ?? first.last, second.added ?? second.last) : null,
       ...(sides ? { sides: { names: sides.names, in: join(sides.in, second.sides?.in ?? second.added ?? second.last), out: join(sides.out, second.sides?.out ?? nothing(second.last)), net: join(sides.net, second.sides?.net ?? second.added ?? second.last) } } : {}),
+      ...(against && second.against ? { against: { ...against, planned: join(against.planned, second.against.planned), actual: join(against.actual, second.against.actual) } } : {}),
       ...(steps && second.steps ? { steps: joinSteps(steps, second.steps, first.last.length) } : {}) }];
   });
   return { columns, currencies: [...new Set([...a?.currencies ?? [], ...b?.currencies ?? []])].sort() };
@@ -360,7 +416,7 @@ export const useAmountPicks = (): readonly AmountPick[] => useSyncExternalStore(
 /** The amount to add up: the one picked last of those the log has, else the one its name says; null for none. */
 export function chosenAmount(amounts: CaseAmounts | null | undefined, picked: readonly AmountPick[] = storedPicks()): ChosenAmount | null {
   if (!amounts?.columns.length) return null;
-  const take = (column: AmountColumn, how: AmountHow, step?: string): ChosenAmount => ({ id: column.id, how, label: `${readingName(column, how)}${step === undefined ? "" : ` at “${step}”`}`, values: amountValues(column, { how, step }), ...(step === undefined ? {} : { step }) });
+  const take = (column: AmountColumn, how: AmountHow, step?: string): ChosenAmount => ({ id: column.id, how, label: `${readingName(column, how)}${step === undefined ? "" : ` at “${step}”`}`, values: amountValues(column, { how, step }), ...(step === undefined ? {} : { step }), ...(column.against ? { difference: true } : {}) });
   for (const { ids, how, step } of picked) {
     if (how === null) { if (amounts.columns.every((column) => ids.includes(column.id))) return null; continue; }
     const column = amounts.columns.find((item) => item.id === ids[0]);
@@ -402,7 +458,7 @@ export function amountReading(amounts: CaseAmounts, amount: ChosenAmount): strin
 /** The amount's column in a table of the cases; null where the table has it already, as each case has one. */
 export function amountHeader(amounts: CaseAmounts, amount: ChosenAmount): string | null {
   const column = amounts.columns.find((item) => item.id === amount.id), reading = amountReading(amounts, amount);
-  return reading ? `${amount.label} (${reading})` : column?.sides && amount.how !== "last" || amount.step !== undefined ? amount.label : null;
+  return reading ? `${amount.label} (${reading})` : column?.against || column?.sides && amount.how !== "last" || amount.step !== undefined ? amount.label : null;
 }
 
 /** The other side of an amount with two, and what is left between them: "Credit" and "Debit less Credit" beside "Debit". */
@@ -411,4 +467,36 @@ export function otherSide(amounts: CaseAmounts, amount: ChosenAmount): { label: 
   if (!column?.sides || how !== "in" && how !== "out") return null;
   const other = amountFigures(amountValues(column, { how: how === "in" ? "out" : "in", step })), own = amountFigures(amount.values);
   return other.cases ? { label: column.sides.names[how === "in" ? "out" : "in"], total: other.total, net: { label: column.sides.names.left, total: how === "in" ? own.total - other.total : other.total - own.total } } : null;
+}
+
+/** Round LM-C97: an amount beside the one it was planned (or came) to: over the cases that have both. */
+export interface AgainstPlan {
+  names: { planned: string; actual: string; difference: string };
+  /** The difference's id, to add it up by. */
+  id: string;
+  cases: number;
+  planned: number;
+  actual: number;
+  /** Cases that came to more than planned, and to less. */
+  more: number;
+  less: number;
+}
+export function againstPlan(amounts: CaseAmounts, amount: ChosenAmount): AgainstPlan | null {
+  if (amount.step !== undefined) return null;
+  // Of an amount in the middle ("Approved"), what it came to before what it came from.
+  const pairs = amounts.columns.filter((column) => column.against), column = pairs.find((item) => item.id === amount.id) ?? pairs.find((item) => item.against!.ids.planned === amount.id) ?? pairs.find((item) => item.against!.ids.actual === amount.id);
+  if (!column) return null;
+  const { names, planned, actual } = column.against!, sums = { cases: 0, planned: 0, actual: 0, more: 0, less: 0 };
+  column.last.forEach((less, index) => {
+    if (Number.isNaN(less)) return;
+    sums.cases++; sums.planned += planned[index]; sums.actual += actual[index];
+    if (less > 0) sums.more++; else if (less < 0) sums.less++;
+  });
+  return sums.cases ? { names: { ...names, difference: column.label }, id: column.id, ...sums } : null;
+}
+
+/** "12% more", "under 1% less"; "as much" where they are the same. */
+export function againstWords({ planned, actual }: Pick<AgainstPlan, "planned" | "actual">): string {
+  const gap = actual - planned, share = 100 * Math.abs(gap) / Math.abs(planned);
+  return Math.abs(gap) < 1e-9 * Math.abs(planned) || !gap ? "as much" : `${!planned ? amountText(Math.abs(gap)) : share < 1 ? "under 1%" : share >= 1000 ? `${amountText(Math.abs(actual / planned))} times as` : `${Math.round(share)}%`} ${gap > 0 ? "more" : "less"}`.replace("times as more", "times as much");
 }

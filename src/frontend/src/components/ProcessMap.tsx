@@ -8,8 +8,9 @@ import { placeMapLabels } from "../edge-labels";
 import { type ActivityDetails, type PathDetails, waitBound } from "../map-details";
 import type { SpanMeasure } from "../attribute-breakdown";
 import type { StartSource } from "../step-durations";
-import { amountShort, amountText } from "../case-amounts";
+import { amountShare, amountShort, amountText } from "../case-amounts";
 import type { MapAmount } from "./MapAmounts";
+import { MapCaseList } from "./MapCaseList";
 import { EndingWhy, PathWhy, StepCounts, StepSpanFromStep, StepStayLine, StepWhy, type MapCases } from "./PathWhy";
 
 interface Highlight {
@@ -83,7 +84,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
   /** Round LM-C41: the waits shown run to the next step's start (a start column); its Keep goes by the cases' ids. */
   starts?: { source: StartSource } }) {
   const filter = source.onFilter;
-  const worthLine = (value: number | undefined) => amount?.worth && value !== undefined && <><dt>{amount.label}</dt><dd>{amountText(value)}{share(value, amount.worth.total)}</dd></>;
+  const worthLine = (value: number | undefined) => amount?.worth && value !== undefined && <><dt>{amount.label}</dt><dd>{amountText(value)}{amountShare(value, amount.worth.total) === null ? "" : share(value, amount.worth.total)}</dd></>;
   if (picked.kind === "node") {
     const info = source.activity(picked.id);
     return (
@@ -103,6 +104,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
           {!info.service && source.cases && <StepStayLine cases={source.cases} step={info.name} format={format} measure={measure} />}
           {info.service && <><dt>Takes</dt><dd>{formatDuration(info.service.median)} typically, {formatDuration(info.service.mean)} on average{format !== formatDuration ? " (calendar time)" : ""}</dd></>}
         </dl>
+        {source.cases && <MapCaseList key={`cases-${info.name}`} cases={source.cases} source={null} target={picked.id} name={`“${info.name}”`} count={info.cases} ownTime={Boolean(info.service)} format={info.service ? formatDuration : format} measure={info.service ? undefined : measure} byAmount={amount !== undefined} />}
         {source.cases && info.service && info.service.max > 0 && <StepWhy cases={source.cases} step={info.name} onFilter={filter} busy={source.busy} />}
         {/* Round LM-C57: from this step to another, picked here (as Timing's "From one step to another"). */}
         {source.cases && <StepSpanFromStep key={`to-${info.name}`} cases={source.cases} step={info.name} format={format} measure={measure} onFilter={filter} busy={source.busy} />}
@@ -129,6 +131,7 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
         {info.wait && <><dt>Wait</dt><dd>{format(info.wait.median)} typically, {format(info.wait.mean)} on average, at most {format(info.wait.max)}</dd></>}
       </dl>
       {!info.direct && <p className="map-details-note">Drawn through hidden activities: in the log, other steps happen between these two.</p>}
+      {source.cases && <MapCaseList key={`cases-${edgeKey(picked.source, picked.target)}`} cases={source.cases} source={picked.source} target={picked.target} name={`${info.from} → ${info.to}`} count={info.cases} format={format} measure={measure} starts={starts?.source} byAmount={amount !== undefined} />}
       {source.cases && real && info.direct && info.wait && info.wait.max > 0 && <PathWhy cases={source.cases} from={info.from} to={info.to} format={format} measure={measure} onFilter={filter} busy={source.busy} starts={starts?.source} />}
       {source.cases && !real && (() => {
         const end = picked.source !== START;

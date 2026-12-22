@@ -133,6 +133,11 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   if (picked.activityColumn === undefined) delete picked.activityColumn;
   // Round LM-C82: ids Excel shortened look alike, so the status was taken for the case and the ids for the steps.
   if (picked.activityColumn && picked.caseColumn && !named.caseColumn && shortenedIds(names, rows).some(({column}) => column === picked.activityColumn)) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
+  // Round LM-C97: a ledger's "Vorgang" ("Zahlung verbucht") beside its "Beleg" ("RE-3000") is what happened, not to what.
+  if (picked.activityColumn && picked.caseColumn && /^(?:vorgang|prozess|process|operation)$/i.test(picked.caseColumn.trim())) {
+    const seen = [picked.caseColumn, picked.activityColumn].map((name) => { const at = names.indexOf(name), cells = rows.map(row => (row[at] ?? "").trim()).filter(Boolean); return {cells, distinct: new Set(cells).size}; });
+    if (3 * seen[0].distinct <= seen[1].distinct && !seen[0].cells.some(cell => /\d/.test(cell)) && seen[1].cells.every(cell => /\d/.test(cell))) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
+  }
   // Round LM-C71: app analytics (Amplitude's "user_id" beside "device_id" and "session_id"): the user is the case, not who did it.
   if (picked.resourceColumn && picked.caseColumn && /^(?:device|session|anonymous)[ _]?id$/i.test(picked.caseColumn) && /^user[ _]?id$/i.test(picked.resourceColumn)) {
     const user = names.indexOf(picked.resourceColumn);

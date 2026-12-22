@@ -97,13 +97,62 @@ function plainDigits(digits: string, decimal: "comma" | "point"): string | null 
   return `${whole.replace(/\D/g, "") || "0"}${fraction ? `.${fraction}` : ""}`;
 }
 
-interface ColumnMarks { filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number; /** The powers of ten written as words, whether one of them can be nothing else, and a part of one ("1.2k"). */ powers: Set<number>; plainly: boolean; part: boolean }
+/**
+ * Round LM-C97: which side an amount is on, written with it: "1,204.00 Dr" and "50.00 Cr" (bank statements and ledgers of
+ * India), "54.20CR" beside bare debits (American ones), "1.204,00 S" and "50,00 H" (German ones).
+ */
+const SIDES: Readonly<Record<string, { family: "dr" | "dc" | "sh"; second: boolean; other: string }>> = {
+  dr: { family: "dr", second: false, other: "Cr" }, db: { family: "dr", second: false, other: "Cr" }, cr: { family: "dr", second: true, other: "Dr" },
+  debit: { family: "dr", second: false, other: "Credit" }, credit: { family: "dr", second: true, other: "Debit" },
+  d: { family: "dc", second: false, other: "C" }, c: { family: "dc", second: true, other: "D" },
+  s: { family: "sh", second: false, other: "H" }, h: { family: "sh", second: true, other: "S" }, soll: { family: "sh", second: false, other: "Haben" }, haben: { family: "sh", second: true, other: "Soll" },
+};
+const SIDE_BEHIND = /^(.*\d.*?)\s*(?:\(\s*)?(dr|db|cr|debit|credit|soll|haben|[dcsh])\.?\s*\)?$/i, SIDE_AHEAD = /^\(?(dr|db|cr|debit|credit|soll|haben)\b\.?\)?:?\s*(.*\d.*)$/i;
+
+/** The amount without its side's word, and the word; null for a cell without one. */
+function sideOf(value: string): { rest: string; word: string } | null {
+  const text = spaced(value), behind = SIDE_BEHIND.exec(text);
+  if (behind && !/^[dcsh]$/.test(behind[2])) return { rest: behind[1].trim(), word: behind[2] };
+  const ahead = SIDE_AHEAD.exec(text);
+  return ahead && { rest: ahead[2].trim(), word: ahead[1] };
+}
+
+/** A column read as amounts with their sides: its marks without the words, how many are on each side, and how the words are written. */
+interface SideMarks { family: string | null; first: number; second: number; /** A credit too large to be so many crores. */ large: boolean; words: [string, string]; /** Cells without a word, and those of them that are zero. */ bare: number; nothing: number; inner: ColumnMarks }
+
+function seeSide(sides: SideMarks, value: string): void {
+  if (sides.inner.bad) return;
+  const own = sideOf(value);
+  if (own) {
+    const { family, second, other } = SIDES[own.word.toLowerCase()];
+    if (sides.family !== null && sides.family !== family) { sides.inner.bad = true; return; }
+    if (sides.family === null) { sides.family = family; const all = own.word.toUpperCase() === own.word ? other.toUpperCase() : other; sides.words = second ? [all, own.word] : [own.word, all]; }
+    sides.words[Number(second)] = own.word;
+    if (second) sides.second++; else sides.first++;
+    if (own.rest.replace(/[.,]\d{1,2}$/, "").replace(/\D/g, "").length > 3) sides.large = true;
+  } else { sides.bare++; if (!/[1-9]/.test(value)) sides.nothing++; }
+  see(sides.inner, own ? own.rest : value);
+}
+
+/** Whether a column's words are sides: both of them, or one that can be nothing else ("4.5 Cr" is 45 million, "1,204.00 Cr" is not). */
+function hasSides(name: string, { family, first, second, large, bare, nothing, inner }: SideMarks): boolean {
+  // "12C" and "14D" are seats as well.
+  if (family !== "dr" && amountKind(name) !== 2 && !BALANCE.test(name)) return false;
+  if (inner.bad || inner.comma && inner.point || inner.powers.size || inner.units.size > 1) return false;
+  return first > 0 && second > 0 ? bare === nothing : family === "dr" && (first > 0 || second > 0 && large);
+}
+/** A balance stands on one side or the other of nothing; an amount booked is so much, on a side. */
+const BALANCE = /balance|saldo|kontostand|\bstand\b|solde/i;
+
+interface ColumnMarks { sides?: SideMarks;  filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number; /** The powers of ten written as words, whether one of them can be nothing else, and a part of one ("1.2k"). */ powers: Set<number>; plainly: boolean; part: boolean }
 const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0, powers: new Set(), plainly: false, part: false });
 
 function see(marks: ColumnMarks, cell: string): void {
-  if (marks.bad) return;
+  if (marks.bad && !marks.sides) return;
   const value = cell.trim();
   if (BLANK.test(value)) return;
+  if (marks.sides) seeSide(marks.sides, value);
+  if (marks.bad) return;
   marks.filled++;
   // Most cells of most columns: plain digits.
   const parts = PLAIN.test(value) ? { negative: false, digits: value.replace(/^[+-]/, ""), unit: "", dressed: false } : amountParts(value) ?? scaledParts(value);
@@ -121,7 +170,12 @@ function see(marks: ColumnMarks, cell: string): void {
 }
 
 /** The amounts of a file: the columns written as plain numbers, how each is read, and the names they get. */
-export interface AmountColumn { name: string; index: number; unit: string; decimal: "comma" | "point"; newName: string; /** A cell as the file wrote it. */ example: string; /** Some cells are in thousands or millions ("1.2k"). */ scaled?: boolean }
+export interface AmountColumn { name: string; index: number; unit: string; decimal: "comma" | "point"; newName: string; /** A cell as the file wrote it. */ example: string; /** Some cells are in thousands or millions ("1.2k"). */ scaled?: boolean;
+  /**
+   * Round LM-C97: its cells name their side: the two words, the one a bare cell is on (null where none is), and either the
+   * column the words go to or, for a balance, the word that is below nothing.
+   */
+  sides?: { words: readonly [string, string]; bare: string | null; column: string | null; below: string | null } }
 
 const isCurrency = (unit: string) => new RegExp(`^(?:${CURRENCY})$`).test(unit);
 const SAME_UNIT: Readonly<Record<string, string>> = { "$": "usd", "€": "eur", "£": "gbp", "¥": "jpy", "₹": "inr", "%": "percent|pct|prozent" };
@@ -144,7 +198,8 @@ function inPowers(name: string, { powers, plainly, part, units, bare }: ColumnMa
   return plainly || [...units].some(isCurrency) || amountKind(name) === 2 || powers.size + Number(metres && !powers.has(6)) > 1 || powers.has(3) && (part || bare > 0);
 }
 
-function decided(names: readonly string[], marks: ReadonlyMap<number, ColumnMarks>, delimiter: string, examples: ReadonlyMap<number, string>): AmountColumn[] {
+function decided(names: readonly string[], all: ReadonlyMap<number, ColumnMarks>, delimiter: string, examples: ReadonlyMap<number, string>): AmountColumn[] {
+  const marks = new Map([...all].map(([index, item]) => [index, item.sides && hasSides(names[index], item.sides) ? { ...item.sides.inner, dressed: 1, sides: item.sides } : { ...item, sides: undefined }]));
   // The file's own way to write a decimal, for a column that does not tell ("11,000 KG" beside "1.234,50").
   let comma = 0, point = 0;
   for (const item of marks.values()) if (!item.bad && !(item.comma && item.point)) { comma += Number(item.comma > 0); point += Number(item.point > 0); }
@@ -166,22 +221,36 @@ function decided(names: readonly string[], marks: ReadonlyMap<number, ColumnMark
     // Round LM-C96: "-120,00" in quotes between commas (PayPal in German) is read by nobody else.
     const quoted = delimiter === "," && item.comma > 0;
     if (!item.dressed && !(item.grouped && !importer) && !thousands && !quoted) continue;
-    found.push({ name: names[index], index, unit, decimal, newName: nameWithUnit(names[index], unit, names), example: examples.get(index) ?? "", ...(scaled ? { scaled } : {}) });
+    const newName = nameWithUnit(names[index], unit, names);
+    found.push({ name: names[index], index, unit, decimal, newName, example: examples.get(index) ?? "", ...(scaled ? { scaled } : {}), ...(item.sides ? { sides: sidesOf(item.sides, newName, names) } : {}) });
   }
   return found;
 }
 
+/** The column a column's side words are kept in: "Amount Dr/Cr" (case-amounts.ts reads it, SIDE_COLUMN). */
+export const sideColumnName = (name: string, words: readonly [string, string]) => `${name} ${words[0]}/${words[1]}`;
+
+function sidesOf({ first, second, words, bare: without, nothing }: SideMarks, name: string, names: readonly string[]): AmountColumn["sides"] {
+  const bare = without > nothing ? words[Number(first > 0)] : null, column = sideColumnName(name, words);
+  // All on one side: nothing to tell apart.
+  if (!(first && second) && bare === null) return { words, bare, column: null, below: null };
+  // A balance is mostly on the side the account is meant to be on: a loan's "Dr", a deposit's "Cr".
+  const one = first + (bare === words[0] ? without : 0), other = second + (bare === words[1] ? without : 0);
+  return BALANCE.test(name) || names.includes(column) ? { words, bare, column: null, below: one > other ? words[1] : words[0] } : { words, bare, column, below: null };
+}
+
 /** The columns of the sampled rows that may be such amounts (all of the file's rows decide, see fileWithPlainAmounts). */
 export function amountColumns(names: readonly string[], rows: readonly string[][], delimiter: string, only?: ReadonlySet<number>): AmountColumn[] {
-  const { marks, examples } = seenMarks(names, only);
+  const { marks, examples } = seenMarks(names, only, true);
   for (const row of rows) for (const [index, item] of marks) { see(item, row[index] ?? ""); keepExample(examples, index, row[index] ?? ""); }
   return decided(names, marks, delimiter, examples);
 }
 
-function seenMarks(names: readonly string[], only?: ReadonlySet<number>) {
+/** `sided`: the columns that may name sides, or all of them. */
+function seenMarks(names: readonly string[], only: ReadonlySet<number> | undefined, sided: ReadonlySet<number> | true) {
   const roles = new Set<string>([...Object.values(suggestCsvColumns(names)).filter((name): name is string => typeof name === "string"), ...CSV_ROLE_NAMES.flatMap((role) => role.native)]);
   const marks = new Map<number, ColumnMarks>();
-  names.forEach((name, index) => { if (!roles.has(name) && names.indexOf(name) === index && (!only || only.has(index))) marks.set(index, newMarks()); });
+  names.forEach((name, index) => { if (!roles.has(name) && names.indexOf(name) === index && (!only || only.has(index))) marks.set(index, { ...newMarks(), ...(sided === true || sided.has(index) ? { sides: { family: null, first: 0, second: 0, large: false, words: ["", ""], bare: 0, nothing: 0, inner: newMarks() } } : {}) }); });
   return { marks, examples: new Map<number, string>() };
 }
 function keepExample(examples: Map<number, string>, index: number, cell: string) {
@@ -210,11 +279,32 @@ export function plainAmount(text: string, decimal: "comma" | "point", scaled = f
   return parts.negative && /[1-9]/.test(digits) ? `-${digits}` : digits;
 }
 
+/** The side a cell is on, by its own word or the one bare cells stand for; "" for nothing. */
+function sideWord(text: string, { decimal, sides }: AmountColumn): string {
+  const own = sideOf(text);
+  return own ? sides!.words[Number(SIDES[own.word.toLowerCase()].second)] : Number(plainAmount(text, decimal)) ? sides!.bare ?? "" : "";
+}
+function sidedAmount(text: string, column: AmountColumn): string {
+  const plain = plainAmount(sideOf(text)?.rest ?? text, column.decimal), { below } = column.sides!;
+  return below === null || !Number(plain) || sideWord(text, column) !== below ? plain : plain.startsWith("-") ? plain.slice(1) : `-${plain}`;
+}
+
 export function withPlainAmounts(text: string, delimiter: string, columns: readonly AmountColumn[]): string {
+  let width = 0;
   return csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
     const values = csvHeaderNames(record, delimiter);
     if (at > 0 && values.length === 1) return record;
-    for (const column of columns) if (column.index < values.length) values[column.index] = at === 0 ? column.newName : plainAmount(values[column.index], column.decimal, column.scaled);
+    const added: string[] = [];
+    for (const column of columns) {
+      const written = values[column.index] ?? "", { sides } = column;
+      if (sides?.column) added.push(at === 0 ? sides.column : sideWord(written, column));
+      if (column.index < values.length) values[column.index] = at === 0 ? column.newName : sides ? sidedAmount(written, column) : plainAmount(written, column.decimal, column.scaled);
+    }
+    if (added.length) {
+      if (at === 0) width = values.length;
+      while (values.length < width) values.push("");
+      values.splice(width, 0, ...added);
+    }
     return values.map((value) => cell(value, delimiter)).join(delimiter);
   }).join("\n") + "\n";
 }
@@ -232,13 +322,14 @@ export async function fileWithPlainAmounts(file: File, sample: string, truncated
   const delimiter = delimiterForHeader(file.name, header, rowsText.slice(0, 200)) ?? ",";
   const names = csvHeaderNames(header, delimiter);
   const rows = rowsText.map((row) => csvHeaderNames(row, delimiter));
-  if (!amountColumns(names, rows, delimiter).length) return null;
+  const likely = amountColumns(names, rows, delimiter);
+  if (!likely.length) return null;
   // Every row decides, not the first ones: one "n. a. (see mail)" makes the column text. All columns are seen, for the
   // file's way to write decimals.
-  const { marks, examples } = seenMarks(names);
+  const { marks, examples } = seenMarks(names, undefined, new Set(likely.filter((column) => column.sides).map((column) => column.index)));
   await forEachPieceOf(file, (text) => {
     const records = csvRecords(text, false, Number.POSITIVE_INFINITY);
-    const open = [...marks].filter(([, item]) => !item.bad);
+    const open = [...marks].filter(([, item]) => !item.bad || item.sides && !item.sides.inner.bad);
     for (let at = 1; at < records.length; at++) {
       const values = csvHeaderNames(records[at], delimiter);
       if (values.length === 1 && names.length > 1) continue;
@@ -257,5 +348,5 @@ export function amountsText(columns: readonly AmountColumn[]): string {
   const listed = columns.slice(0, 6).map((column) => `“${column.newName}” (written “${column.example}”)`);
   const more = columns.length - listed.length;
   if (more > 0) listed.push(`${more} more`);
-  return `${listed.length < 2 ? listed.join("") : `${listed.slice(0, -1).join(", ")} and ${listed[listed.length - 1]}`} ${columns.length === 1 ? "is" : "are"} read as ${columns.length === 1 ? "a number" : "numbers"}, so ${columns.length === 1 ? "it" : "they"} can be filtered by size and compared.`;
+  return `${listed.length < 2 ? listed.join("") : `${listed.slice(0, -1).join(", ")} and ${listed[listed.length - 1]}`} ${columns.length === 1 ? "is" : "are"} read as ${columns.length === 1 ? "a number" : "numbers"}, so ${columns.length === 1 ? "it" : "they"} can be filtered by size and compared.${columns.map(({ newName, sides }) => sides?.column ? ` Which side each “${newName}” is on (${sides.words.join(" or ")}) stands in “${sides.column}”.` : sides?.below ? ` A “${newName}” with “${sides.below}” is below nothing.` : "").join("")}`;
 }

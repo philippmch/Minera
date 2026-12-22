@@ -1591,7 +1591,7 @@ export default function App() {
     onFilter: source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined,
     busy: mining,
     // Round LM-C25: the cases, loaded on a click, say why a path waits and how the cases ending at a step end.
-    cases: { data, logSpan: source?.nearSpan ?? source?.span },
+    cases: { data, logSpan: source?.nearSpan ?? source?.span, hidden: mapActivities.hidden },
     stepNames: data.activities.map((activity) => activity.name),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   } : undefined, [data, mapActivities, Boolean(source), mining, source?.span]);

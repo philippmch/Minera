@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { timeWords, type ComparisonText } from "../compare";
-import { amountText } from "../case-amounts";
+import { amountShare, amountText } from "../case-amounts";
 import { targetHead } from "../case-target";
 import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
@@ -35,7 +35,7 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
   const longest = Math.max(1, ...rows.map((row) => row.mean || 0));
   const signed = (seconds: number) => `${seconds > 0 ? "+" : "−"}${duration(Math.abs(seconds))}`;
   const { targets, change } = overview, kept = (row: Pick<OverviewRow, "targets">) => row.targets.map(({ met, missed }, place) => <td key={targets[place].id} className="num">{met + missed ? shareCell(met, met + missed) : "–"}</td>);
-  const worth = ({ amount: own }: Pick<OverviewRow, "amount">) => overview.amount && <td className="num" title={own?.cases ? `${shareCell(own.total, overview.all.amount!.total)} of all; typically ${amountText(own.median)} a case` : undefined}>{own?.cases ? amountText(own.total) : "–"}</td>;
+  const worth = ({ amount: own }: Pick<OverviewRow, "amount">) => overview.amount && <td className="num" title={own?.cases ? `${amountShare(own.total, overview.all.amount!.total) === null ? "" : `${shareCell(own.total, overview.all.amount!.total)} of all; `}typically ${amountText(own.median)} a case` : undefined}>{own?.cases ? amountText(own.total) : "–"}</td>;
   const unfinished = rows.filter((row) => row.unfinished).length;
   const words = told.map((item) => { const text = timeWords(item, names); return text.charAt(0).toUpperCase() + text.slice(1); }), others = times.length > TIMES;
   const more = rows.length > ROWS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${ROWS}` : `Show all ${count(rows.length)}`}</button>;

@@ -5,7 +5,7 @@
 // the times between steps, so the row that waits at one step stands out.
 
 import type { SpanMeasure } from "./attribute-breakdown";
-import { amountCell, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
+import { amountCell, amountShare, amountFigures, type AmountFigures, type ChosenAmount } from "./case-amounts";
 import type { CaseGroup } from "./case-groups";
 import { MET, MISSED, RUNNING, targetDoes, targetGoal, targetHead, targetLateHead, targetShareHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import { gapWords, meansDiffer, sharesApart, timeWords, walkCaseTimes, type ComparisonText, type GroupName } from "./compare";
@@ -300,7 +300,7 @@ export function targetSentence(all: TargetCount, target: CaseTarget, lateness?: 
 export function overviewTables(overview: GroupOverview, label: string, working = false): SheetTable[] {
   const unit = working ? "working hours" : "hours", { names, times, rows, targets } = overview;
   const targetCells = (all: readonly TargetCount[]) => all.flatMap((kept) => [kept.met, kept.missed, kept.met + kept.missed ? kept.met / (kept.met + kept.missed) : null]);
-  const worth = (own: AmountFigures | undefined) => overview.amount ? own?.cases ? [amountCell(own.total), overview.all.amount!.total > 0 ? own.total / overview.all.amount!.total : null, amountCell(own.median)] : [null, null, null] : [];
+  const worth = (own: AmountFigures | undefined) => overview.amount ? own?.cases ? [amountCell(own.total), amountShare(own.total, overview.all.amount!.total), amountCell(own.median)] : [null, null, null] : [];
   const heads = rows.map((row) => row.name.short), used = new Map<string, number>();
   const distinct = heads.map((head) => { const seen = (used.get(head) ?? 0) + 1; used.set(head, seen); return seen > 1 ? `${head} (${seen})` : head; });
   return [
