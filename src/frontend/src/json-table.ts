@@ -15,7 +15,8 @@
 // shipments), or a document of such lists, have a step in each of them.
 
 import { nameWords } from "./csv-step-pairs";
-import { isEventTable, STEP_TABLE_ROWS, stepTablesCsv, stepTablesText, tableNoun, type StepTablesInfo } from "./step-tables";
+import { inSlices } from "./slices";
+import { isEventTable, STEP_TABLE_ROWS, stepTablesCsvSlices, stepTablesText, tableNoun, type StepTablesInfo } from "./step-tables";
 import { joinedTableFile, keyColumns, lookupInfo, lookupNoticeText, markOwnColumns, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 /** A plain JSON value as parsed. */
@@ -58,6 +59,8 @@ export function jsonPickFile(source: File, path: string): File {
   picks.set(file, path);
   return file;
 }
+/** The list a JSON file was set to open, if any. */
+export const jsonPick = (file: File): string | undefined => picks.get(file);
 /** The note of a table opened from JSON, when there is something to say. */
 export const jsonTableNote = (file: File | null | undefined): JsonTableNote | undefined => file ? notes.get(file) : undefined;
 
@@ -277,7 +280,7 @@ function caseNoun(id: string): string {
 }
 
 /** The lists of a document as one log, a step for each of their dates; null when they do not hold the steps of one case. */
-function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly Json[] }>, source: File, beside: boolean): File | null {
+async function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly Json[] }>, source: File, beside: boolean, signal?: AbortSignal): Promise<File | null> {
   // Told by the first records before a large document is read again: two lists with dates, and no event log among them.
   const first = lists.map(({ path, items }) => ({ path, items: items.slice(0, 5000) }));
   if (first.reduce((sum, { items }) => sum + Number(items.some((item) => { const record = recordOf(item); return !!record && dated(record); })) + datedListKeys(items).length, 0) < 2) return null;
@@ -287,7 +290,7 @@ function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly Json[
   const { tables, deeper } = listTables(lists);
   // A parcel's tracking inside an order's shipments is some of its steps, not a log on its own.
   if (tables.length < 2 || !beside && tables.some((table) => !deeper.has(table) && isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
-  const made = stepTablesCsv(tables);
+  const made = await inSlices(stepTablesCsvSlices(tables), signal);
   if (!made) return null;
   const root = lists.length === 1 && !lists[0].path ? tables[0].name : undefined;
   const shown = (name: string) => name === root ? source.name : `“${name}”`;
@@ -597,7 +600,7 @@ async function recordsTable(file: File, value: Json, signal?: AbortSignal): Prom
   const nested = nestedEventsKey(items);
   const whole = !layout && picks.get(file) === undefined;
   if (whole && (!nested || datedListKeys(items).length > 1 || others.length)) {
-    const stepped = steppedLists(recordLists(value), file, false);
+    const stepped = await steppedLists(recordLists(value), file, false, signal);
     if (stepped) return stepped;
   }
   const forEachRow = (use: (fields: Map<string, string>) => void) => {
@@ -647,7 +650,7 @@ async function recordsTable(file: File, value: Json, signal?: AbortSignal): Prom
   }
   // The events beside lists with more of the cases' steps (their payments).
   if (whole && others.length && !lookups && !nested) {
-    const stepped = steppedLists(recordLists(value), file, true);
+    const stepped = await steppedLists(recordLists(value), file, true, signal);
     if (stepped) return stepped;
   }
   if (path || others.length || layout || nested || lookups) notes.set(csv, { name: file.name, source: file, records: rows, ...(path ? { path } : {}), ...(layout ? { layout: layout.layout } : {}), ...(nested ? { nested: { key: nested, cases: items.length } } : {}), others, ...(lookups ? { lookups } : {}) });

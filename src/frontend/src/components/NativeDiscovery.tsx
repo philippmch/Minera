@@ -6,6 +6,7 @@ import { requestLogQuerySchema,downloadQueryBlob,type LogQuerySchema } from "../
 import { DEFAULT_ILP_FORM,DEFAULT_GENETIC_FORM,ilpOptions,geneticOptions,GENETIC_MAX_ACTIVITIES,requestDiscoveryModel,discoveryLayout,discoveryPnml,matrixGroups,type DiscoveryFamily,type DiscoveryModel } from "../discovery-model";
 import { PetriNet } from "./PetriNet";
 import { Advanced } from "./ui";
+import { shownLogName } from "../opened-log-file";
 
 export function NativeDiscovery({family,data,available,mining,onUseModel}:{family:DiscoveryFamily;data:MineraExport;available:boolean;mining:boolean;onUseModel?:(file:File,sourceId:string,activityKey?:string)=>void}) {
   const [ilp,setIlp]=useState({...DEFAULT_ILP_FORM});const [genetic,setGenetic]=useState({...DEFAULT_GENETIC_FORM});const [schema,setSchema]=useState<LogQuerySchema|null>(null);const [model,setModel]=useState<DiscoveryModel|null>(null);const [pending,setPending]=useState(false);const [error,setError]=useState<string|null>(null);const [matrixPage,setMatrixPage]=useState(0);
@@ -39,7 +40,7 @@ export function NativeDiscovery({family,data,available,mining,onUseModel}:{famil
       </div>{family==="ilp"&&<label className="query-text"><span>Optional causal relations (A=&gt;B, B=&gt;C)</span><textarea rows={2} value={ilp.causal} onChange={e=>i("causal",e.target.value)} /></label>}<button className="btn-open" onClick={()=>void run()}>{family==="ilp"&&model?"Mine again":`Mine ${name}`}</button></fieldset>
   </>;
   return <>
-    <section className="panel native-discovery"><div className="panel-head"><h2>{name} · Classic discovery</h2><span className="panel-meta">{data.dataset}</span></div>
+    <section className="panel native-discovery"><div className="panel-head"><h2>{name} · Classic discovery</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
       <p className="query-intro">{family==="ilp"?"A Petri net whose places come from a linear program per pair of steps that follow each other. Most cases run in it without deviation; Check this model shows which do not. Settings fold below the model.":"Evolve a causal matrix and inspect its converted workflow net. The defaults are pm4py's (population 500, 100 generations): a run can take half a minute or more on a log the size of the sample log, so lower them for a quicker result. Adjust parameters, then mine the active source."}</p>
       {!available&&<p className="model-empty">Open a CSV or XES log to run this miner. Saved analysis JSON does not provide an active discovery source.</p>}
       {family!=="ilp"&&settings}

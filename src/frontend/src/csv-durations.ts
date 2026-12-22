@@ -127,4 +127,4 @@ export function wallTimeText(ms: number, zone = ""): string {
   return `${time.getUTCFullYear()}-${two(time.getUTCMonth() + 1)}-${two(time.getUTCDate())} ${two(time.getUTCHours())}:${two(time.getUTCMinutes())}:${two(time.getUTCSeconds())}${fraction ? `.${String(fraction).padStart(3, "0")}` : ""}${zone}`;
 }
 /** The offset an ISO time ends in ("+01:00", "Z"), or "". */
-export const writtenZone = (text: string): string => /^\d{4}-\d{1,2}-\d{1,2}[T ].*?(Z|[+-]\d{2}:?\d{2})$/i.exec(text.trim())?.[1] ?? "";
+export const writtenZone = (text: string): string => /^\d{4}-\d{1,2}-\d{1,2}[T ].*?(Z|[+-]\d{2}(?::?\d{2})?)$/i.exec(text.trim())?.[1] ?? "";

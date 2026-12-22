@@ -77,7 +77,7 @@ import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequ
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
 import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
-import { keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
+import { filePick, fileWithPick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
@@ -274,7 +274,7 @@ export default function App() {
   // A CSV whose header names no case, activity or timestamp column the usual way: the person picks them first.
   const [columnChoice, setColumnChoice] = useState<{picked: File; file: File; xesActivityAttribute?: string; xesOptions?: CsvOptions; miningOptions?: MineOptions; skippedLines?: string[]; groupTitles?: {groups: string[]; renamed: string[]}; repeated?: RepeatedColumn[];
     /** Round LM-C12: the columns the open log was read with, when its columns are chosen again. */
-    initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean;
+    initial?: Partial<Record<CsvPickerRole, string>>; alike?: boolean; again?: boolean;
     /** Round LM-C58: a change history's choices (its activity's second column, the field read alone), chosen again. */
     initialJoin?: JoinedFileChoice["join"]; initialSteps?: string[]; initialStepBy?: Record<string, string>; initialStepsApart?: boolean; initialTook?: JoinedFileChoice["took"]; initialStatuses?: string[]} | null>(null);
   const [fontsReady, setFontsReady] = useState(false);
@@ -350,6 +350,10 @@ export default function App() {
     combined?: CombinedLog;
     /** Round LM-C31: the table this log was written from with some of its columns. */
     narrowed?: NarrowedLog;
+    /** Round LM-C75: how the log was made, as its notes say it, for a reload and a saved analysis. */
+    made?: string[];
+    /** The log was opened again from this browser or an analysis: its notes are those kept with it. */
+    reopened?: boolean;
     /** Round LM-C73: the file a reload opens (the sample or table with fewer columns, where that is what opened). */
     kept?: File;
     /** Round LM-C12: the file as picked (or joined) and the options it was opened with, to choose its columns again. */
@@ -852,6 +856,8 @@ export default function App() {
         const result = await mineActiveDataset(file, {...options, waitForCanceledMine: true, onPosting: () => {if (sourceRequest.current?.controller === controller) sourceRequest.current.posted = true;}}, controller.signal);
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
+        const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
+        const made = restored?.made ?? [archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         liveSource.current = descriptor.source_id;
         setLiveSourceId(descriptor.source_id);
@@ -872,10 +878,12 @@ export default function App() {
           span: analysis ? logSpan(analysis) : null,
           clock: analysis ? dataClock(analysis) : undefined,
           untimedRows: analysis?.trace_summary?.untimed_rows,
-          sample: logSampleOf(sampled),
-          combined: combinedLogOf(sampled ? logSampleOf(sampled)?.whole : picked),
-          narrowed: narrowedLogOf(narrowed ?? (sampled ? logSampleOf(sampled)?.whole : picked)),
+          sample: drawn,
+          combined: joined,
+          narrowed: fewer,
           picked,
+          made,
+          reopened: !!restored,
           kept: sampled ?? narrowed ?? picked,
           openOptions: miningOptions,
         });
@@ -889,7 +897,7 @@ export default function App() {
         setSourceLoadSerial(serial => serial + 1); setFilterSeed(seed => ({serial: seed.serial, removedLifecycles: []}));
         if (analysis) openData(analysis); else {setData(null); setOcelResult(null); setOcelFile(null); setOcelDataset(null); setTool("active-source"); setError(null);}
         // A sample is kept as itself: the whole log would be refused again on a reload.
-        if (analysis) rememberLastLog(restored, sampled ?? narrowed ?? picked, xesActivityAttribute, xesOptions, miningOptions); else forgetTabLog();
+        if (analysis) rememberLastLog(restored, sampled ?? narrowed ?? picked, xesActivityAttribute, xesOptions, miningOptions, made); else forgetTabLog();
         // Applied: the backend may now release the previous session it kept for a cancel.
         void acknowledgeMiningRequest(ticket.request_id);
     })()
@@ -935,14 +943,14 @@ export default function App() {
   // Keeps the log just opened for a reload (a restored one is kept already).
   const lastLogLoads = useRef(0);
   const forgetTabLog = () => { lastLogLoads.current += 1; setLastLogSaved(null); markTabLog(null); };
-  const rememberLastLog = (restored: LastLog | null, file: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions) => {
+  const rememberLastLog = (restored: LastLog | null, file: File, xesActivityAttribute?: string, xesOptions?: CsvOptions, miningOptions?: MineOptions, made?: string[]) => {
     setReopenable(null);
     // Until this log is kept, a reload shows the start page (not the log it replaced).
     forgetTabLog();
     const store = lastLogStore.current, load = ++lastLogLoads.current;
     if (!store) return;
     if (restored) { markTabLog(restored.id); setLastLogSaved(restored.id); return; }
-    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions }).then((id) => {
+    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made }).then((id) => {
       if (!id || load !== lastLogLoads.current) return;
       markTabLog(id);
       setLastLogSaved(id);
@@ -952,7 +960,7 @@ export default function App() {
   const restoreLastLog = (record: LastLog) => {
     restoring.current = record;
     restoreLoad.current = true;
-    loadFile(record.file, record.xesActivityAttribute, record.xesOptions, record.miningOptions);
+    loadFile(fileWithPick(record.file, record.pick), record.xesActivityAttribute, record.xesOptions, record.miningOptions);
     const route = record.route ? parseRoute(record.route) : null;
     if (route?.kind === "view") reopenTab.current = route.id as Tab;
   };
@@ -978,7 +986,7 @@ export default function App() {
     try {
       downloadBlob(await analysisBlob({
         file: source.kept, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: source.openOptions,
-        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base),
+        filters: appliedFilters, route: routeTarget || null, dataset, targets: caseTargetsOf(dataset), workingHours: workingHours(), compare: compareChoice(), report: reportWords(base), pick: filePick(source.kept), made: source.made,
       }), analysisFileName(base));
     } catch (cause) {
       setError(`Could not save the analysis: ${cause instanceof Error ? cause.message : String(cause)}`);
@@ -1150,7 +1158,7 @@ export default function App() {
     // Stop, or another log opened meanwhile, invalidates the ticket.
     const shown = data, ticket = sourceGate.current.issue();
     setMining(true); setError(null);
-    setMiningLabel(`Reading when each step started in ${source.file.name}…`);
+    setMiningLabel(`Reading when each step started in ${shownLogName(source.file.name)}…`);
     loadTraces(shown).then(() => {
       const traces = loadedTraces(traceLoad(shown));
       const column = durationStartColumn(traces);
@@ -1161,7 +1169,7 @@ export default function App() {
   const applyFiltersNow = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
     const before = appliedFilters ?? {}, log = historyLog;
-    setMiningLabel(`Re-mining ${source.file.name} with the new settings…`);
+    setMiningLabel(`Re-mining ${shownLogName(source.file.name)} with the new settings…`);
     // Only the import settings carry over; filters and miner settings come
     // entirely from this request, so Reset ({}) really clears them.
     const original = source, {ticket, controller, cancelsSettled} = beginSourceLoad(), options: MineOptions = {...sourceImportOptions(original.options), ...filters, miningRequestId: ticket.request_id};
@@ -1251,7 +1259,7 @@ export default function App() {
     }, (cause: unknown) => {
       if (!sourceGate.current.accepts(ticket)) return;
       setMining(false);
-      setError(`Could not read the cases of ${source.file.name}: ${cause instanceof Error ? cause.message : String(cause)}`);
+      setError(`Could not read the cases of ${shownLogName(source.file.name)}: ${cause instanceof Error ? cause.message : String(cause)}`);
     });
   };
 
@@ -1575,7 +1583,7 @@ export default function App() {
   const homeConfirmation = confirmHome && (
     <ConfirmDialog
       title="Close the open data?"
-      message={`Going to the start page closes ${data?.dataset ?? ocelDataset ?? source?.file.name ?? "the open data"} and discards its results in this tab. The original file is not changed.`}
+      message={`Going to the start page closes ${shownLogName(data?.dataset ?? ocelDataset ?? source?.file.name ?? "the open data")} and discards its results in this tab. The original file is not changed.`}
       confirmLabel="Close and go to start"
       cancelLabel="Keep working"
       onConfirm={() => { setConfirmHome(false); goHome(); }}
@@ -1760,7 +1768,7 @@ export default function App() {
       ))}<button type="button" className="btn-ghost" onClick={() => setLogChoice(null)}>Cancel</button></div>
     </div>
   ) : null;
-  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed asBefore={columnChoice.alike} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} /> : logChoicePicker;
+  const columnPicker = columnChoice && !mining ? <CsvColumnPicker key={columnChoice.picked.name} file={columnChoice.file} disabled={mining} onCancel={() => {compareNext.current = false; setColumnChoice(null);}} onOpen={(opened, columns) => {const chosen = columnChoice; loadFile(opened === chosen.file ? chosen.picked : opened, chosen.xesActivityAttribute, chosen.xesOptions, {...chosen.miningOptions, ...columns});}} guessed asBefore={columnChoice.alike} again={columnChoice.again === true} skippedLines={columnChoice.skippedLines} groupTitles={columnChoice.groupTitles} repeated={columnChoice.repeated} initial={columnChoice.initial} initialJoin={columnChoice.initialJoin} initialSteps={columnChoice.initialSteps} initialStepBy={columnChoice.initialStepBy} initialStepsApart={columnChoice.initialStepsApart} initialTook={columnChoice.initialTook} initialStatuses={columnChoice.initialStatuses} /> : logChoicePicker;
   // Round LM-C12: the open table's columns chosen again (a wrong guess, or the times in another column), starting
   // from the columns it was read with; the picked file opens again with the new ones.
   const chooseColumnsAgain = (initial: Partial<Record<CsvPickerRole, string>>) => {
@@ -1772,10 +1780,10 @@ export default function App() {
     const joined = joinedFileChoice(source.picked);
     if (joined) {
       const roles = Object.fromEntries(Object.entries(joined.roles).filter(([, value]) => value)) as Partial<Record<CsvPickerRole, string>>;
-      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, initial: roles, initialJoin: joined.join, initialSteps: joined.steps, initialStepBy: joined.stepBy, initialStepsApart: joined.stepsApart, initialTook: joined.took ?? null, initialStatuses: joined.statuses?.columns});
+      setColumnChoice({picked: joined.file, file: joined.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial: roles, initialJoin: joined.join, initialSteps: joined.steps, initialStepBy: joined.stepBy, initialStepsApart: joined.stepsApart, initialTook: joined.took ?? null, initialStatuses: joined.statuses?.columns});
       return;
     }
-    setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, initial});
+    setColumnChoice({picked: source.picked, file: source.file, xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, miningOptions: kept, again: true, initial});
   };
   if (!data || !layouts) {
     return (
@@ -1828,11 +1836,11 @@ export default function App() {
       {error && <div className="error-banner" role="alert">{error}{sampleButton}</div>}
       {columnPicker}
       {(mining || stoppingMine) && <MiningStatusBar label={mining ? miningLabel : null} progress={mining ? miningProgress : null} onCancel={mining ? cancelSourceLoad : undefined} />}
-      {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {data.dataset}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
+      {data.event_count === 0 && <div className="empty-state" role="status"><strong>No events were read from {shownLogName(data.dataset)}.</strong> Check that the file is not empty and that its header row names the case, activity and timestamp columns (for example <code>case_id</code>, <code>activity</code>, <code>timestamp</code>), then open it again.</div>}
       {exportable && exportOpen && <VisualizationExplain key={cacheGeneration.current+":"+shownTab} dataset={data.dataset} busy={mining} onUse={draft=>{setVisualizationDraft({generation:cacheGeneration.current,draft});setTab("llm");setExportOpen(false);}} />}
       {(shownTab === "log" || shownTab === "dotted" || shownTab === "dfg") && <Kpis data={data} baseline={source?.baseline} filtered={Boolean(source && appliedFilters)} />}
       {source && !mining && carriedFilters && !filtersActive && (
-        <CarriedFiltersNotice carried={carriedFilters} dataset={source.file.name} activities={source.activities} resources={source.resources} span={source.span}
+        <CarriedFiltersNotice carried={carriedFilters} dataset={shownLogName(source.file.name)} activities={source.activities} resources={source.resources} span={source.span}
           onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }}
           onDismiss={() => setCarriedFilters(null)} />
       )}
@@ -1920,6 +1928,10 @@ export default function App() {
           {ownColumnsChoice && !ownColumnsChoice.error && ownColumnsChoice.whole === source.narrowed.whole && ownColumnsChooser(ownColumnsChoice)}
         </div>
       )}
+      {source && !mining && shownTab === "log" && source.reopened && source.made?.map(note => (
+        // Round LM-C75: the notes on a log joined, sampled or narrowed before a reload (or in the analysis opened).
+        <div key={note} className="lifecycle-steps-notice made-log-notice" role="status"><p>{note}</p></div>
+      ))}
       {source && !mining && shownTab === "log" && source.sample && (
         <div className="lifecycle-steps-notice" role="status"><p>{sampleNotice(source.sample)}</p></div>
       )}
@@ -1958,7 +1970,7 @@ export default function App() {
           clock={source.clock ?? dataClock(data)}
           span={source.span ?? logSpan(data)}
           startColumn={likelyStartColumn(source.attributes)}
-          barExtra={<SavedFilters dataset={source.file.name} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} span={source.span}
+          barExtra={<SavedFilters dataset={shownLogName(source.file.name)} applied={appliedFilters ?? null} activities={source.activities} resources={source.resources} span={source.span}
             mining={mining} onApply={(filters) => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); }} />}
         />
       )}

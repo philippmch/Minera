@@ -10,6 +10,7 @@
 // beside it, a few of them, and offered below it. Every access swallows storage failures: a browser
 // that refuses (private mode, a full quota) simply remembers nothing.
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
+import type { FilePick } from "./opened-log-file";
 
 export interface LastLogFile {
   id: string;
@@ -17,6 +18,10 @@ export interface LastLogFile {
   xesActivityAttribute?: string;
   xesOptions?: CsvOptions;
   miningOptions?: MineOptions;
+  /** Round LM-C75: the sheet, table or list chosen in the file. */
+  pick?: FilePick;
+  /** Round LM-C75: how the log was made from other files, in words, where the file kept no longer says (several files joined, a sample, fewer columns). */
+  made?: string[];
   savedAt: number;
 }
 
@@ -130,6 +135,8 @@ export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, 
     const xesOptions = storableOptions(entry.xesOptions), miningOptions = storableOptions(entry.miningOptions);
     if (xesOptions) record.xesOptions = xesOptions;
     if (miningOptions) record.miningOptions = miningOptions;
+    if (entry.pick) record.pick = entry.pick;
+    if (entry.made?.length) record.made = entry.made;
     await keepEarlier(store, entry.file);
     await store.put("state", { id, filters: null, route: null } satisfies LastLogState);
     await store.put("file", record);

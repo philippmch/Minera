@@ -13,7 +13,8 @@ import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { openableLogFile } from "./opened-log-file";
-import { isEventTable, stepTablesCsv, stepTablesText, type StepTablesInfo } from "./step-tables";
+import { inSlices } from "./slices";
+import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 
 export interface CombinedLog {
@@ -248,7 +249,8 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
       }
       tables.push(parts.length > 1 ? {name: eventsName(members), names: parts[0].names, rows: parts.flatMap(part => part.rows)} : parts[0]);
     }
-    const made = stepTablesCsv(tables);
+    const made = await inSlices(stepTablesCsvSlices(tables), signal);
+    signal?.throwIfAborted();
     if (!made) return null;
     const file = markOwnColumns(new File(made.parts, combinedName([...given].sort((a, b) => Number(b.name === made.info.caseTable) - Number(a.name === made.info.caseTable))), {type: "text/csv"}), made.own);
     combined.set(file, {files: given.map((other, index) => ({name: other.name, rows: (read.get(index) as ParsedTable).rows.length})), duplicates: 0, joinedCases: 0, kind: "table", steps: made.info, ...(made.lookups ? {lookups: made.lookups} : {})});

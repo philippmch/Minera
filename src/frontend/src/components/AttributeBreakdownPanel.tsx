@@ -306,8 +306,8 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <div className="attribute-breakdown-standout">
           <p className="filters-hint">
             {outstanding.length > 0
-              ? <>Compared with all {count(all.cases)} cases of the log, these {count(total)} differ most in:</>
-              : <>Compared with all {count(all.cases)} cases of the log, no value is notably more or less common in these {count(total)} (by 5 points or more, beyond chance).</>}
+              ? <>Compared with all {count(all.cases)} cases of the log, {total === 1 ? "this one differs" : <>these {count(total)} differ</>} most in:</>
+              : <>Compared with all {count(all.cases)} cases of the log, no value is notably more or less common in {total === 1 ? "this one" : <>these {count(total)}</>} (by 5 points or more, beyond chance).</>}
           </p>
           {outstanding.length > 0 && (
             <ul>

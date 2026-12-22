@@ -5,7 +5,8 @@
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
 import { looksLikeTimeOfDay } from "./csv-date-time";
-import { isEventTable, stepTablesCsv, type StepTablesInfo } from "./step-tables";
+import { inSlices, wholly, type Slices } from "./slices";
+import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 interface ZipEntry { name: string; method: number; compressed: number; offset: number; }
@@ -258,11 +259,12 @@ export async function workbookSheets(data: ArrayBuffer): Promise<WorkbookSheet[]
  * visible sheet that has the same header; `sheet` opens that sheet alone.
  */
 export async function xlsxTable(data: ArrayBuffer, sheet?: string): Promise<WorkbookTable> {
-  return sheetsTable(await workbookSheets(data), sheet);
+  return inSlices(sheetsTableSlices(await workbookSheets(data), sheet));
 }
 
 /** Round LM-C63: the same for the sheets of any workbook (.xls, .ods, a web page's tables). */
-export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): WorkbookTable {
+export const sheetsTable = (all: readonly WorkbookSheet[], sheet?: string, kind?: "sheet" | "table"): WorkbookTable => wholly(sheetsTableSlices(all, sheet, kind));
+export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string, kind: "sheet" | "table" = "sheet"): Slices<WorkbookTable> {
   const withData = all.filter((candidate) => filled(candidate.rows).length >= 2);
   if (!withData.length) throw new Error("the workbook has no sheet with a header row and data. Save the sheet with the log as CSV (UTF-8) and open that file.");
   let chosen: WorkbookSheet[];
@@ -271,7 +273,7 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
   if (named) chosen = [named];
   else {
     const visible = withData.filter((candidate) => !candidate.hidden);
-    const stepped = visible.length > 1 ? stepSheets(visible) : null;
+    const stepped = visible.length > 1 ? yield* stepSheets(visible, kind) : null;
     if (stepped) return stepped;
     const pool = visible.length ? visible : withData;
     let best = pool[0], bestScore = sheetLogScore(best.rows);
@@ -296,12 +298,12 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
       const used = new Set(plan.steps.map((step) => step.table.name));
       others = others.filter((other) => !used.has(other.name));
       const info = lookupInfo(plan, chosen.map((part) => part.name).join(", "), body.length, matched);
-      info.added = info.added.map((added) => ({ ...added, name: `the sheet “${added.name}”`, via: added.via && `the sheet “${added.via}”` }));
+      info.added = info.added.map((added) => ({ ...added, name: `the ${kind} “${added.name}”`, via: added.via && `the ${kind} “${added.via}”` }));
       info.skipped = [];
       return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length };
     }
     // Round LM-C74: the events beside sheets with more of the cases' steps (their payments).
-    const stepped = isEventTable(names, body.slice(0, 5000)) ? stepSheets(withData.filter((candidate) => !candidate.hidden), true) : null;
+    const stepped = isEventTable(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
     if (stepped) return stepped;
   }
   return {
@@ -312,15 +314,15 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
   };
 }
 /** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
-function stepSheets(sheets: readonly WorkbookSheet[], beside = false): WorkbookTable | null {
+function* stepSheets(sheets: readonly WorkbookSheet[], kind: string, beside = false): Slices<WorkbookTable | null> {
   const parts = new Map<string, WorkbookSheet[]>();
   for (const sheet of sheets) { const key = headerKey(headerAndBody(sheet.rows).header); parts.set(key, [...parts.get(key) ?? [], sheet]); }
   if (parts.size < 2) return null;
   const tables = [...parts.values()].map((same): ParsedTable => ({ name: same.map((sheet) => sheet.name).join(", "), names: headerAndBody(same[0].rows).header.map((name) => name.trim()), rows: same.flatMap((sheet) => headerAndBody(sheet.rows).body) }));
   if (!beside && tables.some((table) => isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
-  const made = stepTablesCsv(tables);
+  const made = yield* stepTablesCsvSlices(tables);
   if (!made) return null;
-  const sheetName = (name: string) => `the sheet “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
+  const sheetName = (name: string) => `the ${kind} “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
   const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
   const steps = { ...made.info, skipped: [], tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };
   const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: sheetName(added.name), via: added.via && sheetName(added.via) })) };

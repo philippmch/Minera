@@ -7,6 +7,7 @@ import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api
 import { LOGS, type CompareChoice } from "./case-groups";
 import { readTargets, type TargetSetting } from "./case-target";
 import { restorableRoute, storableOptions, type LastLog } from "./last-log";
+import type { FilePick } from "./opened-log-file";
 import type { ReportWords } from "./report-words";
 import { zipBlob } from "./sheet-export";
 import type { WorkingSetting } from "./working-hours";
@@ -30,6 +31,10 @@ export interface AnalysisSetup {
   workingHours: WorkingSetting | null;
   compare: CompareChoice | null;
   report: ReportWords | null;
+  /** Round LM-C75: the sheet, table or list of the file that was open. */
+  pick?: FilePick;
+  /** Round LM-C75: how the log was put together, in words ("This log was put together from 4 tables…"). */
+  made?: string[];
 }
 
 export interface Analysis extends AnalysisSetup { file: File; }
@@ -68,7 +73,10 @@ export function readAnalysisSetup(json: string): (AnalysisSetup & { log: string 
   const options = <T>(entry: unknown) => isPlain(entry) && Object.keys(entry).length ? entry as T : undefined;
   const hours = isPlain(value.workingHours) && typeof value.workingHours.text === "string" ? { on: value.workingHours.on === true, text: value.workingHours.text } : null;
   const words = isPlain(value.report) ? { title: text(value.report.title) ?? null, notes: text(value.report.notes) ?? "" } : null;
+  const pick: FilePick | undefined = isPlain(value.pick) ? text(value.pick.sheet) !== undefined ? { sheet: text(value.pick.sheet) } : text(value.pick.list) !== undefined ? { list: text(value.pick.list) } : undefined : undefined;
+  const made = Array.isArray(value.made) ? value.made.filter((note): note is string => typeof note === "string") : [];
   return {
+    ...(pick ? { pick } : {}), ...(made.length ? { made } : {}),
     log: value.log, dataset: text(value.dataset) ?? value.log, xesActivityAttribute: text(value.xesActivityAttribute),
     xesOptions: options<CsvOptions>(value.xesOptions), miningOptions: options<MineOptions>(value.miningOptions), filters: options<FilterOptions & MinerOptions>(value.filters) ?? null,
     route: restorableRoute(text(value.route)), targets: readTargets(value.targets), workingHours: hours, compare: readCompare(value.compare), report: words,
@@ -91,5 +99,6 @@ export async function readAnalysisFile(archive: File, signal?: AbortSignal): Pro
 export const analysisLog = (analysis: Analysis, id: string, now = Date.now()): LastLog => ({
   id, file: analysis.file, savedAt: now, filters: analysis.filters, route: analysis.route,
   ...(analysis.xesActivityAttribute !== undefined ? { xesActivityAttribute: analysis.xesActivityAttribute } : {}),
+  ...(analysis.pick ? { pick: analysis.pick } : {}), ...(analysis.made ? { made: analysis.made } : {}),
   ...(analysis.xesOptions ? { xesOptions: analysis.xesOptions } : {}), ...(analysis.miningOptions ? { miningOptions: analysis.miningOptions } : {}),
 });

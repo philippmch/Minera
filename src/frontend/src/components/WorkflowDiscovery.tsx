@@ -14,6 +14,7 @@ import { computeTreeLayout } from "../tree-layout";
 import { PowlModel } from "./PowlModel";
 import { Advanced } from "./ui";
 import type { CsvOptions } from "../api";
+import { shownLogName } from "../opened-log-file";
 
 /** Whether the selected variant is discovered without a click: once per arming (the variant card, or a re-mined
  * analysis), as soon as the source is known and nothing else is running. */
@@ -44,7 +45,7 @@ export function WorkflowDiscovery({ family, variant, data, available, mining, on
   {run&&<WorkflowInspection key={sequence.current} run={run} label={runLabel} onUseModel={onUseModel} onOpenPlayout={onOpenPlayout}/>}
   {!run&&!pending&&(savedView!==undefined?savedView&&<SavedNotice family={family} selected={form.variant} canDiscover={available} failed={error!==null}>{savedView}</SavedNotice>:<SavedWorkflow family={family} data={data}/>)}
   <Advanced title="Discovery settings" hint="Variant, attribute fields, thresholds and playout for this miner" className="workflow-discovery-settings" defaultOpen={!available}>
-  <section className="panel workflow-discovery" aria-label="Configured workflow discovery"><div className="panel-head"><h2>{{alpha:'Alpha',heuristic:'Heuristic',inductive:'Inductive',powl:'POWL'}[family]} discovery</h2><span className="panel-meta">{data.dataset}</span></div>
+  <section className="panel workflow-discovery" aria-label="Configured workflow discovery"><div className="panel-head"><h2>{{alpha:'Alpha',heuristic:'Heuristic',inductive:'Inductive',powl:'POWL'}[family]} discovery</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
    <p>Pick a variant and its settings, then discover it on the open log. The model above and its downloads come from that run.</p>
    {!available&&<p>Open a CSV or XES source to discover another variant. The saved model below retains its recorded identity.</p>}
    <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{schema&&<p>Source {schema.source_id} · {schema.case_count} cases · {schema.event_count} events</p>}

@@ -86,7 +86,7 @@ const isClutter = (entry: Named) =>
 
 const LOG = /\.(csv|tsv|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet|xes|xes\.gz|mxml|mxml\.gz|jsonocel|xmlocel|sqlite|sqlite3|jsonl|ndjson|jsonl\.gz|ndjson\.gz)$/i;
 /** Names that may hold a log, but just as often a read-me, metadata or a model: taken only when nothing else is a log. */
-const MAYBE_LOG = /\.(txt|json|xml|db|gz|html?|mht|mhtml)$/i;
+const MAYBE_LOG = /\.(txt|json|xml|db|db3|sql|gz|html?|mht|mhtml)$/i;
 const MODEL = /\.(pnml|bpmn|ptml)$/i;
 
 /** The archive's logs, largest first; files that are only maybe logs when it holds no plain log. */

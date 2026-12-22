@@ -17558,6 +17558,38 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C75, the import/filter/statistics/export line after LM-C74: databases and their
+dumps opened as logs. Frontend only. Walked with Playwright on generated SQLite databases (a
+shop of 1,200 orders, a ticket tracker, a helpdesk with a status history), dumps as MySQL,
+PostgreSQL, SQL Server and SQLite write them, and a shop of 600,000 rows:
+
+- **SQLite databases** (`sqlite-tables.ts`): .db, .db3, .sqlite and .sqlite3 went to the OCEL
+  reader and failed on its tables. A plain database is now read in the browser (up to 1 GB,
+  its own reader of the file format, no library) and opens like a workbook: the table with
+  the log, or orders, deliveries and payments put together, a step per date. Ids are shown
+  as the names their tables hold (a customer, a user, a step), and tables frameworks keep for
+  themselves (migrations, sessions) are passed over. OCEL databases open as before.
+- **SQL dumps** (`sql-dump.ts`): a .sql file (or .sql.gz) with INSERT or COPY statements opens
+  the same way. PostgreSQL archives, Access files, SQL Server backups and dumps without rows
+  are refused with what to do instead.
+- **PostgreSQL's times** ("2025-01-01 08:00:00+01") were no times to the column guess, in dumps
+  and CSV exports alike, and tables put together lost their clock (08:00 became 07:00).
+- **Four large tables** are put together in short steps: 600,000 rows hold the page for about
+  1 s at most, not for the whole time, and Stop works. The work itself is some 30% shorter.
+- **The note** of which tables or files a log came from, and "Open only “payments”", are kept
+  over a reload and in "Save analysis".
+- **SAP's accounting documents** (BELNR with GJAHR, MBLNR with MJAHR) are told by both columns.
+- **Smaller**: every view names the log as it was picked ("shop.db", not "shop.db.csv"); the
+  column check of a file not opened yet no longer says the log was read with its columns; a
+  note with several buttons keeps its text at full width.
+
+No C++ change. Tests: `usability-lmc75.test.ts` (11), `usability-lmc75-dumps.test.ts` (6).
+
+LM-C76 ideas: views stored in a database are not read (often the log someone prepared); a
+table of values is always shown as names, without a way to keep the ids; the first pass of a
+very large join still holds the page about 1 s; long texts in the column check's preview run
+off its right edge.
+
 Round LM-C74, the import/filter/statistics/export line after LM-C73: tables that each hold
 one step of a process opened as one log, and findings that say nothing left out. Frontend
 only. Walked with Playwright on a generated shop (1,200 orders with their deliveries,

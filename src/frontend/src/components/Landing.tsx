@@ -106,7 +106,7 @@ export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, o
             {mining ? "Mining event log…" : "Drop an event log here"}
           </span>
           <span className="landing-drop-sub">
-            or click to browse · .csv, .csv.gz, Excel (.xlsx, .xls), .ods, .parquet, .xes, .xes.gz, .mxml, JSON or JSON Lines records, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite), Minera JSON or a .zip of them · several exports of one log (a file a month, say) open as one
+            or click to browse · CSV, Excel, .ods, Parquet, XES, MXML, JSON, databases (SQLite, .sql dumps), OCEL, or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>
         </label>
         {!mining && (onOpenFolder || onPasteText) && <div className="landing-other-ways">

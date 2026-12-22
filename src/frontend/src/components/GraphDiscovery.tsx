@@ -10,6 +10,7 @@ import { nativeJson } from "../native-json";
 import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { FootprintsModel } from "./FootprintsModel";
 import { TransitionSystemModel } from "./TransitionSystemModel";
+import { shownLogName } from "../opened-log-file";
 
 export function GraphDiscovery({family,data,available,mining}:{family:GraphDiscoveryFamily;data:MineraExport;available:boolean;mining:boolean}) {
   const [footprints,setFootprints]=useState(defaultFootprintsForm),[transition,setTransition]=useState(defaultTransitionForm);
@@ -23,7 +24,7 @@ export function GraphDiscovery({family,data,available,mining}:{family:GraphDisco
   const ts=<K extends keyof TransitionForm>(key:K,value:TransitionForm[K])=>setTransition(previous=>({...previous,[key]:value}));
   const discover=async()=>{if(!source||pending||mining)return;const controller=new AbortController();request.current=controller;setPending(true);setError(null);try{const next=await runGraphDiscovery(family,family==='footprints'?footprints:transition,source,controller.signal);if(request.current===controller&&!controller.signal.aborted){sequence.current++;setRun(next);}}catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===controller){request.current=null;setPending(false);}}};
   return <>
-    <section className="panel" aria-label="Configured graph discovery"><div className="panel-head"><h2>{name} discovery</h2><span className="panel-meta">{data.dataset}</span></div>
+    <section className="panel" aria-label="Configured graph discovery"><div className="panel-head"><h2>{name} discovery</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
       <p>Run the selected native discovery on the current source. Footprint comparisons use the actual cached workflow models; results retain their submitted settings.</p>
       {!available&&<p>Open a CSV or XES source to discover another configuration. The saved result below retains its original settings.</p>}
       <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>{source&&<p>Source {source.source_id} · {source.case_count} cases · {source.event_count} events</p>}

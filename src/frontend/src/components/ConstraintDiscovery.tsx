@@ -12,6 +12,7 @@ import { DiagnosticTableView } from "./ModelDiagnosticsInspection";
 import { DeclareModel } from "./DeclareModel";
 import { LogSkeletonModel } from "./LogSkeletonModel";
 import { Advanced } from "./ui";
+import { shownLogName } from "../opened-log-file";
 
 export function ConstraintDiscovery({family,data,available,mining,onOpenLog,onCheckDeclare}:{family:ConstraintFamily;data:MineraExport;available:boolean;mining:boolean;onOpenLog?:(file:File)=>void;onCheckDeclare?:(model:File)=>void}) {
   const [form,setForm]=useState(()=>defaultConstraintForm(family)), [source,setSource]=useState<LogQuerySchema|null>(null), [run,setRun]=useState<ConstraintRun|null>(null);
@@ -40,7 +41,7 @@ export function ConstraintDiscovery({family,data,available,mining,onOpenLog,onCh
     </select></label></div>}
     {run?<ConstraintInspection key={sequence.current} run={run} onOpenLog={onOpenLog} onCheckDeclare={onCheckDeclare}/>:<SavedConstraints family={family} data={data} onCheckDeclare={onCheckDeclare}/>}
     <Advanced title="Discovery settings" hint={`Thresholds, template families and attribute fields for ${name} discovery`} defaultOpen={!available}>
-    <section className="panel" aria-label="Configured constraint discovery"><div className="panel-head"><h2>{name} discovery and conformance</h2><span className="panel-meta">{data.dataset}</span></div>
+    <section className="panel" aria-label="Configured constraint discovery"><div className="panel-head"><h2>{name} discovery and conformance</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
       <p>Discover constraints from the current source, then check every case against that exact model. Completed results retain their submitted controls.</p>
       {!available&&<p>Open a CSV or XES source to discover constraints. The model below belongs to the saved analysis.</p>}
       <button className="btn-ghost" disabled={!available||mining||pending} onClick={()=>void refresh()}>Reload source</button>

@@ -386,6 +386,9 @@ cmake -S . -B build && cmake --build build
 
 The launch screen takes a CSV event log (`case_id`, `activity`, `timestamp`
 columns; a bundled order-to-cash sample is one click away) or an `.xes` file.
+A SQLite database (`.db`, `.sqlite`) or a SQL dump (`.sql` from MySQL, PostgreSQL,
+SQL Server or SQLite) opens too: the table with the log, or tables that each hold
+a step (orders, deliveries, payments) put together.
 Several files picked or dropped together (exports of one log, a file a month
 or a plant) open as one log: tables (CSV, TSV, Excel, Parquet, gzip CSV) that
 share a header are read in name order row under row, a row an earlier file

@@ -217,7 +217,11 @@ export function sapDocument(name: string): string | undefined {
 }
 /** What a date of an SAP table says of its document: "" is the document's own date. */
 const DATES: Readonly<Record<string, string>> = { BEDAT: "", BUDAT: "", BLDAT: "", AUDAT: "", FKDAT: "", WADAT_IST: "goods issue", ERDAT: "created", AEDAT: "changed", BADAT: "", CPUDT: "entered", AUGDT: "cleared", KODAT: "picked", GSTRI: "started", GLTRI: "finished", IDAT1: "released", IDAT2: "technically completed", QMDAT: "", ERSDA: "created" };
-export const sapDate = (column: string): string | undefined => DATES[column.trim().toUpperCase()];
+/** A purchase order's header (EKKO) has the day it was created in the field others keep their last change in. */
+export const sapDate = (column: string, document?: string): string | undefined => document === "Purchase order" && /^aedat$/i.test(column.trim()) ? "created" : DATES[column.trim().toUpperCase()];
+const DATE_NAMES: Readonly<Record<string, string>> = { BUDAT: "posting date", BLDAT: "document date", BEDAT: "order date", AUDAT: "document date", FKDAT: "billing date", BADAT: "request date" };
+/** What SAP calls a date of the document itself, where a table has two of them. */
+export const sapDateName = (column: string): string | undefined => DATE_NAMES[column.trim().toUpperCase()];
 /** The words of an SAP column that says in a code what each row was; undefined for a column that is none. */
 export function sapStepWords(column: string): ((code: string) => string) | undefined {
   const name = column.trim();

@@ -51,7 +51,7 @@ function monthOf(name: string): number {
 const weekdayOf = (name: string) => { const word = fold(name); return WEEKDAY_OF.get(word.length === 2 ? word : word.slice(0, 3)); };
 
 const LETTERS = "[A-Za-z\\u00c0-\\u024f]";
-const CLOCK = "(\\d{1,2})(?:([:.hH])(\\d{2})(?:[:.](\\d{2})(?:[.,](\\d{1,9}))?)?)(?: ?([AaPp])\\.? ?[Mm]\\b\\.?)?(?: ?(?:[Uu]hr|[Uu]ur|[Hh]rs?|h))?(?: ?(Z|UTC|GMT)(?![A-Za-z]))?(?: ?([+-]\\d{2}):?(\\d{2}))?";
+const CLOCK = "(\\d{1,2})(?:([:.hH])(\\d{2})(?:[:.](\\d{2})(?:[.,](\\d{1,9}))?)?)(?: ?([AaPp])\\.? ?[Mm]\\b\\.?)?(?: ?(?:[Uu]hr|[Uu]ur|[Hh]rs?|h))?(?: ?(Z|UTC|GMT)(?![A-Za-z]))?(?: ?([+-]\\d{2})(?::?(\\d{2}))?)?";
 const DATE = `(?:(\\d{4})([-/.])(\\d{1,2})\\2(\\d{1,2})|(\\d{1,2})([-/.])(\\d{1,2})\\6(\\d{4}|\\d{2})|(\\d{1,2})(?:\\.|st|nd|rd|th|er|º)?[ /-]?(?:de |of )?(${LETTERS}{3,12})\\.?,?[ /-]?(?:de |del )?(\\d{4}|\\d{2})|(${LETTERS}{3,12})\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4}))`;
 const BETWEEN = "(,? ?(?:um|at|à|om|kl\\.?|klo|a las|alle|às|den|@|T|-|–|\\|)? ?)";
 const DATE_FIRST = new RegExp(`^${DATE}(?:${BETWEEN}${CLOCK})?$`);
@@ -85,10 +85,14 @@ function parsed(text: string, weekday: number | undefined): LooseTime | null {
   let hour = Number(clock[0] ?? 0);
   if (clock[5]) { if (hour < 1 || hour > 12) return null; hour = hour % 12 + (/p/i.test(clock[5]) ? 12 : 0); }
   const minute = Number(clock[2] ?? 0), second = Number(clock[3] ?? 0), fraction = clock[4] ?? "";
-  const zone = clock[7] ? `${clock[7]}:${clock[8]}` : clock[6] ? "Z" : "";
+  // Round LM-C75: PostgreSQL writes whole hours alone ("2025-01-01 08:00:00+01"), always with the seconds; "10:00-12" is
+  // a time of day and another.
+  const hourZone = clock[7] !== undefined && clock[8] === undefined;
+  if (hourZone && (clock[3] === undefined || Math.abs(Number(clock[7])) > 14)) return null;
+  const zone = clock[7] ? `${clock[7]}:${clock[8] ?? "00"}` : clock[6] ? "Z" : "";
   const time = (year: number, month: number, day: number) => { const wall = wallTime(year, month, day, hour, minute, second, fraction); return wall && wall + zone; };
   const full = (year: string) => year.length === 2 ? Number(year) + (Number(year) < 70 ? 2000 : 1900) : Number(year);
-  const plainClock = clock[0] === undefined || first && (between === " " || between === "T") && clock[1] === ":" && !/(?:uhr|uur|h|hrs?)(?: |$)/i.test(text.slice(10));
+  const plainClock = clock[0] === undefined || first && !hourZone && (between === " " || between === "T") && clock[1] === ":" && !/(?:uhr|uur|h|hrs?)(?: |$)/i.test(text.slice(10));
   if (date[0]) return { iso: time(Number(date[0]), Number(date[2]), Number(date[3])), weekday, plain: plainClock && weekday === undefined };
   if (date[4]) {
     const [a, b, year] = [Number(date[4]), Number(date[6]), full(date[7]!)];

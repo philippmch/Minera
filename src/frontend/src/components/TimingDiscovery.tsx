@@ -15,6 +15,7 @@ import { batchError } from "../batches-on-demand";
 import type { LookalikeSteps } from "../step-names";
 import { TimingOverview } from "./TimingOverview";
 import type { MapFilterRequest } from "./ProcessMap";
+import { shownLogName } from "../opened-log-file";
 // The first steps of the most frequent variant, so the spectrum runs on a
 // path the log actually takes without typing one first.
 function suggestedSpectrumPattern(data:MineraExport):string {
@@ -42,7 +43,7 @@ export function TimingDiscovery({data,available,mining,onFilter,onFilterCases,lo
   const setSteps=(next:string[])=>change('pattern',next.filter(Boolean).join(','));
   return <main className="layout-log">
     <TimingOverview data={data} onFilter={onFilter} onMergeSteps={onMergeSteps} onFilterCases={onFilterCases} logSpan={logSpan} stoppedFiltered={stoppedFiltered} busy={mining} fileBase={fileBase} onShowMonths={onShowMonths} onCompareLate={onCompareLate}/>
-    <section className="panel" aria-label="Configured timing discovery"><div className="panel-head"><h2>{family==='spectrum'?'Compare steps over time':'Work done in batches'}</h2><span className="panel-meta">{data.dataset}</span></div>
+    <section className="panel" aria-label="Configured timing discovery"><div className="panel-head"><h2>{family==='spectrum'?'Compare steps over time':'Work done in batches'}</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
       <p>{family==='spectrum'?'Every case that passes through the chosen steps is a line from one step to the next: steep lines are quick, slanted ones slow. Colour marks the fastest and slowest thirds.':'Finds work a resource does on several cases together: at the same time, back to back or overlapping.'}</p>
       {!available&&<p>Open a CSV or XES log to analyse its timing.</p>}
       <fieldset disabled={!source||mining||pending}><div className="timing-controls"><label>Show<select aria-label="Timing discovery family" value={family} onChange={event=>{const value=event.target.value as TimingFamily;setFamily(value);setForm({...defaultTimingForm(value),pattern:value==='spectrum'?suggestedSpectrumPattern(data):''});}}><option value="spectrum">Performance spectrum</option><option value="batches">Batches</option></select></label>

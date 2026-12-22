@@ -18,6 +18,10 @@ vi.mock("../src/ocel-io", async (original) => {
 import { convertedOrigin, gunzipFile, isOcelCsvHeader, ocelXmlFormat, openableLogFile, openedFileRoute, sourceBytesLabel, sourceDisplayName, unsupportedLogFileMessage, utf8TableFile } from "../src/opened-log-file";
 import { LOG_FILE_ACCEPT } from "../src/components/ui";
 import { OcelIoWorkspace } from "../src/components/OcelIoWorkspace";
+import databases from "./fixtures/sqlite-databases.json";
+
+/** An OCEL 2.0 database without events, as SQLite writes it. */
+const ocelDatabase = () => new Response(new Blob([Uint8Array.from(atob(databases.ocel), (char) => char.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 
 async function gzip(text: string): Promise<Blob> {
   return new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
@@ -88,7 +92,7 @@ describe("opened log files with pm4py extensions", () => {
     expect(xml.name).toBe("orders.xmlocel.json");
     expect(xml.type).toBe("application/json");
     await openableLogFile(new File(["<log><global/></log>"], "classic.xmlocel"));
-    const sqlite = await openableLogFile(new File(["SQLite format 3\0"], "orders.sqlite"));
+    const sqlite = await openableLogFile(new File([await ocelDatabase()], "orders.sqlite"));
     expect(sqlite.name).toBe("orders.sqlite.json");
     expect(ocelIo.requested).toEqual([
       { format: "xml_standard", name: "orders.xmlocel" },
@@ -138,12 +142,12 @@ describe("opened log files with pm4py extensions", () => {
   });
 
   it("shows a converted OCEL source under its uploaded name with the original byte size", async () => {
-    const upload = new File([new Uint8Array(4096)], "orders.sqlite");
+    const database = await ocelDatabase(), upload = new File([database], "orders.sqlite");
     const opened = await openableLogFile(upload);
     expect(opened.name).toBe("orders.sqlite.json");
-    expect(convertedOrigin(opened)).toEqual({ name: "orders.sqlite", size: 4096 });
+    expect(convertedOrigin(opened)).toEqual({ name: "orders.sqlite", size: database.byteLength });
     expect(sourceDisplayName(opened)).toBe("orders.sqlite");
-    expect(sourceBytesLabel(opened)).toBe(`OCEL JSON converted from orders.sqlite (4,096 bytes) · ${opened.size.toLocaleString("en-US")} bytes`);
+    expect(sourceBytesLabel(opened)).toBe(`OCEL JSON converted from orders.sqlite (${database.byteLength.toLocaleString("en-US")} bytes) · ${opened.size.toLocaleString("en-US")} bytes`);
     const plain = new File(["{}"], "orders.jsonocel");
     expect(sourceDisplayName(plain)).toBe("orders.jsonocel");
     expect(sourceBytesLabel(plain)).toBe("orders.jsonocel · 2 bytes");

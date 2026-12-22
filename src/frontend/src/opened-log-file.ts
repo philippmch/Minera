@@ -8,7 +8,7 @@
 import { archiveLogFiles, isZipName } from "./zip-archive";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
-import { entryText, sheetsTable, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
+import { entryText, sheetsTableSlices, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
 import { isCompoundHead, xlsSheets } from "./xls-sheets";
 import { markupKind, markupSheets, openDocumentSheets } from "./markup-sheets";
 import { ruledListFile } from "./ruled-text";
@@ -16,10 +16,13 @@ import { isMxmlHead, mxmlLogFile } from "./mxml-log";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
+import { inSlices } from "./slices";
 import { stepTablesText, type StepTablesInfo } from "./step-tables";
-import { isJsonRecordsName, jsonRecordsTable, keepJsonTableNote } from "./json-table";
+import { DUMP_LIMIT, readDump } from "./sql-dump";
+import { databaseSheets, SQLITE_LIMIT, SqliteFile, type TableSource } from "./sqlite-tables";
+import { isJsonRecordsName, jsonPick, jsonPickFile, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
-export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "mxml" | "as_is";
+export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "sql_dump" | "gzip_sql" | "mxml" | "as_is";
 
 /** How an opened file reaches the backend, decided by its extension. */
 export function openedFileRoute(name: string): OpenedFileRoute {
@@ -28,6 +31,8 @@ export function openedFileRoute(name: string): OpenedFileRoute {
   if (/\.sqlite3?$/i.test(name)) return "ocel_sqlite";
   if (/\.(csv|tsv)\.gz$/i.test(name)) return "gzip_table";
   if (/\.(json|jsonl|ndjson)\.gz$/i.test(name)) return "gzip_json";
+  if (/\.sql$/i.test(name)) return "sql_dump";
+  if (/\.sql\.gz$/i.test(name)) return "gzip_sql";
   if (/\.mxml\.gz$/i.test(name)) return "gzip_mxml";
   if (/\.mxml$/i.test(name)) return "mxml";
   return "as_is";
@@ -112,6 +117,8 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "this spreadsheet format cannot be opened directly (.xlsx, .xls and .ods can). Save the sheet as .xlsx or as CSV (UTF-8) and open that file.";
   if (/\.(pnml|bpmn|ptml|dfg)$/i.test(name))
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
+  if (/\.(mdb|accdb|bak|mdf|frm|ibd|dmp|dump)$/i.test(name))
+    return "this database file cannot be opened directly (SQLite files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
   if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg)$/i.test(name))
     return "this is not an event log. Open a CSV, XES or OCEL file.";
   if (/\.(7z|rar|tar|tgz|bz2|xz)$/i.test(name))
@@ -210,6 +217,18 @@ async function textTable(file: File, signal?: AbortSignal): Promise<File> {
   return await ruledListFile(text, signal) ?? text;
 }
 
+/** Round LM-C75: a plain database's tables as a log, put together as the sheets of a workbook are; null for an OCEL database. */
+async function databaseLog(file: File, source: TableSource, signal?: AbortSignal): Promise<File | null> {
+  const picked = sheetPicks.get(file), found = await inSlices(databaseSheets(source, picked), signal);
+  signal?.throwIfAborted();
+  if (!found) return null;
+  const { sheets, large, others, naming } = found, table = large ? { csv: large.parts, opened: [large.name], rows: large.rows, others: [] } : await inSlices(sheetsTableSlices(sheets, picked, "table"), signal);
+  const log = new File([table.csv].flat(), `${file.name}.csv`, { type: "text/csv" });
+  if ("own" in table && table.own !== undefined) markOwnColumns(log, table.own);
+  workbookNotes.set(log, { ...("lookups" in table ? { lookups: table.lookups } : {}), ...("steps" in table && table.steps ? { steps: table.steps } : {}), workbook: file, opened: table.opened, rows: table.rows, others: [...table.others, ...others].filter((other) => !naming.includes(other.name)), picked: picked !== undefined, page: true, ...(naming.length ? { naming } : {}) });
+  return log;
+}
+
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
   const unsupported = unsupportedLogFileMessage(file.name);
@@ -229,6 +248,24 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
   if (route === "as_is" && /\.xml$/i.test(file.name) && isOcelXmlHead(await file.slice(0, 1 << 16).text())) route = "ocel_xml";
   if (route === "as_is" && !/\.(csv|tsv|txt|xes|json|xlsx|xlsm|gz)$/i.test(file.name) &&
       !WORKBOOK_NAME.test(file.name) && isSqliteHead(new Uint8Array(await file.slice(0, 16).arrayBuffer()))) route = "ocel_sqlite";
+  if (route === "ocel_sqlite") {
+    if (file.size > SQLITE_LIMIT) throw new Error("this database is larger than the browser can read (1 GB). Export the table with the log as CSV and open that file.");
+    const table = await databaseLog(file, new SqliteFile(new Uint8Array(await file.arrayBuffer())), signal);
+    if (table) return table;
+  }
+  if (route === "gzip_sql") {
+    // The dump inside is what "Open “orders” instead" opens again.
+    return openableLogFile(await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "text/plain", signal), signal);
+  }
+  if (route === "sql_dump") {
+    if (file.size > DUMP_LIMIT) throw new Error("this dump is larger than the browser can read (400 MB). Export the table with the log as CSV and open that file.");
+    const start = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    if (String.fromCharCode(...start.subarray(0, 5)) === "PGDMP") throw new Error("this is a PostgreSQL archive, not a text dump. Write it as text with “pg_restore -f dump.sql” and open that file.");
+    const dump = await inSlices(readDump(await (await utf8TableFile(file)).text()), signal);
+    if (!dump.tables.some((table) => dump.count(table) > 0)) throw new Error("this SQL file holds no rows of a table (INSERT or COPY statements). Dump the database with its data, or export the table with the log as CSV.");
+    const table = await databaseLog(file, dump, signal);
+    if (table) return table;
+  }
   // Round LM-C63: a workbook or web page saved or renamed as ".csv" is told by its first bytes.
   const tableName = /\.(csv|tsv|txt)$/i.test(file.name);
   const head = tableName ? new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer()) : null;
@@ -237,7 +274,7 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const found = await sheetsOf(await file.arrayBuffer());
     signal?.throwIfAborted();
     if (!found) return textTable(await textWorkbook(file), signal);
-    const table = sheetsTable(found.sheets, sheetPicks.get(file));
+    const table = await inSlices(sheetsTableSlices(found.sheets, sheetPicks.get(file), found.page ? "table" : "sheet"), signal);
     const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
@@ -296,8 +333,10 @@ export interface WorkbookNote {
   lookups?: LookupInfo;
   /** Round LM-C74: the sheets each held a step of the cases (Orders, Deliveries, Invoices). */
   steps?: StepTablesInfo;
-  /** Round LM-C63: a web page (often named ".xls"): its tables are named as such. */
+  /** Round LM-C63: a web page (often named ".xls") or a database: its tables are named as such. */
   page?: boolean;
+  /** Round LM-C75: a database's tables of names ("statuses"), whose ids the log shows as those names. */
+  naming?: string[];
 }
 const workbookNotes = new WeakMap<File, WorkbookNote>();
 const sheetPicks = new WeakMap<File, string>();
@@ -308,6 +347,17 @@ export function workbookSheetFile(workbook: File, sheet: string): File {
   sheetPicks.set(copy, sheet);
   return copy;
 }
+
+/** Round LM-C75: the part of a file chosen to open instead of the one Minera took: a sheet or table, or a list of a JSON file. */
+export interface FilePick { sheet?: string; list?: string; }
+/** What was chosen in `file`. A reload and a saved analysis open the same part again: they opened the first choice, under the other's filters. */
+export function filePick(file: File): FilePick | undefined {
+  const sheet = sheetPicks.get(file), list = jsonPick(file);
+  return sheet !== undefined ? { sheet } : list !== undefined ? { list } : undefined;
+}
+/** The file set to open that part. */
+export const fileWithPick = (file: File, pick: FilePick | undefined): File =>
+  pick?.sheet !== undefined ? workbookSheetFile(file, pick.sheet) : pick?.list !== undefined ? jsonPickFile(file, pick.list) : file;
 
 /** The sheets an opened workbook log came from, when the workbook has other sheets or several were joined. */
 export const workbookNote = (file: File | null | undefined): WorkbookNote | undefined => file ? workbookNotes.get(file) : undefined;
@@ -321,7 +371,7 @@ export function workbookNoteText(note: WorkbookNote): string {
   const opened = note.steps ? stepTablesText(note.steps) : note.opened.length > 1
     ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
-  const added = note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "";
+  const added = (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "");
   if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
   return `${opened}${added} ${note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;
@@ -357,7 +407,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
+export const shownLogName = (name: string): string => name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

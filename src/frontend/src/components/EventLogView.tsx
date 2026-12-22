@@ -825,7 +825,7 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
         <h2>Cases</h2>
         <span className="panel-meta">
           {numberFormat.format(waiting ? data.trace_count : filtered.length)}
-          {(deferredQuery.trim() || pinned) && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} cases
+          {(deferredQuery.trim() || pinned) && !waiting ? ` of ${numberFormat.format(traces.length)}` : ""} {(waiting ? data.trace_count : deferredQuery.trim() || pinned ? traces.length : filtered.length) === 1 ? "case" : "cases"}
           {timeSpan &&
             ` · ${formatTimestamp(timeSpan.min, dateOnly, wholeMinutes)} — ${formatTimestamp(timeSpan.max, dateOnly, wholeMinutes)}`}
           {timeSpan && working && ` · durations in working hours ("wh", "wd" = ${Math.round(working.schedule.dayHours * 10) / 10} h)`}

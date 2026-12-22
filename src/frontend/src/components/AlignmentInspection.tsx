@@ -3,6 +3,7 @@ import { alignmentCell, alignmentCsv, alignmentJson, alignmentReport, alignmentT
   alignmentTraceRows, alignmentMoves, alignmentPage, type AlignmentEntry, type AlignmentKind } from "../alignment-inspection";
 import { nativeJson } from "../native-json";
 import { downloadQueryBlob } from "../log-query";
+import { shownLogName } from "../opened-log-file";
 
 export function AlignmentInspection({ entries, selected, onSelect, dataset }: {
   entries: AlignmentEntry[]; selected: AlignmentKind; onSelect: (kind: AlignmentKind) => void; dataset: string;
@@ -10,7 +11,7 @@ export function AlignmentInspection({ entries, selected, onSelect, dataset }: {
   const entry = entries.find(item => item.kind === selected) ?? entries[0];
   if (!entry) return null;
   return <section className="alignment-inspection" aria-label="Complete alignment inspection">
-    <div className="panel-head"><h3>Complete alignment results</h3><span className="panel-meta">{dataset}</span></div>
+    <div className="panel-head"><h3>Complete alignment results</h3><span className="panel-meta">{shownLogName(dataset)}</span></div>
     <label className="filters-field"><span>Result to inspect</span><select value={entry.kind} onChange={event => onSelect(event.target.value as AlignmentKind)}>
       {entries.map(item => <option key={item.kind} value={item.kind}>{item.label}</option>)}
     </select></label>

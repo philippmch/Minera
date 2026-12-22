@@ -17,7 +17,7 @@ import type { MineraExport } from "../src/types";
 
 describe("the cases behind a handover kept or left out (round LM-C46)", () => {
   const data = {
-    resources: {
+    dataset: "log.csv", resources: {
       resources: [{ name: "Huber", event_count: 40 }, { name: "Kaya", event_count: 40 }, { name: "Schulz, Anna", event_count: 10 }],
       handovers: [{ source: 0, target: 1, count: 12 }, { source: 1, target: 0, count: 4 }, { source: 0, target: 0, count: 6 }, { source: 2, target: 1, count: 3 }],
       total_handovers: 25,

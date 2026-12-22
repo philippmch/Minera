@@ -9,6 +9,7 @@ import { cellText } from "../transformation-workspace";
 import { IMPORTED_MODEL_CHANGED, importedRunStale, runSurvivesModelImport } from "../app-logic";
 import { computePetriLayout } from "../petri-layout";
 import { PetriNet } from "./PetriNet";
+import { shownLogName } from "../opened-log-file";
 
 export function SimulationWorkspace({ models, live, dataset, onOpenLog, onOpenUnderlying, importedGeneration = 0 }: {
   models: string[]; live: boolean; dataset: string; onOpenLog?: (file: File) => void;
@@ -50,7 +51,7 @@ export function SimulationWorkspace({ models, live, dataset, onOpenLog, onOpenUn
   const text = (key: Exclude<keyof SimulationInputs, "options">, value: string) => setInputs(old => ({ ...old, [key]: value }));
   const disabled = !live || !schema || !miner || pending;
   return <section className="panel conf-panel simulation-workspace" aria-label="Monte Carlo simulation workspace">
-    <div className="panel-head"><h2>Monte Carlo Petri-net simulation</h2><span className="panel-meta">One run · complete diagnostics and generated log</span><span className="panel-meta">{dataset}</span></div>
+    <div className="panel-head"><h2>Monte Carlo Petri-net simulation</h2><span className="panel-meta">One run · complete diagnostics and generated log</span><span className="panel-meta">{shownLogName(dataset)}</span></div>
     <p>Simulate the active workflow, then inspect visible case durations, scheduler times, resource intervals and every generated event. XES and diagnostics come from the same native run.</p>
     {!live && <p>Open a CSV or XES source to run a simulation.</p>}
     <button className="btn-ghost" disabled={!live || pending} onClick={() => void refresh()}>Reload source</button>

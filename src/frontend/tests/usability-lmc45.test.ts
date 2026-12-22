@@ -92,7 +92,7 @@ describe("values written in more than one way (round LM-C45)", () => {
 });
 
 describe("a resource's cases kept or left out from the Resources view (round LM-C45)", () => {
-  const data = { resources: { resources: [{ name: "Huber", event_count: 40 }, { name: "Kaya", event_count: 40 }], handovers: [{ source: 0, target: 1, count: 3 }], total_handovers: 3 } } as unknown as MineraExport;
+  const data = { dataset: "log.csv", resources: { resources: [{ name: "Huber", event_count: 40 }, { name: "Kaya", event_count: 40 }], handovers: [{ source: 0, target: 1, count: 3 }], total_handovers: 3 } } as unknown as MineraExport;
 
   it("offers Keep and Leave out on each row", () => {
     const html = renderToStaticMarkup(createElement(Resources, { data, onKeepResource: () => {} }));

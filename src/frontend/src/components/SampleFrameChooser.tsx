@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { framedCases, logCaseStarts, recentFrame, startSpan, type CaseStart } from "../log-sample";
+import { shownLogName } from "../opened-log-file";
 
 const count = (value: number) => value.toLocaleString("en-US");
 
@@ -35,9 +36,9 @@ export function SampleFrameChooser({ file, options, budgetEvents, onOpen, onCanc
   }, [file]);
   const span = useMemo(() => starts ? startSpan(starts) : null, [starts]);
   const picked = useMemo(() => starts && from && to && from <= to ? framedCases(starts, from, to) : null, [starts, from, to]);
-  if (failed) return <div className="sample-frame" role="alert">Could not read when the cases of {file.name} started: {failed} <button type="button" className="btn-ghost" onClick={onCancel}>Close</button></div>;
-  if (!starts) return <div className="sample-frame" role="status">Reading when each case of {file.name} started…</div>;
-  if (!span) return <div className="sample-frame" role="alert">The times of {file.name} could not be read as dates, so its cases cannot be picked by time; open a sample of the cases instead. <button type="button" className="btn-ghost" onClick={onCancel}>Close</button></div>;
+  if (failed) return <div className="sample-frame" role="alert">Could not read when the cases of {shownLogName(file.name)} started: {failed} <button type="button" className="btn-ghost" onClick={onCancel}>Close</button></div>;
+  if (!starts) return <div className="sample-frame" role="status">Reading when each case of {shownLogName(file.name)} started…</div>;
+  if (!span) return <div className="sample-frame" role="alert">The times of {shownLogName(file.name)} could not be read as dates, so its cases cannot be picked by time; open a sample of the cases instead. <button type="button" className="btn-ghost" onClick={onCancel}>Close</button></div>;
   const over = picked !== null && picked.events > budgetEvents;
   const empty = picked !== null && picked.ids.size === 0;
   return <div className="sample-frame" role="group" aria-label="Cases started in a time frame">

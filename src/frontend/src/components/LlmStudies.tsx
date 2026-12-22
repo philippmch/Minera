@@ -9,6 +9,7 @@ import { requestLogQuerySchema,queryCellText,downloadQueryBlob,type LogQuerySche
 import { clusterDefinitions,hypothesisDefinitions,studyPrompt,requestCluster,requestClusterExport,executeHypotheses,executeExactHypotheses,type StudyTask,type ClusterStudyItem,type HypothesisStudyItem } from "../llm-study";
 import { downloadModelJson } from "../model-view-data";
 import {nativeJson} from "../native-json";
+import { shownLogName } from "../opened-log-file";
 
 export function LlmStudies({task,data,available,mining,onOpenFiltered}:{task:StudyTask;data:MineraExport;available:boolean;mining:boolean;onOpenFiltered?:((file:File)=>void)}){
  const [schema,setSchema]=useState<LogQuerySchema|null>(null);const [status,setStatus]=useState<LlmRuntimeStatus|null>(null);const [engine,setEngine]=useState<QueryEngine>("sqlite");
@@ -48,7 +49,7 @@ export function LlmStudies({task,data,available,mining,onOpenFiltered}:{task:Stu
   if(disabled||!schema||!clusters)return;const controller=new AbortController();request.current=controller;setPending("export");setError(null);try{const blob=await requestClusterExport(schema,clusters[index],format==="json"?"json":"xes",controller.signal);if(request.current===controller&&!controller.signal.aborted){if(format==="open")onOpenFiltered?.(new File([blob],`cluster-${index+1}.xes`,{type:"application/xml"}));else downloadQueryBlob(blob,`minera-cluster-${index+1}.${format}`);}}catch(cause){if(!controller.signal.aborted)setError(cause instanceof Error?cause.message:String(cause));}finally{if(request.current===controller){request.current=null;setPending(null);}}
  };
  return <section className="panel llm-studies">
-  <div className="panel-head"><h2>{task==="clusters"?"Cluster complete cases":"Generate and test hypotheses"}</h2><span className="panel-meta">{data.dataset}</span></div>
+  <div className="panel-head"><h2>{task==="clusters"?"Cluster complete cases":"Generate and test hypotheses"}</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
   <p className="ask-model-intro">{task==="clusters"?"Group cases by regular expressions over their activity sequences. A case may belong to more than one cluster.":"Generate descriptions with SQL queries, then execute each query on the loaded log. Failed queries remain visible alongside successful results."}</p>
   {!available&&<p className="model-empty">Open a CSV or XES log to provide an active study source.</p>}
   <button className="btn-ghost" disabled={!available||mining||!!pending} onClick={()=>void refresh()}>Reload source and runtime</button>

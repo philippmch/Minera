@@ -3,6 +3,7 @@ import { type MineraExport } from "../types";
 import { traceFacts } from "../mine-traces";
 import { requestLogQuerySchema, downloadQueryBlob, type LogQuerySchema } from "../log-query";
 import { DEFAULT_PATH_LENGTH, anonymizationErrorText, blocklistHint, releaseSummary, attributeOptions, variantOptions, requestVariantRelease, requestAttributeRelease, releasedFile, releaseEventCount, type AnonymizationRelease, type VariantForm, type PripelForm, type NoiseMode } from "../anonymization";
+import { shownLogName } from "../opened-log-file";
 
 function NoiseFields({noise,seed,onChange}:{noise:NoiseMode;seed:string;onChange:(noise:NoiseMode,seed:string)=>void}) {
   return <><label className="filters-field"><span>Noise source</span><select value={noise} onChange={e=>onChange(e.target.value as NoiseMode,seed)}><option value="secure">OS entropy</option><option value="seeded">Seeded preview</option></select></label>{noise==="seeded"&&<label className="filters-field"><span>Seed</span><input type="number" min="0" step="1" value={seed} onChange={e=>onChange(noise,e.target.value)} /></label>}</>;
@@ -53,7 +54,7 @@ export function AnonymizationWorkspace({data,available,mining,onOpenReleased}:{d
     }catch(cause){if(request.current===controller&&!controller.signal.aborted)setError(anonymizationErrorText(cause instanceof Error?cause.message:String(cause)));}
     finally{if(request.current===controller){request.current=null;setPending(null);}}
   };
-  return <section className="panel anonymization-workspace"><div className="panel-head"><h2>Anonymize the log</h2><span className="panel-meta">{data.dataset}</span></div>
+  return <section className="panel anonymization-workspace"><div className="panel-head"><h2>Anonymize the log</h2><span className="panel-meta">{shownLogName(data.dataset)}</span></div>
     <p className="query-intro">Make a copy of the log that is safe to share. Step 1 releases the paths cases take with differential privacy: noise hides any single case, so rare paths can vanish and some invented ones appear. Step 2 adds timestamps and attributes back to the released paths, also with noise. A smaller privacy value (ε) hides more and changes more.</p>
     {!available&&<p className="model-empty">Open a CSV or XES log to anonymize it. A saved analysis does not provide an active source log.</p>}
     {schema&&<p className="query-setup">Source: {schema.case_count===null?"":`${schema.case_count.toLocaleString()} cases · `}{schema.event_count.toLocaleString()} events</p>}
