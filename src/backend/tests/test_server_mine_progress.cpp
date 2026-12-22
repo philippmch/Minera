@@ -345,7 +345,7 @@ int main(int argc, char** argv) {
             "the canceled read answers with the cancel's error: " + (read_mined ? describe(*read_mined) : std::string("none")));
     }
     // A cancel while an XES upload is parsed (its bytes are read in a few
-    // milliseconds; the parse and the source build take seconds) stops the
+    // milliseconds; the parse and the source build take longer) stops the
     // parse part-way: the importer and the source build poll the read-cancel
     // hook (Review AG2).
     {
@@ -382,7 +382,8 @@ int main(int argc, char** argv) {
         if (!reading) sleep_ms(10);
       }
       check(reading, "the XES mine reached the reading stage");
-      sleep_ms(300);
+      // The parse runs on several threads; on a fast machine it is done within 300 ms.
+      sleep_ms(50);
       const auto canceled_at = std::chrono::steady_clock::now();
       r = client.Post("/api/cancel-mine?request_id=" + xes_id, "", "text/plain");
       check(r && r->status == 200 && contains(r->body, "\"canceled\":true"), "cancel-mine while parsing XES: " + describe(r));
