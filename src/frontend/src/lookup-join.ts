@@ -193,7 +193,8 @@ function keyColumnsOf(names: readonly string[], count: number, cells: (index: nu
 function* columnOf(rows: readonly string[][], index: number): Iterable<string | undefined> { for (const row of rows) yield row[index]; }
 
 const keyCache = new WeakMap<ParsedTable, KeyColumn[]>();
-function keyColumns(table: ParsedTable): KeyColumn[] {
+/** A table's columns with one row per id. */
+export function keyColumns(table: ParsedTable): KeyColumn[] {
   if (table.records) return table.records.keys;
   let keys = keyCache.get(table);
   if (!keys) keyCache.set(table, keys = keyColumnsOf(table.names, table.rows.length, (index) => columnOf(table.rows, index)));
@@ -237,7 +238,9 @@ export function planLookups(names: readonly string[], rows: readonly string[][],
         columns.forEach((column, index) => {
           const filled = column.values.filter(Boolean);
           if (!filled.length) return;
-          const named = namesTheKey(column.name, table.names[key], table.name);
+          // Round LM-C74: two tables' own "id" (machines and products, each numbered from 1) name nothing in each other.
+          const ownId = numeric && ID_WORD.test(plain(column.name)) && ID_WORD.test(plain(table.names[key])) && index < own.length && new Set(filled).size === filled.length && tableStem(eventsName) !== tableStem(table.name);
+          const named = !ownId && namesTheKey(column.name, table.names[key], table.name);
           // Plain numbers match by chance (an order number against a product number): only under a name that says so,
           // or a case table's (cases.csv, "Case number") numbers against the case column.
           if (!named && numeric && !(column.name === caseColumn && CASE_TABLE.test(`${plain(table.name)} ${plain(table.names[key])}`))) return;

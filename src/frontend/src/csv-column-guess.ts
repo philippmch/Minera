@@ -50,7 +50,8 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
 }
 
 const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().normalize("NFC"));
-const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD);
+/** Whether a column is named for a person ("Clerk", "opened_by"). */
+export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD);
 const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD);
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
@@ -84,7 +85,7 @@ const DOER_HINT = /(^|[^a-z])by$|edby(id)?$|perform|actor|author|updater/;
 export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED_HINT);
 // Round LM-C67: names written together ("CreatedById", "actor_login"), and a hospital's staff.
 // Round LM-C68: a recruiter, a person, a list's member, and the words of more languages.
-const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
+const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion

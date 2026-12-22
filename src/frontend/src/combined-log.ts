@@ -10,9 +10,10 @@ import { withNumberedColumns } from "./csv-headerless";
 import { withoutPreamble } from "./csv-preamble";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
-import { LOOKUP_LIMIT, headedTable, joinedTableFile, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
+import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { openableLogFile } from "./opened-log-file";
+import { isEventTable, stepTablesCsv, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isZipName } from "./zip-archive";
 
 export interface CombinedLog {
@@ -27,6 +28,8 @@ export interface CombinedLog {
   lookups?: LookupInfo;
   /** Round LM-C30: the event table's own files (one, or the parts of one export), to open without the added columns. */
   eventFiles?: File[];
+  /** Round LM-C74: the tables each held a step or more of the cases (orders, deliveries, invoices), and which. */
+  steps?: StepTablesInfo;
 }
 
 const combined = new WeakMap<File, CombinedLog>();
@@ -230,7 +233,30 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
   const rank = new Map([...groups.values()].map(group => [group, [repeats(group), refers(group), -named(group)]]));
   const ranked = [...groups.values()].sort((a, b) => rank.get(b)![0] - rank.get(a)![0] || rank.get(b)![1] - rank.get(a)![1] || rank.get(b)![2] - rank.get(a)![2] || total(opened, b) - total(opened, a));
   const read = new Map<number, ParsedTable | string>();
+  // Round LM-C74: without an event log among them, tables that each hold a step (orders, deliveries, invoices).
+  const stepped = async (): Promise<File | null> => {
+    if (opened.some((file, index) => file.size > LOOKUP_LIMIT || typeof read.get(index) === "string")) return null;
+    const tables: ParsedTable[] = [];
+    for (const members of groups.values()) {
+      const parts: ParsedTable[] = [];
+      for (const index of members) {
+        if (!read.has(index)) read.set(index, await readTable(given[index].name, opened[index], signal));
+        signal?.throwIfAborted();
+        const table = read.get(index)!;
+        if (typeof table === "string") return null;
+        parts.push(table);
+      }
+      tables.push(parts.length > 1 ? {name: eventsName(members), names: parts[0].names, rows: parts.flatMap(part => part.rows)} : parts[0]);
+    }
+    const made = stepTablesCsv(tables);
+    if (!made) return null;
+    const file = markOwnColumns(new File(made.parts, combinedName([...given].sort((a, b) => Number(b.name === made.info.caseTable) - Number(a.name === made.info.caseTable))), {type: "text/csv"}), made.own);
+    combined.set(file, {files: given.map((other, index) => ({name: other.name, rows: (read.get(index) as ParsedTable).rows.length})), duplicates: 0, joinedCases: 0, kind: "table", steps: made.info, ...(made.lookups ? {lookups: made.lookups} : {})});
+    return file;
+  };
   const eventsName = (group: readonly number[]) => group.length > 1 ? combinedName(group.map(index => given[index])) : given[group[0]].name;
+  const historic = ranked.some(group => isEventTable(samples.get(group)!.names, samples.get(group)!.rows));
+  if (!historic) { const file = await stepped(); if (file) return file; }
   let best: {group: number[]; plan: LookupPlan; delimiter: string} | null = null;
   // The largest table first; the next when the largest is the one that describes the other (a wide case table).
   for (const [attempt, group] of ranked.slice(0, 2).entries()) {
@@ -253,6 +279,7 @@ async function lookupTables(given: readonly File[], opened: readonly File[], hea
     if (!plan.skipped.length) break;
   }
   const {group, plan, delimiter} = best!;
+  if (historic && plan.skipped.length) { const file = await stepped(); if (file) return file; }
   if (!mode && plan.skipped.length) {
     const skipped = plan.skipped[0], at = given.findIndex(file => file.name === skipped.name);
     if (skipped.part || at < 0) {
@@ -371,6 +398,7 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   const out = new Set(left);
   const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
   const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
+  if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}`;
 }

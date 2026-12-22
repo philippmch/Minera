@@ -157,6 +157,74 @@ QA11 Record usage decision
 QM01 Create quality notification
 QM02 Change quality notification`);
 
+/** The document categories of a sales document's flow (VBFA's VBTYP_N). */
+const FLOW_CATEGORIES = table(`
+A Inquiry
+B Quotation
+C Sales order
+G Contract
+H Return
+J Delivery
+K Credit memo request
+L Debit memo request
+M Invoice
+N Invoice canceled
+O Credit memo
+P Debit memo
+Q Transfer order
+R Goods issue
+S Credit memo canceled
+T Returns delivery
+U Pro forma invoice
+h Goods issue canceled`);
+
+/** Round LM-C74: what a row of an SAP table is, by the table's name. */
+const DOCUMENTS = table(`
+EBAN Purchase requisition
+EKKO Purchase order
+EKPO Purchase order item
+EKBE Purchase order history
+EKES Order confirmation
+RBKP Invoice receipt
+RSEG Invoice item
+MKPF Material document
+MSEG Material document item
+MATDOC Material document
+BKPF Accounting document
+BSEG Accounting item
+BSAK Cleared vendor item
+BSIK Open vendor item
+BSAD Cleared customer item
+BSID Open customer item
+VBAK Sales order
+VBAP Sales order item
+VBFA Follow-on document
+LIKP Delivery
+LIPS Delivery item
+VBRK Invoice
+VBRP Invoice item
+VTTK Shipment
+AUFK Order
+AFKO Production order
+AFRU Order confirmation
+QMEL Notification
+CDHDR Change
+LTAK Transfer order`);
+/** "Purchase order" for "EKKO", "ekko_2024.csv" or "SAP EKKO export"; undefined for a table that is none of SAP's. */
+export function sapDocument(name: string): string | undefined {
+  for (const word of name.toUpperCase().split(/[^A-Z]+/)) { const found = DOCUMENTS.get(word); if (found) return found; }
+  return undefined;
+}
+/** What a date of an SAP table says of its document: "" is the document's own date. */
+const DATES: Readonly<Record<string, string>> = { BEDAT: "", BUDAT: "", BLDAT: "", AUDAT: "", FKDAT: "", WADAT_IST: "goods issue", ERDAT: "created", AEDAT: "changed", BADAT: "", CPUDT: "entered", AUGDT: "cleared", KODAT: "picked", GSTRI: "started", GLTRI: "finished", IDAT1: "released", IDAT2: "technically completed", QMDAT: "", ERSDA: "created" };
+export const sapDate = (column: string): string | undefined => DATES[column.trim().toUpperCase()];
+/** The words of an SAP column that says in a code what each row was; undefined for a column that is none. */
+export function sapStepWords(column: string): ((code: string) => string) | undefined {
+  const name = column.trim();
+  const words = /^vbtyp_n$/i.test(name) ? FLOW_CATEGORIES : /^tcode$/i.test(name) ? undefined : TABLES.find((entry) => entry.column && /^[a-z]+$/i.test(name) && entry.column.test(name))?.words;
+  return words && ((code) => words.get(code.trim()) ?? code.trim());
+}
+
 /** Each table with the names its column goes by; null: its codes are told by themselves. */
 const TABLES: readonly { what: string; column: RegExp | null; words: ReadonlyMap<string, string> }[] = [
   { what: "SAP transactions", column: null, words: TRANSACTIONS },

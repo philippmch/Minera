@@ -17558,6 +17558,41 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C74, the import/filter/statistics/export line after LM-C73: tables that each hold
+one step of a process opened as one log, and findings that say nothing left out. Frontend
+only. Walked with Playwright on a generated shop (1,200 orders with their deliveries,
+invoices, payments and customers as CSV files, a workbook and a zip), JSON as web services
+write it, a status history beside orders, a hospital's and SAP's tables, and traffic fines:
+
+- **A table for each step** (`step-tables.ts`): orders.csv, deliveries.csv, invoices.csv
+  and payments.csv opened together were refused, or one became the events and the others
+  its columns. Now every date in every table is a step of the case the tables share, found
+  by the names of the id columns and the ids in them: directly, through another table (a
+  payment names its invoice, the invoice its order) or the other way round. The case
+  table's columns are on each of its steps, another table's on its own, and those of
+  customers or products are joined. SAP's documents are told by their table (EKKO, EKBE,
+  VBAK, LIKP, VBRK). Dates without a time stand after that day's earlier steps. The Event
+  log's note names each step's table, and by which column it was put together.
+- **A status history** ("status_history.csv" with to_status and changed_at) beside such
+  tables gives its states as the steps; an event log gains the steps of tables beside it.
+- **Sheets, zips and JSON** open the same way: the sheets of a workbook, the lists of one
+  JSON document ({"orders": [...], "shipments": [...]}), and dated lists inside each record
+  (an order's payments and shipments, a shipment's tracking), also as JSON Lines from
+  MongoDB. A ticket's history stays the log it was.
+- **Findings** (`attribute-breakdown.ts`, `path-reasons.ts`, `target-late.ts`): a value that
+  stands for none ("EMPTY", "n/a", "NULL") is not told as what goes with longer cases, nor
+  is every other value only for not being it. A column that holds how long the case took
+  ("throughput days") is said to be that and left out, and a column that tells the outcome
+  ("SLA breached") is no reason for being late.
+- **Durations** of two years and more read "6.2y", not "2254.8d".
+
+No C++ change. Tests: `usability-lmc74.test.ts` (19).
+
+LM-C75 ideas: a plain SQLite database with such tables goes to the OCEL reader; nearly a
+million rows in four tables hold the page for some 7 s while they are put together
+(`stepTablesLog` could yield); a saved analysis loses the note of which tables its log came
+from; SAP's accounting documents need two columns for an id (BELNR and GJAHR).
+
 Round LM-C73, the import/filter/statistics/export line after LM-C72: filters that follow
 a rename, the same step matched across several logs at once, and an analysis saved as one
 file. Frontend only. Walked with Playwright on three years of orders whose steps are

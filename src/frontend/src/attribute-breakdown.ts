@@ -80,12 +80,55 @@ export interface AttributeBreakdown {
    * of its list; `items` is how many different items there are.
    */
   list?: { separator: string; items: number };
-  /** Round LM-C69: a step's code or a row's number: says again which step it is, so nothing is told of it. */
-  restates?: true;
+  /**
+   * Round LM-C69: a step's code or a row's number says again which step it is ("step"); round LM-C74: a number that
+   * goes up and down with the case's own duration is that duration ("duration"). Nothing is told of either.
+   */
+  restates?: "step" | "duration";
 }
 
-/** The columns that say more than which step it is. */
+/** The columns that say more than which step it is, or how long the case took. */
 export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates);
+
+/**
+ * Round LM-C74: what tools write where there is no value ("EMPTY", "n/a", "NULL", pandas' "nan" and Python's "None").
+ * "none", "unknown" and "unassigned" are answers people give, and stay values.
+ */
+const NOTHING = /^(?:[-–—?.]+|#?n\/a|n\.a\.|<na>|nan|nat|null|nil|\(?<?empty>?\)?|\(?<?blank>?\)?|\(?null\)?|\(?no value\)?|not available|not applicable|missing|#ref!|#value!|\(leer\)|k\. ?a\.|undefined)$/iu;
+export const saysNothing = (value: string): boolean => { const text = value.trim(); return text === "" || text === "None" || NOTHING.test(text); };
+
+/** Cases read to tell whether a column holds the case's duration, and how closely the two must go together. */
+const RESTATE_SAMPLE = 2000, RESTATE_CASES = 20, RESTATE = 0.97;
+
+/**
+ * Round LM-C74: whether a number of each case is how long the case took ("throughput days", "Resolution time (h)"): the
+ * two put the cases in the same order, whatever unit it is in and however it was rounded. Read on some 2,000 cases.
+ */
+export function restatesDuration(traces: readonly Trace[], valueOf: (trace: Trace) => string | null | undefined): boolean {
+  const source = logStartSource(traces), step = Math.max(1, Math.floor(traces.length / RESTATE_SAMPLE));
+  const values: number[] = [], spans: number[] = [];
+  for (let index = 0; index < traces.length; index += step) {
+    const text = valueOf(traces[index])?.trim();
+    if (!text || !NUMBER.test(text)) continue;
+    const span = caseSpan(traces[index], source);
+    if (span) { values.push(Number(text)); spans.push(span.last - span.first); }
+  }
+  if (values.length < RESTATE_CASES || new Set(values).size < 5) return false;
+  const a = ranks(values), b = ranks(spans), middle = (values.length - 1) / 2;
+  let both = 0, own = 0, other = 0;
+  for (let index = 0; index < a.length; index++) { const x = a[index] - middle, y = b[index] - middle; both += x * y; own += x * x; other += y * y; }
+  return own > 0 && other > 0 && both / Math.sqrt(own * other) >= RESTATE;
+}
+
+/** Each value's place in order; equal values share the middle of theirs. */
+function ranks(values: readonly number[]): Float64Array {
+  const order = values.map((_, index) => index).sort((a, b) => values[a] - values[b]), out = new Float64Array(values.length);
+  for (let from = 0, to = 0; from < order.length; from = to) {
+    while (to < order.length && values[order[to]] === values[order[from]]) to++;
+    for (let at = from; at < to; at++) out[order[at]] = (from + to - 1) / 2;
+  }
+  return out;
+}
 
 export type DatePeriod = "month" | "quarter" | "year";
 
@@ -421,11 +464,20 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   const known = new Set<string>();
   for (const { key, varies, distinct, byStep, rises, events } of [...eventColumns.values()].map((column) => ({ ...column, distinct: column.values.size })))
     if (varies && ((byStep && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct) || rises)) known.add(key);
-  for (const entry of result) if (entry.level === "event" && known.has(entry.key)) entry.restates = true;
+  for (const entry of result) if (entry.level === "event" && known.has(entry.key)) entry.restates = "step";
+  for (const entry of result) if (!entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase)
+    && restatesDuration(traces, (trace) => valueInCase(trace, entry))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
+}
+
+/** A case's value in a column that keeps one through the case: its attribute, or the first event's that has it. */
+function valueInCase(trace: Trace, { level, key }: Pick<AttributeBreakdown, "level" | "key">): string | null | undefined {
+  if (level === "case") return trace.attributes?.[key];
+  for (const event of trace.events) { const value = event.attributes?.[key]; if (value) return value; }
+  return null;
 }
 
 /** Round LM-C61: what a list in a cell is written with, most likely first (Jira's columns of one name joined with ", "). */
@@ -1496,7 +1548,7 @@ export function* standOutSlices(traces: readonly Trace[], breakdowns: readonly A
   if (total === 0 || whole.cases <= total) return [];
   const found: StandOut[] = [];
   const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, cases: number, wholeCount: number | null, row: AttributeValueRow) => {
-    if (wholeCount === null || cases === total || wholeCount <= 0) return;
+    if (wholeCount === null || cases === total || wholeCount <= 0 || saysNothing(value)) return;
     const share = cases / total, wholeShare = Math.min(1, wholeCount / whole.cases);
     const gap = share - wholeShare;
     if (Math.abs(gap) < 0.05 || (gap > 0 && cases < 5)) return;
@@ -1708,7 +1760,7 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const bases = new Map<DurationStandOut, Float64Array>();
   const consider = (key: string, level: "case" | "event", step: number | null, label: string, value: string, part: Float64Array | undefined, row: AttributeValueRow, base = all, among?: string) => {
     // Round LM-C20: also apart by Mood's median test (case durations gather around whole days too).
-    const compared = part && apart(base, part) ? compareMedians(base, part) : null;
+    const compared = part && !saysNothing(value) && apart(base, part) ? compareMedians(base, part) : null;
     if (!compared) return;
     const item: DurationStandOut = { key, level, step, label, value, ...compared, row, ...(base !== all && among ? { among } : {}) };
     found.push(item); parts.set(item, part!); bases.set(item, base);
@@ -1720,8 +1772,9 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
     // against the other cases that carry it.
     let base = all;
     // Round LM-C61: a list column's items share cases: read against all cases.
-    if ((entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && entry.cases < all.length) {
-      const lists = entry.values.map((row) => rowDurations.get(row) ?? new Float64Array());
+    if ((entry.level === "case" || entry.perCase) && !entry.more && !entry.list && entry.values.length > 0 && (entry.cases < all.length || entry.values.some((row) => saysNothing(row.value)))) {
+      // Round LM-C74: nor the cases whose value stands for none ("EMPTY"): every other value was told beside them.
+      const lists = entry.values.filter((row) => !saysNothing(row.value)).map((row) => rowDurations.get(row) ?? new Float64Array());
       const size = lists.reduce((sum, list) => sum + list.length, 0);
       if (size < all.length) {
         const merged = new Float64Array(size);
@@ -1991,10 +2044,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     if (events.length < 2) continue;
     const at = eventTimes(trace);
     perCase.forEach((entry, column) => {
-      let text: string | null | undefined = null;
-      if (entry.level === "case") text = trace.attributes?.[entry.key];
-      else for (const event of events) { const value = event.attributes?.[entry.key]; if (value) { text = value; break; } }
-      rows[column] = lookups[column](text);
+      rows[column] = lookups[column](valueInCase(trace, entry));
     });
     for (let position = 0; position < events.length; position++) {
       const event = events[position], step = event.activity;
@@ -2051,9 +2101,12 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
       const list = groups[id];
       if (list.length === 0) continue;
       const entry = perCase[Math.floor(id / ROWS)], row = entry.values[id % ROWS];
-      if (!apart(all, list)) continue;
+      if (saysNothing(row.value) || !apart(all, list)) continue;
       const part = Float64Array.from(list).sort();
-      const compared = compareMedians(all, part);
+      const nothing = entry.values.findIndex((value) => saysNothing(value.value)), none = nothing < 0 ? [] : groups[Math.floor(id / ROWS) * ROWS + nothing];
+      const base = none.length ? without(all, Float64Array.from(none).sort()) : all;
+      if (base !== all && !apart(base, part)) continue;
+      const compared = compareMedians(base, part);
       if (compared) keep({ key: entry.key, level: entry.level, step, direction: "before", neighbour: null, onStep: false, label: `${entry.key} ${valueWords(row)}`, value: row.band ? row.label : row.value, ...compared, row }, part);
     }
   }
@@ -2063,6 +2116,7 @@ export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly 
     for (const [key, values] of keys) {
       if (values.size > WAIT_STEP_VALUES) continue;
       for (const [value, samples] of [...values].sort((a, b) => b[1].cases - a[1].cases).slice(0, BREAKDOWN_VALUES)) {
+        if (saysNothing(value)) continue;
         for (const direction of ["before", "after"] as const) {
           const all = allOf(direction === "before" ? allBefore : allAfter, step);
           if (all.length < 2 * DURATION_CASES) continue;
@@ -2108,10 +2162,7 @@ function* nameNeighbours(traces: readonly Trace[], items: WaitStandOut[], perCas
       if (position < 0) return;
       const test = tests[at];
       if (test) {
-        let text: string | null | undefined = null;
-        if (test.entry.level === "case") text = trace.attributes?.[test.entry.key];
-        else for (const event of events) { const value = event.attributes?.[test.entry.key]; if (value) { text = value; break; } }
-        if (test.lookup(text) !== test.row) return;
+        if (test.lookup(valueInCase(trace, test.entry)) !== test.row) return;
       } else if (events[position].attributes?.[item.key] !== item.value) return;
       const other = neighbourAt(eventTimes(trace), position, item.direction === "after");
       if (other >= 0) counts[at].set(events[other].activity, (counts[at].get(events[other].activity) ?? 0) + 1);

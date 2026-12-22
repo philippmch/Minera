@@ -3,6 +3,7 @@
 // cases (flat-cases.ts): a target can differ by them, also for the cases a
 // filter leaves out and for a log opened earlier, whose own rows are gone.
 
+import { restatesDuration } from "./attribute-breakdown";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -12,7 +13,7 @@ export interface CaseColumn {
   values: readonly string[];
   /** Each case's place in `values`, NO_VALUE without one. */
   of: Uint8Array;
-  /** The cases shown differ by it, and (nearly) all keep one value: a time can be promised by it. */
+  /** The cases shown differ by it, (nearly) all keep one value, and it is not how long they took: a time can be promised by it. */
   tells: boolean;
 }
 
@@ -64,10 +65,18 @@ export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns>
     const names = [...column.values.keys()], order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
     const moved = new Uint8Array(names.length);
     order.forEach((place, at) => { moved[place] = at; });
-    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size && !(numbers(names) && restatesDuration(traces, lastValue(id))) });
   }
   return columns;
 }
+
+const numbers = (names: readonly string[]) => names.length >= 5 && names.every((name) => name.trim() !== "" && Number.isFinite(Number(name)));
+
+/** A case's value in the column `id` as the columns above read it: that of its last row, else of its first. */
+const lastValue = (id: string) => {
+  const level = id.slice(0, id.indexOf(":")), key = id.slice(id.indexOf(":") + 1);
+  return (trace: Trace) => level === "case" ? trace.attributes?.[key] : trace.events[trace.events.length - 1]?.attributes?.[key] || trace.events[0]?.attributes?.[key];
+};
 
 /** Two logs' columns as one, the second log's cases after the first's: those both have. */
 export function joinColumns(a: CaseColumns | undefined, b: CaseColumns | undefined): CaseColumns {

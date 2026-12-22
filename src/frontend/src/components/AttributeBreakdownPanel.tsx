@@ -390,6 +390,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
               : entry.datePeriod ? `, dates counted per ${entry.datePeriod} they fall in (as written, on their own clock).`
               : entry.list ? <>{`. The values are lists, read item by item (${count(entry.list.items)} item${entry.list.items === 1 ? "" : "s"}): a case counts under each item it holds${entry.values.length > 1 ? `, “${listExample(entry)}” under both` : ""}.`}</> : "."}
             {entry.values.length === 0 && (entry.dates ? " These are dates, different in most cases, so the cases are not broken down by them." : " Too many different values to break the cases down by it (an id or free text).")}
+            {entry.restates === "duration" && " It goes up and down with how long the cases take, so it is taken for that and left out of what goes with longer cases."}
             {steps.length > 1 && (entry.perCase ? " Pick a step to see how long each value waits around it." : " Pick a step to see which values it had, and how long each waits around it.")}
             {overTime && <>{" "}<button type="button" className="link-button attribute-breakdown-over-time" onClick={() => overTime(entry.level, entry.key)}
               title={`Work over time on the Timeline, each period's events split by ${entry.key}`}>See {entry.key} over time</button></>}</>}

@@ -12,7 +12,7 @@
 // before it, and the map shows that already). Who did the first step, the
 // columns it carried and the case's own columns are compared the same way.
 
-import { apart, compareMedians, DURATION_CASES, eventTimes, type SpanMeasure } from "./attribute-breakdown";
+import { apart, compareMedians, DURATION_CASES, eventTimes, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { caseSteps, type StartSource } from "./step-durations";
 import type { Trace, TraceEvent } from "./types";
 import { inChunks, wholly, type Slices } from "./slices";
@@ -140,7 +140,7 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
     const found: Found[] = [];
     for (const candidate of candidates.values()) {
       const members = candidate.members;
-      if (candidate.kind === "value" && (columnValues.get(candidate.column ?? `${candidate.level}\u0000${candidate.name}`)?.size ?? 0) > PATH_VALUES) continue;
+      if (candidate.kind === "value" && (saysNothing(candidate.value) || (columnValues.get(candidate.column ?? `${candidate.level}\u0000${candidate.name}`)?.size ?? 0) > PATH_VALUES)) continue;
       if (members.length < DURATION_CASES || waits.length - members.length < DURATION_CASES) continue;
       const part = sorted(members);
       const compared = apart(all, part) ? compareMedians(all, part, false) : null;

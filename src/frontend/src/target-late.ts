@@ -6,7 +6,7 @@
 // which steps they go through that the others do not, whether they were given
 // less time from the start, and, for a date, how many days early or late.
 
-import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
+import { compareMedians, saysNothing, type SpanMeasure } from "./attribute-breakdown";
 import { NO_VALUE } from "./case-columns";
 import { MET, MISSED, OPEN, type CaseTarget, type TargetResult } from "./case-target";
 import { compareSlices, gapWords, sharesApart, timeWords, type ComparisonText } from "./compare";
@@ -74,6 +74,9 @@ function* untilTarget(table: FlatCases, { target, met }: TargetResult): Slices<F
   return { names, ids: table.ids, offsets: kept.offsets, steps: kept.steps.subarray(0, place), ends: kept.ends.subarray(0, place), starts: kept.starts && kept.starts.subarray(0, place) };
 }
 
+/** Round LM-C74: a column that tells whether the case was late ("SLA breached", "On time") is the outcome, not what brought it about. */
+const OUTCOME = /(?:^|[^a-z])(?:sla|(?:is)?late|on[ _-]?time|in[ _-]?time|met|missed)(?:$|[^a-z])|breach|overdue|delay|versp[aä]t|verzug|p[uü]nktlich|termintreu|retard|retras|te laat/iu;
+
 /** The value whose cases miss the target most often, weighed by its cases; null when none does beyond chance. */
 function mostOften({ target, met }: TargetResult, table: FlatCases): LateWhy["often"] {
   let best: LateWhy["often"] = null, most = 0;
@@ -90,7 +93,8 @@ function mostOften({ target, met }: TargetResult, table: FlatCases): LateWhy["of
     }
     column.values.forEach((value, place) => {
       const others = all - of[place], lateOthers = allLate - late[place];
-      if (!sharesApart(late[place], of[place], lateOthers, others)) return;
+      if (saysNothing(value) || !sharesApart(late[place], of[place], lateOthers, others)) return;
+      if (OUTCOME.test(column.label) && late[place] >= 0.9 * of[place] && lateOthers <= 0.1 * others) return;
       const gap = late[place] / of[place] - lateOthers / others, weight = gap * gap * of[place] * others / all;
       if (gap > 0 && weight > most) { most = weight; best = { label: column.label, value, late: late[place], of: of[place], lateOthers, others }; }
     });

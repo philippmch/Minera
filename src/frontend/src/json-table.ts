@@ -11,8 +11,12 @@
 // record's fields become columns of their own ("case.id"), a list of plain
 // values "[a, b]" (as Parquet lists), anything deeper its JSON text. Minera
 // analyses, OCEL documents and native EventTables are left to their own path.
+// Round LM-C74: records that hold several dated lists (an order's payments and
+// shipments), or a document of such lists, have a step in each of them.
 
-import { joinedTableFile, lookupInfo, lookupNoticeText, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
+import { nameWords } from "./csv-step-pairs";
+import { isEventTable, STEP_TABLE_ROWS, stepTablesCsv, stepTablesText, tableNoun, type StepTablesInfo } from "./step-tables";
+import { joinedTableFile, keyColumns, lookupInfo, lookupNoticeText, markOwnColumns, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 /** A plain JSON value as parsed. */
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -41,6 +45,8 @@ export interface JsonTableNote {
   badLines?: { count: number; first: number };
   /** Round LM-C29: lists whose fields were added to the events by an id. */
   lookups?: LookupInfo;
+  /** Round LM-C74: lists that each hold a step of the cases, put together as one log. */
+  steps?: StepTablesInfo;
 }
 
 const notes = new WeakMap<File, JsonTableNote>();
@@ -67,11 +73,12 @@ const plural = (count: number, one: string, many = `${one}s`) => `${count.toLoca
 export function jsonTableNoteText(note: JsonTableNote): string {
   const parts: string[] = [];
   const layout = note.layout ? { split: "pandas' “split” layout", columns: "pandas' column-by-column layout", index: "pandas' row-by-row layout", values: note.unnamed ? "rows of values without column names" : "rows of values under a header row" }[note.layout] : null;
-  if (note.nested) parts.push(`Opened the ${plural(note.records, "event")} nested under “${note.nested.key}” in the ${plural(note.nested.cases, "record")}${note.path ? ` under “${note.path}”` : ""} of ${note.name}, each event with its record's fields.`);
+  if (note.steps) parts.push(stepTablesText(note.steps));
+  else if (note.nested) parts.push(`Opened the ${plural(note.records, "event")} nested under “${note.nested.key}” in the ${plural(note.nested.cases, "record")}${note.path ? ` under “${note.path}”` : ""} of ${note.name}, each event with its record's fields.`);
   else if (note.path) parts.push(`Opened the ${plural(note.records, "record")} under “${note.path}” of ${note.name} as the log's events.`);
   else if (layout) parts.push(`Opened ${note.name} (${layout}) as a table of ${plural(note.records, "row")}.`);
   if (note.lookups) parts.push(lookupNoticeText(note.lookups));
-  if (note.others.length) {
+  if (note.others.length && !note.steps) {
     const named = note.others.slice(0, 4).map(other => `“${other.path}” (${plural(other.records, "record")})`).join(", ");
     parts.push(`It also holds ${note.others.length === 1 ? "another list" : "other lists"} of records: ${named}${note.others.length > 4 ? ` and ${note.others.length - 4} more` : ""}.`);
   }
@@ -186,6 +193,109 @@ export function nestedEventsKey(items: readonly Json[]): string | null {
   let best: string | null = null;
   for (const [key, count] of counts) if (count >= records * 0.9 && (!best || count > counts.get(best)!)) best = key;
   return best && inner > records ? best : null;
+}
+
+const DATE_TEXT = /^\d{4}-\d\d-\d\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}/;
+/** Whether some of a record's own fields hold a date, as text or as MongoDB writes it. */
+const dated = (record: JsonObject): boolean => Object.values(record).some((value) => typeof value === "string" ? DATE_TEXT.test(value) : isObject(value) && "$date" in value);
+const ID_NAME = /(^_?id|[a-z\d]I[dD]|_id|key|nr|no|num|number|nummer|ref|reference|code|uuid)$/i, BARE_ID = /^_?(id|key|nr|no|num|number|nummer|ref|reference|code|uuid|guid)$/i;
+
+/** The keys under which records hold lists of dated records ("payments", "shipments"). */
+function datedListKeys(items: readonly Json[]): string[] {
+  const keys = new Set<string>(), step = Math.max(1, Math.floor(items.length / 2000));
+  for (let at = 0; at < items.length; at += step) {
+    const record = recordOf(items[at]);
+    if (record) for (const [key, value] of Object.entries(record)) if (!keys.has(key) && Array.isArray(value) && value.length && value.every(isObject) && dated(value[0] as JsonObject)) keys.add(key);
+  }
+  return [...keys];
+}
+
+const TALK = /comment|note|message|worklog|attachment|repl(?:y|ies)|kommentar/i;
+const STATE = /^(?:(?:new|to)[_ ]?)?(?:status|state|stage|phase|step|event|event[_ ]?(?:type|name)|action|activity|to(?:String)?)$/i;
+/** Whether records hold their own history: a dated list of several items each, with a column of states that come back ("status"). */
+function heldHistory(items: readonly Json[]): boolean {
+  const records = items.map(recordOf).filter((record) => record !== null);
+  return datedListKeys(items).some((key) => {
+    const held = records.flatMap((record) => Array.isArray(record[key]) && record[key].length ? [record[key].filter(isObject)] : []), inner = held.flat();
+    if (inner.length < 1.8 * held.length) return false;
+    return Object.keys(inner[0] ?? {}).some((column) => {
+      if (!STATE.test(column)) return false;
+      const values = new Set(inner.map((record) => record[column]).filter((value) => typeof value === "string"));
+      return values.size > 1 && values.size <= Math.max(3, 0.2 * inner.length);
+    });
+  });
+}
+
+/**
+ * Round LM-C74: lists of records as tables, a table more for each list of dated
+ * records they hold, whose rows carry the id of the record they stand in.
+ */
+function listTables(lists: ReadonlyArray<{ path: string; items: readonly Json[] }>): { tables: ParsedTable[]; deeper: Set<ParsedTable> } {
+  const tables: ParsedTable[] = [], deeper = new Set<ParsedTable>();
+  let read = 0;
+  const add = (name: string, records: ReadonlyArray<{ record: JsonObject; above: ReadonlyArray<[string, string]> }>, depth: number) => {
+    if ((read += records.length) > STEP_TABLE_ROWS) return;
+    const inner = depth < 3 ? datedListKeys(records.map(({ record }) => record)) : [];
+    const columns = new Columns(), fields = records.map(({ record, above }) => {
+      const own = inner.length ? Object.fromEntries(Object.entries(record).filter(([key]) => !inner.includes(key))) : record;
+      const flat = flattenRecord(own);
+      for (const [key, id] of above) if (!flat.get(key)) flat.set(key, id);
+      columns.add(flat);
+      return flat;
+    });
+    const rowsOf = (names: readonly string[]) => fields.map((field) => names.map((column) => field.get(column) ?? ""));
+    let table: ParsedTable = { name, names: columns.names, rows: rowsOf(columns.names) };
+    if (inner.length) {
+      const above = new Set(records[0].above.map(([key]) => key)), keys = keyColumns(table).map((key) => table.names[key.index]).filter((key) => ID_NAME.test(key) && !above.has(key));
+      const key = keys.find((candidate) => !/^_id$/.test(candidate)) ?? keys[0];
+      // A name of its own, so that the lists below name the record they belong to by it.
+      const noun = tableNoun(name).toLowerCase().replace(/ /g, "_");
+      let id = key && !BARE_ID.test(key) ? key : name ? `${noun}_id` : "case_id";
+      while (id !== key && columns.names.includes(id)) id += "_2";
+      fields.forEach((field, row) => { if (id !== key) field.set(id, key ? field.get(key) ?? "" : String(row + 1)); });
+      const names = [id, ...table.names.filter((column) => column !== key && column !== id)];
+      table = { name: name || caseNoun(id), names, rows: rowsOf(names) };
+      tables.push(table);
+      for (const list of inner) add(depth || lists.length > 1 ? `${name}.${list}` : list, records.flatMap(({ record, above: upper }, row) => {
+        const value = record[list], ids: Array<[string, string]> = [...upper, [id, fields[row].get(id) ?? ""]];
+        return Array.isArray(value) ? value.flatMap((item) => { const held = recordOf(item); return held ? [{ record: held, above: ids }] : []; }) : [];
+      }), depth + 1);
+    } else {
+      if (!name) table = { ...table, name: "Case" };
+      tables.push(table);
+    }
+    if (depth > 1) deeper.add(table);
+  };
+  for (const { path, items } of lists) add(path, items.flatMap((item) => { const record = recordOf(item); return record ? [{ record, above: [] }] : []; }), 0);
+  return { tables: read > STEP_TABLE_ROWS ? [] : tables, deeper };
+}
+
+/** What records are, by their id's name: "orderNumber" -> "Order". */
+function caseNoun(id: string): string {
+  const words = nameWords(id).filter((word) => !BARE_ID.test(word)).join(" ");
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : "Case";
+}
+
+/** The lists of a document as one log, a step for each of their dates; null when they do not hold the steps of one case. */
+function steppedLists(lists: ReadonlyArray<{ path: string; items: readonly Json[] }>, source: File, beside: boolean): File | null {
+  // Told by the first records before a large document is read again: two lists with dates, and no event log among them.
+  const first = lists.map(({ path, items }) => ({ path, items: items.slice(0, 5000) }));
+  if (first.reduce((sum, { items }) => sum + Number(items.some((item) => { const record = recordOf(item); return !!record && dated(record); })) + datedListKeys(items).length, 0) < 2) return null;
+  // A ticket's history is its log, whatever was said meanwhile; beside an order's payments it is some of its steps.
+  if (!beside && first.some(({ items }) => heldHistory(items) && datedListKeys(items).filter((key) => !TALK.test(key)).length < 2)) return null;
+  if (!beside && lists.length > 1 && listTables(first).tables.some((table) => first.some(({ path }) => path === table.name) && isEventTable(table.names, table.rows))) return null;
+  const { tables, deeper } = listTables(lists);
+  // A parcel's tracking inside an order's shipments is some of its steps, not a log on its own.
+  if (tables.length < 2 || !beside && tables.some((table) => !deeper.has(table) && isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
+  const made = stepTablesCsv(tables);
+  if (!made) return null;
+  const root = lists.length === 1 && !lists[0].path ? tables[0].name : undefined;
+  const shown = (name: string) => name === root ? source.name : `“${name}”`;
+  const steps: StepTablesInfo = { ...made.info, tables: made.info.tables.map((table) => ({ ...table, name: shown(table.name), ...(table.via ? { via: shown(table.via) } : {}) })), skipped: made.info.skipped.map((table) => ({ ...table, name: shown(table.name) })) };
+  const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: shown(added.name), via: added.via && shown(added.via) })) };
+  const csv = markOwnColumns(new File(made.parts, `${source.name}.csv`, { type: "text/csv" }), made.own);
+  notes.set(csv, { name: source.name, source, records: made.rows, others: lists.filter((list) => list.path).map((list) => ({ path: list.path, records: list.items.length })), steps, ...(lookups ? { lookups } : {}) });
+  return csv;
 }
 
 /** pandas' to_json layouts other than "records", as header and rows; null when the document is not one. */
@@ -322,7 +432,22 @@ async function* fileLines(file: Blob, signal?: AbortSignal): AsyncGenerator<[str
   }
 }
 
+/** JSON Lines whose records hold dated lists are read whole up to this size (MongoDB's export of orders with their payments). */
+const NESTED_LINES_LIMIT = 128 << 20;
+
 async function jsonLinesTable(file: File, signal?: AbortSignal): Promise<File | null> {
+  if (file.size <= NESTED_LINES_LIMIT) {
+    const items: Json[] = [];
+    let whole = true;
+    for await (const [raw] of fileLines(file, signal)) {
+      const line = raw.replace(/^\uFEFF/, "").trim();
+      if (!line) continue;
+      try { items.push(JSON.parse(line) as Json); } catch { whole = false; break; }
+      // Told by the first records whether to go on.
+      if (items.length === 200 && !datedListKeys(items).length) { whole = false; break; }
+    }
+    if (whole && datedListKeys(items).length) return recordsTable(file, items, signal);
+  }
   const writer = new GrowingCsvWriter();
   let bad = 0, firstBad = 0;
   for await (const [raw, number] of fileLines(file, signal)) {
@@ -439,6 +564,11 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   }
   signal?.throwIfAborted();
   if (otherDocument(value)) return null;
+  return recordsTable(file, value, signal);
+}
+
+/** The records of a parsed document as a CSV file. */
+async function recordsTable(file: File, value: Json, signal?: AbortSignal): Promise<File | null> {
   const name = `${file.name}.csv`;
   const layout = pandasLayout(value);
   if (layout && layout.layout !== "index") {
@@ -465,6 +595,11 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
   }
   // Cases with their events nested ({"cases": [{"id": ..., "events": [...]}]}): one row an event, with its case's fields.
   const nested = nestedEventsKey(items);
+  const whole = !layout && picks.get(file) === undefined;
+  if (whole && (!nested || datedListKeys(items).length > 1 || others.length)) {
+    const stepped = steppedLists(recordLists(value), file, false);
+    if (stepped) return stepped;
+  }
   const forEachRow = (use: (fields: Map<string, string>) => void) => {
     for (const item of items) {
       const record = recordOf(item);
@@ -509,6 +644,11 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
       const used = new Set(plan.steps.map(step => step.table.name));
       others = others.filter(other => !used.has(other.path));
     }
+  }
+  // The events beside lists with more of the cases' steps (their payments).
+  if (whole && others.length && !lookups && !nested) {
+    const stepped = steppedLists(recordLists(value), file, true);
+    if (stepped) return stepped;
   }
   if (path || others.length || layout || nested || lookups) notes.set(csv, { name: file.name, source: file, records: rows, ...(path ? { path } : {}), ...(layout ? { layout: layout.layout } : {}), ...(nested ? { nested: { key: nested, cases: items.length } } : {}), others, ...(lookups ? { lookups } : {}) });
   return csv;

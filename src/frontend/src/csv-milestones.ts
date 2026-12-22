@@ -160,6 +160,9 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
   return { dates, ids, dayFirst, common, ...(fillers ? { fillers } : {}) };
 }
 
+/** Round LM-C74: the date columns of one of several tables opened together, each a step or not (see step-tables.ts). */
+export const tableDates = (names: readonly string[], rows: readonly string[][]): Pick<MilestoneColumns, "dates" | "dayFirst"> => sampledColumns(names, rows);
+
 /**
  * Round LM-C59: the date columns of any table with two that could be steps (an order line's "Created on",
  * "Ship date", "Billing date"), offered as steps; `caseColumn` null: the table is not one row per case.

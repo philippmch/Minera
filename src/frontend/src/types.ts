@@ -7482,7 +7482,8 @@ export const numberFormat = new Intl.NumberFormat("en-US");
  * unit is chosen after rounding, so 59.6 s reads "1.0m" and 3599 s "1.0h"
  * (not "60s" or "60.0m"). A measured zero reads "0s" and a nonzero wait
  * under half a millisecond "<1ms"; a missing (undefined/null), negative or
- * non-finite value renders as an em dash, "no data".
+ * non-finite value renders as an em dash, "no data". From two years on, in
+ * years ("6.2y"): "2254.8d" told nobody how long a fine stayed open.
  */
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "—";
@@ -7498,5 +7499,7 @@ export function formatDuration(seconds: number | null | undefined): string {
   if (minutes < 60) return `${minutes.toFixed(1)}m`;
   const hours = Math.round(seconds / 360) / 10;
   if (hours < 24) return `${hours.toFixed(1)}h`;
+  if (seconds >= 2 * YEAR) return `${(Math.round(seconds / YEAR * 10) / 10).toFixed(1)}y`;
   return `${(Math.round(seconds / 8640) / 10).toFixed(1)}d`;
 }
+const YEAR = 365.25 * 86400;

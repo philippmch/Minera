@@ -5,6 +5,7 @@
 // reads. Date cells (numbers with a date format) become "YYYY-MM-DD HH:MM:SS".
 
 import { looksLikeTimeOfDay } from "./csv-date-time";
+import { isEventTable, stepTablesCsv, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
 interface ZipEntry { name: string; method: number; compressed: number; offset: number; }
@@ -189,6 +190,8 @@ export interface WorkbookTable {
   lookups?: LookupInfo;
   /** The opened sheet's own columns (the added ones follow). */
   own?: number;
+  /** Round LM-C74: sheets that each hold a step (Orders, Deliveries, Invoices), put together as one log. */
+  steps?: StepTablesInfo;
 }
 
 const filled = (rows: readonly string[][]) => rows.filter((row) => row.some((text) => text !== ""));
@@ -268,6 +271,8 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
   if (named) chosen = [named];
   else {
     const visible = withData.filter((candidate) => !candidate.hidden);
+    const stepped = visible.length > 1 ? stepSheets(visible) : null;
+    if (stepped) return stepped;
     const pool = visible.length ? visible : withData;
     let best = pool[0], bestScore = sheetLogScore(best.rows);
     for (const candidate of pool.slice(1)) { const score = sheetLogScore(candidate.rows); if (better(score, bestScore)) { best = candidate; bestScore = score; } }
@@ -295,6 +300,9 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
       info.skipped = [];
       return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length };
     }
+    // Round LM-C74: the events beside sheets with more of the cases' steps (their payments).
+    const stepped = isEventTable(names, body.slice(0, 5000)) ? stepSheets(withData.filter((candidate) => !candidate.hidden), true) : null;
+    if (stepped) return stepped;
   }
   return {
     csv: rowsCsv([header, ...body]),
@@ -302,6 +310,21 @@ export function sheetsTable(all: readonly WorkbookSheet[], sheet?: string): Work
     rows: body.length,
     others: others.map(sheetRowsOf),
   };
+}
+/** Round LM-C74: a workbook of tables that each hold a step of the cases, none of them an event log (or one, `beside` the others). */
+function stepSheets(sheets: readonly WorkbookSheet[], beside = false): WorkbookTable | null {
+  const parts = new Map<string, WorkbookSheet[]>();
+  for (const sheet of sheets) { const key = headerKey(headerAndBody(sheet.rows).header); parts.set(key, [...parts.get(key) ?? [], sheet]); }
+  if (parts.size < 2) return null;
+  const tables = [...parts.values()].map((same): ParsedTable => ({ name: same.map((sheet) => sheet.name).join(", "), names: headerAndBody(same[0].rows).header.map((name) => name.trim()), rows: same.flatMap((sheet) => headerAndBody(sheet.rows).body) }));
+  if (!beside && tables.some((table) => isEventTable(table.names, table.rows.slice(0, 5000)))) return null;
+  const made = stepTablesCsv(tables);
+  if (!made) return null;
+  const sheetName = (name: string) => `the sheet “${name}”`, unused = new Set(made.info.skipped.map((table) => table.name));
+  const others = [...parts.values()].filter((_, at) => unused.has(tables[at].name)).flat(), left = new Set(others);
+  const steps = { ...made.info, skipped: [], tables: made.info.tables.map((table) => ({ ...table, name: sheetName(table.name), ...(table.via ? { via: sheetName(table.via) } : {}) })) };
+  const lookups = made.lookups && { ...made.lookups, added: made.lookups.added.map((added) => ({ ...added, name: sheetName(added.name), via: added.via && sheetName(added.via) })) };
+  return { csv: made.parts.join(""), opened: sheets.filter((sheet) => !left.has(sheet)).map((sheet) => sheet.name), rows: made.rows, others: others.map(sheetRowsOf), own: made.own, steps, ...(lookups ? { lookups } : {}) };
 }
 const sheetRowsOf = (sheet: WorkbookSheet) => ({ name: sheet.name, rows: filled(sheet.rows).length - 1 });
 

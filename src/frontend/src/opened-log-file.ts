@@ -16,6 +16,7 @@ import { isMxmlHead, mxmlLogFile } from "./mxml-log";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
+import { stepTablesText, type StepTablesInfo } from "./step-tables";
 import { isJsonRecordsName, jsonRecordsTable, keepJsonTableNote } from "./json-table";
 
 export type OpenedFileRoute = "ocel_json" | "ocel_xml" | "ocel_sqlite" | "gzip_table" | "gzip_json" | "gzip_mxml" | "mxml" | "as_is";
@@ -240,7 +241,7 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(found.page ? { page: true } : {}) });
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -293,6 +294,8 @@ export interface WorkbookNote {
   picked: boolean;
   /** Round LM-C29: sheets whose columns were added to the events. */
   lookups?: LookupInfo;
+  /** Round LM-C74: the sheets each held a step of the cases (Orders, Deliveries, Invoices). */
+  steps?: StepTablesInfo;
   /** Round LM-C63: a web page (often named ".xls"): its tables are named as such. */
   page?: boolean;
 }
@@ -315,7 +318,7 @@ const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows ==
 /** "Opened the sheet “Events” of report.xlsx (1,200 rows). Its other sheet: “Info” (4 rows)." */
 export function workbookNoteText(note: WorkbookNote): string {
   const kind = note.page ? "table" : "sheet";
-  const opened = note.opened.length > 1
+  const opened = note.steps ? stepTablesText(note.steps) : note.opened.length > 1
     ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)}): they have the same columns.`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
   const added = note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "";
