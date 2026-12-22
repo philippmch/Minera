@@ -712,7 +712,7 @@ main p, main li, main summary { overflow-wrap: break-word; }
 }
 /* These panels reuse .activities-panel for table styling, which carries a
    grid-area meant for the DFG layout; clear it so they flow into the columns. */
-.layout-resources > .panel { grid-area: auto; }
+.layout-resources > .panel { grid-area: auto; min-width: 0; }
 .layout-resources > .social-network-section { grid-column: 1 / -1; }
 .organizational-workspace { grid-column: 1 / -1; min-width: 0; }
 .organizational-workspace-body { min-width: 0; display: flex; flex-direction: column; gap: 24px; }
@@ -2266,6 +2266,13 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .filters-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; color: var(--ink); }
 .filters-summary-count { font-weight: 600; }
 .filters-summary-what { color: var(--ink-45); }
+.filters-parts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 0; padding: 0; list-style: none; }
+.filters-parts li { display: inline-flex; align-items: center; gap: 2px; padding-left: 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper-raised); max-width: 100%; }
+.filters-parts li span { overflow-wrap: anywhere; }
+.filters-parts button { width: 24px; height: 24px; border: 0; border-radius: 999px; background: none; color: var(--ink-70); font-size: 15px; line-height: 1; cursor: pointer; flex: none; }
+.filters-parts button:hover:not(:disabled) { color: var(--copper-deep); background: var(--line-soft); }
+.filters-steps { display: inline-flex; gap: 6px; }
+.filters-steps .btn-ghost { font-size: 12px; }
 .filters-summary-clear { font-size: 12px; }
 .saved-filters { display: contents; }
 .saved-filters-toggle { font-size: 12px; margin-left: auto; }
@@ -2791,6 +2798,11 @@ main p, main li, main summary { overflow-wrap: break-word; }
 .csv-column-picker .table-scroll { overflow-x: auto; margin: 12px 0; }
 .csv-picker-preview { border-collapse: collapse; font-size: 12.5px; }
 .csv-picker-preview th, .csv-picker-preview td { padding: 4px 10px; border-bottom: 1px solid var(--line-soft); text-align: left; white-space: nowrap; }
+.csv-picker-preview .csv-column-name { width: 9.5em; padding: 3px 6px; font-size: 12.5px; }
+.csv-step-people summary { cursor: pointer; font-size: 13px; color: var(--copper-deep); }
+.csv-step-people > div { display: grid; gap: 6px; margin-top: 6px; max-height: 260px; overflow: auto; }
+.csv-step-people label { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 8px; align-items: center; font-size: 13px; }
+.csv-step-people label span { overflow-wrap: anywhere; }
 .csv-picker-preview th em { color: var(--copper); font-style: normal; }
 .csv-column-picker .query-actions { display: flex; gap: 12px; align-items: center; }
 

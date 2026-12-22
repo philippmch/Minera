@@ -6,7 +6,8 @@
 //
 // Two records: "file" (the upload and how it was opened, written once per
 // open) and "state" (filters and view, rewritten as they change, so the file
-// is never copied again). Every access swallows storage failures: a browser
+// is never copied again). Round LM-C72: the logs opened before it are kept
+// beside it, a few of them, and offered below it. Every access swallows storage failures: a browser
 // that refuses (private mode, a full quota) simply remembers nothing.
 import type { CsvOptions, FilterOptions, MineOptions, MinerOptions } from "./api";
 
@@ -42,6 +43,67 @@ export interface LastLogStore {
 export const LAST_LOG_MAX_BYTES = 128 * 1024 * 1024;
 const TAB_KEY = "minera.tab-log";
 
+/** Round LM-C72: a log opened before the last one, kept the same way ("file:<id>" and "state:<id>") and listed under "earlier". */
+export interface EarlierLog { id: string; name: string; size: number; savedAt: number; }
+/** How many logs are kept beside the last one, and how much they may take together. */
+export const EARLIER_LOGS = 4, EARLIER_LOGS_BYTES = 256 * 1024 * 1024;
+
+/** The logs opened before the last one, latest first. */
+export async function readEarlierLogs(store: LastLogStore): Promise<EarlierLog[]> {
+  try {
+    const list = await store.get("earlier");
+    return Array.isArray(list) ? list.filter((item): item is EarlierLog => typeof item === "object" && item !== null && typeof (item as EarlierLog).id === "string" && typeof (item as EarlierLog).name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the last log among the earlier ones as `file` takes its place; a file opened again (by name and size) is listed once. */
+async function keepEarlier(store: LastLogStore, file: File): Promise<void> {
+  try {
+    const last = await store.get("file") as LastLogFile | undefined, same = (item: { name: string; size: number }) => item.name === file.name && item.size === file.size;
+    const known = await readEarlierLogs(store);
+    let list = known.filter((item) => !same(item));
+    if (last && isFile(last.file) && !same(last.file)) {
+      await store.put(`file:${last.id}`, last);
+      const state = await store.get("state") as LastLogState | undefined;
+      if (state?.id === last.id) await store.put(`state:${last.id}`, state);
+      list = [{ id: last.id, name: last.file.name, size: last.file.size, savedAt: last.savedAt }, ...list.filter((item) => item.name !== last.file.name || item.size !== last.file.size)];
+    }
+    let bytes = 0;
+    list = list.slice(0, EARLIER_LOGS).filter((item) => (bytes += item.size) <= EARLIER_LOGS_BYTES);
+    await store.put("earlier", list);
+    for (const item of known) if (!list.some((kept) => kept.id === item.id)) { await store.delete(`file:${item.id}`); await store.delete(`state:${item.id}`); }
+  } catch {
+    // no room for more than the last log
+  }
+}
+
+/** An earlier log made the last one again, with its filters and view; null when it is no longer kept. */
+export async function takeEarlierLog(store: LastLogStore, id: string, now = Date.now()): Promise<LastLog | null> {
+  try {
+    const record = await store.get(`file:${id}`) as LastLogFile | undefined;
+    if (!record || !isFile(record.file)) { await forgetEarlierLog(store, id); return null; }
+    const state = await store.get(`state:${id}`) as LastLogState | undefined;
+    await keepEarlier(store, record.file);
+    await store.put("state", state?.id === id ? state : { id, filters: null, route: null } satisfies LastLogState);
+    await store.put("file", { ...record, savedAt: now });
+    return readLastLog(store);
+  } catch {
+    return null;
+  }
+}
+
+export async function forgetEarlierLog(store: LastLogStore, id: string): Promise<void> {
+  try {
+    await store.put("earlier", (await readEarlierLogs(store)).filter((item) => item.id !== id));
+    await store.delete(`file:${id}`);
+    await store.delete(`state:${id}`);
+  } catch {
+    // nothing remembered either way
+  }
+}
+
 /** Drops function-valued options (callbacks cannot be stored). */
 export function storableOptions<T extends object>(options: T | undefined): T | undefined {
   if (!options) return undefined;
@@ -66,6 +128,7 @@ export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, 
     const xesOptions = storableOptions(entry.xesOptions), miningOptions = storableOptions(entry.miningOptions);
     if (xesOptions) record.xesOptions = xesOptions;
     if (miningOptions) record.miningOptions = miningOptions;
+    await keepEarlier(store, entry.file);
     await store.put("state", { id, filters: null, route: null } satisfies LastLogState);
     await store.put("file", record);
     return id;
@@ -77,8 +140,10 @@ export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, 
 export async function saveLastLogState(store: LastLogStore, state: LastLogState): Promise<boolean> {
   try {
     const file = await store.get("file");
-    if (!file || typeof file !== "object" || (file as LastLogFile).id !== state.id) return false;
-    await store.put("state", { id: state.id, filters: state.filters ? storableOptions(state.filters) ?? null : null, route: restorableRoute(state.route) });
+    // Round LM-C72: the log of another tab, opened before the last one.
+    const last = !!file && typeof file === "object" && (file as LastLogFile).id === state.id;
+    if (!last && !(await readEarlierLogs(store)).some((item) => item.id === state.id)) return false;
+    await store.put(last ? "state" : `state:${state.id}`, { id: state.id, filters: state.filters ? storableOptions(state.filters) ?? null : null, route: restorableRoute(state.route) });
     return true;
   } catch {
     return false;

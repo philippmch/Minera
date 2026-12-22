@@ -5,7 +5,7 @@ import { oneLine } from "../display-label";
 
 const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max - 1) + "…" : text;
 
-export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight" }: { graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string }) {
+export function ModelGraph({ graph, title, style = "flow", selected, onSelect, actions, minimumLabel = "Minimum absolute tie weight", minimumScale = 1 }: { graph: Graph; title: string; style?: "flow" | "network"; selected?: string; onSelect?: (id: string) => void; actions?: ReactNode; minimumLabel?: string; /** Round LM-C72: what the field shows for a weight of 1 (100: percent). */ minimumScale?: number }) {
   // A network opens on its strongest ties; the minimum field shows the rest.
   const strong = useMemo(() => style === "network" ? strongTieMinimum(graph) : 0, [graph, style]);
   const [minimum, setMinimum] = useState(strong);
@@ -40,7 +40,7 @@ export function ModelGraph({ graph, title, style = "flow", selected, onSelect, a
       <button className="btn-ghost" onClick={() => setView(layout.fit)}>Fit graph</button>{actions}
     </div></div>
     <div className="model-graph-controls"><span className="panel-meta">{layout.nodes.length} / {layout.totalNodes} nodes · {layout.edges.length} / {layout.totalEdges} native entries</span>
-      <label>{minimumLabel} <input type="number" min="0" step="any" value={minimum} onChange={event => { const value = Number(event.target.value); setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>
+      <label>{minimumLabel} <input type="number" min="0" step="any" value={Number((minimum * minimumScale).toPrecision(12))} onChange={event => { const value = Number(event.target.value) / minimumScale; setMinimum(Number.isFinite(value) && value >= 0 ? value : 0); }} /></label>
     </div>
     {strong > 0 && minimum === strong && <p className="model-graph-note">Showing the {layout.edges.length} strongest of {layout.totalEdges} ties. <button className="btn-ghost" onClick={() => setMinimum(0)}>Show every tie</button></p>}
     {(layout.edges.length < layout.qualifiedEdges || (minimum === 0 && layout.nodes.length < layout.totalNodes)) && <p className="model-graph-note">The diagram shows a bounded selection. Tables and JSON retain every native entry; selecting a node brings its neighborhood into view.</p>}

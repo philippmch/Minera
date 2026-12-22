@@ -6,6 +6,7 @@
 // runs across files becomes one case.
 import { csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, csvDataRows } from "./app-logic";
 import { completeRecordsEnd } from "./csv-date-time";
+import { withNumberedColumns } from "./csv-headerless";
 import { withoutPreamble } from "./csv-preamble";
 import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
@@ -94,8 +95,9 @@ function columnsDiffer(first: {name: string; names: string[]}, other: {name: str
 async function filledTable(file: File): Promise<File> {
   if (!isTable(file.name)) return file;
   const sample = await file.slice(0, 1 << 16).text(), preamble = withoutPreamble(file, sample, file.size > 1 << 16);
-  const headed = preamble?.file ?? file;
-  return await fileWithFilledDown(headed, preamble ? await headed.slice(0, 1 << 16).text() : sample, headed.size > 1 << 16) ?? file;
+  // Round LM-C72: parts of an extract without column names (their first events differ) share numbered ones.
+  const numbered = preamble ? null : withNumberedColumns(file, sample, file.size > 1 << 16), headed = preamble?.file ?? numbered ?? file;
+  return await fileWithFilledDown(headed, headed !== file ? await headed.slice(0, 1 << 16).text() : sample, headed.size > 1 << 16) ?? numbered ?? file;
 }
 
 /**

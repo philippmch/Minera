@@ -123,7 +123,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
           on typically take longer than the cases they did not{longer.length > 3 ? <>, and so do those of {numberFormat.format(longer.length - 3)} more (tagged “longer”)</> : null}.
           A person on the slow cases may hold them up, or simply be the one the hard cases go to.
         </p>}
-        <table className="activity-table resource-table">
+        <div className="activity-table-scroll"><table className="activity-table resource-table">
           <thead>
             <tr>
               <th>Resource</th>
@@ -170,7 +170,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
               </Fragment>
             ); })}
           </tbody>
-        </table>
+        </table></div>
         {resources.length > SHOWN && <button className="btn-ghost" onClick={() => setAllResources(!allResources)}>{allResources ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(resources.length)} resources`}</button>}
       </section>
 
@@ -188,7 +188,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
             No handovers — every case stays with a single resource.
           </div>
         ) : (
-          <table className="activity-table">
+          <div className="activity-table-scroll"><table className="activity-table">
             <thead>
               <tr>
                 <th>From → To</th>
@@ -225,7 +225,7 @@ export function Resources({ data, available = false, mining = false, fileBase, o
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         {shownHandovers.length > SHOWN && <button className="btn-ghost" onClick={() => setAllHandovers(!allHandovers)}>{allHandovers ? `Show the first ${SHOWN}` : `Show all ${numberFormat.format(shownHandovers.length)} handovers`}</button>}
       </section>

@@ -4,6 +4,7 @@ import { useWorkingHours, workingFilterSchedule } from "../working-hours";
 import {ExactLiteralInput} from "./OriginalLtlFilter";
 import { FilterChips } from "./FilterChips";
 import { describeFilters, shownCasesText } from "../filter-summary";
+import { filtersTold, type FilterPart } from "../filter-parts";
 import { boundsInUnit, carriedWithoutFilters, durationFormUnit, filterFormSeed, withCarriedOptions } from "../filter-form-seed";
 import {LTL_COMPLETE_EXAMPLE,HEURISTIC_COMPLETE_EXAMPLE,literalFilterEditor,filterEditorControl,exactFilterFields,type ExactFilterControls} from "../exact-filter-controls";
 import {DiscoveryVectorInput} from "./DiscoveryVectorInput";
@@ -190,7 +191,13 @@ interface FiltersProps {
   /** Filters applied before the bar mounted (a log reopened after a reload): the form starts with them. */
   initialFilters?: FilterOptions & MinerOptions;
   /** The applied filters in words and the cases they left, shown under the bar while filters apply. */
-  summary?: { shown: number; total: number; phrases: string[] };
+  summary?: { shown: number; total: number; phrases: string[]; parts?: FilterPart[] };
+  /** Round LM-C72: puts these filters in place of the applied ones (one of them taken off). */
+  onPut?: (options: FilterOptions & MinerOptions) => void;
+  /** Round LM-C72: the filters the last change replaced, and those the last undo took back. */
+  undoTo?: FilterOptions & MinerOptions;
+  redoTo?: FilterOptions & MinerOptions;
+  onStep?: (step: "undo" | "redo") => void;
   /** Round LM-C66: opens the Compare view on the filtered cases against the rest. */
   onCompare?: () => void;
   /** A variant picked in the Variants list to keep or remove; each new serial applies it. */
@@ -797,6 +804,10 @@ export function Filters({
   initialFilters,
   summary,
   onCompare,
+  onPut,
+  undoTo,
+  redoTo,
+  onStep,
   variantRequest,
   mapFilterRequest,
   barExtra,
@@ -2591,12 +2602,19 @@ export function Filters({
         {active && summary && (summary.phrases.length > 0 || summary.shown < summary.total) && (
           <div className="filters-summary" role="status">
             <span className="filters-summary-count">{shownCasesText(summary.shown, summary.total)}</span>
-            {summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.join(" · ")}</span>}
+            {summary.parts && onPut ? summary.parts.length > 0 && <ul className="filters-parts" aria-label="Filters applied">
+              {summary.parts.map((part, at) => <li key={at}><span>{part.text}</span>
+                <button type="button" disabled={mining} aria-label={`Take off: ${part.text}`} title="Take this filter off, the others stay" onClick={() => onPut(part.without)}>×</button></li>)}
+            </ul> : summary.phrases.length > 0 && <span className="filters-summary-what">{summary.phrases.join(" · ")}</span>}
             {onCompare && summary.shown < summary.total && <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={onCompare}
               title="These cases beside those the filters leave out: how long they take, where the difference comes from, what each does">Compare with the rest</button>}
             <button type="button" className="btn-ghost filters-summary-clear" disabled={mining} onClick={clearLogFilters}>Clear filters</button>
           </div>
         )}
+        {onStep && (undoTo || redoTo) && <span className="filters-steps">
+          <button type="button" className="btn-ghost" disabled={mining || !undoTo} title={undoTo ? `Back to: ${filtersTold(undoTo)} (Ctrl+Z)` : "Nothing to undo"} onClick={() => onStep("undo")}>Undo</button>
+          {redoTo && <button type="button" className="btn-ghost" disabled={mining} title={`Again: ${filtersTold(redoTo)} (Ctrl+Shift+Z)`} onClick={() => onStep("redo")}>Redo</button>}
+        </span>}
         {barExtra}
       </div>
 

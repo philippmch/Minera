@@ -16,6 +16,12 @@ export function networkWeightText(weight:unknown):string{
   return value.toLocaleString("en-US",{maximumSignificantDigits:4});
 }
 
+/** Round LM-C72: a weight that is a share of the handovers or cases as a percentage ("18.8%"; four decimals said 0.1875). */
+export function networkShareText(weight:unknown):string{
+  const value=weight===null||weight===undefined?NaN:Number(weight);
+  return Number.isFinite(value)?`${value===0||value>=0.01?(value*100).toFixed(1):(value*100).toPrecision(2)}%`:networkWeightText(weight);
+}
+
 /** Round LM-C14: every tie of the network as a sheet (strongest first), weights in full. */
 export function networkTable(result:Pick<OrganizationalSnaResult,"edges">,resources:readonly string[],metric:string):SheetTable{
   const ranked=result.edges.map((edge,index)=>({edge,index})).sort((a,b)=>Math.abs(Number(b.edge.weight??0))-Math.abs(Number(a.edge.weight??0))||a.index-b.index);
@@ -42,13 +48,13 @@ export function plainResourceNames(names:string[]):string[]{
 }
 
 /** Round LM-C47: a resource's ties in words, strongest first ("→ “Kaya” 307 · ← “Kaya” 197"), at most `limit`. */
-export function resourceTiesText(result:Pick<OrganizationalSnaResult,"edges"|"directed">,names:readonly string[],index:number,limit=6):string {
+export function resourceTiesText(result:Pick<OrganizationalSnaResult,"edges"|"directed">,names:readonly string[],index:number,limit=6,weightText:(weight:unknown)=>string=networkWeightText):string {
   const ties=result.edges.filter(edge=>edge.source===index||edge.target===index)
     .sort((a,b)=>Math.abs(Number(b.weight??0))-Math.abs(Number(a.weight??0)));
   const text=ties.slice(0,limit).map(edge=>{
-    if(edge.source===index&&edge.target===index)return `with themselves ${networkWeightText(edge.weight)}`;
+    if(edge.source===index&&edge.target===index)return `with themselves ${weightText(edge.weight)}`;
     const other=names[edge.source===index?edge.target:edge.source];
-    return `${result.directed?(edge.source===index?"→ ":"← "):""}“${other}” ${networkWeightText(edge.weight)}`;
+    return `${result.directed?(edge.source===index?"→ ":"← "):""}“${other}” ${weightText(edge.weight)}`;
   });
   return text.join(" · ")+(ties.length>limit?` · ${ties.length-limit} more in the table below`:"");
 }
@@ -88,7 +94,10 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true,fi
   };
   const raw=result;
   const shown=useMemo(()=>raw?{...raw,resources:plainResourceNames(raw.resources)}:null,[raw]);
-  const graph=useMemo(()=>shown?socialNetworkGraph(shown):null,[shown]);
+  // Round LM-C72: handovers and shared cases weigh a share: read as percent everywhere but in the downloads.
+  const shares=!!built&&!built.normalize&&networkTieCases(built,built.resource.trim())!==null;
+  const weightText=shares?networkShareText:networkWeightText;
+  const graph=useMemo(()=>shown?socialNetworkGraph(shown,shares?networkShareText:undefined):null,[shown,shares]);
   // Strongest ties first; the entry number keeps the native order.
   const ranked=useMemo(()=>result?result.edges.map((edge,index)=>({edge,index})).sort((a,b)=>Math.abs(Number(b.edge.weight??0))-Math.abs(Number(a.edge.weight??0))||a.index-b.index):[],[result]);
   // The handover network builds on its own the first time the view opens.
@@ -122,9 +131,9 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true,fi
       {(()=>{const top=ranked[0]?.edge;const meaning=top&&shown?networkWeightMeaning(built?networkTieCases(built,built.resource.trim()):null,built,shown.resources[top.source],shown.resources[top.target],top.weight):null;return meaning&&<p className="model-graph-note">{meaning}</p>;})()}
       {!result.diagnostics.computed&&<p className="error-banner">{result.diagnostics.message}</p>}
       {result.diagnostics.output_truncated&&<p className="model-graph-note">{/^showing the /.test(result.diagnostics.message)?`This log has more people than the network can show clearly: ${result.diagnostics.message.replace(/\d{4,}/g,n=>Number(n).toLocaleString("en-US"))}.`:`The native output reached its resource/edge limit: ${result.diagnostics.message}`}</p>}
-      {graph&&<ModelGraph graph={graph} title="Resource network" style="network" selected={selected} onSelect={setSelected} actions={<button className="btn-ghost" onClick={()=>downloadModelJson(result,"minera-social-network.json")}>Download JSON</button>} />}
+      {graph&&<ModelGraph graph={graph} title="Resource network" style="network" {...(shares?{minimumLabel:"Ties of at least (%)",minimumScale:100}:{})} selected={selected} onSelect={setSelected} actions={<button className="btn-ghost" onClick={()=>downloadModelJson(result,"minera-social-network.json")}>Download JSON</button>} />}
       {resource!==undefined&&<div className="model-resource-inspector"><h3>{resource}</h3>
-        <p>{resourceTiesText(result,shown!.resources,Number(selected!.slice(1)))||"No ties for this metric."}</p>
+        <p>{resourceTiesText(result,shown!.resources,Number(selected!.slice(1)),6,weightText)||"No ties for this metric."}</p>
         {onKeepResource&&known.has(resource)&&known.size>1&&<div className="query-actions">
           <button type="button" className="btn-ghost" disabled={mining} title={`Keep only the cases “${resource}” worked on`} onClick={()=>onKeepResource(resource,true)}>Keep the cases “{resource}” worked on</button>
           <button type="button" className="btn-ghost" disabled={mining} title={`Leave out the cases “${resource}” worked on`} onClick={()=>onKeepResource(resource,false)}>Leave them out</button>
@@ -132,7 +141,7 @@ export function SocialNetwork({ available,mining,resourceKey,buildOnOpen=true,fi
       {!result.edges.length?<p className="model-empty">No relationships for this metric. Try another metric or check the resource field and event sequences.</p>:<>
         {fileBase!==undefined&&<div className="query-actions social-network-export"><TableExport file={`${fileBase} - resource network`} label="every tie of the network with its weight" tables={()=>[networkTable(result,shown!.resources,SOCIAL_NETWORK_VARIANTS.find(item=>item.id===result.variant)?.label??"Network")]} /></div>}
         {resource!==undefined&&<p className="model-graph-note">The ties of “{resource}” ({rows.length.toLocaleString("en-US")} of {result.edges.length.toLocaleString("en-US")}). <button type="button" className="btn-ghost" onClick={()=>setSelected(undefined)}>Show every tie</button></p>}
-        <div className="model-table-wrap"><table className="activity-table"><thead><tr><th title="The tie's place in the computed output">#</th><th>From</th><th>To</th><th>Weight</th>{tieKind&&<th aria-label="Filter" />}</tr></thead><tbody>{rows.slice(page*20,page*20+20).map(({edge,index})=><tr key={index}><td>{index}</td><td><button className="btn-ghost social-network-name" title="Show this resource's ties" onClick={()=>setSelected(`r${edge.source}`)}>{shown!.resources[edge.source]}</button></td><td><button className="btn-ghost social-network-name" title="Show this resource's ties" onClick={()=>setSelected(`r${edge.target}`)}>{shown!.resources[edge.target]}</button></td><td title={edge.weight===null||edge.weight===undefined?undefined:String(edge.weight)}>{networkWeightText(edge.weight)}</td>{tieKind&&<td className="attribute-breakdown-actions">{keepsTie(shown!.resources[edge.source],shown!.resources[edge.target])&&(()=>{const from=shown!.resources[edge.source],to=shown!.resources[edge.target],text=networkTieText(tieKind,from,to);return <>
+        <div className="model-table-wrap"><table className="activity-table"><thead><tr><th title="Strongest first">#</th><th>From</th><th>To</th><th>{shares?"Share":"Weight"}</th>{tieKind&&<th aria-label="Filter" />}</tr></thead><tbody>{rows.slice(page*20,page*20+20).map(({edge,index},at)=><tr key={index}><td>{(page*20+at+1).toLocaleString("en-US")}</td><td><button className="btn-ghost social-network-name" title="Show this resource's ties" onClick={()=>setSelected(`r${edge.source}`)}>{shown!.resources[edge.source]}</button></td><td><button className="btn-ghost social-network-name" title="Show this resource's ties" onClick={()=>setSelected(`r${edge.target}`)}>{shown!.resources[edge.target]}</button></td><td title={edge.weight===null||edge.weight===undefined?undefined:String(edge.weight)}>{weightText(edge.weight)}</td>{tieKind&&<td className="attribute-breakdown-actions">{keepsTie(shown!.resources[edge.source],shown!.resources[edge.target])&&(()=>{const from=shown!.resources[edge.source],to=shown!.resources[edge.target],text=networkTieText(tieKind,from,to);return <>
           <button type="button" className="btn-ghost" disabled={mining} title={`Keep only the ${text}`} aria-label={`Keep the ${text}`} onClick={()=>onKeepTie!(tieKind,from,to,true)}>Keep</button>
           <button type="button" className="btn-ghost" disabled={mining} title={`Leave out the ${text}`} aria-label={`Leave out the ${text}`} onClick={()=>onKeepTie!(tieKind,from,to,false)}>Leave out</button></>;})()}</td>}</tr>)}</tbody></table></div>
         {rows.length>20&&<div className="model-pagination"><button className="btn-ghost" disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button><span>Page {page+1} of {Math.ceil(rows.length/20)}</span><button className="btn-ghost" disabled={(page+1)*20>=rows.length} onClick={()=>setPage(page+1)}>Next</button></div>}

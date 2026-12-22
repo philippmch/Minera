@@ -61,13 +61,16 @@ import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "./routing";
-import { fileSizeText, forgetLastLog, indexedDbStore, markTabLog, readLastLog, saveLastLog, saveLastLogState, savedAgo, tabLogId, type LastLog } from "./last-log";
+import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, saveLastLog, saveLastLogState, savedAgo, tabLogId, type LastLog } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
 import { useMapWorking } from "./components/MapWorkingHours";
 import { droppedEntries, droppedLogFile, pickedFolderLogFile } from "./folder-drop";
 import { archiveLogFiles, archiveNote, archiveNoteText, archivePickFile, isZipName, LogChoiceError } from "./zip-archive";
+import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./filter-parts";
+import { withNumberedColumns } from "./csv-headerless";
+import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
@@ -357,6 +360,8 @@ export default function App() {
   const exportNames = useMemo(() => logExportNames(sourceHeader, source?.options), [sourceHeader, source?.options]);
   // Round LM-C14: the filters of the log open before this one, offered on it.
   const [carriedFilters, setCarriedFilters] = useState<CarriedFilters | null>(null);
+  // Round LM-C72: the filters applied before (and after) those shown, to undo a change.
+  const [filterHistory, setFilterHistory] = useState<FilterHistory>(NO_HISTORY);
   const [filterSeed, setFilterSeed] = useState<{serial: number; removedLifecycles: string[]; activityWithLifecycle?: boolean; filters?: FilterOptions & MinerOptions}>({serial: 0, removedLifecycles: []});
   // Counts completed fresh loads (not filter re-mines), so the filter panel starts over only for a new source.
   const [sourceLoadSerial, setSourceLoadSerial] = useState(0);
@@ -365,6 +370,7 @@ export default function App() {
   const lastLogStore = useRef(indexedDbStore());
   const [lastLogSaved, setLastLogSaved] = useState<string | null>(null);
   const [reopenable, setReopenable] = useState<LastLog | null>(null);
+  const [earlierLogs, setEarlierLogs] = useState<EarlierLog[]>([]);
   const restoring = useRef<LastLog | null>(null), restoreLoad = useRef(false);
   // Alignments the backend computed on demand, cached per miner for the current
   // analysis so revisiting a model never refetches. Reset whenever data changes.
@@ -706,6 +712,13 @@ export default function App() {
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
+      // Round LM-C72: a table that starts with its first event, no column names above it, has its columns numbered.
+      const numbered = sample === null || miningOptions?.miningInputFormat === "table" ? null : withNumberedColumns(file, sample, file.size > 1 << 16);
+      if (numbered) {
+        file = opened = keepLeftOutColumns(file, numbered);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
       // Round LM-C63: a case written on the first of its rows only is read on all of them.
       const filledDown = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithFilledDown(file, sample, file.size > 1 << 16);
       if (!accepts()) return;
@@ -931,6 +944,15 @@ export default function App() {
     setReopenable(null);
     if (lastLogStore.current) void forgetLastLog(lastLogStore.current);
   };
+  // Round LM-C72: the logs opened before the last one.
+  const reopenEarlier = (id: string) => {
+    const store = lastLogStore.current;
+    if (store) void takeEarlierLog(store, id).then((record) => { if (record) restoreLastLog(record); else { setError("That log is no longer kept in this browser. Open its file again."); void readEarlierLogs(store).then(setEarlierLogs); } });
+  };
+  const forgetEarlier = (id: string) => {
+    setEarlierLogs((logs) => logs.filter((log) => log.id !== id));
+    if (lastLogStore.current) void forgetEarlierLog(lastLogStore.current, id);
+  };
   // On start: a reload of a tab that had a log open opens it again; otherwise
   // the start page offers the last log. A #/tool link opens only that tool.
   useEffect(() => {
@@ -938,7 +960,14 @@ export default function App() {
     if (!store) return;
     let live = true;
     const linkedTool = initialToolFromHash(window.location.hash) !== null;
-    void readLastLog(store).then((record) => {
+    const offered = async () => {
+      // Another tab may have opened a log since: this tab's is among the earlier ones then.
+      const own = tabLogId(), earlier = await readEarlierLogs(store);
+      const record = own && !linkedTool && earlier.some((log) => log.id === own) ? await takeEarlierLog(store, own) : await readLastLog(store);
+      if (live) setEarlierLogs(await readEarlierLogs(store));
+      return record;
+    };
+    void offered().then((record) => {
       if (!live || !record) return;
       // Offered on the start page too, should the reopen fail.
       setReopenable(record);
@@ -1053,12 +1082,13 @@ export default function App() {
   // Timing's bands and the Event log measure it (the column read once per log, from the cases shown, loaded if need be).
   // Round LM-C42: a path's wait bounds likewise count to the next step's start.
   const durationStarts = useRef(new Map<string, DurationStartColumn | null>());
-  const applyFilters = (filters: FilterOptions & MinerOptions) => {
+  const historyLog = source ? `${source.sha256}\u0000${source.file.name}\u0000${sourceLoadSerial}` : "";
+  const applyFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
     const id = `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}`;
     const known = durationStarts.current.get(id);
     if (!needsStartColumn(filters) || known !== undefined || !data) {
-      applyFiltersNow(withDurationStart(filters, known ?? null));
+      applyFiltersNow(withDurationStart(filters, known ?? null), step);
       return;
     }
     // Stop, or another log opened meanwhile, invalidates the ticket.
@@ -1070,10 +1100,11 @@ export default function App() {
       const column = durationStartColumn(traces);
       if (traces.length) durationStarts.current.set(id, column);
       return column;
-    }, () => null).then((column) => { if (sourceGate.current.accepts(ticket)) applyFiltersNow(withDurationStart(filters, column)); });
+    }, () => null).then((column) => { if (sourceGate.current.accepts(ticket)) applyFiltersNow(withDurationStart(filters, column), step); });
   };
-  const applyFiltersNow = (filters: FilterOptions & MinerOptions) => {
+  const applyFiltersNow = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => {
     if (!source) return;
+    const before = appliedFilters ?? {}, log = historyLog;
     setMiningLabel(`Re-mining ${source.file.name} with the new settings…`);
     // Only the import settings carry over; filters and miner settings come
     // entirely from this request, so Reset ({}) really clears them.
@@ -1092,6 +1123,7 @@ export default function App() {
         liveSource.current = descriptor.source_id; setLiveSourceId(descriptor.source_id);
         setSource({...original, ...descriptor}); setSourceOutcome(isActiveSourceMining(result) ? result : null);
         setFiltersActive(hasActiveFilters(filters) || hasActiveMinerOptions(filters)); setAppliedFilters(filters); setCarriedFilters(null);
+        setFilterHistory(history => filtersApplied(history, log, before, filters, step));
         clearSourceCaches(); setData(analysis); if (!analysis) setTool("active-source");
         // The re-mine replaced the server session, so cached on-demand
         // results belong to the previous analysis.
@@ -1116,6 +1148,21 @@ export default function App() {
       .catch((cause: Error) => {if (sourceGate.current.accepts(ticket, controller.signal)) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else if (sourceRequest.current?.controller === controller) failSourceLoad(sourceRequest.current); setError(`Could not filter ${original.file.name}: ${cause.message}`);}})
       .finally(() => {if (sourceRequest.current?.controller === controller) {sourceRequest.current = null; setMining(false);}});
   };
+  // Round LM-C72: one filter taken off, or the last change undone or done again.
+  const putFilters = (filters: FilterOptions & MinerOptions, step?: "undo" | "redo") => { setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters, step); };
+  const ownHistory = filterHistory.log === historyLog ? filterHistory : NO_HISTORY;
+  const undoTo = ownHistory.past.at(-1), redoTo = ownHistory.future.at(-1);
+  const stepFilters = useRef<(step: "undo" | "redo") => boolean>(() => false);
+  stepFilters.current = (step) => { const to = step === "undo" ? undoTo : redoTo; if (!to || mining || tool !== null) return false; putFilters(to, step); return true; };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || pasteIntoField(event.target)) return;
+      const key = event.key.toLowerCase(), step = key === "z" ? event.shiftKey ? "redo" : "undo" : key === "y" && !event.shiftKey ? "redo" : null;
+      if (step && stepFilters.current(step)) event.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // Round LM-C15: keep or leave out the cases of a value in "Cases by attribute"; LM-C24: also cases by id from Timing.
   const filterAttribute = (request: BreakdownFilterRequest) => { const {filters} = breakdownFilters(appliedFilters, request); setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? [], filters})); applyFilters(filters); };
   // Round LM-C55: the Event log's search kept or left out as the filters it reads as ("Category: VPN", "Duration > 10d").
@@ -1205,6 +1252,22 @@ export default function App() {
       window.removeEventListener("drop", drop);
     };
   }, []);
+
+  // Round LM-C72: rows copied in a spreadsheet open when they are pasted on the start page.
+  const pasteLog = (file: File | null) => { if (file) loadFile(file); else setError(PASTE_HELP); };
+  const pasteOpens = useRef<(file: File | null) => void>(() => undefined);
+  pasteOpens.current = pasteLog;
+  const onStartPage = !data && !ocelResult && !source && tool === null && !mining;
+  useEffect(() => {
+    if (!onStartPage) return;
+    const paste = (event: ClipboardEvent) => {
+      if (pasteIntoField(event.target)) return;
+      event.preventDefault();
+      pasteOpens.current(pastedFile(event.clipboardData));
+    };
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [onStartPage]);
 
   // The diagrams are laid out on demand, by the view that shows them, and kept for
   // this analysis: a view that shows none of them never pays for their layout. fontsReady
@@ -1357,7 +1420,7 @@ export default function App() {
     conceptDriftCache.current = {};
     // Closed on purpose: a reload shows the start page, which offers the log again.
     restoring.current = null; setLastLogSaved(null); markTabLog(null);
-    if (lastLogStore.current) void readLastLog(lastLogStore.current).then(setReopenable);
+    if (lastLogStore.current) { void readLastLog(lastLogStore.current).then(setReopenable); void readEarlierLogs(lastLogStore.current).then(setEarlierLogs); }
   };
   // Open data is lost by going to the start page, so that asks first (in the app, not with window.confirm).
   const hasOpenData = Boolean(data || ocelResult || source);
@@ -1662,6 +1725,7 @@ export default function App() {
         <Landing
           onOpenFile={loadFile}
           onOpenFolder={openFolder}
+          onPasteText={(text) => pasteLog(pastedLogFile(text))}
           onLoadSample={loadSample}
           onLoadOcelSample={loadOcelSample}
           onLoadResourceSample={loadResourceSample}
@@ -1676,6 +1740,9 @@ export default function App() {
           stopping={stoppingMine}
           columnPicker={columnPicker}
           reopen={reopenable && !mining ? { name: reopenable.file.name, detail: `${fileSizeText(reopenable.file.size)} · opened ${savedAgo(reopenable.savedAt)}`, onReopen: () => restoreLastLog(reopenable), onForget: forgetReopenable } : undefined}
+          earlier={mining ? [] : earlierLogs.map((log) => ({ id: log.id, name: log.name, detail: `${fileSizeText(log.size)} · opened ${savedAgo(log.savedAt)}` }))}
+          onReopenEarlier={reopenEarlier}
+          onForgetEarlier={forgetEarlier}
         />
         {palette}
         {dropveil}
@@ -1817,10 +1884,12 @@ export default function App() {
           caseAttributes={source.caseAttributes}
           active={filtersActive}
           mining={mining}
-          onApply={applyFilters}
+          onApply={(filters) => applyFilters(filters)}
           onExactEdit={cancelSourceLoad}
           summary={source.totalCases !== undefined && data && appliedFilters
-            ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters)} : undefined}
+            ? {shown: data.trace_count, total: source.totalCases, phrases: describeFilters(appliedFilters), parts: filterParts(appliedFilters)} : undefined}
+          onPut={putFilters}
+          undoTo={undoTo} redoTo={redoTo} onStep={(step) => stepFilters.current(step)}
           onCompare={traceFacts(data).hasCases ? compareFiltered : undefined}
           variantRequest={variantRequest}
           mapFilterRequest={mapFilterRequest}

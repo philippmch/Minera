@@ -1,3 +1,4 @@
+import { placeEdgeLabels } from "./edge-labels";
 export interface ModelGraphNode {
   id: string;
   label: string;
@@ -83,14 +84,17 @@ export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", m
   const byId = new Map(nodes.map(node => [node.id, node]));
   const pairs = new Map<string, ModelGraphEdge[]>();
   for (const edge of edges) { const key = JSON.stringify([edge.source, edge.target].sort()); const pair = pairs.get(key) ?? []; pair.push(edge); pairs.set(key, pair); }
+  const middle = nodes.length ? (Math.min(...nodes.map(node => node.x)) + Math.max(...nodes.map(node => node.x))) / 2 : 0;
   const maxValue = Math.max(1, ...edges.map(edge => Math.abs(edge.value)));
   const routeBounds: { x: number; y: number }[] = [];
-  const routed: ModelGraphEdgeLayout[] = edges.map(edge => {
+  const drawn: ModelGraphEdgeLayout[] = edges.map(edge => {
     const source = byId.get(edge.source)!; const target = byId.get(edge.target)!;
     if (source.id === target.id) {
-      const x = source.x + source.w / 2, y = source.y;
+      // Round LM-C72: in a network a loop goes to the outside, not over the ties to the next person.
+      const side = style === "network" && source.x < middle - 1 ? -1 : 1;
+      const x = source.x + side * source.w / 2, y = source.y;
       const lane = pairs.get(JSON.stringify([edge.source,edge.target]))!.indexOf(edge);
-      const extent = 85 + lane * 24;
+      const extent = side * (85 + lane * 24);
       routeBounds.push({x:x+extent,y:y-65},{x:x+extent,y:y+65});
       return { ...edge, path: `M ${x} ${y-15} C ${x+extent} ${y-65} ${x+extent} ${y+65} ${x} ${y+15}`, x: x+extent*0.75, y: y-12+lane*14, width: 1.2 + 3.8 * Math.sqrt(Math.abs(edge.value) / maxValue) };
     }
@@ -105,6 +109,12 @@ export function modelGraphLayout(graph: ModelGraph, style: "flow" | "network", m
     routeBounds.push(a,b,{x:cx,y:cy});
     return { ...edge, path: `M ${a.x} ${a.y} Q ${cx} ${cy} ${b.x} ${b.y}`, x: (a.x+2*cx+b.x)/4, y: (a.y+2*cy+b.y)/4 - 7, width: 1.2 + 3.8 * Math.sqrt(Math.abs(edge.value)/maxValue) };
   });
+  // Round LM-C72: two people's ties to each other had their weights printed over each other. The spots are found in the
+  // Process map's label size (6.1 a character, the network's are 7.3).
+  const size = 7.3 / 6.1, wide = (edge: ModelGraphEdgeLayout) => edge.label.length * 7.3;
+  const spots = style === "network" ? placeEdgeLabels(drawn.map(edge => ({ key: edge.id, x: (edge.x - wide(edge) / 2) / size, y: (edge.y - 4) / size, text: edge.label, weight: Math.abs(edge.value) })),
+    nodes.map(node => ({ x: node.x / size, y: node.y / size, w: node.w / size, h: node.h / size }))) : null;
+  const routed = drawn.map(edge => { const spot = spots?.get(edge.id); return spot ? { ...edge, x: spot.x * size + wide(edge) / 2, y: spot.y * size + 4 } : edge; });
   const minX = Math.min(0, ...nodes.map(node => node.x-node.w/2), ...routeBounds.map(point => point.x), ...routed.map(edge => edge.x-130));
   const minY = Math.min(0, ...nodes.map(node => node.y-node.h/2), ...routeBounds.map(point => point.y), ...routed.map(edge => edge.y-20));
   const maxX = Math.max(300, ...nodes.map(node => node.x+node.w/2), ...routeBounds.map(point => point.x), ...routed.map(edge => edge.x+130));

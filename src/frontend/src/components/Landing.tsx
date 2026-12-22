@@ -8,6 +8,8 @@ interface LandingProps {
   onOpenFile: (file: File) => void;
   /** Round LM-C27: the files of a folder picked with the folder picker (each with its webkitRelativePath). */
   onOpenFolder?: (files: File[]) => void;
+  /** Round LM-C72: the text on the clipboard, taken with the paste button (Ctrl+V needs none). */
+  onPasteText?: (text: string) => void;
   onLoadSample: () => void;
   onLoadOcelSample: () => void;
   onLoadResourceSample: () => void;
@@ -29,6 +31,10 @@ interface LandingProps {
   columnPicker?: ReactNode;
   /** The log last opened in this browser, offered again (last-log.ts). */
   reopen?: { name: string; detail: string; onReopen: () => void; onForget: () => void };
+  /** Round LM-C72: the logs opened before it. */
+  earlier?: readonly { id: string; name: string; detail: string }[];
+  onReopenEarlier?: (id: string) => void;
+  onForgetEarlier?: (id: string) => void;
 }
 
 const SAMPLES = [
@@ -37,7 +43,7 @@ const SAMPLES = [
   { key: "resource", title: "Resource handovers", detail: "Small log with resources", text: "Mine a sample with resource relationships" },
 ] as const;
 
-export function Landing({ onOpenFile, onOpenFolder, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, onCancel, progress, stopping, columnPicker, reopen }: LandingProps) {
+export function Landing({ onOpenFile, onOpenFolder, onPasteText, onLoadSample, onLoadOcelSample, onLoadResourceSample, onOpenTool, onOpenPalette, error, onOpenInInspector, errorAction, mining, onCancel, progress, stopping, columnPicker, reopen, earlier = [], onReopenEarlier, onForgetEarlier }: LandingProps) {
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupTools(searchTools(query, EVERYDAY_TOOLS)), [query]);
   const reference = useMemo(() => groupTools(searchTools(query, REFERENCE_TOOLS)), [query]);
@@ -103,7 +109,10 @@ export function Landing({ onOpenFile, onOpenFolder, onLoadSample, onLoadOcelSamp
             or click to browse · .csv, .csv.gz, Excel (.xlsx, .xls), .ods, .parquet, .xes, .xes.gz, .mxml, JSON or JSON Lines records, OCEL (.json, .jsonocel, .xml, .xmlocel, .sqlite), Minera JSON or a .zip of them · several exports of one log (a file a month, say) open as one
           </span>
         </label>
-        {onOpenFolder && !mining && <FolderPicker onFolder={onOpenFolder} />}
+        {!mining && (onOpenFolder || onPasteText) && <div className="landing-other-ways">
+          {onOpenFolder && <FolderPicker onFolder={onOpenFolder} />}
+          {onPasteText && <PasteButton onText={onPasteText} />}
+        </div>}
         </div>
 
         {mining && onCancel
@@ -112,17 +121,24 @@ export function Landing({ onOpenFile, onOpenFolder, onLoadSample, onLoadOcelSamp
           : columnPicker ? <div className="landing-error">{columnPicker}</div>
           : error && <div className="error-banner landing-error" role="alert">{error}{onOpenInInspector && <> <button className="btn-ghost landing-inspect" onClick={onOpenInInspector}>Open in Source inspector</button></>}{errorAction}</div>}
 
-        {reopen && !mining && (
+        {(reopen || earlier.length > 0) && !mining && (
           <div className="landing-reopen reveal" aria-label="Last log">
             <span className="section-label">Pick up where you left off</span>
-            <div className="landing-reopen-row">
+            {reopen && <div className="landing-reopen-row">
               <button className="landing-sample landing-reopen-open" onClick={reopen.onReopen}>
                 <span className="landing-sample-title">{reopen.name}</span>
                 <span className="landing-sample-detail">{reopen.detail}</span>
                 <span className="landing-sample-action">Open it again, with its filters and view →</span>
               </button>
               <button className="btn-ghost landing-reopen-forget" onClick={reopen.onForget} title="Remove the copy this browser keeps">Forget</button>
-            </div>
+            </div>}
+            {earlier.length > 0 && <ul className="landing-earlier" aria-label="Logs opened before">
+              {earlier.map((log) => <li key={log.id}>
+                <button type="button" className="link-button" onClick={() => onReopenEarlier?.(log.id)} title={`Open ${log.name} again, with its filters and view`}>{log.name}</button>
+                <span>{log.detail}</span>
+                <button type="button" className="btn-ghost landing-reopen-forget" aria-label={`Forget ${log.name}`} onClick={() => onForgetEarlier?.(log.id)} title="Remove the copy this browser keeps">Forget</button>
+              </li>)}
+            </ul>}
           </div>
         )}
 
@@ -195,6 +211,24 @@ function FolderPicker({ onFolder }: { onFolder: (files: File[]) => void }) {
         onChange={(event) => { const files = Array.from(event.target.files ?? []); event.target.value = ""; onFolder(files); }} />
       <span>or open a folder</span> <span className="landing-folder-hint">(its log, or the files of one export as one log)</span>
     </label>
+  );
+}
+
+/**
+ * Round LM-C72: rows copied in a spreadsheet opened as a log. Ctrl+V does it anywhere on the page; the button is for
+ * those who look for one, and says so where the browser keeps the clipboard to itself.
+ */
+function PasteButton({ onText }: { onText: (text: string) => void }) {
+  const [refused, setRefused] = useState(false);
+  const paste = async () => {
+    try { if (!navigator.clipboard?.readText) throw new Error("no clipboard"); const text = await navigator.clipboard.readText(); setRefused(false); onText(text); }
+    catch { setRefused(true); }
+  };
+  return (
+    <span className="landing-paste reveal">
+      <button type="button" className="link-button" onClick={() => void paste()}>or paste a table</button>{" "}
+      <span className="landing-folder-hint" role={refused ? "status" : undefined}>{refused ? `The browser does not hand over the clipboard: press ${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘V" : "Ctrl+V"} here instead.` : "(rows copied in Excel or Google Sheets)"}</span>
+    </span>
   );
 }
 

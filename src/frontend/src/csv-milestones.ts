@@ -47,6 +47,8 @@ export interface MilestoneColumns {
   lines?: boolean;
   /** Round LM-C71: the case's id comes back on other days (a flight number, a member of staff): each day of it is a case, and this is the column of the day. */
   caseDay?: string;
+  /** Round LM-C72: some of them come more than once a day (a member of staff's two shifts): each row of the day is a case. */
+  again?: boolean;
   /** The date columns, in file order. */
   dates: MilestoneDate[];
   /** Whether dates written with slashes read day first ("18/02/2025"). */
@@ -223,10 +225,17 @@ function clockMilestones(names: readonly string[], rows: readonly string[][]): M
   // An event log's rows of one case share their id and mostly their day, and name an activity.
   const ofDay = own || suggestCsvColumns(names).activityColumn ? undefined : others.filter((column) => new Set(column.values).size > 1 && unique(column.values.map((value, row) => value && `${value}\u0000${main.values[row]}`)))
     .sort((a, b) => Number(idNamed(b.name)) - Number(idNamed(a.name)) || new Set(b.values).size - new Set(a.values).size)[0];
-  const caseColumn = own ?? ofDay;
+  // Round LM-C72: a few of the days have two rows (a split shift, a flight out and back): the column that tells most rows
+  // apart by its day, where the rows of one day start at different times.
+  const pairsOf = (column: { values: string[] }) => column.values.map((value, row) => value && `${value}\u0000${main.values[row]}`);
+  const perDay = (column: { values: string[] }) => new Set(pairsOf(column).filter(Boolean)).size;
+  const apart = (column: { values: string[] }) => unique(pairsOf(column).map((pair, row) => pair && `${pair}\u0000${facts.map((clock) => clock.values[row]).find(Boolean) ?? ""}`));
+  const again = own || ofDay || suggestCsvColumns(names).activityColumn ? undefined : others.filter((column) => perDay(column) >= 0.6 * rows.length && apart(column))
+    .sort((a, b) => perDay(b) - perDay(a))[0];
+  const caseColumn = own ?? ofDay ?? again;
   if (!caseColumn) return null;
   return {
-    caseColumn: caseColumn.name, ...(own ? {} : { caseDay: main.name }), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
+    caseColumn: caseColumn.name, ...(own ? {} : { caseDay: main.name }), ...(again ? { again: true } : {}), dayFirst: slashDatesDayFirst(days.flatMap((column) => column.values.filter(Boolean))),
     dates: clocks.map((clock) => ({ name: clock.name, filled: clock.values.filter(Boolean).length, step: !clock.planned, ...(clock.planned ? { why: "plan" as const } : {}), day: dayOf(clock).name })),
   };
 }
@@ -485,7 +494,17 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
-    const id = caseAt >= 0 ? `${(values[caseAt] ?? "").trim()}${caseDayAt >= 0 ? ` ${(values[caseDayAt] ?? "").trim()}` : ""}` : "";
+    let id = caseAt >= 0 ? `${(values[caseAt] ?? "").trim()}${caseDayAt >= 0 ? ` ${(values[caseDayAt] ?? "").trim()}` : ""}` : "";
+    if (caseDayAt >= 0) {
+      // Round LM-C72: another row of the same day is another case ("Ann 2025-03-03 (2)"), the same row twice is not.
+      const row = `${id}\u0000=${records[index]}`;
+      if (seen.has(row)) continue;
+      seen.add(row);
+      let count = 1;
+      while (seen.has(`${id}\u0000#${count}`)) count += 1;
+      seen.add(`${id}\u0000#${count}`);
+      if (count > 1) id = `${id} (${count})`;
+    }
     const rest = [...kept.map((column) => values[column] ?? ""), ...(plan.caseName ? [id] : [])].map((value) => cell(value, delimiter)).join(delimiter);
     if (dayAt) {
       // Along the row a time earlier than the one before it is past midnight, one day later each time.
@@ -577,5 +596,5 @@ export function milestoneText(columns: MilestoneColumns, steps: readonly string[
   ];
   if (columns.lines) return `Each case (${columns.caseColumn}) keeps its dates through its rows: each date filled in is read as a step named after its column, at that date, once a case (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
   if (columns.caseColumn === null) return `Each date filled in is read as a step named after its column, at that date (${listed}), in time order; a step at the same date in another row of the same case is read once.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
-  return `One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}` : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
+  return `One row per case (${columns.caseColumn}${columns.caseDay ? ` and ${columns.caseDay}${columns.again ? ", a second row of the same day a case of its own" : ""}` : ""}): each ${days.length ? "time" : "date"} filled in is read as a step named after its column, at that ${days.length ? "time" : "date"} (${listed}), in time order.${byText}${kept.length ? ` Kept as columns: ${kept.join("; ")}.` : ""}`;
 }

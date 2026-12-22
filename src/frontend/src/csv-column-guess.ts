@@ -173,8 +173,15 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
+    // Round LM-C72: without names to go by, the steps are the texts cases tend to begin alike with; people's names differ there.
+    const begins = (column: ColumnProfile) => {
+      if (caseIndex < 0 || !/^Column \d+$/.test(column.name)) return 0;
+      const seen = new Set<string>(), first = new Map<string, number>();
+      for (const row of rows) { const id = row[caseIndex] ?? "", value = row[column.index] ?? ""; if (!seen.has(id)) { seen.add(id); first.set(value, (first.get(value) ?? 0) + 1); } }
+      return seen.size < 3 ? 0 : Math.round(4 * Math.max(...first.values()) / seen.size);
+    };
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
-    const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || b.meanLength - a.meanLength || a.index - b.index);
+    const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
     guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? notDates()[0]?.name;
   }

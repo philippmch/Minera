@@ -17493,6 +17493,43 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C72, the import/filter/statistics/export line after LM-C71: tables without
+column names, rows pasted from a sheet, filters taken off one at a time with undo, and
+earlier logs on the start page. Frontend only. Walked with Playwright on workbooks saved
+as .xls, .ods and .xlsx (a clinic, a theatre list, an event log), a timesheet with split
+shifts, a table without a header, three years of orders, and a phone's width:
+
+- **Tables without column names** (`csv-headerless.ts`): a file whose first line is
+  already an event opened with that event's values as column names. Its columns are now
+  "Column 1", "Column 2" and so on, the case, step and time are guessed from their
+  values, and names can be typed over the preview. No file of 182 from earlier rounds
+  that has a header is taken for one without.
+- **Pasted rows** (`pasted-log.ts`): Ctrl+V on the start page, or "or paste a table"
+  there, opens rows copied in Excel or Google Sheets (or a copied file). Text that is
+  no table is answered with what to copy. A paste survives a reload like a file does.
+- **Split shifts** (`csv-milestones.ts`): a person's second row of one day in a sheet
+  of times of day is a case of its own, "Ann 2025-03-03 (2)", and the picker says so;
+  the same row twice counts once.
+- **Who did each step** (`CsvColumnPicker.tsx`): with one row per case, "Choose step by
+  step" sets the column that names the person for every step.
+- **Filters one at a time** (`filter-parts.ts`, `Filters.tsx`): every filter in effect
+  is a chip with its own remove button; Undo and Redo (also Ctrl+Z, Ctrl+Shift+Z and
+  Ctrl+Y outside a text field) go through the filters of the open log.
+- **Earlier logs** (`last-log.ts`, `Landing.tsx`): the start page keeps the last log and
+  up to four before it (256 MB together, in the browser only), each opened again with
+  its filters and view, or forgotten. A second tab reopens its own log on reload.
+- **Resource network** (`model-graph.ts`, `SocialNetwork.tsx`): a person's tie to
+  themselves is drawn away from the others, shares no longer print over each other and
+  read as percentages ("18.8%"), and Resources fits a phone (it was 654 px wide on 390).
+
+The .xls and .ods files with date and time columns read the same as .xlsx; nothing to
+fix there. No C++ change. Tests: `usability-lmc72.test.ts` (15).
+
+LM-C73 ideas: naming "the same step" across all logs from the side-by-side view (now
+only from a pair); eight-digit dates in the filters' own date fields; removing a merge of
+steps whose new name a filter uses; the resource guessed by its values in a table without
+column names; the rest of the working hours hold (0.4 s).
+
 Round LM-C71, the import/filter/statistics/export line after LM-C70: why cases are
 late and by how many days, more than two logs side by side, Excel files with a date
 and a time column, and sheets of times of day. Frontend only. Walked with Playwright
