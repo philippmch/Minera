@@ -3506,8 +3506,12 @@ double compute_alignment_precision(
       if (id) nodes[current].observed.insert(*id);
       const auto [it, inserted] =
           nodes[current].children.emplace(id ? *id : kAbsent, nodes.size());
+      // Read before the nodes grow: MSVC's unordered_map has no noexcept move,
+      // so growing copies every node there and `it` is left on freed memory
+      // (round MK: rare crashes of "Check this model" on Windows).
+      const std::size_t next = it->second;
       if (inserted) nodes.emplace_back();
-      current = it->second;
+      current = next;
       if (d + 1 < variant.ids.size()) {
         nodes[current].freq += variant.count;
         nodes[current].markings.insert(markings[d + 1]);

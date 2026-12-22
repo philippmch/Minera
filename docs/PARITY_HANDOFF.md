@@ -17424,13 +17424,16 @@ Checks: `minera_review_mk_tests` (guided cost = cheapest cost on random logs
 and nets, the same steps when asked again, valid weights),
 `minera_server_review_mk_tests` (the header), `usability-mk.test.ts`.
 
-A rare access violation on the Windows runner, open: CI 50908287910
-(`minera_petri_alignment_dispatcher_parity_tests` after 0.43 s) and
-50957010374 (`minera_petri_analysis_tests` after 0.02 s, so in or near its
-first case, `align_petri_log` on threads, which the other test uses too).
-Neither came back on the same C++. ASan + UBSan and TSan on the second test
-are clean on Linux, as they were on the first (MI). Both tests now print each
-case before it runs, so the next one names its case.
+A rare access violation on the Windows runner (CI 50908287910,
+`minera_petri_alignment_dispatcher_parity_tests`; 50957010374,
+`minera_petri_analysis_tests`), found and fixed after the round:
+`compute_alignment_precision` read an iterator into a node's
+`unordered_map` after `nodes.emplace_back()`. libstdc++ and libc++ move the
+nodes, so the iterator stays good; MSVC's map has no noexcept move, so the
+vector copies and frees them. A Windows runner under ASan showed it on every
+run, the plain build crashed about once in 250; with the fix 944 plain runs
+passed. An iterator into a member of a vector's element must be read before
+the vector grows. Both tests print each case before it runs.
 
 Next round (ML): the paths still open against a Heuristics net (BPIC 2012
 58, BPIC 2017 about 500, the permit log 494, BPIC 2019 3,700) need a bound
