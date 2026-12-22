@@ -11,6 +11,7 @@ export function useChosenAmount(amounts: CaseAmounts | null | undefined): Chosen
 export function AmountSelect({ amounts, amount }: { amounts: CaseAmounts | null | undefined; amount: ChosenAmount | null }) {
   if (!amounts?.columns.length) return null;
   const options = amountOptions(amounts), several = amounts.currencies.length > 1;
+  const steps = amount && amounts.columns.find((column) => column.id === amount.id)?.steps?.names;
   return (
     <div className="amount-pick">
       <label>Add up{" "}
@@ -21,6 +22,11 @@ export function AmountSelect({ amounts, amount }: { amounts: CaseAmounts | null 
           <option value="">nothing</option>
           {options.map(({ column, how, words }) => <option key={`${how} ${column.id}`} value={`${how} ${column.id}`}>{words}</option>)}
         </select></label>
+      {steps && <label>{" "}at{" "}
+        <select value={amount.step ?? ""} onChange={(event) => pickAmount({ ids: [amount.id], how: amount.how, ...(event.target.value ? { step: event.target.value } : {}) })}>
+          <option value="">every step</option>
+          {steps.map((step) => <option key={step} value={step}>{step}</option>)}
+        </select></label>}
       {several && <span className="filters-hint">{" "}The log holds {listed(amounts.currencies)}: {amount ? "their amounts are added up as written, whatever the currency." : "filter to one of them before adding up its amounts."}</span>}
     </div>
   );

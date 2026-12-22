@@ -10,7 +10,7 @@ import type { FilterOptions, TimeFilterMode } from "../api";
 import { farDateSlices } from "../far-dates";
 import { describeFilters } from "../filter-summary";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
-import { amountFigures, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
+import { amountFigures, amountHeader, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
 import { useChosenAmount } from "./AmountSelect";
 import { amountOrders, CASE_ORDERS, type CaseOrder, caseDurationSeconds, orderCases } from "../case-order";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -769,12 +769,13 @@ export function EventLogView({ data, onKeepPeriod, onNearSpan, available = true,
   }, [onApplyFilters, deferredQuery, load.status, appliedFilters, searchFilterFor]);
   // Round LM-C95: what each case is worth, on its row, to sort by and in the table (the amount Cases by attribute adds up).
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
-  const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces) : known(null), [load.status, traces], small), amount = useChosenAmount(amounts);
+  const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces, activityNames) : known(null), [load.status, traces, activityNames], small), amount = useChosenAmount(amounts);
   const amountValues = amount?.values ?? null;
   const worths = useMemo(() => amountValues && new Map<unknown, number>(traces.map((trace, place) => [trace, amountValues[place]])), [amountValues, traces]);
   const orders = amount ? [...CASE_ORDERS, ...amountOrders(amount.label)] : CASE_ORDERS;
   const amountRead = amounts && amount ? amountReading(amounts, amount) : "";
-  const tableAmount = useMemo(() => amountRead && worths ? { header: `${amount!.label} (${amountRead})`, of: worths } : null, [amountRead, worths, amount?.label]);
+  const amountHead = amounts && amount ? amountHeader(amounts, amount) : null;
+  const tableAmount = useMemo(() => amountHead && worths ? { header: amountHead, of: worths } : null, [amountHead, worths]);
   // Round LM-C54: the case table's columns and step times, as chosen last.
   const [tableChoice, setTableChoice] = useState(readCaseTableChoice);
   const chooseTable = (choice: CaseTableChoice) => { setTableChoice(choice); writeStored(CASE_TABLE_KEY, JSON.stringify(choice)); };

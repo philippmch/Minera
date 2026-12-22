@@ -17848,6 +17848,35 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C96, the import/filter/statistics/export line after LM-C95: amounts written short, and money that comes in and
+goes out. Frontend only.
+
+- **Amounts written short** (`csv-amounts.ts`): "1.2k", "$2.5M", "1,2 Mio. €", "350 TEUR", "₹ 4.5 Cr", "120万" are read as
+  whole numbers, beside plain ones in the same column. A size ("10 M"), a length ("5m"), a temperature ("300K") and a
+  credit ("1,204.00 Cr") are not: a single letter counts only beside a currency, an amount's name or other such words.
+- **Decimal commas between commas**: `"-120,00"` in a file separated by commas (PayPal in German) stayed text, which is why
+  such an export had nothing to add up. The importer reads decimal commas only in files with another separator.
+- **Money in and out** (`case-amounts.ts`, `AmountSides`): a column with amounts above and below nothing, a debit and a credit
+  column ("Money in" and "Money out", "Soll" and "Haben"…), or an amount beside a column that says its side (SAP's S/H)
+  was added up to about nothing, or each side alone. What came in, what went out and what is left can now be picked. Where
+  the two mostly cancel out, what came in is taken by itself and the other side and the rest are said beside it (Event log,
+  report); where little goes out (refunds), what is left is.
+- **At one step** (`AmountSteps`): "Add up … at “Final payment”": a claim's reserve and its payments share one column.
+- **An amount put right at each stage** (a Salesforce deal) is no longer added up over the stages: the last one counts.
+  61.5 million became 17.7. A running balance is never offered to be added up.
+- **Below nothing**: bars and areas in Work over time and in the report go below the line, and paths on the map are as wide
+  as what goes out over them. "Tied up" is left out where the amount is as often below nothing.
+- **Stripe's balance history** opens by the charge ("Source": "ch_…"); it was split at pauses.
+
+Tests: `usability-lmc96.test.ts`. The totals of 10 exports (PayPal, a bank statement, SAP line items, Stripe, QuickBooks,
+claims, receivables, stock movements, deals, grants) equal the files added up in Python; 18 were walked in the
+browser. 150,000 cases with 750,000 amounts take 0.5 s, no piece longer than 10 ms. No C++ change, so no native tests and
+no fixture replay.
+
+LM-C97 ideas: the list of cases on the map's card could say what they are worth; "1,204.00 Dr" and "Cr" in one column
+(Indian bank statements) as sides; planned beside actual amounts (budget and cost, ordered and invoiced) as a
+difference; gathered lines (LM-C91) as steps or cases of their own; views in SQL dumps.
+
 Round LM-C95, the import/filter/statistics/export line after LM-C94: where the money is. Frontend only.
 
 - **Where the unfinished cases are** (`case-worth.ts`, `StandingCases.tsx`; Timing, report, Excel): the cases that have got

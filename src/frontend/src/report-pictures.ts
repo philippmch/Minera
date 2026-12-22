@@ -63,18 +63,21 @@ export function workPicture(work: WorkOverTime, of: "events" | "open", label: st
   /** Round LM-C95: other figures for the periods (what their cases are worth), and how they are written. */
   own?: { values: ArrayLike<number>; words: (value: number) => string }): ReportPicture {
   const width = 720, height = 150, left = 52, right = 8, top = 10, floor = 122;
-  const value = (i: number) => own ? Math.max(0, own.values[i]) : work.buckets[i][of], size = work.buckets.length, step = (width - left - right) / size;
+  const value = (i: number) => own ? own.values[i] || 0 : work.buckets[i][of], size = work.buckets.length, step = (width - left - right) / size;
   const most = Math.max(1, ...work.buckets.map((_, i) => value(i)));
-  const y = (n: number) => floor - (n / most) * (floor - top), x = (i: number) => left + i * step, gap = step >= 6 ? 2 : step >= 3 ? 1 : 0;
+  // Round LM-C96: more going out than coming in ends below nothing.
+  const least = Math.min(0, ...work.buckets.map((_, i) => value(i)));
+  const y = (n: number) => floor - ((n - least) / (most - least)) * (floor - top), zero = y(0), x = (i: number) => left + i * step, gap = step >= 6 ? 2 : step >= 3 ? 1 : 0;
   const parts = [`<line x1="${left}" x2="${width - right}" y1="${top}" y2="${top}" stroke="${LINE}"/>`];
   if (of === "events") {
-    for (let i = 0; i < size; i++) if (value(i) > 0) parts.push(`<rect x="${(x(i) + gap / 2).toFixed(2)}" y="${at(y(value(i)))}" width="${Math.max(0.5, step - gap).toFixed(2)}" height="${at(floor - y(value(i)))}" fill="${STEP}"/>`);
+    for (let i = 0; i < size; i++) if (value(i)) parts.push(`<rect x="${(x(i) + gap / 2).toFixed(2)}" y="${at(y(Math.max(0, value(i))))}" width="${Math.max(0.5, step - gap).toFixed(2)}" height="${at(Math.abs(zero - y(value(i))))}" fill="${STEP}"/>`);
   } else {
     const line = work.buckets.map((_, i) => `${(x(i) + step / 2).toFixed(1)},${at(y(value(i)))}`).join(" L");
-    parts.push(`<path d="M${(x(0) + step / 2).toFixed(1)},${floor} L${line} L${(x(size - 1) + step / 2).toFixed(1)},${floor} Z" fill="${STEP}" fill-opacity="0.35"/><path d="M${line}" fill="none" stroke="${COPPER}" stroke-width="1.5"/>`);
+    parts.push(`<path d="M${(x(0) + step / 2).toFixed(1)},${at(zero)} L${line} L${(x(size - 1) + step / 2).toFixed(1)},${at(zero)} Z" fill="${STEP}" fill-opacity="0.35"/><path d="M${line}" fill="none" stroke="${COPPER}" stroke-width="1.5"/>`);
   }
-  parts.push(`<line x1="${left}" x2="${width - right}" y1="${floor}" y2="${floor}" stroke="${INK}"/>`,
-    text(left - 7, top + 4, own ? own.words(most) : numberFormat.format(most), `text-anchor="end" font-size="11" fill="${SOFT}"`), text(left - 7, floor + 4, "0", `text-anchor="end" font-size="11" fill="${SOFT}"`));
+  parts.push(`<line x1="${left}" x2="${width - right}" y1="${at(zero)}" y2="${at(zero)}" stroke="${INK}"/>`,
+    text(left - 7, top + 4, own ? own.words(most) : numberFormat.format(most), `text-anchor="end" font-size="11" fill="${SOFT}"`), ...(least === 0 || zero - top > 11 && floor - zero > 11 ? [text(left - 7, zero + 4, "0", `text-anchor="end" font-size="11" fill="${SOFT}"`)] : []),
+    ...(least < 0 ? [text(left - 7, floor + 4, own ? own.words(least) : numberFormat.format(least), `text-anchor="end" font-size="11" fill="${SOFT}"`)] : []));
   // The first and last period, and one between where there is room.
   const marks = size === 1 ? [0] : size > 4 ? [0, Math.floor((size - 1) / 2), size - 1] : [0, size - 1];
   marks.forEach((i, k) => parts.push(text(k === 0 ? left : i === size - 1 ? width - right : x(i) + step / 2, floor + 17, periodLabel(work.buckets[i].start, work.period), `font-size="11" fill="${SOFT}" text-anchor="${k === 0 ? "start" : i === size - 1 ? "end" : "middle"}"`)));

@@ -11,6 +11,7 @@
 // it is.
 
 import { CSV_ROLE_NAMES, csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader, suggestCsvColumns } from "./app-logic";
+import { amountKind } from "./case-amounts";
 import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
 
 const SIGN = "[-+\\u2212]";
@@ -18,15 +19,47 @@ const CURRENCY = "(?:US|A|AU|C|CA|HK|NZ|S|R|MX)?\\$|[€£¥₹₩₽₺₪฿�
 // A single capital ("42 L", "10 M") is a size as often as a unit.
 const UNIT = "%|kg|KG|Kg|g|mg|MG|t|to|TO|lbs?|LBS?|oz|OZ|km|KM|cm|CM|mm|MM|m|m²|m2|M2|m³|m3|M3|mi|ft|l|ml|ML|cl|hl|gal|kWh|KWH|MWh|kW|pcs?|PCS?|pieces|ea|EA|stk\\.?|Stk\\.?|STK|Stück|ST|units?";
 const AMOUNT = new RegExp(`^(${SIGN})?\\s*(${CURRENCY})?\\s*(${SIGN})?\\s*(\\d[\\d.,' ]*\\d|\\d|[.,]\\d+)\\s*(${SIGN})?\\s*(${CURRENCY}|${UNIT})?\\s*(${SIGN})?$`);
+// Round LM-C96: "1.2k", "$2.5M", "1,2 Mio. €", "350 TEUR", "₹ 4.5 Cr": budgets, deals and fundings are written short.
+const SCALES: readonly (readonly [words: string, power: number])[] = [
+  ["k|K|[Tt]sd\\.?|TSD|tys\\.?|тыс\\.?|[Tt]housand|T(?=\\s?(?:EUR|€|CHF|USD|\\$))|t(?=kr)", 3],
+  ["m|M|MM|[Mm]io\\.?|MIO|[Mm]ln\\.?|[Mm]n|млн\\.?|[Mm]illions?|Millionen", 6],
+  ["b|B|bn|Bn|BN|[Mm]rd\\.?|MRD|[Mm]ld\\.?|Md|млрд\\.?|[Bb]illions?|Milliarden?", 9],
+  ["L|[Ll]akhs?|[Ll]acs?", 5], ["[Cc]r\\.?|[Cc]rores?", 7], ["万|萬", 4], ["亿|億", 8],
+];
+/** Short for a size, a battery or a credit as often as for an amount: read so only beside a currency, an amount's name or other such words. */
+const LOOSE = /^(?:[kKmMbBL]|MM|[Cc]r\.?)$/;
+const SCALE = SCALES.map(([words]) => words).join("|");
+const SCALED = new RegExp(`^(${SIGN})?\\s*(${CURRENCY})?\\s*(${SIGN})?\\s*(\\d[\\d.,' ]*\\d|\\d|[.,]\\d+)\\s*(${SCALE})\\s*(${CURRENCY})?\\s*(${SIGN})?$`);
+/** "TEUR 350", "k€ 12". */
+const SCALE_FIRST = /^(T|k|K|M|Tsd\.?|Mio\.?|Mrd\.?)\s?(EUR|€|CHF|USD)\s*(\d[\d.,' ]*\d|\d)$/;
+const POWERS = SCALES.map(([words, power]) => [new RegExp(`^(?:${words.replace(/\(\?=.*?\)\)/g, "").replace(/\(\?=kr\)/, "")})$`), power] as const);
 /** Excel's accounting zero: "$ -", "- €". */
 const NOTHING = new RegExp(`^(?:(?:${CURRENCY})\\s*-+(?:\\s*\\?+)?|-+\\s*(?:${CURRENCY}))$`);
 const BLANK = /^(?:-+|\u2013|\u2014|n\/a)?$/i;
 const PLAIN = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
 
-interface Parts { negative: boolean; digits: string; unit: string; /** Written with more than digits, a point and a leading sign. */ dressed: boolean }
+interface Parts { negative: boolean; digits: string; unit: string; /** Written with more than digits, a point and a leading sign. */ dressed: boolean; /** Thousands, millions: the power of ten it is written in, and the word that says so. */ power?: number; word?: string }
+
+/** The text without odd spaces and brackets: what is left, and whether brackets made it negative. */
+const spaced = (text: string) => text.replace(/[\u00a0\u202f\u2009]/g, " ").replace(/\u2019/g, "'").trim();
+
+/** An amount written in thousands or millions; null for any other. */
+function scaledParts(text: string): Parts | null {
+  let value = spaced(text);
+  const bracket = /^\((.*)\)$/.exec(value);
+  if (bracket) value = bracket[1].trim();
+  const ahead = SCALE_FIRST.exec(value), match = ahead ? [value, undefined, ahead[2], undefined, ahead[3], ahead[1], undefined, undefined] : SCALED.exec(value);
+  if (!match) return null;
+  const [, first, before, second, digits, word, after, last] = match as (string | undefined)[];
+  const signs = [first, second, last].filter(Boolean), power = POWERS.find(([words]) => words.test(word!))?.[1];
+  if (signs.length > 1 || before && after || bracket && signs.length || !power) return null;
+  // "1,204.00 Cr" is a credit, not a thousand crores.
+  if (/^cr/i.test(word!) && digits!.replace(/[.,]\d{1,2}$/, "").replace(/\D/g, "").length > 3) return null;
+  return { negative: !!bracket || signs.some((sign) => sign !== "+"), digits: digits!, unit: before ?? after ?? "", dressed: true, power, word: word! };
+}
 
 function amountParts(text: string): Parts | "zero" | null {
-  let value = text.replace(/[\u00a0\u202f\u2009]/g, " ").replace(/\u2019/g, "'").trim();
+  let value = spaced(text);
   if (NOTHING.test(value)) return "zero";
   const bracket = /^\((.*)\)$/.exec(value);
   // "$(1,234.50)" beside "($1,234.50)".
@@ -64,8 +97,8 @@ function plainDigits(digits: string, decimal: "comma" | "point"): string | null 
   return `${whole.replace(/\D/g, "") || "0"}${fraction ? `.${fraction}` : ""}`;
 }
 
-interface ColumnMarks { filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number }
-const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0 });
+interface ColumnMarks { filled: number; bad: boolean; comma: number; point: number; either: number; dressed: number; grouped: number; units: Set<string>; bare: number; long: number; /** "1,234", but not "40.857". */ threes: number; /** The powers of ten written as words, whether one of them can be nothing else, and a part of one ("1.2k"). */ powers: Set<number>; plainly: boolean; part: boolean }
+const newMarks = (): ColumnMarks => ({ filled: 0, bad: false, comma: 0, point: 0, either: 0, dressed: 0, grouped: 0, units: new Set(), bare: 0, long: 0, threes: 0, powers: new Set(), plainly: false, part: false });
 
 function see(marks: ColumnMarks, cell: string): void {
   if (marks.bad) return;
@@ -73,11 +106,12 @@ function see(marks: ColumnMarks, cell: string): void {
   if (BLANK.test(value)) return;
   marks.filled++;
   // Most cells of most columns: plain digits.
-  const parts = PLAIN.test(value) ? { negative: false, digits: value.replace(/^[+-]/, ""), unit: "", dressed: false } : amountParts(value);
+  const parts = PLAIN.test(value) ? { negative: false, digits: value.replace(/^[+-]/, ""), unit: "", dressed: false } : amountParts(value) ?? scaledParts(value);
   if (parts === null) { marks.bad = true; return; }
   if (parts === "zero") { marks.dressed++; return; }
   if (parts.dressed) marks.dressed++;
-  if (parts.unit) marks.units.add(parts.unit); else if (Number(value) !== 0) marks.bare++;
+  if (parts.power) { marks.powers.add(parts.power); if (!LOOSE.test(parts.word!)) marks.plainly = true; if (/[.,]/.test(parts.digits)) marks.part = true; }
+  if (parts.unit) marks.units.add(parts.unit); else if (!parts.power && Number(value) !== 0) marks.bare++;
   const mark = markOf(parts.digits);
   // "03.03.2025", "10.0.0.1": marks that part neither thousands nor a fraction.
   if (mark !== "none" && plainDigits(parts.digits, mark === "either" ? "point" : mark) === null) { marks.bad = true; return; }
@@ -87,7 +121,7 @@ function see(marks: ColumnMarks, cell: string): void {
 }
 
 /** The amounts of a file: the columns written as plain numbers, how each is read, and the names they get. */
-export interface AmountColumn { name: string; index: number; unit: string; decimal: "comma" | "point"; newName: string; /** A cell as the file wrote it. */ example: string }
+export interface AmountColumn { name: string; index: number; unit: string; decimal: "comma" | "point"; newName: string; /** A cell as the file wrote it. */ example: string; /** Some cells are in thousands or millions ("1.2k"). */ scaled?: boolean }
 
 const isCurrency = (unit: string) => new RegExp(`^(?:${CURRENCY})$`).test(unit);
 const SAME_UNIT: Readonly<Record<string, string>> = { "$": "usd", "€": "eur", "£": "gbp", "¥": "jpy", "₹": "inr", "%": "percent|pct|prozent" };
@@ -101,6 +135,15 @@ function nameWithUnit(name: string, unit: string, taken: readonly string[]): str
   return said || taken.includes(named) ? name : named;
 }
 
+/** "5m" and "12 MM" are metres and millimetres, unless the column's other cells or its name say millions. */
+const METRES = ["m", "MM"];
+/** Whether the words after a column's numbers are thousands and millions. */
+function inPowers(name: string, { powers, plainly, part, units, bare }: ColumnMarks): boolean {
+  const metres = METRES.some((unit) => units.has(unit));
+  if (!powers.size && !metres) return false;
+  return plainly || [...units].some(isCurrency) || amountKind(name) === 2 || powers.size + Number(metres && !powers.has(6)) > 1 || powers.has(3) && (part || bare > 0);
+}
+
 function decided(names: readonly string[], marks: ReadonlyMap<number, ColumnMarks>, delimiter: string, examples: ReadonlyMap<number, string>): AmountColumn[] {
   // The file's own way to write a decimal, for a column that does not tell ("11,000 KG" beside "1.234,50").
   let comma = 0, point = 0;
@@ -108,8 +151,10 @@ function decided(names: readonly string[], marks: ReadonlyMap<number, ColumnMark
   const usual = comma !== point ? comma > point ? "comma" as const : "point" as const : delimiter === ";" ? "comma" as const : "point" as const;
   const found: AmountColumn[] = [];
   for (const [index, item] of marks) {
-    if (item.bad || !item.filled || item.comma && item.point || item.units.size > 1) continue;
-    const unit = [...item.units][0] ?? "";
+    if (item.bad || !item.filled || item.comma && item.point) continue;
+    const scaled = inPowers(names[index], item), units = [...item.units].filter((unit) => !scaled || !METRES.includes(unit));
+    if (units.length > 1 || item.powers.size && !scaled) continue;
+    const unit = units[0] ?? "";
     // A currency may stand on some cells only; "5" beside "5 kg" may be anything.
     if (unit && item.bare && !isCurrency(unit)) continue;
     const decimal = item.comma ? "comma" as const : item.point ? "point" as const : usual;
@@ -118,8 +163,10 @@ function decided(names: readonly string[], marks: ReadonlyMap<number, ColumnMark
     const thousands = decimal === "point" && delimiter === "," && item.threes > 0 && !item.long;
     // Plain numbers, and decimal commas in a file not separated by commas, are read by the importer itself.
     const importer = delimiter !== "," && decimal === "comma";
-    if (!item.dressed && !(item.grouped && !importer) && !thousands) continue;
-    found.push({ name: names[index], index, unit, decimal, newName: nameWithUnit(names[index], unit, names), example: examples.get(index) ?? "" });
+    // Round LM-C96: "-120,00" in quotes between commas (PayPal in German) is read by nobody else.
+    const quoted = delimiter === "," && item.comma > 0;
+    if (!item.dressed && !(item.grouped && !importer) && !thousands && !quoted) continue;
+    found.push({ name: names[index], index, unit, decimal, newName: nameWithUnit(names[index], unit, names), example: examples.get(index) ?? "", ...(scaled ? { scaled } : {}) });
   }
   return found;
 }
@@ -144,14 +191,22 @@ function keepExample(examples: Map<number, string>, index: number, cell: string)
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
+/** "2.5" and 6 are "2500000": moved in the text, as 2.3 times a million is 2299999.9999999995. */
+function shifted(digits: string, power: number): string {
+  const [whole, part = ""] = digits.split("."), all = `${whole}${part.padEnd(power, "0")}`, at = whole.length + power;
+  const left = all.slice(0, at).replace(/^0+(?=\d)/, ""), rest = all.slice(at).replace(/0+$/, "");
+  return rest ? `${left}.${rest}` : left;
+}
+
 /** A cell as a plain number ("($18,902.77)" is "-18902.77"), empty for a dash; as written where it does not read. */
-export function plainAmount(text: string, decimal: "comma" | "point"): string {
+export function plainAmount(text: string, decimal: "comma" | "point", scaled = false): string {
   const value = text.trim();
   if (BLANK.test(value)) return "";
-  const parts = amountParts(value);
+  const parts = (scaled ? scaledParts(value) : null) ?? amountParts(value);
   if (parts === "zero") return "0";
-  const digits = parts && plainDigits(parts.digits, decimal);
-  if (!parts || digits === null) return text;
+  const written = parts && plainDigits(parts.digits, decimal);
+  if (!parts || written === null) return text;
+  const digits = parts.power ? shifted(written, parts.power) : written;
   return parts.negative && /[1-9]/.test(digits) ? `-${digits}` : digits;
 }
 
@@ -159,7 +214,7 @@ export function withPlainAmounts(text: string, delimiter: string, columns: reado
   return csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, at) => {
     const values = csvHeaderNames(record, delimiter);
     if (at > 0 && values.length === 1) return record;
-    for (const column of columns) if (column.index < values.length) values[column.index] = at === 0 ? column.newName : plainAmount(values[column.index], column.decimal);
+    for (const column of columns) if (column.index < values.length) values[column.index] = at === 0 ? column.newName : plainAmount(values[column.index], column.decimal, column.scaled);
     return values.map((value) => cell(value, delimiter)).join(delimiter);
   }).join("\n") + "\n";
 }

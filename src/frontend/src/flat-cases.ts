@@ -72,7 +72,7 @@ export function* casesOfLogSlices(traces: readonly Trace[], names: readonly stri
   if (known) return known;
   const far = yield* farDateSlices(traces);
   const flat = yield* flatCaseSlices(traces, names, far?.within);
-  const table = { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces) };
+  const table = { ...flat, columns: yield* caseColumnSlices(traces), dates: yield* caseDateSlices(traces, logClock(traces), firstTimes(flat)), amounts: yield* amountsOfLogSlices(traces, names) };
   read.set(traces, table);
   return table;
 }

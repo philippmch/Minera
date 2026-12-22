@@ -22,8 +22,9 @@ export function useMapAmount(data: MineraExport | null, hidden: ReadonlySet<numb
   const picks = useAmountPicks();
   const offered = useMemo(() => [...data?.event_attributes ?? [], ...data?.case_attributes ?? []].some(({ key }) => (amountKind(key) ?? 0) > 0 || picks.some((pick) => pick.how !== null && pick.ids[0]?.replace(/^\w+:/u, "") === key)), [data, picks]);
   const load = useTraces(data ?? EMPTY, Boolean(data) && offered && shown), traces = loadedTraces(load);
+  const names = useMemo(() => (data?.activities ?? []).map((activity) => activity.name), [data]);
   const small = !((data?.event_count ?? 0) >= SLICED_EVENTS);
-  const amounts = useSliced(() => traces.length ? amountsOfLogSlices(traces) : known(null), [traces], small), amount = useChosenAmount(amounts), values = amount?.values ?? null;
+  const amounts = useSliced(() => traces.length ? amountsOfLogSlices(traces, names) : known(null), [traces, names], small), amount = useChosenAmount(amounts), values = amount?.values ?? null;
   const worth = useSliced(() => values ? mapWorthSlices(traces, values, hidden) : known(null), [traces, values, hidden], small);
   if (!data || !offered) return undefined;
   return {

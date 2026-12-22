@@ -8,7 +8,7 @@
 // and longer ones between two.
 import { csvHeaderLine, csvHeaderNames, csvRecords } from "./app-logic";
 import { changeLogColumns } from "./csv-activity-join";
-import { caseNamed, machineNamed, numberedValues, personNamed, subjectNamed } from "./csv-column-guess";
+import { caseNamed, machineNamed, numberedValues, servedIds, personNamed, subjectNamed } from "./csv-column-guess";
 import { fileRewrittenInPieces, forEachPieceOf, joinedDayClock, timeColumnRewrite } from "./csv-date-time";
 import { inChunks, inSlices, wholly, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
@@ -78,7 +78,7 @@ export function comingsColumn(names: readonly string[], rows: readonly string[][
     const code = step >= 0 && step !== at && namesStep(rows, at, step);
     // "Application" is a loan's or the program in front: of the latter there are a few.
     const kinds = new Set(rows.map((row) => cellOf(row, at)).filter(Boolean)).size, few = kinds <= 20 && kinds <= rows.length * 0.1;
-    if (!code && (!PART_OF_STEP.test(plain(caseColumn)) || numberedValues(rows, at) || (caseNamed(caseColumn) || subjectNamed(caseColumn)) && !few)) return undefined;
+    if (!code && (!PART_OF_STEP.test(plain(caseColumn)) || numberedValues(rows, at) || servedIds(rows, at) || (caseNamed(caseColumn) || subjectNamed(caseColumn)) && !few)) return undefined;
   }
   const filled = (name: string) => { const at = names.indexOf(name), held = rows.map((row) => cellOf(row, at)).filter(Boolean); return held.length >= rows.length * 0.9 && new Set(held).size < held.length * 0.7; };
   if (caseColumn && comesBack(caseColumn)) return caseColumn;

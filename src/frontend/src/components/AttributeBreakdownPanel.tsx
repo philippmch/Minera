@@ -11,7 +11,7 @@ import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
-import { amountFigures, amountReading, amountsOfLogSlices, amountText } from "../case-amounts";
+import { amountFigures, amountReading, amountsOfLogSlices, amountText, amountValues, otherSide } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
 import { caseEndingSlices, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
@@ -48,11 +48,13 @@ const listExample = (entry: AttributeBreakdown) => entry.values.slice(0, 2).map(
 
 const scopeText = (entry: AttributeBreakdown) => entry.level === "case" ? "case attribute" : entry.perCase ? "one value per case" : "changes within cases";
 
+const NO_ACTIVITIES: readonly string[] = [];
+
 /**
  * Round LM-C15: the Event log's other columns by value (cases, share, events,
  * typical duration), each value keeping or leaving out its cases in a click.
  */
-export function AttributeBreakdownPanel({ traces, activities = [], onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan }: {
+export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, onFilter, busy = false, fileBase, filtered = false, wholeId, working, dateOnly = false, onMergeValues, onRenameValue, onShowOverTime, onCompare, logSpan }: {
   traces: readonly Trace[];
   /** Round LM-C50: Work over time split by the column, one value shown alone when given. */
   onShowOverTime?: (level: "case" | "event", key: string, value?: string) => void;
@@ -89,12 +91,13 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
   // Round LM-C61: a filtered view reads as lists the columns the whole log does (kept to "urgent", no other label may stand alone).
   const lists = filtered && wholeId !== undefined && wholeLog.id === wholeId ? wholeLog.counts?.lists : undefined;
   // Round LM-C94: what the cases are worth, added up for each value.
-  const amounts = useSliced(() => amountsOfLogSlices(traces), [traces], small), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
+  const amounts = useSliced(() => amountsOfLogSlices(traces, activities), [traces, activities], small), amount = useChosenAmount(amounts), worths = amount?.values ?? null;
   const counted = useSliced(function* () { return amounts && (yield* attributeBreakdownSlices(traces, { measure, lists, amounts: worths })); }, [traces, measure, lists, amounts, worths], small);
   const worth = useMemo(() => worths && amountFigures(worths), [worths]);
   const wholeAmounts = filtered ? wholeFlatCases(wholeId)?.amounts : undefined;
   const wholeWorth = useMemo(() => { // A log of several currencies has no total to be a share of.
-    const column = amount && (wholeAmounts?.currencies.length ?? 0) < 2 && wholeAmounts?.columns.find((item) => item.id === amount.id); return column ? amountFigures(amount.how === "added" ? column.added ?? column.last : column.last) : null; }, [wholeAmounts, amount?.id, amount?.how]);
+    const column = amount && (wholeAmounts?.currencies.length ?? 0) < 2 && wholeAmounts?.columns.find((item) => item.id === amount.id); return column ? amountFigures(amountValues(column, amount)) : null; }, [wholeAmounts, amount?.id, amount?.how, amount?.step]);
+  const besides = useMemo(() => amounts && amount ? otherSide(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
   const breakdowns = counted ?? NO_BREAKDOWNS;
   const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
   const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
@@ -324,7 +327,7 @@ export function AttributeBreakdownPanel({ traces, activities = [], onFilter, bus
         <div className="attribute-breakdown-worth">
           {showWorth && <p>{amount!.label}{amountReading(amounts, amount!) && ` (${amountReading(amounts, amount!)})`}: <strong>{amountText(worth.total)}</strong> in all for the {count(worth.cases)} case{worth.cases === 1 ? "" : "s"}{worth.cases < total && <> of {count(total)} that carry one</>}
             {worth.cases > 1 && <>, typically {amountText(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountText(worth.mean)}` : ""}</>}
-            {wholeWorth && wholeWorth.total > 0 && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.</p>}
+            {wholeWorth && wholeWorth.total > 0 && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
           <AmountSelect amounts={amounts} amount={amount} />
         </div>
       )}

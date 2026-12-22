@@ -5,7 +5,7 @@
 // that a page (report-html.ts) and a Word document (report-docx.ts) write.
 
 import type { FarDates } from "./far-dates";
-import { amountText, type AmountFigures } from "./case-amounts";
+import { amountText, type AmountFigures, type otherSide } from "./case-amounts";
 import { targetHead, targetHolds, targetLimit, type CaseTarget, type TargetColumn, type TargetCount, type TargetValueRow } from "./case-target";
 import { lateSentences, type LateWhy } from "./target-late";
 import { changeSentence, overviewSentences, targetSentence, type GroupOverview } from "./group-overview";
@@ -112,7 +112,7 @@ export interface ReportFindings {
     /** Round LM-C94: what the late cases are worth. */
     lateAmount?: AmountFigures }[];
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
-  amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null };
+  amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide> };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
   standing?: readonly StepStanding[];
   tied?: TiedUp | null;
@@ -203,9 +203,10 @@ function summaryItems(f: ReportFindings): ReportText[][] {
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
-    const { label, reading, figures: { cases, total, median, mean }, all } = f.amount;
+    const { label, reading, figures: { cases, total, median, mean }, all, other } = f.amount;
     items.push([`${label}${reading && ` (${reading})`}: `, { b: amountText(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
-      cases > 1 ? `, typically ${amountText(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${amountText(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${amountText(all.total)} of all cases.` : "."]);
+      cases > 1 ? `, typically ${amountText(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${amountText(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${amountText(all.total)} of all cases.` : ".",
+      ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
   }
   const changed = f.periods && changeSentence(f.periods, duration);
   if (changed) items.push(changed);

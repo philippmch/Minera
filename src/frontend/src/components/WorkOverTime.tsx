@@ -112,14 +112,18 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
 }) {
   const count = work.buckets.length;
   const step = (WIDTH - LEFT - RIGHT) / count;
-  const most = Math.max(1, ...work.buckets.map((_, i) => value(i)));
-  const y = (v: number) => TOP + (1 - v / most) * (HEIGHT - TOP);
+  // Round LM-C96: more going out than coming in ends below nothing; of a split period, the parts of each sign from nothing on.
+  const reach = (i: number, sign: 1 | -1) => { let sum = 0; for (let p = 0; p < (stack?.parts ?? 0); p++) sum += Math.max(0, sign * stack!.value(i, p)); return sum; };
+  const most = Math.max(1, ...work.buckets.map((_, i) => stack && kind === "bars" ? reach(i, 1) : value(i)));
+  const least = Math.min(0, ...work.buckets.map((_, i) => stack && kind === "bars" ? -reach(i, -1) : value(i)));
+  const y = (v: number) => TOP + (most - v) / (most - least) * (HEIGHT - TOP);
   const x = (i: number) => LEFT + i * step;
   const gap = step >= 6 ? 2 : step >= 3 ? 1 : 0;
   const line = work.buckets.map((_, i) => `${i ? "L" : "M"}${(x(i) + step / 2).toFixed(1)},${y(value(i)).toFixed(1)}`).join(" ");
   // Round LM-C49: stacked parts: each part's top edge is the sum of the parts up to it.
-  const below = (i: number, part: number) => { let sum = 0; for (let p = 0; p < part; p++) sum += stack!.value(i, p); return sum; };
-  const layers = stack && kind === "area" ? Array.from({ length: stack.parts }, (_, part) => {
+  const below = (i: number, part: number, sign = 1) => { let sum = 0; for (let p = 0; p < part; p++) { const n = stack!.value(i, p); if (n * sign > 0) sum += n; } return sum; };
+  // Areas below nothing cannot stand on each other: the sum alone is drawn then.
+  const layers = stack && kind === "area" && least === 0 ? Array.from({ length: stack.parts }, (_, part) => {
     const top = work.buckets.map((_, i) => `${(x(i) + step / 2).toFixed(1)},${y(below(i, part) + stack.value(i, part)).toFixed(1)}`);
     const bottom = work.buckets.map((_, i) => `${(x(i) + step / 2).toFixed(1)},${y(below(i, part)).toFixed(1)}`).reverse();
     return `M${top.join(" L")} L${bottom.join(" L")} Z`;
@@ -128,23 +132,24 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
   return (
     <svg className="work-strip" viewBox={`0 0 ${WIDTH} ${HEIGHT + AXIS}`} role="img" aria-label={label} onMouseLeave={() => onHover(null)}>
       {selected && <rect className="work-selection" x={x(Math.min(...selected))} y={TOP / 2}
-        width={(Math.abs(selected[1] - selected[0]) + 1) * step} height={y(0) - TOP / 2} />}
+        width={(Math.abs(selected[1] - selected[0]) + 1) * step} height={y(least) - TOP / 2} />}
       <line x1={LEFT} x2={WIDTH - RIGHT} y1={y(0)} y2={y(0)} className="work-axis" />
       <text x={LEFT - 8} y={y(most) + 4} textAnchor="end" className="work-tick">{tick(most)}</text>
-      <text x={LEFT - 8} y={y(0) + 4} textAnchor="end" className="work-tick">0</text>
+      {(least === 0 || y(0) - y(most) > 12) && (least === 0 || y(least) - y(0) > 12) && <text x={LEFT - 8} y={y(0) + 4} textAnchor="end" className="work-tick">0</text>}
+      {least < 0 && <text x={LEFT - 8} y={y(least) + 4} textAnchor="end" className="work-tick">{tick(least)}</text>}
       {kind === "bars" && stack
-        ? work.buckets.map((_, i) => value(i) > 0 && (
+        ? work.buckets.map((_, i) => (value(i) !== 0 || reach(i, 1) > 0) && (
             <g key={i} className={hover === i ? "work-stack work-bar-on" : "work-stack"}>
               {Array.from({ length: stack.parts }, (_, part) => {
                 const n = stack.value(i, part);
-                if (n <= 0) return null;
-                const base = below(i, part);
-                return <rect key={part} x={x(i) + gap / 2} y={y(base + n)} width={Math.max(0.5, step - gap)} height={y(base) - y(base + n)} style={{ fill: stack.color(part) }} />;
+                if (!n) return null;
+                const base = below(i, part, Math.sign(n));
+                return <rect key={part} x={x(i) + gap / 2} y={y(Math.max(base, base + n))} width={Math.max(0.5, step - gap)} height={Math.abs(y(base) - y(base + n))} style={{ fill: stack.color(part) }} />;
               })}
             </g>))
         : kind === "bars"
-        ? work.buckets.map((_, i) => value(i) > 0 && (
-            <rect key={i} x={x(i) + gap / 2} y={y(value(i))} width={Math.max(0.5, step - gap)} height={y(0) - y(value(i))}
+        ? work.buckets.map((_, i) => value(i) !== 0 && !Number.isNaN(value(i)) && (
+            <rect key={i} x={x(i) + gap / 2} y={y(Math.max(0, value(i)))} width={Math.max(0.5, step - gap)} height={Math.abs(y(0) - y(value(i)))}
               className={hover === i ? "work-bar work-bar-on" : "work-bar"} style={tint} />))
         : layers
         ? <>
@@ -156,7 +161,7 @@ function Strip({ work, value, kind, label, hover, onHover, selected, onPick, sta
             <path className="work-line" d={line} style={color ? { stroke: color } : undefined} />
             {hover !== null && <circle className="work-dot" cx={x(hover) + step / 2} cy={y(value(hover))} r={4} style={tint} />}
           </>}
-      {hover !== null && <line className="work-cursor" x1={x(hover) + step / 2} x2={x(hover) + step / 2} y1={TOP} y2={y(0)} />}
+      {hover !== null && <line className="work-cursor" x1={x(hover) + step / 2} x2={x(hover) + step / 2} y1={TOP} y2={y(least)} />}
       {/* Hit targets: the whole column of each period, wider than its bar. */}
       {work.buckets.map((bucket, i) => (
         <rect key={i} x={x(i)} y={0} width={step} height={HEIGHT} className={onPick ? "work-hit work-hit-pick" : "work-hit"}
@@ -265,7 +270,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   // Round MM: a big log is split in slices (the bars stay unsplit for that moment).
   const split = useSliced(() => work && column ? workSplitSlices(traces, work, column.by, activityNames, clock, pinned, within) : known(null), [traces, work, column, activityNames, clock, pinned, within], small);
   // Round LM-C95: what the cases that started in each period, and those in progress in it, are worth.
-  const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces) : known(null), [load.status, traces], small), amount = useChosenAmount(amounts);
+  const amounts = useSliced(() => load.status === "ready" ? amountsOfLogSlices(traces, activityNames) : known(null), [load.status, traces, activityNames], small), amount = useChosenAmount(amounts);
   const worth = useMemo(() => work && amount ? worthOverTime(work, amount.values, split) : null, [work, amount?.values, split]);
   const [focus, setFocus] = useState<number | null>(null);
   // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.

@@ -248,8 +248,8 @@ export function ProcessMap({
   const showTime = mode === "performance" && hasPerformance;
   // Round LM-C95: by amounts, each path is as wide as the cases on it are worth.
   const worth = mode === "amount" ? amount?.worth ?? null : null;
-  const mostWorth = useMemo(() => worth ? layout.edges.reduce((most, edge) => Math.max(most, worth.edges.get(edge.key) ?? 0), 0) : 0, [worth, layout]);
-  const worthShare = (edge: GraphLayout["edges"][number]) => mostWorth > 0 ? Math.max(0, worth!.edges.get(edge.key) ?? 0) / mostWorth : 0;
+  const mostWorth = useMemo(() => worth ? layout.edges.reduce((most, edge) => Math.max(most, Math.abs(worth.edges.get(edge.key) ?? 0)), 0) : 0, [worth, layout]);
+  const worthShare = (edge: GraphLayout["edges"][number]) => mostWorth > 0 ? Math.abs(worth!.edges.get(edge.key) ?? 0) / mostWorth : 0;
   // Performance mode colours each edge by its wait and labels the slow ones, also on maps too dense to label every edge.
   // Round LM-C9: in working hours, each path's wait comes from the cases (paths through hidden activities too).
   const waits = showTime ? working?.waits ?? null : null;

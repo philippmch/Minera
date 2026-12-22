@@ -101,6 +101,10 @@ export function* tiedUpSlices(table: FlatCases, amount: ChosenAmount | null): Sl
   const span = flatSpan(table);
   if (!amount || !span || span[1] <= span[0]) return null;
   const { offsets, ends, steps, starts, names, ids } = table, { values } = amount, length = span[1] - span[0], count = names.length;
+  // Round LM-C96: what is left of money in and out ties nothing up where it is as often below nothing.
+  let above = 0, below = 0;
+  for (const value of values) if (value > 0) above += value; else if (value < 0) below -= value;
+  if (below > 0.1 * above) return null;
   const byStep = new Float64Array(count), byPair = new Map<number, number>();
   let all = 0;
   yield* inChunks(ids.length, (from, to) => {

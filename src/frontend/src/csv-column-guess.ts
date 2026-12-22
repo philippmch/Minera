@@ -102,6 +102,9 @@ const NUMBERED = /^\p{L}{1,8}[-_ /]?\d{2,}$/u;
 /** Round LM-C93: whether a column is named for what a process is about, and whether nearly all its values are numbered. */
 export const subjectNamed = (name: string) => hinted(name, SUBJECT_HINT);
 export const numberedValues = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.filter(value => NUMBERED.test(value)).length >= values.length * 0.9; };
+/** Round LM-C96: "ch_3PqLk2eZvKYlo2C0", "txn_1NZq…": the ids a web service gives its records, whatever the column is called. */
+const SERVICE_ID = /^[a-z]{2,8}_(?=[a-z\d]*\d)[a-z\d]{8,}$/i;
+export const servedIds = (rows: readonly string[][], index: number) => { const values = rows.map(row => (row[index] ?? "").trim()).filter(Boolean); return values.length > 0 && values.filter(value => SERVICE_ID.test(value) || UUID.test(value)).length >= values.length * 0.9; };
 const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
