@@ -1,8 +1,9 @@
 // Round LM-C31: a wide table opened alone (an ERP or ticket export with dozens
 // of columns: document numbers, descriptions, comments, columns nobody filled)
-// costs the server about 640 bytes an event (512 since round LM-C33) for every filled column beyond
-// case, activity, time and resource, more for long text and 192 for an empty
-// cell (src/backend/tools/mine_limits.hpp). On a laptop such a log was refused
+// costs the server memory for every column beyond case, activity, time and
+// resource: little where its values repeat, about 400 bytes an event where they
+// do not (since round ML; 512 a filled column before), more for long text
+// (src/backend/tools/mine_limits.hpp). On a laptop such a log was refused
 // and the only way in was a sample of the cases, although most of its columns
 // were not needed. The refusal now offers "Choose the columns…": each column
 // says what it costs for the log's events, the columns that tell cases apart
@@ -24,6 +25,9 @@ export interface ColumnStat {
   bytes: number;
   /** Mean characters of its filled cells (unquoted). */
   chars: number;
+  /** Share of the rows whose cell the server stores anew (its text is not among the column's last), and the mean bytes of such a cell past STORED_COVERED, over all rows. */
+  stored: number;
+  storedBytes: number;
   /** Distinct values among the rows read (capped at DISTINCT_CAP + 1). */
   distinct: number;
   /** Its one value, when every filled cell holds it. */
@@ -103,6 +107,24 @@ export function rawFields(record: string, delimiter: string): string[] {
   return fields;
 }
 
+/** Tells the cells the server stores from those it shares with the ones of the same text before: the reader's table of the texts seen last (mine_limits.hpp RepeatedTexts). */
+class RepeatedTexts {
+  private seen: Array<string | undefined>;
+  private lookups = 0;
+  private hits = 0;
+  constructor(slots = 2048, private readonly trial = 16384) { this.seen = new Array<string | undefined>(slots); }
+  stored(text: string): boolean {
+    if (this.lookups === this.trial && this.hits < this.trial / 8) return true;
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    const slot = ((hash ^ (hash >>> 15)) >>> 0) % this.seen.length;
+    const hit = this.seen[slot] === text;
+    if (this.lookups < this.trial) { this.lookups += 1; if (hit) this.hits += 1; }
+    if (!hit) this.seen[slot] = text;
+    return !hit;
+  }
+}
+
 /** The text of a field as written (quotes taken off). */
 const unquoted = (field: string): string => field.length >= 2 && field[0] === '"' && field[field.length - 1] === '"' ? field.slice(1, -1).replace(/""/g, '"') : field;
 
@@ -121,6 +143,7 @@ export function tableColumns(text: string, delimiter: string, roles: ReadonlyMap
   const width = names.length;
   const fills = new Array<number>(width).fill(0), bytes = new Array<number>(width).fill(0), chars = new Array<number>(width).fill(0);
   const dates = new Array<number>(width).fill(0), numbers = new Array<number>(width).fill(0), decimals = new Array<number>(width).fill(0);
+  const stored = new Array<number>(width).fill(0), storedBytes = new Array<number>(width).fill(0), texts = names.map(() => new RepeatedTexts());
   const values = names.map(() => new Set<string>());
   let rows = 0, wide = 0;
   for (let r = 1; r < records.length; r += 1) {
@@ -129,8 +152,10 @@ export function tableColumns(text: string, delimiter: string, roles: ReadonlyMap
     rows += 1;
     for (let c = 0; c < width; c += 1) {
       const field = fields[c] ?? "";
-      bytes[c] += utf8Bytes(field);
+      const size = utf8Bytes(field);
+      bytes[c] += size;
       if (!filled(field)) continue;
+      if (texts[c].stored(field)) { stored[c] += 1; storedBytes[c] += Math.max(0, size - STORED_COVERED); }
       const value = unquoted(field).trim();
       fills[c] += 1;
       chars[c] += value.length;
@@ -153,7 +178,7 @@ export function tableColumns(text: string, delimiter: string, roles: ReadonlyMap
       // Whole numbers of a few values are codes (company code 1000, approval level 2), not amounts.
       : numbers[index] >= count * 0.9 && !(decimals[index] < count * 0.1 && distinct <= 100) ? "number"
       : "category";
-    const stat: ColumnStat = { name, index, fill: count / rows, bytes: bytes[index] / rows, chars: mean, distinct, kind };
+    const stat: ColumnStat = { name, index, fill: count / rows, bytes: bytes[index] / rows, chars: mean, stored: stored[index] / rows, storedBytes: storedBytes[index] / rows, distinct, kind };
     if (distinct === 1 && count) stat.single = [...values[index]][0];
     const role = roles.get(name);
     if (role) stat.role = role;
@@ -210,8 +235,9 @@ const xesName = (level: "case" | "event", key: string) => level === "case" && !k
  * text of its events.
  */
 export function xesColumns(text: string, options: Record<string, unknown>): TableColumns | null {
-  type Seen = { level: "case" | "event"; key: string; tag: string; count: number; bytes: number; chars: number; dates: number; numbers: number; decimals: number; values: Set<string>; covered: number };
+  type Seen = { level: "case" | "event"; key: string; tag: string; count: number; bytes: number; chars: number; dates: number; numbers: number; decimals: number; values: Set<string>; covered: number; stored: number; storedBytes: number };
   const seen = new Map<string, Seen>();
+  const texts = new RepeatedTexts(16384, 0);
   let traces = 0, events = 0, keys = 0, text_ = 0;
   const note = (level: "case" | "event", tag: string, body: string, covers: number) => {
     const key = XES_KEY.exec(body)?.[2];
@@ -219,9 +245,12 @@ export function xesColumns(text: string, options: Record<string, unknown>): Tabl
     const value = XES_VALUE.exec(body)?.[2] ?? "";
     const id = `${level}\u0000${key}`;
     let entry = seen.get(id);
-    if (!entry) { entry = { level, key, tag, count: 0, bytes: 0, chars: 0, dates: 0, numbers: 0, decimals: 0, values: new Set(), covered: 0 }; seen.set(id, entry); }
+    if (!entry) { entry = { level, key, tag, count: 0, bytes: 0, chars: 0, dates: 0, numbers: 0, decimals: 0, values: new Set(), covered: 0, stored: 0, storedBytes: 0 }; seen.set(id, entry); }
     entry.count += 1;
-    if (level === "event") entry.bytes += utf8Bytes(value);
+    const size = utf8Bytes(value);
+    if (level === "event") entry.bytes += size;
+    // A trace's attribute is stored once for all its events.
+    if (level === "case" || texts.stored(`${key}\u0000${value}`)) { entry.stored += 1; entry.storedBytes += Math.max(0, size - STORED_COVERED); }
     entry.chars += value.length;
     if (tag === "date") entry.dates += 1;
     else if (tag === "int" || tag === "float") { entry.numbers += 1; if (tag === "float") entry.decimals += 1; }
@@ -253,7 +282,7 @@ export function xesColumns(text: string, options: Record<string, unknown>): Tabl
       : unique ? "id"
       : "category";
     const name = xesName(entry.level, entry.key);
-    const stat: ColumnStat = { name, index, fill: Math.min(1, count / per), bytes: entry.bytes / events, chars: mean, distinct, kind, key: entry.key, level: entry.level, covered: entry.covered };
+    const stat: ColumnStat = { name, index, fill: Math.min(1, count / per), bytes: entry.bytes / events, chars: mean, stored: entry.stored / events, storedBytes: entry.storedBytes / events, distinct, kind, key: entry.key, level: entry.level, covered: entry.covered };
     if (distinct === 1) stat.single = [...entry.values][0];
     const role = xesRole(entry.level, entry.key, options);
     if (role) stat.role = role;
@@ -292,26 +321,31 @@ function withoutAttributes(block: string, caseKeys: ReadonlySet<string>, eventKe
 }
 
 /** The server's plan for the columns of an event (mine_limits.hpp column_bytes_per_event), from the kept columns' means. */
-const BYTES_PER_COLUMN = 512, BYTES_PER_XES_ATTRIBUTE = 512, BYTES_PER_EMPTY_CELL = 192, BYTES_PER_LONG_TEXT = 6, ROW_COVERED = 96, CELL_COVERED = 48, BASE_COLUMNS = 4;
+const BYTES_PER_CELL = 32, BYTES_PER_STORED_CELL = 384, BYTES_PER_TEXT = 4, BYTES_PER_STORED_TEXT = 3, ROW_COVERED = 96, CELL_COVERED = 48, STORED_COVERED = 32, BASE_COLUMNS = 4;
+
+/** Whether the server's figure for an event stands for the column already (an XES case id is an attribute of the trace). */
+const inBase = (column: ColumnStat): boolean => ["activity", "time", "resource", column.level ? "lifecycle" : "case"].includes(column.role ?? "") && column.level !== "case";
 
 /** What the kept columns add to each event in the server's plan. */
 export function columnBytesPerEvent(table: TableColumns, kept: ReadonlySet<number>): number {
+  const columns = table.columns.filter(column => kept.has(column.index));
+  if (!columns.length) return 0;
+  const sum = (list: readonly ColumnStat[], value: (column: ColumnStat) => number) => list.reduce((total, column) => total + value(column), 0);
+  const further = columns.filter(column => !inBase(column));
+  const stored = BYTES_PER_STORED_CELL * sum(further, column => column.stored) + BYTES_PER_STORED_TEXT * sum(further, column => column.storedBytes);
+  let cells: number, extra: number, row: number;
   if (table.xes) {
     // An XES log is planned by the keys an event carries on average (rounded up) and the value text of its events.
     const left = table.columns.filter(column => !kept.has(column.index));
-    const keys = Math.ceil((table.xes.keys - left.reduce((sum, column) => sum + (column.covered ?? 0), 0)) / table.rows);
-    const row = table.xes.text - left.reduce((sum, column) => sum + (column.level === "event" ? column.bytes : 0), 0);
-    const extra = Math.max(0, keys - BASE_COLUMNS), covered = ROW_COVERED + CELL_COVERED * extra;
-    return BYTES_PER_XES_ATTRIBUTE * extra + (row > covered ? BYTES_PER_LONG_TEXT * (row - covered) : 0);
+    cells = Math.ceil((table.xes.keys - sum(left, column => column.covered ?? 0)) / table.rows);
+    extra = Math.max(0, cells - BASE_COLUMNS);
+    row = table.xes.text - sum(left, column => column.level === "event" ? column.bytes : 0);
+  } else {
+    cells = columns.length;
+    extra = Math.max(0, Math.ceil(sum(columns, column => column.fill) - 1e-9) - BASE_COLUMNS);
+    row = sum(columns, column => column.bytes) + (columns.length - 1) * table.delimiter.length + table.newline;
   }
-  const columns = table.columns.filter(column => kept.has(column.index));
-  if (!columns.length) return 0;
-  const filledCells = columns.reduce((sum, column) => sum + column.fill, 0);
-  const extra = Math.max(0, Math.ceil(filledCells - 1e-9) - BASE_COLUMNS);
-  const empty = Math.max(0, columns.length - filledCells);
-  const row = columns.reduce((sum, column) => sum + column.bytes, 0) + (columns.length - 1) * table.delimiter.length + table.newline;
-  const covered = ROW_COVERED + CELL_COVERED * extra;
-  return BYTES_PER_COLUMN * extra + BYTES_PER_EMPTY_CELL * empty + (row > covered ? BYTES_PER_LONG_TEXT * (row - covered) : 0);
+  return BYTES_PER_CELL * Math.max(0, cells - BASE_COLUMNS) + stored + BYTES_PER_TEXT * Math.max(0, row - ROW_COVERED - CELL_COVERED * extra);
 }
 
 /** The order in which columns are offered and first ticked: what tells cases apart first, then the rest. */

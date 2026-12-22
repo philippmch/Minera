@@ -107,10 +107,7 @@ void XesEventStreamReader::reset() {
         if (attribute.key == "concept:name") continue;  // the case id field
         auto copy = attribute;
         copy.key = "case:" + attribute.key;
-        const auto existing = std::find_if(flattened.attributes.begin(), flattened.attributes.end(),
-                                           [&](const auto& a) { return a.key == copy.key; });
-        if (existing != flattened.attributes.end()) *existing = std::move(copy);
-        else flattened.attributes.push_back(std::move(copy));
+        flattened.attributes.upsert(std::move(copy));
       }
       auto selected = apply_event_options(std::move(flattened), options_);
       if (selected) events_.push_back(std::move(*selected));

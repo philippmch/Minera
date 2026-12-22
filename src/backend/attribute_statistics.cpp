@@ -42,7 +42,7 @@ const std::string* trace_value(const Trace& trace, std::string_view key) {
 }
 
 // The stored attribute whose text `value` points at, if any.
-const EventAttribute* owner(const std::vector<EventAttribute>& attributes,
+const EventAttribute* owner(AttributeView attributes,
                             const std::string* value) {
   for (const auto& attribute : attributes)
     if (&attribute.value == value) return &attribute;

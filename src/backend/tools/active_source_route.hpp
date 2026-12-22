@@ -475,6 +475,7 @@ minera::ActiveEventSource prepare_active_event_source(
     if (xes) {
       auto xes_options = params.xes;
       xes_options.cancelled = cancelled;
+      xes_options.share_cells = true;
       auto imported = minera::import_xes_event_log(input, xes_options);
       // A workbench's EventLog of an XES upload is read_xes' legacy log
       // (round JR, observed black-box): the file's traces as they stand,
@@ -488,6 +489,7 @@ minera::ActiveEventSource prepare_active_event_source(
     try {
       auto csv_options = params.csv;
       csv_options.cancelled = cancelled;
+      csv_options.share_cells = true;
       auto data = minera::import_csv_event_data(input, csv_options);
       check_source_read_cancelled();
       bind_imported_csv_source_selectors(data, params.csv, literal, selectors);

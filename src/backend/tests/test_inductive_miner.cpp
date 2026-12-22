@@ -96,7 +96,7 @@ EventTable table_from_rows(std::vector<std::string> columns,
 }
 
 EventTable::Row row(std::initializer_list<std::optional<EventAttribute>> cells) {
-  return EventTable::Row(cells);
+  return EventTable::Row(cells.begin(), cells.end());
 }
 
 EventRecord record(std::initializer_list<EventAttribute> fields) {

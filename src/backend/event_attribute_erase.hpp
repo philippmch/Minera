@@ -20,7 +20,7 @@ void erase_event_attributes(Event& event, Drop&& drop) {
   std::vector<std::size_t> kept_before(attributes.size() + 1, 0);
   std::vector<bool> dropped(attributes.size(), false);
   for (std::size_t i = 0; i < attributes.size(); ++i) {
-    dropped[i] = static_cast<bool>(drop(attributes[i]));
+    dropped[i] = static_cast<bool>(drop(std::as_const(attributes)[i]));
     kept_before[i + 1] = kept_before[i] + (dropped[i] ? 0 : 1);
   }
   if (kept_before.back() == attributes.size()) return;
@@ -39,7 +39,7 @@ void erase_event_attributes(Event& event, Drop&& drop) {
   std::size_t write = 0;
   for (std::size_t read = 0; read < attributes.size(); ++read)
     if (!dropped[read]) {
-      if (write != read) attributes[write] = std::move(attributes[read]);
+      if (write != read) attributes.set_cell(write, attributes.take_cell(read));
       ++write;
     }
   attributes.resize(write);

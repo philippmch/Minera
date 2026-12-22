@@ -2,7 +2,7 @@
 // Round LM-C8 on /api/mine's size plan: LM-C7 counted the long text of CSV
 // rows only, so an XES log whose events carry comments or descriptions was
 // planned at a KB an attribute whatever its length. Its events' attribute
-// values are now measured as a CSV row is (6 bytes for every byte beyond 96
+// values are now measured as a CSV row is (4 bytes for every byte beyond 96
 // for the base attributes and 48 for each further one); short values plan as
 // before.
 //
@@ -124,26 +124,28 @@ int main(int argc, char** argv) {
     }
     return std::pair{log + "</log>\n", values};
   };
-  // Short values: 512 bytes a further attribute (round LM-C32; 640 in round LX, 768 in round LW, a KB before).
+  // Short values: the four base attributes, and 384 bytes for each value stored anew: a name a trace and the one
+  // amount, 101 in 300 events (round ML; 512 a further attribute before).
   const auto [short_log, short_values] = xes({{"amount", "123.45"}});
   (void)short_values;
   const auto short_plan = mine(client, short_log, "short.xes", {{"xes_keep_offsets", "true"}});
-  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * 4608,
+  check(number_after(short_plan, "extra_columns") == 0 && number_after(short_plan, "estimated_bytes") == 300LL * (4608 + 130),
         "short values plan as before: " + short_plan.substr(0, 400));
   // Two comments of 400 characters: about 821 bytes of values an event, 144 planned for (96 for the four base
   // columns, of which the case, activity and time are filled, and 48 for the one further).
+  // The two are stored once each beside the traces' names: 102 * 384 bytes and 2 * 368 * 3 over 300 events, 138.
   const std::string text(400, 'x');
   const auto [long_log, long_values] = xes({{"comment", text}, {"note", text}});
   const auto long_plan = mine(client, long_log, "long.xes", {{"xes_keep_offsets", "true"}});
   const long long per_event = long_values / 300, covered = 96 + 48 * 1;
   check(per_event > 815 && per_event < 830, "value bytes " + std::to_string(per_event));
   check(number_after(long_plan, "extra_columns") == 1 &&
-            number_after(long_plan, "estimated_bytes") == 300LL * (4608 + 512 + 6 * (per_event - covered)),
-        "long values plan 6 bytes for every byte beyond: " + long_plan.substr(0, 400));
+            number_after(long_plan, "estimated_bytes") == 300LL * (4608 + 32 + 138 + 4 * (per_event - covered)),
+        "long values plan 4 bytes for every byte beyond: " + long_plan.substr(0, 400));
   check(long_plan.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_plan.substr(0, 200));
 
-  // Round LM-C32: the attributes an event carries on average, its own and its trace's, each planned at 512 bytes
-  // (an XES attribute peaks at about 400, as a CSV column does since round LM-C33). 100 traces with two case attributes beside their
+  // Round LM-C32: the attributes an event carries on average, its own and its trace's, each planned at 32 bytes
+  // and 384 for a value stored anew (round ML; 512 before): 309 of them in these 400 events, 297 bytes an event. 100 traces with two case attributes beside their
   // name and 4 events: a bare first event (name, time) and 3 with 9 fields each. The first trace and its first
   // event alone said 5 keys (1 further column); an event carries 3 + 2 + 27/4 = 11.75, rounded up 12 (8 further).
   {
@@ -161,11 +163,12 @@ int main(int argc, char** argv) {
     }
     log += "</log>\n";
     const auto plan = mine(client, log, "sparse.xes");
-    check(number_after(plan, "extra_columns") == 8 && number_after(plan, "estimated_bytes") == 400LL * (4608 + 512 * 8),
+    check(number_after(plan, "extra_columns") == 8 && number_after(plan, "estimated_bytes") == 400LL * (4608 + 32 * 8 + 297),
           "every event's attributes are planned, not the first event's: " + plan.substr(0, 400));
     // A trace attribute written after the trace's events still describes each of them; an empty <event/> carries
     // nothing. 100 traces: name, 4 events of 2 keys and an <event/>, then 6 trace attributes: (1 + 6) * 5 + 8 = 43
-    // keys over 5 events, 8.6 an event, rounded up 9 (5 further).
+    // keys over 5 events, 8.6 an event, rounded up 9 (5 further); 7 values a trace
+    // stored anew, 538 bytes an event.
     std::string late = "<?xml version=\"1.0\"?>\n<log xes.version=\"1.0\">\n";
     for (int c = 0; c < 100; ++c) {
       late += "<trace><string key=\"concept:name\" value=\"c" + std::to_string(c) + "\"/>";
@@ -178,7 +181,7 @@ int main(int argc, char** argv) {
     late += "</log>\n";
     const auto late_plan = mine(client, late, "late.xes");
     check(number_after(late_plan, "estimated_events") == 500 && number_after(late_plan, "extra_columns") == 5 &&
-              number_after(late_plan, "estimated_bytes") == 500LL * (4608 + 512 * 5),
+              number_after(late_plan, "estimated_bytes") == 500LL * (4608 + 32 * 5 + 538),
           "trace attributes after the events count for each event: " + late_plan.substr(0, 400));
   }
 

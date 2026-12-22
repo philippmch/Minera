@@ -1969,8 +1969,8 @@ std::optional<SelectedActivity> selected_event_activity(
     return native(trace.case_id, trace.case_id_state, true,
                   trace.case_id_attribute);
   }
-  for (const auto* attributes : {&event.attributes, &trace.attributes}) {
-    for (const auto& attribute : *attributes) {
+  for (const AttributeView attributes : {AttributeView(event.attributes), AttributeView(trace.attributes)}) {
+    for (const auto& attribute : attributes) {
       if (attribute.key == key)
         return SelectedActivity{
             attribute.is_null ? std::string{} : attribute.value,

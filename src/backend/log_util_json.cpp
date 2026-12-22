@@ -74,7 +74,7 @@ FirstClassAttributeState effective_first_class_state(
 }
 
 void write_attributes(std::ostream& out,
-                      const std::vector<EventAttribute>& attributes) {
+                      AttributeView attributes) {
   out << '[';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i != 0) out << ',';

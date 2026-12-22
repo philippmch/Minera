@@ -244,18 +244,23 @@ void project_evaluation_stream(EventStream& stream,
         record, case_id_attribute, "case-id",
         evaluation_case_selector_priority);
     const auto selected_activity =
-        activity_index ? std::optional<EventAttribute>(record.fields[*activity_index])
+        activity_index ? std::optional<EventAttribute>(std::as_const(record.fields)[*activity_index])
                        : std::nullopt;
     const auto selected_case =
-        case_index ? std::optional<EventAttribute>(record.fields[*case_index])
+        case_index ? std::optional<EventAttribute>(std::as_const(record.fields)[*case_index])
                    : std::nullopt;
-    for (auto& field : record.fields) {
-      // Clear stale roles before installing authoritative projections for the
-      // two requested selectors.
-      field.first_class_role = FirstClassAttributeRole::kNone;
-      field.first_class_state = FirstClassAttributeState::kMissing;
-      field.first_class_source_key.clear();
-    }
+    // Clear stale roles before installing authoritative projections for the
+    // two requested selectors.
+    record.fields.change_where(
+        [](const EventAttribute& field) {
+          return field.first_class_role != FirstClassAttributeRole::kNone ||
+                 field.first_class_state != FirstClassAttributeState::kMissing || !field.first_class_source_key.empty();
+        },
+        [](EventAttribute& field) {
+          field.first_class_role = FirstClassAttributeRole::kNone;
+          field.first_class_state = FirstClassAttributeState::kMissing;
+          field.first_class_source_key.clear();
+        });
     const auto append_projection = [&](EventAttribute field,
                                        FirstClassAttributeRole role,
                                        std::string_view source_key) {
@@ -335,17 +340,14 @@ EventLog project_evaluation_activity(
         // The lower-level replay engines resolve custom selectors through the
         // generic attribute collection. Keep a synchronized string view in
         // addition to the first-class projection used by adapters.
-        auto found = std::find_if(
-            target.attributes.begin(), target.attributes.end(),
-            [&](const auto& attribute) {
-              return attribute.key == activity_attribute;
-            });
-        if (found == target.attributes.end()) {
+        const auto found = target.attributes.find(activity_attribute);
+        if (found == target.attributes.size()) {
           target.attributes.push_back(
               {std::string(activity_attribute), selected, AttributeKind::kString});
         } else {
-          found->value = selected;
-          found->is_null = false;
+          auto& attribute = target.attributes[found];
+          attribute.value = selected;
+          attribute.is_null = false;
         }
       }
     }

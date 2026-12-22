@@ -506,7 +506,7 @@ void text_case_groups_counted() {
     const bool runs = round % 2 == 0;
     for (int r = 0; r < rows; ++r) {
       const int id = runs ? r * distinct / rows : static_cast<int>(random() % distinct);
-      std::vector<std::optional<minera::EventAttribute>> row(2);
+      minera::EventTable::Row row(2);
       row[0] = minera::EventAttribute{"case:concept:name", "case " + std::to_string(id),
                                       minera::AttributeKind::kString};
       row[1] = minera::EventAttribute{"concept:name", "a", minera::AttributeKind::kString};

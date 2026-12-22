@@ -35,7 +35,7 @@ std::string raw(const EventLog& value){return serialize_embedding_workbench_raw_
 std::string stream_constructor(const EventStream& stream){
  EventLog holder;holder.attributes=stream.attributes;holder.metadata=stream.metadata;
  const auto root=raw(holder);std::string result="{\"attributes\":"+member(root,"attributes")+",\"metadata\":"+member(root,"metadata")+",\"events\":[";
- for(const auto& event:stream.events){if(result.back()!='[')result+=',';EventLog fields;fields.attributes=event.fields;result+="{\"fields\":"+member(raw(fields),"attributes")+'}';}
+ for(const auto& event:stream.events){if(result.back()!='[')result+=',';EventLog fields;fields.attributes=event.fields.to_vector();result+="{\"fields\":"+member(raw(fields),"attributes")+'}';}
  return result+"]}";
 }
 std::vector<Part> source(std::string op,const EventLog& value){return {field("operation",std::move(op)),field("source_format","raw_log"),file("source_file",raw(value))};}

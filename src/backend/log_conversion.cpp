@@ -71,6 +71,11 @@ void upsert(std::vector<EventAttribute>& attributes, EventAttribute value) {
   else
     *found = std::move(value);
 }
+void upsert(AttributeList& attributes, EventAttribute value) { attributes.upsert(std::move(value)); }
+
+// One attribute of either kind of list, as a cell: an event's is shared.
+SharedCell cell_at(const AttributeList& attributes, std::size_t index) { return attributes.cells()[index]; }
+SharedCell cell_at(const std::vector<EventAttribute>& attributes, std::size_t index) { return attributes[index]; }
 
 bool first_class_present(FirstClassAttributeState state,
                          std::string_view value) {
@@ -84,22 +89,52 @@ FirstClassAttributeState effective_first_class_state(
              : state;
 }
 
-void add_projection(std::vector<EventAttribute>& attributes,
+// The projections made last, by the event's selected cell (round ML): the
+// events that share a cell (one step's name, one person) share its projection
+// in the flat rows too.
+class ProjectionCells {
+ public:
+  struct Entry {
+    SharedCell source;
+    SharedCell projection;
+  };
+  Entry& entry(const SharedCell& source, FirstClassAttributeRole role) {
+    if (entries_.empty()) entries_.resize(4096);
+    const auto place = reinterpret_cast<std::uintptr_t>(&source.read()) / 16 * 4 + static_cast<std::uintptr_t>(role);
+    return entries_[place % entries_.size()];
+  }
+
+ private:
+  std::vector<Entry> entries_;
+};
+
+void add_projection(AttributeList& attributes,
                      std::string_view source_key,
                      std::string_view canonical_key,
                      const std::string& value, AttributeKind kind,
                      FirstClassAttributeState state,
                      FirstClassAttributeRole role,
                      const EventAttribute* metadata = nullptr,
-                     bool empty_source_key_is_literal = false) {
+                     bool empty_source_key_is_literal = false,
+                     const SharedCell* source = nullptr,
+                     ProjectionCells* projections = nullptr) {
   if (!first_class_present(state, value)) return;
   const auto resolved_key =
       source_key.empty() && !empty_source_key_is_literal
           ? std::string(canonical_key)
           : std::string(source_key);
-  EventAttribute projection{resolved_key, value, kind,
-                            state == FirstClassAttributeState::kNull};
+  const bool is_null = state == FirstClassAttributeState::kNull;
   const auto effective_state = effective_first_class_state(state, value);
+  auto* const made = projections && source && source->shared() ? &projections->entry(*source, role) : nullptr;
+  if (made && made->projection && made->source.shares(*source)) {
+    const auto& seen = made->projection.read();
+    if (seen.first_class_role == role && seen.key == resolved_key && seen.value == value &&
+        seen.is_null == is_null && seen.first_class_state == effective_state) {
+      attributes.upsert_cell(made->projection);
+      return;
+    }
+  }
+  EventAttribute projection{resolved_key, value, kind, is_null};
   if (metadata && metadata->value == value &&
       metadata->is_null == projection.is_null) {
     // Keep the selected parent type and complete nested payload. The string
@@ -115,60 +150,53 @@ void add_projection(std::vector<EventAttribute>& attributes,
   projection.first_class_role = role;
   projection.first_class_state = effective_state;
   projection.first_class_source_key = resolved_key;
-  upsert(attributes, std::move(projection));
+  if (made) {
+    *made = {*source, SharedCell(std::move(projection))};
+    attributes.upsert_cell(made->projection);
+  } else {
+    upsert(attributes, std::move(projection));
+  }
 }
 
-void append_or_merge_attribute(std::vector<EventAttribute>& fields,
-                               const EventAttribute& attribute) {
-  const auto found = std::find_if(
-      fields.begin(), fields.end(), [&](const auto& field) {
-        return field.key == attribute.key;
-      });
-  if (found == fields.end()) {
-    fields.push_back(attribute);
-    return;
-  }
-  if (found->first_class_role == FirstClassAttributeRole::kNone ||
+// A selected scalar can still carry nested/meta attributes. Preserves those
+// children on the projected cell at `index` without creating a duplicate
+// column.
+void merge_attribute(AttributeList& fields, std::size_t index, const EventAttribute& attribute) {
+  if (std::as_const(fields)[index].first_class_role == FirstClassAttributeRole::kNone ||
       (attribute.children.empty() && !attribute.scalar_wrapper && !attribute.scalar_children_list))
     return;
-  // A selected scalar can still carry nested/meta attributes. Preserve those
-  // children on the projected cell without creating a duplicate column.
-  found->children = attribute.children;
-  found->scalar_wrapper = attribute.scalar_wrapper;
-  found->scalar_children_list = attribute.scalar_children_list;
+  auto& field = fields[index];
+  field.children = attribute.children;
+  field.scalar_wrapper = attribute.scalar_wrapper;
+  field.scalar_children_list = attribute.scalar_children_list;
 }
 
-// append_or_merge_attribute for every attribute, with a key index once the
-// list is long so a wide event stays linear.
-void append_attributes(std::vector<EventAttribute>& fields,
-                       const std::vector<EventAttribute>& attributes) {
+// Appends or merges every attribute, with a key index once the list is long
+// so a wide event stays linear.
+template <class Attributes>
+void append_attributes(AttributeList& fields, const Attributes& attributes) {
   constexpr std::size_t kLinearLimit = 32;
   if (fields.size() + attributes.size() <= kLinearLimit) {
-    for (const auto& attribute : attributes) append_or_merge_attribute(fields, attribute);
+    for (std::size_t position = 0; position < attributes.size(); ++position) {
+      const auto& attribute = attributes[position];
+      const auto found = fields.find(attribute.key);
+      if (found == fields.size()) fields.push_back_cell(cell_at(attributes, position));
+      else merge_attribute(fields, found, attribute);
+    }
     return;
   }
-  // Keys point into `attributes` or into cells that are not moved again:
-  // reserve first so push_back never reallocates.
   fields.reserve(fields.size() + attributes.size());
+  // Keys point into `attributes` or into the projections (merging into one
+  // that is shared leaves the old one with its other holder).
   std::unordered_map<std::string_view, std::size_t> index;
   index.reserve(fields.size() + attributes.size());
   for (std::size_t position = 0; position < fields.size(); ++position)
-    index.emplace(fields[position].key, position);
-  for (const auto& attribute : attributes) {
-    const auto found = index.find(attribute.key);
-    if (found == index.end()) {
-      index.emplace(attribute.key, fields.size());
-      fields.push_back(attribute);
-      continue;
-    }
-    auto& field = fields[found->second];
-    if (field.first_class_role == FirstClassAttributeRole::kNone ||
-        (attribute.children.empty() && !attribute.scalar_wrapper &&
-         !attribute.scalar_children_list))
-      continue;
-    field.children = attribute.children;
-    field.scalar_wrapper = attribute.scalar_wrapper;
-    field.scalar_children_list = attribute.scalar_children_list;
+    index.emplace(std::as_const(fields)[position].key, position);
+  for (std::size_t position = 0; position < attributes.size(); ++position) {
+    const auto& attribute = attributes[position];
+    const auto [found, added] = index.emplace(attribute.key, fields.size());
+    if (added) fields.push_back_cell(cell_at(attributes, position));
+    else merge_attribute(fields, found->second, attribute);
   }
 }
 
@@ -177,7 +205,7 @@ void append_attributes(std::vector<EventAttribute>& fields,
 // flat row lists its columns in document order like the reference dict.
 // positions[i] is the index the i-th projection's cell had in the complete
 // source attribute list; projections without a known position stay first.
-void restore_projection_order(std::vector<EventAttribute>& fields,
+void restore_projection_order(AttributeList& fields,
                               std::size_t count,
                               const std::vector<std::uint32_t>& positions) {
   if (count == 0 || positions.size() != count) return;
@@ -187,12 +215,12 @@ void restore_projection_order(std::vector<EventAttribute>& fields,
       known.emplace_back(positions[index], index);
   if (known.empty()) return;
   std::sort(known.begin(), known.end());
-  std::vector<EventAttribute> ordered;
+  AttributeList ordered;
   ordered.reserve(fields.size());
   std::vector<bool> placed(count, false);
   for (std::size_t index = 0; index < count; ++index) {
     if (positions[index] == Event::kUnknownSourcePosition) {
-      ordered.push_back(std::move(fields[index]));
+      ordered.push_back_cell(fields.take_cell(index));
       placed[index] = true;
     }
   }
@@ -203,21 +231,21 @@ void restore_projection_order(std::vector<EventAttribute>& fields,
   const auto flush_known = [&](std::size_t before_generic) {
     while (next_known < known.size() &&
            known[next_known].first - next_known <= before_generic) {
-      ordered.push_back(std::move(fields[known[next_known].second]));
+      ordered.push_back_cell(fields.take_cell(known[next_known].second));
       placed[known[next_known].second] = true;
       ++next_known;
     }
   };
   for (std::size_t index = count; index < fields.size(); ++index, ++generic) {
     flush_known(generic);
-    ordered.push_back(std::move(fields[index]));
+    ordered.push_back_cell(fields.take_cell(index));
   }
   flush_known(std::numeric_limits<std::size_t>::max());
   fields = std::move(ordered);
 }
 
-std::vector<EventAttribute> event_fields(const Event& event) {
-  std::vector<EventAttribute> fields;
+AttributeList event_fields(const Event& event, ProjectionCells* cells = nullptr) {
+  AttributeList fields;
   fields.reserve(event.attributes.size() + 4);
   // Which source position belongs to each projection actually added.
   std::vector<std::uint32_t> positions;
@@ -230,26 +258,30 @@ std::vector<EventAttribute> event_fields(const Event& event) {
                  FirstClassAttributeRole::kActivity,
                  event.activity_attribute ? &*event.activity_attribute : nullptr,
                  event.activity_source_key.empty() && event.activity_attribute &&
-                     event.activity_attribute->key.empty());
+                     event.activity_attribute->key.empty(),
+                 &event.activity_attribute, cells);
   track(before, event.first_class_source_positions[0]);
   before = fields.size();
   add_projection(fields, event.timestamp_source_key, kTimestampKey,
                  event.timestamp, AttributeKind::kDate, event.timestamp_state,
                  FirstClassAttributeRole::kTimestamp,
-                 event.timestamp_attribute ? &*event.timestamp_attribute : nullptr);
+                 event.timestamp_attribute ? &*event.timestamp_attribute : nullptr, false,
+                 &event.timestamp_attribute, cells);
   track(before, event.first_class_source_positions[1]);
   before = fields.size();
   add_projection(fields, event.resource_source_key, kResourceKey,
                  event.resource, AttributeKind::kString, event.resource_state,
                  FirstClassAttributeRole::kResource,
-                 event.resource_attribute ? &*event.resource_attribute : nullptr);
+                 event.resource_attribute ? &*event.resource_attribute : nullptr, false,
+                 &event.resource_attribute, cells);
   track(before, event.first_class_source_positions[2]);
   before = fields.size();
   add_projection(fields, event.lifecycle_source_key, kLifecycleKey,
                  event.lifecycle, AttributeKind::kString,
                  event.lifecycle_state,
                  FirstClassAttributeRole::kLifecycle,
-                 event.lifecycle_attribute ? &*event.lifecycle_attribute : nullptr);
+                 event.lifecycle_attribute ? &*event.lifecycle_attribute : nullptr, false,
+                 &event.lifecycle_attribute, cells);
   track(before, event.first_class_source_positions[3]);
   const auto projections = fields.size();
   if (positions.size() != projections) positions.clear();
@@ -264,7 +296,7 @@ std::vector<EventAttribute> event_fields(const Event& event) {
     if (positions[index] != Event::kUnknownSourcePosition) continue;
     const auto generic = std::find_if(
         event.attributes.begin(), event.attributes.end(), [&](const auto& attribute) {
-          return attribute.key == fields[index].key &&
+          return attribute.key == std::as_const(fields)[index].key &&
                  (!attribute.children.empty() || attribute.scalar_wrapper);
         });
     if (generic == event.attributes.end()) continue;
@@ -284,8 +316,8 @@ std::string trace_case_source_key(const Trace& trace) {
   return std::string(kActivityKey);
 }
 
-std::vector<EventAttribute> trace_fields(const Trace& trace) {
-  std::vector<EventAttribute> fields;
+AttributeList trace_fields(const Trace& trace) {
+  AttributeList fields;
   fields.reserve(trace.attributes.size() + 1);
   const bool has_literal_empty_source_key =
       trace.case_id_source_key.empty() && trace.case_id_attribute &&
@@ -303,7 +335,7 @@ std::vector<EventAttribute> trace_fields(const Trace& trace) {
 }
 
 const EventAttribute* find_attribute(
-    const std::vector<EventAttribute>& attributes, std::string_view key) {
+    AttributeView attributes, std::string_view key) {
   const auto found = std::find_if(
       attributes.begin(), attributes.end(), [&](const auto& attribute) {
         return attribute.key == key;
@@ -924,9 +956,9 @@ std::string_view first_class_role_name(FirstClassAttributeRole role) {
 }
 
 void write_attributes(std::ostream& output,
-                      const std::vector<EventAttribute>& attributes);
+                      AttributeView attributes);
 void write_attribute_details(std::ostream& output,
-                             const std::vector<EventAttribute>& attributes);
+                             AttributeView attributes);
 void write_attribute(std::ostream& output, const EventAttribute& attribute);
 
 void write_date_metadata(std::ostream& output,
@@ -1072,7 +1104,7 @@ void write_attribute(std::ostream& output, const EventAttribute& attribute) {
 }
 
 void write_attributes(std::ostream& output,
-                      const std::vector<EventAttribute>& attributes) {
+                      AttributeView attributes) {
   output << '[';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i != 0) output << ',';
@@ -1132,7 +1164,7 @@ void write_attribute_detail(std::ostream& output,
 
 void write_attribute_details(
     std::ostream& output,
-    const std::vector<EventAttribute>& attributes) {
+    AttributeView attributes) {
   output << '[';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i != 0) output << ',';
@@ -1342,6 +1374,7 @@ void for_each_log_record(const EventLog& log,
                          std::size_t first_trace = 0,
                          std::size_t last_trace = std::numeric_limits<std::size_t>::max()) {
   CancellationCheck poll(options.cancelled, kConversionCancelled, 4096);
+  ProjectionCells projections;
   for (std::size_t trace_index = first_trace; trace_index < std::min(last_trace, log.traces.size());
        ++trace_index) {
     const auto& trace = log.traces[trace_index];
@@ -1354,69 +1387,69 @@ void for_each_log_record(const EventLog& log,
     const auto trace_attributes =
         options.include_case_attributes && !trace.events.empty()
             ? trace_fields(trace)
-            : std::vector<EventAttribute>{};
+            : AttributeList{};
+    // The case's cells of a row, in order: the same ones for all its events.
+    std::vector<SharedCell> case_cells;
+    std::optional<EventAttribute> case_projection;
+    if (options.include_case_attributes) {
+      for (const auto& attribute : trace_attributes) {
+        auto injected = attribute;
+        // The configured glue key is authoritative for the case id.  Other
+        // trace attributes use the configured prefix.
+        if (injected.first_class_role == FirstClassAttributeRole::kCaseId) {
+          injected.key = options.case_id_key;
+          injected.first_class_state = effective_case_state;
+          injected.first_class_source_key = case_source_key;
+          // Placed in trace order (the reference column order); the final
+          // cell below keeps it authoritative over a later alias.
+          case_cells.emplace_back(injected);
+          case_projection = std::move(injected);
+        } else {
+          injected.key = options.case_attribute_prefix + injected.key;
+          if (case_projection && injected.key == options.case_id_key) continue;
+          case_cells.emplace_back(std::move(injected));
+        }
+      }
+      if (!case_projection) {
+        // A flat representation needs a grouping value even when the
+        // original trace had no case id.  Use a per-trace surrogate, mark it
+        // as missing, and restore the absent state on the reverse adapter.
+        const auto glue_value =
+            effective_case_state == FirstClassAttributeState::kMissing ||
+                    effective_case_state == FirstClassAttributeState::kNull
+                ? std::to_string(trace_index)
+                : trace.case_id;
+        case_projection = EventAttribute{
+            options.case_id_key, glue_value, AttributeKind::kString,
+            effective_case_state == FirstClassAttributeState::kNull ||
+                effective_case_state == FirstClassAttributeState::kMissing};
+      }
+    } else {
+      case_projection = EventAttribute{
+          options.case_id_key, std::to_string(trace_index),
+          AttributeKind::kString,
+          effective_case_state != FirstClassAttributeState::kPresent};
+    }
+    case_projection->first_class_role = FirstClassAttributeRole::kCaseId;
+    case_projection->first_class_state = effective_case_state;
+    case_projection->first_class_source_key = case_source_key;
+    // The grouping cell comes last so a prefixed trace alias can never
+    // overwrite the authoritative case glue field.
+    case_cells.emplace_back(std::move(*case_projection));
     for (const auto& event : trace.events) {
       poll();
       LogConversionRecord record;
-      record.fields = event_fields(event);
+      record.fields = event_fields(event, &projections);
       // Room for the case cells and the glue cell up front: growth by
       // doubling left up to half of each record's storage unused.
-      record.fields.reserve(record.fields.size() + trace_attributes.size() + 1);
-      std::optional<EventAttribute> case_projection;
-      if (options.include_case_attributes) {
-        for (const auto& attribute : trace_attributes) {
-          auto injected = attribute;
-          // The configured glue key is authoritative for the case id.  Other
-          // trace attributes use the configured prefix.
-          if (injected.first_class_role == FirstClassAttributeRole::kCaseId) {
-            injected.key = options.case_id_key;
-            injected.first_class_state = effective_case_state;
-            injected.first_class_source_key = case_source_key;
-            // Placed in trace order (the reference column order); the final
-            // upsert below keeps it authoritative over a later alias.
-            upsert(record.fields, injected);
-            case_projection = std::move(injected);
-          } else {
-            injected.key = options.case_attribute_prefix + injected.key;
-            if (case_projection && injected.key == options.case_id_key) continue;
-            upsert(record.fields, std::move(injected));
-          }
-        }
-        if (!case_projection) {
-          // A flat representation needs a grouping value even when the
-          // original trace had no case id.  Use a per-trace surrogate, mark it
-          // as missing, and restore the absent state on the reverse adapter.
-          const auto glue_value =
-              effective_case_state == FirstClassAttributeState::kMissing ||
-                      effective_case_state == FirstClassAttributeState::kNull
-                  ? std::to_string(trace_index)
-                  : trace.case_id;
-          case_projection = EventAttribute{
-              options.case_id_key, glue_value, AttributeKind::kString,
-              effective_case_state == FirstClassAttributeState::kNull ||
-                  effective_case_state == FirstClassAttributeState::kMissing};
-        }
-      } else {
-        case_projection = EventAttribute{
-            options.case_id_key, std::to_string(trace_index),
-            AttributeKind::kString,
-            effective_case_state != FirstClassAttributeState::kPresent};
-      }
-      case_projection->first_class_role = FirstClassAttributeRole::kCaseId;
-      case_projection->first_class_state = effective_case_state;
-      case_projection->first_class_source_key = case_source_key;
-      // Insert the grouping cell last so a prefixed trace alias can never
-      // overwrite the authoritative case glue field.
-      upsert(record.fields, std::move(*case_projection));
+      record.fields.reserve(record.fields.size() + case_cells.size());
+      for (const auto& cell : case_cells) record.fields.upsert_cell(cell);
       if (options.remove_null_fields) {
-        record.fields.erase(
-            std::remove_if(record.fields.begin(), record.fields.end(),
-                           [&](const auto& field) {
-                              return field.is_null &&
-                                     field.first_class_role !=
-                                         FirstClassAttributeRole::kCaseId;
-                            }),
-            record.fields.end());
+        erase_if(record.fields, [&](const auto& field) {
+          return field.is_null &&
+          field.first_class_role !=
+          FirstClassAttributeRole::kCaseId;
+          });
       }
       sink(std::move(record));
     }
@@ -1572,7 +1605,7 @@ LogConversionTable event_stream_to_table(
   table.rows.reserve(stream.events.size());
   for (const auto& record : stream.events) {
     poll();
-    std::vector<std::optional<EventAttribute>> row(table.columns.size());
+    EventTable::Row row(table.columns.size());
     for (const auto& field : record.fields) {
       if (!options.remove_null_fields || !field.is_null ||
           field.key == options.case_id_key)
@@ -1636,7 +1669,7 @@ LogConversionTable remove_null_cells(LogConversionTable table,
   table.validate();
   for (auto& row : table.rows) {
     for (auto& cell : row) {
-      if (cell && cell->is_null && cell->key != case_id_key) cell.reset();
+      if (const auto& read = std::as_const(cell); read && read->is_null && read->key != case_id_key) cell.reset();
     }
   }
   return table;
@@ -1671,7 +1704,7 @@ LogConversionTable event_log_to_table(const EventLog& log,
   // part's rows then move their cells to those columns.
   struct Part {
     std::vector<std::string> columns;
-    std::vector<std::vector<std::optional<EventAttribute>>> rows;
+    std::vector<EventTable::Row> rows;
   };
   constexpr std::size_t kTracesPerThread = 2048;
   const std::size_t events = log.event_count();
@@ -1696,15 +1729,16 @@ LogConversionTable event_log_to_table(const EventLog& log,
         for (std::size_t trace = begin; trace < end; ++trace) part_events += log.traces[trace].events.size();
         part->rows.reserve(part_events);
         for_each_log_record(log, part_options, [&](LogConversionRecord&& record) {
-          for (const auto& field : record.fields) {
+          for (const auto& field : std::as_const(record.fields)) {
             if (kept(field) && column_indexes.emplace(field.key, part->columns.size()).second)
               part->columns.push_back(field.key);
           }
-          std::vector<std::optional<EventAttribute>> row(part->columns.size());
-          for (auto& field : record.fields) {
+          EventTable::Row row(part->columns.size());
+          for (std::size_t at = 0; at < record.fields.size(); ++at) {
+            const auto& field = std::as_const(record.fields)[at];
             if (!kept(field)) continue;
-            const auto index = column_indexes.at(field.key);
-            row[index] = std::move(field);
+            auto& cell = row[column_indexes.at(field.key)];
+            cell = record.fields.take_cell(at);
           }
           part->rows.push_back(std::move(row));
         }, begin, end);
@@ -1727,7 +1761,7 @@ LogConversionTable event_log_to_table(const EventLog& log,
         table.rows.push_back(std::move(row));
         continue;
       }
-      std::vector<std::optional<EventAttribute>> placed(table.columns.size());
+      EventTable::Row placed(table.columns.size());
       for (std::size_t c = 0; c < row.size(); ++c) placed[moved[p][c]] = std::move(row[c]);
       table.rows.push_back(std::move(placed));
     }
@@ -1771,13 +1805,10 @@ ConvertedEventStream event_data_to_event_stream(
       auto stream = *data.stream();
       if (options.remove_null_fields) {
         for (auto& record : stream.events)
-          record.fields.erase(
-              std::remove_if(record.fields.begin(), record.fields.end(),
-                             [&](const auto& field) {
-                               return field.is_null &&
-                                      field.key != options.case_id_key;
-                             }),
-              record.fields.end());
+          erase_if(record.fields, [&](const auto& field) {
+          return field.is_null &&
+          field.key != options.case_id_key;
+          });
       }
       return stream;
     }
@@ -1850,7 +1881,7 @@ LazyEventTable event_data_to_lazy_table(const EventDataView& data,
                 auto row = input;
                 if (remove_null_fields) {
                   for (auto& cell : row) {
-                    if (cell && cell->is_null) cell.reset();
+                    if (cell && std::as_const(cell)->is_null) cell.reset();
                   }
                 }
                 if (consumer) consumer(row);
@@ -1911,7 +1942,7 @@ AttributedLogGraph event_log_to_attributed_graph(
           "log conversion: graph case id attribute is missing");
     const auto case_id = "CASE=" + case_identifier->value;
     const auto case_node = node(case_id, LogGraphNodeType::kCase,
-                                trace_fields(trace), AttributeKind::kString,
+                                trace_fields(trace).to_vector(), AttributeKind::kString,
                                 true);
     std::vector<std::size_t> event_nodes;
     event_nodes.reserve(trace.events.size());
@@ -1920,7 +1951,7 @@ AttributedLogGraph event_log_to_attributed_graph(
       const auto event_id =
           "EVENT=" + case_identifier->value + "_" + std::to_string(index);
       const auto event_node = node(event_id, LogGraphNodeType::kEvent,
-                                   event_fields(event),
+                                   event_fields(event).to_vector(),
                                    AttributeKind::kString, true);
       event_nodes.push_back(event_node);
       edge({event_node, case_node, LogGraphEdgeType::kBelongsTo, {}});

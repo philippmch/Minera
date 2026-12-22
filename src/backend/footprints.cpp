@@ -55,7 +55,7 @@ footprints_detail::DiscoveryParameters discovery_parameters(
 }
 
 const EventAttribute* find_attribute(
-    const std::vector<EventAttribute>& attributes, std::string_view key) {
+    AttributeView attributes, std::string_view key) {
   const auto found = std::find_if(
       attributes.begin(), attributes.end(), [&](const auto& attribute) {
         return attribute.key == key;

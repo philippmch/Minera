@@ -1017,6 +1017,47 @@ void replace_attribute(std::vector<EventAttribute>& attributes,
   if (existing == attributes.end()) attributes.push_back(std::move(attribute));
   else if (overwrite) *existing = std::move(attribute);
 }
+void replace_attribute(AttributeList& attributes, SharedCell attribute, bool overwrite = true) {
+  const auto existing = attributes.find(attribute.read().key);
+  if (existing == attributes.size()) attributes.push_back_cell(std::move(attribute));
+  else if (overwrite) attributes.set_cell(existing, std::move(attribute));
+}
+const EventAttribute& read_attribute(const EventAttribute& attribute) { return attribute; }
+const EventAttribute& read_attribute(const SharedCell& cell) { return cell.read(); }
+void add_attribute(std::vector<EventAttribute>& attributes, EventAttribute attribute) {
+  attributes.push_back(std::move(attribute));
+}
+void add_attribute(AttributeList& attributes, SharedCell attribute) {
+  attributes.push_back_cell(std::move(attribute));
+}
+void set_attribute(std::vector<EventAttribute>& attributes, std::size_t index, EventAttribute attribute) {
+  attributes[index] = std::move(attribute);
+}
+void set_attribute(AttributeList& attributes, std::size_t index, SharedCell attribute) {
+  attributes.set_cell(index, std::move(attribute));
+}
+
+// Hands out one shared cell for the attributes an XES repeats (round ML): a
+// table of the ones read last, by the hash of their key and text. A NaN keeps
+// a cell of its own (two of them are two Python objects), and so does an
+// attribute with children.
+class RepeatedAttributes {
+ public:
+  SharedCell get(EventAttribute attribute) {
+    const auto* number = std::get_if<double>(&attribute.typed_value);
+    if (!attribute.children.empty() || attribute.is_null || (number && std::isnan(*number)))
+      return SharedCell(std::move(attribute));
+    if (cells_.empty()) cells_.resize(kSlots);
+    const std::hash<std::string_view> hash;
+    auto& slot = cells_[(hash(attribute.value) ^ (hash(attribute.key) * 31)) % kSlots];
+    if (!slot || !(slot.read() == attribute)) slot = std::move(attribute);
+    return slot;
+  }
+
+ private:
+  static constexpr std::size_t kSlots = 16384;
+  std::vector<SharedCell> cells_;
+};
 
 // Key lookup for the attributes of the element being read.  A small element
 // is scanned linearly; once it holds many attributes a hash index takes over,
@@ -1028,21 +1069,21 @@ class AttributeSlots {
     indexed_ = 0;
   }
 
-  void replace(std::vector<EventAttribute>& attributes, EventAttribute attribute,
-               bool overwrite) {
+  template <class Attributes, class Attribute>
+  void replace(Attributes& attributes, Attribute attribute, bool overwrite) {
     constexpr std::size_t kLinearLimit = 16;
     if (attributes.size() < kLinearLimit && index_.empty()) {
       replace_attribute(attributes, std::move(attribute), overwrite);
       return;
     }
     for (; indexed_ < attributes.size(); ++indexed_)
-      index_.emplace(attributes[indexed_].key, indexed_);
-    const auto [found, inserted] = index_.emplace(attribute.key, attributes.size());
+      index_.emplace(std::as_const(attributes)[indexed_].key, indexed_);
+    const auto [found, inserted] = index_.emplace(read_attribute(attribute).key, attributes.size());
     if (inserted) {
-      attributes.push_back(std::move(attribute));
+      add_attribute(attributes, std::move(attribute));
       indexed_ = attributes.size();
     } else if (overwrite) {
-      attributes[found->second] = std::move(attribute);
+      set_attribute(attributes, found->second, std::move(attribute));
     }
   }
 
@@ -1411,6 +1452,7 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
   auto& log = parsed.log;
   bool saw_root = false;
   AttributeSlots event_slots;
+  RepeatedAttributes repeated;
   AttributeSlots trace_slots;
   AttributeSlots log_slots;
   const bool record_positions = options.variant != XesImportVariant::kRustXes;
@@ -1434,20 +1476,22 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
 
   // Removes the selected cell from the generic attributes and returns the
   // index it had, or kUnknownSourcePosition when nothing was removed.
-  const auto erase_selected = [](std::vector<EventAttribute>& attributes,
-                                 std::string_view key) -> std::uint32_t {
+  const auto erase_selected = [](auto& attributes, std::string_view key) -> std::uint32_t {
     if (key.empty()) return Event::kUnknownSourcePosition;
+    const auto& read = std::as_const(attributes);
     const auto found = std::find_if(
-        attributes.begin(), attributes.end(),
+        read.begin(), read.end(),
         [&](const auto& attribute) { return attribute.key == key; });
-    if (found == attributes.end() || !found->children.empty() || found->scalar_wrapper)
+    if (found == read.end() || !found->children.empty() || found->scalar_wrapper)
       return Event::kUnknownSourcePosition;
-    const auto index = static_cast<std::uint32_t>(found - attributes.begin());
+    const auto index = static_cast<std::uint32_t>(found - read.begin());
     attributes.erase(found);
     return index;
   };
 
-  const auto apply_event_attribute = [&](EventAttribute attribute) {
+  const auto apply_event_attribute = [&](EventAttribute read) {
+    SharedCell cell = options.share_cells ? repeated.get(std::move(read)) : SharedCell(std::move(read));
+    const auto& attribute = cell.read();
     const auto key = std::string_view(attribute.key);
     const auto set_first_class = [&](int rank, int& current_rank,
                                      std::string& target,
@@ -1461,7 +1505,7 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
       state = attribute.is_null ? FirstClassAttributeState::kNull
                                 : FirstClassAttributeState::kPresent;
       source_key = attribute.key;
-      metadata = attribute;
+      metadata = cell;
     };
     const auto activity_rank = selector_match_rank(
         key, options.activity_attribute);
@@ -1520,7 +1564,7 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
     if (attributes_to_read.empty() || attributes_to_read.contains(attribute.key) ||
         activity_rank != 0 || timestamp_rank != 0 || resource_rank != 0 ||
         lifecycle_rank != 0) {
-      event_slots.replace(current_event.attributes, std::move(attribute),
+      event_slots.replace(current_event.attributes, std::move(cell),
                           options.variant != XesImportVariant::kRustXes);
     }
   };
@@ -1537,11 +1581,8 @@ static XesDocumentParse parse_xes_document(std::string_view xml, const XesImport
     for (int role = 0; role < 4; ++role) {
       const auto& key = *keys[role];
       if (key.empty()) continue;
-      const auto found = std::find_if(
-          current_event.attributes.begin(), current_event.attributes.end(),
-          [&](const auto& attribute) { return attribute.key == key; });
-      if (found != current_event.attributes.end())
-        order[selected++] = {static_cast<std::size_t>(found - current_event.attributes.begin()), role};
+      const auto found = current_event.attributes.find(key);
+      if (found != current_event.attributes.size()) order[selected++] = {found, role};
     }
     std::sort(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(selected),
               [](const auto& left, const auto& right) { return left.first > right.first; });
@@ -2360,11 +2401,11 @@ static EventLog import_xes_impl(
           project(event, options.timestamp_attribute.empty() ? empty_event_name : options.timestamp_attribute, event.timestamp, event.timestamp_state, event.timestamp_source_key, event.timestamp_attribute);
           project(event, options.resource_attribute.empty() ? empty_event_name : options.resource_attribute, event.resource, event.resource_state, event.resource_source_key, event.resource_attribute);
           project(event, options.lifecycle_attribute.empty() ? empty_event_name : options.lifecycle_attribute, event.lifecycle, event.lifecycle_state, event.lifecycle_source_key, event.lifecycle_attribute);
-          std::erase_if(event.attributes, [&](const auto& attribute) {
-            return (event.activity_attribute && attribute.key == event.activity_attribute->key) ||
-                   (event.timestamp_attribute && attribute.key == event.timestamp_attribute->key) ||
-                   (event.resource_attribute && attribute.key == event.resource_attribute->key) ||
-                   (event.lifecycle_attribute && attribute.key == event.lifecycle_attribute->key);
+          erase_if(event.attributes, [&](const auto& attribute) {
+            return (event.activity_attribute && attribute.key == event.activity_attribute.read().key) ||
+                   (event.timestamp_attribute && attribute.key == event.timestamp_attribute.read().key) ||
+                   (event.resource_attribute && attribute.key == event.resource_attribute.read().key) ||
+                   (event.lifecycle_attribute && attribute.key == event.lifecycle_attribute.read().key);
           });
           auto& trace = converted.traces[position->second];
           copy_event_case_context(trace, event);
@@ -2403,12 +2444,12 @@ static EventLog import_xes_impl(
     }
     for (auto& trace : log.traces) {
       for (auto& event : trace.events) {
-        std::erase_if(event.attributes, [](const EventAttribute& value) {
+        erase_if(event.attributes, [](const EventAttribute& value) {
           return value.key.starts_with("case:");
         });
         for (auto* selected : {&event.activity_attribute, &event.timestamp_attribute,
                               &event.resource_attribute, &event.lifecycle_attribute})
-          if (*selected && (*selected)->key.starts_with("case:")) (*selected)->is_null = true;
+          if (*selected && selected->read().key.starts_with("case:")) (*selected)->is_null = true;
       }
     }
     // The public adapter materializes a table before rebuilding the EventLog;
@@ -2471,14 +2512,14 @@ static EventLog import_xes_impl(
       std::erase_if(trace.attributes, omitted);
       sync_projection(trace.case_id_attribute, trace.case_id, trace.case_id_state, trace.case_id_source_key);
       for (auto& event : trace.events) {
-        std::erase_if(event.attributes, omitted);
+        erase_if(event.attributes, omitted);
         sync_projection(event.activity_attribute, event.activity, event.activity_state, event.activity_source_key);
         sync_projection(event.timestamp_attribute, event.timestamp, event.timestamp_state, event.timestamp_source_key);
         sync_projection(event.resource_attribute, event.resource, event.resource_state, event.resource_source_key);
         sync_projection(event.lifecycle_attribute, event.lifecycle, event.lifecycle_state, event.lifecycle_source_key);
         if (!empty_event_name.empty()) {
-          for (auto& attribute : event.attributes)
-            if (attribute.key.empty()) attribute.key = empty_event_name;
+          event.attributes.change_where([](const EventAttribute& attribute) { return attribute.key.empty(); },
+                                        [&](EventAttribute& attribute) { attribute.key = empty_event_name; });
           const auto rename_selected = [&](auto& selected, auto& source) {
             if (selected && selected->key.empty()) {
               selected->key = empty_event_name;

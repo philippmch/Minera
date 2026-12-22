@@ -205,7 +205,7 @@ void case_and_attribute_mutations_overlay_only_changed_cells() {
     auto output = log;
     output.traces[0].case_id = "split-case";  // Event.case_id intentionally remains old.
     auto& event = output.traces[0].events[0];
-    std::erase_if(event.attributes, [](const auto& attribute) { return attribute.key == "extra"; });
+    minera::erase_if(event.attributes, [](const auto& attribute) { return attribute.key == "extra"; });
     event.attributes.push_back({"new-field", "new-value"});
     return output;
   };

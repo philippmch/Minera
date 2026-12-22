@@ -312,14 +312,11 @@ void set_label(Event& event, const std::string& key, const Token& label, bool mi
       default: break;
     }
   }
-  for (auto& existing : event.attributes) {
-    if (existing.key == key) {
-      // A label replaces the selected value, including its old typed payload.
-      existing = std::move(attribute);
-      return;
-    }
-  }
-  event.attributes.push_back(std::move(attribute));
+  // A label replaces the selected value, including its old typed payload.
+  if (const auto existing = event.attributes.find(key); existing < event.attributes.size())
+    event.attributes.set_cell(existing, std::move(attribute));
+  else
+    event.attributes.push_back(std::move(attribute));
 }
 
 // The labels pm4py reads from an upload's frame (round CR, observed

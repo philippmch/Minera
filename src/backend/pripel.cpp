@@ -387,7 +387,7 @@ PripelResult anonymize_pripel(const EventLog& source,
       else if (!out.resource.empty())
         out.resource = randomized(out.resource, "resource", (emitted + 1) * 1009 + ei + 31);
       std::vector<EventAttribute> attrs;
-      for (auto attr : out.attributes) {
+      for (auto attr : std::as_const(out.attributes)) {
         if (blocked(attr.key, deny)) continue;
         if (attr.is_null) {
           attrs.push_back(std::move(attr));

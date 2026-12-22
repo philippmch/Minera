@@ -88,7 +88,7 @@ void collect_keys(const EventAttribute& attribute, MarkerKeySet& keys) {
   for (const auto& child : attribute.children) collect_keys(child, keys);
 }
 
-void collect_attributes(const std::vector<EventAttribute>& attributes,
+void collect_attributes(AttributeView attributes,
                         MarkerKeySet& keys) {
   for (const auto& attribute : attributes) collect_keys(attribute, keys);
 }
@@ -280,7 +280,7 @@ std::optional<std::size_t> remove_marker(Event& event, const std::string& key,
                                         std::size_t bound) {
   std::optional<std::size_t> ordinal;
   std::size_t matches = 0;
-  for (const auto& attribute : event.attributes) {
+  for (const auto& attribute : std::as_const(event.attributes)) {
     if (attribute.key != key) continue;
     ++matches;
     const auto* value = std::get_if<std::uint64_t>(&attribute.typed_value);
@@ -292,8 +292,8 @@ std::optional<std::size_t> remove_marker(Event& event, const std::string& key,
         attribute.first_class_role == FirstClassAttributeRole::kNone)
       ordinal = static_cast<std::size_t>(*value);
   }
-  std::erase_if(event.attributes,
-                [&](const auto& attribute) { return attribute.key == key; });
+  erase_if(event.attributes,
+           [&](const auto& attribute) { return attribute.key == key; });
   return matches == 1 ? ordinal : std::nullopt;
 }
 
@@ -311,13 +311,15 @@ EventStream selected_stream(const EventTable& table,
   CancellationCheck poll(options.cancelled, "event data conversion was cancelled", 4096);
   // to_dict("records") of a str column gives its missing cells back as float
   // NaN (round JD: mark_xes_text_column_nans' null "NaN" float cells).
-  for (auto& record : stream.events) {
-    for (auto& field : record.fields) {
-      if (!field.is_null || field.kind != AttributeKind::kFloat || field.value != "NaN") continue;
-      field.is_null = false;
-      field.typed_value = std::numeric_limits<double>::quiet_NaN();
-    }
-  }
+  for (auto& record : stream.events)
+    record.fields.change_where(
+        [](const EventAttribute& field) {
+          return field.is_null && field.kind == AttributeKind::kFloat && field.value == "NaN";
+        },
+        [](EventAttribute& field) {
+          field.is_null = false;
+          field.typed_value = std::numeric_limits<double>::quiet_NaN();
+        });
   const std::array<std::pair<FirstClassAttributeRole, const std::string*>, 5> roles{{
       {FirstClassAttributeRole::kCaseId, &selectors.case_id_key},
       {FirstClassAttributeRole::kActivity, &selectors.activity_key},
@@ -326,7 +328,14 @@ EventStream selected_stream(const EventTable& table,
       {FirstClassAttributeRole::kLifecycle, &selectors.lifecycle_key}}};
   for (auto& record : stream.events) {
     poll();
-    for (auto& field : record.fields) {
+    // A cell without a role that no selector names keeps its state.
+    const auto selected = [&](const EventAttribute& field) {
+      return field.first_class_role != FirstClassAttributeRole::kNone ||
+             field.first_class_state != FirstClassAttributeState::kMissing ||
+             !field.first_class_source_key.empty() ||
+             std::any_of(roles.begin(), roles.end(), [&](const auto& role) { return field.key == *role.second; });
+    };
+    record.fields.change_where(selected, [&](EventAttribute& field) {
       const auto source_role = field.first_class_role;
       const auto source_state = field.first_class_state;
       const auto source_key = field.first_class_source_key;
@@ -345,7 +354,7 @@ EventStream selected_stream(const EventTable& table,
         field.first_class_source_key = source_role == role ? source_key.str() : *key;
         break;
       }
-    }
+    });
   }
   return stream;
 }
@@ -360,10 +369,10 @@ EventStream canonical_stream(const EventLog& log,
   std::size_t encounter = 0;
   for (const auto& trace : log.traces) {
     for (std::size_t event = 0; event < trace.events.size(); ++event) {
-      for (auto& field : stream.events.at(encounter).fields)
-        if (field.first_class_role == FirstClassAttributeRole::kCaseId &&
-            trace.case_id_state != FirstClassAttributeState::kPresent &&
-            trace.case_id.empty()) field.value.clear();
+      if (trace.case_id_state != FirstClassAttributeState::kPresent && trace.case_id.empty())
+        stream.events.at(encounter).fields.change_where(
+            [](const EventAttribute& field) { return field.first_class_role == FirstClassAttributeRole::kCaseId; },
+            [](EventAttribute& field) { field.value.clear(); });
       ++encounter;
     }
   }
@@ -480,7 +489,7 @@ bool same_cell(const EventAttribute& left, const EventAttribute& right) {
   return left == right && equal_attribute(left, right);
 }
 
-bool same_cells(const std::vector<EventAttribute>& left, const std::vector<EventAttribute>& right) {
+bool same_cells(AttributeView left, AttributeView right) {
   if (left.size() != right.size()) return false;
   for (std::size_t index = 0; index < left.size(); ++index)
     if (!same_cell(left[index], right[index])) return false;
@@ -766,9 +775,9 @@ std::string attribute_state_json(const EventAttribute& value) {
   return result + "]}";
 }
 
-std::string attributes_json(const std::vector<EventAttribute>& attributes) {
+std::string attributes_json(AttributeView attributes) {
   EventTable carrier;
-  carrier.attributes = attributes;
+  carrier.attributes = attributes.to_vector();
   std::string result = "{\"carrier\":";
   try {
     result += serialize_event_table_input_json(carrier);
@@ -787,7 +796,7 @@ std::string attributes_json(const std::vector<EventAttribute>& attributes) {
 }
 
 std::string optional_attribute_json(const std::optional<EventAttribute>& attribute) {
-  return attribute ? attributes_json({*attribute}) : "null";
+  return attribute ? attributes_json(std::vector<EventAttribute>{*attribute}) : "null";
 }
 
 std::string metadata_json(const EventDataMetadata& metadata) {

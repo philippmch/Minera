@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <atomic>
@@ -10,6 +12,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1171,6 +1174,418 @@ struct EventAttribute {
   }
 };
 
+// The writing accessors of SharedCell and AttributeList. Defining
+// MINERA_AUDIT_SHARED_CELLS deletes them, so that a compile lists every place
+// that writes (or reads through a non-const cell, which may copy the value).
+#ifdef MINERA_AUDIT_SHARED_CELLS
+#define MINERA_SHARED_CELL_WRITE(...) = delete;
+#else
+#define MINERA_SHARED_CELL_WRITE(...) __VA_ARGS__
+#endif
+
+// One cell of a table row or attribute of an event, shared until it is changed
+// (round ML). A cell is 128 bytes, and a log's columns mostly repeat a few
+// values: a table's row and the event read from it held each cell twice, every
+// copy of the log once more (1.6 million purchase order events with ten
+// further columns needed 14 GB, 4 GB without the columns). A cell is now one
+// pointer to its value, which the row, the event, the log's copies and other
+// rows with the same value share; the value is copied when one of them is
+// changed through its own cell. Reads and writes like
+// std::optional<EventAttribute> and binds to `const std::optional<
+// EventAttribute>&` without a copy.
+//
+// Reading through a non-const cell copies a shared value first. Read through a
+// const one (std::as_const) where the cell may be shared, and always where
+// several threads read the same cell. A reference or pointer is to the value,
+// not the cell: it does not follow a later assignment, and ends with the
+// value's last holder.
+class SharedCell {
+ public:
+  using value_type = EventAttribute;
+  SharedCell() noexcept = default;
+  SharedCell(std::nullopt_t) noexcept {}  // NOLINT: implicit like std::optional
+  SharedCell(const EventAttribute& value) : body_(new Body(value)) {}        // NOLINT
+  SharedCell(EventAttribute&& value) : body_(new Body(std::move(value))) {}  // NOLINT
+  SharedCell(const std::optional<EventAttribute>& value) : body_(value ? new Body(*value) : nullptr) {}  // NOLINT
+  SharedCell(std::optional<EventAttribute>&& value)  // NOLINT
+      : body_(value ? new Body(std::move(*value)) : nullptr) {}
+  SharedCell(const SharedCell& other) noexcept : body_(other.body_) { retain(); }
+  SharedCell(SharedCell&& other) noexcept : body_(std::exchange(other.body_, nullptr)) {}
+  ~SharedCell() { release(); }
+
+  SharedCell& operator=(const SharedCell& other) noexcept {
+    if (body_ != other.body_) {
+      release();
+      body_ = other.body_;
+      retain();
+    }
+    return *this;
+  }
+  SharedCell& operator=(SharedCell&& other) noexcept {
+    if (this != &other) {
+      release();
+      body_ = std::exchange(other.body_, nullptr);
+    }
+    return *this;
+  }
+  SharedCell& operator=(std::nullopt_t) noexcept {
+    reset();
+    return *this;
+  }
+  SharedCell& operator=(const EventAttribute& value) { return *this = SharedCell(value); }
+  SharedCell& operator=(EventAttribute&& value) { return *this = SharedCell(std::move(value)); }
+  SharedCell& operator=(const std::optional<EventAttribute>& value) { return *this = SharedCell(value); }
+  SharedCell& operator=(std::optional<EventAttribute>&& value) { return *this = SharedCell(std::move(value)); }
+
+  template <class... Args>
+  EventAttribute& emplace(Args&&... args) {
+    *this = SharedCell(EventAttribute{std::forward<Args>(args)...});
+    return *body_->value;
+  }
+  void reset() noexcept {
+    release();
+    body_ = nullptr;
+  }
+  void swap(SharedCell& other) noexcept { std::swap(body_, other.body_); }
+  friend void swap(SharedCell& left, SharedCell& right) noexcept { left.swap(right); }
+
+  [[nodiscard]] bool has_value() const noexcept { return body_ != nullptr; }
+  explicit operator bool() const noexcept { return body_ != nullptr; }
+
+  const EventAttribute& operator*() const noexcept { return *body_->value; }
+  // The value for reading, also of a cell that is not const: copies nothing.
+  [[nodiscard]] const EventAttribute& read() const noexcept { return *body_->value; }
+  const EventAttribute* operator->() const noexcept { return &*body_->value; }
+  EventAttribute& operator*() MINERA_SHARED_CELL_WRITE({ return own(); })
+  EventAttribute* operator->() MINERA_SHARED_CELL_WRITE({ return &own(); })
+  const EventAttribute& value() const {
+    if (!body_) throw std::bad_optional_access();
+    return *body_->value;
+  }
+  EventAttribute& value() MINERA_SHARED_CELL_WRITE({
+    if (!body_) throw std::bad_optional_access();
+    return own();
+  })
+  // The value out of a cell that is no longer needed: moved when it is the
+  // only holder, copied otherwise.
+  [[nodiscard]] EventAttribute take() {
+    if (!body_) throw std::bad_optional_access();
+    EventAttribute out = sole() ? std::move(*body_->value) : *body_->value;
+    reset();
+    return out;
+  }
+  // The value for writing: its own copy first when other cells share it.
+  EventAttribute& own() {
+    if (!sole()) *this = SharedCell(*body_->value);
+    return *body_->value;
+  }
+  template <class U>
+  EventAttribute value_or(U&& fallback) const {
+    return body_ ? *body_->value : static_cast<EventAttribute>(std::forward<U>(fallback));
+  }
+
+  [[nodiscard]] const std::optional<EventAttribute>& as_optional() const noexcept {
+    static const std::optional<EventAttribute> none;
+    return body_ ? body_->value : none;
+  }
+  operator const std::optional<EventAttribute>&() const noexcept { return as_optional(); }  // NOLINT
+
+  // Whether both hold the same value in memory (or none): equal without a look.
+  [[nodiscard]] bool shares(const SharedCell& other) const noexcept { return body_ == other.body_; }
+  // Whether another cell holds the value too.
+  [[nodiscard]] bool shared() const noexcept { return body_ && !sole(); }
+  friend bool operator==(const SharedCell& left, const SharedCell& right) {
+    return left.body_ == right.body_ || left.as_optional() == right.as_optional();
+  }
+  friend bool operator==(const SharedCell& left, const std::optional<EventAttribute>& right) {
+    return left.as_optional() == right;
+  }
+  friend bool operator==(const SharedCell& left, const EventAttribute& right) { return left.as_optional() == right; }
+  friend bool operator==(const SharedCell& left, std::nullopt_t) noexcept { return !left.body_; }
+
+ private:
+  struct Body {
+    explicit Body(const EventAttribute& item) : value(item) {}
+    explicit Body(EventAttribute&& item) : value(std::move(item)) {}
+    std::atomic<std::uint32_t> holders{1};
+    std::optional<EventAttribute> value;  // always set; an optional for as_optional()
+  };
+  [[nodiscard]] bool sole() const noexcept { return body_->holders.load(std::memory_order_acquire) == 1; }
+  void retain() const noexcept {
+    if (body_) body_->holders.fetch_add(1, std::memory_order_relaxed);
+  }
+  void release() noexcept {
+    if (body_ && body_->holders.fetch_sub(1, std::memory_order_acq_rel) == 1) delete body_;
+  }
+  Body* body_ = nullptr;
+};
+
+// The attributes of an event, in input order: a list of SharedCells that reads
+// and writes like std::vector<EventAttribute> (its iterators and [] give the
+// attribute). Copying the list shares every value. As with SharedCell, reading
+// through a non-const list copies the shared values it touches.
+class AttributeList {
+  template <bool Const>
+  class Iterator {
+    using Cell = std::conditional_t<Const, const SharedCell, SharedCell>;
+
+   public:
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = EventAttribute;
+    using difference_type = std::ptrdiff_t;
+    using reference = std::conditional_t<Const, const EventAttribute&, EventAttribute&>;
+    using pointer = std::conditional_t<Const, const EventAttribute*, EventAttribute*>;
+    Iterator() noexcept = default;
+    explicit Iterator(Cell* cell) noexcept : cell_(cell) {}
+    template <bool Other>
+      requires(Const && !Other)
+    Iterator(const Iterator<Other>& other) noexcept : cell_(other.cell()) {}  // NOLINT: as a vector's
+    reference operator*() const { return **cell_; }
+    pointer operator->() const { return &**cell_; }
+    reference operator[](difference_type offset) const { return *cell_[offset]; }
+    Iterator& operator++() noexcept { ++cell_; return *this; }
+    Iterator& operator--() noexcept { --cell_; return *this; }
+    Iterator operator++(int) noexcept { return Iterator(cell_++); }
+    Iterator operator--(int) noexcept { return Iterator(cell_--); }
+    Iterator& operator+=(difference_type offset) noexcept { cell_ += offset; return *this; }
+    Iterator& operator-=(difference_type offset) noexcept { cell_ -= offset; return *this; }
+    friend Iterator operator+(Iterator at, difference_type offset) noexcept { return at += offset; }
+    friend Iterator operator+(difference_type offset, Iterator at) noexcept { return at += offset; }
+    friend Iterator operator-(Iterator at, difference_type offset) noexcept { return at -= offset; }
+    friend difference_type operator-(const Iterator& left, const Iterator& right) noexcept { return left.cell_ - right.cell_; }
+    friend bool operator==(const Iterator& left, const Iterator& right) noexcept { return left.cell_ == right.cell_; }
+    friend auto operator<=>(const Iterator& left, const Iterator& right) noexcept { return left.cell_ <=> right.cell_; }
+    // The cell itself, to share or move it whole.
+    [[nodiscard]] Cell* cell() const noexcept { return cell_; }
+
+   private:
+    Cell* cell_ = nullptr;
+  };
+
+ public:
+  using value_type = EventAttribute;
+  using size_type = std::size_t;
+  using difference_type = std::ptrdiff_t;
+  using reference = EventAttribute&;
+  using const_reference = const EventAttribute&;
+  using iterator = Iterator<false>;
+  using const_iterator = Iterator<true>;
+  using reverse_iterator = std::reverse_iterator<iterator>;
+  using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+
+  AttributeList() noexcept = default;
+  AttributeList(const std::vector<EventAttribute>& items) : cells_(items.begin(), items.end()) {}  // NOLINT
+  AttributeList(std::vector<EventAttribute>&& items)  // NOLINT
+      : cells_(std::make_move_iterator(items.begin()), std::make_move_iterator(items.end())) {}
+  AttributeList(std::initializer_list<EventAttribute> items) : cells_(items.begin(), items.end()) {}
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  AttributeList(It first, It last) {
+    for (; first != last; ++first) push_back(*first);
+  }
+
+  // A plain vector of the attributes, each copied.
+  [[nodiscard]] std::vector<EventAttribute> to_vector() const { return {begin(), end()}; }
+
+  // The cells behind the attributes: to add a table row's cell without a copy.
+  [[nodiscard]] const std::vector<SharedCell>& cells() const noexcept { return cells_; }
+  void push_back_cell(const SharedCell& cell) { cells_.push_back(cell); }
+  void push_back_cell(SharedCell&& cell) { cells_.push_back(std::move(cell)); }
+  void set_cell(size_type index, SharedCell cell) { cells_[index] = std::move(cell); }
+  [[nodiscard]] SharedCell take_cell(size_type index) { return std::move(cells_[index]); }
+
+  [[nodiscard]] bool empty() const noexcept { return cells_.empty(); }
+  [[nodiscard]] size_type size() const noexcept { return cells_.size(); }
+  [[nodiscard]] size_type capacity() const noexcept { return cells_.capacity(); }
+  void reserve(size_type count) { cells_.reserve(count); }
+  void shrink_to_fit() { cells_.shrink_to_fit(); }
+  void clear() noexcept { cells_.clear(); }
+
+  iterator begin() MINERA_SHARED_CELL_WRITE({ return iterator(cells_.data()); })
+  iterator end() MINERA_SHARED_CELL_WRITE({ return iterator(cells_.data() + cells_.size()); })
+  const_iterator begin() const noexcept { return const_iterator(cells_.data()); }
+  const_iterator end() const noexcept { return const_iterator(cells_.data() + cells_.size()); }
+  const_iterator cbegin() const noexcept { return begin(); }
+  const_iterator cend() const noexcept { return end(); }
+  reverse_iterator rbegin() MINERA_SHARED_CELL_WRITE({ return reverse_iterator(end()); })
+  reverse_iterator rend() MINERA_SHARED_CELL_WRITE({ return reverse_iterator(begin()); })
+  const_reverse_iterator rbegin() const noexcept { return const_reverse_iterator(end()); }
+  const_reverse_iterator rend() const noexcept { return const_reverse_iterator(begin()); }
+
+  EventAttribute& operator[](size_type index) MINERA_SHARED_CELL_WRITE({ return *cells_[index]; })
+  const EventAttribute& operator[](size_type index) const { return *cells_[index]; }
+  EventAttribute& at(size_type index) MINERA_SHARED_CELL_WRITE({ return *cells_.at(index); })
+  const EventAttribute& at(size_type index) const { return *cells_.at(index); }
+  EventAttribute& front() MINERA_SHARED_CELL_WRITE({ return *cells_.front(); })
+  const EventAttribute& front() const { return *cells_.front(); }
+  EventAttribute& back() MINERA_SHARED_CELL_WRITE({ return *cells_.back(); })
+  const EventAttribute& back() const { return *cells_.back(); }
+
+  // The position of the first attribute of that key, or size(): a look that
+  // copies nothing, for a list about to be changed.
+  [[nodiscard]] size_type find(std::string_view key) const {
+    size_type at = 0;
+    while (at < cells_.size() && std::as_const(cells_[at])->key != key) ++at;
+    return at;
+  }
+  // Sets the attribute of the item's key, or adds it.
+  void upsert(EventAttribute item) {
+    const auto at = find(std::string_view(item.key));
+    if (at == cells_.size()) cells_.emplace_back(std::move(item));
+    else cells_[at] = std::move(item);
+  }
+
+  // As upsert, sharing the cell.
+  void upsert_cell(SharedCell cell) {
+    const auto at = find(std::string_view(cell.read().key));
+    if (at == cells_.size()) cells_.push_back(std::move(cell));
+    else cells_[at] = std::move(cell);
+  }
+
+  // Calls change(attribute) for each attribute that where(attribute) picks;
+  // the others stay shared.
+  template <class Where, class Change>
+  void change_where(Where where, Change change) {
+    for (auto& cell : cells_)
+      if (where(*std::as_const(cell))) change(cell.own());
+  }
+
+  void push_back(const EventAttribute& item) { cells_.emplace_back(item); }
+  void push_back(EventAttribute&& item) { cells_.emplace_back(std::move(item)); }
+  template <class... Args>
+  EventAttribute& emplace_back(Args&&... args) {
+    return cells_.emplace_back(EventAttribute{std::forward<Args>(args)...}).own();
+  }
+  void pop_back() { cells_.pop_back(); }
+  void resize(size_type count) {
+    const auto before = cells_.size();
+    cells_.resize(count);
+    for (auto i = before; i < count; ++i) cells_[i] = EventAttribute{};
+  }
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  void assign(It first, It last) {
+    *this = AttributeList(first, last);
+  }
+
+  iterator insert(const_iterator at, const EventAttribute& item) { return emplace_cell(at, SharedCell(item)); }
+  iterator insert(const_iterator at, EventAttribute&& item) { return emplace_cell(at, SharedCell(std::move(item))); }
+  template <class It>
+    requires(!std::is_integral_v<It>)
+  iterator insert(const_iterator at, It first, It last) {
+    AttributeList added(first, last);
+    const auto offset = at - cbegin();
+    cells_.insert(cells_.begin() + offset, std::make_move_iterator(added.cells_.begin()),
+                  std::make_move_iterator(added.cells_.end()));
+    return iterator(cells_.data() + offset);
+  }
+  iterator erase(const_iterator at) { return erase(at, at + 1); }
+  iterator erase(const_iterator first, const_iterator last) {
+    const auto offset = first - cbegin();
+    cells_.erase(cells_.begin() + offset, cells_.begin() + (last - cbegin()));
+    return iterator(cells_.data() + offset);
+  }
+  void swap(AttributeList& other) noexcept { cells_.swap(other.cells_); }
+  friend void swap(AttributeList& left, AttributeList& right) noexcept { left.swap(right); }
+
+  friend bool operator==(const AttributeList& left, const AttributeList& right) { return left.cells_ == right.cells_; }
+  friend bool operator==(const AttributeList& left, const std::vector<EventAttribute>& right) {
+    return std::equal(left.begin(), left.end(), right.begin(), right.end());
+  }
+
+ private:
+  iterator emplace_cell(const_iterator at, SharedCell cell) {
+    const auto offset = at - cbegin();
+    cells_.insert(cells_.begin() + offset, std::move(cell));
+    return iterator(cells_.data() + offset);
+  }
+  std::vector<SharedCell> cells_;
+};
+
+// Reads the attributes of an event, a case or a log alike: a vector of them or
+// an AttributeList, looked at without a copy (pass it by value). It must not
+// outlive the list.
+class AttributeView {
+ public:
+  class const_iterator {
+   public:
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = EventAttribute;
+    using difference_type = std::ptrdiff_t;
+    using reference = const EventAttribute&;
+    using pointer = const EventAttribute*;
+    const_iterator() noexcept = default;
+    const_iterator(const AttributeView& view, difference_type at) noexcept
+        : flat_(view.flat_), cells_(view.cells_), at_(at) {}
+    reference operator*() const noexcept { return cells_ ? *cells_[at_] : flat_[at_]; }
+    pointer operator->() const noexcept { return &**this; }
+    reference operator[](difference_type offset) const noexcept { return *(*this + offset); }
+    const_iterator& operator++() noexcept { ++at_; return *this; }
+    const_iterator& operator--() noexcept { --at_; return *this; }
+    const_iterator operator++(int) noexcept { auto before = *this; ++at_; return before; }
+    const_iterator operator--(int) noexcept { auto before = *this; --at_; return before; }
+    const_iterator& operator+=(difference_type offset) noexcept { at_ += offset; return *this; }
+    const_iterator& operator-=(difference_type offset) noexcept { at_ -= offset; return *this; }
+    friend const_iterator operator+(const_iterator at, difference_type offset) noexcept { return at += offset; }
+    friend const_iterator operator+(difference_type offset, const_iterator at) noexcept { return at += offset; }
+    friend const_iterator operator-(const_iterator at, difference_type offset) noexcept { return at -= offset; }
+    friend difference_type operator-(const const_iterator& left, const const_iterator& right) noexcept { return left.at_ - right.at_; }
+    friend bool operator==(const const_iterator& left, const const_iterator& right) noexcept { return left.at_ == right.at_; }
+    friend auto operator<=>(const const_iterator& left, const const_iterator& right) noexcept { return left.at_ <=> right.at_; }
+
+   private:
+    const EventAttribute* flat_ = nullptr;
+    const SharedCell* cells_ = nullptr;
+    difference_type at_ = 0;
+  };
+  using iterator = const_iterator;
+  using value_type = EventAttribute;
+
+  AttributeView(const std::vector<EventAttribute>& items) noexcept  // NOLINT: implicit by design
+      : flat_(items.data()), size_(items.size()) {}
+  AttributeView(const HeapVector<EventAttribute>& items) noexcept : AttributeView(items.get()) {}  // NOLINT
+  AttributeView(const AttributeList& items) noexcept  // NOLINT
+      : cells_(items.cells().data()), size_(items.size()) {}
+  // An event's case_row_attributes (CaseRowCells, below).
+  template <class Cells>
+    requires requires(const Cells& items) {
+      { items.cells() } -> std::same_as<const std::vector<EventAttribute>&>;
+    }
+  AttributeView(const Cells& items) noexcept : AttributeView(items.cells()) {}  // NOLINT
+
+  // A plain vector of the attributes, each copied.
+  [[nodiscard]] std::vector<EventAttribute> to_vector() const { return {begin(), end()}; }
+
+  [[nodiscard]] const_iterator begin() const noexcept { return {*this, 0}; }
+  [[nodiscard]] const_iterator end() const noexcept { return {*this, static_cast<std::ptrdiff_t>(size_)}; }
+  [[nodiscard]] auto rbegin() const noexcept { return std::reverse_iterator(end()); }
+  [[nodiscard]] auto rend() const noexcept { return std::reverse_iterator(begin()); }
+  [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
+  [[nodiscard]] std::size_t size() const noexcept { return size_; }
+  const EventAttribute& operator[](std::size_t index) const noexcept { return begin()[static_cast<std::ptrdiff_t>(index)]; }
+  const EventAttribute& front() const noexcept { return (*this)[0]; }
+  const EventAttribute& back() const noexcept { return (*this)[size_ - 1]; }
+
+ private:
+  const EventAttribute* flat_ = nullptr;
+  const SharedCell* cells_ = nullptr;
+  std::size_t size_ = 0;
+};
+
+// std::erase_if's counterpart: a value left out is not copied first.
+template <class Predicate>
+std::size_t erase_if(AttributeList& list, Predicate predicate) {
+  std::size_t kept = 0;
+  const auto size = list.size();
+  for (std::size_t at = 0; at < size; ++at) {
+    if (predicate(std::as_const(list)[at])) continue;
+    if (kept != at) list.set_cell(kept, list.take_cell(at));
+    ++kept;
+  }
+  while (list.size() > kept) list.pop_back();
+  return size - kept;
+}
+
 // A scalar cell with its native value: what `EventAttribute{key, value, kind,
 // is_null, typed_value}` built before round LW moved the one-byte fields
 // ahead of typed_value.
@@ -1357,7 +1772,7 @@ struct Event {
   std::string timestamp;
   std::string resource;  // who performed the activity; empty when unknown
   std::size_t input_order = 0;
-  std::vector<EventAttribute> attributes;  // in input order
+  AttributeList attributes;  // in input order
   // XES lifecycle:transition ("start", "complete", …); empty when the log
   // records atomic events. Kept last so aggregate initializers without it
   // stay valid.
@@ -1384,10 +1799,12 @@ struct Event {
   // date, id, or boolean attribute, and this metadata is what lets flat
   // adapters and XES export preserve that parent type and its nested
   // children without changing the long-standing string fields.
-  HeapOptional<EventAttribute> activity_attribute;
-  HeapOptional<EventAttribute> timestamp_attribute;
-  HeapOptional<EventAttribute> resource_attribute;
-  HeapOptional<EventAttribute> lifecycle_attribute;
+  // Round ML: SharedCells, one pointer each as in round LO, so that the events
+  // of a log (and its copies) that name one step hold its cell once.
+  SharedCell activity_attribute;
+  SharedCell timestamp_attribute;
+  SharedCell resource_attribute;
+  SharedCell lifecycle_attribute;
 
   // Source document positions of the selected activity, timestamp, resource
   // and lifecycle cells (in that order) among the event's attributes before

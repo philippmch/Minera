@@ -4,12 +4,22 @@ import { csvHeaderNames } from "../src/app-logic";
 
 const csv = (name: string, lines: string[]) => new File([lines.join("\n") + "\n"], name, { type: "text/csv" });
 
-// The server's plan (src/backend/tools/mine_limits.hpp, scan_csv_mine_size + bytes_for), for comparison.
+// The server's plan (src/backend/tools/mine_limits.hpp, scan_csv_mine_size + bytes_for), for comparison: 32 bytes a cell,
+// 384 (and 3 a byte past 32) for a text that is new in its column, outside the four selected ones (round ML).
 function serverPlan(text: string, delimiter = ","): { events: number; bytes: number } {
+  const seen: Array<Set<string>> = [];
+  let stored = 0, storedText = 0, begin = 0;
   let columns = 0, events = 0, filledCells = 0, headerEnd = text.length, headerDone = false;
   let field = 0, rowFilled = 0, rowHasText = false, fieldFilled = false;
   let state: "start" | "plain" | "quoted" | "quoteInQuoted" = "start";
-  const endField = () => { if (fieldFilled) rowFilled += 1; fieldFilled = false; };
+  const endField = () => {
+    const cell = bytes.slice(begin, i), key = new TextDecoder().decode(cell);
+    if (fieldFilled) rowFilled += 1;
+    if (headerDone && fieldFilled && field >= 4 && !(seen[field] ??= new Set()).has(key)) {
+      seen[field].add(key); stored += 1; storedText += Math.max(0, cell.length - 32);
+    }
+    begin = i + 1; fieldFilled = false;
+  };
   const bytes = new TextEncoder().encode(text);
   let i = 0;
   const endRow = () => {
@@ -33,10 +43,9 @@ function serverPlan(text: string, delimiter = ","): { events: number; bytes: num
   const textBytes = bytes.length - headerEnd;
   const filled = Math.ceil(filledCells / events);
   const extra = Math.max(0, filled - 4);
-  let perEvent = 512 * extra;
-  if (columns * events > filledCells) perEvent += Math.ceil(192 * (columns * events - filledCells) / events);
+  let perEvent = 32 * Math.max(0, columns - 4) + Math.ceil((384 * stored + 3 * storedText) / events);
   const row = Math.floor(textBytes / events), covered = 96 + 48 * extra;
-  if (row > covered) perEvent += 6 * (row - covered);
+  if (row > covered) perEvent += 4 * (row - covered);
   return { events, bytes: events * (4608 + perEvent) };
 }
 
@@ -111,8 +120,8 @@ describe("round LM-C31: a wide table opened alone keeps the columns that fit", (
     const table = tableColumns(text, ",", roleColumns({ caseColumn: "case_id", activityColumn: "activity", timestampColumn: "timestamp", resourceColumn: "user" }, names), false)!;
     const whole = serverPlan(text);
     const base = whole.bytes - whole.events * (columnBytesPerEvent(table, new Set(names.map((_, index) => index))) - columnBytesPerEvent(table, new Set([0, 1, 2, 3])));
-    // Room for about three short columns.
-    const budget = Math.round((base + whole.events * 3 * 660) / 0.95);
+    // Room for three short columns whose values repeat, not for a number of its own on every row.
+    const budget = Math.round((base + whole.events * 400) / 0.95);
     const fit = columnsFit(table, { events: whole.events, bytes: whole.bytes, budgetBytes: budget, limit: "mine_memory_budget" })!;
     expect(fit.base).toBe(base);
     expect([...fit.initial].map(index => names[index]).sort()).toEqual(["amount", "posting_date", "region"]);
@@ -175,8 +184,10 @@ describe("round LM-C31: a JSON export read once", () => {
 });
 
 // The server's plan of an XES log (mine_limits.hpp XesMineScanner): its events, the keys an event carries on average
-// (its own and its trace's, rounded up; round LM-C32), each 512 bytes, and the value text of its events.
+// (its own and its trace's, rounded up; round LM-C32), 32 bytes each, 384 for a value that is new, and the value text of its events.
 function serverXesPlan(text: string): { events: number; bytes: number } {
+  const seen = new Set<string>(), selected = ["concept:name", "time:timestamp", "org:resource", "lifecycle:transition"];
+  let stored = 0, storedText = 0;
   let events = 0, keys = 0, textBytes = 0, inEvent = false, inTrace = false, traceKeys = 0, traceEvents = 0;
   for (const match of text.matchAll(/<[^>]*>/g)) {
     const tag = match[0];
@@ -188,12 +199,16 @@ function serverXesPlan(text: string): { events: number; bytes: number } {
       if (/key=/.test(tag)) { if (inEvent) keys += 1; else traceKeys += 1; }
       const value = /value=(["'])([\s\S]*?)\1/.exec(tag);
       if (inEvent && value) textBytes += new TextEncoder().encode(value[2]).length;
+      const key = /key="([^"]*)"/.exec(tag)?.[1] ?? "", cell = `${key}\n${value?.[2]}`;
+      if (inEvent ? selected.includes(key) || seen.has(cell) : false) continue;
+      if (inEvent) seen.add(cell);
+      stored += 1; storedText += Math.max(0, new TextEncoder().encode(value?.[2] ?? "").length - 32);
     }
   }
   const extra = Math.max(0, Math.ceil(keys / events) - 4);
-  let perEvent = 512 * extra;
+  let perEvent = 32 * extra + Math.ceil((384 * stored + 3 * storedText) / events);
   const row = Math.floor(textBytes / events), covered = 96 + 48 * extra;
-  if (row > covered) perEvent += 6 * (row - covered);
+  if (row > covered) perEvent += 4 * (row - covered);
   return { events, bytes: events * (4608 + perEvent) };
 }
 

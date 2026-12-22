@@ -409,14 +409,11 @@ EventAttribute projected_activity_attribute(const EventAttribute& source,
   return result;
 }
 
-void replace_selected_attribute(std::vector<EventAttribute>& attributes,
+template <class Attributes>
+void replace_selected_attribute(Attributes& attributes,
                                 const EventAttribute& selected) {
-  attributes.erase(
-      std::remove_if(attributes.begin(), attributes.end(),
-                     [&](const EventAttribute& attribute) {
-                       return attribute.key == selected.key;
-                     }),
-      attributes.end());
+  using std::erase_if;
+  erase_if(attributes, [&](const EventAttribute& attribute) { return attribute.key == selected.key; });
   attributes.push_back(selected);
 }
 
@@ -749,22 +746,22 @@ std::string join_variant(const Variant& v) {
   return result;
 }
 
-void set_attr(std::vector<EventAttribute>& attrs, std::string key,
+template <class Attributes>
+void set_attr(Attributes& attrs, std::string key,
               std::string value, AttributeKind kind = AttributeKind::kString) {
-  auto first = attrs.end();
-  for (auto it = attrs.begin(); it != attrs.end();) {
-    if (it->key != key) {
-      ++it;
-    } else if (first == attrs.end()) {
-      first = it++;
-    } else {
-      it = attrs.erase(it);
-    }
-  }
-  if (first != attrs.end()) {
-    first->value = std::move(value);
-    first->is_null = false;
-    first->kind = kind;
+  bool found = false;
+  using std::erase_if;
+  erase_if(attrs, [&](const EventAttribute& attribute) {
+    if (attribute.key != key) return false;
+    return std::exchange(found, true);
+  });
+  if (found) {
+    const auto at = std::find_if(attrs.cbegin(), attrs.cend(),
+                                 [&](const EventAttribute& attribute) { return attribute.key == key; });
+    auto& first = attrs[static_cast<std::size_t>(at - attrs.cbegin())];
+    first.value = std::move(value);
+    first.is_null = false;
+    first.kind = kind;
   } else {
     attrs.push_back({std::move(key), std::move(value), kind});
   }
@@ -1691,13 +1688,7 @@ void set_typed_projected_activity(Event& target, const Event* source,
                                   : FirstClassAttributeState::kPresent;
   target.activity_source_key = key;
   target.activity_attribute = activity;
-  const auto existing = std::find_if(
-      target.attributes.begin(), target.attributes.end(),
-      [&](const EventAttribute& attribute) { return attribute.key == key; });
-  if (existing == target.attributes.end())
-    target.attributes.push_back(activity);
-  else
-    *existing = activity;
+  target.attributes.upsert(activity);
 
   const auto state = is_null ? FirstClassAttributeState::kNull
                              : FirstClassAttributeState::kPresent;

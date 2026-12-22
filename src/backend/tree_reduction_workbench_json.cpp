@@ -320,6 +320,15 @@ void array_json(std::ostream& out, const std::vector<T>& values, Write write) {
   }
   out << ']';
 }
+template <class Write>
+void array_json(std::ostream& out, const AttributeList& values, Write write) {
+  out << '[';
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (i) out << ',';
+    write(out, values[i]);
+  }
+  out << ']';
+}
 
 template <class Integer>
 void integer(std::ostream& out, Integer value) { out << value; }

@@ -1203,7 +1203,7 @@ Counts end_counts(const EventTable& df, const Value& case_key, const Value& act_
   }
   Counts out;
   for (const auto& row : last) {
-    const auto activity = python_value(row ? df.rows[*row][act] : Cell(), dtype_of(df, act));
+    const auto activity = python_value(row ? df.rows[*row][act].as_optional() : Cell(), dtype_of(df, act));
     bool found = false;
     for (auto& [k, v] : out)
       if (same_key(k, activity)) {
@@ -2170,7 +2170,7 @@ EventTable literal_variants_df(const EventTable& df, const PolarsFilterValue& ca
     }
     out.columns.push_back(item.literal ? item.name : df.columns[item.column]);
     out.dtypes.push_back(item.literal ? item.dtype : dtype_of(df, item.column));
-    row.push_back(item.literal ? std::optional<EventAttribute>(item.cell) : df.rows[0][item.column]);
+    row.push_back(item.literal ? SharedCell(item.cell) : df.rows[0][item.column]);
   }
   if (&sort_plan == &kTraceSortPlan) {
     EventAttribute list;
@@ -2939,7 +2939,7 @@ EventTable polars_timestamp_case_grouping_apply(const EventTable& df, const Pola
       EventTable::Row row;
       for (const auto& key : keys)
         row.push_back(key.column ? source[*key.column]
-                                 : Cell(detail::polars_lit::literal_cell("literal", key.literal->type, key.literal->value)));
+                                 : SharedCell(detail::polars_lit::literal_cell("literal", key.literal->type, key.literal->value)));
       for (const auto c : rest) row.push_back(source[c]);
       out.rows.push_back(std::move(row));
     }

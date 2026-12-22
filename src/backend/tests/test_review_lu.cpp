@@ -99,7 +99,7 @@ minera::CsvEventData read_csv(const std::string& text) {
   return minera::import_csv_event_data(input, options);
 }
 
-std::string attributes_text(const std::vector<minera::EventAttribute>& attributes) {
+std::string attributes_text(const auto& attributes) {
   std::string text;
   for (const auto& a : attributes) text += a.key + "=" + a.value + (a.is_null ? "!" : "") + ";";
   return text;

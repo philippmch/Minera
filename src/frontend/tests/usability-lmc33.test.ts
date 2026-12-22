@@ -93,14 +93,14 @@ describe("round LM-C33: a big log's Event log figures worked out in slices", () 
 });
 
 describe("round LM-C33: what a further column costs, and wide XES logs", () => {
-  it("plans a filled column at 512 bytes, as the server does since this round", () => {
+  it("plans a column by its cells and the texts that are new in it, as the server does since round ML", () => {
     const lines = ["case_id,activity,timestamp,user,a,b"];
     for (let r = 0; r < 100; r += 1) lines.push([`C${r >> 2}`, "X", "2024-01-01 00:00:00", "u", "1", "2"].join(","));
     const names = csvHeaderNames(lines[0], ",");
     const table = tableColumns(lines.join("\n") + "\n", ",", roleColumns({ resourceColumn: "user" }, names), false)!;
     const all = new Set(table.columns.map(column => column.index));
-    expect(columnBytesPerEvent(table, all)).toBe(2 * 512);
-    expect(columnsPlan(table, 1000)(all)).toBe(1000 * (4608 + 2 * 512));
+    expect(columnBytesPerEvent(table, all)).toBe(2 * (32 + 384 / 100));
+    expect(columnsPlan(table, 1000)(all)).toBe(1000 * (4608 + 2 * (32 + 384 / 100)));
   });
 
   it("counts an XES log's own and trace attributes for the Event log's offer of fewer", () => {

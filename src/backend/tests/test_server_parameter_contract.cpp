@@ -1474,7 +1474,8 @@ int main(int argc, char** argv) {
                 contains(r, "\"estimated_events\":80,") && contains(r, "--max-mine-events"),
             "a log over --max-mine-events gets 413 MINE_LIMIT: " + describe(r));
       // An XES log is estimated from its <event> tags (and, with zlib, a gzip
-      // one as it inflates); three attribute keys mean no extra columns.
+      // one as it inflates); three attribute keys mean no extra columns. Each
+      // trace's name is a value of its own: 75 * 384 bytes, 96 an event.
       {
         std::string xes = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<log xes.version=\"1.0\">";
         for (int c = 0; c < 75; ++c) {
@@ -1495,7 +1496,7 @@ int main(int argc, char** argv) {
           const auto x = limits.Post("/api/mine", items);
           check(x && x->status == 413 && contains(x, "\"limit\":\"mine_memory_budget\"") &&
                     contains(x, "\"estimated_events\":300,") && contains(x, "\"extra_columns\":0,") &&
-                    contains(x, "\"estimated_bytes\":1382400,"),
+                    contains(x, "\"estimated_bytes\":1411200,"),
                 name + " over the budget gets 413 MINE_LIMIT: " + describe(x));
           // xes_max_traces stops the import after that many traces, so the
           // estimate counts only their events (10 traces: 40 events, admitted).
@@ -1728,7 +1729,8 @@ int main(int argc, char** argv) {
   // budget honours one: under 2 GiB it is at most 1 GiB, so a log of 300,000
   // events (about 1.4 GB estimated) gets 413 MINE_LIMIT before it is parsed
   // instead of running the server out of memory. With the budget raised past
-  // a 1.5 GiB limit, a mine of 400,000 events that runs out of memory gets
+  // a 1.5 GiB limit, a mine of 800,000 events (400,000 before round ML made
+  // an event smaller) that runs out of memory gets
   // 503 naming it (it was 400 "std::bad_alloc") and the server lives on.
   // Linux only: macOS does not enforce RLIMIT_AS (on its CI runner the
   // server saw no lowered limit), so neither check can be observed there.
@@ -1774,7 +1776,7 @@ int main(int argc, char** argv) {
     }
     std::string csv = "case_id,activity,timestamp\n";
     // 300,000 events plan 1.3 GiB one after another (4.5 KiB each, round LW).
-    for (int e = 0; e < (raised ? 400000 : 300000); ++e)
+    for (int e = 0; e < (raised ? 800000 : 300000); ++e)
       csv += "c" + std::to_string(e / 10) + ",A" + std::to_string(e % 10) + ",2024-01-01T00:00:00Z\n";
     httplib::MultipartFormDataItems big = {{"log", csv, "big.csv", "text/csv"}};
     const auto r = limited.Post("/api/mine", big);

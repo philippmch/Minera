@@ -205,7 +205,7 @@ int case_selector_priority(const EventAttribute& field,
 }
 
 template <typename Matcher>
-void promote_selected_role(std::vector<EventAttribute>& fields,
+void promote_selected_role(AttributeList& fields,
                            std::string_view selector,
                            FirstClassAttributeRole role,
                            std::string_view field_name, Matcher&& matcher) {
@@ -218,7 +218,7 @@ void promote_selected_role(std::vector<EventAttribute>& fields,
   std::vector<Candidate> candidates;
   int best_priority = 0;
   for (std::size_t index = 0; index < fields.size(); ++index) {
-    const auto& field = fields[index];
+    const auto& field = std::as_const(fields)[index];
     const int priority = matcher(field, selector);
     if (priority == 0) continue;
     if (priority > best_priority) {
@@ -235,8 +235,22 @@ void promote_selected_role(std::vector<EventAttribute>& fields,
     throw std::invalid_argument("log skeleton: " + std::string(field_name) +
                                 " selector is ambiguous: " +
                                 std::string(selector));
-  for (auto& field : fields) {
-    if (field.first_class_role != role) continue;
+  if (candidates.size() == 1) {
+    // A cell that has the role already, alone, stays as it is (and shared).
+    const auto& candidate = candidates.front();
+    const auto& cells = std::as_const(fields);
+    const auto& field = cells[candidate.index];
+    if (field.first_class_role == role && candidate.already_projected &&
+        field.first_class_state == candidate.state &&
+        std::string_view(field.first_class_source_key) ==
+            (candidate.source_key == selector ? std::string_view(candidate.source_key) : std::string_view(field.key)) &&
+        std::count_if(cells.begin(), cells.end(),
+                      [&](const EventAttribute& other) { return other.first_class_role == role; }) == 1)
+      return;
+  }
+  for (std::size_t index = 0; index < fields.size(); ++index) {
+    if (std::as_const(fields)[index].first_class_role != role) continue;
+    auto& field = fields[index];
     field.first_class_role = FirstClassAttributeRole::kNone;
     field.first_class_state = FirstClassAttributeState::kMissing;
     field.first_class_source_key.clear();
@@ -254,7 +268,7 @@ void promote_selected_role(std::vector<EventAttribute>& fields,
       candidate.source_key == selector ? candidate.source_key : field.key.str();
 }
 
-void promote_selected(std::vector<EventAttribute>& fields,
+void promote_selected(AttributeList& fields,
                       std::string_view activity_key,
                       std::string_view case_id_key) {
   promote_selected_role(fields, activity_key,
@@ -269,7 +283,7 @@ void normalize_row_keys(EventTable::Row& row,
                         const std::vector<std::string>& columns) {
   for (std::size_t index = 0; index < row.size() && index < columns.size();
        ++index)
-    if (row[index]) row[index]->key = columns[index];
+    if (row[index] && std::as_const(row[index])->key != columns[index]) row[index]->key = columns[index];
 }
 
 void promote_selected(EventRecord& record, std::string_view activity_key,
@@ -288,18 +302,18 @@ void promote_selected(EventTable& table, std::string_view activity_key,
   table.validate();
   for (auto& row : table.rows) {
     normalize_row_keys(row, table.columns);
-    std::vector<EventAttribute> fields;
+    AttributeList fields;
     std::vector<std::size_t> indexes;
     fields.reserve(row.size());
     indexes.reserve(row.size());
     for (std::size_t index = 0; index < row.size(); ++index) {
       if (!row[index]) continue;
       indexes.push_back(index);
-      fields.push_back(*row[index]);
+      fields.push_back_cell(row[index]);
     }
     promote_selected(fields, activity_key, case_id_key);
     for (std::size_t index = 0; index < fields.size(); ++index)
-      *row[indexes[index]] = std::move(fields[index]);
+      row[indexes[index]] = fields.take_cell(index);
   }
 }
 
@@ -314,18 +328,18 @@ LazyEventTable promoted_selector_table(const LazyEventTable& source,
         source.scan([&](const LazyEventTable::Row& input) {
           auto row = input;
           normalize_row_keys(row, source.columns());
-          std::vector<EventAttribute> fields;
+          AttributeList fields;
           std::vector<std::size_t> indexes;
           fields.reserve(row.size());
           indexes.reserve(row.size());
           for (std::size_t index = 0; index < row.size(); ++index) {
             if (!row[index]) continue;
             indexes.push_back(index);
-            fields.push_back(*row[index]);
+            fields.push_back_cell(row[index]);
           }
           promote_selected(fields, activity_key, case_id_key);
           for (std::size_t index = 0; index < fields.size(); ++index)
-            *row[indexes[index]] = std::move(fields[index]);
+            row[indexes[index]] = fields.take_cell(index);
           if (consumer) consumer(row);
         });
       },
@@ -847,7 +861,7 @@ void read_skeleton_frame(const EventDataView& data, const LogSkeletonOptions& op
     std::vector<EventTable::Row> case_rows;
     case_rows.reserve(table.rows.size());
     for (const auto& row : table.rows)
-      case_rows.push_back({frame.case_at < row.size() ? row[frame.case_at] : std::optional<EventAttribute>{}});
+      case_rows.push_back({frame.case_at < row.size() ? row[frame.case_at] : SharedCell{}});
     auto copied = detail::diagnostics_records({case_key}, case_rows);
     detail::pandas_frame_records(copied);
     detail::polars_copy_records(copied);

@@ -14,13 +14,17 @@ minera::EventLog graph_alignment_selected_log(const minera::EventTable& table,
   options.include_case_attributes = false;
   const bool physical_column = std::find(table.columns.begin(), table.columns.end(), selector) != table.columns.end();
   auto stream = minera::event_table_to_event_stream(table, options);
-  for (auto& record : stream.events) for (auto& field : record.fields) {
-    if (field.first_class_role != minera::FirstClassAttributeRole::kCaseId) continue;
-    if (field.key == selector || (!physical_column && !selector.empty() && field.first_class_source_key == selector)) continue;
-    field.first_class_role = minera::FirstClassAttributeRole::kNone;
-    field.first_class_state = minera::FirstClassAttributeState::kMissing;
-    field.first_class_source_key.clear();
-  }
+  for (auto& record : stream.events)
+    record.fields.change_where(
+      [&](const minera::EventAttribute& field) {
+        return field.first_class_role == minera::FirstClassAttributeRole::kCaseId && field.key != selector &&
+               !(!physical_column && !selector.empty() && field.first_class_source_key == selector);
+      },
+      [](minera::EventAttribute& field) {
+        field.first_class_role = minera::FirstClassAttributeRole::kNone;
+        field.first_class_state = minera::FirstClassAttributeState::kMissing;
+        field.first_class_source_key.clear();
+      });
   return minera::event_stream_to_event_log(stream, options);
 }
 

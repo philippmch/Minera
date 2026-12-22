@@ -2418,13 +2418,15 @@ std::size_t read_threads(std::size_t items, std::size_t per_thread) {
   return std::min<std::size_t>({4, hardware, std::max<std::size_t>(1, items / per_thread)});
 }
 
+constexpr std::size_t kRowsPerPart = 32768;
+
 template <typename Build, typename Poll>
 void run_rows_in_order(std::size_t count, const Build& build, Poll& poll) {
-  const std::size_t threads = read_threads(count, 32768);
+  const std::size_t threads = read_threads(count, kRowsPerPart);
   if (threads <= 1) {
     for (std::size_t i = 0; i < count; ++i) {
       poll();
-      build(i);
+      build(i, 0);
     }
     return;
   }
@@ -2441,7 +2443,7 @@ void run_rows_in_order(std::size_t count, const Build& build, Poll& poll) {
       if (first_failure.load(std::memory_order_relaxed) < i) return;
       try {
         if (t == 0) poll();
-        build(i);
+        build(i, t);
       } catch (...) {
         failures[t] = std::current_exception();
         failed_at[t] = i;
@@ -2464,6 +2466,36 @@ void run_rows_in_order(std::size_t count, const Build& build, Poll& poll) {
     }
   if (first != kNone) std::rethrow_exception(failures[which]);
 }
+
+// Hands out one shared cell for the repeated texts of a column (round ML).
+// One thread's: a table of the texts seen last by their hash, so a column of
+// few values keeps one cell for each and a value that runs on (a case's
+// attributes) is found again. A column whose texts hardly repeat stops being
+// looked up.
+class RepeatedCells {
+ public:
+  // The cell of `text`: a seen one, else what make() builds, remembered.
+  template <class Make>
+  SharedCell get(std::string_view text, const Make& make) {
+    if (lookups_ == kTrial && hits_ < kTrial / 8) return make();
+    if (cells_.empty()) cells_.resize(kSlots);
+    auto& slot = cells_[std::hash<std::string_view>{}(text) % kSlots];
+    if (lookups_ < kTrial) ++lookups_;
+    if (slot && std::as_const(slot)->value == text) {
+      if (lookups_ < kTrial) ++hits_;
+      return slot;
+    }
+    slot = make();
+    return slot;
+  }
+
+ private:
+  static constexpr std::size_t kSlots = 2048;
+  static constexpr std::uint32_t kTrial = 16384;
+  std::vector<SharedCell> cells_;
+  std::uint32_t lookups_ = 0;
+  std::uint32_t hits_ = 0;
+};
 
 CsvEventData import_csv_event_data_impl(
     std::istream& input,
@@ -2690,7 +2722,12 @@ CsvEventData import_csv_event_data_impl(
   // once here instead of looking the header text up for every cell.
   const std::vector<CompactString> header_keys(header.begin(), header.end());
 
-  const auto build_row = [&](std::size_t record) {
+  // Per part of the rows and column: the texts whose cells are shared.
+  std::vector<std::vector<RepeatedCells>> repeated;
+  if (options.share_cells)
+    repeated.assign(read_threads(record_count, kRowsPerPart), std::vector<RepeatedCells>(header.size()));
+
+  const auto build_row = [&](std::size_t record, std::size_t part) {
     const std::size_t line_number = record_lines[record];
     const auto line = record_view(record);
     const auto cell_at = [&](const std::vector<std::string>& fields,
@@ -2833,60 +2870,82 @@ CsvEventData import_csv_event_data_impl(
         }
         continue;
       }
-      event.attributes.push_back(
-          EventAttribute{header_keys[index], fields[index], AttributeKind::kString});
+      if (options.share_cells) {
+        event.attributes.push_back_cell(repeated[part][index].get(fields[index], [&] {
+          return SharedCell(EventAttribute{header_keys[index], fields[index], AttributeKind::kString});
+        }));
+      } else {
+        event.attributes.push_back(
+            EventAttribute{header_keys[index], fields[index], AttributeKind::kString});
+      }
     }
     if (preserve_table) {
       EventTable::Row& table_row = row.table_row;
       table_row.reserve(header.size());
+      // The row's extra attributes, in the order of their columns.
+      std::size_t next_attribute = 0;
       for (std::size_t index = 0; index < header.size(); ++index) {
         if (index >= fields.size()) {
           table_row.push_back(std::nullopt);
           continue;
         }
         const bool is_timestamp = timestamp_index && index == *timestamp_index;
-        // The field's last use: its text moves into the cell (round LX).
-        EventAttribute cell{header_keys[index], std::move(fields[index]),
-                            is_timestamp ? AttributeKind::kDate
-                                         : AttributeKind::kString};
-        const bool attribute_column =
-            (resource_index && index == *resource_index) ||
-            (lifecycle_index && index == *lifecycle_index) ||
+        const bool extra_column =
             std::find(attribute_indices.begin(), attribute_indices.end(),
                       index) != attribute_indices.end();
-        if (attribute_column && na_attribute_cell(index, cell.value)) cell.value.clear();
-        const auto set_role = [&](FirstClassAttributeRole role,
-                                  FirstClassAttributeState state) {
-          cell.first_class_role = role;
-          cell.first_class_state = state;
-          cell.first_class_source_key = header_keys[index];
-        };
-        if (index == case_index) {
-          set_role(FirstClassAttributeRole::kCaseId,
-                   FirstClassAttributeState::kPresent);
-        } else if (index == activity_index) {
-          set_role(FirstClassAttributeRole::kActivity,
-                   FirstClassAttributeState::kPresent);
-        } else if (timestamp_index && index == *timestamp_index) {
-          set_role(FirstClassAttributeRole::kTimestamp,
-                   cell.value.empty() ? FirstClassAttributeState::kMissing
-                                      : FirstClassAttributeState::kPresent);
-        } else if (resource_index && index == *resource_index) {
-          set_role(FirstClassAttributeRole::kResource,
-                   cell.value.empty() ? FirstClassAttributeState::kMissing
-                                      : FirstClassAttributeState::kPresent);
-        } else if (lifecycle_index && index == *lifecycle_index) {
-          set_role(FirstClassAttributeRole::kLifecycle,
-                   cell.value.empty() ? FirstClassAttributeState::kMissing
-                                      : FirstClassAttributeState::kPresent);
+        const bool attribute_column =
+            (resource_index && index == *resource_index) ||
+            (lifecycle_index && index == *lifecycle_index) || extra_column;
+        if (attribute_column && na_attribute_cell(index, fields[index])) fields[index].clear();
+        // The event's own cell of this column. Its attributes are the filled
+        // extra columns in header order.
+        if (options.share_cells && extra_column && !fields[index].empty()) {
+          table_row.push_back(event.attributes.cells()[next_attribute++]);
+          continue;
         }
-        table_row.push_back(std::move(cell));
+        const auto build_cell = [&] {
+          // The field's last use: its text moves into the cell (round LX).
+          EventAttribute cell{header_keys[index], std::move(fields[index]),
+                              is_timestamp ? AttributeKind::kDate
+                                           : AttributeKind::kString};
+          const auto set_role = [&](FirstClassAttributeRole role,
+                                    FirstClassAttributeState state) {
+            cell.first_class_role = role;
+            cell.first_class_state = state;
+            cell.first_class_source_key = header_keys[index];
+          };
+          if (index == case_index) {
+            set_role(FirstClassAttributeRole::kCaseId,
+                     FirstClassAttributeState::kPresent);
+          } else if (index == activity_index) {
+            set_role(FirstClassAttributeRole::kActivity,
+                     FirstClassAttributeState::kPresent);
+          } else if (timestamp_index && index == *timestamp_index) {
+            set_role(FirstClassAttributeRole::kTimestamp,
+                     cell.value.empty() ? FirstClassAttributeState::kMissing
+                                        : FirstClassAttributeState::kPresent);
+          } else if (resource_index && index == *resource_index) {
+            set_role(FirstClassAttributeRole::kResource,
+                     cell.value.empty() ? FirstClassAttributeState::kMissing
+                                        : FirstClassAttributeState::kPresent);
+          } else if (lifecycle_index && index == *lifecycle_index) {
+            set_role(FirstClassAttributeRole::kLifecycle,
+                     cell.value.empty() ? FirstClassAttributeState::kMissing
+                                        : FirstClassAttributeState::kPresent);
+          }
+          return SharedCell(std::move(cell));
+        };
+        // Times hardly repeat, and are rewritten below.
+        table_row.push_back(options.share_cells && !is_timestamp
+                                ? repeated[part][index].get(fields[index], build_cell)
+                                : build_cell());
       }
     }
     row.event = std::move(event);
     pending[record] = std::move(row);
   };
   run_rows_in_order(record_count, build_row, poll);
+  repeated = {};
   record_text = std::string();
   record_spans = {};
   record_lines = {};
@@ -2913,11 +2972,27 @@ CsvEventData import_csv_event_data_impl(
   if (reference_batch && options.delimiter != ',') {
     const auto decimal_column = [&](std::size_t index, bool case_column) {
       const std::string key = case_column ? header[index].substr(kCasePrefix.size()) : header[index];
-      const auto value_of = [&](PendingRow& row) -> std::string* {
-        auto& attributes = case_column ? row.case_attributes : row.event.attributes;
-        for (auto& attribute : attributes)
+      const auto value_of = [&](const PendingRow& row) -> const std::string* {
+        for (const auto& attribute : case_column ? AttributeView(row.case_attributes) : AttributeView(row.event.attributes))
           if (attribute.key == key) return &attribute.value;
         return nullptr;
+      };
+      // Answers whether the row's table cell was the same one, and so set too.
+      const auto set_value = [&](PendingRow& row, std::string value) {
+        if (!case_column) {
+          auto& attributes = row.event.attributes;
+          const auto at = attributes.find(key);
+          const bool one = index < row.table_row.size() && row.table_row[index].shares(attributes.cells()[at]);
+          attributes[at].value = std::move(value);
+          if (one) row.table_row[index] = attributes.cells()[at];
+          return one;
+        }
+        for (auto& attribute : row.case_attributes)
+          if (attribute.key == key) {
+            attribute.value = std::move(value);
+            break;
+          }
+        return false;
       };
       const auto present = [](const std::string& value) {
         return !value.empty() && !is_reference_na_token(value);
@@ -2933,9 +3008,10 @@ CsvEventData import_csv_event_data_impl(
       if (!any_comma) return;
       for (auto& row : pending) {
         bool comma = false;
-        if (auto* value = value_of(row); value && present(*value)) *value = *decimal_comma_number(*value, comma);
-        if (index < row.table_row.size() && row.table_row[index] && present(row.table_row[index]->value))
-          if (auto number = decimal_comma_number(row.table_row[index]->value, comma))
+        if (const auto* value = value_of(row); value && present(*value))
+          if (set_value(row, *decimal_comma_number(*value, comma))) continue;
+        if (index < row.table_row.size() && row.table_row[index] && present(std::as_const(row.table_row[index])->value))
+          if (auto number = decimal_comma_number(std::as_const(row.table_row[index])->value, comma))
             row.table_row[index]->value = std::move(*number);
       }
     };
@@ -3164,7 +3240,7 @@ CsvEventData import_csv_event_data_impl(
             text = cell->second;
           }
           auto& attributes = row.event.attributes;
-          const auto at = std::find_if(attributes.begin(), attributes.end(),
+          const auto at = std::find_if(attributes.cbegin(), attributes.cend(),
                                        [&](const EventAttribute& attribute) { return place(attribute.key) > index; });
           attributes.insert(at, EventAttribute{header[index], text, AttributeKind::kString});
           if (index < row.table_row.size() && row.table_row[index]) row.table_row[index]->value = text;
@@ -3592,14 +3668,17 @@ CsvEventData import_csv_event_data_impl(
     const auto set_text = [](std::string& target, const std::string& text) {
       if (target != text) target = text;
     };
+    const auto set_cell_text = [](SharedCell& cell, const std::string& text) {
+      if (std::as_const(cell)->value != text) cell->value = text;
+    };
     set_text(row.event.case_id, *case_id);
     set_text(row.event.activity, *activity);
     row.event.input_order = input_order++;
     if (preserve_table) {
       if (case_index < row.table_row.size() && row.table_row[case_index])
-        set_text(row.table_row[case_index]->value, *case_id);
+        set_cell_text(row.table_row[case_index], *case_id);
       if (activity_index < row.table_row.size() && row.table_row[activity_index])
-        set_text(row.table_row[activity_index]->value, *activity);
+        set_cell_text(row.table_row[activity_index], *activity);
       table.rows.push_back(std::move(row.table_row));
     }
     trace.events.push_back(std::move(row.event));

@@ -199,6 +199,7 @@ std::optional<EventAttribute> trace_value(const Trace& trace,const EventAttribut
 void upsert(std::vector<EventAttribute>& attributes,EventAttribute value) {
   for(auto& old:attributes)if(old.key==value.key){old=std::move(value);return;}attributes.push_back(std::move(value));
 }
+void upsert(AttributeList& attributes,EventAttribute value) { attributes.upsert(std::move(value)); }
 void inject_trace_attributes(EventLog& source) {
   for(auto& trace:source.traces) {
     auto attributes=trace.attributes;
@@ -257,7 +258,7 @@ EventLog filter_log_timestamp_events(EventLog& source,const EventAttribute& dt1,
     auto found=std::find_if(case_keys.begin(),case_keys.end(),[&](const auto& old){return dictionary_equal(old,key);});
     std::size_t index=static_cast<std::size_t>(found-case_keys.begin());
     if(found==case_keys.end()) {
-      Trace trace;for(const auto& field:event.attributes)if(field.key.starts_with("case:")){auto value=field;value.key.erase(0,5);trace.attributes.push_back(std::move(value));}
+      Trace trace;for(const auto& field:std::as_const(event.attributes))if(field.key.starts_with("case:")){auto value=field;value.key.erase(0,5);trace.attributes.push_back(std::move(value));}
       set_case_projection(trace);result.traces.push_back(std::move(trace));case_keys.push_back(key);
     }
     detail::erase_event_attributes(event,[](const auto& value){return value.key.starts_with("case:");});

@@ -606,7 +606,7 @@ EventTable with_literal(EventTable table,const PolarsVariantsFilterOptions& opti
   for(const auto& column:joined_columns(options,std::vector<std::string>(table.columns.begin(),table.columns.end()),table.dtypes)){
     table.columns.push_back(column.name);table.dtypes.push_back(column.dtype);
     if(!table.categorical_dtypes.empty())table.categorical_dtypes.push_back(column.from&&*column.from<width?table.categorical_dtypes[*column.from]:std::nullopt);
-    for(auto& row:table.rows)row.push_back(column.from?row[*column.from]:column.cell);
+    for(auto& row:table.rows)row.push_back(column.from?row[*column.from]:SharedCell(column.cell));
   }
   return table;
 }

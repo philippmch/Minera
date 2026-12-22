@@ -56,7 +56,7 @@ Trace trace_of(const std::string& id, const std::string& channel, const std::vec
   return trace;
 }
 
-const std::string* cell_of(const std::vector<EventAttribute>& cells, const std::string& key) {
+const std::string* cell_of(const auto& cells, const std::string& key) {
   for (const auto& cell : cells)
     if (cell.key.str() == key) return &cell.value;
   return nullptr;

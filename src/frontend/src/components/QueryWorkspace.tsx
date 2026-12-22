@@ -12,7 +12,7 @@ import { downloadModelJson } from "../model-view-data";
 import type {MiningInputOptions} from "../active-mining-source";
 import {QueryValueStarter} from "./QueryValueStarter";
 import {QueryTimeStarter} from "./QueryTimeStarter";
-import {sessionQueryRoles,queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName} from "../query-starters";
+import {sessionQueryRoles,queryRoles,starterQuestions,casesWithActivitySql,longCasesSql,readableCell,queryLogName,quoteName,withColumn} from "../query-starters";
 
 export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mining,onOpenFiltered}:{data?:MineraExport|null;sourceId?:string;dataset?:string;sourceOptions?:MiningInputOptions;available:boolean;mining:boolean;onOpenFiltered:(file:File,options?:MiningInputOptions)=>void}){
  const [schema,setSchema]=useState<LogQuerySchema|null>(null);const [status,setStatus]=useState<LlmRuntimeStatus|null>(null);const [engine,setEngine]=useState<QueryEngine>("sqlite");
@@ -44,7 +44,7 @@ export function QueryWorkspace({data,sourceId,dataset,sourceOptions,available,mi
  const table=queryDraft.preview.table??"dataframe";const roles=schema?queryRoles(schema.columns,schema.event_index_column,sessionQueryRoles(data)):{};const starters=schema?starterQuestions(roles,table,engine,schema.event_index_column):[];
  const activityNames=(data?.activities??[]).map(item=>item.name).filter(Boolean);const chosenActivity=activityNames.includes(caseActivity)?caseActivity:activityNames[0]??"";
  const ask=(next:string|null)=>{if(!next||disabled||queryDraft.exact)return;cancelCall();setSql(next);setStarter(next);};
- const insertColumn=(name:string)=>{const area=sqlInput.current;const text=quoteName(name);cancelCall();setResult(null);if(!area){setSql(value=>`${value}${text}`);return;}const start=area.selectionStart??sql.length,end=area.selectionEnd??start;setSql(sql.slice(0,start)+text+sql.slice(end));requestAnimationFrame(()=>{area.focus();area.setSelectionRange(start+text.length,start+text.length);});};
+ const insertColumn=(name:string)=>{const area=sqlInput.current;const text=quoteName(name);cancelCall();setResult(null);if(!area){setSql(value=>withColumn(value,value.length,value.length,text).sql);return;}const start=area.selectionStart??sql.length,next=withColumn(sql,start,area.selectionEnd??start,text);setSql(next.sql);requestAnimationFrame(()=>{area.focus();area.setSelectionRange(next.cursor,next.cursor);});};
  const shownColumns=result?result.columns.map((column,index)=>({column,index})).filter(item=>item.column!==result.event_index_column):[];
  const sourceIndex=queryDraft.exact?exactSuccess?.value.result?.value?.can_filter===true:result?.columns.includes(result.event_index_column)&&result.can_filter;
  return <><section className="panel query-workspace">

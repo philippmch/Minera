@@ -492,7 +492,7 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
       auto& event = trace.events[event_index];
       // The event whose cells are read: the source's, or this one.
       const Event& from = from_trace ? from_trace->events[event_index] : event;
-      std::vector<EventAttribute> attributes;
+      AttributeList attributes;
       attributes.reserve(wanted_columns + 2);
       std::vector<char> listed(from.attributes.size(), 0);
       for (const auto& column : frame.columns) {
@@ -540,8 +540,8 @@ void frame_in_place(EventLog& result, const std::set<std::string>* event_keys, c
       }
       for (std::size_t i = 0; i < from.attributes.size(); ++i) {
         if (listed[i] || !wanted(from.attributes[i].key)) continue;
-        if (from_trace) attributes.push_back(from.attributes[i]);
-        else attributes.push_back(std::move(event.attributes[i]));
+        if (from_trace) attributes.push_back_cell(from.attributes.cells()[i]);
+        else attributes.push_back_cell(event.attributes.take_cell(i));
       }
       event.attributes = std::move(attributes);
     }

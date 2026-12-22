@@ -80,8 +80,8 @@ bool equivalent_first_class_key(std::string_view source,
 
 void set_projected_attribute(Event& event, std::string_view key,
                              const std::string& value) {
-  for (auto& attribute : event.attributes) {
-    if (attribute.key != key) continue;
+  if (const auto at = event.attributes.find(key); at < event.attributes.size()) {
+    auto& attribute = event.attributes[at];
     attribute.value = value;
     attribute.is_null = false;
     return;
@@ -2766,14 +2766,7 @@ EventLog powl_keyed_projection(EventLog projected, const std::string& key) {
       EventAttribute shown;
       shown.key = key;
       shown.value = event.activity;
-      bool replaced = false;
-      for (auto& attribute : event.attributes)
-        if (attribute.key == key) {
-          attribute = shown;
-          replaced = true;
-          break;
-        }
-      if (!replaced) event.attributes.push_back(std::move(shown));
+      event.attributes.upsert(std::move(shown));
     }
   return projected;
 }

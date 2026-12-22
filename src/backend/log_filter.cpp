@@ -1536,7 +1536,7 @@ EventLog rename_values(EventLog log, const std::vector<LogFilterOptions::ValueRe
       rename(cell);
     }
     for (auto& event : trace.events) {
-      for (auto& cell : event.attributes) rename(cell);
+      event.attributes.change_where([&](const EventAttribute& cell) { return renamed(cell) != nullptr; }, rename);
       // A flat row's own `case:` cells, shared between rows: copied only when one changes.
       if (event.case_row_attributes.empty()) continue;
       const auto& cells = event.case_row_attributes.cells();

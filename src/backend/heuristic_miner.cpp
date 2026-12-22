@@ -373,16 +373,16 @@ void preserve_datetime_missing_start_cells(EventTable& table,
 void honor_flat_case_selector(EventStream& stream,
                               std::string_view selected_key) {
   for (auto& record : stream.events) {
-    for (auto& field : record.fields) {
-      if (field.first_class_role != FirstClassAttributeRole::kCaseId)
-        continue;
-      if (field.key == selected_key ||
-          field.first_class_source_key == selected_key)
-        continue;
-      field.first_class_role = FirstClassAttributeRole::kNone;
-      field.first_class_state = FirstClassAttributeState::kMissing;
-      field.first_class_source_key.clear();
-    }
+    record.fields.change_where(
+        [&](const EventAttribute& field) {
+          return field.first_class_role == FirstClassAttributeRole::kCaseId &&
+                 field.key != selected_key && field.first_class_source_key != selected_key;
+        },
+        [](EventAttribute& field) {
+          field.first_class_role = FirstClassAttributeRole::kNone;
+          field.first_class_state = FirstClassAttributeState::kMissing;
+          field.first_class_source_key.clear();
+        });
   }
 }
 
@@ -3211,6 +3211,7 @@ HeuristicsNet discover_plus_plus_pandas(
       message = std::string("'>=' not supported between instances of 'str' and '") +
                 numeric_name(completion_dtype) + "'";
     if (!message.empty()) {
+      const auto& read_rows = std::as_const(data.rows);
       const auto present = [&](const EventTable::Row& row, std::size_t index) {
         return index < row.size() && row[index] && !row[index]->is_null;
       };
@@ -3226,8 +3227,8 @@ HeuristicsNet discover_plus_plus_pandas(
       const bool numeric_start = numeric_name(start_dtype) != nullptr;
       std::map<std::string, std::vector<std::size_t>> cases;
       for (std::size_t row = 0; row < data.rows.size(); ++row)
-        if (present(data.rows[row], *case_column))
-          cases[data.rows[row][*case_column]->value].push_back(row);
+        if (present(read_rows[row], *case_column))
+          cases[read_rows[row][*case_column]->value].push_back(row);
       // Two text or two boolean columns compare fine, so only the pairs the
       // partial order keeps reach the subtraction: a later row (by start,
       // then completion) whose start is no earlier than the completion
@@ -3239,28 +3240,28 @@ HeuristicsNet discover_plus_plus_pandas(
       for (auto& [name, rows] : cases) {
         (void)name;
         std::stable_sort(rows.begin(), rows.end(), [&](std::size_t a, std::size_t b) {
-          const bool has_a = present(data.rows[a], started);
-          const bool has_b = present(data.rows[b], started);
+          const bool has_a = present(read_rows[a], started);
+          const bool has_b = present(read_rows[b], started);
           if (!has_a || !has_b) return has_a && !has_b;
-          const auto& x = *data.rows[a][started];
-          const auto& y = *data.rows[b][started];
+          const auto& x = *read_rows[a][started];
+          const auto& y = *read_rows[b][started];
           if (numeric_start) return number(x) < number(y);
           if (x.value != y.value || !same_kind) return x.value < y.value;
-          const bool cx = present(data.rows[a], completed), cy = present(data.rows[b], completed);
+          const bool cx = present(read_rows[a], completed), cy = present(read_rows[b], completed);
           if (!cx || !cy) return cx && !cy;
-          return data.rows[a][completed]->value < data.rows[b][completed]->value;
+          return read_rows[a][completed]->value < read_rows[b][completed]->value;
         });
         if (same_kind) {
           std::optional<std::string> earliest;
           for (const auto row : rows) {
-            if (earliest && present(data.rows[row], started) &&
-                *earliest <= data.rows[row][started]->value) {
+            if (earliest && present(read_rows[row], started) &&
+                *earliest <= read_rows[row][started]->value) {
               paired = true;
               break;
             }
-            if (present(data.rows[row], completed) &&
-                (!earliest || data.rows[row][completed]->value < *earliest))
-              earliest = data.rows[row][completed]->value;
+            if (present(read_rows[row], completed) &&
+                (!earliest || read_rows[row][completed]->value < *earliest))
+              earliest = read_rows[row][completed]->value;
           }
         } else {
           for (std::size_t k = 0; k + 1 < rows.size() && !paired; ++k)
@@ -3963,16 +3964,19 @@ HeuristicsNet discover_heuristics_net_csv_frame(
   if (instance_column)
     for (auto& trace : log.traces)
       for (auto& event : trace.events)
-        for (auto& cell : event.attributes) {
-          if (cell.key != options.lifecycle_instance_attribute || cell.is_null) continue;
-          if (!instance_column->literal_text && (cell.value.empty() || is_pandas_csv_na_text(cell.value))) {
-            cell.is_null = true;
-          } else {
-            auto typed = csv_dataframe_cell(*instance_column, cell.value);
-            typed.key = cell.key;
-            cell = std::move(typed);
-          }
-        }
+        event.attributes.change_where(
+            [&](const EventAttribute& cell) {
+              return cell.key == options.lifecycle_instance_attribute && !cell.is_null;
+            },
+            [&](EventAttribute& cell) {
+              if (!instance_column->literal_text && (cell.value.empty() || is_pandas_csv_na_text(cell.value))) {
+                cell.is_null = true;
+              } else {
+                auto typed = csv_dataframe_cell(*instance_column, cell.value);
+                typed.key = cell.key;
+                cell = std::move(typed);
+              }
+            });
   return discover_plus_plus(log, options,
                             polars ? InstanceKeyMode::kPythonFrame
                                    : csv_instance_mode(columns, options.lifecycle_instance_attribute));

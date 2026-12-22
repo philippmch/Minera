@@ -219,7 +219,7 @@ void check_text_case_groups() {
     table.columns = {"case:concept:name", "concept:name"};
     const int rows = 1 + static_cast<int>(random() % 40);
     for (int r = 0; r < rows; ++r) {
-      std::vector<std::optional<EventAttribute>> row(2);
+      EventTable::Row row(2);
       row[0] = EventAttribute{"case:concept:name", pool[random() % pool.size()], AttributeKind::kString};
       row[1] = EventAttribute{"concept:name", "a", AttributeKind::kString};
       table.rows.push_back(std::move(row));

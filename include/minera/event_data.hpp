@@ -15,7 +15,7 @@ namespace minera {
 // A row in a flat event stream.  The order of fields is significant: it is
 // the order supplied by the source adapter and is retained by table output.
 struct EventRecord {
-  std::vector<EventAttribute> fields;
+  AttributeList fields;
 
   [[nodiscard]] const EventAttribute* field(std::string_view key) const;
 };
@@ -67,7 +67,7 @@ struct EventTableCategoricalDtype {
 // containing an EventAttribute with is_null=true is a present null.  An
 // ordinary value with value=="" is a present empty string.
 struct EventTable {
-  using Row = std::vector<std::optional<EventAttribute>>;
+  using Row = std::vector<SharedCell>;
 
   std::vector<std::string> columns;
   std::vector<Row> rows;

@@ -328,6 +328,15 @@ void array_json(std::ostream& out, const std::vector<T>& values, Write write) {
   }
   out << ']';
 }
+template <class Write>
+void array_json(std::ostream& out, const AttributeList& values, Write write) {
+  out << '[';
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (i) out << ',';
+    write(out, values[i]);
+  }
+  out << ']';
+}
 
 template <class Integer>
 void integer(std::ostream& out, Integer value) { out << value; }
@@ -529,6 +538,7 @@ EventDataMetadata metadata_value(const Json& value){const auto& o=value.object()
 
 template<class F>void attribute_strings(EventAttribute& a,const F& f){a.key.edit(f);f(a.value);a.first_class_source_key.edit(f);if(auto* date=std::get_if<NativeDate>(&a.typed_value)){date->value.edit(f);if(date->timezone)f(*date->timezone);}for(auto& child:a.children)attribute_strings(child,f);}
 template<class F>void attributes_strings(std::vector<EventAttribute>& a,const F& f){for(auto& x:a)attribute_strings(x,f);}
+template<class F>void attributes_strings(AttributeList& a,const F& f){for(auto& x:a)attribute_strings(x,f);}
 template<class F>void metadata_strings(EventDataMetadata& m,const F& f){for(auto& x:m.extensions){f(x.name);f(x.prefix);f(x.uri);}for(auto& x:m.classifiers){f(x.name);for(auto& k:x.keys)f(k);}attributes_strings(m.trace_globals,f);attributes_strings(m.event_globals,f);attributes_strings(m.properties,f);const auto globals=[&](auto& values){for(auto& x:values){f(x.scope);attributes_strings(x.attributes,f);}};globals(m.globals);globals(m.compatibility_globals_snapshot);attributes_strings(m.compatibility_trace_globals_snapshot,f);attributes_strings(m.compatibility_event_globals_snapshot,f);}
 template<class F>void log_strings(EventLog& log,const F& f){attributes_strings(log.attributes,f);metadata_strings(log.metadata,f);for(auto& t:log.traces){f(t.case_id);t.case_id_source_key.edit(f);attributes_strings(t.attributes,f);attributes_strings(t.properties,f);if(t.case_id_attribute)attribute_strings(*t.case_id_attribute,f);for(auto& e:t.events){f(e.case_id);f(e.activity);f(e.timestamp);f(e.resource);f(e.lifecycle);e.case_id_source_key.edit(f);e.activity_source_key.edit(f);e.timestamp_source_key.edit(f);e.resource_source_key.edit(f);e.lifecycle_source_key.edit(f);attributes_strings(e.attributes,f);for(auto* a:{&e.activity_attribute,&e.timestamp_attribute,&e.resource_attribute,&e.lifecycle_attribute})if(*a)attribute_strings(**a,f);}}}
 

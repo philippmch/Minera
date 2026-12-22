@@ -130,13 +130,16 @@ EventLog project_stream(EventStream stream, const AlphaMinerOptions& options) {
                                        FirstClassAttributeRole::kCaseId);
     auto selected_activity = *select_field(record, activity,
                                            FirstClassAttributeRole::kActivity);
-    for (auto& field : record.fields) {
-      if (field.first_class_role != FirstClassAttributeRole::kCaseId &&
-          field.first_class_role != FirstClassAttributeRole::kActivity) continue;
-      field.first_class_role = FirstClassAttributeRole::kNone;
-      field.first_class_state = FirstClassAttributeState::kMissing;
-      field.first_class_source_key.clear();
-    }
+    record.fields.change_where(
+        [](const EventAttribute& field) {
+          return field.first_class_role == FirstClassAttributeRole::kCaseId ||
+                 field.first_class_role == FirstClassAttributeRole::kActivity;
+        },
+        [](EventAttribute& field) {
+          field.first_class_role = FirstClassAttributeRole::kNone;
+          field.first_class_state = FirstClassAttributeState::kMissing;
+          field.first_class_source_key.clear();
+        });
     const auto append = [&](EventAttribute field, FirstClassAttributeRole role,
                             const std::string& selector) {
       field.first_class_role = role;

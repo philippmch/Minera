@@ -109,7 +109,7 @@ FrameValue attribute_value(const EventAttribute& attribute) {
   }
 }
 
-const EventAttribute* last_attribute(const std::vector<EventAttribute>& attributes,
+const EventAttribute* last_attribute(AttributeView attributes,
                                      const std::string& key) {
   // Round MG: a frame's cells are read one key at a time down every row
   // (Road Traffic Fines: 16 columns of 561,470 rows, each row's cells

@@ -515,7 +515,7 @@ bool has_classifier_name(const std::vector<LogClassifier>& classifiers,
 }
 
 void write_global(std::ostream& out, std::string_view scope,
-                  const std::vector<EventAttribute>& attributes,
+                  AttributeView attributes,
                   bool infer_default_name, XesExportVariant variant, bool preserve_nulls) {
   out << "  <global scope=\"";
   write_xml_escaped(out, scope);
@@ -576,7 +576,7 @@ std::vector<LogGlobal> effective_globals(const EventDataMetadata& metadata) {
   // edited vector without moving custom scopes or repeated declarations.
   const auto redistribute_scope =
       [](std::vector<LogGlobal> globals, std::string_view scope,
-         const std::vector<EventAttribute>& flattened,
+         AttributeView flattened,
          const std::vector<LogGlobal>& baseline) {
         std::vector<std::size_t> baseline_sizes;
         baseline_sizes.reserve(baseline.size());
@@ -608,7 +608,7 @@ std::vector<LogGlobal> effective_globals(const EventDataMetadata& metadata) {
 
         if (last_scope == globals.size()) {
           if (!flattened.empty())
-            globals.push_back({std::string(scope), flattened});
+            globals.push_back({std::string(scope), flattened.to_vector()});
         } else if (offset < flattened.size()) {
           auto& attributes = globals[last_scope].attributes;
           attributes.insert(attributes.end(), flattened.begin() + offset,
@@ -808,7 +808,7 @@ void add_key_prefix(std::set<std::string>& prefixes, std::string_view key) {
 }
 
 void add_attribute_prefixes(std::set<std::string>& prefixes,
-                            const std::vector<EventAttribute>& attributes);
+                            AttributeView attributes);
 
 void add_attribute_prefix(std::set<std::string>& prefixes,
                           const EventAttribute& attribute) {
@@ -817,7 +817,7 @@ void add_attribute_prefix(std::set<std::string>& prefixes,
 }
 
 void add_attribute_prefixes(std::set<std::string>& prefixes,
-                            const std::vector<EventAttribute>& attributes) {
+                            AttributeView attributes) {
   for (const auto& attribute : attributes)
     add_attribute_prefix(prefixes, attribute);
 }
@@ -859,7 +859,7 @@ void write_projection(std::ostream& out, std::string_view indent,
 }
 
 const EventAttribute* nested_projection_metadata(
-    const std::vector<EventAttribute>& attributes, std::string_view key) {
+    AttributeView attributes, std::string_view key) {
   const auto found = std::find_if(
       attributes.begin(), attributes.end(), [&](const auto& attribute) {
         return attribute.key == key &&
@@ -870,7 +870,7 @@ const EventAttribute* nested_projection_metadata(
 
 const EventAttribute* first_class_metadata(
     const std::optional<EventAttribute>& selected,
-    const std::vector<EventAttribute>& attributes, std::string_view key) {
+    AttributeView attributes, std::string_view key) {
   if (selected) return &*selected;
   return nested_projection_metadata(attributes, key);
 }
@@ -1059,11 +1059,11 @@ void write_xes_with_options(std::ostream& out, const EventLog& log,
     if (!log.metadata.trace_globals.empty())
       write_global(out, "trace", log.metadata.trace_globals, infer_metadata, variant, preserve_nulls);
     else if (infer_metadata)
-      write_global(out, "trace", {}, true, variant, preserve_nulls);
+      write_global(out, "trace", std::vector<EventAttribute>{}, true, variant, preserve_nulls);
     if (!log.metadata.event_globals.empty())
       write_global(out, "event", log.metadata.event_globals, infer_metadata, variant, preserve_nulls);
     else if (infer_metadata)
-      write_global(out, "event", {}, true, variant, preserve_nulls);
+      write_global(out, "event", std::vector<EventAttribute>{}, true, variant, preserve_nulls);
   }
 
   for (const auto& classifier : log.metadata.classifiers) {

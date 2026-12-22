@@ -34,6 +34,12 @@ struct CsvImportOptions {
   // event stream reader (csv.DictReader) keeps every row and passes those
   // cells on as literal text, so stream adapters set this to keep them.
   bool keep_na_first_class_values = false;
+  // Cells of equal text in a column share one value in memory (SharedCell),
+  // and so do a table cell and its event's attribute: a log whose columns
+  // repeat their values takes a fraction of the memory. The values are the
+  // same; only NativeAttributeValue::scalar_identity can tell, which some
+  // workbench answers list, so it is asked for.
+  bool share_cells = false;
   // Polled while the import parses rows and groups them into cases (every
   // few thousand rows); once it answers true the import throws
   // OperationCancelled. Unset: never cancels, and the result is unchanged.

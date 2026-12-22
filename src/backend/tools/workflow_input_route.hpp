@@ -33,13 +33,17 @@ minera::EventLog workflow_input_selected_log(const minera::EventTable& table,
   options.case_id_key = case_selector;
   options.include_case_attributes = false;
   auto stream = minera::event_table_to_event_stream(table, options);
-  for (auto& record : stream.events) for (auto& field : record.fields) {
-    if (field.first_class_role != minera::FirstClassAttributeRole::kCaseId ||
-        field.key == case_selector || field.first_class_source_key == case_selector) continue;
-    field.first_class_role = minera::FirstClassAttributeRole::kNone;
-    field.first_class_state = minera::FirstClassAttributeState::kMissing;
-    field.first_class_source_key.clear();
-  }
+  for (auto& record : stream.events)
+    record.fields.change_where(
+      [&](const minera::EventAttribute& field) {
+        return field.first_class_role == minera::FirstClassAttributeRole::kCaseId &&
+               field.key != case_selector && field.first_class_source_key != case_selector;
+      },
+      [](minera::EventAttribute& field) {
+        field.first_class_role = minera::FirstClassAttributeRole::kNone;
+        field.first_class_state = minera::FirstClassAttributeState::kMissing;
+        field.first_class_source_key.clear();
+      });
   return minera::event_stream_to_event_log(stream, options);
 }
 

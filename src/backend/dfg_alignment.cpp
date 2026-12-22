@@ -151,14 +151,11 @@ EventAttribute projected_activity_attribute(const EventAttribute& source,
   return result;
 }
 
-void replace_selected_attribute(std::vector<EventAttribute>& attributes,
+template <class Attributes>
+void replace_selected_attribute(Attributes& attributes,
                                 const EventAttribute& selected) {
-  attributes.erase(
-      std::remove_if(attributes.begin(), attributes.end(),
-                     [&](const EventAttribute& attribute) {
-                       return attribute.key == selected.key;
-                     }),
-      attributes.end());
+  using std::erase_if;
+  erase_if(attributes, [&](const EventAttribute& attribute) { return attribute.key == selected.key; });
   attributes.push_back(selected);
 }
 
@@ -255,16 +252,20 @@ double get_cost(const std::map<std::string,double>& map, const std::string& a,
   return def;
 }
 
-void set_reserved(std::vector<EventAttribute>& attrs, const std::string& key,
+template <class Attributes>
+void set_reserved(Attributes& attrs, const std::string& key,
                   const std::string& value, AttributeKind kind) {
   bool set = false;
-  attrs.erase(std::remove_if(attrs.begin(), attrs.end(), [&](const EventAttribute& a) {
+  using std::erase_if;
+  erase_if(attrs, [&](const EventAttribute& a) {
     if (a.key != key) return false;
     if (!set) { set = true; return false; }
     return true;
-  }), attrs.end());
+  });
   if (set) {
-    for (auto& a : attrs) if (a.key == key) { a.value = value; a.kind = kind; a.is_null = false; break; }
+    const auto at = std::find_if(attrs.cbegin(), attrs.cend(), [&](const EventAttribute& a) { return a.key == key; });
+    auto& a = attrs[static_cast<std::size_t>(at - attrs.cbegin())];
+    a.value = value; a.kind = kind; a.is_null = false;
   } else attrs.push_back({key, value, kind});
 }
 

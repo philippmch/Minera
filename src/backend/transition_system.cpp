@@ -1064,7 +1064,7 @@ std::vector<TraceSequence> xes_frame_sequences(const EventTable& source, bool po
     std::vector<EventTable::Row> case_rows;
     case_rows.reserve(table.rows.size());
     for (const auto& row : table.rows)
-      case_rows.push_back({*case_at < row.size() ? row[*case_at] : std::optional<EventAttribute>{}});
+      case_rows.push_back({*case_at < row.size() ? row[*case_at] : SharedCell{}});
     auto copied = detail::diagnostics_records({case_id_key}, case_rows);
     detail::pandas_frame_records(copied);
     detail::polars_copy_records(copied);

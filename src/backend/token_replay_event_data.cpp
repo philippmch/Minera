@@ -177,7 +177,7 @@ EventLog project_log(const EventLog& source, const TokenReplayOptions& options) 
       const EventAttribute* selected = nullptr;
       int best = 0;
       std::size_t matches = 0;
-      for (const auto& field : event.attributes) {
+      for (const auto& field : std::as_const(event.attributes)) {
         const int priority = field.key == selector ? 3
             : !field.first_class_source_key.empty() && field.first_class_source_key == selector ? 2 : 0;
         if (priority > best) {
@@ -188,16 +188,17 @@ EventLog project_log(const EventLog& source, const TokenReplayOptions& options) 
       }
       if (matches > 1) throw std::invalid_argument("token replay: ambiguous selected activity");
       if (!selected) {
+        const auto& projected = std::as_const(event.activity_attribute);
         const std::string_view projected_key = !event.activity_source_key.empty()
             ? std::string_view(event.activity_source_key)
-            : event.activity_attribute
-                ? !event.activity_attribute->first_class_source_key.empty()
-                    ? std::string_view(event.activity_attribute->first_class_source_key)
-                    : std::string_view(event.activity_attribute->key)
+            : projected
+                ? !projected->first_class_source_key.empty()
+                    ? std::string_view(projected->first_class_source_key)
+                    : std::string_view(projected->key)
                 : std::string_view("concept:name");
-        if (selector == projected_key && event.activity_attribute &&
-            event.activity_attribute->first_class_role != FirstClassAttributeRole::kNone &&
-            event.activity_attribute->first_class_state == FirstClassAttributeState::kMissing)
+        if (selector == projected_key && projected &&
+            projected->first_class_role != FirstClassAttributeRole::kNone &&
+            projected->first_class_state == FirstClassAttributeState::kMissing)
           throw TokenReplayKeyError(selector);
         if (selector == projected_key &&
             (event.has_activity() || event.activity_state == FirstClassAttributeState::kNull))
@@ -235,13 +236,16 @@ EventLog project_stream(EventStream stream, const TokenReplayOptions& options) {
       selected_case.kind = AttributeKind::kString;
       selected_case.typed_value = std::monostate{};
     }
-    for (auto& field : record.fields) {
-      if (field.first_class_role != FirstClassAttributeRole::kCaseId &&
-          field.first_class_role != FirstClassAttributeRole::kActivity) continue;
-      field.first_class_role = FirstClassAttributeRole::kNone;
-      field.first_class_state = FirstClassAttributeState::kMissing;
-      field.first_class_source_key.clear();
-    }
+    record.fields.change_where(
+        [](const EventAttribute& field) {
+          return field.first_class_role == FirstClassAttributeRole::kCaseId ||
+                 field.first_class_role == FirstClassAttributeRole::kActivity;
+        },
+        [](EventAttribute& field) {
+          field.first_class_role = FirstClassAttributeRole::kNone;
+          field.first_class_state = FirstClassAttributeState::kMissing;
+          field.first_class_source_key.clear();
+        });
     const auto append = [&](EventAttribute field, FirstClassAttributeRole role,
                             const std::string& selector) {
       const bool null = field.is_null || field.first_class_state == FirstClassAttributeState::kNull;
@@ -316,8 +320,12 @@ EventLog project_table(const EventTable& table, const TokenReplayOptions& option
       continue;
     const auto& selected_activity = selected_field(
         validation, activity, FirstClassAttributeRole::kActivity, true);
-    if (&selected_activity >= validation.fields.data() + stream.events[row].fields.size())
-      stream.events[row].fields.push_back(selected_activity);
+    // One of the materialized cells, which stand after the row's own.
+    for (std::size_t i = stream.events[row].fields.size(); i < validation.fields.size(); ++i)
+      if (validation.fields.cells()[i].operator->() == &selected_activity) {
+        stream.events[row].fields.push_back(selected_activity);
+        break;
+      }
     selected_rows.events.push_back(std::move(stream.events[row]));
   }
   auto log = project_stream(std::move(selected_rows), options);

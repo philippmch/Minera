@@ -143,10 +143,10 @@ inline EventTable relation_open_log_table(EventTable table, const std::string& t
   const auto column = static_cast<std::size_t>(found - table.columns.begin());
   for (auto& row : table.rows) {
     auto& cell = row[column];
-    if (!cell || cell->is_null || cell->kind != AttributeKind::kString ||
-        cell->container != AttributeContainerKind::kScalar)
+    if (!cell || cell.read().is_null || cell.read().kind != AttributeKind::kString ||
+        cell.read().container != AttributeContainerKind::kScalar)
       continue;
-    if (parse_timestamp_exact(cell->value)) cell->kind = AttributeKind::kDate;
+    if (parse_timestamp_exact(cell.read().value)) cell->kind = AttributeKind::kDate;
   }
   return table;
 }
@@ -157,10 +157,10 @@ inline void relation_csv_dates(EventTable& table, const std::string& timestamp) 
   const auto column = static_cast<std::size_t>(found - table.columns.begin());
   for (auto& row : table.rows) {
     auto& cell = row[column];
-    if (!cell || cell->is_null || cell->kind != AttributeKind::kDate) continue;
-    const auto parsed = parse_timestamp_exact(cell->value);
+    if (!cell || cell.read().is_null || cell.read().kind != AttributeKind::kDate) continue;
+    const auto parsed = parse_timestamp_exact(cell.read().value);
     if (!parsed) throw std::invalid_argument("case relations: invalid CSV timestamp");
-    cell->typed_value = NativeDate{cell->value, parsed->nanoseconds % 1000 != 0
+    cell->typed_value = NativeDate{cell.read().value, parsed->nanoseconds % 1000 != 0
         ? NativeDateResolution::kNanosecond : NativeDateResolution::kMicrosecond};
   }
   if (!table.dtypes.empty()) table.dtypes[column] = "object";

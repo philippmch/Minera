@@ -4,7 +4,7 @@
 // planned at (three columns of 490 characters: 14.4 KB an event measured
 // side by side, 9 KiB planned one after another), so a log of them could pass
 // the plan and run the server out of memory. Every byte of a row beyond the
-// text its columns are planned for now adds 6 bytes; short rows plan as before.
+// text its columns are planned for now adds 4 bytes; short rows plan as before.
 //
 // Usage: minera_server_review_lmc7_tests <minera_server>
 
@@ -110,19 +110,21 @@ int main(int argc, char** argv) {
         csv += "c" + std::to_string(c) + ",A" + std::to_string(e) + ",2024-01-01 0" + std::to_string(e) + ":00:00" + extra + "\n";
     return csv;
   };
-  // Short cells: 512 bytes a further column (round LM-C33; 640 in round LX, 768 in round LW, a KB before).
+  // Short cells: 32 bytes for each of a column past the four, and 384 for each text that is new, here two in
+  // 300 events (round ML; 512 a further column before).
   const auto short_cells = mine(client, rows("case_id,activity,timestamp,amount,region", ",123.45,North"), "short.csv");
-  check(number_after(short_cells, "extra_columns") == 1 && number_after(short_cells, "estimated_bytes") == 300LL * (4608 + 512),
-        "short cells plan 512 bytes a column: " + short_cells.substr(0, 400));
+  check(number_after(short_cells, "extra_columns") == 1 && number_after(short_cells, "estimated_bytes") == 300LL * (4608 + 32 + 3),
+        "short cells plan 32 bytes each: " + short_cells.substr(0, 400));
   // Two text columns of 400 characters: rows of about 829 bytes, 144 planned for (96 + 48 for one further column).
+  // The two texts are stored once each: 384 bytes and 3 for each of their bytes past 32, 10 bytes an event.
   const std::string text(400, 'x'), header = "case_id,activity,timestamp,comment,note";
   const auto long_csv = rows(header, "," + text + "," + text);
   const auto long_cells = mine(client, long_csv, "long.csv");
   const long long row = static_cast<long long>(long_csv.size() - header.size()) / 300, covered = 96 + 48 * 1;
   check(row > 820 && row < 835, "row bytes " + std::to_string(row));
   check(number_after(long_cells, "extra_columns") == 1 &&
-            number_after(long_cells, "estimated_bytes") == 300LL * (4608 + 512 + 6 * (row - covered)),
-        "long text plans 6 bytes for every byte beyond: " + long_cells.substr(0, 400));
+            number_after(long_cells, "estimated_bytes") == 300LL * (4608 + 32 + 10 + 4 * (row - covered)),
+        "long text plans 4 bytes for every byte beyond: " + long_cells.substr(0, 400));
   check(long_cells.find("\"family\":\"MINE_LIMIT\"") != std::string::npos, "refused with its plan: " + long_cells.substr(0, 200));
 
   ::kill(server, SIGTERM);

@@ -6,9 +6,10 @@
 // A mine peaks at about 3.5-4.5 KiB per event for a log with case,
 // activity, timestamp and resource columns when its model checks run side by
 // side, and at about 3.4 KiB one after another (round LW, BPIC 2017's
-// applications); the plans below keep about a third in hand, and add 640
-// bytes an event for every further column (512 since round LM-C33; more for
-// rows of long text, round LM-C7). The cap
+// applications); the plans below keep about a third in hand, and add what the
+// further columns cost: a little for every cell, more for every text that is
+// not a repeat of its column's (round ML), more again for long text (round
+// LM-C7). The cap
 // refuses a mine whose estimate passes the memory budget (half the physical
 // memory, or the cgroup, address-space (RLIMIT_AS/RLIMIT_DATA) or Windows
 // job-object limit when lower, unless
@@ -26,13 +27,16 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // Planned size of a mine whose model checks run side by side (see the
 // decorations in minera_server.cpp); a larger log runs them one after another.
@@ -57,52 +61,35 @@ constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 5 * 1024;
 // machine); at 6 KB (round LO) the same machine admits 1.4M events, at
 // 4.5 KiB (round LW) 1.8M.
 constexpr std::uint64_t kMineSequentialBytesPerEvent = 4608;
-// Round KJ: measured about 0.7 KB per extra column at the peak of a 15-column
-// CSV (326k events); 2 KB refused logs that load in half the budget.
-// Round LW: 0.6 KiB a further filled column at the peak (150,000 cases of a
-// six-step log with five further short columns: 5.56 GB side by side against
-// 2.81 GB without them; 0.8 KiB before), planned at 768 bytes.
-// Round LX: a cell 200 -> 152 bytes (its column name shared, its children
-// and typed dict key behind a pointer): 0.47 KiB a further filled column at
-// the peak (4.73 GB against 2.62 GB), planned at 640 bytes.
-// Round LM-C33: about 0.4 KiB since round LY's 128-byte cell, one after
-// another and side by side alike: 1,057,687 order-to-cash events with eight
-// further short columns peaked at 5.83 GB against 2.46 GB without them (398
-// bytes a column, 365 side by side), loan applications with ten (some mostly
-// empty) at about 400, a 42-column purchase-to-pay export at 17.1 KiB an
-// event (planned at 25.7). Planned at 512, as an XES attribute, a quarter in
-// hand. The per-event figures keep theirs: a log of 120 steps in random order
-// (every case its own variant) peaks at 4.1 KiB an event one after another
-// and 5.4 side by side, close to the 4.5 and 6 they are planned at, although
-// most logs peak at about half of them.
-constexpr std::uint64_t kMineBytesPerExtraColumn = 512;
-// Round LM-C32: an XES attribute costs less than a CSV column (no table cell
-// beside the event's): 350,000 events with 0, 6, 12 and 24 further
-// attributes on every event peaked 397-414 bytes apart for each, side by side
-// and one after another alike, against the 640 a column was then planned at (a log
-// of 210,000 events with 24 short attributes peaked at 2.9 GB and was refused
-// at a planned 4.7 GB). An event without an attribute that others carry costs
-// about 30 bytes, not an empty cell's 192. Planned at 512, a quarter in hand.
-constexpr std::uint64_t kMineBytesPerXesAttribute = 512;
-// A CSV cell left empty costs far less than a filled one (round LM-C: Road
-// Traffic Fines, 16 columns of which 8.8 are filled a row, peaked at 11.6 KB
-// an event; BPIC 2017 offers, 10 filled columns, at 13.3 KB). A CSV is
-// planned by its filled cells a row, its empty ones at 192 bytes (an empty
-// table cell is 160 bytes since round LX, 208 in round LW).
-constexpr std::uint64_t kMineBytesPerEmptyCell = 192;
-// Columns the per-event figure already includes.
-constexpr std::uint64_t kMineBaseColumns = 4;
-// Round LM-C7: long text cells cost more than the KB a column is planned at.
-// Measured on 300,000 events side by side: three further columns of 8
-// characters cost 0.8 KB an event each, of 130 characters 1.5 KB, of 490
-// characters 3.5 KB (a comment column held in the table, the event and its
-// frame copies): about 0.75 KB and 5.6 bytes a character. A CSV row longer
-// than the text its columns are planned for (kMineRowBytesCovered for the
-// four base columns, kMineCellBytesCovered for each further filled one) is
-// planned at kMineBytesPerLongTextByte for every byte beyond.
-constexpr std::uint64_t kMineBytesPerLongTextByte = 6;
+// What further columns add. Round ML: a repeated text of a column is one value
+// in memory, shared by the rows of the table, the events' attributes and the
+// copies of the log (SharedCell; before, every cell was a value of its own in
+// each, some 400 bytes a filled cell at the peak, planned at 512). So a cell
+// costs its handles, and a text only where it is new: a purchase log of
+// 1,635,025 events with ten further columns (vendor, item type, value, ...)
+// peaked at 4.8 GB where its plan was 15.2 GB and mining it took more than 14.
+//
+// The handles: 26 bytes a cell at the peak of that log, filled or empty.
+constexpr std::uint64_t kMineBytesPerCell = 32;
+// A text not seen lately in its column (see RepeatedTexts): ten columns of
+// eight-digit numbers that never repeat peaked 270 bytes a cell above the
+// same log without them, of 20-character ids 332.
+constexpr std::uint64_t kMineBytesPerStoredCell = 384;
+// Longer texts cost what they hold: a stored text of 48 characters 471 bytes
+// at the peak, of 130 818, of 490 2,800. A repeated one costs the upload's
+// copies while it is read, 3.3 bytes a byte (the 490 characters over and over
+// again: 1,711). Planned at kMineBytesPerTextByte for each byte of a row past
+// the text its columns are planned for (kMineRowBytesCovered for the four base
+// columns, kMineCellBytesCovered for each further filled one), and
+// kMineBytesPerStoredTextByte more for each byte of a stored text past
+// kMineStoredBytesCovered.
+constexpr std::uint64_t kMineBytesPerTextByte = 4;
 constexpr std::uint64_t kMineRowBytesCovered = 96;
 constexpr std::uint64_t kMineCellBytesCovered = 48;
+constexpr std::uint64_t kMineBytesPerStoredTextByte = 3;
+constexpr std::uint64_t kMineStoredBytesCovered = 32;
+// Columns the per-event figure already includes.
+constexpr std::uint64_t kMineBaseColumns = 4;
 
 // 0 means "half of the physical memory" (resolved once, on first use).
 std::uint64_t g_mine_memory_budget = 0;
@@ -165,20 +152,21 @@ std::uint64_t mine_memory_budget() {
 struct MineSizeEstimate {
   bool known = false;  // false: the input was not pre-scanned (no check)
   std::uint64_t events = 0;
+  // A CSV's columns; the attributes an XES event carries on average, its own
+  // and its trace's, rounded up.
   std::uint64_t columns = 0;
-  // CSV only: the filled cells of the data rows (cells_counted), so a sparse
-  // table is not planned as if every cell were filled.
+  // CSV only: the filled cells of the data rows.
   bool cells_counted = false;
   std::uint64_t filled_cells = 0;
-  // The bytes of the data rows (round LM-C7), for long text cells; for an XES
-  // log (round LM-C8) the text of its events' attribute values.
+  // The cells outside the selected columns whose text is not one of the
+  // column's last (see RepeatedTexts), and their bytes past
+  // kMineStoredBytesCovered each.
+  std::uint64_t stored_cells = 0;
+  std::uint64_t stored_text_bytes = 0;
+  // The bytes of a CSV's data rows; the text of the attribute values of an
+  // XES log's events.
   std::uint64_t text_bytes = 0;
-  bool text_counted = false;
-  // Round LM-C32: an XES log, whose `columns` are the attributes an event
-  // carries on average (its own and its trace's, rounded up), each planned at
-  // kMineBytesPerXesAttribute.
-  bool xes = false;
-  // Further columns a row fills on average (rounded up); every column without counted cells.
+  // Further columns a row fills on average (rounded up).
   std::uint64_t extra_columns() const {
     if (cells_counted && events != 0) {
       const auto filled = (filled_cells + events - 1) / events;
@@ -186,16 +174,13 @@ struct MineSizeEstimate {
     }
     return columns > kMineBaseColumns ? columns - kMineBaseColumns : 0;
   }
-  // What the further columns add to an event: half a KB a filled column, a
-  // fifth of a KB an empty cell.
+  // What the further columns add to an event.
   std::uint64_t column_bytes_per_event() const {
-    std::uint64_t bytes = (xes ? kMineBytesPerXesAttribute : kMineBytesPerExtraColumn) * extra_columns();
-    if (cells_counted && events != 0 && columns * events > filled_cells)
-      bytes += (kMineBytesPerEmptyCell * (columns * events - filled_cells) + events - 1) / events;
-    if ((cells_counted || text_counted) && events != 0) {
-      const auto row = text_bytes / events, covered = kMineRowBytesCovered + kMineCellBytesCovered * extra_columns();
-      if (row > covered) bytes += kMineBytesPerLongTextByte * (row - covered);
-    }
+    if (events == 0) return 0;
+    std::uint64_t bytes = columns > kMineBaseColumns ? kMineBytesPerCell * (columns - kMineBaseColumns) : 0;
+    bytes += (kMineBytesPerStoredCell * stored_cells + kMineBytesPerStoredTextByte * stored_text_bytes + events - 1) / events;
+    const auto row = text_bytes / events, covered = kMineRowBytesCovered + kMineCellBytesCovered * extra_columns();
+    if (row > covered) bytes += kMineBytesPerTextByte * (row - covered);
     return bytes;
   }
   // The planned size of a mine with its model checks side by side.
@@ -217,6 +202,32 @@ struct MineSizeEstimate {
   }
 };
 
+// Tells the texts of a column that the reader stores from the ones it shares:
+// the same table of the texts seen last as its RepeatedCells
+// (csv_event_log_importer.cpp), of hashes.
+class RepeatedTexts {
+ public:
+  explicit RepeatedTexts(std::size_t slots = 2048, std::uint32_t trial = 16384) : slots_(slots), trial_(trial) {}
+  // Whether `hash` is a text the reader stores anew.
+  bool stored(std::size_t hash) {
+    if (lookups_ == trial_ && hits_ < trial_ / 8) return true;
+    if (seen_.empty()) seen_.resize(slots_);
+    auto& slot = seen_[hash % slots_];
+    const bool hit = slot == hash + 1;
+    if (lookups_ < trial_) {
+      ++lookups_;
+      if (hit) ++hits_;
+    }
+    slot = hash + 1;
+    return !hit;
+  }
+
+ private:
+  std::size_t slots_;
+  std::uint32_t trial_, lookups_ = 0, hits_ = 0;
+  std::vector<std::size_t> seen_;
+};
+
 // Quote-aware CSV scan: data rows (non-blank records after the header) and
 // the header's columns, every field of it a frame column as the importer
 // names it (an empty field is read_csv's "Unnamed: i", a repeated name
@@ -229,7 +240,10 @@ struct MineSizeEstimate {
 // row has beyond the header are an implicit index, not frame columns, so the
 // columns are the header's; short rows and rows the importer refuses for
 // having too many fields still count as rows (the import then answers 400).
-MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
+// `selected` names the columns the per-event figure stands for (case, activity,
+// time, resource), whose texts are not counted as further ones.
+MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter,
+                                    const std::vector<std::string>& selected = {}) {
   MineSizeEstimate estimate;
   estimate.known = true;
   std::size_t i = 0;
@@ -237,16 +251,35 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
   enum class Quote { kFieldStart, kUnquoted, kQuoted, kQuoteInQuoted };
   auto state = Quote::kFieldStart;
   bool header_done = false, row_has_text = false, row_open = false, field_filled = false;
-  std::size_t field = 0, row_filled = 0, header_end = bytes.size();
+  std::size_t field = 0, row_filled = 0, field_begin = i, header_end = bytes.size();
   estimate.cells_counted = true;
-  const auto end_field = [&] {if (field_filled) ++row_filled; field_filled = false;};
-  const auto end_row = [&] {
-    end_field();
+  std::vector<char> is_selected;
+  std::vector<RepeatedTexts> texts;
+  // A field ends before byte `end`.
+  const auto end_field = [&](std::size_t end) {
+    const auto text = bytes.substr(field_begin, end - field_begin);
+    if (!header_done) {
+      auto name = text;
+      while (!name.empty() && (name.front() == '"' || name.front() == ' ')) name.remove_prefix(1);
+      while (!name.empty() && (name.back() == '"' || name.back() == ' ')) name.remove_suffix(1);
+      is_selected.push_back(std::find(selected.begin(), selected.end(), name) != selected.end() ? 1 : 0);
+    } else if (field_filled) {
+      ++row_filled;
+      if (field < texts.size() && is_selected[field] == 0 && texts[field].stored(std::hash<std::string_view>{}(text))) {
+        ++estimate.stored_cells;
+        if (text.size() > kMineStoredBytesCovered) estimate.stored_text_bytes += text.size() - kMineStoredBytesCovered;
+      }
+    }
+    field_filled = false;
+  };
+  const auto end_row = [&](std::size_t end) {
+    end_field(end);
     ++field;
     if (row_has_text) {
-      if (!header_done) {estimate.columns = field; header_done = true; header_end = i;}
+      if (!header_done) {estimate.columns = field; header_done = true; header_end = i; texts.resize(field);}
       else {++estimate.events; estimate.filled_cells += std::min<std::uint64_t>(row_filled, estimate.columns);}
     }
+    if (!header_done) is_selected.clear();
     field = 0; row_filled = 0; row_has_text = false; row_open = false;
     state = Quote::kFieldStart;
   };
@@ -259,22 +292,24 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
     }
     if (state == Quote::kQuoteInQuoted && c == '"') {state = Quote::kQuoted; continue;}
     if (c == '\r' || c == '\n') {
+      const auto end = i;
       const bool lone_cr = c == '\r' && !(i + 1 < bytes.size() && bytes[i + 1] == '\n');
       if (c == '\r' && !lone_cr) ++i;
       const bool blank = !row_has_text;
-      end_row();
+      end_row(end);
       // After a blank line a lone CR ends, pandas drops a delimiter right
       // after it, as the importer does (apply_lone_cr_blank_quirk).
       if (blank && lone_cr && i + 1 < bytes.size() && bytes[i + 1] == delimiter) ++i;
+      field_begin = i + 1;
       continue;
     }
     row_open = true;
-    if (c == delimiter) {end_field(); ++field; row_has_text = true; state = Quote::kFieldStart; continue;}
+    if (c == delimiter) {end_field(i); ++field; field_begin = i + 1; row_has_text = true; state = Quote::kFieldStart; continue;}
     if (state == Quote::kFieldStart && c == '"') {state = Quote::kQuoted; row_has_text = true; continue;}
     state = Quote::kUnquoted;
     if (c != ' ' && c != '\t') row_has_text = field_filled = true;
   }
-  if (row_open || state != Quote::kFieldStart) end_row();
+  if (row_open || state != Quote::kFieldStart) end_row(bytes.size());
   estimate.text_bytes = bytes.size() > header_end ? bytes.size() - header_end : 0;
   return estimate;
 }
@@ -289,8 +324,9 @@ MineSizeEstimate scan_csv_mine_size(std::string_view bytes, char delimiter) {
 // counted (as reader_estimated_events does).
 class XesMineScanner {
  public:
-  explicit XesMineScanner(std::size_t max_traces = std::numeric_limits<std::size_t>::max())
-      : max_traces_(max_traces) {}
+  explicit XesMineScanner(std::size_t max_traces = std::numeric_limits<std::size_t>::max(),
+                          std::vector<std::string> selected = {})
+      : max_traces_(max_traces), selected_(std::move(selected)) {}
   // True once a trace past max_traces has started: nothing later is imported.
   bool full() const {return full_;}
   void feed(std::string_view chunk) {
@@ -327,17 +363,27 @@ class XesMineScanner {
         in_trace_ = false;
       } else if ((in_trace_ || in_event_) && tag[1] != '/' && tag[1] != '!' && tag[1] != '?') {
         const auto head = tag.substr(0, end);
-        const auto key = head.find("key=");
-        if (key != std::string_view::npos) {
+        const auto quoted = [&](std::string_view name) {
+          const auto at = head.find(name);
+          if (at == std::string_view::npos || at + name.size() + 1 >= head.size()) return std::string_view{};
+          const auto begin = at + name.size() + 1;
+          const char quote = head[begin - 1];
+          const auto close = head.find(quote, begin);
+          return (quote == '"' || quote == '\'') && close != std::string_view::npos ? head.substr(begin, close - begin)
+                                                                                    : std::string_view{};
+        };
+        if (head.find("key=") != std::string_view::npos) {
           if (in_event_) ++keys_; else ++trace_keys_;
-        }
-        // Round LM-C8: an event's attribute values, for long text (comments,
-        // descriptions) that costs more than the KB a column is planned at.
-        const auto value = head.find("value=");
-        if (in_event_ && value != std::string_view::npos && value + 7 < end) {
-          const char quote = tag[value + 6];
-          const auto close = head.find(quote, value + 7);
-          if ((quote == '"' || quote == '\'') && close != std::string_view::npos) text_bytes_ += close - value - 7;
+          const auto key = quoted("key="), value = quoted("value=");
+          if (in_event_) text_bytes_ += value.size();
+          if (in_event_ && std::find(selected_.begin(), selected_.end(), key) != selected_.end()) {
+            // The per-event figure stands for it.
+          } else if (!in_event_ || texts_.stored(std::hash<std::string_view>{}(key) * 31 +
+                                                 std::hash<std::string_view>{}(value))) {
+            // An attribute of the trace is stored once for its events.
+            ++stored_;
+            if (value.size() > kMineStoredBytesCovered) stored_text_bytes_ += value.size() - kMineStoredBytesCovered;
+          }
         }
       }
       ++at;
@@ -348,21 +394,26 @@ class XesMineScanner {
   MineSizeEstimate result() const {
     MineSizeEstimate estimate;
     estimate.known = true;
-    estimate.xes = true;
     estimate.events = events_;
     // A trace the file ends in (cut short) counts the keys seen so far.
     const auto keys = keys_ + (in_trace_ ? trace_keys_ * trace_events_ : 0);
     estimate.columns = events_ != 0 ? (keys + events_ - 1) / events_ : 0;
+    estimate.stored_cells = stored_;
+    estimate.stored_text_bytes = stored_text_bytes_;
     estimate.text_bytes = text_bytes_;
-    estimate.text_counted = true;
     return estimate;
   }
 
  private:
   std::string carry_;
-  std::uint64_t events_ = 0, keys_ = 0, text_bytes_ = 0, trace_keys_ = 0, trace_events_ = 0;
+  std::uint64_t events_ = 0, keys_ = 0, trace_keys_ = 0, trace_events_ = 0;
+  std::uint64_t stored_ = 0, stored_text_bytes_ = 0, text_bytes_ = 0;
   bool in_event_ = false, in_trace_ = false;
   std::size_t traces_ = 0, max_traces_;
+  std::vector<std::string> selected_;
+  // The reader's table of an XES log's attributes (RepeatedAttributes), which
+  // never stops being asked.
+  RepeatedTexts texts_{16384, 0};
   bool full_ = false;
 };
 
@@ -370,8 +421,9 @@ class XesMineScanner {
 // bound; past it (or when corrupt) the importer refuses it with its own error.
 // The scan stops at the first trace past max_traces.
 MineSizeEstimate scan_xes_mine_size(std::string_view bytes, std::size_t max_decompressed_bytes,
-                                    std::size_t max_traces = std::numeric_limits<std::size_t>::max()) {
-  XesMineScanner scanner(max_traces);
+                                    std::size_t max_traces = std::numeric_limits<std::size_t>::max(),
+                                    const std::vector<std::string>& selected = {}) {
+  XesMineScanner scanner(max_traces, selected);
   if (minera::detail::is_gzip_data(bytes)) {
 #if defined(CPPHTTPLIB_ZLIB_SUPPORT)
     httplib::detail::gzip_decompressor inflater;
@@ -414,8 +466,13 @@ MineSizeEstimate check_mine_size_limit(const httplib::Request& request, const st
                                        const std::string& dataset, const minera::MineParams& params) {
   if (active_source_field(request, "mining_input_format") == "table") return {};  // JSON tables are not pre-scanned
   const bool xes = looks_like_xes(dataset, bytes);
-  const auto estimate = xes ? scan_xes_mine_size(bytes, params.xes.max_decompressed_bytes, params.xes.max_traces)
-                            : scan_csv_mine_size(bytes, params.csv.delimiter);
+  const auto& x = params.xes;
+  const auto& c = params.csv;
+  const auto estimate =
+      xes ? scan_xes_mine_size(bytes, x.max_decompressed_bytes, x.max_traces,
+                               {x.activity_attribute, x.timestamp_attribute, x.resource_attribute, x.lifecycle_attribute})
+          : scan_csv_mine_size(bytes, c.delimiter,
+                               {c.case_id_column, c.activity_column, c.timestamp_column, c.resource_column});
   if (!estimate.known) return estimate;
   const auto budget = mine_memory_budget();
   const auto needed = estimate.bytes_for(estimate.events);

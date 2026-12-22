@@ -346,7 +346,7 @@ int main() {
     event.activity_source_key = "kind";
     event.activity_state = FirstClassAttributeState::kPresent;
     event.activity_attribute = EventAttribute{"kind", event.activity, AttributeKind::kString};
-    std::erase_if(event.attributes, [](const auto& attribute) { return attribute.key == "kind"; });
+    minera::erase_if(event.attributes, [](const auto& attribute) { return attribute.key == "kind"; });
   }
   auto selected_options = typed_options;
   selected_options.activity_key = "activity";

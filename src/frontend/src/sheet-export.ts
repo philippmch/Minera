@@ -328,15 +328,27 @@ export async function copyText(text: string): Promise<void> {
   }
   if (typeof document === "undefined") throw new Error("the clipboard is not available here.");
   const area = document.createElement("textarea");
-  area.value = text;
+  // Round ML: the selection is one character and the copy event is handed the
+  // text. Laying out a table of 16,000 rows as the selection held the page for
+  // eight seconds.
+  area.value = " ";
   area.setAttribute("readonly", "");
   area.style.position = "fixed";
   area.style.opacity = "0";
   document.body.appendChild(area);
   area.select();
+  let given = false;
+  const onCopy = (event: ClipboardEvent) => {
+    if (!event.clipboardData) return;
+    event.clipboardData.setData("text/plain", text);
+    event.preventDefault();
+    given = true;
+  };
+  document.addEventListener("copy", onCopy, true);
   try {
-    if (!document.execCommand("copy")) throw new Error("the browser refused to copy.");
+    if (!document.execCommand("copy") || !given) throw new Error("the browser refused to copy.");
   } finally {
+    document.removeEventListener("copy", onCopy, true);
     area.remove();
   }
 }

@@ -151,7 +151,7 @@ void write_typed_value(std::ostream& out, const NativeAttributeValue& value) {
 void write_attribute(std::ostream& out, const EventAttribute& attribute);
 
 void write_attributes(std::ostream& out,
-                      const std::vector<EventAttribute>& attributes) {
+                      AttributeView attributes) {
   out << '[';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i) out << ',';

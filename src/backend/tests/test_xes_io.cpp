@@ -86,7 +86,7 @@ minera::EventLog sample_log() {
 }
 
 const minera::EventAttribute* find_attribute(
-    const std::vector<minera::EventAttribute>& attributes,
+    const auto& attributes,
     std::string_view key) {
   for (const auto& attribute : attributes) {
     if (attribute.key == key) return &attribute;
@@ -1099,7 +1099,7 @@ void nested_attribute_variations_match_public_categories() {
     const auto& trace = log.traces[0];
     const auto& event = trace.events[0];
     std::vector<EventAttribute> actual = std::string_view(scenario.scope) == "trace"
-        ? trace.attributes : event.attributes;
+        ? trace.attributes : event.attributes.to_vector();
     const auto add_selected = [&](const std::optional<EventAttribute>& attribute) {
       if (attribute && !find_attribute(actual, attribute->key)) actual.push_back(*attribute);
     };
@@ -1363,7 +1363,7 @@ void boolean_export_spelling_matches_variant_and_scalar_shape() {
                                           &event.resource, &event.lifecycle};
             FirstClassAttributeState* states[] = {&trace.case_id_state, &event.activity_state,
                 &event.timestamp_state, &event.resource_state, &event.lifecycle_state};
-            HeapOptional<EventAttribute>* metadata[] = {&event.activity_attribute,
+            SharedCell* metadata[] = {&event.activity_attribute,
                 &event.timestamp_attribute, &event.resource_attribute, &event.lifecycle_attribute};
             *projections[scope - 4] = value.value;
             *states[scope - 4] = FirstClassAttributeState::kPresent;

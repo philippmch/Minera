@@ -3600,7 +3600,7 @@ EventTable pandas_activity_split_apply(const EventTable& df, const PandasFilterV
     auto flat = detail::pandas_list_flat_cases(view, listed);
     flat.columns.push_back(df.columns[act]);
     if (!flat.dtypes.empty()) flat.dtypes.push_back(view.dtypes[act]);
-    for (std::size_t r = 0; r < flat.rows.size(); ++r) flat.rows[r].push_back(r < df.size() ? view.rows[r][act] : Cell{});
+    for (std::size_t r = 0; r < flat.rows.size(); ++r) flat.rows[r].push_back(r < df.size() ? view.rows[r][act] : SharedCell{});
     (void)activity_split(flat, 0, 1, activity, parameters, df.size());
     fail("ValueError", "Columns must be same length as key");
   }

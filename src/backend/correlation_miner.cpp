@@ -122,7 +122,7 @@ bool role_matches(const EventAttribute& field, SelectorRole role) {
   return false;
 }
 
-const EventAttribute* role_field(const std::vector<EventAttribute>& fields,
+const EventAttribute* role_field(AttributeView fields,
                                  SelectorRole role) {
   const auto found = std::find_if(
       fields.begin(), fields.end(),
@@ -130,7 +130,7 @@ const EventAttribute* role_field(const std::vector<EventAttribute>& fields,
   return found == fields.end() ? nullptr : &*found;
 }
 
-const EventAttribute* source_field(const std::vector<EventAttribute>& fields,
+const EventAttribute* source_field(AttributeView fields,
                                    std::string_view selector,
                                    SelectorRole role) {
   const auto found = std::find_if(
@@ -141,7 +141,7 @@ const EventAttribute* source_field(const std::vector<EventAttribute>& fields,
   return found == fields.end() ? nullptr : &*found;
 }
 
-const EventAttribute* exact_field(const std::vector<EventAttribute>& fields,
+const EventAttribute* exact_field(AttributeView fields,
                                   std::string_view selector) {
   const auto found = std::find_if(
       fields.begin(), fields.end(),
@@ -149,7 +149,7 @@ const EventAttribute* exact_field(const std::vector<EventAttribute>& fields,
   return found == fields.end() ? nullptr : &*found;
 }
 
-const EventAttribute* select_flat_field(const std::vector<EventAttribute>& fields,
+const EventAttribute* select_flat_field(AttributeView fields,
                                         std::string_view selector,
                                         SelectorRole role) {
   if (selector.empty()) return nullptr;
@@ -342,7 +342,7 @@ std::string selected_event_value(const Event& event, std::string_view selector,
                               "' is missing");
 }
 
-std::string selected_flat_case(const std::vector<EventAttribute>& fields,
+std::string selected_flat_case(AttributeView fields,
                                std::string_view selector) {
   return require_case_value(
       select_flat_field(fields, selector, SelectorRole::kCaseId), selector);
@@ -380,7 +380,7 @@ SelectedInstant selected_instant(std::string_view raw, std::string_view selector
   return result;
 }
 
-SelectedInstant selected_timestamp(const std::vector<EventAttribute>& fields,
+SelectedInstant selected_timestamp(AttributeView fields,
                                    std::string_view selector,
                                    std::string_view description) {
   const auto raw = require_value(

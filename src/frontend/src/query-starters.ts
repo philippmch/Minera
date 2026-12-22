@@ -26,6 +26,17 @@ export function queryRoles(columns: readonly string[], hidden?: string, known?: 
 }
 
 export const quoteName = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+/** The query with a column's name put at the cursor: a comma after another
+ * column's name, a space after a word, so that names clicked one after the
+ * other read as a list. */
+export function withColumn(sql: string, start: number, end: number, name: string): { sql: string; cursor: number } {
+  let before = sql.slice(0, start);
+  if (/"\s*$/.test(before) && !/\b(from|join)\s+"[^"]*"\s*$/i.test(before)) before = `${before.trimEnd()}, `;
+  else if (/[\w"]$/.test(before)) before += " ";
+  const after = sql.slice(end);
+  return { sql: before + name + (/^[\w"]/.test(after) ? " " : "") + after, cursor: before.length + name.length };
+}
 export const quoteText = (value: string) => `'${value.replace(/'/g, "''")}'`;
 
 // Days between the first and last timestamp, for SQLite's julianday or DuckDB's timestamps.

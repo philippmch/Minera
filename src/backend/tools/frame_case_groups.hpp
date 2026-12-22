@@ -47,8 +47,8 @@ inline minera::EventTable regroup_rows(const minera::EventTable& table, std::siz
       if (copy.size() <= at) copy.resize(at + 1);
       minera::EventAttribute cell{case_key, label, minera::AttributeKind::kString};
       if (copy[at]) {
-        cell.first_class_role = copy[at]->first_class_role;
-        cell.first_class_source_key = copy[at]->first_class_source_key;
+        cell.first_class_role = copy[at].read().first_class_role;
+        cell.first_class_source_key = copy[at].read().first_class_source_key;
       }
       cell.first_class_state = minera::FirstClassAttributeState::kPresent;
       copy[at] = std::move(cell);
@@ -296,7 +296,7 @@ inline std::optional<minera::EventTable> frame_case_np_unique_keyed(const minera
   for (auto& row : copied.rows) {
     std::optional<minera::EventAttribute> cell;
     if (at < row.size() && row[at]) {
-      cell = *row[at];
+      cell = row[at].read();
       cell->key = activity_copy;
       cell->first_class_role = {};
       cell->first_class_source_key.clear();

@@ -300,7 +300,7 @@ inline void append_cells(EventTable::Row& out, const Keys& keys, const EventTabl
   if (!keys.extras) return;
   for (std::size_t i = 0; i < keys.items.size(); ++i) {
     const auto& item = keys.items[i];
-    auto cell = item.literal ? std::optional<EventAttribute>(item.cell) : row[item.column];
+    auto cell = item.literal ? SharedCell(item.cell) : row[item.column];
     if (cell) cell->key = keys.appended[i];
     out.push_back(std::move(cell));
   }

@@ -87,8 +87,8 @@ int temporal() {
     return std::optional<EventAttribute>(EventAttribute{std::move(key), std::move(value), kind});
   };
   const auto row = [&](const char* id, const char* activity, const char* time) {
-    return std::vector<std::optional<EventAttribute>>{cell("case:concept:name", id), cell("concept:name", activity),
-                                                      cell("time:timestamp", time, AttributeKind::kDate)};
+    return EventTable::Row{cell("case:concept:name", id), cell("concept:name", activity),
+                           cell("time:timestamp", time, AttributeKind::kDate)};
   };
   // q before p in the frame.
   table.rows = {row("q", "a", "2020-01-01T00:00:00.1+00:00"), row("q", "b", "2020-01-01T00:06:00.314369+00:00"),

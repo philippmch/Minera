@@ -289,6 +289,8 @@ template<class T>void write(std::ostream& out,const T& value){
  else if constexpr(std::is_same_v<T,ProcessTree>){out<<"{\"activities\":";write(out,value.activities());out<<",\"root\":";write(out,value.root());out<<'}';}
  else if constexpr(std::is_same_v<T,HeapOptional<std::string>>)write(out,value.as_optional());
  else if constexpr(std::is_same_v<T,CompactString>)write(out,value.str());
+ else if constexpr(std::is_same_v<T,SharedCell>)write(out,value.as_optional());
+ else if constexpr(std::is_same_v<T,AttributeList>)write(out,value.to_vector());
  else if constexpr(Optional<T>::value){if(value)write(out,*value);else out<<"null";}
  else if constexpr(Vector<T>::value||Fixed<T>::value){out<<'[';bool first=true;for(std::size_t i=0;i<value.size();++i){if(!first)out<<',';first=false;if constexpr(std::is_same_v<T,std::vector<bool>>)write(out,static_cast<bool>(value[i]));else write(out,value[i]);}out<<']';}
  else if constexpr(Map<T>::value){std::map<typename Map<T>::Key,const typename Map<T>::Item*> ordered;for(const auto& [key,item]:value)ordered.emplace(key,&item);out<<'[';bool first=true;for(const auto& [key,item]:ordered){if(!first)out<<',';first=false;out<<"{\"key\":";write(out,key);out<<",\"value\":";write(out,*item);out<<'}';}out<<']';}
@@ -306,7 +308,7 @@ std::string typed(std::string_view type,std::string_view bytes){return "{\"type\
 // Complete raw stream carrier: hexadecimal native strings share the existing
 // raw-log attribute/metadata grammar, without a legacy inspection projection.
 void hex_attribute(EventAttribute& value){value.key=hex(value.key);value.value=hex(value.value);value.first_class_source_key=hex(value.first_class_source_key);if(auto* date=std::get_if<NativeDate>(&value.typed_value)){date->value=hex(date->value);if(date->timezone)*date->timezone=hex(*date->timezone);}for(auto& child:value.children)hex_attribute(child);}
-void hex_attributes(std::vector<EventAttribute>& values){for(auto& value:values)hex_attribute(value);}
+template<class Attributes>void hex_attributes(Attributes& values){for(auto& value:values)hex_attribute(value);}
 void hex_globals(std::vector<LogGlobal>& values){for(auto& value:values){value.scope=hex(value.scope);hex_attributes(value.attributes);}}
 void hex_metadata(EventDataMetadata& value){for(auto& e:value.extensions){e.name=hex(e.name);e.prefix=hex(e.prefix);e.uri=hex(e.uri);}for(auto& c:value.classifiers){c.name=hex(c.name);for(auto& key:c.keys)key=hex(key);}hex_attributes(value.trace_globals);hex_attributes(value.event_globals);hex_attributes(value.properties);hex_globals(value.globals);hex_globals(value.compatibility_globals_snapshot);hex_attributes(value.compatibility_trace_globals_snapshot);hex_attributes(value.compatibility_event_globals_snapshot);}
 

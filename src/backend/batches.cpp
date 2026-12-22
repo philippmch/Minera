@@ -1481,7 +1481,7 @@ std::vector<IndexedEvent> table_events(const EventTable& table,
     std::optional<ScalarValue> event_id;
     bool event_id_shared_nan = false;
     if (event_id_selected) {
-      const auto& event_id_cell = *event_id_selector.column < row.size() ? row[*event_id_selector.column] : std::optional<EventAttribute>{};
+      const auto& event_id_cell = *event_id_selector.column < row.size() ? row[*event_id_selector.column] : SharedCell{};
       event_id = event_id_cell ? scalar_value(*event_id_cell) : python::none();
       if (event_id_str && (!event_id_cell || event_id_cell->is_null || missing(&*event_id_cell))) {
         event_id = python::real(std::numeric_limits<double>::quiet_NaN());

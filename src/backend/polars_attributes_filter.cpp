@@ -1955,7 +1955,7 @@ StatisticalSelection list_key_stats(const EventTable& source,const PolarsAttribu
     for(std::size_t i=0;i<source.size();++i) {
       if(!seen.insert(group_key(cell(source,i,*case_column),case_dtype)).second)continue;
       auto listed=attr;listed.container=AttributeContainerKind::kList;
-      std::vector<std::optional<EventAttribute>> row{source.rows[i][*case_column],listed};
+      EventTable::Row row{source.rows[i][*case_column],listed};
       for(std::size_t c=0;c<source.columns.size();++c)if(own(c))row.push_back(source.rows[i][c]);
       frame.rows.push_back(std::move(row));
     }

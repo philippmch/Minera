@@ -360,13 +360,13 @@ void adapt_case_relations_table_timestamp(
 void normalize_csv_timestamp_missingness(minera::EventTable& table) {
   for (auto& row : table.rows) {
     for (auto& cell : row) {
-      if (!cell || cell->first_class_role !=
+      if (!cell || cell.read().first_class_role !=
                        minera::FirstClassAttributeRole::kTimestamp)
         continue;
-      if (cell->first_class_state ==
+      if (cell.read().first_class_state ==
           minera::FirstClassAttributeState::kMissing) {
         cell.reset();
-      } else if (cell->first_class_state ==
+      } else if (cell.read().first_class_state ==
                  minera::FirstClassAttributeState::kNull) {
         cell->is_null = true;
         cell->value.clear();
@@ -2322,8 +2322,8 @@ std::optional<minera::EventTable> typed_csv_frame_table(const minera::ActiveEven
         continue;
       }
       if (objects) {
-        const auto text = minera::python::str(minera::python::from_attribute(*cell));
-        cell = minera::EventAttribute{cell->key, text, minera::AttributeKind::kString};
+        const auto text = minera::python::str(minera::python::from_attribute(cell.read()));
+        cell = minera::EventAttribute{cell.read().key, text, minera::AttributeKind::kString};
       }
     }
   }
@@ -4247,8 +4247,9 @@ minera::FootprintsAnalysis analyze_footprints_models(
         if (found->second == event.activity) continue;
         event.activity = found->second;
         if (event.activity_attribute) event.activity_attribute->value = event.activity;
-        for (auto& attribute : event.attributes)
-          if (attribute.key == "concept:name") attribute.value = event.activity;
+        event.attributes.change_where(
+            [](const minera::EventAttribute& a) { return a.key == "concept:name"; },
+            [&](minera::EventAttribute& a) { a.value = event.activity; });
       }
   }
   bool marked_labels = false;
@@ -4271,8 +4272,9 @@ minera::FootprintsAnalysis analyze_footprints_models(
       for (auto& event : trace.events) {
         event.activity.insert(event.activity.begin(), '\x1e');
         if (event.activity_attribute) event.activity_attribute->value = event.activity;
-        for (auto& attribute : event.attributes)
-          if (attribute.key == "concept:name") attribute.value = event.activity;
+        event.attributes.change_where(
+            [](const minera::EventAttribute& a) { return a.key == "concept:name"; },
+            [&](minera::EventAttribute& a) { a.value = event.activity; });
       }
   }
   const auto& selected_log = keyed_log ? *keyed_log : labelled_log ? *labelled_log : checked_log;
@@ -4585,7 +4587,7 @@ std::optional<minera::EventStream> csv_frame_stream(const minera::ActiveEventSou
   for (const auto& [index, row] : positions) result.events.push_back(stream.events[row]);
   // A CSV column the frame's copies replace is not in the frame (round BO).
   for (auto& event : result.events)
-    std::erase_if(event.fields, [&](const minera::EventAttribute& field) {
+    minera::erase_if(event.fields, [&](const minera::EventAttribute& field) {
       return field.first_class_role == minera::FirstClassAttributeRole::kNone &&
              csv_frame_replaced_column(source, field.key);
     });
@@ -5865,10 +5867,10 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
     if (!table->categorical_dtypes.empty()) table->categorical_dtypes.emplace_back();
     for (auto& row : table->rows) {
       std::optional<minera::EventAttribute> copy;
-      if (at < row.size() && row[at] && !row[at]->is_null)
+      if (at < row.size() && row[at] && !row[at].read().is_null)
         copy = minera::EventAttribute{key,
                                       minera::python::str(minera::python::from_attribute(
-                                          minera::csv_dataframe_cell(*cased, row[at]->value))),
+                                          minera::csv_dataframe_cell(*cased, row[at].read().value))),
                                       minera::AttributeKind::kString};
       row.resize(table->columns.size());
       row.back() = std::move(copy);
@@ -5929,16 +5931,16 @@ std::optional<minera::LazyEventTable> csv_polars_declare_view(const MinedSession
     if (at >= row.size()) continue;
     auto& cell = row[at];
     if (!cell) cell = minera::EventAttribute{key, "", minera::AttributeKind::kString};
-    if (cell->is_null ||
-        (!column->literal_text && (cell->value.empty() || minera::is_pandas_csv_na_text(cell->value)))) {
+    if (cell.read().is_null ||
+        (!column->literal_text && (cell.read().value.empty() || minera::is_pandas_csv_na_text(cell.read().value)))) {
       changed = true;
       cell->value.clear();
       cell->is_null = true;
       continue;
     }
     if (objects) {
-      const auto text = minera::python::str(minera::python::from_attribute(minera::csv_dataframe_cell(*column, cell->value)));
-      if (text != cell->value) {
+      const auto text = minera::python::str(minera::python::from_attribute(minera::csv_dataframe_cell(*column, cell.read().value)));
+      if (text != cell.read().value) {
         cell->value = text;
         cell->kind = minera::AttributeKind::kString;
         changed = true;
@@ -5983,12 +5985,14 @@ void let_go_after_answer(T& value) noexcept {
 
 // Round LN: what a mined session keeps, measured on BPIC 2017's
 // applications (771k events, 4 columns: 2.6 GB, 3.4 KB an event, once the
-// opening answer's stream and the Inductive copy were no longer kept), and
-// half the mine's figure more for every further column.
-constexpr std::uint64_t kHeldSessionBytesPerEvent = 3584;
-// Round LW: held apart from kMineBytesPerExtraColumn (which went from 1024 to
-// 768): a further column's cells hold about 0.4 KiB an event.
-constexpr std::uint64_t kHeldSessionBytesPerExtraColumn = 512;
+// opening answer's stream and the Inductive copy were no longer kept).
+// Round ML: with the cells shared a million events of 4 columns hold 0.9 GB
+// (1.2 before), the order log of 1.6 million events and 14 columns 2.3 GB.
+constexpr std::uint64_t kHeldSessionBytesPerEvent = 2048;
+// Round ML: a further column's cells share the texts that repeat, so what it
+// holds depends on them: ten columns of an order log that repeat hold 35 bytes
+// a cell, ten of numbers that never do 190. Planned at the dearer of the two.
+constexpr std::uint64_t kHeldSessionBytesPerExtraColumn = 192;
 std::uint64_t held_session_bytes(const MinedSession& session) {
   const auto& log = session_log(session);
   std::uint64_t events = 0, columns = 0;
@@ -10042,7 +10046,7 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
     const bool literal = minera::literal_text_column(require_prepared_log(session).dataframe_columns.get(), key);
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
       if (at >= table.rows[r].size() || !table.rows[r][at]) { labels[r] = std::optional<std::string>(); continue; }
-      const auto& cell = *table.rows[r][at];
+      const auto& cell = table.rows[r][at].read();
       if (cell.is_null || (!literal && minera::is_pandas_csv_na_text(cell.value))) labels[r] = std::optional<std::string>();
       else if (type) {
         auto label = minera::csv_frame_cell_label(*type, key, cell.value, false);
@@ -10062,8 +10066,8 @@ std::optional<minera::EventTable> polars_msd_typed_table(const MinedSession& ses
     std::map<std::string, std::pair<std::size_t, std::string>> zeros;  // case: count, first zero
     for (std::size_t r = 0; r < table.rows.size(); ++r) {
       if (!zero_row[r]) continue;
-      const bool has_case = case_at < table.rows[r].size() && table.rows[r][case_at] && !table.rows[r][case_at]->is_null;
-      const auto case_id = has_case ? table.rows[r][case_at]->value : std::string("\x1f");
+      const bool has_case = case_at < table.rows[r].size() && table.rows[r][case_at] && !table.rows[r][case_at].read().is_null;
+      const auto case_id = has_case ? table.rows[r][case_at].read().value : std::string("\x1f");
       auto [found, inserted] = zeros.try_emplace(case_id, 0, **labels[r]);
       if (inserted) case_order.push_back(case_id);
       ++found->second.first;
@@ -10116,7 +10120,7 @@ std::optional<minera::EventTable> csv_frame_keyed_table(const MinedSession& sess
   bool negative_zero = false, positive_zero = false;
   for (std::size_t r = 0; r < table.rows.size(); ++r) {
     auto& row = table.rows[r];
-    if (at >= row.size() || !row[at] || (row[at]->is_null && !conformance)) continue;
+    if (at >= row.size() || !row[at] || (row[at].read().is_null && !conformance)) continue;
     auto& cell = *row[at];
     std::optional<std::string> label;
     if (!cell.is_null && (literal || !minera::is_pandas_csv_na_text(cell.value)))
@@ -10145,7 +10149,7 @@ std::optional<minera::EventTable> csv_frame_keyed_table(const MinedSession& sess
   if (zero_printed) {
     if (negative_zero && positive_zero) {
       for (std::size_t r = 0; r < table.rows.size(); ++r)
-        if ((*zero_printed)[r] && table.rows[r][at]->value != "0.0") {
+        if ((*zero_printed)[r] && table.rows[r][at].read().value != "0.0") {
           table.rows[r][at]->value = "0.0";
           changed = true;
         }
@@ -13550,7 +13554,7 @@ minera::EventLog workbench_pltr_trace_log(const minera::EventLog& log, bool csv,
       trace.case_id_source_key = "concept:name";  // the case id is its concept:name
       trace.case_id_attribute.reset();
       for (auto& event : trace.events)
-        std::erase_if(event.attributes, [](const auto& a) { return a.key.starts_with("case:"); });
+        minera::erase_if(event.attributes, [](const auto& a) { return a.key.starts_with("case:"); });
     }
   if (!stream) return typed;
   minera::EventLog grouped = typed;
@@ -13597,7 +13601,7 @@ std::optional<KeyedPltrLog> keyed_pltr_log(const minera::EventLog& original, con
     for (std::size_t e = 0; e < trace.events.size(); ++e) {
       const auto& label = labelled[t]->events[e];
       auto& event = trace.events[e];
-      if (std::none_of(event.attributes.begin(), event.attributes.end(), [&](const auto& a) { return a.key == key; }))
+      if (std::none_of(event.attributes.cbegin(), event.attributes.cend(), [&](const auto& a) { return a.key == key; }))
         return std::nullopt;
       minera::EventAttribute hidden{kKeyedReplayLabel, label.activity, minera::AttributeKind::kString};
       hidden.is_null = label.activity_state == minera::FirstClassAttributeState::kNull;
@@ -13643,11 +13647,11 @@ void keyed_pltr_restore(minera::TokenReplayResult& result, const KeyedPltrLog& i
   }
   const auto restore_event = [&](minera::Event& event, const minera::Trace* source) {
     const auto label = label_of(event);
-    std::erase_if(event.attributes, [](const auto& a) { return a.key == kKeyedReplayLabel; });
+    minera::erase_if(event.attributes, [](const auto& a) { return a.key == kKeyedReplayLabel; });
     if (!label || !source) return;
     // A grouped variant's event (or context) holds the label alone: the
     // last source event with that label names its object.
-    if (std::any_of(event.attributes.begin(), event.attributes.end(), [&](const auto& a) { return a.key == input.key; }))
+    if (std::any_of(event.attributes.cbegin(), event.attributes.cend(), [&](const auto& a) { return a.key == input.key; }))
       return;
     for (auto it = source->events.rbegin(); it != source->events.rend(); ++it)
       if (label_of(*it) == label) {

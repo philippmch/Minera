@@ -67,6 +67,9 @@ struct XesImportOptions {
   // real. A deliberate divergence the app asks for (xes_keep_offsets=true);
   // the default keeps the reference's dates.
   bool keep_offsets = false;
+  // Equal attributes of the events share one value in memory (SharedCell), as
+  // CsvImportOptions::share_cells does for a CSV's cells.
+  bool share_cells = false;
   // Import at most this many traces in XML order. Zero imports no traces.
   std::size_t max_traces = std::numeric_limits<std::size_t>::max();
   // Empty means all scalar attributes. First-class selectors are always read

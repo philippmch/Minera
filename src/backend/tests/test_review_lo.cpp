@@ -81,13 +81,22 @@ int main() {
 
     event.activity_attribute = cell("concept:name", "A");
     check(event.activity_attribute && event.activity_attribute->value == "A", "assigned from a cell");
-    const std::optional<minera::EventAttribute>& bound = event.activity_attribute;
-    check(bound && bound->value == "A", "binds to the stored cell");
-    event.activity_attribute = cell("concept:name", "B");
-    check(bound && bound->value == "B", "a reference sees a later assignment");
+    check(via_optional(event.activity_attribute) == &std::as_const(event).activity_attribute.read(),
+          "binds to the stored cell");
     event.activity_attribute.reset();
-    check(!bound && !event.activity_attribute, "a reference sees a reset");
+    check(!event.activity_attribute, "unset by reset");
     event.activity_attribute.emplace(cell("concept:name", "C"));
+
+    // A HeapOptional keeps its value's address; an event's cells share theirs since round ML, so a reference is
+    // to the value it was taken from.
+    minera::HeapOptional<minera::EventAttribute> slot = cell("concept:name", "A");
+    const std::optional<minera::EventAttribute>& bound = slot;
+    check(bound && bound->value == "A", "binds to the slot's value");
+    slot = cell("concept:name", "B");
+    check(bound && bound->value == "B", "a reference sees a later assignment");
+    slot.reset();
+    check(!bound && !slot, "a reference sees a reset");
+    slot.emplace(cell("concept:name", "C"));
     check(bound && bound->value == "C", "a reference sees an emplace");
 
     std::optional<minera::EventAttribute> plain = event.activity_attribute;

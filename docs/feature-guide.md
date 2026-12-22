@@ -421,11 +421,11 @@ OCEL files the server generates for download are limited to 128 MiB.
 estimates the memory a mine needs: it counts the CSV's non-blank rows after
 the header (quote-aware) or the XES `<event` start tags (inflating a gzip XES
 as it counts; without zlib a gzip XES is not pre-scanned), and takes 4.5 KiB
-per event plus, for a CSV, 640 bytes an event for every filled column a row
-has on average beyond case, activity, timestamp and resource and 192 bytes
-for every empty cell, and for an XES log 512 bytes for every attribute
-beyond four that an event carries on average (its own and its trace's,
-counted over every trace). That is the size of a mine whose model checks run
+per event plus 32 bytes for every column of a CSV beyond four (case,
+activity, timestamp and resource), or for every attribute beyond four that an
+event of an XES log carries on average (its own and its trace's, counted over
+every trace). A value that repeats in its column is kept once, so a further
+384 bytes are planned only for each value that is new there. That is the size of a mine whose model checks run
 one after another; a log whose events at 5 KiB (two at a time) or 6 KiB
 (side by side) fit the budget runs them together, which is faster. The budget is half of the physical memory, or of the
 container's cgroup limit when lower; `minera_server --mine-memory-budget
@@ -438,8 +438,8 @@ cases** (whole cases chosen by a hash of their case id) and **Open the most
 recent cases** (the cases that started last, as many as fit, drawn after a
 first read of the case starts; the Event log names the first start kept).
 Long text counts: a CSV row's bytes, or an XES event's attribute values,
-beyond 96 for the base columns and 48 for each further one add 6 bytes each
-to the plan. Sampling and filter controls do not
+beyond 96 for the base columns and 48 for each further one add 4 bytes each
+to the plan, and a new value's bytes beyond 32 another 3. Sampling and filter controls do not
 change the estimate: the whole upload is imported and retained as the source,
 and they trim only the mined view. JSON event tables
 (`mining_input_format=table`) are not pre-scanned. Only one `/api/mine` runs

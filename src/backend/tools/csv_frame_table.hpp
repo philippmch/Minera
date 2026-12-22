@@ -204,8 +204,8 @@ inline void mark_csv_nan_cells(minera::EventTable& table, const minera::DataFram
     for (std::size_t index = 0; index < row.size(); ++index) {
       auto& cell = row[index];
       if (index < literal.size() && literal[index]) continue;
-      if (cell && !cell->is_null && cell->kind == minera::AttributeKind::kString &&
-          minera::is_pandas_csv_na_text(cell->value)) {
+      if (cell && !cell.read().is_null && cell.read().kind == minera::AttributeKind::kString &&
+          minera::is_pandas_csv_na_text(cell.read().value)) {
         cell->value.clear();
         cell->is_null = true;
       }
@@ -239,8 +239,8 @@ inline void type_csv_frame_cells(minera::EventTable& table, const minera::DataFr
     if (!dtype) continue;
     if (index < table.dtypes.size()) table.dtypes[index] = dtype;
     for (auto& row : table.rows)
-      if (index < row.size() && row[index] && !row[index]->is_null)
-        *row[index] = minera::csv_dataframe_cell(*column, row[index]->value);
+      if (index < row.size() && row[index] && !row[index].read().is_null)
+        *row[index] = minera::csv_dataframe_cell(*column, row[index].read().value);
   }
 }
 
@@ -291,9 +291,9 @@ inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera:
     }
     if (column->type == minera::DataFrameColumnType::kDate) {
       for (auto& row : table->rows) {
-        if (index >= row.size() || !row[index] || row[index]->is_null) continue;
-        if (row[index]->kind == minera::AttributeKind::kDate) continue;
-        if (auto date = minera::csv_utc_date_cell(key, row[index]->value)) *row[index] = *date;
+        if (index >= row.size() || !row[index] || row[index].read().is_null) continue;
+        if (row[index].read().kind == minera::AttributeKind::kDate) continue;
+        if (auto date = minera::csv_utc_date_cell(key, row[index].read().value)) *row[index] = *date;
       }
       continue;
     }
@@ -308,8 +308,8 @@ inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera:
     if (!dtype) continue;
     if (dtypes) table->dtypes[index] = dtype;
     for (auto& row : table->rows)
-      if (index < row.size() && row[index] && !row[index]->is_null)
-        *row[index] = minera::csv_dataframe_cell(*column, row[index]->value);
+      if (index < row.size() && row[index] && !row[index].read().is_null)
+        *row[index] = minera::csv_dataframe_cell(*column, row[index].read().value);
   }
   // read_csv's missing cells: NaN, a new float per cell in a float64 column
   // and one shared NaN object elsewhere (NaT in a date column stays null).
@@ -321,7 +321,7 @@ inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera:
     const bool float64 = dtypes && table->dtypes[index] == "float64";
     std::optional<minera::EventAttribute> shared;
     for (auto& row : table->rows) {
-      if (index >= row.size() || (row[index] && !row[index]->is_null)) continue;
+      if (index >= row.size() || (row[index] && !row[index].read().is_null)) continue;
       if (!float64 && shared) { row[index] = shared; continue; }
       minera::EventAttribute nan{key, "nan", minera::AttributeKind::kFloat};
       nan.typed_value = std::numeric_limits<double>::quiet_NaN();
@@ -350,8 +350,8 @@ inline std::optional<minera::EventTable> formatted_csv_frame_table(const minera:
     for (auto& row : table->rows) {
       if (from >= row.size() || *target >= row.size()) continue;
       auto cell = row[from];
-      if (cell && !cell->is_null && text) {
-        const auto value = minera::python::str(minera::python::from_attribute(*cell));
+      if (cell && !cell.read().is_null && text) {
+        const auto value = minera::python::str(minera::python::from_attribute(cell.read()));
         cell = minera::EventAttribute{name, value, minera::AttributeKind::kString};
       } else if (cell) {
         cell->key = name;
@@ -403,11 +403,11 @@ inline std::optional<minera::EventTable> formatted_xes_frame_table(const minera:
     for (auto& row : table.rows) {
       if (index >= row.size()) continue;
       auto& cell = row[index];
-      if (cell && !cell->is_null) {
+      if (cell && !cell.read().is_null) {
         if (float64) {
           double value = 0.0;
-          if (const auto* integer = std::get_if<std::int64_t>(&cell->typed_value)) value = static_cast<double>(*integer);
-          else if (const auto* natural = std::get_if<std::uint64_t>(&cell->typed_value)) value = static_cast<double>(*natural);
+          if (const auto* integer = std::get_if<std::int64_t>(&cell.read().typed_value)) value = static_cast<double>(*integer);
+          else if (const auto* natural = std::get_if<std::uint64_t>(&cell.read().typed_value)) value = static_cast<double>(*natural);
           else continue;
           minera::EventAttribute converted{key, minera::python::str(minera::python::real(value)), minera::AttributeKind::kFloat};
           converted.typed_value = value;

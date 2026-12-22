@@ -135,16 +135,21 @@ void project_dfg_stream(EventStream& stream,
         record, options.activity_attribute, "activity",
         dfg_activity_selector_priority);
     const auto selected_case =
-        case_index ? std::optional<EventAttribute>(record.fields[*case_index])
+        case_index ? std::optional<EventAttribute>(std::as_const(record.fields)[*case_index])
                    : std::nullopt;
     const auto selected_activity =
-        activity_index ? std::optional<EventAttribute>(record.fields[*activity_index])
+        activity_index ? std::optional<EventAttribute>(std::as_const(record.fields)[*activity_index])
                        : std::nullopt;
-    for (auto& field : record.fields) {
-      field.first_class_role = FirstClassAttributeRole::kNone;
-      field.first_class_state = FirstClassAttributeState::kMissing;
-      field.first_class_source_key.clear();
-    }
+    record.fields.change_where(
+        [](const EventAttribute& field) {
+          return field.first_class_role != FirstClassAttributeRole::kNone ||
+                 field.first_class_state != FirstClassAttributeState::kMissing || !field.first_class_source_key.empty();
+        },
+        [](EventAttribute& field) {
+          field.first_class_role = FirstClassAttributeRole::kNone;
+          field.first_class_state = FirstClassAttributeState::kMissing;
+          field.first_class_source_key.clear();
+        });
     const auto append_projection = [&](EventAttribute field,
                                        FirstClassAttributeRole role,
                                        std::string_view source_key) {

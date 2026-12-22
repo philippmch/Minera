@@ -73,21 +73,20 @@ void set_event_value(Event& event, const std::string& key,
       event.lifecycle_source_key = key;
     return;
   }
-  for (auto& attribute : event.attributes) {
-    if (attribute.key == key) {
-      attribute.value = value;
-      attribute.is_null = false;
-      attribute.container = AttributeContainerKind::kScalar;
-      attribute.children.clear();
-      attribute.scalar_wrapper = false;
-      attribute.scalar_children_list = false;
-      if (attribute.kind != AttributeKind::kString &&
-          attribute.kind != AttributeKind::kId) {
-        attribute.kind = AttributeKind::kString;
-      }
-      attribute.typed_value = std::monostate{};
-      return;
+  if (const auto at = event.attributes.find(key); at < event.attributes.size()) {
+    auto& attribute = event.attributes[at];
+    attribute.value = value;
+    attribute.is_null = false;
+    attribute.container = AttributeContainerKind::kScalar;
+    attribute.children.clear();
+    attribute.scalar_wrapper = false;
+    attribute.scalar_children_list = false;
+    if (attribute.kind != AttributeKind::kString &&
+        attribute.kind != AttributeKind::kId) {
+      attribute.kind = AttributeKind::kString;
     }
+    attribute.typed_value = std::monostate{};
+    return;
   }
   event.attributes.push_back({key, value, AttributeKind::kString});
 }

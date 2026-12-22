@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–MK (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–ML (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17439,6 +17439,65 @@ links (Tools, Related logs) lists 249,113 links of BPIC 2012 in 95 MB, 8.7 s.
 The 400-step log: token replay, and the 24 MB heuristics net in its answer.
 MJ's other leads: Heuristics++ 3-4 s on BPIC 2017, Clustering on Road
 Traffic 3.75 s, `/api/align` names an unknown parameter only at the end.
+
+Round ML, the fifty-eighth usability round: wide logs in a third of the
+memory (OCEL/performance line, beside LM-C75 to LM-C78). MK's CI run
+50972066612 was all green, and the rare Windows crash did not show.
+
+- Shared cells: an event's attributes, a table's cells and an event's four
+  selected attributes are `SharedCell`s (`event_log.hpp`), counted references
+  to one value that is copied when a holder writes to it. `AttributeList`
+  keeps an event's cells and reads like the vector it replaces; writing goes
+  through `upsert`, `set_cell`, `change_where` or `minera::erase_if`, and a
+  non-const loop copies what is shared. Compile with
+  `-DMINERA_AUDIT_SHARED_CELLS` to have the compiler list every place that
+  reads through a writing accessor.
+- The CSV reader gives a repeated text of a column one value
+  (`CsvImportOptions::share_cells`), the XES reader a repeated key and value
+  (`XesImportOptions::share_cells`); the copies of the log then share them
+  whatever the text. Only `/api/mine` turns it on: a workbench answer tells
+  equal scalars that are one object from those that are not, so the library's
+  default leaves every cell its own.
+- The size plan (`mine_limits.hpp`) follows: 32 bytes for each cell past the
+  four base columns and 384 for each text that is new in its column, where a
+  filled cell was 512. The scan keeps the same small tables of recent texts as
+  the readers. `own-columns.ts` mirrors it for the choice of columns.
+- Copying a table of a big log goes through a `copy` listener instead of a
+  selected text area (Process map, Copy variants of BPIC 2017: 8 s frozen and
+  "the browser refused to copy" before). A handover network of one person
+  says why it is empty. Columns clicked into a new query get their commas.
+
+Measured, old -> new. A purchase log of 1,635,025 events and 14 columns
+(BPIC 2019 cases repeated): refused, and out of memory on 16 GB with the
+budget raised -> opens with the default settings in 52 s, 4.8 GB at the
+peak, 2.3 GB kept. A third of it: 10.6 -> 8.3 s, 3.9 -> 1.8 GB, kept 2.3 ->
+0.8. BPIC 2017's applications as XES: 9.2 -> 7.6 s, 2.6 -> 2.4 GB. Ten more
+columns of numbers that never repeat, 400,000 events: 2.8 -> 1.9 GB.
+
+Same answers: `/api/mine` whole bodies on 45 logs, sessions of filters on the
+receipt log from CSV and XES with nine follow-up requests each, every request
+the app makes on a walk of its views and session tools on receipt and BPIC
+2012, and the fixture replay (2,673 unchanged). The replay, the sessions and
+a 60,000-event purchase log ran clean on an AddressSanitizer server too.
+Full build; ctest 866/866; vitest 11,955 with LM-C76 to LM-C78 merged.
+
+Checks: `minera_review_ml_tests` (cells, lists, both readers against the
+unshared read; also clean under ASan and UBSan, and copies written on eight
+threads under TSan), the plans in `minera_server_review_lmc*_tests`,
+`usability-ml.test.ts`.
+
+Next round (MM), what still holds the page or takes seconds: on Timing the
+Excel button (2.1 s frozen on Road Traffic), opening Road Traffic (1.7-2 s
+frozen while the answer is read), the dotted chart's "Cases by" (1 s) and
+each click in its legend (0.3 s), Resources "over time" 1.3 s, Clustering
+"Groups" 6.6 s, Find batches 4.9 s and process cubes 1.8 s on Road Traffic,
+the anonymized release 4.5 s. On the 1.6 million events: the temporal
+profile with the transition system 7.8 s, footprints 3.6 s; while a CSV
+upload is read it holds 3.3 bytes for every byte of the file. 1,000,000 events of
+120 steps in random order peak at 6.4 GB, above their plan of 4.8. MK's open
+leads stand: paths still open against a Heuristics net, Find links, the
+400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
+the end.
 
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013

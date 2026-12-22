@@ -1341,7 +1341,7 @@ std::vector<std::pair<std::size_t, std::size_t>> inner_merge_pairs(
   const auto register_keys = [&](const EventTable& table, std::size_t key) {
     for (const auto& row : table.rows)
       if (!null_cell(row[key]) && code_of(row[key]) == codes.size())
-        codes.push_back(&row[key]);
+        codes.push_back(&row[key].as_optional());
   };
   if (numeric) register_keys(relations, relation_key);
   register_keys(incoming, incoming_key);

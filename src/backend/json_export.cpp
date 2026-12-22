@@ -2472,7 +2472,7 @@ void write_activity_stats(std::ostream& out,
 // Writes a list of generic attributes as one JSON object; a duplicate key
 // (legal in XES, rare in practice) keeps the last value.
 void write_attribute_object(std::ostream& out,
-                            const std::vector<EventAttribute>& attributes) {
+                            AttributeView attributes) {
   out << '{';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     validate_native_na_attribute(attributes[i], "log export JSON");
@@ -2866,7 +2866,7 @@ const char* first_class_state_name(FirstClassAttributeState state);
 FirstClassAttributeState effective_first_class_state(
     FirstClassAttributeState state, std::string_view value);
 void write_attribute_details(std::ostream& out,
-                             const std::vector<EventAttribute>& attributes);
+                             AttributeView attributes);
 void write_optional_attribute_detail(
     std::ostream& out, std::string_view field,
     const std::optional<EventAttribute>& attribute);
@@ -5079,7 +5079,7 @@ void append_json_string(std::string& out, std::string_view value) {
   out += '"';
 }
 
-void append_attribute_object(std::string& out, const std::vector<EventAttribute>& attributes) {
+void append_attribute_object(std::string& out, AttributeView attributes) {
   out += '{';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     validate_native_na_attribute(attributes[i], "log export JSON");
@@ -6115,7 +6115,7 @@ void write_typed_attribute_value(std::ostream& out,
 }
 
 void write_attribute_details(std::ostream& out,
-                             const std::vector<EventAttribute>& attributes);
+                             AttributeView attributes);
 
 void write_attribute_detail(std::ostream& out,
                             const EventAttribute& attribute) {
@@ -6148,7 +6148,7 @@ void write_attribute_detail(std::ostream& out,
 }
 
 void write_attribute_details(std::ostream& out,
-                             const std::vector<EventAttribute>& attributes) {
+                             AttributeView attributes) {
   out << '[';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i) out << ',';
@@ -6166,7 +6166,7 @@ void write_optional_attribute_detail(
 }
 
 void write_attribute_kinds(std::ostream& out,
-                           const std::vector<EventAttribute>& attributes) {
+                           AttributeView attributes) {
   out << '{';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i) out << ',';
@@ -6338,7 +6338,7 @@ void write_case_relations_table_attribute(
     std::ostream& out, const EventAttribute& attribute);
 
 void write_case_relations_table_attributes(
-    std::ostream& out, const std::vector<EventAttribute>& attributes) {
+    std::ostream& out, AttributeView attributes) {
   out << '[';
   for (std::size_t i = 0; i < attributes.size(); ++i) {
     if (i) out << ',';
@@ -6551,7 +6551,8 @@ EventTable case_relations_log_projection_table(
     for (std::size_t index = 0; index < row.size(); ++index) {
       auto& cell = row[index];
       if (!cell) continue;
-      if (cell->first_class_role == FirstClassAttributeRole::kCaseId) {
+      const auto role = std::as_const(cell)->first_class_role;
+      if (role == FirstClassAttributeRole::kCaseId) {
         if (case_index && index == *case_index) {
           retag_projection_cell(*cell, FirstClassAttributeRole::kCaseId,
                                 projected.columns[index]);
@@ -6560,7 +6561,7 @@ EventTable case_relations_log_projection_table(
         }
         continue;
       }
-      if (cell->first_class_role == FirstClassAttributeRole::kTimestamp) {
+      if (role == FirstClassAttributeRole::kTimestamp) {
         if (timestamp_index && index == *timestamp_index) {
           retag_projection_cell(*cell, FirstClassAttributeRole::kTimestamp,
                                 projected.columns[index]);
@@ -6596,7 +6597,7 @@ EventLog case_relations_compatibility_log(
   // so without adding a cell to the returned table.
   for (auto& record : stream.events) {
     const auto has_timestamp_role = std::any_of(
-        record.fields.begin(), record.fields.end(), [](const auto& field) {
+        record.fields.cbegin(), record.fields.cend(), [](const auto& field) {
           return field.first_class_role == FirstClassAttributeRole::kTimestamp;
         });
     if (has_timestamp_role) continue;

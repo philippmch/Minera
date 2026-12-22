@@ -35,7 +35,7 @@ EventTable make_table(std::vector<std::string> columns,
 }
 
 EventTable::Row row(std::initializer_list<std::optional<EventAttribute>> cells) {
-  return EventTable::Row(cells);
+  return EventTable::Row(cells.begin(), cells.end());
 }
 
 const std::optional<EventAttribute> value(std::string key, std::string text) {

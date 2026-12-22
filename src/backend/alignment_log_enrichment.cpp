@@ -19,13 +19,10 @@ void set_target(Event& event, const std::string& key, const std::string& value) 
   if (key == "org:resource") return first_class(event.resource, event.resource_state, event.resource_attribute);
   if (key == "lifecycle:transition")
     return first_class(event.lifecycle, event.lifecycle_state, event.lifecycle_attribute);
-  const auto existing = std::find_if(event.attributes.begin(), event.attributes.end(),
-                                     [&](const auto& attribute) { return attribute.key == key; });
   EventAttribute attribute;
   attribute.key = key;
   attribute.value = value;
-  if (existing == event.attributes.end()) event.attributes.push_back(std::move(attribute));
-  else *existing = std::move(attribute);
+  event.attributes.upsert(std::move(attribute));
 }
 
 }  // namespace

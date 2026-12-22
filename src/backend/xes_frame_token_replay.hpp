@@ -111,7 +111,7 @@ inline XesFrameReplayLog xes_frame_replay_log(const EventDataView& data, const s
     std::vector<EventTable::Row> case_cells;
     case_cells.reserve(table.rows.size());
     for (const auto& row : table.rows)
-      case_cells.push_back({*case_at < row.size() ? row[*case_at] : std::optional<EventAttribute>{}});
+      case_cells.push_back({*case_at < row.size() ? row[*case_at] : SharedCell{}});
     auto copied = diagnostics_records({case_key}, case_cells);
     pandas_frame_records(copied);
     polars_copy_records(copied);
