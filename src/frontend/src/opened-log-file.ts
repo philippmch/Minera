@@ -6,6 +6,7 @@
 // CSV/TSV is decompressed in the browser. An OCEL CSV (pm4py's ocel:eid,
 // ocel:activity, ocel:timestamp header) is imported like OCEL XML.
 import { archiveLogFiles, isZipName } from "./zip-archive";
+import { isProgramLogName, keepProgramLogNote, programLogFile } from "./program-log";
 import { defaultOcelIo, importedOcelFile, requestOcelIo } from "./ocel-io";
 import { parquetCsv } from "./parquet-table";
 import { entryText, sheetsTableSlices, workbookSheets, zipEntries, type WorkbookSheet } from "./xlsx-table";
@@ -121,8 +122,8 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "this database file cannot be opened directly (SQLite files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
   if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg)$/i.test(name))
     return "this is not an event log. Open a CSV, XES or OCEL file.";
-  if (/\.(7z|rar|tar|tgz|bz2|xz)$/i.test(name))
-    return "this archive format cannot be opened directly (.zip and .gz can). Extract the log from it and open that file.";
+  if (/\.(7z|rar|bz2|xz)$/i.test(name))
+    return "this archive format cannot be opened directly (.zip, .tar.gz and .gz can). Extract the log from it and open that file.";
   return null;
 }
 
@@ -214,7 +215,7 @@ async function textWorkbook(file: File): Promise<File> {
 /** A text table as opened: UTF-8, and a list drawn with bars and dashes (SAP's "unconverted" lists) as a plain CSV. */
 async function textTable(file: File, signal?: AbortSignal): Promise<File> {
   const text = await utf8TableFile(file);
-  return await ruledListFile(text, signal) ?? text;
+  return await ruledListFile(text, signal) ?? (/\.txt$/i.test(file.name) ? await programLogFile(text, false, signal, file) : null) ?? text;
 }
 
 /** Round LM-C75: a plain database's tables as a log, put together as the sheets of a workbook are; null for an OCEL database. */
@@ -239,6 +240,17 @@ export async function openableLogFile(file: File, signal?: AbortSignal): Promise
     if (files.length === 1) return openableLogFile(files[0], signal);
     const { combinedLogFile } = await import("./combined-log");
     return combinedLogFile(files, signal);
+  }
+  // Round LM-C79: the text log a program or a web server writes; its lines are read into a table.
+  if (isProgramLogName(file.name)) {
+    const picked = file;
+    if (/\.gz$/i.test(file.name)) file = await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "text/plain", signal);
+    // Any other file named ".log" is told by its first bytes, as one named ".csv" is.
+    const start = new Uint8Array(await file.slice(0, 1 << 12).arrayBuffer());
+    if (isWorkbookBytes(start) || /^\s*<(\?xml|log|!doctype\s+html|html)\b/i.test(new TextDecoder("latin1").decode(start)))
+      throw new Error("the lines of this log are not text Minera can read. Open the file under the name of its format (.xes, .xlsx, .html), or a CSV, XES or OCEL file.");
+    const table = (await programLogFile(await utf8TableFile(file), true, signal, picked))!;
+    return isJsonRecordsName(table.name) ? openableLogFile(table, signal) : table;
   }
   let route: OpenedFileRoute | "ocel_csv" = openedFileRoute(file.name);
   // An OCEL CSV would otherwise be mined as a case log and fail on its missing case column.
@@ -391,6 +403,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepFilledDown(from, to);
   // Round LM-C64: and the amounts read as numbers.
   keepReadAmounts(from, to);
+  // Round LM-C79: and how a program's log was read.
+  keepProgramLogNote(from, to);
   return to;
 }
 
@@ -407,7 +421,7 @@ export function leftOutColumns(file: File | null | undefined): string[] {
  * Round LM-C28: the name of a log opened through a table written in the browser (Excel, Parquet, JSON records) as
  * picked: "orders.json", not "orders.json.csv".
  */
-export const shownLogName = (name: string): string => name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
+export const shownLogName = (name: string): string => isProgramLogName(name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "")) ? name.replace(/\.(csv|jsonl|jsonl\.csv)$/i, "") : name.replace(/\.(json|jsonl|ndjson|parquet|xlsx|xlsm|xls|xlt|ods|html?|mht|mhtml|txt|tsv|csv|db|db3|sqlite|sqlite3|sql)\.(?:csv|tsv)$/i, ".$1").replace(/\.(mxml|xml)\.xes$/i, ".$1");
 
 /** The upload a converted source was made from (OCEL XML or SQLite turned into OCEL JSON). */
 export interface ConvertedOrigin { name: string; size: number; }

@@ -1,0 +1,56 @@
+// Round LM-C79: rows an export holds twice.
+//
+// A download appended to the last one, a report run for two overlapping
+// periods or joined with a table that has two rows per order writes the same
+// events again. Such a log opens with every step twice and a loop from each
+// step to itself. Files opened together already keep a row two of them hold
+// once; within one file a repeated row may be real (two scans in one minute),
+// so how many there are is said, and leaving them out is one click.
+import { csvRecords } from "./app-logic";
+import { rowHash } from "./combined-log";
+import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { keepStepsTogether } from "./csv-step-marks";
+
+/** The part of the events that must repeat before the file's rows are compared, and be said. */
+const ENOUGH = 0.02;
+
+/** Whether enough events happen again at the same moment in the same case (what a repeated row looks like once opened). */
+export function repeatsEvents(traces: readonly { events: readonly { activity: number; timestamp?: string | null }[] }[]): boolean {
+  let events = 0, again = 0;
+  for (const trace of traces) {
+    const seen = new Map<string, Set<number>>();
+    for (const { activity, timestamp } of trace.events) {
+      events++;
+      if (!timestamp) continue;
+      let at = seen.get(timestamp);
+      if (!at) seen.set(timestamp, at = new Set());
+      if (at.has(activity)) again++; else at.add(activity);
+    }
+  }
+  return again > 0 && again >= events * ENOUGH;
+}
+
+const rowsOf = (text: string) => csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1);
+
+/** How many of the table's rows an earlier row says word for word, and how many rows it has. */
+export async function doubledRows(file: File): Promise<{ again: number; rows: number }> {
+  const seen = new Set<number>();
+  let rows = 0;
+  await forEachPieceOf(file, (text) => { for (const row of rowsOf(text)) { rows++; seen.add(rowHash(row)); } });
+  return { again: rows - seen.size, rows };
+}
+
+export const worthSaying = ({ again, rows }: { again: number; rows: number }) => again > 0 && again >= rows * ENOUGH;
+
+/** The table with each row once, the first of those alike; `apart` is the file as picked, to go back to. */
+export async function fileWithRowsOnce(file: File, apart: File): Promise<File> {
+  const seen = new Set<number>();
+  let left = 0;
+  const written = await fileRewrittenInPieces(file, (text) => {
+    const [header] = csvRecords(text, false, 1), lines = [header];
+    for (const row of rowsOf(text)) { const hash = rowHash(row); if (seen.has(hash)) { left++; continue; } seen.add(hash); lines.push(row); }
+    return lines.join("\n") + "\n";
+  });
+  keepStepsTogether(written, { apart, text: `${left.toLocaleString("en-US")} ${left === 1 ? "row that says" : "rows that say"} the same as an earlier one ${left === 1 ? "is" : "are"} left out.` });
+  return written;
+}

@@ -7,6 +7,7 @@
 // read whole. One log inside opens; parts of one log (a file a month) open as
 // one log; otherwise the largest opens and the others are one click away.
 
+import { isProgramLogName } from "./program-log";
 import { LOOKUP_STREAM_LIMIT, lookupOpen } from "./lookup-join";
 
 export interface ArchiveEntry {
@@ -21,8 +22,8 @@ export interface ArchiveEntry {
   offset: number;
 }
 
-const ZIP_NAME = /\.zip$/i;
-/** A name the app opens as a zip archive of logs. */
+const ZIP_NAME = /\.(zip|tar|tgz|tar\.gz)$/i;
+/** A name the app opens as an archive of logs: a zip, or (round LM-C79) a tar, as servers and Linux tools pack files. */
 export const isZipName = (name: string): boolean => ZIP_NAME.test(name);
 
 const u16 = (bytes: Uint8Array, at: number) => bytes[at] | (bytes[at + 1] << 8);
@@ -35,8 +36,50 @@ async function bytesOf(file: Blob, start: number, end: number): Promise<Uint8Arr
   return new Uint8Array(await file.slice(start, end).arrayBuffer());
 }
 
-/** Every file of a zip archive (folders left out), read from its central directory only. */
+/** How a tar's files are marked: they lie in it as they are. */
+const IN_TAR = -1;
+const NOT_TAR = "the file is not a valid tar archive. Extract the log from it and open that file.";
+/** A tar's text field, up to its first zero. */
+const tarText = (header: Uint8Array, from: number, length: number) => { const field = header.subarray(from, from + length), end = field.indexOf(0); return new TextDecoder().decode(end < 0 ? field : field.subarray(0, end)).trim(); };
+
+/** Round LM-C79: every file of a tar archive: 512 bytes that name a file and its size, then the file, one after another. */
+export async function tarEntries(tar: Blob): Promise<ArchiveEntry[]> {
+  const entries: ArchiveEntry[] = [];
+  let at = 0, longName = "";
+  while (at + 512 <= tar.size) {
+    const header = await bytesOf(tar, at, at + 512);
+    if (header.every((byte) => byte === 0)) break;
+    // The header's bytes add up to the number it states (its own eight counted as blanks).
+    const sum = header.reduce((total, byte, index) => total + (index >= 148 && index < 156 ? 32 : byte), 0);
+    if (parseInt(tarText(header, 148, 8), 8) !== sum) throw new Error(NOT_TAR);
+    // A size over 8 GB is written as a number, not as digits.
+    const size = header[124] & 0x80 ? header.subarray(125, 136).reduce((total, byte) => total * 256 + byte, 0) : parseInt(tarText(header, 124, 12) || "0", 8);
+    const type = String.fromCharCode(header[156]), prefix = /^ustar/.test(tarText(header, 257, 6)) ? tarText(header, 345, 155) : "";
+    const data = at + 512;
+    if (!Number.isFinite(size) || data + size > tar.size) throw new Error(NOT_TAR);
+    // Names over 100 letters come in an entry of their own before the file's (GNU's "L", the "path" of a POSIX "x").
+    if (type === "L") longName = tarText(await bytesOf(tar, data, data + size), 0, size);
+    else if (type === "x") longName = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(new TextDecoder().decode(await bytesOf(tar, data, data + size)))?.[1] ?? longName;
+    else {
+      const path = (longName || (prefix ? `${prefix}/` : "") + tarText(header, 0, 100)).replace(/^\.\//, "");
+      longName = "";
+      if (type === "0" || type === "\0" || type === "7") entries.push({ path, name: path.slice(path.lastIndexOf("/") + 1), method: IN_TAR, flags: 0, compressed: size, size, offset: data });
+    }
+    at = data + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+/** The archive to read files from: a gzipped tar unpacked, anything else as it is. */
+async function readableArchive(archive: File, signal?: AbortSignal): Promise<File> {
+  if (!/\.(tgz|tar\.gz)$/i.test(archive.name)) return archive;
+  const { gunzipFile } = await import("./opened-log-file");
+  return gunzipFile(archive, archive.name.replace(/\.tgz$/i, ".tar").replace(/\.gz$/i, ""), "application/x-tar", signal);
+}
+
+/** Every file of a zip archive (folders left out), read from its central directory only; those of a tar from their headers. */
 export async function archiveEntries(archive: Blob): Promise<ArchiveEntry[]> {
+  if (typeof (archive as File).name === "string" && /\.tar$/i.test((archive as File).name)) return tarEntries(archive);
   const tailStart = Math.max(0, archive.size - 22 - 65535 - 20);
   const tail = await bytesOf(archive, tailStart, archive.size);
   let end = -1;
@@ -93,7 +136,8 @@ const MODEL = /\.(pnml|bpmn|ptml)$/i;
 export function logEntries<T extends Named>(entries: readonly T[]): T[] {
   const content = entries.filter((entry) => !isClutter(entry) && entry.size > 0);
   const sure = content.filter((entry) => LOG.test(entry.name));
-  const pool = sure.length ? sure : content.filter((entry) => MAYBE_LOG.test(entry.name) && !/^(readme|license|licence|notice|changelog)\b/i.test(entry.name));
+  // Round LM-C79: a program's log ("shop.log", "shop.log.1") among files that hold no plain log; beside one it is a tool's own.
+  const pool = sure.length ? sure : content.filter((entry) => (MAYBE_LOG.test(entry.name) || isProgramLogName(entry.name)) && !/^(readme|license|licence|notice|changelog)\b/i.test(entry.name));
   return [...pool].sort((a, b) => b.size - a.size || a.path.localeCompare(b.path, undefined, { numeric: true }));
 }
 
@@ -102,6 +146,7 @@ const typeOf = (name: string) => /\.tsv$/i.test(name) ? "text/tab-separated-valu
 /** The file `entry` of the archive, taken out (a slice for a stored file, inflated in the browser otherwise). */
 export async function extractEntry(archive: Blob, entry: ArchiveEntry, signal?: AbortSignal): Promise<File> {
   signal?.throwIfAborted();
+  if (entry.method === IN_TAR) return new File([archive.slice(entry.offset, entry.offset + entry.size)], entry.name, { type: typeOf(entry.name) });
   if (entry.flags & 1) throw new Error(`“${entry.path}” in the archive is protected by a password. Extract it with your zip tool and open the extracted file.`);
   const local = await bytesOf(archive, entry.offset, entry.offset + 30);
   if (u32(local, 0) !== 0x04034b50) throw new Error(NOT_ZIP);
@@ -163,9 +208,9 @@ export function archivePickFile(archive: File, paths: readonly string[]): File {
 
 /** Round LM-C29: a table log (CSV, TSV, Excel, Parquet), as opposed to XES or object-centric. */
 export const isTableLogName = (name: string): boolean => kindOf(name) === "table";
-const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : "other";
+const kindOf = (name: string) => /\.(csv|tsv|txt|csv\.gz|tsv\.gz|xlsx|xlsm|xls|ods|parquet)$/i.test(name) ? "table" : /\.(xes|mxml)(\.gz)?$/i.test(name) ? "xes" : isProgramLogName(name) ? "lines" : "other";
 /** "orders_2024-01.csv" and "orders_2024-02.csv": parts of one export, told by the same name apart from numbers. */
-const partKey = (name: string) => name.toLowerCase().replace(/\d+/g, "#");
+const partKey = (name: string) => (isProgramLogName(name) ? name.replace(/\.gz$/i, "").replace(/([._-]\d[\d._-]*)+$/, "") : name).toLowerCase().replace(/\d+/g, "#");
 /** Logs all of one kind (tables or XES), which open together as one log. */
 export function joinableLogs(logs: readonly Named[]): boolean {
   const kinds = new Set(logs.map((entry) => kindOf(entry.name)));
@@ -210,7 +255,7 @@ export function logChoice(where: string, logs: ReadonlyArray<Named>, open: (path
  * when there are such. The first file carries the archive's note.
  */
 export async function archiveLogFiles(archive: File, signal?: AbortSignal): Promise<File[]> {
-  const entries = await archiveEntries(archive);
+  const packed = await readableArchive(archive, signal), entries = await archiveEntries(packed);
   const logs = logEntries(entries);
   if (!logs.length) {
     const models = entries.filter((entry) => !isClutter(entry) && MODEL.test(entry.name));
@@ -225,7 +270,7 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
     // In archive order, as the files of an export are named.
     chosen = [...chosen].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
     const files: File[] = [];
-    for (const entry of chosen) files.push(await extractEntry(archive, entry, signal));
+    for (const entry of chosen) files.push(await extractEntry(packed, entry, signal));
     const openedPaths = new Set(chosen.map((entry) => entry.path));
     const others = logs.filter((entry) => !openedPaths.has(entry.path));
     // Several files opened as one log are listed by the note on combined logs.
@@ -264,7 +309,7 @@ export async function archiveLogFiles(archive: File, signal?: AbortSignal): Prom
   const chosen = [...events, ...described].sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }));
   const files: File[] = [];
   const entryOf = new Map<File, ArchiveEntry>();
-  for (const entry of chosen) { const file = await extractEntry(archive, entry, signal); files.push(file); entryOf.set(file, entry); }
+  for (const entry of chosen) { const file = await extractEntry(packed, entry, signal); files.push(file); entryOf.set(file, entry); }
   return lookupOpen(files, {
     fallback: single,
     annotate: (result, unused) => {

@@ -62,7 +62,7 @@ import { CommandPalette, paletteCommands } from "./components/CommandPalette";
 import { Advanced, PageHeader } from "./components/ui";
 import { toolById, toolGroup, viewById, VIEWS, VIEW_GROUPS, type ToolId } from "./tools";
 import { initialToolFromHash, parseRoute, routeFor, routeHash, sameHash } from "./routing";
-import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, readLogCases, saveLastLog, saveLogCases, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog } from "./last-log";
+import { fileSizeText, forgetEarlierLog, forgetLastLog, readEarlierLogs, takeEarlierLog, type EarlierLog, indexedDbStore, markTabLog, readLastLog, readLogCases, saveLastLog, saveLogCases, saveLastLogState, savedAgo, tabLogId, UNKEPT_LOG, type LastLog, type LastLogFile } from "./last-log";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Kpis, type KpiBaseline, kpiBaseline } from "./components/Kpis";
@@ -77,6 +77,7 @@ import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, events
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
 import { ProcessModel } from "./components/ProcessModel";
+import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
 import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
 import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
@@ -172,8 +173,12 @@ import { type VisualizationDraft } from "./visualization-explanation";
 import { lifecycleStatusState, lifecycleStepsState, oneEventPerStepFilters } from "./lifecycle-steps";
 import { LifecycleStatusNotice, LifecycleStepsNotice } from "./components/LifecycleStepsNotice";
 import { TextTimesNotice } from "./components/TextTimesNotice";
+import { IdSpellingsNotice } from "./components/IdSpellingsNotice";
+import { fileWithIdsAlike } from "./csv-id-spellings";
+import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
+import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
-import { fileWithStepMarks, fileWithStepsTogether, lifecycleWords, stepsReadTogether } from "./csv-step-marks";
+import { fileWithStepMarks, fileWithStepsTogether, keepStepsTogether, lifecycleWords, stepsReadTogether } from "./csv-step-marks";
 import {
   alignModel,
   alignDfg,
@@ -237,6 +242,8 @@ import { dataClock, logSpan, type LogClock } from "./log-clock";
 /** The choices a file's steps were put together with, as the column picker starts from them. */
 const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns});
 /** The file opened at the part of it chosen in the one before, or null where it has no such part. */
+/** Round LM-C79: the file a log's steps were read together from, to keep beside it. */
+const keptApart = (file: File): Partial<Pick<LastLogFile, "apart">> => { const read = stepsReadTogether(file); return read ? {apart: {file: read.apart, pick: filePick(read.apart), text: read.text, ...(read.back ? {back: read.back} : {})}} : {}; };
 const openedWithPart = (file: File, part: FilePick, signal: AbortSignal): Promise<File | null> => openableLogFile(fileWithPick(file, part), signal).catch(() => null);
 const hasSomethingCarried = ({filters, setup}: CarriedFilters) => !setup || hasActiveFilters(filters) || hasActiveMinerOptions(filters) || setup.targets.length > 0 || setup.compare !== null;
 /** An XES log's attributes, by which a later export of it is told (a table goes by its header). */
@@ -723,7 +730,7 @@ export default function App() {
         setPendingSourceFile(picked);
       } else if (isZipName(picked.name) && !sampling) {
         // Round LM-C73: an analysis saved as a file opens with everything set up on its log.
-        const analysis = await readAnalysisFile(picked, controller.signal);
+        const analysis = /\.zip$/i.test(picked.name) ? await readAnalysisFile(picked, controller.signal) : null;
         if (!accepts()) return;
         if (analysis) {
           const record = await keptAnalysis(analysis);
@@ -807,7 +814,7 @@ export default function App() {
           columnsAs = before.log;
           options = {...options, ...roles};
           miningOptions = {...miningOptions, ...roles};
-        } else if (before || csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")))) {
+        } else if (before || !programLogNote(file) && csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")))) {
           // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
           // columns are chosen.
           const pending = sourceRequest.current;
@@ -902,7 +909,7 @@ export default function App() {
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
-        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
@@ -1005,7 +1012,7 @@ export default function App() {
     const store = lastLogStore.current, load = ++lastLogLoads.current;
     if (!store) return;
     if (restored) { markTabLog(restored.id); setLastLogSaved(restored.id); return; }
-    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made }).then((id) => {
+    void saveLastLog(store, { file, xesActivityAttribute, xesOptions, miningOptions, pick: filePick(file), made, ...keptApart(file) }).then((id) => {
       if (!id || load !== lastLogLoads.current) return;
       markTabLog(id);
       setLastLogSaved(id);
@@ -1015,6 +1022,8 @@ export default function App() {
   const restoreLastLog = (record: LastLog) => {
     restoring.current = record;
     restoreLoad.current = true;
+    // Round LM-C79: a log whose steps were read together goes back to every event after a reload, too.
+    if (record.apart) keepStepsTogether(record.file, {apart: fileWithPick(record.apart.file, record.apart.pick), text: record.apart.text, back: record.apart.back});
     restoredCompare.current = record.compare ?? null;
     loadFile(fileWithPick(record.file, record.pick), record.xesActivityAttribute, record.xesOptions, record.miningOptions);
     const route = record.route ? parseRoute(record.route) : null;
@@ -1125,6 +1134,17 @@ export default function App() {
     const file = keepLeftOutColumns(open.file, await fileWithStepsTogether(open.file, delimiter, {id, step, time, ...(steps ? {steps} : {lifecycle})}, open.picked));
     if (liveSource.current !== open.source_id) return;
     loadFile(file, undefined, undefined, {...Object.fromEntries(Object.entries(open.openOptions ?? {}).filter(([key]) => key !== "lifecycleColumn")), caseColumn: id, activityColumn: step, timestampColumn: time, ...(resourceColumn ? {resourceColumn} : {})});
+    reopenTab.current = tab;
+  };
+  // Round LM-C79: rows an export holds twice, read once; cases whose ids differ in spelling, read as one.
+  const readRewritten = async (rewrite: (file: File, delimiter: string, caseColumn: string, apart: File) => Promise<File>) => {
+    const open = source, tab = shownTab;
+    if (!open?.picked) return;
+    const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options);
+    if (!roles.caseColumn) return;
+    const file = keepLeftOutColumns(open.file, await rewrite(open.file, delimiter, roles.caseColumn, open.picked));
+    if (liveSource.current !== open.source_id) return;
+    loadFile(file, undefined, undefined, {...(open.openOptions ?? {}), ...Object.fromEntries(Object.entries(roles).filter(([, name]) => name))});
     reopenTab.current = tab;
   };
   const applyStepFilters = (merge: boolean) => {
@@ -1988,6 +2008,18 @@ export default function App() {
           </div>
         );
       })()}
+      {source && !mining && shownTab === "log" && programLogNote(source.file) && (() => {
+        // Round LM-C79: what a program's log was read as, and the other ids its lines could be put together by.
+        const note = programLogNote(source.file)!;
+        return (
+          <div className="lifecycle-steps-notice program-log-notice" role="status">
+            <p>{programLogNoteText(note)}</p>
+            {note.others.length > 0 && <div className="query-actions">{note.others.map(by => (
+              <button key={by ?? ""} type="button" className="lifecycle-steps-action" onClick={() => loadFile(programLogBy(note.source, by))}>{by === null ? "Read as visits instead" : `One case per “${caseWord(by)}” instead`}</button>
+            ))}</div>}
+          </div>
+        );
+      })()}
       {source && !mining && shownTab === "log" && jsonTableNote(source.file) && (
         // Round LM-C28: where in a JSON file the events were, and its other lists of records.
         <div className="lifecycle-steps-notice json-table-notice" role="status">
@@ -2042,7 +2074,7 @@ export default function App() {
           {ownColumnsChoice && !ownColumnsChoice.error && ownColumnsChoice.whole === source.narrowed.whole && ownColumnsChooser(ownColumnsChoice)}
         </div>
       )}
-      {source && !mining && shownTab === "log" && source.reopened && source.made?.map(note => (
+      {source && !mining && shownTab === "log" && source.reopened && source.made?.filter(note => note !== stepsReadTogether(source.picked)?.text).map(note => (
         // Round LM-C75: the notes on a log joined, sampled or narrowed before a reload (or in the analysis opened).
         <div key={note} className="lifecycle-steps-notice made-log-notice" role="status"><p>{note}</p></div>
       ))}
@@ -2057,10 +2089,16 @@ export default function App() {
       {/* Round LM-C32: the columns of a wide table that opened, chosen (it opens and filters faster with fewer). */}
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
       {source && !mining && shownTab === "log" && stepsReadTogether(source.picked) && (
-        <StepsApartNotice text={stepsReadTogether(source.picked)!.text} onApart={() => loadFile(stepsReadTogether(source.picked)!.apart)} />
+        <StepsApartNotice text={stepsReadTogether(source.picked)!.text} back={stepsReadTogether(source.picked)!.back} onApart={() => loadFile(stepsReadTogether(source.picked)!.apart)} />
       )}
       {source && !mining && !filtersActive && canReadTogether && !source.lifecycles.length && ["log", "dfg", "timing"].includes(shownTab) && (
         <StepsTogetherNotice key={`steps${cacheGeneration.current}`} data={data} onApply={(steps) => { void readStepsTogether(steps); }} />
+      )}
+      {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
+        <IdSpellingsNotice key={`ids${cacheGeneration.current}`} data={data} onApply={(spellings) => { void readRewritten((file, delimiter, column, apart) => fileWithIdsAlike(file, delimiter, column, spellings, apart)); }} />
+      )}
+      {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
+        <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} />
       )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}

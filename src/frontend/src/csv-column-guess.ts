@@ -55,6 +55,9 @@ const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("N
 export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD);
 const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD);
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
+/** Round LM-C79: "transactionId" as well as "transaction_id". */
+const caseNamed = (name: string) => hinted(name, CASE_HINT) || /[a-z\d](Id|ID|Nr|No|Key)$/.test(name);
+const UUID = /^\{?[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}?$/i;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
 /**
@@ -147,7 +150,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
     const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name));
-    const score = (column: ColumnProfile) => (hinted(column.name, CASE_HINT) ? 2 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
+    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
     const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
   }
@@ -166,7 +169,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.activityColumn ??= changeLogColumns(names, rows)?.field;
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
-    const labels = notDates().filter(column => (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name));
+    const labels = notDates().filter(column => (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name) && !rows.every(row => UUID.test((row[column.index] ?? "").trim() || "-") || !(row[column.index] ?? "").trim()));
     // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
     // Round LM-C68: nor are people called by name ("performer_name", "EMPLOYEE_NAME").
     const person = (column: ColumnProfile) => personNamed(column.name) && !stepNamed(column.name.replace(/name/i, ""));

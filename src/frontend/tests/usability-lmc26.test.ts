@@ -61,7 +61,7 @@ describe("round LM-C26: event logs in zip archives", () => {
   it("offers .zip in the file picker and explains other archive formats", () => {
     expect(LOG_FILE_ACCEPT.split(",")).toContain(".zip");
     expect(unsupportedLogFileMessage("export.zip")).toBeNull();
-    expect(unsupportedLogFileMessage("export.rar")).toMatch(/archive format cannot be opened directly \(\.zip and \.gz can\)/);
+    expect(unsupportedLogFileMessage("export.rar")).toMatch(/archive format cannot be opened directly \(\.zip, \.tar\.gz and \.gz can\)/);
     expect(unsupportedLogFileMessage("export.7z")).toMatch(/Extract the log/);
   });
 

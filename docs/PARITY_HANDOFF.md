@@ -17617,6 +17617,41 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C79, the import/filter/statistics/export line after LM-C78: the text logs programs
+write open as event logs, and exports with rows or cases written twice can be read right.
+Frontend only. Walked with Playwright on generated logs in the formats of Spring Boot, Python,
+Rails, Odoo, Serilog, Tomcat, docker compose, logfmt, pino, UiPath, Hadoop, OpenStack, sshd,
+syslog, Apache/nginx and IIS, and on order exports with totals, doubled rows and sloppy ids:
+
+- **Program logs** (`program-log.ts`; ".log", rotated "shop.log.2.gz", "syslog", "access_log",
+  "catalina.out", and a .txt that is one): each line's time and level, its "name=value" pairs, its
+  JSON and its named ids ("for order ORD-1000") become columns, and the text without its numbers,
+  ids and people the step. The case is the id most lines share; a notice says which, what was left
+  out (lines without it, stack traces), and offers the other ids ("One case per “user” instead").
+  A log whose lines share no id says so instead of opening wrong.
+- **Web server logs** (Apache, nginx, IIS) are read as visits: a visitor's pages without half an
+  hour's pause, ids in addresses as "…", without pictures, scripts and robots.
+- **JSON records a line** in a .log are read the same way (their text can hold ids, too); other
+  JSON records and tables named .log open as what they are.
+- **.tar, .tgz and .tar.gz** open as zips do, and a program's rotated parts as one log.
+- **Rows an export holds twice** (`csv-doubled-rows.ts`): said with their number where 2 % or more
+  repeat word for word, and read once in one click.
+- **One case under several spellings of its id** (`csv-id-spellings.ts`): "ORD-1000" and
+  "ord-1000 ", "0000004711" and "4711" were cases of their own; one click reads them as one.
+- **Going back after a reload**: "Show every event" (steps read together, rows read once) and
+  "Keep them apart" stay, as the file from before is kept beside the log (`apart` in `last-log.ts`).
+- "transactionId" is guessed as a case as "transaction_id" is, and a column of UUIDs never as the
+  step. The report names a log as picked ("orders.xlsx", not "orders.xlsx.csv").
+
+A log of a million lines (107 MB) opens in 26 s, 14 of them reading it, in slices. No C++ change. Tests:
+`usability-lmc79-logs.test.ts` (20), `usability-lmc79.test.ts` (6).
+
+LM-C80 ideas: a saved analysis does not carry the file from before, so there is no way back in it;
+lines that name an order only once per request (the others only its request id) are not linked to
+the order; a visit is told by address and browser only; an XES log with "started/completed" words
+is still not offered to be read together; a view stored in a SQLite database is still not read;
+the first pass of a very large join holds the page about 1 s.
+
 Round LM-C78, the import/filter/statistics/export line after LM-C77: findings are no longer
 chance, the cause is named once, and steps written as two rows are one step. Frontend only.
 Logs drawn at random (nothing in them to find) and logs with planted causes were read by the

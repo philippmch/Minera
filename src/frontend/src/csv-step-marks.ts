@@ -129,9 +129,14 @@ export interface TogetherColumns {
   steps?: ReadonlyMap<string, readonly [string, string]>;
 }
 
-const together = new WeakMap<File, { apart: File; text: string }>();
+/** `back`: what going back to the file as it was is called, where that is not “Show every event”. */
+export interface ReadTogether { apart: File; text: string; back?: string; }
+const together = new WeakMap<File, ReadTogether>();
 /** The log a file with its steps read together came from, and what was read together in words; null for any other file. */
 export const stepsReadTogether = (file: File | null | undefined) => (file && together.get(file)) ?? null;
+
+/** Round LM-C79: a log kept over a reload was read together from that file. */
+export function keepStepsTogether(file: File, read: ReadTogether): void { together.set(file, read); }
 
 export function togetherText({ lifecycle, steps }: Pick<TogetherColumns, "lifecycle" | "steps">): string {
   if (!steps) return `The start and end of each step are read together: a step is one event at its end, with when it started beside it (as “${lifecycle}” had them).`;

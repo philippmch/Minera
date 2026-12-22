@@ -24,6 +24,8 @@ export interface LastLogFile {
   pick?: FilePick;
   /** Round LM-C75: how the log was made from other files, in words, where the file kept no longer says (several files joined, a sample, fewer columns). */
   made?: string[];
+  /** Round LM-C79: the file as it was before each step's start and end were read together, to show every event again. */
+  apart?: { file: File; pick?: FilePick; text: string; back?: string };
   savedAt: number;
 }
 
@@ -148,6 +150,7 @@ export async function saveLastLog(store: LastLogStore, entry: Omit<LastLogFile, 
     if (miningOptions) record.miningOptions = miningOptions;
     if (entry.pick) record.pick = entry.pick;
     if (entry.made?.length) record.made = entry.made;
+    if (entry.apart && entry.apart.file.size <= LAST_LOG_MAX_BYTES) record.apart = entry.apart;
     await keepEarlier(store, entry.file);
     await store.put("state", { id, filters: null, route: null } satisfies LastLogState);
     await store.put("file", record);

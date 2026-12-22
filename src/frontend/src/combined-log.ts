@@ -12,7 +12,8 @@ import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
-import { openableLogFile } from "./opened-log-file";
+import { gunzipFile, openableLogFile } from "./opened-log-file";
+import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
 import { isEventTable, stepTablesCsvSlices, stepTablesText, type StepTablesInfo } from "./step-tables";
 import { archiveLogFiles, isZipName } from "./zip-archive";
@@ -24,7 +25,7 @@ export interface CombinedLog {
   duplicates: number;
   /** XES: cases found in more than one file, joined into one. */
   joinedCases: number;
-  kind: "table" | "xes";
+  kind: "table" | "xes" | "lines";
   /** Round LM-C29: the tables whose columns were added to the events by an id. */
   lookups?: LookupInfo;
   /** Round LM-C30: the event table's own files (one, or the parts of one export), to open without the added columns. */
@@ -69,7 +70,7 @@ const isTable = (name: string) => /\.(?:csv|tsv|txt)$/i.test(name);
 const isXes = (name: string) => /\.xes(?:\.gz)?$/i.test(name);
 
 /** A 53-bit hash of a row (two FNV-1a passes), so millions of rows are remembered as numbers. */
-function rowHash(text: string): number {
+export function rowHash(text: string): number {
   let a = 0x811c9dc5, b = 0x9747b28c;
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
@@ -116,6 +117,14 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
   const unpacked: File[] = [];
   for (const file of files) { if (isZipName(file.name)) unpacked.push(...await archiveLogFiles(file, signal)); else unpacked.push(file); }
   const ordered = orderedFiles(unpacked);
+  // Round LM-C79: the parts of a program's log ("shop.log", "shop.log.1"): one text, whose cases run from part to part.
+  if (ordered.every(file => isProgramLogName(file.name))) {
+    const plain: File[] = [];
+    for (const file of ordered) plain.push(/\.gz$/i.test(file.name) ? await gunzipFile(file, file.name.replace(/\.gz$/i, ""), "text/plain", signal) : file);
+    const name = `${ordered[0].name.replace(/\.gz$/i, "")} and ${ordered.length - 1} more.log`, joined = await openableLogFile(await joinedProgramLogs(plain, name), signal);
+    combined.set(joined, {files: ordered.map(file => ({name: file.name, rows: 0})), duplicates: 0, joinedCases: 0, kind: "lines"});
+    return joined;
+  }
   const opened: File[] = [];
   for (const file of ordered) { opened.push(await filledTable(await openableLogFile(file, signal))); signal?.throwIfAborted(); }
   const name = combinedName(ordered);
@@ -400,6 +409,7 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   const out = new Set(left);
   const lookups = log.lookups && out.size ? {...log.lookups, added: log.lookups.added.map(table => ({...table, columns: table.columns.filter(name => !out.has(name))}))} : log.lookups;
   const added = lookups ? ` ${lookupNoticeText(lookups)}` : "";
+  if (log.kind === "lines") return `This log was opened from ${log.files.length} files of one program: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
   return `This log was opened from ${log.files.length} files, read in name order: ${files}.${kept}${joined}${added}`;

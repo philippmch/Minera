@@ -25,11 +25,11 @@ export function StepsTogetherNotice({ data, onApply }: { data: MineraExport; onA
 }
 
 /** Once they are read together: which steps, and the way back. */
-export function StepsApartNotice({ text, onApart }: { text: string; onApart: () => void }) {
+export function StepsApartNotice({ text, back, onApart }: { text: string; back?: string; onApart: () => void }) {
   return (
     <div className="lifecycle-steps-notice" role="status">
       <p>{text}</p>
-      <button type="button" className="lifecycle-steps-action" onClick={onApart}>Show every event</button>
+      <button type="button" className="lifecycle-steps-action" onClick={onApart}>{back ?? "Show every event"}</button>
     </div>
   );
 }

@@ -116,7 +116,7 @@ export function ReportView({ data, layout, viewNote, fonts, filters, allCases, l
   const findings = useMemo(() => worked && !pending ? { ...worked, comparison: result, overview } : null, [worked, pending, result, overview]);
   const sections = useMemo(() => findings ? reportSections(findings) : null, [findings]);
   const report = useMemo<Report | null>(() => findings && sections ? {
-    title: title?.trim() || `${name}: process report`, about: reportAbout(findings, data.dataset, new Date()), notes,
+    title: title?.trim() || `${name}: process report`, about: reportAbout(findings, shownLogName(data.dataset), new Date()), notes,
     sections: sections.filter((section) => !off.has(section.id)),
   } : null, [findings, sections, title, notes, off, name, data.dataset]);
   const titleField = useRef<HTMLInputElement | null>(null);
