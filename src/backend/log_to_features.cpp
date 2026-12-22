@@ -12,6 +12,7 @@
 #include <deque>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -33,6 +34,8 @@
 
 namespace minera {
 namespace {
+
+using detail::in_parallel_parts;
 
 std::string value_for(const Event& e, const std::string& key) {
   if (key.empty()) return {};
@@ -250,40 +253,48 @@ std::optional<EventAttribute> event_feature_cell(const Event& event, const std::
 // becomes an ordinary event attribute (a case:-prefixed one goes to the
 // trace, the standard one is the trace's concept:name).
 std::vector<std::string> event_feature_keys(const EventLog& log, bool standard_keys) {
-  std::set<std::string> keys;
   // Round MG: a key's text is held once and shared by every cell naming it
   // (CompactString), so a text already met at the same address is skipped
   // without a search of the set (Road Traffic Fines: 12 million searches,
   // 0.75 s). Only texts that live as long as the log are remembered.
   static const std::string kConcept = "concept:name", kTime = "time:timestamp", kResource = "org:resource",
                            kLifecycle = "lifecycle:transition";
-  std::unordered_set<const std::string*> met;
-  const auto insert = [&](const std::string& key) {
-    // Texts held as their own copies (past the shared pool's bound) are
-    // each at an address of their own: past 65,536 addresses every key is
-    // searched in the set again.
-    if (met.size() >= 65536 || met.insert(&key).second) keys.insert(key);
-  };
-  for (const auto& trace : log.traces) for (const auto& event : trace.events) {
-    for (const auto& attribute : event.attributes) insert(attribute.key.str());
-    const auto add = [&](const CompactString& source, const std::optional<EventAttribute>& stored,
-                         const std::string& canonical) {
-      insert(!source.empty() ? source.str()
-          : stored && !stored->first_class_source_key.empty() ? stored->first_class_source_key.str()
-          : stored && !stored->key.empty() ? stored->key.str() : canonical);
+  // Round MN: the traces in parts on up to four threads, each with its own
+  // set of keys.
+  std::mutex merging;
+  std::set<std::string> all;
+  in_parallel_parts(log.traces.size(), 4096, [&](std::size_t begin, std::size_t end) {
+    std::set<std::string> keys;
+    std::unordered_set<const std::string*> met;
+    const auto insert = [&](const std::string& key) {
+      // Texts held as their own copies (past the shared pool's bound) are
+      // each at an address of their own: past 65,536 addresses every key is
+      // searched in the set again.
+      if (met.size() >= 65536 || met.insert(&key).second) keys.insert(key);
     };
-    add(event.activity_source_key, event.activity_attribute, kConcept);
-    add(event.timestamp_source_key, event.timestamp_attribute, kTime);
-    if (standard_keys) {
-      insert(kConcept);
-      insert(kTime);
-      if (!event.case_id_source_key.empty() && !event.case_id_source_key.starts_with("case:"))
-        insert(event.case_id_source_key.str());
+    for (std::size_t t = begin; t < end; ++t) for (const auto& event : log.traces[t].events) {
+      for (const auto& attribute : event.attributes) insert(attribute.key.str());
+      const auto add = [&](const CompactString& source, const std::optional<EventAttribute>& stored,
+                           const std::string& canonical) {
+        insert(!source.empty() ? source.str()
+            : stored && !stored->first_class_source_key.empty() ? stored->first_class_source_key.str()
+            : stored && !stored->key.empty() ? stored->key.str() : canonical);
+      };
+      add(event.activity_source_key, event.activity_attribute, kConcept);
+      add(event.timestamp_source_key, event.timestamp_attribute, kTime);
+      if (standard_keys) {
+        insert(kConcept);
+        insert(kTime);
+        if (!event.case_id_source_key.empty() && !event.case_id_source_key.starts_with("case:"))
+          insert(event.case_id_source_key.str());
+      }
+      add(event.resource_source_key, event.resource_attribute, kResource);
+      add(event.lifecycle_source_key, event.lifecycle_attribute, kLifecycle);
     }
-    add(event.resource_source_key, event.resource_attribute, kResource);
-    add(event.lifecycle_source_key, event.lifecycle_attribute, kLifecycle);
-  }
-  return {keys.begin(), keys.end()};
+    const std::lock_guard<std::mutex> lock(merging);
+    all.merge(keys);
+  });
+  return {all.begin(), all.end()};
 }
 
 // pm4py's trace-based numeric features take float() of each cell (round IX,
@@ -461,7 +472,10 @@ class FrameKeyCells {
     for (std::size_t t = 0; t < frame.traces.size(); ++t) first[t + 1] = first[t] + frame.traces[t].events.size();
     std::vector<std::uint16_t> position(events * key_count_, 0);
     std::atomic<bool> too_many{false};
+    std::mutex merging;
+    kinds_.assign(key_count_, 0);
     detail::in_parallel_parts(frame.traces.size(), 2048, [&](std::size_t first_trace, std::size_t last_trace) {
+      std::vector<unsigned> kinds(key_count_, 0);
       for (std::size_t t = first_trace; t < last_trace; ++t) {
         std::size_t e = first[t];
         for (const auto& event : frame.traces[t].events) {
@@ -470,9 +484,19 @@ class FrameKeyCells {
             for (std::size_t a = 0; a < event.attributes.size(); ++a)
               if (const auto found = index.find(event.attributes[a].key.str()); found != index.end())
                 position[e * key_count_ + found->second] = static_cast<std::uint16_t>(a + 1);
+          for (std::size_t k = 0; k < key_count_; ++k) {
+            const auto p = position[e * key_count_ + k];
+            const auto kind = frame_row_shown_kind(event, keys[k], p ? &event.attributes[p - 1] : nullptr);
+            kinds[k] |= !kind ? kOther
+                        : *kind == python::Scalar::Kind::kText ? kText
+                        : *kind == python::Scalar::Kind::kBool ? kBool
+                                                               : kNumber;
+          }
           ++e;
         }
       }
+      const std::lock_guard<std::mutex> lock(merging);
+      for (std::size_t k = 0; k < key_count_; ++k) kinds_[k] |= kinds[k];
     });
     if (!too_many) position_ = std::move(position);
   }
@@ -483,10 +507,15 @@ class FrameKeyCells {
     const auto p = position_[e * key_count_ + k];
     return p ? &event.attributes[p - 1] : nullptr;
   }
+  // The kinds of keys[k]'s values over all events (round MN), kOther where a
+  // cell does not show its own.
+  static constexpr unsigned kText = 1, kNumber = 2, kBool = 4, kOther = 8;
+  [[nodiscard]] unsigned kinds(std::size_t k) const noexcept { return kinds_[k]; }
 
  private:
   std::size_t key_count_;
   std::vector<std::uint16_t> position_;
+  std::vector<unsigned> kinds_;
 };
 
 std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& key, bool* object_first = nullptr,
@@ -517,7 +546,14 @@ std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& 
   // (Road Traffic Fines: 16 columns of 561,470 cells each kept and hashed).
   bool numbers = false, bools = false, dates = false, strs = false, other = false;
   std::size_t count = 0;
-  for (const auto& trace : frame.traces)
+  const auto shown = found ? key_cells->kinds(key_index) : FrameKeyCells::kOther;
+  if (!(shown & FrameKeyCells::kOther)) {
+    // Every cell showed its kind as the table was made.
+    count = frame.event_count();
+    strs = shown & FrameKeyCells::kText;
+    bools = shown & FrameKeyCells::kBool;
+    numbers = bools || (shown & FrameKeyCells::kNumber);
+  } else for (const auto& trace : frame.traces)
     for (const auto& event : trace.events) {
       const auto cell = cell_at(trace, event);
       ++count;
@@ -541,7 +577,6 @@ std::optional<bool> frame_set_numeric(const EventLog& frame, const std::string& 
   return cells_set_numeric(std::move(cells), object_first, date_first);
 }
 
-using detail::in_parallel_parts;
 
 // What the default trace-based selection reads of every event key, gathered
 // in one pass over the events for both kinds (round LT: the string and the
@@ -1667,13 +1702,27 @@ LogToFeaturesResult log_to_features(const EventLog& source,
         throw std::invalid_argument("log_to_features: invalid or non-finite timestamp");
       return python_epoch(date ? date->value : cell->value, *parsed);
     };
-    const auto activities = categories_for_events(log, options.activity_key);
+    // Round MN: the activities and the paths are gathered only for the extra
+    // features that name them (a plain grouping asks for none).
+    const auto wanted = [&](bool enabled, bool supplied) {
+      return enabled || (options.enable_all_extra_features && !supplied);
+    };
+    const bool direct_paths_enabled = wanted(options.enable_direct_paths_times_last_occ,
+                                             options.enable_direct_paths_times_last_occ_supplied);
+    const auto activities =
+        wanted(options.enable_times_from_first_occurrence, options.enable_times_from_first_occurrence_supplied) ||
+                wanted(options.enable_times_from_last_occurrence, options.enable_times_from_last_occurrence_supplied) ||
+                wanted(options.enable_first_last_activity_index, options.enable_first_last_activity_index_supplied) ||
+                wanted(options.enable_max_concurrent_events_per_activity,
+                       options.enable_max_concurrent_events_per_activity_supplied)
+            ? categories_for_events(log, options.activity_key)
+            : std::vector<std::string>{};
     std::set<std::pair<std::string, std::string>> observed_direct_paths;
     std::set<std::pair<std::string, std::string>> observed_indirect_paths;
     const bool indirect_paths_enabled = options.enable_indirect_paths_times_last_occ ||
         (options.enable_all_extra_features && !options.enable_indirect_paths_times_last_occ_supplied);
     for (const auto& trace : log.traces) {
-      for (std::size_t i = 1; i < trace.events.size(); ++i) {
+      if (direct_paths_enabled) for (std::size_t i = 1; i < trace.events.size(); ++i) {
         observed_direct_paths.emplace(
             value_for(trace.events[i - 1], options.activity_key),
             value_for(trace.events[i], options.activity_key));
@@ -1860,7 +1909,7 @@ LogToFeaturesResult log_to_features(const EventLog& source,
                           ? -1.0 : options.default_not_present);
       std::map<std::string, int> count; std::map<std::string, std::size_t> first, last;
       std::set<std::string> seen;
-      for (std::size_t i = 0; i < t.events.size(); ++i) {
+      if (indexes || first_times || last_times) for (std::size_t i = 0; i < t.events.size(); ++i) {
         const auto& e = t.events[i]; const auto a = value_for(e, options.activity_key); ++count[a]; if (!seen.count(a)) first[a] = i; last[a] = i; seen.insert(a);
       }
       for (const auto& [a,c] : count) if (indexes) { set("firstIndexAct@@"+a, static_cast<double>(first[a])); set("lastIndexAct@@"+a, static_cast<double>(last[a])); }

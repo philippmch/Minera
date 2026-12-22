@@ -16,4 +16,11 @@ namespace minera {
                                                              const Event& event, const std::string& key,
                                                              const EventAttribute* event_attribute);
 
+// The kind of that value where the cell shows it by itself (a text, a typed
+// number or bool; a missing cell counts as a float, NaN), without making the
+// value; nullopt when it does not, and frame_row_scalar decides (round MN:
+// reading a column for its kinds alone copied every text of it).
+[[nodiscard]] std::optional<python::Scalar::Kind> frame_row_shown_kind(const Event& event, const std::string& key,
+                                                                       const EventAttribute* event_attribute);
+
 }  // namespace minera

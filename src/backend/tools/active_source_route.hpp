@@ -1096,6 +1096,7 @@ void publish_active_mining(const std::shared_ptr<ActiveMiningTicket>& ticket,
   session->mining_request_id = ticket->id;
   session->active_source_native_dispatch = ticket->native_source_dispatch;
   g_session = session; g_clustering_analysis.reset(); ticket->published = session;
+  g_kept_upload = {};
   g_rollback_mining_ticket = ticket;
   t_published_mining_ticket = ticket;
 }

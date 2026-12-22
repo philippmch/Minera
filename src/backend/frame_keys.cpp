@@ -464,6 +464,22 @@ std::optional<python::Scalar> frame_row_scalar(const EventLog& frame, const Trac
   return frame_row_scalar_with(frame, trace, event, key, &event_attribute);
 }
 
+std::optional<python::Scalar::Kind> frame_row_shown_kind(const Event& event, const std::string& key,
+                                                         const EventAttribute* event_attribute) {
+  using Kind = python::Scalar::Kind;
+  // The activity, the case and the case: columns have rules of their own.
+  if (!event_attribute || key == "concept:name" || key.starts_with(kCasePrefix) ||
+      (!event.activity_source_key.empty() && key == event.activity_source_key))
+    return std::nullopt;
+  if (attribute_missing(*event_attribute)) return Kind::kFloat;  // NaN
+  const auto& typed = static_cast<const NativeAttributeValue::Base&>(event_attribute->typed_value);
+  if (std::holds_alternative<bool>(typed)) return Kind::kBool;
+  if (std::holds_alternative<std::int64_t>(typed) || std::holds_alternative<std::uint64_t>(typed)) return Kind::kInt;
+  if (std::holds_alternative<double>(typed)) return Kind::kFloat;
+  if (event_attribute->kind == AttributeKind::kString && std::holds_alternative<std::monostate>(typed)) return Kind::kText;
+  return std::nullopt;
+}
+
 // The dtype of a frame column (nullopt for no such column): the CSV and XES
 // columns as typed, the case and activity copies text, the CSV activity
 // column under its own header as read_csv typed it, a CSV frame's @@index ints, an XES

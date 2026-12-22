@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "distinct_sequences.hpp"
 #include "polars_missing_column.hpp"
 #include "python_object_set.hpp"
 #include "python_str_set.hpp"
@@ -230,7 +231,8 @@ const std::string* selected_event_value(const Event& event,
   return event.attribute(key);
 }
 
-TransitionActivity selected_activity(const Event& event, std::string_view key) {
+// The value an event holds under the activity key, in place; null when missing.
+const std::string* selected_activity_text(const Event& event, std::string_view key) {
   const auto role_is_null = [&](FirstClassAttributeState state,
                                 std::string_view source,
                                 std::initializer_list<std::string_view> aliases) {
@@ -245,18 +247,23 @@ TransitionActivity selected_activity(const Event& event, std::string_view key) {
                    {"resource", "org:resource"}) ||
       role_is_null(event.lifecycle_state, event.lifecycle_source_key,
                    {"lifecycle", "lifecycle:transition"}))
-    return std::nullopt;
+    return nullptr;
   if (const auto* value = selected_event_value(event, key, "activity"))
-    return *value;
+    return value;
   if (const auto* value = selected_event_value(event, key, "resource"))
-    return *value;
+    return value;
   if (const auto* value = selected_event_value(event, key, "lifecycle"))
-    return *value;
+    return value;
   for (const auto& attribute : event.attributes) {
     if (attribute.key != key) continue;
-    return attribute.is_null ? TransitionActivity{} : TransitionActivity{attribute.value};
+    return attribute.is_null ? nullptr : &attribute.value;
   }
   throw std::invalid_argument("'" + std::string(key) + "'");
+}
+
+TransitionActivity selected_activity(const Event& event, std::string_view key) {
+  const auto* value = selected_activity_text(event, key);
+  return value ? TransitionActivity{*value} : TransitionActivity{};
 }
 
 const EventAttribute* find_stream_field(
@@ -458,6 +465,37 @@ std::vector<TraceSequence> event_log_sequences(
   return sequences;
 }
 
+// A trace holding one of the log's distinct sequences.
+struct TraceVisit {
+  std::size_t sequence = 0;
+  std::size_t trace = 0;
+};
+struct DistinctSequences {
+  std::vector<TraceSequence> sequences;
+  std::vector<TraceVisit> visits;
+};
+
+DistinctSequences distinct_event_log_sequences(const EventLog& log, std::string_view activity_key) {
+  const auto distinct = detail::distinct_value_sequences(
+      log, [&](const Event& event) { return selected_activity_text(event, activity_key); });
+  DistinctSequences result;
+  result.sequences.reserve(distinct.sequences.size());
+  for (const auto& [first_trace, values] : distinct.sequences) {
+    auto& sequence = result.sequences.emplace_back();
+    sequence.occurrence_trace_index = first_trace;
+    sequence.activities.reserve(values.size());
+    sequence.event_indices.reserve(values.size());
+    for (const auto* value : values) {
+      sequence.event_indices.push_back(sequence.activities.size());
+      sequence.activities.push_back(value ? TransitionActivity{*value} : TransitionActivity{});
+    }
+  }
+  result.visits.reserve(log.traces.size());
+  for (std::size_t trace = 0; trace < distinct.of_trace.size(); ++trace)
+    result.visits.push_back({distinct.of_trace[trace], trace});
+  return result;
+}
+
 template <typename RowReader>
 std::vector<TraceSequence> flat_sequences(std::string_view activity_key,
                                            std::string_view case_id_key,
@@ -576,7 +614,10 @@ template <typename Builder>
 TransitionSystem build_transition_system(
     const std::vector<TraceSequence>& sequences,
     const TransitionSystemOptions& options, Builder&& occurrence_builder,
-    bool distinct_missing_labels = false, bool typed_labels = false) {
+    bool distinct_missing_labels = false, bool typed_labels = false,
+    const std::vector<TraceVisit>* visits = nullptr) {
+  // With `visits` the sequences are a log's distinct ones, and each visit is
+  // a trace holding one of them, in log order.
   if (options.direction != TransitionDirection::kForward &&
       options.direction != TransitionDirection::kBackward) {
     throw std::invalid_argument("transition-system direction is invalid");
@@ -596,6 +637,9 @@ TransitionSystem build_transition_system(
   std::map<StateKey, std::size_t> roots;
   std::map<Payload, std::size_t> roots_by_value;
   std::map<Payload, std::vector<std::size_t>> roots_with_value;
+  // Whether two root states share a value: a lookup of it then depends on
+  // the set's order, which changes as the set grows.
+  bool shared_values = false;
   PythonSetSlots root_slots;
   std::map<EdgeKey, std::size_t> edges;
   std::vector<TransitionSystemState> result_states;
@@ -728,10 +772,42 @@ TransitionSystem build_transition_system(
     }
     return out;
   };
-  for (std::size_t sequence_index = 0; sequence_index < sequences.size(); ++sequence_index) {
+  // Round MN: once a sequence has been walked twice every window of it is a
+  // root state, so while no two root states share a value a third walk meets
+  // the states and transitions of the second, which are kept.
+  struct Step {
+    std::size_t source = 0, target = 0, edge = 0;
+  };
+  struct Walked {
+    std::size_t times = 0;
+    std::vector<Step> steps;
+  };
+  std::vector<Walked> walked(visits ? sequences.size() : 0);
+  const auto visit_count = visits ? visits->size() : sequences.size();
+  for (std::size_t visit = 0; visit < visit_count; ++visit) {
+    const auto sequence_index = visits ? (*visits)[visit].sequence : visit;
     const auto& sequence = sequences[sequence_index];
     const auto& activities = sequence.activities;
     const bool shown = sequence.shown.size() == activities.size();
+    const auto add_occurrence = [&](const Step& step, std::size_t index) {
+      auto& edge = result_transitions[step.edge];
+      ++edge.count;
+      if (!options.include_data) return;
+      auto occurrence = occurrence_builder(sequence, index);
+      if (visits) occurrence.trace_index = (*visits)[visit].trace;
+      result_states[step.source].outgoing_occurrences.push_back(occurrence);
+      result_states[step.target].incoming_occurrences.push_back(occurrence);
+      edge.occurrences.push_back(occurrence);
+    };
+    Walked* walk = visits ? &walked[sequence_index] : nullptr;
+    if (walk && walk->times >= 2 && walk->steps.size() == activities.size() && !shared_values) {
+      if (activities.empty()) continue;
+      ++result_states[walk->steps.front().source].start_count;
+      ++result_states[walk->steps.back().target].end_count;
+      for (std::size_t index = 0; index < activities.size(); ++index) add_occurrence(walk->steps[index], index);
+      continue;
+    }
+    if (walk) ++walk->times;
     for (std::size_t index = 0; index < activities.size(); ++index) {
       StateKey source_key, target_key;
       std::optional<TransitionSystemState> source_state, target_state;
@@ -768,7 +844,7 @@ TransitionSystem build_transition_system(
       const auto register_root = [&](std::size_t identity) {
         if (!roots.try_emplace(state_keys[identity], identity).second) return;
         result_states[identity].in_root = true;
-        roots_by_value.emplace(state_keys[identity].payload, identity);
+        if (!roots_by_value.emplace(state_keys[identity].payload, identity).second) shared_values = true;
         if (printed_model) {
           roots_with_value[state_keys[identity].payload].push_back(identity);
           root_slots.add(identity, *detail::python_str_hash_seed0(state_keys[identity].representation_order.front().value()));
@@ -800,14 +876,9 @@ TransitionSystem build_transition_system(
         result_transitions.push_back(std::move(edge));
         edge_origins.push_back(Origin{sequence_index, index});
       }
-      auto& edge = result_transitions[edge_index];
-      ++edge.count;
-      if (options.include_data) {
-        const auto occurrence = occurrence_builder(sequence, index);
-        result_states[source].outgoing_occurrences.push_back(occurrence);
-        result_states[target].incoming_occurrences.push_back(occurrence);
-        edge.occurrences.push_back(occurrence);
-      }
+      add_occurrence({source, target, edge_index}, index);
+      // A step whose label equals no label is never the same one again.
+      if (walk && walk->times == 2 && !never_equal) walk->steps.push_back({source, target, edge_index});
     }
   }
   // A typed column's equal values (1 and True, 0 and False, 1 and 1.0) share
@@ -893,7 +964,16 @@ TransitionSystem build_transition_system(
 TransitionSystem build_event_log_system(
     const EventLog& log, const TransitionSystemOptions& options,
     const TransitionSystemEventObjects* objects = nullptr) {
-  auto sequences = event_log_sequences(log, options);
+  std::vector<TraceSequence> sequences;
+  std::vector<TraceVisit> visits;
+  const auto activity_key = effective_activity_key(options);
+  if (!objects && canonical_case_selector(effective_case_id_key(options))) {
+    auto distinct = distinct_event_log_sequences(log, activity_key);
+    sequences = std::move(distinct.sequences);
+    visits = std::move(distinct.visits);
+  } else {
+    sequences = event_log_sequences(log, options);
+  }
   // A CSV log keyed by a column with gaps labels a NaN "\x1e" and a NaT
   // "\x1d" (round GR, the server's csv_keyed_family_log): they equal no
   // label, as on an XES frame (round GQ).
@@ -929,7 +1009,7 @@ TransitionSystem build_event_log_system(
                                       : event_index;
         return TransitionOccurrence{sequence.occurrence_trace_index,
                                     source_index};
-      }, false, typed_labels);
+      }, false, typed_labels, visits.empty() ? nullptr : &visits);
 }
 
 TransitionSystem build_flat_system(

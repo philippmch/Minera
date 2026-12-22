@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "distinct_sequences.hpp"
 #include "minera/log_conversion.hpp"
 
 namespace minera {
@@ -181,8 +182,9 @@ FirstClassAttributeRole selected_activity_role(const Event& event,
   return FirstClassAttributeRole::kNone;
 }
 
-MinimumSelfDistanceActivity selected_activity(const Event& event,
-                                              std::string_view key) {
+// The value an event holds under the activity key, in place; null when missing.
+const std::string* selected_activity_text(const Event& event,
+                                          std::string_view key) {
   const auto role = selected_activity_role(event, key);
   const auto is_null = [&] {
     switch (role) {
@@ -199,18 +201,25 @@ MinimumSelfDistanceActivity selected_activity(const Event& event,
     }
     return false;
   }();
-  if (is_null) return std::nullopt;
+  if (is_null) return nullptr;
   if (role != FirstClassAttributeRole::kNone) {
     if (const auto* value = selected_event_value(
             event, key, first_class_role_name(role)))
-      return *value;
+      return value;
   }
   for (const auto& attribute : event.attributes) {
     if (attribute.key != key) continue;
-    if (attribute.is_null) return std::nullopt;
-    return attribute.value;
+    if (attribute.is_null) return nullptr;
+    return &attribute.value;
   }
   throw std::invalid_argument("'" + std::string(key) + "'");
+}
+
+MinimumSelfDistanceActivity selected_activity(const Event& event,
+                                              std::string_view key) {
+  const auto* value = selected_activity_text(event, key);
+  return value ? MinimumSelfDistanceActivity{*value}
+               : MinimumSelfDistanceActivity{};
 }
 
 bool canonical_case_selector(std::string_view key) {
@@ -257,18 +266,28 @@ std::vector<ActivitySequence> event_log_sequences(
   const auto activity_key = effective_activity_key(options);
   const auto case_id_key = effective_case_id_key(options);
   std::vector<ActivitySequence> sequences;
+  if (canonical_case_selector(case_id_key)) {
+    // Distances and witnesses are minima and sets, so a sequence many cases
+    // share is read once (round MN).
+    const auto distinct = detail::distinct_value_sequences(
+        log, [&](const Event& event) {
+          return selected_activity_text(event, activity_key);
+        });
+    sequences.reserve(distinct.sequences.size());
+    for (const auto& [first_trace, values] : distinct.sequences) {
+      ActivitySequence sequence;
+      sequence.case_id = log.traces[first_trace].case_id;
+      sequence.activities.reserve(values.size());
+      for (const auto* value : values)
+        sequence.activities.push_back(
+            value ? MinimumSelfDistanceActivity{*value}
+                  : MinimumSelfDistanceActivity{});
+      sequences.push_back(std::move(sequence));
+    }
+    return sequences;
+  }
   sequences.reserve(log.traces.size());
   for (const auto& trace : log.traces) {
-    if (canonical_case_selector(case_id_key)) {
-      ActivitySequence sequence;
-      sequence.case_id = trace.case_id;
-      sequence.activities.reserve(trace.events.size());
-      for (const auto& event : trace.events)
-        sequence.activities.push_back(selected_activity(event, activity_key));
-      sequences.push_back(std::move(sequence));
-      continue;
-    }
-
     // A non-standard case selector remains available for callers whose trace
     // object intentionally contains several logical cases. Standard EventLog
     // case selectors above always use the enclosing trace boundary.

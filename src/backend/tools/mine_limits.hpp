@@ -52,6 +52,17 @@
 // (rounds LP-LV had already taken them from 6.5 / 6.9 / 4.7 KiB). The plans
 // keep about a third in hand.
 constexpr std::uint64_t kMineBytesPerEvent = 6 * 1024;
+// Round MN: since the copies of the log share their cells (round ML) most of
+// that is the replays' own state, which grows with the distinct cases and not
+// with the events. A log of repeated cases peaks far lower side by side: 2.1
+// KiB an event on Road Traffic Fines, 3.3 KiB with ten further columns on
+// 1.6 million events of purchase orders (5.3 GB; 4.7 GB one after another,
+// but 47 s instead of 28). One of 120 steps in an order never repeated peaks
+// at 7.1 KiB. So such a log is planned at the first figure for each event
+// and the second more for each event of its distinct cases, whenever that is
+// less than kMineBytesPerEvent.
+constexpr std::uint64_t kMineRepeatedBytesPerEvent = 3 * 1024;
+constexpr std::uint64_t kMineDistinctCaseBytesPerEvent = 4 * 1024;
 // Round LK: planned size of a mine whose checks and decorations run two at a
 // time, for a log too large for kMineBytesPerEvent.
 constexpr std::uint64_t kMineTwoAtATimeBytesPerEvent = 5 * 1024;
@@ -188,6 +199,15 @@ struct MineSizeEstimate {
     const auto per_event = kMineBytesPerEvent + column_bytes_per_event();
     if (events != 0 && per_event > UINT64_MAX / events) return UINT64_MAX;
     return events * per_event;
+  }
+  // The same for a log whose distinct cases (by their activities) hold
+  // `distinct_events` of its events.
+  std::uint64_t side_by_side_bytes_for(std::uint64_t events, std::uint64_t distinct_events) const {
+    const auto columns_added = column_bytes_per_event();
+    const auto per_event = kMineRepeatedBytesPerEvent + columns_added;
+    if (events != 0 && per_event > UINT64_MAX / 4 / events) return UINT64_MAX;
+    return std::min(side_by_side_bytes_for(events),
+                    events * per_event + distinct_events * kMineDistinctCaseBytesPerEvent);
   }
   // The planned size of a mine with its model checks two at a time.
   std::uint64_t two_at_a_time_bytes_for(std::uint64_t events) const {

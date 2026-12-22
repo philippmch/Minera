@@ -63,6 +63,7 @@
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #if defined(__GLIBC__)
@@ -1797,6 +1798,8 @@ struct MinedSession {
   std::shared_ptr<const minera::ActiveEventSource> import_source;
   std::string import_key;
   minera::CsvUntimedRows import_untimed;
+  // The kept upload this session was mined from (KeptUpload), if any.
+  std::string kept_upload_id;
   // Literal/typed/native-flat mining binds defaults to the retained source;
   // legacy grouped-log mining keeps its existing native selector defaults.
   bool active_source_native_dispatch = false;
@@ -3184,6 +3187,41 @@ const minera::PetriNet& select_cached_or_process_tree_net(
 
 std::shared_ptr<const MinedSession> g_session;
 std::mutex g_session_mutex;
+
+// Round MN: a file this server wrote for the app to open next (the cases of a
+// group), so the app names it in /api/mine instead of compressing and sending
+// back what it just received. Held until a log is mined; the session mined
+// from it then answers for its bytes, for the re-mines that follow. Guarded
+// by g_session_mutex.
+struct KeptUpload {
+  std::string id;
+  std::shared_ptr<const std::string> bytes;
+};
+KeptUpload g_kept_upload;
+
+// A name no other server run gives: a page left open over a restart must not
+// find another file under the name of its own.
+std::string next_kept_upload_id() {
+  static const std::string run = [] {
+    std::random_device random;
+    return std::to_string((static_cast<std::uint64_t>(random()) << 32) | random());
+  }();
+  static std::atomic<std::uint64_t> sequence{0};
+  return "kept-" + run + "-" + std::to_string(++sequence);
+}
+
+// The bytes of a kept upload; null once the server no longer has them.
+std::shared_ptr<const std::string> kept_upload_bytes(const std::string& id) {
+  std::shared_ptr<const MinedSession> session;
+  {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    if (g_kept_upload.bytes && g_kept_upload.id == id) return g_kept_upload.bytes;
+    if (g_session && !g_session->kept_upload_id.empty() && g_session->kept_upload_id == id) session = g_session;
+  }
+  // Copied: the held session may be let go while the new one is read.
+  return session && session->active_source ? std::make_shared<const std::string>(session->active_source->file().bytes)
+                                           : nullptr;
+}
 
 struct ClusteringAnalysis {
   std::string id;
@@ -6042,6 +6080,19 @@ std::uint64_t release_held_session_for(const std::shared_ptr<ActiveMiningTicket>
   return 0;
 }
 
+// The events of a log's distinct cases, told apart by their activities.
+std::uint64_t distinct_case_events(const minera::EventLog& log) {
+  std::unordered_set<std::uint64_t> seen;
+  std::uint64_t events = 0;
+  for (const auto& trace : log.traces) {
+    std::uint64_t sequence = trace.events.size();
+    for (const auto& event : trace.events)
+      sequence = (sequence ^ std::hash<std::string_view>{}(event.activity)) * 0x9E3779B97F4A7C15ULL + (sequence >> 29);
+    if (seen.insert(sequence).second) events += trace.events.size();
+  }
+  return events;
+}
+
 void handle_mine(const httplib::Request& request, httplib::Response& response) {
   const XesFrameDtypeMemoScope xes_dtype_memo;
   // A multipart mine reads its controls from form fields only, so a query
@@ -6109,6 +6160,17 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     }();
     std::optional<minera::CsvUntimedRowsScope> untimed_rows;
     if (drop_unreadable_times) untimed_rows.emplace(true);
+    // Round MN: the log is one this server wrote and still has; the "log"
+    // part then carries its file name alone.
+    const auto kept_id = audit_fields && active_source_supplied(request, "kept_upload")
+        ? active_source_field(request, "kept_upload") : std::string();
+    const auto kept_bytes = kept_id.empty() ? nullptr : kept_upload_bytes(kept_id);
+    if (!kept_id.empty() && !kept_bytes) {
+      response.status = 410;
+      response.set_content(error_json("the server no longer has this file; send it in the form field log"),
+                           "application/json");
+      return;
+    }
     const auto ticket = begin_active_mining(request);
     running_ticket = ticket;
     // GET /api/mine-progress reports these stages (kMineStages in all; the
@@ -6131,7 +6193,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       audit_form_field("log");
       // get_file_value returns a copy; the entry itself outlives this block.
       const auto& file = request.files.find("log")->second;
-      csv = &file.content;
+      csv = kept_bytes ? kept_bytes.get() : &file.content;
       if (!file.filename.empty()) dataset = file.filename;
       // Round LM-C6: the app compresses a CSV log over the upload limit
       // (128 MiB) and names it "<name>.csv.gz", so a log of a few hundred
@@ -6212,10 +6274,13 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // planned size with them so fits the mine memory budget (its further
     // columns counted as the admission counts them; round LC: BPIC 2012's
     // seven columns peaked at 10.6 KB an event side by side).
-    const auto fits_side_by_side = [&](std::uint64_t events) {
-      const auto planned = size_estimate.known ? size_estimate.side_by_side_bytes_for(events)
-                                               : events * kMineBytesPerEvent;
-      return planned <= room();
+    // Round MN: a log over that is planned again by the events of its distinct
+    // cases, counted only then (purchase orders, 1.6 million events: 47 -> 28 s).
+    const auto fits_side_by_side = [&](const minera::EventLog& log, std::uint64_t events) {
+      if (!size_estimate.known) return events * kMineBytesPerEvent <= room();
+      if (size_estimate.side_by_side_bytes_for(events) <= room()) return true;
+      if (size_estimate.side_by_side_bytes_for(events, 0) > room()) return false;
+      return size_estimate.side_by_side_bytes_for(events, distinct_case_events(log)) <= room();
     };
     const auto fits_two_at_a_time = [&](std::uint64_t events) {
       const auto planned = size_estimate.known ? size_estimate.two_at_a_time_bytes_for(events)
@@ -6326,7 +6391,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     // there, as before; an earlier stage's error still comes first.
     std::uint64_t checked_events = 0;
     for (const auto& trace : log.traces) checked_events += trace.events.size();
-    const bool powl_beside = fits_side_by_side(checked_events);
+    const bool powl_beside = fits_side_by_side(log, checked_events);
     auto powl_job = std::async(powl_beside ? std::launch::async : std::launch::deferred,
                                [&, literal = minera::literal_activity_key_flag()] {
       const minera::LiteralActivityKeyScope scope(literal);
@@ -6728,7 +6793,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     const bool literal_activity_key = minera::literal_activity_key_flag();
     std::uint64_t mined_events = 0;
     for (const auto& trace : log.traces) mined_events += trace.events.size();
-    const bool side_by_side = fits_side_by_side(mined_events);
+    const bool side_by_side = powl_beside;  // the same log and room
     // Round LK: a log too large to run all eight side by side but small
     // enough to run two at a time does so (BPIC 2017's applications, 771k
     // events on a 16 GB machine: 58 s one after another, 41 s two at a
@@ -7306,6 +7371,7 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
     session->import_source = std::move(imported.source);
     session->import_key = std::move(imported.key);
     session->import_untimed = std::move(imported.untimed);
+    session->kept_upload_id = kept_id;
     session->paired_csv_import_error = paired_csv_import_error;
     session->mine_named_activity_key = request_names_activity_key(request);
     // The response body is complete. The checked log stays in active_source
@@ -12269,7 +12335,7 @@ void forward_runtime_response(httplib::Response& response, const httplib::Result
 // outside the CORS-safelisted ones unless the server exposes it): the
 // process-tree playout truncation flag and the filtered-log counts.
 constexpr const char* kExposedResponseHeaders =
-    "X-Minera-Truncated, X-Minera-Case-Count, X-Minera-Event-Count";
+    "X-Minera-Truncated, X-Minera-Case-Count, X-Minera-Event-Count, X-Minera-Kept-Upload";
 
 bool llm_origin_allowed(const httplib::Request& request, httplib::Response& response) {
   if (!request.has_header("Origin")) return true;
@@ -12522,7 +12588,7 @@ std::size_t clustering_index(std::string_view text) {
 void handle_clustering_export(const httplib::Request& request,
                               httplib::Response& response) {
   try {
-    static const std::set<std::string> allowed = {"source_id", "analysis_id", "selection", "format", "preserve_nulls"};
+    static const std::set<std::string> allowed = {"source_id", "analysis_id", "selection", "format", "preserve_nulls", "keep"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key)) throw std::invalid_argument("unknown clustering export parameter: " + key);
@@ -12573,9 +12639,11 @@ void handle_clustering_export(const httplib::Request& request,
     }
     std::sort(indices.begin(), indices.end());
     indices.erase(std::unique(indices.begin(), indices.end()), indices.end());
-    auto selected = require_prepared_log(*analysis->source);
-    selected.traces.clear();
-    for (const auto index : indices) selected.traces.push_back(require_prepared_log(*analysis->source).traces.at(index));
+    const auto& source_log = require_prepared_log(*analysis->source);
+    minera::EventLog selected;
+    minera::copy_event_log_context(source_log, selected);
+    selected.traces.reserve(indices.size());
+    for (const auto index : indices) selected.traces.push_back(source_log.traces.at(index));
     const auto format = request.has_param("format") ? request.get_param_value("format") : "xes";
     response.set_header("X-Minera-Case-Count", std::to_string(selected.trace_count()));
     response.set_header("X-Minera-Event-Count", std::to_string(selected.event_count()));
@@ -12585,7 +12653,22 @@ void handle_clustering_export(const httplib::Request& request,
       // A download read by pm4py and reopened with default selectors.
       options.standard_keys = standard_keys_for_session(*analysis->source);
       options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
-      response.set_content(minera::serialize_xes(selected, options), "application/xml");
+      if (ocel_query_bool(request, "keep", false)) {
+        // The app opens this file next: it is kept under a name (KeptUpload).
+        const auto xes = std::make_shared<const std::string>(minera::serialize_xes(selected, options));
+        const auto id = next_kept_upload_id();
+        {
+          std::lock_guard<std::mutex> lock(g_session_mutex);
+          g_kept_upload = {id, xes};
+        }
+        response.set_header("X-Minera-Kept-Upload", id);
+        response.set_content_provider(xes->size(), "application/xml",
+                                      [xes](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+                                        return sink.write(xes->data() + offset, length);
+                                      });
+      } else {
+        response.set_content(minera::serialize_xes(selected, options), "application/xml");
+      }
     } else if (format == "json") {
       std::vector<std::size_t> event_indices;
       std::size_t ordinal = 0;

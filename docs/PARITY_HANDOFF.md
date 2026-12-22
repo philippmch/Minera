@@ -17502,6 +17502,62 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round MN, the sixtieth usability round: very large logs open faster, and the
+cases of a group open without a detour through the browser (OCEL/performance
+line, beside LM-C83 to LM-C86). MM's CI run 51039382995 was all green.
+
+- A log too large for the side-by-side plan is planned a second time by the
+  events of its distinct cases (`side_by_side_bytes_for(events,
+  distinct_events)` in `mine_limits.hpp`): 3 KiB an event and 4 KiB more for
+  each event of a distinct case. The replays' own state grows with the distinct
+  cases, so a log of repeated cases peaks far below 6 KiB an event. A log of
+  cases that never repeat is planned as before.
+- The transition system, the minimum self-distance and the replay's variants
+  read each distinct sequence of activities once
+  (`detail::distinct_value_sequences`).
+- "Open these cases" of a group: `/api/clustering/export?keep=true` keeps the
+  file it wrote and names it in `X-Minera-Kept-Upload`; the app sends that name
+  to `/api/mine` as `kept_upload` with an empty `log` part instead of
+  compressing and uploading what it just received. A name the server no longer
+  has answers 410 and the app sends the file. The session mined from a kept
+  file answers for its bytes, so filters use the name too. Names carry a random
+  part per server run.
+- The first grouping builds only the features that were asked for, and notes the
+  kinds of a column's cells in the one pass that reads them.
+- Find batches reads its columns on four threads and compares numbers; events
+  whose row can only batch with itself are left out when a batch needs two.
+- XES: the bytes are read a block at a time, and the scan for comments and
+  declarations runs on four threads.
+
+Measured with a build running beside both: purchase orders (1.6 million events,
+14 columns) open in 31.6 s instead of 47.2 at the default budget, peak 5.3 GB
+instead of 4.7. Road Traffic: first grouping 5.0 -> 3.9 s, Find batches 4.2 ->
+1.4-1.7 s, a group's 183 MB file 1.8-2.1 -> 1.2-1.5 s; "Open these cases" in
+the app 10.8 -> 8.5 s for the largest group, 3.2 -> 2.2 s for a medium one.
+BPIC 2017 (XES) 19.2 -> 17.4 s, BPIC 2012 unchanged.
+
+Same answers: about 2,000 batch, clustering and feature requests and variants of
+`/api/mine` (about half of the former refusals, in the same words), BPIC 2012,
+BPIC 2017, Road Traffic and the purchase orders whole, and the fixture replay
+(2,673 unchanged). Full build; ctest 872/872 (with LM-C84 merged; LM-C85 and
+LM-C86 change no C++); vitest 12,117 with all of them.
+
+Checks: `minera_review_mn_tests` (distinct sequences, features, batches and the
+XES reader against the plain way), `minera_server_review_mn_tests` (a kept file
+opens and filters like a sent one, an unknown name is refused),
+`usability-mn.test.ts`.
+
+Next round (MO): from LM-C86, the POWL miner and the Inductive replay take 15 s
+each on 6 cases of 300 steps. The first grouping still takes 3.9 s (the table of cells about
+1 s); opening a group's file 2.9 s of reading (the table from XES 0.9 s on one
+thread, the size estimate 0.4 s, two copies of the bytes). Prepared and
+relabelled logs and the language-model study's "Open" still go through the
+browser and could use a kept file. The anonymized release answers 172 MB in 2.7
+s (4.5 s in the app), process cubes 1.8 s. On 1.6 million events: reading the
+CSV 10-13 s, the temporal profile with the transition system 5.5 s. 1,000,000
+events of 120 steps in random order still peak above their plan. MM's short
+holds and MK's open leads stand.
+
 Round MM, the fifty-ninth usability round: a big log no longer holds the page
 (OCEL/performance line, beside LM-C79 to LM-C82). ML's CI run 51003357285 was
 green on Linux and Windows; macOS got no runner and was cancelled, as in

@@ -3371,6 +3371,20 @@ ReplayActivity selected_replay_activity(
   throw TokenReplayKeyError(std::string(selector));
 }
 
+// The activity text of an event selected_replay_activity reads as a legacy
+// string, in place; null for every other event.
+const std::string* plain_replay_activity(const Event& event, std::string_view selector) {
+  if (event.activity_attribute || event.activity_state == FirstClassAttributeState::kNull || !event.has_activity() ||
+      selector != (event.activity_source_key.empty() ? std::string_view("concept:name")
+                                                     : std::string_view(event.activity_source_key)))
+    return nullptr;
+  for (const auto& attribute : event.attributes)
+    if (attribute.key == selector ||
+        (!attribute.first_class_source_key.empty() && attribute.first_class_source_key == selector))
+      return nullptr;
+  return &event.activity;
+}
+
 // The replay's distinct steps and variants (round LO): each distinct
 // activity once, each variant as indices into them. Variants are keyed by
 // their steps' identities and listed by first occurrence, as before; storing
@@ -3404,12 +3418,22 @@ ReplayVariants collect_replay_variants(
   ReplayVariants result;
   std::unordered_map<std::string, std::uint32_t> step_codes;
   std::unordered_map<std::vector<std::uint32_t>, std::size_t, StepCodesHash> index;
+  // Plain activities by their text alone, without building the step's
+  // strings for each event (round MN).
+  std::unordered_map<std::string_view, std::uint32_t> plain_codes;
   std::vector<std::uint32_t> key;
   std::vector<std::size_t> nulls;
   for (const auto& trace : log.traces) {
     key.clear();
     nulls.clear();
     for (const auto& event : trace.events) {
+      const auto* plain = plain_replay_activity(event, selector);
+      if (plain) {
+        if (const auto known = plain_codes.find(*plain); known != plain_codes.end()) {
+          key.push_back(known->second);
+          continue;
+        }
+      }
       auto activity = selected_replay_activity(event, selector);
       if (!activity.display_name) nulls.push_back(key.size());
       const auto [it, added] = step_codes.try_emplace(
@@ -3420,6 +3444,7 @@ ReplayVariants collect_replay_variants(
         result.steps.push_back({std::move(activity.display_name), std::move(activity.model_label),
                                 std::move(activity.variant_key), id});
       }
+      if (plain) plain_codes.emplace(*plain, it->second);
       key.push_back(it->second);
     }
     const auto [it, inserted] = index.try_emplace(key, result.variants.size());

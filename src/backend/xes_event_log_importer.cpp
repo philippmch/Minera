@@ -4,6 +4,7 @@
 #include "minera/csv_untimed_rows.hpp"
 
 #include "gzip_codec.hpp"
+#include "parallel_parts.hpp"
 #include "python_isoformat.hpp"
 #include "xml_pull_parser.hpp"
 #include "rust_xes_unicode.hpp"
@@ -1875,6 +1876,39 @@ std::size_t first_trace_tag(std::string_view xml) {
   }
 }
 
+// Whether a comment, CDATA section, declaration or processing instruction
+// starts anywhere in `text`, looked for on up to four threads (round MN).
+bool holds_declaration(std::string_view text) {
+  std::atomic<bool> found{false};
+  detail::in_parallel_parts(text.size(), std::size_t{4} << 20, [&](std::size_t begin, std::size_t end) {
+    constexpr std::size_t kStep = std::size_t{1} << 20;
+    for (; begin < end && !found.load(std::memory_order_relaxed); begin += kStep) {
+      // One byte past the step: a '<' at its end is followed there.
+      const auto step = text.substr(begin, std::min(kStep, end - begin) + 1);
+      for (auto at = step.find('<'); at != std::string_view::npos && at + 1 < step.size(); at = step.find('<', at + 1))
+        if (step[at + 1] == '!' || step[at + 1] == '?') {
+          found = true;
+          return;
+        }
+    }
+  });
+  return found;
+}
+
+// Everything left in the stream, a block at a time (byte by byte the 183 MB
+// of a group of Road Traffic Fines took half a second, round MN).
+std::string stream_bytes(std::istream& input) {
+  std::string bytes;
+  auto* buffer = input.rdbuf();
+  if (!buffer) return bytes;
+  std::vector<char> block(std::size_t{1} << 16);
+  while (true) {
+    const auto read = buffer->sgetn(block.data(), static_cast<std::streamsize>(block.size()));
+    if (read <= 0) return bytes;
+    bytes.append(block.data(), static_cast<std::size_t>(read));
+  }
+}
+
 // The end (one past its '>') of the first start tag before `limit` that is
 // not a comment or processing instruction: the root element's, with any
 // '>' inside its quoted attribute values skipped. npos when there is none.
@@ -1951,7 +1985,7 @@ static std::optional<XesDocumentParse> parse_xes_in_parts(std::string_view xml, 
   const auto first = first_trace_tag(xml);
   if (first == std::string_view::npos) return std::nullopt;
   const auto body = xml.substr(first);
-  if (body.find("<!") != std::string_view::npos || body.find("<?") != std::string_view::npos) return std::nullopt;
+  if (holds_declaration(body)) return std::nullopt;
   // Part starts: the first trace tag at or after each part_bytes step.
   std::vector<std::size_t> starts{first};
   for (std::size_t target = first + part_bytes; target < xml.size(); target += part_bytes) {
@@ -2086,8 +2120,7 @@ static EventLog import_xes_impl(
       options.lifecycle_attribute.empty())) {
     throw std::invalid_argument("XES import selectors must not be empty");
   }
-  std::string xml((std::istreambuf_iterator<char>(input)),
-                  std::istreambuf_iterator<char>());
+  std::string xml = stream_bytes(input);
   // The bound is xes_max_decompressed_bytes (minera_export
   // --xes-max-decompressed-bytes); a minera_server request may raise it up to
   // the server's --max-xes-decompressed-bytes ceiling.

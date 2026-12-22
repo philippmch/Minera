@@ -5,6 +5,7 @@ import {hasExactKnowledge,exactKnowledgeQuery,requestExactKnowledge,type ExactKn
 import {requireExactOtgEnvelope,OTG_THRESHOLD_FIELD,appendOtgThresholds,otgThresholdQueryText,validateOtgThresholdOptions,bindOtgConformanceMetadata} from "./otg-thresholds";
 import {parseNativeJson} from "./native-json";
 import {uploadableFile} from "./upload-compression";
+import {forgetKeptUpload, keptUpload, KeptUploadGoneError} from "./kept-uploads";
 import { appendOcpnDiscoveryFlags, type OcpnDiscoveryFlags } from "./ocpn-discovery-options";
 import {discoveryStringVectorJson, type DiscoveryNativeString} from "./discovery-string-vectors";
 import {
@@ -2004,6 +2005,15 @@ export async function mineActiveDataset(
   options: MineOptions & MineResponseOptions = {},
   signal?: AbortSignal,
 ): Promise<ActiveDatasetResult> {
+  // Round MN: a file the backend wrote and still has is named, not sent.
+  const keptId = hasExactFilters(options) ? undefined : keptUpload(original);
+  if (keptId) {
+    try {return await mineActiveDatasetOnce(new File([], original.name, {type: original.type}), options, signal, keptId);}
+    catch (cause) {
+      if (!(cause instanceof KeptUploadGoneError)) throw cause;
+      forgetKeptUpload(original);
+    }
+  }
   // Round LM-C6: a CSV or XES log over the upload limit goes compressed ("orders.csv.gz"); the backend inflates it.
   // An exact native-control mine keeps the file as the user gave it.
   const file = hasExactFilters(options) ? original : await uploadableFile(original, MAX_UPLOAD_BYTES, signal);
@@ -2036,6 +2046,7 @@ async function mineActiveDatasetOnce(
   file: File,
   options: MineOptions & MineResponseOptions = {},
   signal?: AbortSignal,
+  keptId?: string,
 ): Promise<ActiveDatasetResult> {
   if (file.size > MAX_UPLOAD_BYTES) throw new Error(uploadTooLargeMessage(file.size, /\.gz$/i.test(file.name) && !hasExactFilters(options)));
   const form = new FormData();
@@ -2052,6 +2063,7 @@ async function mineActiveDatasetOnce(
   // +01:00/+02:00 reads on its own clock (the reference reads the wall clock
   // and labels it UTC; exact native-control mines keep that).
   if (keepsXesOffsets(file.name, options)) fields.push(["xes_keep_offsets", "true"]);
+  if (keptId) fields.push(["kept_upload", keptId]);
   if (dropsUnreadableTimes(file.name, options)) fields.push(["csv_drop_unreadable_times", "true"]);
   for (const [name, value] of fields) {if (hasExactFilters(options)) appendNativeMultipartField(form, name, value); else form.append(name, value);}
   appendExactFilterFiles(form, options);
@@ -2100,6 +2112,7 @@ async function mineActiveDatasetOnce(
   if (isActiveSourceMining(parsed)) return parsed;
   if (parsed !== null && typeof parsed === "object" && "error" in parsed) {
     if (exactRun) throw new OwnedExactFilterResult(exactRun);
+    if (keptId && response.status === 410) throw new KeptUploadGoneError(String((parsed as { error: unknown }).error));
     throw new Error(String((parsed as { error: unknown }).error));
   }
   const unreadable = parsed === null && !exactRun ? nativeResponseFailure(response) : undefined;

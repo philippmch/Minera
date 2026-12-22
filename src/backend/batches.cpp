@@ -2,6 +2,7 @@
 #include "minera/batches.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -27,6 +28,7 @@
 #include "minera/dataframe_columns.hpp"
 #include "minera/frame_keys.hpp"
 #include "minera/timestamp.hpp"
+#include "parallel_parts.hpp"
 #include "python_scalar.hpp"
 #include "python_str_set.hpp"
 
@@ -643,12 +645,13 @@ bool set_order_matters(const std::vector<IndexedEvent>& values, const std::vecto
       default: return 2;
     }
   };
-  std::set<int> cases, ids;
+  unsigned cases = 0, ids = 0;  // a bit for each kind met
   for (const auto row : rows) {
-    cases.insert(values[row].case_nan ? 0 : kind(values[row].case_value));
-    if (values[row].event_id) ids.insert(kind(*values[row].event_id));
+    cases |= 1U << (values[row].case_nan ? 0 : kind(values[row].case_value));
+    if (values[row].event_id) ids |= 1U << kind(*values[row].event_id);
   }
-  return cases.size() > 1 || ids.size() > 1 || cases.contains(2) || ids.contains(2);
+  const auto mixed = [](unsigned kinds) { return kinds >= 4U || std::popcount(kinds) > 1; };
+  return mixed(cases) || mixed(ids);
 }
 
 IntervalList heapified_intervals(const std::vector<IndexedEvent>& values,
@@ -862,23 +865,27 @@ std::string tuple_member(const ScalarValue& value, std::size_t row, bool shared_
 // are one set member and share it. Round MM: the bounds are compared as
 // numbers and the case is looked up once for a run of its events, not
 // printed into a key for each of them.
-std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& values, bool include_event_id) {
-  struct Key {
-    double start, complete;
-    std::uint32_t owner;
-    bool operator==(const Key&) const = default;
+// Events marked in `alone` (if any) are in no group and get none.
+std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& values, bool include_event_id,
+                                            const std::vector<char>& alone) {
+  constexpr auto kEmpty = std::numeric_limits<std::uint32_t>::max();
+  struct Slot {
+    double start = 0, complete = 0;
+    std::uint32_t owner = 0, identity = kEmpty;
   };
-  struct KeyHash {
-    std::size_t operator()(const Key& key) const {
-      std::size_t hash = key.owner;
-      for (const double bound : {key.start, key.complete})
-        hash = (hash ^ std::hash<double>{}(bound)) * std::size_t{0x9E3779B97F4A7C15ULL};
-      return hash ^ (hash >> 32);
+  const auto hash_of = [](double start, double complete, std::uint32_t owner) {
+    std::uint64_t hash = owner;
+    for (const double bound : {start, complete}) {
+      hash = (hash ^ std::hash<double>{}(bound)) * 0x9E3779B97F4A7C15ULL;
+      hash ^= hash >> 32;
     }
+    return hash;
   };
   std::unordered_map<std::string, std::uint32_t> owners;  // the case[, id]
-  std::unordered_map<Key, std::uint32_t, KeyHash> interned;
-  interned.reserve(values.size());
+  // Round MN: one flat table, at most half full (a map's node for each of
+  // half a million events took 0.9 s).
+  const auto lone = static_cast<std::size_t>(std::count(alone.begin(), alone.end(), char{1}));
+  std::vector<Slot> slots(std::bit_ceil(2 * (values.size() - lone) + 2));
   std::vector<std::uint32_t> identities;
   identities.reserve(values.size());
   std::uint32_t next = 0;
@@ -886,6 +893,10 @@ std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& val
   std::uint32_t last_owner = 0;
   for (std::size_t row = 0; row < values.size(); ++row) {
     const auto& value = values[row];
+    if (!alone.empty() && alone[row]) {
+      identities.push_back(kEmpty);
+      continue;
+    }
     // A NaN bound is a float of its own row, equal to no other.
     if (std::isnan(value.event.start) || std::isnan(value.event.complete)) {
       identities.push_back(next++);
@@ -900,9 +911,12 @@ std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& val
       last_case = plain ? &value.case_value.text : nullptr;
       last_owner = owner;
     }
-    const auto [found, added] = interned.try_emplace(Key{value.event.start, value.event.complete, owner}, next);
-    if (added) ++next;
-    identities.push_back(found->second);
+    auto at = hash_of(value.event.start, value.event.complete, owner) & (slots.size() - 1);
+    while (slots[at].identity != kEmpty && (slots[at].owner != owner || slots[at].start != value.event.start ||
+                                            slots[at].complete != value.event.complete))
+      at = (at + 1) & (slots.size() - 1);
+    if (slots[at].identity == kEmpty) slots[at] = {value.event.start, value.event.complete, owner, next++};
+    identities.push_back(slots[at].identity);
   }
   return identities;
 }
@@ -950,14 +964,38 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
   // are the first equal value in each column, groups are ordered by key, and
   // int labels in a level with floats can become floats.
   std::vector<python::Group> groups;
+  // Round MN: an event whose activity or resource is a float NaN of its own
+  // row matches no other, so its group never reaches two events. It is left
+  // out where a batch needs two (most of Road Traffic Fines' 561,470 events
+  // name no resource: each was a group of its own).
+  std::vector<char> alone;
+  const auto own_nan = [](const ScalarValue& scalar, bool shared_nan, const std::optional<std::size_t>& nan_trace) {
+    return !shared_nan && !nan_trace && scalar.kind == ScalarValue::Kind::kFloat && std::isnan(scalar.real);
+  };
   if (!include_event_id) {
     // The log variant (an EventLog's events, no event ids) groups the
     // events in a dict keyed by (activity, resource): groups in the order
     // their first event comes, each labelled by its first key, and a NaN
     // only matches itself, the same object (round BO, observed black-box).
     std::unordered_map<std::string, std::size_t> index;
+    // Two texts by themselves, without printing a key for each event (round
+    // MN); a text equals no value of another kind.
+    std::map<std::pair<std::string_view, std::string_view>, std::size_t> texts;
     for (std::size_t row = 0; row < values.size(); ++row) {
       const auto& value = values[row];
+      if (value.activity_value.kind == ScalarValue::Kind::kText && value.resource_value.kind == ScalarValue::Kind::kText) {
+        const auto [it, added] = texts.try_emplace({value.activity_value.text, value.resource_value.text}, groups.size());
+        if (added) groups.push_back({{value.activity_value, value.resource_value}, {}});
+        groups[it->second].rows.push_back(row);
+        continue;
+      }
+      if (options.min_batch_size > 1 && !grouped_error &&
+          (own_nan(value.activity_value, value.activity_shared_nan, value.activity_nan_trace) ||
+           own_nan(value.resource_value, value.resource_shared_nan, value.resource_nan_trace))) {
+        if (alone.empty()) alone.resize(values.size());
+        alone[row] = 1;
+        continue;
+      }
       const auto member = [&](const ScalarValue& scalar, bool shared_nan,
                               const std::optional<std::size_t>& nan_trace) {
         if (nan_trace && !shared_nan && scalar.kind == ScalarValue::Kind::kFloat && std::isnan(scalar.real))
@@ -996,7 +1034,7 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
     });
 
   // Each event tuple's identity, interned: equal tuples share one id.
-  const auto identities = event_identities(values, include_event_id);
+  const auto identities = event_identities(values, include_event_id, alone);
 
   struct KeyedGroup {
     BatchGroup group;
@@ -1145,65 +1183,76 @@ void append_log_events(
     std::vector<IndexedEvent>& values, bool frame_cells = false,
     const EventLog* frame = nullptr) {
   static const std::string kMissing;
-  std::optional<std::string> traced;
-  const auto read = [&](const Trace& trace, const Trace* frame_trace, const Event& event,
-                        std::string_view key, std::string_view kind) -> const std::string& {
-    if ((traced = stream_trace_value(trace, frame_trace, frame, key))) {
-      if (!traced->empty() || frame_cells) return *traced;
-      throw std::invalid_argument("batches: event is missing " + std::string(kind) +
-                                  " attribute '" + std::string(key) + "'");
-    }
-    if (frame_cells)
-      if (const auto* value = event_value(event, key, kind)) return *value;
-    return frame_cells ? kMissing : required_event_value(event, key, kind);
-  };
   if (frame && frame->traces.size() != log.traces.size()) frame = nullptr;
-  values.reserve(values.size() + log.event_count());
-  for (std::size_t trace_index = 0; trace_index < log.traces.size();
-       ++trace_index) {
-    const auto& trace = log.traces[trace_index];
-    const Trace* frame_trace = frame ? &frame->traces[trace_index] : nullptr;
-    for (std::size_t event_index = 0; event_index < trace.events.size();
-         ++event_index) {
-      const auto& event = trace.events[event_index];
-      const auto activity = read(trace, frame_trace, event, options.activity_attribute, "activity");
-      const auto resource = read(trace, frame_trace, event, options.resource_attribute, "resource");
-      const auto completion_traced =
-          stream_trace_value(trace, frame_trace, frame, options.timestamp_attribute);
-      const auto& completion_text = completion_traced
-          ? *completion_traced
-          : required_event_value(event, options.timestamp_attribute, "timestamp");
-      const auto complete = log_instant(completion_text);
-      if (!complete || !std::isfinite(*complete))
-        throw std::invalid_argument(
-            "batches: event has an invalid completion timestamp");
-      double start = *complete;
-      if (!options.start_timestamp_attribute.empty()) {
-        const auto start_traced =
-            stream_trace_value(trace, frame_trace, frame, options.start_timestamp_attribute);
-        const auto* value = start_traced ? &*start_traced : event_value(
-            event, options.start_timestamp_attribute, "timestamp");
-        if (value == nullptr || value->empty())
-          throw std::invalid_argument(
-              "batches: configured start timestamp is missing");
-        const auto parsed = log_instant(*value);
-        if (!parsed || !std::isfinite(*parsed))
-          throw std::invalid_argument(
-              "batches: configured start timestamp is invalid");
-        start = *parsed;
-      }
-      if (!std::isfinite(start))
-        throw std::invalid_argument("batches: non-finite start timestamp");
-      // An event that starts after it completes is taken as it is (round BN,
-      // observed black-box).
-      const auto& case_id = required_case_value(trace, event,
-                                                options.case_id_attribute);
-      BatchEvent batch_event{start, *complete, case_id, trace_index, event_index,
-                             {}};
-      values.push_back(IndexedEvent{std::move(batch_event), activity, resource, std::nullopt, false, false, false,
-                                    text_scalar(case_id), text_scalar(activity), text_scalar(resource), false});
-    }
+  // Each trace's events at their places, the traces in parts on up to four
+  // threads (round MN).
+  std::vector<std::size_t> offsets;
+  offsets.reserve(log.traces.size());
+  std::size_t total = values.size();
+  for (const auto& trace : log.traces) {
+    offsets.push_back(total);
+    total += trace.events.size();
   }
+  values.resize(total);
+  detail::in_parallel_parts(log.traces.size(), 5000, [&](std::size_t begin, std::size_t end) {
+    std::optional<std::string> traced;
+    const auto read = [&](const Trace& trace, const Trace* frame_trace, const Event& event,
+                          std::string_view key, std::string_view kind) -> const std::string& {
+      if ((traced = stream_trace_value(trace, frame_trace, frame, key))) {
+        if (!traced->empty() || frame_cells) return *traced;
+        throw std::invalid_argument("batches: event is missing " + std::string(kind) +
+                                    " attribute '" + std::string(key) + "'");
+      }
+      if (frame_cells)
+        if (const auto* value = event_value(event, key, kind)) return *value;
+      return frame_cells ? kMissing : required_event_value(event, key, kind);
+    };
+    for (std::size_t trace_index = begin; trace_index < end; ++trace_index) {
+      const auto& trace = log.traces[trace_index];
+      const Trace* frame_trace = frame ? &frame->traces[trace_index] : nullptr;
+      for (std::size_t event_index = 0; event_index < trace.events.size();
+           ++event_index) {
+        const auto& event = trace.events[event_index];
+        const auto activity = read(trace, frame_trace, event, options.activity_attribute, "activity");
+        const auto resource = read(trace, frame_trace, event, options.resource_attribute, "resource");
+        const auto completion_traced =
+            stream_trace_value(trace, frame_trace, frame, options.timestamp_attribute);
+        const auto& completion_text = completion_traced
+            ? *completion_traced
+            : required_event_value(event, options.timestamp_attribute, "timestamp");
+        const auto complete = log_instant(completion_text);
+        if (!complete || !std::isfinite(*complete))
+          throw std::invalid_argument(
+              "batches: event has an invalid completion timestamp");
+        double start = *complete;
+        if (!options.start_timestamp_attribute.empty()) {
+          const auto start_traced =
+              stream_trace_value(trace, frame_trace, frame, options.start_timestamp_attribute);
+          const auto* value = start_traced ? &*start_traced : event_value(
+              event, options.start_timestamp_attribute, "timestamp");
+          if (value == nullptr || value->empty())
+            throw std::invalid_argument(
+                "batches: configured start timestamp is missing");
+          const auto parsed = log_instant(*value);
+          if (!parsed || !std::isfinite(*parsed))
+            throw std::invalid_argument(
+                "batches: configured start timestamp is invalid");
+          start = *parsed;
+        }
+        if (!std::isfinite(start))
+          throw std::invalid_argument("batches: non-finite start timestamp");
+        // An event that starts after it completes is taken as it is (round BN,
+        // observed black-box).
+        const auto& case_id = required_case_value(trace, event,
+                                                  options.case_id_attribute);
+        BatchEvent batch_event{start, *complete, case_id, trace_index, event_index,
+                               {}};
+        values[offsets[trace_index] + event_index] =
+            IndexedEvent{std::move(batch_event), activity, resource, std::nullopt, false, false, false,
+                         text_scalar(case_id), text_scalar(activity), text_scalar(resource), false};
+      }
+    }
+  });
 }
 
 // A CSV upload's log as the reference's log variant reads it: pm4py's
@@ -1229,7 +1278,7 @@ void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& o
       for (const auto& event : trace.events)
         if (event.resource_source_key != last) framed.insert(last = event.resource_source_key.str());
   }
-  const auto frame = dataframe_frame_event_log(log, framed);
+  auto frame = dataframe_frame_event_log(log, framed);
   // The event stream's keys: the events' columns and the case: ones (round FR).
   const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
   // Minera's role names (activity, org:resource, ...) that the frame has no
@@ -1276,28 +1325,41 @@ void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& o
     }
     text = python::str(value);
   };
-  std::size_t row = first;
-  for (std::size_t t = 0; t < frame.traces.size(); ++t) {
-    const auto& trace = frame.traces[t];
-    if (trace.events.size() != log.traces[t].events.size()) return;
-    for (std::size_t e = 0; e < trace.events.size(); ++e) {
-      const auto& event = trace.events[e];
-      // The log's own event names its selected columns (the frame view's
-      // events have no first-class resource).
-      const auto& source = log.traces[t].events[e];
-      auto& value = values[row++];
-      const auto& activity_key = options.activity_attribute;
-      if (!activity_key.empty() && !activity_alias && activity_key != "concept:name" &&
-          activity_key != source.activity_source_key)
-        typed(t, trace, event, activity_key, value.activity_value, value.activity_shared_nan,
-              value.activity_nan_trace, value.activity);
-      // An alias reads the selected resource column's typed cells.
-      const auto& resource_key = resource_alias ? source.resource_source_key.str() : options.resource_attribute;
-      if (!resource_key.empty() && keys.contains(resource_key))
-        typed(t, trace, event, resource_key, value.resource_value, value.resource_shared_nan,
-              value.resource_nan_trace, value.resource);
-    }
+  std::vector<std::size_t> rows;  // each trace's first
+  rows.reserve(log.traces.size());
+  std::size_t next_row = first;
+  for (std::size_t t = 0; t < log.traces.size(); ++t) {
+    if (frame.traces[t].events.size() != log.traces[t].events.size()) return;
+    rows.push_back(next_row);
+    next_row += log.traces[t].events.size();
   }
+  detail::in_parallel_parts(log.traces.size(), 5000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t) {
+      const auto& trace = frame.traces[t];
+      for (std::size_t e = 0; e < trace.events.size(); ++e) {
+        const auto& event = trace.events[e];
+        // The log's own event names its selected columns (the frame view's
+        // events have no first-class resource).
+        const auto& source = log.traces[t].events[e];
+        auto& value = values[rows[t] + e];
+        const auto& activity_key = options.activity_attribute;
+        if (!activity_key.empty() && !activity_alias && activity_key != "concept:name" &&
+            activity_key != source.activity_source_key)
+          typed(t, trace, event, activity_key, value.activity_value, value.activity_shared_nan,
+                value.activity_nan_trace, value.activity);
+        // An alias reads the selected resource column's typed cells.
+        const auto& resource_key = resource_alias ? source.resource_source_key.str() : options.resource_attribute;
+        if (!resource_key.empty() && keys.contains(resource_key))
+          typed(t, trace, event, resource_key, value.resource_value, value.resource_shared_nan,
+                value.resource_nan_trace, value.resource);
+      }
+    }
+  });
+  // The frame is let go in parts too (0.3 s of Road Traffic Fines' Find
+  // batches), once every part has read it: a column's type may ask all rows.
+  detail::in_parallel_parts(frame.traces.size(), 5000, [&](std::size_t begin, std::size_t end) {
+    for (std::size_t t = begin; t < end; ++t) frame.traces[t] = Trace{};
+  });
 }
 
 std::optional<double> numeric_value(const EventAttribute& cell) {
