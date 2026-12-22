@@ -79,7 +79,12 @@ export interface AttributeBreakdown {
    * of its list; `items` is how many different items there are.
    */
   list?: { separator: string; items: number };
+  /** Round LM-C69: a step's code or a row's number: says again which step it is, so nothing is told of it. */
+  restates?: true;
 }
+
+/** The columns that say more than which step it is. */
+export const tellingColumns = (breakdowns: readonly AttributeBreakdown[]) => breakdowns.filter((entry) => !entry.restates);
 
 export type DatePeriod = "month" | "quarter" | "year";
 
@@ -100,6 +105,8 @@ export interface BreakdownOptions {
 /** Values listed per column; the rest are counted in one line. */
 export const BREAKDOWN_VALUES = 25;
 const DATE = /^(?:\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2})?|\d{1,2}[./]\d{1,2}[./]\d{2,4}(?:,? \d{1,2}:\d{2})?|\d{1,2}[-/ ][a-z]{3}[a-z]*\.?[-/ ]\d{2,4}\b|[a-z]{3}[a-z]*\.? \d{1,2},? \d{4}\b)/iu;
+/** Round LM-C69: a line of a system's log begins with its time ("2025-01-02T08:05:00 INC001498 opened by ana") and is none. */
+const LONGEST_DATE = 36;
 
 /** Round LM-C59: the month names dates are written with ("20/Feb/25" as Jira writes a due date, "Feb 20, 2025"). */
 const MONTH_ABBREVIATIONS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -295,9 +302,11 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     caseIndex: number; caseFirst: string; lastValue: string; lastTally: Tally | null;
     /** Round LM-C36: so far every value is its event's own date or time of day (see echoesTime). */
     echo: boolean;
+    /** Round LM-C69: so far each step always has the same value (its code), and a case's numbers only rise (a row's number). */
+    byStep: Map<number, string> | null; rises: boolean; lastNumber: number;
   };
   const caseColumns = new Map<string, Column>(), eventColumns = new Map<string, Column>();
-  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null, echo: level === "event" });
+  const newColumn = (level: "case" | "event", key: string): Column => ({ level, key, values: new Map(), cases: 0, events: 0, varies: false, caseIndex: -1, caseFirst: "", lastValue: "", lastTally: null, echo: level === "event", byStep: level === "event" ? new Map() : null, rises: level === "event", lastNumber: NaN });
   const count = (target: Column, value: string, index: number, events: number) => {
     let tally = target.lastTally !== null && target.lastValue === value ? target.lastTally : target.values.get(value);
     if (!tally) target.values.set(value, tally = { cases: 0, events: 0, lastCase: -1 });
@@ -334,6 +343,15 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
         if (!target) eventColumns.set(key, target = newColumn("event", key));
         target.events += 1;
         if (target.echo && !echoesTime(value, event.timestamp)) target.echo = false;
+        if (target.byStep) {
+          const own = target.byStep.get(event.activity);
+          if (own === undefined) target.byStep.set(event.activity, value); else if (own !== value) target.byStep = null;
+        }
+        if (target.rises) {
+          const number = NUMBER.test(value) ? Number(value) : NaN;
+          if (Number.isNaN(number) || (target.caseIndex === index && !(number > target.lastNumber))) target.rises = false;
+          target.lastNumber = number;
+        }
         if (target.caseIndex !== index) { target.caseIndex = index; target.caseFirst = value; target.cases += 1; }
         else if (target.caseFirst !== value) target.varies = true;
         count(target, value, index, 1);
@@ -354,12 +372,14 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
     const defer = (size: number, groupOf: (text: string) => GroupOf) => groups.add(key, entry.level, size, groupOf);
     const tallies = [...entry.values];
     const numeric = tallies.length > 0 && tallies.every(([value]) => NUMBER.test(value.trim()));
-    const many = tallies.length > Math.max(50, entry.cases / 2);
+    const many = tallies.length > Math.max(50, entry.cases / 2) || (!numeric && entry.level === "event" && entry.varies && tallies.length > 12 && tallies.length >= 0.9 * entry.events);
     // Dates (a deadline, a planned end) differ in most cases: broken down by month instead (round LM-C16).
-    const dates = tallies.length > 12 && tallies.filter(([value]) => DATE.test(value.trim())).length >= 0.9 * tallies.length;
+    const dates = tallies.length > 12 && tallies.filter(([value]) => value.length <= LONGEST_DATE && DATE.test(value.trim())).length >= 0.9 * tallies.length;
     // Whole numbers different in (nearly) every case are numbers of orders or tickets, not amounts.
     const perCase = entry.level === "case" || !entry.varies;
-    const idLike = numeric && perCase && tallies.length >= 0.9 * entry.cases && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
+    // Round LM-C69: nor are those different in (nearly) every event amounts of a step (a row's id), nor texts different in each a value to split by.
+    const everyRow = !perCase && tallies.length > 12 && tallies.length >= 0.9 * entry.events;
+    const idLike = numeric && (perCase ? tallies.length >= 0.9 * entry.cases : everyRow) && tallies.every(([value]) => /^[+-]?\d+$/u.test(value.trim()));
     let build: () => { values: AttributeValueRow[]; more: AttributeBreakdown["more"]; period?: DatePeriod } = () => ({ values: [], more: null });
     // Round LM-C61: a list in each cell ("backend, urgent", "vip; phone") is read item by item.
     const list = lists ? lists.get(`${entry.level}:${key}`) ?? null : numeric || dates ? null : listSeparator(tallies.map(([value, tally]) => [value, tally.cases]));
@@ -387,9 +407,14 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   yield* groups.run();
   const result: AttributeBreakdown[] = [];
   for (const make of built) { yield; result.push(make()); }
+  // Round LM-C69: a step's code and a row's number say again which step it is: every case that goes through has them.
+  const known = new Set<string>();
+  for (const { key, varies, distinct, byStep, rises, events } of [...eventColumns.values()].map((column) => ({ ...column, distinct: column.values.size })))
+    if (varies && ((byStep && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct) || rises)) known.add(key);
+  for (const entry of result) if (entry.level === "event" && known.has(entry.key)) entry.restates = true;
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
-  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
+  const rank = (entry: AttributeBreakdown) => entry.values.length === 0 ? 4 : entry.restates ? 3 : entry.values[0].band || entry.datePeriod ? 1 : entry.perCase ? 0 : 2;
   return result.sort((a, b) => rank(a) - rank(b) || b.cases - a.cases || a.distinct - b.distinct || (a.key < b.key ? -1 : 1));
 }
 
@@ -1647,7 +1672,8 @@ export function durationStandOuts(traces: readonly Trace[], breakdowns: readonly
 }
 
 /** Round LM-C33: `durationStandOuts` in slices (see slices.ts). */
-export function* durationStandOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<DurationStandOut[]> {
+export function* durationStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<DurationStandOut[]> {
+  const breakdowns = tellingColumns(columns);
   const all = Float64Array.from((yield* caseDurations(traces, measure)).filter((value): value is number => value !== null)).sort();
   if (all.length < 2 * DURATION_CASES) return [];
   const found: DurationStandOut[] = [];
@@ -1896,7 +1922,8 @@ export function waitStandOuts(traces: readonly Trace[], breakdowns: readonly Att
 }
 
 /** Round LM-C33: `waitStandOuts` in slices (see slices.ts). */
-export function* waitStandOutSlices(traces: readonly Trace[], breakdowns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
+export function* waitStandOutSlices(traces: readonly Trace[], columns: readonly AttributeBreakdown[], activities: readonly string[], limit = 5, measure: SpanMeasure = calendar): Slices<WaitStandOut[]> {
+  const breakdowns = tellingColumns(columns);
   const perCase = breakdowns.filter((entry) => (entry.level === "case" || entry.perCase) && !entry.dates && !entry.list && entry.values.length > 0 && !entry.values[0].period && !entry.values[0].picked);
   const lookups = perCase.map((entry) => {
     const exact = new Map(entry.values.map((row, index) => [row.value, index]));

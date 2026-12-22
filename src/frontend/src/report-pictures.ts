@@ -7,6 +7,7 @@ import { oneLine } from "./display-label";
 import { type GraphLayout } from "./layout";
 import { xmlEscape } from "./sheet-export";
 import { timeWords } from "./compare";
+import { targetHead, targetInLine } from "./case-target";
 import type { GroupOverview } from "./group-overview";
 import { brokenLine, CHART_TIMES, periodChart, timeColor } from "./period-chart";
 import type { DurationBucket } from "./timing-overview";
@@ -78,7 +79,7 @@ export function workPicture(work: WorkOverTime, of: "events" | "open", label: st
 
 /** Round LM-C68: the average duration by when cases started, made up of its times, the typical one as a line; the share keeping a target below. */
 export function periodsPicture(overview: GroupOverview, duration: (seconds: number) => string): ReportPicture | null {
-  const { rows, times, names, target } = overview;
+  const { rows, times, names, targets } = overview;
   if (rows.length < 2) return null;
   const width = 720, box = { left: 78, right: 712, top: 10, floor: 170 };
   const { bars, top, marks } = periodChart(overview, box, 8), middle = (index: number) => bars[index].x + bars[index].width / 2;
@@ -95,14 +96,14 @@ export function periodsPicture(overview: GroupOverview, duration: (seconds: numb
   times.slice(0, CHART_TIMES).forEach((time, index) => { const words = timeWords(time, names); key(timeColor(index), words.charAt(0).toUpperCase() + words.slice(1)); });
   if (times.length > CHART_TIMES) key(timeColor(CHART_TIMES), "Everything else");
   parts.push(`<line x1="${box.left}" x2="${box.left + 10}" y1="${y - 4}" y2="${y - 4}" stroke="${INK}" stroke-width="1.8"/>`, text(box.left + 16, y, "Typical duration (half finish within)", `font-size="11.5"`));
-  if (target) {
+  targets.forEach((target, place) => {
     const head = y + 28, high = head + 14, floor = high + 60, share = (kept: number) => floor - kept * (floor - high);
-    parts.push(text(box.left, head, `Finished within ${target.words}`, `font-size="12" font-weight="600"`), rule(high, LINE), tick(high, "100%"), tick(floor, "0%"), rule(floor, INK),
-      `<path d="${brokenLine(bars.map((bar, index) => bar.kept === null ? null : [middle(index), share(bar.kept)]))}" fill="none" stroke="${COPPER}" stroke-width="1.8"/>`,
-      ...bars.flatMap((bar, index) => bar.kept === null ? [] : [`<circle cx="${at(middle(index))}" cy="${at(share(bar.kept))}" r="3" fill="${COPPER}"${rows[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`]), labels(floor + 16));
+    parts.push(text(box.left, head, oneLine(targetHead(target)), `font-size="12" font-weight="600"`), rule(high, LINE), tick(high, "100%"), tick(floor, "0%"), rule(floor, INK),
+      `<path d="${brokenLine(bars.map((bar, index) => bar.kept[place] === null ? null : [middle(index), share(bar.kept[place]!)]))}" fill="none" stroke="${COPPER}" stroke-width="1.8"/>`,
+      ...bars.flatMap((bar, index) => bar.kept[place] === null ? [] : [`<circle cx="${at(middle(index))}" cy="${at(share(bar.kept[place]!))}" r="3" fill="${COPPER}"${rows[index].unfinished ? ` fill-opacity="0.4"` : ""}/>`]), labels(floor + 16));
     y = floor + 16;
-  }
-  return picture(width, y + 8, `Average duration by when cases started${target ? `, and the share finished within ${target.words}` : ""}`, parts.join(""));
+  });
+  return picture(width, y + 8, `Average duration by when cases started${targets.map((target) => `, and the share ${targetInLine(target)}`).join("")}`, parts.join(""));
 }
 
 /** The picture as PNG bytes, drawn by the browser at twice its size (less for a very large map). */

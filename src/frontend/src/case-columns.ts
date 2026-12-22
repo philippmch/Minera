@@ -1,0 +1,86 @@
+// Round LM-C69: the value each case has in the log's columns that tell cases
+// apart (priority, customer group, region), as small arrays beside the flat
+// cases (flat-cases.ts): a target can differ by them, also for the cases a
+// filter leaves out and for a log opened earlier, whose own rows are gone.
+
+import { inChunks, type Slices } from "./slices";
+import type { Trace } from "./types";
+
+export interface CaseColumn {
+  /** The column's name ("Priority"). */
+  label: string;
+  values: readonly string[];
+  /** Each case's place in `values`, NO_VALUE without one. */
+  of: Uint8Array;
+  /** The cases shown differ by it, and (nearly) all keep one value: a time can be promised by it. */
+  tells: boolean;
+}
+
+/** By "case:Priority" (a case attribute) or "event:Priority" (a column of the rows), as the breakdowns name them. */
+export type CaseColumns = ReadonlyMap<string, CaseColumn>;
+
+export const NO_VALUE = 255;
+/** A column of more values is no class of cases a time is promised to. */
+const MOST_VALUES = 20;
+/** A column that changes within more of the cases than this describes their steps. */
+const CHANGING = 0.1;
+
+const plain = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+/**
+ * The columns with up to 20 values. The value is that of the case's last row, as the case stands now, or of its first one
+ * where only that is filled. A target set by a column holds on when a filter leaves one of its values only.
+ */
+export function* caseColumnSlices(traces: readonly Trace[]): Slices<CaseColumns> {
+  const size = traces.length;
+  interface Found { label: string; values: Map<string, number>; of: Uint8Array; changing: number; }
+  const found = new Map<string, Found | null>();
+  const put = (level: "case" | "event", key: string, value: string | null | undefined, index: number, over: boolean) => {
+    if (value === null || value === undefined || value === "" || (level === "case" && key === "concept:name")) return;
+    const id = `${level}:${key}`;
+    let column = found.get(id);
+    if (column === null) return;
+    if (!column) found.set(id, column = { label: key, values: new Map(), of: new Uint8Array(size).fill(NO_VALUE), changing: 0 });
+    let place = column.values.get(value);
+    if (place === undefined) {
+      if (column.values.size === MOST_VALUES) { found.set(id, null); return; }
+      column.values.set(value, place = column.values.size);
+    }
+    if (column.of[index] !== NO_VALUE && column.of[index] !== place) column.changing++;
+    if (over || column.of[index] === NO_VALUE) column.of[index] = place;
+  };
+  yield* inChunks(size, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const { attributes, events } = traces[index];
+      if (attributes) for (const key in attributes) put("case", key, attributes[key], index, true);
+      const first = events[0]?.attributes, last = events.length > 1 ? events[events.length - 1].attributes : null;
+      if (first) for (const key in first) put("event", key, first[key], index, false);
+      if (last) for (const key in last) put("event", key, last[key], index, true);
+    }
+  });
+  const columns = new Map<string, CaseColumn>();
+  for (const [id, column] of found) {
+    if (!column) continue;
+    const names = [...column.values.keys()], order = names.map((_, place) => place).sort((a, b) => plain.compare(names[a], names[b]));
+    const moved = new Uint8Array(names.length);
+    order.forEach((place, at) => { moved[place] = at; });
+    columns.set(id, { label: column.label, values: order.map((place) => names[place]), of: column.of.map((place) => place === NO_VALUE ? NO_VALUE : moved[place]), tells: names.length > 1 && column.changing <= CHANGING * size });
+  }
+  return columns;
+}
+
+/** Two logs' columns as one, the second log's cases after the first's: those both have. */
+export function joinColumns(a: CaseColumns | undefined, b: CaseColumns | undefined): CaseColumns {
+  const joined = new Map<string, CaseColumn>();
+  for (const [id, first] of a ?? []) {
+    const second = b?.get(id);
+    if (!second) continue;
+    const values = [...first.values], place = second.values.map((value) => { const at = values.indexOf(value); return at >= 0 ? at : values.push(value) - 1; });
+    if (values.length >= NO_VALUE) continue;
+    const of = new Uint8Array(first.of.length + second.of.length);
+    of.set(first.of);
+    second.of.forEach((value, index) => { of[first.of.length + index] = value === NO_VALUE ? NO_VALUE : place[value]; });
+    joined.set(id, { label: first.label, values, of, tells: first.tells });
+  }
+  return joined;
+}

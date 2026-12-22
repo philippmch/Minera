@@ -49,10 +49,21 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
   });
 }
 
-const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
+const hinted = (name: string, pattern: RegExp) => pattern.test(name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().normalize("NFC"));
+const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD);
+const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD);
 const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
 // Round LM-C67: "State" (Azure DevOps' revisions, beside a "Reason" for each) and "Stage" as well as "Status".
 const ACTIVITY_HINT = /(^|[^a-z])(state|stage|phase)([^a-z]|$)|activ|aktiv|task|event|step|schritt|action|operation|status|tatig|ereignis|name/;
+/**
+ * Round LM-C69: what a step is called in more languages ("Činnost", "İşlem", "Tevékenység", "作業", "活动"). In those the
+ * column of who did it was taken for the step, as neither was known and names are the longer texts.
+ */
+const STEP_WORD = /(^|[^a-z])(cinnost|ukon|krok|udalost|czynnosc|zdarzenie|islem|adim|asama|faaliyet|tevekenyseg|muvelet|lepes|esemeny|vaihe|tapahtuma|toimenpide|handelse|aktivitet|haendelse|attivita|evento|atividade|etapa|fase|etape|evenement)([^a-z]|$)|действие|операция|этап|событие|作業|工程|処理(?!者)|活动|活動|操作(?!人|员|員|者)|步骤|步驟|环节|事件|활동|작업(?!자)|단계/;
+/** Round LM-C69: and who did it. */
+const PERSON_WORD = /(^|[^a-z])(zpracoval[a]?|zpracovatel|resitel|provedl[a]?|kullan[iı]c[iı]|sorumlu|personel|ugyintezo|felhasznalo|felelos|kasittelija|kayttaja|vastuuhenkilo|tech|technician|technologist)([^a-z]|$)|исполнитель|пользователь|сотрудник|ответственныи|担当|操作人|操作员|操作員|操作者|作業者|处理人|處理人|负责人|負責人|经办人|經辦人|담당자|사용자|작업자/;
+/** Round LM-C69: SAP's columns that say in a code what was done (a movement type, a transaction), read where no text does. */
+const SAP_STEP = /^(bwart|vgabe|bewtp|tcode)$/;
 const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|created|updated|(^|[^a-z])(at|ts)$/;
 // Round LM-C67: "Time Out", "outtime", "Departure", "Date exited" beside when it was entered.
 // Round LM-C39: "Bis" ("Von;Bis" of a timesheet), "until", "erledigt": the earlier "Von" had become the timestamp.
@@ -63,7 +74,7 @@ const PLANNED_HINT = /plan|schedul|target|(^|[^a-z])due([^a-z]|$)|expected|estim
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 const EVENT_KIND = /(^|[^a-z])(history|event|action|activity|segment)[ _-]?(type|kind|name|code)$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
-const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)/;
+const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$/;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). */
 const PERSON_NUMBER = /personal[ _-]?(nr|nummer|no)|(^|[^a-z])(user|employee|staff|operator|agent|worker)[ _-]?(id|no|nr|num|number)([^a-z]|$)/;
 /** Who did a step, rather than who a case belongs to ("create_by" beside "owner"). */
@@ -116,11 +127,16 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   const notDates = () => free().filter(column => column.dates < column.filled * 0.5 && column.nested < column.filled * 0.5 && column.clock < column.filled * 0.5);
   // Round LM-C58: a change history's field column is the activity's first part, taken before the case is guessed: on
   // rows not sorted by case its few field names ("status", "assignee") were guessed as the case.
-  const history = guess.activityColumn ? null : changeLogColumns(names, rows);
+  // Round LM-C69: also under a step column that says the same in every row (monday.com's "Event": "update_column_value").
+  const known = columns.find(column => column.name === guess.activityColumn);
+  const history = known && neverMoves(rows, known.index) || !guess.activityColumn ? changeLogColumns(names, rows) : null;
   if (history) guess.activityColumn = history.field;
   // Round LM-C68: a step column by its name that says the same in every row ("Action": "updateCard", beside "List
   // After") is no step where another column could be.
-  const same = !history && rows.length >= 10 ? columns.find(column => column.name === guess.activityColumn && column.filled === rows.length && column.distinct === 1) : undefined;
+  // Round LM-C69: nor one that names the case ("Task Name" beside "Task ID" and "Status" in a time-in-status export).
+  // The case is the ID of the same name where no column is known as the case yet and its rows stand together.
+  const idOf = (name: string) => columns.find(column => column.runs >= column.filled * 0.3 && column.name !== name && /(^|[^a-z])(id|key|no|nr|number)$/i.test(column.name) && column.name.replace(/[^a-z]*(id|key|no|nr|number)$/i, "").toLowerCase() === name.replace(/[^a-z]*name$/i, "").toLowerCase());
+  const same = !history && known && neverMoves(rows, known.index, guess.caseColumn ? names.indexOf(guess.caseColumn) : idOf(known.name)?.index ?? -1) ? known : undefined;
   if (same) delete guess.activityColumn;
   // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
   const split = splitDateTimeColumns(names, rows);
@@ -147,12 +163,12 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   guess.activityColumn ??= changeLogColumns(names, rows)?.field;
   if (!guess.activityColumn) {
     // Round LM-C57: a change history's old values ("From", "Old value") are never the activity.
-    const labels = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && !oldValueColumn(column.name));
+    const labels = notDates().filter(column => (column.numbers < column.filled * 0.5 || hinted(column.name, SAP_STEP)) && column.distinct > 1 && !oldValueColumn(column.name));
     // Round LM-C67: people ("Attending" beside "Ward") are who did it, not what, unless nothing else is left.
     // Round LM-C68: nor are people called by name ("performer_name", "EMPLOYEE_NAME").
-    const person = (column: ColumnProfile) => hinted(column.name, RESOURCE_HINT) && !hinted(column.name.replace(/name/i, ""), ACTIVITY_HINT);
+    const person = (column: ColumnProfile) => personNamed(column.name) && !stepNamed(column.name.replace(/name/i, ""));
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : hinted(column.name, ACTIVITY_HINT) ? 2 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : stepNamed(column.name) ? 2 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
@@ -163,7 +179,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   }
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
-    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && hinted(column.name, RESOURCE_HINT));
+    const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && personNamed(column.name));
     // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
@@ -193,7 +209,7 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
   const stem = activity!.trim().toLowerCase();
   return names.find((name, index) => {
     if (index === at || skip.includes(name) || !(hinted(name, CODE_TEXT_HINT) || name.trim().toLowerCase().startsWith(`${stem} `))) return false;
-    if (hinted(name, RESOURCE_HINT) && !name.trim().toLowerCase().startsWith(stem)) return false;
+    if (personNamed(name) && !name.trim().toLowerCase().startsWith(stem)) return false;
     const textOf = new Map<string, string>(), codeOf = new Map<string, string>();
     for (let row = 0; row < rows.length; row += 1) {
       const code = codes[row], text = (rows[row][index] ?? "").trim();
@@ -209,7 +225,16 @@ export function codeNameColumn(names: readonly string[], rows: readonly string[]
 /** Round LM-C62: the first column of people ("Deal owner", "Operator") in a table read as steps, whose resource the guesses above left out or took for the case. */
 export function peopleColumn(names: readonly string[], rows: readonly string[][], skip: readonly (string | undefined)[]): string | undefined {
   return profile(names, rows).find(column => !skip.includes(column.name) && column.filled > 0 && column.distinct > 1 && column.numbers < column.filled * 0.5 && column.dates < column.filled * 0.5 &&
-    hinted(column.name, RESOURCE_HINT) && !/(^|[^a-z])by$/i.test(column.name))?.name;
+    personNamed(column.name) && !/(^|[^a-z])by$/i.test(column.name))?.name;
+}
+
+/**
+ * Whether a column says no step though its name does: the same in each of ten rows or more or, given the case column,
+ * the same all through every case (Round LM-C69).
+ */
+export function neverMoves(rows: readonly string[][], index: number, caseIndex = -1): boolean {
+  const first = (rows[0]?.[index] ?? "").trim();
+  return rows.length >= 10 && (first !== "" && rows.every(row => (row[index] ?? "").trim() === first) || caseIndex >= 0 && caseIndex !== index && caseLevelDate(rows, caseIndex, index));
 }
 
 /**

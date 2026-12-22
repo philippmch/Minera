@@ -25,8 +25,8 @@ export interface PeriodBar {
   parts: { time: number; y: number; height: number }[];
   /** Where the typical duration is drawn (null without one). */
   median: number | null;
-  /** The share that keeps the target, 0 to 1 (null while none of its cases has finished). */
-  kept: number | null;
+  /** The share that keeps each target, 0 to 1 (null while none of its cases has finished). */
+  kept: readonly (number | null)[];
 }
 
 export interface PeriodChart {
@@ -48,8 +48,7 @@ export function periodChart(overview: GroupOverview, box: { left: number; right:
     const add = (time: number, seconds: number) => { if (seconds > 0) { const height = high(seconds); y -= height; parts.push({ time, y, height }); } };
     for (let time = 0; time < Math.min(CHART_TIMES, row.perCase.length); time++) add(time, row.perCase[time]);
     add(CHART_TIMES, otherTimes(row));
-    const of = row.target ? row.target.met + row.target.missed : 0;
-    return { x: box.left + index * step + gap / 2, width: step - gap, parts, median: Number.isNaN(row.median) ? null : box.floor - high(row.median), kept: of ? row.target!.met / of : null };
+    return { x: box.left + index * step + gap / 2, width: step - gap, parts, median: Number.isNaN(row.median) ? null : box.floor - high(row.median), kept: row.targets.map(({ met, missed }) => met + missed ? met / (met + missed) : null) };
   });
   const every = Math.max(1, Math.ceil(rows.length / labels));
   return { bars, top, marks: rows.map((_, index) => index).filter((index) => index % every === 0) };

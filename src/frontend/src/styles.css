@@ -3191,6 +3191,23 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .timing-working-hours select { padding: .25rem .45rem; }
 .timing-target { margin: 0 0 12px; font-size: 15px; }
 .timing-target .btn-ghost { margin-left: 8px; font-size: 12px; padding: 5px 10px; }
+/* A heading only screen readers read stays inside the table that scrolls (it made a phone's page twice as wide). */
+.query-table-wrap { position: relative; }
+.compare-every td.num { white-space: nowrap; }
+/* Round LM-C69: several targets, and one that differs by a column. */
+.target-controls { display: grid; gap: .5rem; margin: 0 0 .9rem; }
+.target-controls .timing-working-hours { margin: 0; }
+.target-control > small { flex-basis: 100%; margin: 0; }
+.target-controls .target-add { justify-self: start; font-size: .86rem; }
+.target-by select, .target-step { max-width: 15rem; }
+.target-own { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 23rem)); gap: .35rem 2.5rem; padding: .1rem 0 .3rem .9rem; border-left: 2px solid var(--line-soft); }
+.target-own-value { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.target-own-value > span:last-child { display: flex; gap: .4rem; flex: none; }
+.target-own-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.target-own-name small { margin-left: .5rem; color: var(--ink-70); }
+.target-values { max-width: 46rem; }
+.timing-target-block { margin: 0 0 14px; }
+.timing-target-block .timing-target { margin-bottom: 6px; }
 .compare-other.disabled { opacity: .5; pointer-events: none; }
 .compare-other:has(input:focus-visible) { outline: 2px solid var(--copper); outline-offset: 2px; }
 @media (max-width: 600px) { .activity-table td.compare-label { min-width: 110px; } }

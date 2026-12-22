@@ -50,12 +50,14 @@ export function firstStepSpan(activities: readonly string[]): [string, string] |
  * to the second (half within, nine in ten within, average, longest) and in bands, and keep a band's cases. Kept as the
  * Filters panel's "Time from one step to another", which a saved filter set keeps and the next log takes.
  */
-export function StepSpanTiming({ traces, activities, measure, working, dateOnly, shown, onFilter, busy }: {
+export function StepSpanTiming({ traces, activities, measure, working, dateOnly, shown, onFilter, busy, onTarget }: {
   traces: readonly Trace[]; activities: readonly string[];
   /** Working time (the shared schedule's measure), or undefined for the calendar. */
   measure?: Measure; working: boolean; dateOnly: boolean;
   shown: (seconds: number) => string;
   onFilter?: (request: MapFilterRequest) => void; busy?: boolean;
+  /** Round LM-C69: holds the cases to a time between the two steps; undefined once they are. */
+  onTarget?: (from: string, to: string) => (() => void) | undefined;
 }) {
   const names = useMemo(() => [...new Set(activities)].sort((x, y) => x.localeCompare(y)), [activities]);
   const [pair, setPair] = useState<[string, string] | null>(() => firstStepSpan(activities));
@@ -86,6 +88,7 @@ export function StepSpanTiming({ traces, activities, measure, working, dateOnly,
       </div>
       {from && to && <StepSpanFigures traces={traces} activities={activities} from={from} to={to} measure={measure} working={working} dateOnly={dateOnly}
         shown={shown} onFilter={onFilter} busy={busy} />}
+      {from && to && from !== to && onTarget?.(from, to) && <button type="button" className="link-button" title="How many cases get there in time, on Timing, Compare and in the report" onClick={onTarget(from, to)}>Set a target for this time</button>}
     </div>
   );
 }

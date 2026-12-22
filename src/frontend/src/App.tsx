@@ -78,9 +78,9 @@ import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
 import { CompareView } from "./components/CompareView";
 import { KeepWholeCases } from "./components/KeepWholeCases";
-import { carryCaseTarget } from "./case-target";
+import { carryCaseTargets } from "./case-target";
 import { setCompareChoice } from "./compare-choice";
-import { LOGS, NO_CHOICE, OTHERS } from "./case-groups";
+import { EVERY, LOGS, NO_CHOICE, OTHERS } from "./case-groups";
 import { reportMapNote } from "./report";
 import { Resources } from "./components/Resources";
 import { VariantList } from "./components/VariantList";
@@ -1313,13 +1313,15 @@ export default function App() {
     const compare = compareNext.current && source !== null;
     setCompareChoice(compare ? { ...NO_CHOICE, by: LOGS } : NO_CHOICE);
     // Round LM-C68: and its cases are held to the same target.
-    if (compare && comparedFrom.current) carryCaseTarget(comparedFrom.current, shownLogName(source.file.name));
+    if (compare && comparedFrom.current) carryCaseTargets(comparedFrom.current, shownLogName(source.file.name));
     compareNext.current = false;
     if (compare) selectView("compare");
   }, [source?.file]);
   useEffect(() => { if (error) compareNext.current = false; }, [error]);
   // Round LM-C66: a value against the other cases, asked for from Cases by attribute; the filtered cases against the rest, from the filters' summary.
   const compareValue = (level: "case" | "event", key: string, value: string) => { setCompareChoice({ by: `${level}:${key}`, a: value, b: OTHERS, since: null }); selectView("compare"); };
+  // Round LM-C69: the months side by side, asked for where Timing says since when cases take longer.
+  const compareMonths = () => { setCompareChoice({ ...NO_CHOICE, by: "start", a: EVERY }); selectView("compare"); };
   const compareFiltered = () => { setCompareChoice({ ...NO_CHOICE, by: "filter" }); selectView("compare"); };
   // Names the log as opened (the file and how it was read): what is kept of it for its filtered views goes by it.
   const wholeId = useMemo(() => source ? `${source.sha256}\u0000${source.file.name}\u0000${JSON.stringify(sourceImportOptions(source.options))}` : undefined, [source]);
@@ -1887,7 +1889,7 @@ export default function App() {
         </main>
       )}
       {shownTab === "timing" && <TimingDiscovery key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining} onFilter={source ? (request) => request.kind === "cases" ? filterCases(request.ids, request.keep, request.text) : filterFromMap(request) : undefined} onMergeSteps={source ? mergeSteps : undefined} fileBase={tableFileBase}
-        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined}/>}
+        logSpan={source?.nearSpan ?? source?.span} stoppedFiltered={stoppedCasesFiltered(appliedFilters)} onFilterCases={source ? filterCases : undefined} onShowMonths={compareMonths}/>}
       {shownTab === "behavior" && <BehaviorAnalysis key={cacheGeneration.current} data={data} available={sourceAvailable} mining={mining}/>}
       {shownTab === "conformance" && (
         <main className="layout-log">

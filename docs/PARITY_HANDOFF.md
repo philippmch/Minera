@@ -17429,6 +17429,54 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C69, the import/filter/statistics/export line after LM-C68: targets as
+they are promised (several, from one step to another, different by a column),
+since when cases take longer on Timing and in the report, and more exports.
+Frontend only. Walked with Playwright on a generated service desk (3,000 cases
+with a slowdown planted in July), two years of orders, 150,000 cases, the dark
+theme, a phone's width and 27 exports with the tools' own column names:
+
+- **Targets** (`case-target.ts`, `TargetControl.tsx`, `TargetResults.tsx`): up to
+  six per log. Each is for the whole case or from the first time of one step to
+  the next time of another ("Open" to "First reply" within 10 hours; also offered
+  under "From one step to another"), and the same for all cases or different by a
+  column with a time per value (Priority: 12 hours, 2 days, 4.5 days). Timing says
+  each in a sentence with "Keep only those N" and a table per value; Compare, the
+  months, the report and the workbooks have a line or column for each, and "How
+  long they take" groups by late and in time for each. A case still waiting for
+  the second step past its time is late, also one that stopped long ago; one
+  still within it is not counted. LM-C68's stored target is still read.
+- **Columns of a case as bytes** (`case-columns.ts`): those with up to 20 values
+  are kept beside `FlatCases`, so a target by priority holds on a filtered view, on
+  the whole log beside it and on a second log.
+- **"Since Jul 2025 cases take 35 hours longer"** is on Timing (with "Show the
+  months", which opens them on Compare) and in the report, whose "How long cases
+  take" has the picture of the months and a table of the targets (`over-time.ts`).
+- **Cases by attribute**: columns that only say again which step it is (a step's
+  code, a line number, a row number that only rises) come last, and no finding is
+  told of them nor groups offered by them; raw log lines and row ids are not
+  broken down, and a line that starts with a time is no date column.
+- **Column guesses** (`csv-column-guess.ts`, `csv-activity-join.ts`,
+  `csv-date-time.ts`): in Czech, Turkish, Japanese and Chinese the person was taken
+  for the step; those, Hungarian, Finnish, Polish, Russian and Korean names are
+  known now. Linear's "To State" rather than "From State", monday.com's
+  "Column"/"Previous value"/"Value" as a change history, ClickUp's "Status" rather
+  than the name of the task that has it, SAP's ISDD/ISDZ and IEDD/IEDZ joined and
+  BWART as the step of MSEG, a laboratory's "Tech" as the person.
+- Timing on a phone was twice as wide as the screen (a hidden heading in the
+  table of waits).
+
+150,000 cases: setting a target under 0.1 s; Timing's first opening holds the
+page 1.1 s (0.9 before), Compare 0.2 s, the report 0.2 s. No C++ change. Tests:
+`usability-lmc69.test.ts` (19).
+
+LM-C70 ideas: that first hold of Timing on big logs in slices; more than two logs
+at once; words for SAP's codes (BWART 101, VGABE, one-letter codes) when no column
+has them; the resource picked per step by hand; HubSpot's Create/Close Date beside
+the stages of the same moment; due dates written loosely are still text; a target
+taken from the case's own due date column ("resolved before Due date") told like
+the others, per month and by group.
+
 Round LM-C68, the import/filter/statistics/export line after LM-C67: the months
 on Compare as a chart with the moment cases changed, a target cases are held to,
 and more tools' exports and times. Frontend only. Walked with Playwright on

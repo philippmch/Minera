@@ -11,7 +11,7 @@
 // of them: `times` lists those, the largest first.
 
 import { compareMedians, type SpanMeasure } from "./attribute-breakdown";
-import { targetMet, type CaseTarget, type TargetCount } from "./case-target";
+import { MET, MISSED, targetDoes, targetGoal, targetHead, targetLateHead, type CaseTarget, type TargetCount, type TargetResult } from "./case-target";
 import type { FlatCases } from "./flat-cases";
 import type { SheetTable } from "./sheet-export";
 import { hours } from "./sheet-export";
@@ -79,8 +79,8 @@ export interface Comparison {
   started: boolean;
   /** The most common paths of either group, the widest difference first. */
   paths: PathShare[];
-  /** Round LM-C68: the target the cases are held to and how many of each group keep it, with one set. */
-  target: { words: string; kept: Pair<TargetCount> } | null;
+  /** Round LM-C68: the targets the cases are held to and how many of each group keep them. */
+  targets: readonly { target: CaseTarget; kept: Pair<TargetCount> }[];
 }
 
 const middle = (values: readonly number[]) => {
@@ -140,8 +140,8 @@ export function walkCaseTimes(table: FlatCases, index: number, measure: SpanMeas
 /** Paths listed at most. */
 const PATHS = 50;
 
-export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, held: { running?: Uint8Array | null; target?: CaseTarget | null } = {}): Slices<Comparison | null> {
-  const target = held.target ?? null, kept: Pair<TargetCount> = [{ met: 0, missed: 0 }, { met: 0, missed: 0 }];
+export function* compareSlices(table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = []): Slices<Comparison | null> {
+  const kept = targets.map((): Pair<TargetCount> => [{ met: 0, missed: 0 }, { met: 0, missed: 0 }]);
   const { names, offsets, steps, starts } = table, count = names.length;
   const cases = [0, 0], events = [0, 0], repeating = [0, 0];
   const durations: [number[], number[]] = [[], []];
@@ -175,8 +175,7 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
       if (repeats) repeating[side]++;
       const seconds = walkCaseTimes(table, index, measure, (from, to, shown, own) => add(index, side, from, to, shown, own));
       if (!Number.isNaN(seconds)) durations[side].push(seconds);
-      const met = target && targetMet(seconds, held.running?.[index] === 1, target.seconds);
-      if (met === true) kept[side].met++; else if (met === false) kept[side].missed++;
+      targets.forEach(({ met }, place) => { if (met[index] === MET) kept[place][side].met++; else if (met[index] === MISSED) kept[place][side].missed++; });
       for (const entry of touched) { entry.sum[side] += entry.inCase; entry.squares[side] += entry.inCase * entry.inCase; }
       touched.length = 0;
       const path = steps.subarray(begin, end).join(",");
@@ -229,11 +228,11 @@ export function* compareSlices(table: FlatCases, sides: CaseSides, measure: Span
     names, groups: [figures[0], figures[1]],
     durationsApart: compareMedians(together, sorted[0]) !== null,
     meansApart: meansDiffer(total(sorted[0]), squares(sorted[0]), timed[0], total(sorted[1]), squares(sorted[1]), timed[1]),
-    steps: shares, times, started: starts !== null, paths: common, target: target && { words: target.words, kept },
+    steps: shares, times, started: starts !== null, paths: common, targets: targets.map(({ target }, place) => ({ target, kept: kept[place] })),
   };
 }
 
-export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, held: { running?: Uint8Array | null; target?: CaseTarget | null } = {}): Comparison | null => wholly(compareSlices(table, sides, measure, held));
+export const compareCases = (table: FlatCases, sides: CaseSides, measure: SpanMeasure, targets: readonly TargetResult[] = []): Comparison | null => wholly(compareSlices(table, sides, measure, targets));
 
 /** A group's names: its column in a table ("Partner"), and in a sentence ("cases with Channel “Partner”"). */
 export interface GroupName { short: string; words: string; }
@@ -282,9 +281,9 @@ export function comparisonSentences(compared: Comparison, group: Pair<GroupName>
     out.push(line);
   }
   // Picked by how long they take, the groups keep a target or miss it by that.
-  if (compared.target && !options.byDuration) {
-    const { words, kept } = compared.target, [of, ofOthers] = kept.map((count) => count.met + count.missed);
-    if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them finish within the target of ${words}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
+  if (!options.byDuration) for (const { target, kept } of compared.targets) {
+    const [of, ofOthers] = kept.map((count) => count.met + count.missed);
+    if (of && ofOthers) out.push([{ b: share(kept[0].met, of) }, ` of them ${targetDoes(target)} within ${targetGoal(target)}, ${share(kept[1].met, ofOthers)} of ${others}${sharesApart(kept[0].met, of, kept[1].met, ofOthers) ? "" : ", no notable difference"}.`]);
   }
   const told = compared.steps.filter((step) => step.notable && step.step !== options.given).slice(0, 3);
   for (const step of told) out.push([
@@ -313,7 +312,7 @@ export function comparisonTables(compared: Comparison, group: Pair<GroupName>, w
       row(`Typical duration (${unit})`, (f) => hours(f.median)), row(`Average duration (${unit})`, (f) => hours(f.mean)),
       row(`Nine in ten finish within (${unit})`, (f) => hours(f.p90)), row(`Longest case (${unit})`, (f) => hours(f.max)),
       row("Cases doing a step more than once", (f) => f.repeating), row("Different paths", (f) => f.paths),
-      ...(compared.target ? [[`Finished within ${compared.target.words}`, compared.target.kept[0].met, compared.target.kept[1].met], [`Took over ${compared.target.words}`, compared.target.kept[0].missed, compared.target.kept[1].missed]] : []),
+      ...compared.targets.flatMap(({ target, kept }) => [[targetHead(target), kept[0].met, kept[1].met], [targetLateHead(target), kept[0].missed, kept[1].missed]]),
     ] },
     { name: "Where the time goes", columns: [{ header: "From" }, { header: "To" },
       { header: `Average case, ${one} (${unit})`, kind: "hours" }, { header: `Average case, ${two} (${unit})`, kind: "hours" }, { header: `Difference (${unit})`, kind: "hours" }, { header: "Beyond chance" },

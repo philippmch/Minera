@@ -6,6 +6,8 @@
 // logs opened before it, to compare this year's export with last year's.
 
 import { eventTimes } from "./attribute-breakdown";
+import { caseColumnSlices, joinColumns, type CaseColumns } from "./case-columns";
+import { farDateSlices } from "./far-dates";
 import { clockWall, UTC_CLOCK, wallToInstant, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
 import { caseSteps, findStartSource } from "./step-durations";
@@ -22,6 +24,8 @@ export interface FlatCases {
   ends: Float64Array;
   /** When each step started (ms), NaN where not recorded; null for a log without step starts. */
   starts: Float64Array | null;
+  /** Round LM-C69: each case's value in the columns that tell cases apart. */
+  columns?: CaseColumns;
 }
 
 /** `within` (far-dates.ts): times outside it stand for no date and are not read as times. */
@@ -52,6 +56,18 @@ export function* flatCaseSlices(traces: readonly Trace[], names: readonly string
     steps: at < events ? steps.slice(0, at) : steps, ends: at < events ? ends.slice(0, at) : ends,
     starts: starts && at < events ? starts.slice(0, at) : starts,
   };
+}
+
+const read = new WeakMap<readonly Trace[], FlatCases>();
+
+/** Round LM-C69: the cases of a log's traces with their columns, far dates left out, as every view reads them; read once. */
+export function* casesOfLogSlices(traces: readonly Trace[], names: readonly string[]): Slices<FlatCases> {
+  const known = read.get(traces);
+  if (known) return known;
+  const far = yield* farDateSlices(traces);
+  const table = { ...yield* flatCaseSlices(traces, names, far?.within), columns: yield* caseColumnSlices(traces) };
+  read.set(traces, table);
+  return table;
 }
 
 /** A log (or, `filtered`, the cases of it that were shown) kept while the app is open. */
@@ -132,7 +148,7 @@ export function* joinLogSlices(first: { table: FlatCases; clock: LogClock }, sec
   });
   const ids = new Set(a.ids), usedByB = new Set([...inB].map((id) => step[id]));
   return {
-    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
+    table: { names, ids: [...a.ids, ...b.ids], offsets, steps, ends, starts, columns: joinColumns(a.columns, b.columns) }, sides, shared: b.ids.reduce((sum, id) => sum + (ids.has(id) ? 1 : 0), 0),
     startsLeftOut: a.starts && !b.starts ? 0 : b.starts && !a.starts ? 1 : null,
     only: [[...inA].filter((id) => !usedByB.has(id)).map((id) => names[id]), [...usedByB].filter((id) => !inA.has(id)).map((id) => names[id])],
   };

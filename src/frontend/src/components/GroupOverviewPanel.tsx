@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { timeWords, type ComparisonText } from "../compare";
+import { targetHead } from "../case-target";
 import { overviewSentences, reasonWords, rowReasons, type GroupOverview, type OverviewRow } from "../group-overview";
 import { CHART_TIMES as TIMES, otherTimes, OTHER_TIMES_COLOR as OTHER_COLOR, timeColor } from "../period-chart";
 import { dayWords } from "../case-groups";
@@ -32,7 +33,7 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
   const time = (seconds: number) => Number.isNaN(seconds) ? "–" : seconds < 1 ? "0" : duration(seconds);
   const longest = Math.max(1, ...rows.map((row) => row.mean || 0));
   const signed = (seconds: number) => `${seconds > 0 ? "+" : "−"}${duration(Math.abs(seconds))}`;
-  const { target, change } = overview, kept = (row: Pick<OverviewRow, "target">) => row.target && row.target.met + row.target.missed ? shareCell(row.target.met, row.target.met + row.target.missed) : "–";
+  const { targets, change } = overview, kept = (row: Pick<OverviewRow, "targets">) => row.targets.map(({ met, missed }, place) => <td key={targets[place].id} className="num">{met + missed ? shareCell(met, met + missed) : "–"}</td>);
   const unfinished = rows.filter((row) => row.unfinished).length;
   const words = told.map((item) => { const text = timeWords(item, names); return text.charAt(0).toUpperCase() + text.slice(1); }), others = times.length > TIMES;
   const more = rows.length > ROWS && <button type="button" className="link-button" onClick={() => setAll(!all)}>{all ? `Show the first ${ROWS}` : `Show all ${count(rows.length)}`}</button>;
@@ -45,19 +46,19 @@ export function GroupOverviewPanel({ overview, label, byStart, duration, working
         {overview.overlap && <p className="filters-hint">A case can be in several of the groups.</p>}
         {change && <button type="button" className="btn-ghost compare-part" onClick={() => onPart(change.from)}>Compare the cases from {dayWords(change.from)} on with those before</button>}
         {unfinished > 0 && <p className="filters-hint">{unfinished === 1 ? "One period holds" : `${count(unfinished)} periods hold`} many cases still running when the log ends. {unfinished === 1 ? "It is" : "They are"} drawn paler, as {unfinished === 1 ? "its" : "their"} cases read shorter than they will be, and left out of what is said above.</p>}
-        {target && overview.all.running > 0 && <p className="filters-hint">Cases still running within the target are not counted for or against it.</p>}
+        {targets.length > 0 && overview.all.running > 0 && <p className="filters-hint">Cases still running within the target are not counted for or against it.</p>}
         <div className="compare-legend">{told.map((_, index) => <span key={index}><i style={{ background: timeColor(index) }} />{words[index]}</span>)}{others && <span><i style={{ background: OTHER_COLOR }} />Everything else</span>}</div>
         {byStart && rows.length > 1 && <PeriodChart overview={overview} duration={duration} onPick={onPick} />}
         <div className="activity-table-scroll"><table className="activity-table compare-every">
-          <thead><tr><th>{byStart ? "Started in" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{target && <th className="num">Within {target.words}</th>}<th>What an average case's time is made up of</th></tr></thead>
+          <thead><tr><th>{byStart ? "Started in" : label}</th><th className="num">Cases</th><th className="num">Half finish within</th><th className="num">Average</th>{targets.map((target) => <th key={target.id} className={target.span || target.by ? "num compare-time" : "num"}>{targetHead(target)}</th>)}<th>What an average case's time is made up of</th></tr></thead>
           <tbody>{shown.map((row) => <tr key={row.id}>
             <td className="compare-label"><button type="button" className="link-button" title={`Compare ${row.name.words} with the other cases`} onClick={() => onPick(row.id)}>{row.name.short}</button>{row.unfinished && <small>{shareCell(row.running, row.cases)} still running</small>}</td>
-            <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{target && <td className="num">{kept(row)}</td>}
+            <td className="num">{count(row.cases)}</td><td className="num">{time(row.median)}</td><td className="num">{time(row.mean)}</td>{kept(row)}
             <td className="compare-made"><div className={row.unfinished ? "period-unfinished" : undefined} style={{ width: `${100 * (row.mean || 0) / longest}%` }}>
               {told.map((_, index) => row.perCase[index] > 0 && <i key={index} title={`${words[index]}: ${time(row.perCase[index])}`} style={{ flexGrow: row.perCase[index], background: timeColor(index) }} />)}
               {others && otherTimes(row) > 0 && <i title={`Everything else: ${time(otherTimes(row))}`} style={{ flexGrow: otherTimes(row), background: OTHER_COLOR }} />}
             </div></td></tr>)}
-            <tr className="compare-total"><td>All cases</td><td className="num">{count(overview.all.cases)}</td><td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td>{target && <td className="num">{kept(overview.all)}</td>}<td /></tr>
+            <tr className="compare-total"><td>All cases</td><td className="num">{count(overview.all.cases)}</td><td className="num">{time(overview.all.median)}</td><td className="num">{time(overview.all.mean)}</td>{kept(overview.all)}<td /></tr>
           </tbody></table></div>
         {more}
       </section>

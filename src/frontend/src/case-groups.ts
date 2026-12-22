@@ -3,9 +3,9 @@
 // or repeat, by who worked on them, by how long they take, or the cases the
 // filters keep against those they leave out.
 
-import { requestTest, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
+import { requestTest, tellingColumns, type AttributeBreakdown, type SpanMeasure } from "./attribute-breakdown";
 import { flatSpan, type FlatCases, type KeptLog } from "./flat-cases";
-import { targetMet, type CaseTarget } from "./case-target";
+import { countTarget, MET, MISSED, targetCasesWords, targetHead, targetLateHead, type TargetResult } from "./case-target";
 import type { CaseSides, GroupName, Pair } from "./compare";
 import { clockDay, type LogClock } from "./log-clock";
 import { inChunks, type Slices } from "./slices";
@@ -80,13 +80,14 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 const LISTED = 200;
 
 /** Cases by how long they take: the slowest and the fastest quarter, the slowest tenth. Null when they all take as long. */
-function durationGrouping(spans: CaseSpans, duration: (seconds: number) => string, target: CaseTarget | null, running: Uint8Array | null): Grouping | null {
+function durationGrouping(spans: CaseSpans, duration: (seconds: number) => string, targets: readonly TargetResult[]): Grouping | null {
   const { seconds } = spans, sorted = seconds.filter((value) => !Number.isNaN(value)).sort();
   const groups: CaseGroup[] = [];
   // Round LM-C68: the cases that miss their target, and those that keep it (not those still running within it).
-  if (target) for (const met of [false, true]) {
-    const holds = (index: number) => targetMet(seconds[index], running?.[index] === 1, target.seconds) === met, cases = seconds.reduce((sum, _, index) => sum + (holds(index) ? 1 : 0), 0);
-    if (cases > 0 && cases < seconds.length) groups.push({ id: met ? "within" : "over", cases, holds, name: { short: `${met ? "Within" : "Over"} ${target.words}`, words: `cases that ${met ? "finish within" : "take over"} ${target.words}` } });
+  for (const { target, met: did } of targets) for (const met of [false, true]) {
+    const state = met ? MET : MISSED, kept = countTarget({ met: did }), cases = met ? kept.met : kept.missed;
+    const short = met ? targetHead(target) : targetLateHead(target);
+    if (cases > 0 && cases < seconds.length) groups.push({ id: `${met ? "within" : "over"}${target.id === "0" ? "" : target.id}`, cases, holds: (index) => did[index] === state, name: { short, words: targetCasesWords(target, met) } });
   }
   const found = (): Grouping | null => groups.length ? { id: "duration", label: "How long they take", column: false, groups } : null;
   if (sorted.length < 8 || sorted[0] === sorted[sorted.length - 1]) return found();
@@ -115,7 +116,7 @@ export function dayWords(day: string): string {
 }
 
 /** Cases by when they started: from a day on (against those before it), or in one month, quarter or year. */
-function startGrouping(spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null {
+export function startGrouping(spans: CaseSpans, clock: LogClock, since: string | null): Grouping | null {
   const days: string[] = [], known: string[] = [];
   for (const time of spans.first) { const day = Number.isNaN(time) ? "" : clockDay(clock, time); days.push(day); if (day) known.push(day); }
   known.sort();
@@ -196,11 +197,11 @@ export function columnGrouping(traces: readonly Trace[], entry: AttributeBreakdo
 /** Everything the cases shown can be told apart by; `breakdowns` (attributeBreakdowns) are the log's columns. */
 export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, breakdowns: readonly AttributeBreakdown[], options: {
   measure: SpanMeasure; clock: LogClock; duration: (seconds: number) => string; since: string | null;
-  /** Round LM-C68: the target cases are held to, and which of them are still running (1). */
-  target?: CaseTarget | null; running?: Uint8Array | null;
+  /** Round LM-C68: how the cases do against their targets. */
+  targets?: readonly TargetResult[];
 }): Slices<Grouping[]> {
   const spans = yield* caseSpanSlices(cases, options.measure);
-  const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.target ?? null, options.running ?? null)];
+  const found: (Grouping | null)[] = [durationGrouping(spans, options.duration, options.targets ?? [])];
   yield;
   found.push(startGrouping(spans, options.clock, options.since));
   yield;
@@ -208,7 +209,7 @@ export function* groupingSlices(traces: readonly Trace[], cases: FlatCases, brea
   yield;
   found.push(resourceGrouping(traces));
   yield;
-  for (const entry of breakdowns) found.push(columnGrouping(traces, entry));
+  for (const entry of tellingColumns(breakdowns)) found.push(columnGrouping(traces, entry));
   return found.filter((grouping): grouping is Grouping => grouping !== null);
 }
 

@@ -10,10 +10,12 @@ import { known, SLICED_EVENTS } from "../slices";
 import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
-import { caseTarget, countTarget, useCaseTarget } from "../case-target";
-import { targetSentence } from "../group-overview";
+import { caseTargets, targetCasesWords, targetColumns, useCaseTargets, withSpanTarget, type CaseTarget } from "../case-target";
+import { changeSentence } from "../group-overview";
+import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "../over-time";
 import { shownLogName } from "../opened-log-file";
 import { TargetControl } from "./TargetControl";
+import { TargetResults } from "./TargetResults";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
@@ -33,7 +35,7 @@ import { stepStays, stepStayTable } from "../step-stays";
 const count = (n: number) => n.toLocaleString("en-US");
 
 /** Case durations and the steps where cases wait longest, shown on open. */
-export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps }: {
+export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
   onMergeSteps?: (groups: LookalikeSteps[]) => void;
@@ -44,6 +46,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   /** The filters already keep or leave out the cases that stop early. */
   stoppedFiltered?: boolean;
   busy?: boolean; fileBase?: string;
+  /** Round LM-C69: shows the months the cases started in beside each other. */
+  onShowMonths?: () => void;
 }) {
   const load = useTraces(data);
   const traces = loadedTraces(load);
@@ -70,16 +74,21 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C34: worked out after the page shows on a big log (0.24 s on a million events), as on the Event log.
   const small = useMemo(() => traces.reduce((sum, trace) => sum + trace.events.length, 0) < SLICED_EVENTS, [traces]);
   const endings = useSliced(() => load.status === "ready" ? caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : known(null), [load.status, traces, activityNames, logSpan, schedule], small);
-  // Round LM-C68: the time cases should finish within, shared with Compare and the report.
-  const [targetSetting, setTarget] = useCaseTarget(shownLogName(data.dataset));
-  const target = useMemo(() => caseTarget(targetSetting, schedule), [targetSetting, schedule]);
-  const kept = useMemo(() => target && endings ? countTarget(durations, endings.open?.end?.ids ?? [], target) : null, [target, durations, endings]);
-  const keptWords = target && kept && targetSentence(kept, target);
-  // A bound to edit in the Filters; cases that take exactly the target keep it, so where there are any the others go by id.
-  const keepLate = () => {
-    if (!target) return;
-    if (onFilterCases && durations.some((item) => Math.abs(item.seconds - target.seconds) < 1)) onFilterCases(durations.filter((item) => item.seconds > target.seconds + 0.001).map((item) => item.caseId), true, `cases that take over ${target.words}`);
-    else onFilter?.({ kind: "duration", min: target.seconds, working: Boolean(schedule) });
+  // Round LM-C68: the times cases should keep, shared with Compare and the report. Round LM-C69: several of them, and
+  // since when cases take longer or shorter, both read as Compare reads them.
+  const [targetSettings, setTargets] = useCaseTargets(shownLogName(data.dataset));
+  const targets = useMemo(() => caseTargets(targetSettings, schedule), [targetSettings, schedule]);
+  const cases = useSliced(() => load.status === "ready" ? logCasesSlices(traces, activityNames, logSpan?.[1] ?? null) : known(null), [load.status, traces, activityNames, logSpan?.[1]], small);
+  const results = useSliced(() => cases ? targetsOfLogSlices(cases, targets, measure) : known(null), [cases, targets, measure], small);
+  const periods = useSliced(() => cases ? periodOverviewSlices(cases, clock, measure) : known(null), [cases, clock, measure], small);
+  const changed = periods && changeSentence(periods, shown);
+  const spanTarget = (from: string, to: string) => { const next = withSpanTarget(targetSettings, from, to); return next === targetSettings ? undefined : () => setTargets(next); };
+  // A bound to edit in the Filters, where it finds the same cases: a time that differs by a column, and a case that waits on past its time, go by id, as do cases that take exactly the target (they keep it).
+  const keepLate = (target: CaseTarget, late: readonly number[]) => {
+    const result = results!.find((item) => item.target === target)!;
+    const bound = target.seconds !== null && !target.by && late.length === result.took.reduce((sum, seconds) => sum + (seconds >= target.seconds! - 1 ? 1 : 0), 0) && !(target.span && late.some((index) => cases!.running[index]));
+    if (bound && onFilter) onFilter(target.span ? { kind: "stepSpan", from: target.span[0], to: target.span[1], min: target.seconds!, working: Boolean(schedule) } : { kind: "duration", min: target.seconds!, working: Boolean(schedule) });
+    else onFilterCases?.(late.map((index) => cases!.table.ids[index]), true, targetCasesWords(target, false));
   };
   const buckets = useMemo(() => schedule ? workingBuckets(durations) : durationBuckets(durations, dateOnly), [durations, schedule, dateOnly]);
   const slowest = useMemo(() => slowestCases(durations), [durations]);
@@ -117,7 +126,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       return whyText(steps ? startWaitReasons(traces, activityNames, from, to, steps.source, schedule?.measure) : pathWaitReasons(traces, activityNames, from, to, schedule?.measure));
     } } : undefined;
     return [
-      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null)), startSource),
+      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null)), startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule))] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy),
@@ -129,7 +138,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   return <section className="panel timing-overview" aria-label="How long cases take">
     <div className="panel-head"><h2>How long cases take</h2><span className="panel-meta">{startSource?.kind === "column" ? "first start to last end of each case" : "first to last event of each case"}{schedule ? ", in working hours" : ""}</span>{fileBase !== undefined && summary && <TableExport copy={false} file={`${fileBase} - timing`} label={`every case (its duration, last step and how it ends)${steps ? ", every step" : ""} and every wait${schedule ? " (in working hours, beside the calendar)" : ""}`} tables={timingTables} />}</div>
     {workingControl}
-    {summary && <TargetControl setting={targetSetting} onChange={setTarget} working={schedule !== null} />}
+    {summary && <TargetControl settings={targetSettings} onChange={setTargets} working={schedule !== null} steps={data.activities} columns={cases?.table.columns} />}
     {!summary && <TraceLoadNote load={load} />}
     {summary && <>
       <div className="timing-figures">
@@ -138,16 +147,16 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
         <div><strong title={`${Math.round(summary.mean)} s`}>{shown(summary.mean)}</strong><span className="timing-caption">average</span></div>
         <div><strong title={`${Math.round(summary.max)} s`}>{shown(summary.max)}</strong><span className="timing-caption">longest case</span></div>
       </div>
-      {keptWords && <p className="timing-target" role="status">{keptWords.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
-        {onFilter && kept!.missed > 0 && kept!.missed < data.trace_count && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to the cases that take over ${target!.words}`}
-          onClick={keepLate}>Keep only {kept!.missed === 1 ? "that one" : `those ${count(kept!.missed)}`}</button>}</p>}
+      {results && <TargetResults results={results} columns={cases?.table.columns} duration={shown} busy={busy} onKeepLate={onFilterCases ? keepLate : undefined} />}
+      {changed && <p className="timing-target">{changed.map((run, index) => typeof run === "string" ? run : <strong key={index}>{run.b}</strong>)}
+        {onShowMonths && <button type="button" className="btn-ghost" title="The months beside each other on Compare: how long their cases take and where that time goes" onClick={onShowMonths}>Show the months</button>}</p>}
       {summary.instant > 0 && <p className="query-intro">{count(summary.instant)} of {count(summary.count)} cases have all their events {dateOnly ? "on the same day (duration 0: the log records dates, not times of day)" : "at the same moment (duration 0)"}, often cases with a single event.</p>}
       {endings && <CaseEndNotes endings={endings} stoppedFiltered={stoppedFiltered} timeText={(time) => sentenceTime(clock, time, dateOnly)} busy={busy} onFilter={onFilterCases}
         duration={(seconds) => seconds === null ? "–" : shown(seconds)} />}
       <div className="timing-buckets" role="list" aria-label="Cases by duration">{buckets.map(b => <div role="listitem" key={b.label} className="timing-bucket"><span className="timing-bucket-label">{b.label}</span><span className="timing-bucket-bar"><i style={{ width: `${Math.max(b.count ? 1.5 : 0, (b.count / peak) * 100)}%` }} /></span><span className="timing-bucket-count">{count(b.count)}</span>{bandFilter && b.count > 0 && <button type="button" className="btn-ghost timing-bucket-keep" disabled={busy} title={`Filter the log to the cases lasting ${b.label}${schedule ? " (working time)" : ""}, the bounds included`} aria-label={`Keep the cases lasting ${b.label}`} onClick={() => bandFilter(b)}>Keep</button>}</div>)}</div>
     </>}
     {summary && load.status === "ready" && <StepSpanTiming traces={traces} activities={activityNames} measure={schedule?.measure} working={Boolean(schedule)} dateOnly={dateOnly}
-      shown={shown} onFilter={onFilter} busy={busy} />}
+      shown={shown} onFilter={onFilter} busy={busy} onTarget={spanTarget} />}
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>

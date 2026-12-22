@@ -2,7 +2,7 @@
 // slices (slices.ts) so a big log's report does not hold the page.
 
 import { attributeBreakdownSlices, durationStandOutSlices, durationStandOutTable, eventTimes, inWorkingHours, logDateOnly, stepStandOutSlices, stepStandOutTable, waitStandOutSlices, waitStandOutTable } from "./attribute-breakdown";
-import { caseTarget, countTarget, type TargetSetting } from "./case-target";
+import { caseTargets, countTarget, targetByValue, targetColumns, type TargetSetting } from "./case-target";
 import { comparisonTables } from "./compare";
 import { overviewTables } from "./group-overview";
 import { farDateSlices } from "./far-dates";
@@ -16,6 +16,7 @@ import { activitiesAtDetail, defaultPathDetail, pathsAtDetail, withPaths } from 
 import { bucketsPicture, workPicture, type ReportPicture } from "./report-pictures";
 import { resourceWork } from "./resource-work";
 import type { SheetTable } from "./sheet-export";
+import { logCasesSlices, periodOverviewSlices, targetsOfLogSlices } from "./over-time";
 import type { Slices } from "./slices";
 import { startPathWaits, startVariantDurations } from "./start-durations";
 import { activityTable, caseDurationTable, pathTable, resourceTable, stepDurationTable, variantTable, waitTable } from "./stat-tables";
@@ -39,8 +40,8 @@ export interface ReportRequest {
   stoppedFiltered?: boolean;
   map: ReportPicture | null;
   mapNote: string | null;
-  /** Round LM-C68: the time cases should finish within, as typed on Timing or Compare. */
-  target?: TargetSetting;
+  /** Round LM-C68: the times cases should keep, as typed on Timing or Compare. */
+  targets?: readonly TargetSetting[];
 }
 
 /** Rows a table of the report shows. */
@@ -84,9 +85,11 @@ export function* reportFindingSlices(request: ReportRequest): Slices<ReportFindi
     `Busiest ${work.period}: `, { b: periodLabel(work.buckets[work.busiest].start, work.period) }, ` with ${work.buckets[work.busiest].events.toLocaleString("en-US")} events. Most cases in progress at once: `,
     { b: work.buckets[work.mostOpen].open.toLocaleString("en-US") }, ` (${periodLabel(work.buckets[work.mostOpen].start, work.period)}).`,
   ] : null;
-  const target = request.target ? caseTarget(request.target, schedule) : null;
+  const cases = yield* logCasesSlices(traces, activities, request.logSpan?.[1] ?? null);
+  const results = yield* targetsOfLogSlices(cases, caseTargets(request.targets ?? [], schedule), measure);
+  const periods = yield* periodOverviewSlices(cases, clock, measure, results);
   return {
-    data, clock, dateOnly, duration, fromStarts, target: target && { target, kept: countTarget(durations, endings.open?.end?.ids ?? [], target) },
+    data, clock, dateOnly, duration, fromStarts, targets: results.map((result) => ({ target: result.target, kept: countTarget(result), values: targetByValue(result, cases.table.columns) })), targetColumns: targetColumns(cases.table.ids, results), periods,
     workingHours: schedule ? request.working.text.trim() : null,
     span: far?.within ?? caseSpanOf(traces) ?? logSpan(data), far, filters: request.filters ?? [], allCases: request.allCases ?? null,
     summary, buckets, repeats, stepDurations: timing?.durations ?? [], stays, waits,
@@ -129,7 +132,7 @@ export function reportTables(request: ReportRequest, findings: ReportFindings, s
   if (sections.has("variants")) tables.push(variantTable(data, column ? startVariantDurations(traces, column, data.variants) : null));
   if (sections.has("durations")) {
     const durations = (by: Measure) => column ? caseDurationsWithStarts(traces, column, by) : caseDurations(traces, by);
-    tables.push(caseDurationTable(traces, durations(measure), working ? durations(calendarSeconds) : null, caseEndWords(traces, activities, findings.endings), source));
+    tables.push(caseDurationTable(traces, durations(measure), working ? durations(calendarSeconds) : null, caseEndWords(traces, activities, findings.endings), source, findings.targetColumns));
   }
   if (sections.has("waits")) {
     const timing = source ? stepTiming(data, traces, source, Infinity, measure) : null;

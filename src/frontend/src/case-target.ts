@@ -3,13 +3,19 @@
 // left and a sum per region or month. The target is set once, on Timing or
 // Compare, and every group, every month and the report say their share.
 //
+// Round LM-C69: as promises are made. A service desk answers within an hour
+// and solves within two days, sooner for a critical ticket: a target can be for
+// the time from one step to another, there can be several, and each can differ
+// by the values of a column (priority, customer group).
+//
 // A case still running when the log ends has not missed its target yet, nor
 // kept it, unless it has run longer already: such cases are not counted.
 // `runningCaseSlices` tells them as open-cases.ts does, on the flat cases, so
 // that it also works for a log opened earlier.
 
 import { useSyncExternalStore } from "react";
-import type { FlatCases } from "./flat-cases";
+import { NO_VALUE, type CaseColumns } from "./case-columns";
+import { flatSpan, type FlatCases } from "./flat-cases";
 import { OPEN_WAIT_SHARE } from "./open-cases";
 import { inChunks, type Slices } from "./slices";
 import { readStored, writeStored } from "./storage";
@@ -19,53 +25,97 @@ export type TargetUnit = "minutes" | "hours" | "days";
 export const TARGET_UNITS: readonly TargetUnit[] = ["minutes", "hours", "days"];
 
 /** As typed; an empty amount is no target. */
-export interface TargetSetting { amount: string; unit: TargetUnit; }
+export interface TimeLimit { amount: string; unit: TargetUnit; }
+
+export interface TargetSetting extends TimeLimit {
+  /** The two steps it is about (the first time each is reached); none: the whole case. */
+  span?: readonly [string, string];
+  /** The column (case-columns.ts) whose values have times of their own, and those; `amount` holds for the others. */
+  by?: string;
+  own?: Readonly<Record<string, TimeLimit>>;
+}
 
 export interface CaseTarget {
-  seconds: number;
-  /** "5 days", "5 working days". */
+  /** Its place among the log's targets. */
+  id: string;
+  /** For cases without a time of their own; null: those are held to none. */
+  seconds: number | null;
+  allWords: string | null;
+  span: readonly [string, string] | null;
+  /** The column that decides and the times of its values. */
+  by: { id: string; label: string; own: ReadonlyMap<string, number>; words: ReadonlyMap<string, string> } | null;
+  /** "5 days", "5 working days"; with times by a column, "4 hours to 5 days". */
   words: string;
 }
 
 export const NO_TARGET: TargetSetting = { amount: "", unit: "days" };
+const NO_TARGETS: readonly TargetSetting[] = [NO_TARGET];
+/** Targets a log can have. */
+export const MOST_TARGETS = 6;
 const TARGET_KEY = "minera.caseTarget";
 
-/** The target last set and the log it was set on: another log's cases have promises of their own. */
-interface StoredTarget extends TargetSetting { log: string; }
+/** The targets last set (the first is the whole case's) and the log they were set on: another log's cases have promises of their own. */
+interface StoredTargets { log: string; targets: readonly TargetSetting[]; }
 
-function storedTarget(): StoredTarget | null {
+const isLimit = (value: unknown): value is TimeLimit => {
+  const limit = value as Partial<TimeLimit> | null;
+  return typeof limit === "object" && limit !== null && typeof limit.amount === "string" && TARGET_UNITS.includes(limit.unit!);
+};
+
+/** A stored target, without what cannot be read of it. */
+function readTarget(value: unknown): TargetSetting | null {
+  if (!isLimit(value)) return null;
+  const { amount, unit, span, by, own } = value as TargetSetting;
+  return {
+    amount, unit,
+    ...(Array.isArray(span) && span.length === 2 && span.every((name) => typeof name === "string") ? { span: [span[0], span[1]] as const } : {}),
+    ...(typeof by === "string" ? { by } : {}),
+    ...(typeof own === "object" && own !== null ? { own: Object.fromEntries(Object.entries(own).filter(([, limit]) => isLimit(limit))) } : {}),
+  };
+}
+
+function storedTargets(): StoredTargets | null {
   try {
-    const value = JSON.parse(readStored(TARGET_KEY) ?? "null") as Partial<StoredTarget> | null;
-    return value && typeof value.log === "string" && typeof value.amount === "string" && TARGET_UNITS.includes(value.unit!) ? { log: value.log, amount: value.amount, unit: value.unit! } : null;
+    const value = JSON.parse(readStored(TARGET_KEY) ?? "null") as { log?: unknown; targets?: unknown } | null;
+    if (!value || typeof value.log !== "string") return null;
+    // As LM-C68 stored the only one.
+    const targets = (Array.isArray(value.targets) ? value.targets : [value]).map(readTarget).filter((target): target is TargetSetting => target !== null);
+    return targets.length ? { log: value.log, targets } : null;
   } catch {
     return null;
   }
 }
 
-let current: StoredTarget | null | undefined;
+let current: StoredTargets | null | undefined;
 const listeners = new Set<() => void>();
-const snapshot = () => current === undefined ? current = storedTarget() : current;
+const snapshot = () => current === undefined ? current = storedTargets() : current;
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-export function setCaseTarget(log: string, setting: TargetSetting): void {
-  current = { log, amount: setting.amount, unit: setting.unit };
+export function setCaseTargets(log: string, targets: readonly TargetSetting[]): void {
+  current = { log, targets };
   writeStored(TARGET_KEY, JSON.stringify(current));
   for (const listener of listeners) listener();
 }
 
-/** Forgets the target read so far (tests start each case from storage). */
-export function resetCaseTarget(): void { current = undefined; }
+/** Forgets the targets read so far (tests start each case from storage). */
+export function resetCaseTargets(): void { current = undefined; }
 
-/** A log opened to be compared with the one before it is held to the same target. */
-export function carryCaseTarget(from: string, to: string): void {
+/** A log opened to be compared with the one before it is held to the same targets. */
+export function carryCaseTargets(from: string, to: string): void {
   const kept = snapshot();
-  if (kept?.log === from && kept.amount.trim()) setCaseTarget(to, kept);
+  if (kept?.log === from && kept.targets.some((target) => target.span || caseTarget(target, null))) setCaseTargets(to, kept.targets);
 }
 
-/** The target set on `log`, and its setter, the same in every view. */
-export function useCaseTarget(log: string): [TargetSetting, (next: TargetSetting) => void] {
+/** The targets set on `log` (the first is the whole case's, perhaps empty), and their setter, the same in every view. */
+export function useCaseTargets(log: string): [readonly TargetSetting[], (next: readonly TargetSetting[]) => void] {
   const kept = useSyncExternalStore(subscribe, snapshot, snapshot);
-  return [kept?.log === log ? kept : NO_TARGET, (next) => setCaseTarget(log, next)];
+  return [kept?.log === log ? kept.targets : NO_TARGETS, (next) => setCaseTargets(log, next)];
+}
+
+/** Adds a target for the time between two steps, unless there is one already (or too many). */
+export function withSpanTarget(targets: readonly TargetSetting[], from: string, to: string): readonly TargetSetting[] {
+  if (targets.length >= MOST_TARGETS || targets.some(({ span }) => span?.[0] === from && span[1] === to)) return targets;
+  return [...targets, { amount: "", unit: "hours", span: [from, to] }];
 }
 
 /** The amount typed ("5", "1.5", "1,5"), or null for none or one that is no time. */
@@ -76,39 +126,162 @@ export function targetAmount(text: string): number | null {
   return amount > 0 && Number.isFinite(amount) ? amount : null;
 }
 
-/** The target in effect; a day is a working day while working hours are counted. */
-export function caseTarget(setting: TargetSetting, schedule: Pick<WorkingSchedule, "dayHours"> | null): CaseTarget | null {
-  const amount = targetAmount(setting.amount);
+type DayHours = Pick<WorkingSchedule, "dayHours"> | null;
+
+/** A time as typed, in seconds; a day is a working day while working hours are counted. */
+function limitOf({ amount: text, unit }: TimeLimit, schedule: DayHours): { seconds: number; words: string } | null {
+  const amount = targetAmount(text);
   if (amount === null) return null;
-  const unit = setting.unit === "minutes" ? 60 : setting.unit === "hours" ? 3600 : 3600 * (schedule ? schedule.dayHours : 24);
-  const name = amount === 1 ? setting.unit.slice(0, -1) : setting.unit;
-  return { seconds: amount * unit, words: `${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${schedule ? "working " : ""}${name}` };
+  const size = unit === "minutes" ? 60 : unit === "hours" ? 3600 : 3600 * (schedule ? schedule.dayHours : 24);
+  return { seconds: amount * size, words: `${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${schedule ? "working " : ""}${amount === 1 ? unit.slice(0, -1) : unit}` };
+}
+
+/** The name of a column from its id ("event:Priority"). */
+export const columnLabel = (id: string) => id.slice(id.indexOf(":") + 1);
+
+/** A target in effect, or null for one without a time (or steps). */
+export function caseTarget(setting: TargetSetting, schedule: DayHours, id = "0"): CaseTarget | null {
+  const { span = null, by, own } = setting;
+  if (span && (!span[0] || !span[1])) return null;
+  const all = limitOf(setting, schedule), ownLimits = by && own ? Object.entries(own).flatMap(([value, limit]) => { const read = limitOf(limit, schedule); return read ? [[value, read] as const] : []; }) : [];
+  if (!all && !ownLimits.length) return null;
+  const limits = [...ownLimits.map(([, limit]) => limit), ...(all ? [all] : [])].sort((a, b) => a.seconds - b.seconds), least = limits[0], most = limits[limits.length - 1];
+  return {
+    id, seconds: all?.seconds ?? null, allWords: all?.words ?? null, span,
+    by: ownLimits.length ? { id: by!, label: columnLabel(by!), own: new Map(ownLimits.map(([value, { seconds }]) => [value, seconds])), words: new Map(ownLimits.map(([value, { words }]) => [value, words])) } : null,
+    words: least.seconds === most.seconds ? least.words : `${least.words} to ${most.words}`,
+  };
+}
+
+/** All of a log's targets in effect. */
+export const caseTargets = (settings: readonly TargetSetting[], schedule: DayHours): CaseTarget[] =>
+  settings.map((setting, index) => caseTarget(setting, schedule, String(index))).filter((target): target is CaseTarget => target !== null);
+
+/** What a case does in time ("finish", "get from “Open” to “Reply”"), and the time it has ("the target of 5 days"). */
+export const targetDoes = ({ span }: CaseTarget) => span ? `get from “${span[0]}” to “${span[1]}”` : "finish";
+export const targetGoal = ({ by, words }: CaseTarget) => by ? `the target for their ${by.label} (${words})` : `the target of ${words}`;
+/** In a line: "within 5 days", "“Open” to “Reply” within 4 hours", "in time by Priority"; and as a column heads it. */
+export function targetInLine({ span, by, words }: CaseTarget): string {
+  const within = by ? `in time by ${by.label}` : `within ${words}`;
+  return span ? `“${span[0]}” to “${span[1]}” ${within}` : within;
+}
+export function targetHead(target: CaseTarget): string { const line = targetInLine(target); return line.charAt(0).toUpperCase() + line.slice(1); }
+/** As a column of the cases that miss it is headed, and one of the share that keeps it. */
+export const targetLateHead = (target: CaseTarget) => target.by ? `${target.span ? `“${target.span[0]}” to “${target.span[1]}” late` : "Late"} by ${target.by.label}` : target.span ? `Late: ${targetHead(target)}` : `Over ${target.words}`;
+export const targetShareHead = (target: CaseTarget) => `Share ${targetInLine(target)}`;
+/** The cases that keep it or miss it, in words. */
+export function targetCasesWords({ span, by, words }: CaseTarget, met: boolean): string {
+  const between = span ? ` from “${span[0]}” to “${span[1]}”` : "";
+  if (by) return `cases that ${met ? "keep" : "miss"} the target${between} for their ${by.label}`;
+  return met ? span ? `cases that get${between} within ${words}` : `cases that finish within ${words}` : `cases that take over ${words}${between}`;
 }
 
 /** Cases that kept the target and that missed it; the others are still running, or have no time. */
 export interface TargetCount { met: number; missed: number; }
 
-/** What became of a case: whether it kept the target, or null while that is open. */
-export function targetMet(seconds: number, running: boolean, target: number): boolean | null {
-  if (Number.isNaN(seconds)) return null;
-  // A thousandth of a second is lost in the sum of a case's working hours.
-  if (seconds > target + 0.001) return false;
-  return running ? null : true;
+/** What became of a case: it kept the target, missed it, is still running within it, or the target is not for it. */
+export const RUNNING = 1, STOPPED = 2;
+export const MET = 1, MISSED = 0, OPEN = -1, NOT_FOR = -2;
+
+export interface TargetResult {
+  target: CaseTarget;
+  /** MET, MISSED, OPEN or NOT_FOR for each case of the table. */
+  met: Int8Array;
+  /** The time each took (seconds; so far, for a case still running past its target), NaN without one. */
+  took: Float64Array;
 }
 
-/** Of some cases' durations, how many keep the target; `running` holds the ids of those still running. */
-export function countTarget(durations: Iterable<{ caseId: string; seconds: number }>, running: Iterable<string>, target: CaseTarget): TargetCount {
-  const still = new Set(running), kept = { met: 0, missed: 0 };
-  for (const { caseId, seconds } of durations) {
-    const met = targetMet(seconds, still.has(caseId), target.seconds);
-    if (met === true) kept.met++; else if (met === false) kept.missed++;
+// A thousandth of a second is lost in the sum of a case's working hours.
+const over = (seconds: number, limit: number) => seconds > limit + 0.001;
+
+/**
+ * How each case of `table` does against each target. `running` (runningCaseSlices) marks the cases still running, and
+ * `logEnds` says when each case's log ends: that of the cases up to `until` (two logs in one table end at two times).
+ */
+export function* targetResultSlices(table: FlatCases, targets: readonly CaseTarget[], measure: (start: number, end: number) => number, running: Uint8Array,
+  logEnds: readonly { until: number; end: number }[] = [{ until: table.ids.length, end: flatSpan(table)?.[1] ?? NaN }]): Slices<TargetResult[]> {
+  const { offsets, steps, ends, starts, names } = table, size = table.ids.length;
+  const results: TargetResult[] = [];
+  for (const target of targets) {
+    const met = new Int8Array(size).fill(NOT_FOR), took = new Float64Array(size).fill(NaN);
+    const column = target.by ? table.columns?.get(target.by.id) : undefined, own = column?.values.map((value) => target.by!.own.get(value) ?? target.seconds);
+    const from = target.span ? names.indexOf(target.span[0]) : -1, to = target.span ? names.indexOf(target.span[1]) : -1;
+    let log = 0;
+    yield* inChunks(size, (lower, upper) => {
+      for (let index = lower; index < upper; index++) {
+        while (index >= logEnds[log].until && log < logEnds.length - 1) log++;
+        const place = column ? column.of[index] : NO_VALUE, limit = place === NO_VALUE ? target.seconds : own![place];
+        if (limit === null) continue;
+        let first = Infinity, last = -Infinity;
+        if (target.span) {
+          // As the filter "Time from one step to another": the first time at `from`, then the first at `to` from then on.
+          for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === from && ends[at] < first) first = ends[at];
+          if (first === Infinity) continue;
+          let reached = Infinity;
+          for (let at = offsets[index]; at < offsets[index + 1]; at++) if (steps[at] === to && ends[at] >= first && ends[at] < reached) reached = ends[at];
+          if (reached === Infinity) {
+            // Not there yet: late once the time is up, however long it waits by now. A case that ended without it is held to nothing.
+            if (!running[index]) continue;
+            const waited = measure(first, logEnds[log].end);
+            if (over(waited, limit)) { met[index] = MISSED; took[index] = waited; } else met[index] = OPEN;
+            continue;
+          }
+          last = reached;
+        } else {
+          for (let at = offsets[index]; at < offsets[index + 1]; at++) {
+            const end = ends[at];
+            if (Number.isNaN(end)) continue;
+            const start = starts && starts[at] <= end ? starts[at] : end;
+            if (start < first) first = start;
+            if (end > last) last = end;
+          }
+          if (first > last) continue;
+        }
+        const seconds = last > first ? measure(first, last) : 0;
+        met[index] = over(seconds, limit) ? MISSED : running[index] === RUNNING && !target.span ? OPEN : MET;
+        took[index] = seconds;
+      }
+    });
+    results.push({ target, met, took });
+  }
+  return results;
+}
+
+/** How many cases (of those `holds` names) kept and missed a target. */
+export function countTarget({ met }: Pick<TargetResult, "met">, holds?: (index: number) => boolean): TargetCount {
+  const kept = { met: 0, missed: 0 };
+  for (let index = 0; index < met.length; index++) {
+    if (holds && !holds(index)) continue;
+    if (met[index] === MET) kept.met++; else if (met[index] === MISSED) kept.missed++;
   }
   return kept;
 }
 
+/** Of a target with times by a column: each value with its time, how many of its cases kept it and how long half of them took. */
+export interface TargetValueRow { value: string; words: string; kept: TargetCount; median: number; }
+
+export function targetByValue({ target, met, took }: TargetResult, columns: CaseColumns | undefined): TargetValueRow[] {
+  const column = target.by && columns?.get(target.by.id);
+  if (!column) return [];
+  const rows = [...column.values.map((value) => ({ value, words: target.by!.words.get(value) ?? target.allWords })), { value: `No ${column.label}`, words: target.allWords }];
+  const kept = rows.map(() => ({ met: 0, missed: 0 })), times: number[][] = rows.map(() => []);
+  for (let index = 0; index < met.length; index++) {
+    if (met[index] !== MET && met[index] !== MISSED) continue;
+    const row = column.of[index] === NO_VALUE ? rows.length - 1 : column.of[index];
+    if (met[index] === MET) kept[row].met++; else kept[row].missed++;
+    times[row].push(took[index]);
+  }
+  return rows.flatMap(({ value, words }, row) => {
+    if (words === null || !times[row].length) return [];
+    const sorted = Float64Array.from(times[row]).sort();
+    return [{ value, words, kept: kept[row], median: sorted[Math.ceil(0.5 * sorted.length) - 1] }];
+  });
+}
+
 /**
  * 1 for each case probably still running when its log ends (`end`, ms; null: the table's last time): its last step is
- * one most cases go on from, and it came less than that step's usual wait before the end.
+ * one most cases go on from, and it came less than that step's usual wait before the end. Round LM-C69: 2 (STOPPED) where
+ * it came longer before the end: such a case goes on no more, or waits far longer than others do.
  */
 export function* runningCaseSlices(table: FlatCases, end: number | null = null): Slices<Uint8Array> {
   const { offsets, steps, ends, names } = table, size = table.ids.length, count = names.length;
@@ -139,6 +312,10 @@ export function* runningCaseSlices(table: FlatCases, end: number | null = null):
     within[step] = sorted[Math.min(sorted.length - 1, Math.floor(OPEN_WAIT_SHARE * sorted.length))];
     yield;
   }
-  for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && logEnd - lastTime[index] <= within[lastStep[index]]) running[index] = 1;
+  for (let index = 0; index < size; index++) if (lastStep[index] >= 0 && !Number.isNaN(within[lastStep[index]])) running[index] = logEnd - lastTime[index] <= within[lastStep[index]] ? RUNNING : STOPPED;
   return running;
 }
+
+/** Round LM-C69: for a workbook's list of cases, how each did against the targets. */
+export const targetColumns = (ids: readonly string[], results: readonly TargetResult[]): { header: string; of: ReadonlyMap<string, string> }[] =>
+  results.map(({ target, met }) => ({ header: targetHead(target), of: new Map(ids.map((id, index) => [id, met[index] === MET ? "yes" : met[index] === MISSED ? "no" : met[index] === OPEN ? "still running" : ""])) }));

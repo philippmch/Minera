@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attributeBreakdowns } from "../src/attribute-breakdown";
 import { everyGroup, groupingSlices, pickGroups } from "../src/case-groups";
-import { carryCaseTarget, caseTarget, countTarget, resetCaseTarget, runningCaseSlices, setCaseTarget, targetAmount, targetMet } from "../src/case-target";
+import { carryCaseTargets, caseTarget, countTarget, resetCaseTargets, runningCaseSlices, setCaseTargets, targetAmount, targetResultSlices } from "../src/case-target";
 import { compareCases, type ComparisonText } from "../src/compare";
 import { guessedCsvRoles } from "../src/components/CsvColumnPicker";
 import { changeLogColumns, changeTime } from "../src/csv-activity-join";
@@ -34,47 +34,49 @@ const orders = (open = 0) => Array.from({ length: 480 }, (_, i) => {
 
 const TWO_DAYS = caseTarget({ amount: "2", unit: "days" }, null)!;
 const read = (traces: Trace[]) => {
-  const flat = wholly(flatCaseSlices(traces, NAMES)), running = wholly(runningCaseSlices(flat));
-  const groupings = wholly(groupingSlices(traces, flat, attributeBreakdowns(traces), { measure: calendarSeconds, clock: UTC_CLOCK, duration: longDuration, since: null, target: TWO_DAYS, running }));
+  const flat = wholly(flatCaseSlices(traces, NAMES)), running = wholly(runningCaseSlices(flat)), targets = wholly(targetResultSlices(flat, [TWO_DAYS], calendarSeconds, running));
+  const groupings = wholly(groupingSlices(traces, flat, attributeBreakdowns(traces), { measure: calendarSeconds, clock: UTC_CLOCK, duration: longDuration, since: null, targets }));
   const months = everyGroup(groupings.find((grouping) => grouping.id === "start")!);
-  return { flat, running, groupings, overview: groupOverview(flat, months, calendarSeconds, true, { running, target: TWO_DAYS })! };
+  return { flat, running, groupings, overview: groupOverview(flat, months, calendarSeconds, true, { running, targets })!, targets };
 };
 
 describe("round LM-C68: a target cases are held to", () => {
   const stored = new Map<string, string>();
   beforeEach(() => {
-    stored.clear(); resetCaseTarget();
+    stored.clear(); resetCaseTargets();
     vi.stubGlobal("localStorage", { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value), removeItem: (key: string) => void stored.delete(key) });
   });
-  afterEach(() => { vi.unstubAllGlobals(); resetCaseTarget(); });
+  afterEach(() => { vi.unstubAllGlobals(); resetCaseTargets(); });
 
   it("reads the amount as typed, a day as a working day while those are counted", () => {
     expect(["5", "1.5", "1,5", " .5 ", "0", "-1", "soon", ""].map(targetAmount)).toEqual([5, 1.5, 1.5, 0.5, null, null, null, null]);
-    expect(caseTarget({ amount: "5", unit: "days" }, null)).toEqual({ seconds: 5 * 86400, words: "5 days" });
-    expect(caseTarget({ amount: "1", unit: "days" }, { dayHours: 8 })).toEqual({ seconds: 8 * 3600, words: "1 working day" });
+    expect(caseTarget({ amount: "5", unit: "days" }, null)).toMatchObject({ seconds: 5 * 86400, words: "5 days" });
+    expect(caseTarget({ amount: "1", unit: "days" }, { dayHours: 8 })).toMatchObject({ seconds: 8 * 3600, words: "1 working day" });
     expect(caseTarget({ amount: "", unit: "days" }, null)).toBeNull();
   });
 
   it("leaves a case still running open until it is past the target", () => {
-    expect([targetMet(10, false, 20), targetMet(30, false, 20), targetMet(10, true, 20), targetMet(30, true, 20), targetMet(NaN, false, 20)]).toEqual([true, false, null, false, null]);
-    const durations = [{ caseId: "a", seconds: 1 }, { caseId: "b", seconds: 200_000 }, { caseId: "c", seconds: 1 }];
-    expect(countTarget(durations, ["c"], TWO_DAYS)).toEqual({ met: 1, missed: 1 });
+    // Five cases of 10, 30, 10 and 30 hours, the last two still running, and one without a time.
+    const table = { names: NAMES, ids: ["a", "b", "c", "d", "e"], offsets: Int32Array.of(0, 2, 4, 6, 8, 9), steps: Int32Array.of(0, 1, 0, 1, 0, 1, 0, 1, 0), ends: Float64Array.from([0, 10, 0, 30, 0, 10, 0, 30, NaN], (hour) => hour * HOUR), starts: null };
+    const [result] = wholly(targetResultSlices(table, [caseTarget({ amount: "20", unit: "hours" }, null)!], calendarSeconds, Uint8Array.of(0, 0, 1, 1, 0)));
+    expect([...result.met]).toEqual([1, 0, -1, 0, -2]);
+    expect(countTarget(result)).toEqual({ met: 1, missed: 2 });
   });
 
   it("keeps the target of a log, and carries it to one opened beside it", () => {
-    setCaseTarget("orders25.csv", { amount: "2", unit: "days" });
-    carryCaseTarget("other.csv", "orders24.csv");
+    setCaseTargets("orders25.csv", [{ amount: "2", unit: "days" }]);
+    carryCaseTargets("other.csv", "orders24.csv");
     expect(JSON.parse(stored.get("minera.caseTarget")!).log).toBe("orders25.csv");
-    carryCaseTarget("orders25.csv", "orders24.csv");
-    expect(JSON.parse(stored.get("minera.caseTarget")!)).toEqual({ log: "orders24.csv", amount: "2", unit: "days" });
+    carryCaseTargets("orders25.csv", "orders24.csv");
+    expect(JSON.parse(stored.get("minera.caseTarget")!)).toEqual({ log: "orders24.csv", targets: [{ amount: "2", unit: "days" }] });
   });
 
   it("offers the cases over and within it as groups", () => {
-    const { flat, groupings } = read(orders());
+    const { flat, groupings, targets } = read(orders());
     const { a, b } = pickGroups(groupings, { by: "duration", a: "over", b: "within", since: null })!;
     expect([a.name.short, b!.name.short]).toEqual(["Over 2 days", "Within 2 days"]);
     const sides = Uint8Array.from({ length: 480 }, (_, index) => a.holds(index) ? 1 : 2), over = sides.filter((side) => side === 1).length;
-    expect(compareCases(flat, sides, calendarSeconds, { target: TWO_DAYS })!.target!.kept).toEqual([{ met: 0, missed: over }, { met: 480 - over, missed: 0 }]);
+    expect(compareCases(flat, sides, calendarSeconds, targets)!.targets[0].kept).toEqual([{ met: 0, missed: over }, { met: 480 - over, missed: 0 }]);
   });
 });
 
@@ -113,7 +115,7 @@ describe("round LM-C68: the months beside each other", () => {
       expect(bar.parts.every((part) => part.time <= CHART_TIMES && part.height > 0)).toBe(true);
       expect(bar.parts.reduce((sum, part) => sum + part.height, 0)).toBeCloseTo(overview.rows[index].mean / chart.top * 100, 6);
     });
-    expect(chart.bars[7].kept).toBe(1);
+    expect(chart.bars[7].kept).toEqual([1]);
     expect(chart.marks).toEqual([0, 2, 4, 6]);
     expect(brokenLine([[0, 1], [1, 2], null, [3, 4]])).toBe("M0.0,1.0 L1.0,2.0 M3.0,4.0");
   });

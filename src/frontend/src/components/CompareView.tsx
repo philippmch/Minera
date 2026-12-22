@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { EVERY, everyGroup, LOGS, manyGroups, OTHERS, type CaseGroup, type CompareChoice, type Grouping } from "../case-groups";
 import { combinedStandIn } from "../combined-log";
 import { comparisonSentences, comparisonTables, timeWords, type Comparison, type ComparisonText, type GroupName, type Pair } from "../compare";
+import { targetHead } from "../case-target";
 import { setCompareChoice, useCompareChoice } from "../compare-choice";
 import { keepLog } from "../flat-cases";
 import { exportBaseName } from "../log-csv";
@@ -89,7 +90,7 @@ export function CompareView({ data, filtered, wholeId, busy = false, onFilterCas
         {filtered && !byFilter && !byLog && picked && <p className="filters-hint">Among the {counted(traces.length)} the filters keep.</p>}
         {filtered && byLog && <p className="filters-hint">The filters apply to this log only: {counted(traces.length)} of it are compared.</p>}
         <WorkingHoursControl working={working} setWorking={setWorking} schedule={state.schedule} clock={state.clock} />
-        <TargetControl setting={state.targetSetting} onChange={state.setTarget} working={state.schedule !== null} />
+        <TargetControl settings={state.targetSettings} onChange={state.setTargets} working={state.schedule !== null} steps={data.activities} columns={state.flat?.columns} />
         {(result || overview || onOpenOther) && <div className="query-actions">
           {result && !byFilter && !byLog && onFilterCases && <button type="button" className="btn-ghost" disabled={busy} title={`Filter the log to ${result.names[0].words}, on every view`}
             onClick={() => onFilterCases(result.ids(), true, result.names[0].words.replace(/^the (?=(?:slowest|fastest))/, ""))}>Keep only {result.names[0].words.startsWith("the ") ? result.names[0].short.toLowerCase() : `“${result.names[0].short}”`}</button>}
@@ -157,7 +158,7 @@ function Findings({ compared, names, both, given, byDuration, byStart, duration,
     ["Steps per case", oneDecimal(a.steps), oneDecimal(b.steps)],
     ["Do a step more than once", shareCell(a.repeating, a.cases), shareCell(b.repeating, b.cases)],
     ["Different paths", count(a.paths), count(b.paths)],
-    ...(compared.target ? [[`Finish within ${compared.target.words}`, ...compared.target.kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]] : []),
+    ...compared.targets.map(({ target, kept }) => [targetHead(target), ...kept.map(({ met, missed }) => met + missed ? shareCell(met, met + missed) : "–")] as [string, string, string]),
   ];
   const widest = Math.max(1, ...compared.times.map((item) => Math.abs(item.perCase[0] - item.perCase[1])));
   const heads = <><th className="num compare-a">{names[0].short}</th><th className="num">{names[1].short}</th></>;
