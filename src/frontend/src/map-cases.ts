@@ -57,6 +57,26 @@ export function* casesOnMapSlices(traces: readonly Trace[], source: number | nul
   return { cases, times: Float64Array.from(times), kind };
 }
 
+/**
+ * Round LM-C98: the cases of a variant: those with these steps in this order, with their time from start to end. `starts`: a
+ * column of step starts, where the times shown beside the variants run from the first of them.
+ */
+export function* casesOfVariantSlices(traces: readonly Trace[], steps: readonly number[], { measure = calendar, starts }: { measure?: SpanMeasure; starts?: StartSource | null } = {}): Slices<CasesOnMap> {
+  const cases: number[] = [], times: number[] = [];
+  yield* inChunks(traces.length, (lower, upper) => {
+    for (let place = lower; place < upper; place++) {
+      const trace = traces[place], { events } = trace;
+      if (events.length !== steps.length || !events.every(({ activity }, at) => activity === steps[at])) continue;
+      const ends = starts ? null : eventTimes(trace), own: readonly { start: number; end: number }[] = starts ? caseSteps(trace, starts) : events.map((_, at) => ({ start: ends![at], end: ends![at] }));
+      let first = NaN, last = NaN;
+      for (const { start, end } of own) { if (!(first <= start)) first = Number.isNaN(start) ? first : start; if (!(last >= end)) last = Number.isNaN(end) ? last : end; }
+      cases.push(place);
+      times.push(Number.isNaN(first) || Number.isNaN(last) ? NaN : last > first ? measure(first, last) : 0);
+    }
+  });
+  return { cases, times: Float64Array.from(times), kind: "case" };
+}
+
 /** What they are worth together; null where none carries the amount. */
 export function worthOfCases({ cases }: CasesOnMap, amount: ChosenAmount | null): AmountFigures | null {
   const figures = amount && amountFigures(cases.map((place) => amount.values[place]));

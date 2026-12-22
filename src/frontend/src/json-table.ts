@@ -179,24 +179,54 @@ export function flattenRecord(record: JsonObject, out: Map<string, string> = new
 /** An Elasticsearch hit holds its record under _source. */
 export function recordOf(item: Json): JsonObject | null {
   if (!isObject(item)) return null;
-  if (isObject(item._source) && ("_id" in item || "_index" in item)) return item._source;
-  return item;
+  // Round LM-C98: and one of GraphQL's edges its record under node.
+  if (isObject(item.node) && Object.keys(item).every((key) => key === "node" || key === "cursor")) return recordOf(item.node);
+  return unwrapLists(isObject(item._source) && ("_id" in item || "_index" in item) ? item._source : item);
 }
 
-/** Lists of records (most items objects) in the document, at most three keys deep, with their paths. */
+const WRAPPER = /^(?:nodes|edges|data|items|values|results|records|entries|elements|list|value|_embedded)$/i, PAGING = /^(?:type|object|kind|url|href|self|next|prev|previous|first|last|max|size|limit|offset|start|start_?at|per_?page|page|page_?info|cursor|.*count|.*total.*|has_?more|is_?last.*|_?links)$/i;
+/** The dated records in what a web service hands a list over in; null for anything else. */
+function wrappedList(key: string, value: JsonObject): Json[] | null {
+  let list: Json[] | null = null, listKey = "";
+  for (const [inner, held] of Object.entries(value)) {
+    if (Array.isArray(held) && held.length && held.every(isObject)) { if (list) return null; list = held; listKey = inner; }
+    else if (!PAGING.test(inner)) return null;
+  }
+  if (!list || !WRAPPER.test(listKey) && listKey.toLowerCase() !== key.toLowerCase()) return null;
+  // GraphQL's connections: {"edges": [{"cursor": …, "node": {…}}]}.
+  const items = list.every((item) => isObject((item as JsonObject).node)) ? list.map((item) => (item as JsonObject).node) : list;
+  return timed(items[0] as JsonObject) ? items : null;
+}
+/**
+ * Round LM-C98: a case's events as many web services send them, inside an object that says how many there are
+ * ("conversation_parts": {"type": "….list", "conversation_parts": […], "total_count": 5}; GraphQL's "nodes" and
+ * "edges"): that object gives way to its list, so that the events are found.
+ */
+function unwrapLists(record: JsonObject): JsonObject {
+  let own = record;
+  for (const [key, value] of Object.entries(record)) {
+    const list = isObject(value) ? wrappedList(key, value) : null;
+    if (list) own = { ...own, [key]: list };
+  }
+  return own;
+}
+
+/** Lists of records (most items objects) in the document, at most three keys deep (GraphQL's answers, under "data": six), with their paths. */
 function recordLists(value: Json, path: string[] = [], found: { path: string; items: Json[] }[] = []): { path: string; items: Json[] }[] {
   if (Array.isArray(value)) {
     if (value.length && value.filter(isObject).length >= value.length * 0.9) found.push({ path: path.join("."), items: value });
     return found;
   }
-  if (isObject(value) && path.length < 3) for (const [key, inner] of Object.entries(value)) recordLists(inner, [...path, key], found);
+  if (isObject(value) && path.length < (path[0] === "data" ? 6 : 3)) for (const [key, inner] of Object.entries(value)) recordLists(inner, [...path, key], found);
   return found;
 }
 
 /** Whether a record carries a time (a date-like text, or a field named for a time): events do, an event's links to objects do not. */
 const timed = (record: JsonObject): boolean => Object.entries(record).some(([key, value]) =>
   (typeof value === "string" && /^\d{4}-\d\d-\d\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}/.test(value)) ||
-  (/time|date|zeit|datum/i.test(key) && (typeof value === "number" || typeof value === "string" || isObject(value))));
+  (/time|date|zeit|datum/i.test(key) && (typeof value === "number" || typeof value === "string" || isObject(value))) ||
+  // Round LM-C98: seconds or milliseconds since 1970 ("created_at": 1740742200).
+  (typeof value === "number" && value > 1e9 && value < 1e14 && /(?:[a-z\d]A|_a|^a)t$|(?:^|_)ts$/.test(key)));
 
 /**
  * The key under which most records hold a list of timed records (a case's events),

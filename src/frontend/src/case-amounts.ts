@@ -82,7 +82,7 @@ const ALONE = /^(?:gross|net|brutto|netto|bruto|neto|brut|soll|haben)$/u;
 const QUANTITY = /^(?:quantity|quantities|qty|units|pieces|pcs|weight|volume|hours|effort|\p{L}*(?:menge|stückzahl|gewicht|stunden|aufwand)|anzahl|quantité|cantidad|aantal|quantità)$/u;
 /** Adding these up says nothing: one unit's price, a share, an average, a limit, a number that names something. */
 const NO_SUM = /^(?:hourly|daily|weekly|monthly|per|pro|each|unit|rate|rates|ratio|percent|percentage|pct|%|prozent|avg|average|mean|median|score|rating|min|max|minimum|maximum|limit|threshold|target|exchange|discount|interest|tax|vat|mwst|ust|steuersatz|index|factor|einzelpreis|stückpreis|einheitspreis|durchschnitt\p{L}*)$/u;
-const NAMES = /^(?:id|ids|no|nr|num|number|nummer|numéro|numero|code|codes|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|latitude|longitude|lat|lon|lng|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
+const NAMES = /^(?:at|ts|epoch|timestamp|id|ids|no|nr|num|number|nummer|numéro|numero|code|codes|room|bed|zimmer|raum|bett|key|year|jahr|month|monat|week|woche|day|tag|zip|plz|postal|postcode|phone|telefon|version|latitude|longitude|lat|lon|lng|age|alter|priority|priorität|severity|level|rank|line|row|zeile|position|pos|sequence|step|status|flag|days?|minutes?|seconds?|duration|dauer|tage|minuten|time|zeit)$/u;
 /** Amounts that come one by one, each on its own event. */
 const FLOWS = /^(?:costs?|fees?|expenses?|payments?|paid|charges?|debits?|credits?|deposits?|withdrawals?|soll|haben|einnahmen?|ausgaben?|\p{L}*(?:kosten|gebühr|gebühren|zahlung|zahlungen)|co[uû]ts?|costes?|costos?|costo|hours|stunden|effort|aufwand)$/u;
 /** Amounts that already are the sum so far, or what is left. */
@@ -264,6 +264,9 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // Neighbouring values within a case, those that are the same, those on two sides, and events with one on a step that had one before.
     let pairs = 0, same = 0, near = 0, flips = 0, again = 0, events = 0, cells = 0, whole = true, above = 0, below = 0;
     const values = new Set<number>(), steps = new Set<number>(), all = new Set<number>();
+    // Round LM-C98: a number each step has its own of ("0010" beside "Sawing") is the step's, no amount.
+    const codes = kind === 0 ? new Map<number, number>() : null;
+    let coded = codes !== null;
     const note = (value: number) => { if (values.size < 5000) values.add(value); if (!Number.isInteger(value)) whole = false; cells++; if (value > 0) above++; else if (value < 0) below++; };
     const each = function* (visit: (value: number, index: number, activity: number) => void): Slices<void> {
       yield* inChunks(size, (from, to) => { for (let index = from; index < to; index++) for (const event of traces[index].events) { const value = event.attributes ? read(event.attributes) : NaN; if (!Number.isNaN(value)) visit(value, index, event.activity); } });
@@ -283,6 +286,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
           const value = event.attributes ? read(event.attributes) : NaN;
           if (Number.isNaN(value)) continue;
           note(value); sum += value;
+          if (coded) { const own = codes!.get(event.activity); if (own === undefined) codes!.set(event.activity, value); else if (own !== value) coded = false; }
           if (value > 0) { came[index] = (came[index] || 0) + value; up[index] = value; } else if (value < 0) { went[index] = (went[index] || 0) - value; down[index] = -value; }
           if (!Number.isNaN(before)) { pairs++; if (value === before) same++; else if (value * before < 0) flips++; if (value * before > 0 && Math.abs(value - before) <= NEAR * Math.max(Math.abs(value), Math.abs(before))) near++; }
           if (steps.has(event.activity)) again++; else steps.add(event.activity);
@@ -298,6 +302,7 @@ export function* caseAmountSlices(traces: readonly Trace[], activities: readonly
     // One number everywhere (a version, all zeros) adds up to a count of the cases.
     if (values.size < 2 && !charged) continue;
     // Whole numbers of their own in nearly every case name it (an order's number): no amount unless called one.
+    if (coded && whole && codes!.size > 1 && cells > 2 * codes!.size) continue;
     if (kind === 0 && whole && values.size >= 0.9 * Math.min(cells, 5000) && cells > 12) continue;
     if (kind < 2 && restatesDuration(traces, (trace) => trace.attributes?.[key] ?? lastOf(trace, key))) continue;
     // What is paid in and paid out again comes one by one, even where two payments are the same.
@@ -480,7 +485,11 @@ export interface AgainstPlan {
   /** Cases that came to more than planned, and to less. */
   more: number;
   less: number;
+  /** Round LM-C98: the cases a tenth or more past their plan (or short of it, where all together came to less), the furthest first; a small order 80% over is lost in a sum. */
+  far: { past: boolean; cases: number[] };
 }
+/** From how far apart a case is told: a tenth of its plan. */
+const FAR = 0.1;
 export function againstPlan(amounts: CaseAmounts, amount: ChosenAmount): AgainstPlan | null {
   if (amount.step !== undefined) return null;
   // Of an amount in the middle ("Approved"), what it came to before what it came from.
@@ -492,7 +501,16 @@ export function againstPlan(amounts: CaseAmounts, amount: ChosenAmount): Against
     sums.cases++; sums.planned += planned[index]; sums.actual += actual[index];
     if (less > 0) sums.more++; else if (less < 0) sums.less++;
   });
-  return sums.cases ? { names: { ...names, difference: column.label }, id: column.id, ...sums } : null;
+  const past = sums.actual >= sums.planned, off = Float64Array.from(planned, (plan, index) => plan > 0 ? (past ? 1 : -1) * column.last[index] / plan : NaN), far: number[] = [];
+  for (let index = 0; index < column.last.length; index++) if (off[index] >= FAR - 1e-9) far.push(index);
+  far.sort((a, b) => off[b] - off[a] || Math.abs(column.last[b]) - Math.abs(column.last[a]) || a - b);
+  return sums.cases ? { names: { ...names, difference: column.label }, id: column.id, ...sums, far: { past, cases: far } } : null;
+}
+
+/** What one case was planned to come to, and came to. */
+export function caseAgainstPlan(amounts: CaseAmounts, plan: AgainstPlan, index: number): Pick<AgainstPlan, "planned" | "actual"> {
+  const { planned, actual } = amounts.columns.find((column) => column.id === plan.id)!.against!;
+  return { planned: planned[index], actual: actual[index] };
 }
 
 /** "12% more", "under 1% less"; "as much" where they are the same. */

@@ -24,6 +24,7 @@ import type { MapFilterRequest } from "./ProcessMap";
 import { caseDurationWithStartSlices, findStartSource, stepTimingSlices, type StartSource, type StepTiming } from "../step-durations";
 import { TableExport } from "./TableExport";
 import { StepSpanTiming } from "./StepSpanTiming";
+import { CasesBehind } from "./MapCaseList";
 import { PathWhy, StepWhy } from "./PathWhy";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
@@ -128,6 +129,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // Round LM-C44: the step whose row shows "Rename or merge" (a step's name from here, as from its card on the map).
   const [renaming, setRenaming] = useState<string | null>(null);
   const canWhy = load.status === "ready" && traces.length > 0;
+  // Round LM-C98: the cases behind a row, the longest first; `why` holds which row shows them.
+  const casesButton = (key: string, name: string) => { const own = `cases\u0000${key}`, shows = why === own; return <button type="button" className="btn-ghost timing-why-toggle" aria-expanded={shows} aria-label={`${shows ? "Hide" : "Show"} the cases of ${name}`} onClick={() => setWhy(shows ? null : own)}>{shows ? "Hide" : "Cases"}</button>; };
+  const casesRow = (key: string, across: number, from: string | null, to: string) => why === `cases\u0000${key}` && <tr className="timing-why-row"><td colSpan={across}><div className="map-cases"><CasesBehind cases={{ data }} source={from === null ? null : activityNames.indexOf(from)} target={activityNames.indexOf(to)}
+    name={from === null ? `“${to}”` : `${from} → ${to}`} place="on Timing" count={null} format={shown} measure={schedule?.measure} starts={steps?.source} /></div></td></tr>;
   const columns = canWhy ? 6 : 5;
   // Round LM-C92: a step's time on hold, where its pauses were read with it.
   const held = steps?.durations.some((step) => step.held) ?? false;
@@ -205,7 +210,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
           <tr><td>{d.activity}{onFilter && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy} aria-expanded={renaming === d.activity} aria-label={`Rename or merge “${d.activity}”`}
             title="Give the step another name, or another step's name to merge the two (every view and download then uses it)" onClick={() => setRenaming(renaming === d.activity ? null : d.activity)}>Rename…</button>}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td>
             {held && <td title={d.held ? `${shown(d.held / d.count)} on average` : undefined}>{d.held ? percentOf(d.held, d.total) : "–"}</td>}
-            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} aria-label={why === key ? `Hide why “${d.activity}” takes long` : `Why “${d.activity}” takes long`} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button></td>}</tr>
+            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} aria-label={why === key ? `Hide why “${d.activity}” takes long` : `Why “${d.activity}” takes long`} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button>{casesButton(key, `“${d.activity}”`)}</td>}</tr>
+          {casesRow(key, held ? 7 : 6, null, d.activity)}
           {onFilter && renaming === d.activity && <tr className="timing-rename-row"><td colSpan={columns + (held ? 1 : 0)}><StepRenameAction key={d.activity} name={d.activity} names={activityNames} busy={busy} startOpen
             onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onFilter({ kind: "rename", name: d.activity, to }); }} /></td></tr>}
           {canWhy && why === key && <tr className="timing-why-row"><td colSpan={held ? 7 : 6}><StepWhy cases={{ data, logSpan }} step={d.activity} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy}
@@ -215,9 +221,10 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     {stays && stays.length > 0 && <>
       <h3>How long cases stay at each step</h3>
       <p className="query-intro">The log records each step as a moment, so this is the time from reaching a step to the case's next step (the time in status), ranked by the time all cases together stay there{schedule ? ", in working hours" : ""}. A case's last step has no next one and is counted apart.</p>
-      <div className="query-table-wrap"><table className="activity-table timing-step-stays"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>{tiedHead}{stays.some((stay) => stay.last > 0) && <th title="Cases whose last step it is (still there, or the case ended there)">Last step of</th>}</tr></thead>
-        <tbody>{(allStays ? stays : stays.slice(0, 8)).map((stay) => <tr key={stay.activity}><td>{stay.activity}</td><td>{count(stay.count)}</td><td title={`${Math.round(stay.median)} s`}>{shown(stay.median)}</td><td title={`${Math.round(stay.mean)} s`}>{shown(stay.mean)}</td>
-          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{tiedHead && <td>{amountText(tied!.steps.get(stay.activity) ?? 0)}</td>}{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}${stay.soFar === undefined ? "" : `, there for ${shown(stay.soFar)} when last seen`}` : "–"}</td>}</tr>)}</tbody></table></div>
+      <div className="query-table-wrap"><table className="activity-table timing-step-stays"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>{tiedHead}{stays.some((stay) => stay.last > 0) && <th title="Cases whose last step it is (still there, or the case ended there)">Last step of</th>}<th><span className="visually-hidden">Its cases</span></th></tr></thead>
+        <tbody>{(allStays ? stays : stays.slice(0, 8)).map((stay) => { const key = `stay\u0000${stay.activity}`; return <Fragment key={stay.activity}><tr><td>{stay.activity}</td><td>{count(stay.count)}</td><td title={`${Math.round(stay.median)} s`}>{shown(stay.median)}</td><td title={`${Math.round(stay.mean)} s`}>{shown(stay.mean)}</td>
+          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{tiedHead && <td>{amountText(tied!.steps.get(stay.activity) ?? 0)}</td>}{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}${stay.soFar === undefined ? "" : `, there for ${shown(stay.soFar)} when last seen`}` : "–"}</td>}<td>{casesButton(key, `“${stay.activity}”`)}</td></tr>
+          {casesRow(key, 8 + (tiedHead ? 1 : 0), null, stay.activity)}</Fragment>; })}</tbody></table></div>
       {stays.length > 8 && <button type="button" className="link-button" onClick={() => setAllStays(!allStays)}>{allStays ? "Show the first 8" : `Show all ${count(stays.length)} steps`}</button>}
     </>}
     {waits.length > 0 && <>
@@ -226,7 +233,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       <div className="query-table-wrap"><table className="activity-table timing-waits"><thead><tr><th>From</th><th>To</th><th>Times</th><th>Typical wait</th><th>Average wait</th><th>Share of all waiting</th>{tiedHead}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{waits.map(w => { const key = `${w.from}\u0000${w.to}`; return <Fragment key={key}>
           <tr><td>{w.from}</td><td>{w.to}</td><td>{count(w.count)}</td><td title={`${Math.round(w.median)} s`}>{shown(w.median)}</td><td title={`${Math.round(w.mean)} s`}>{shown(w.mean)}</td><td>{Math.round(w.share * 100)}%</td>{tiedHead && <td>{amountText(tied!.waits.get(key) ?? 0)}</td>}
-            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button></td>}</tr>
+            {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button>{casesButton(key, `${w.from} → ${w.to}`)}</td>}</tr>
+          {casesRow(key, tiedHead ? 8 : 7, w.from, w.to)}
           {canWhy && why === key && <tr className="timing-why-row"><td colSpan={tiedHead ? 8 : 7}><PathWhy cases={{ data, logSpan }} from={w.from} to={w.to} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy} starts={steps?.source}
             emptyText={`Nothing stands out: the wait from “${w.from}” to “${w.to}” is about as long whichever steps came before, whoever did “${w.from}” and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></div>

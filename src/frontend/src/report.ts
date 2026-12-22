@@ -112,7 +112,7 @@ export interface ReportFindings {
     /** Round LM-C94: what the late cases are worth. */
     lateAmount?: AmountFigures }[];
   /** Round LM-C94: what the cases are worth (`reading`: how a case's own is read where it changes), and all of the log's when they are a part of it. */
-  amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null };
+  amount?: { label: string; reading: string; figures: AmountFigures; all: AmountFigures | null; /** Round LM-C96: what went out beside what came in, and what is left. */ other?: ReturnType<typeof otherSide>; /** Round LM-C97: what was planned beside what it came to. */ plan?: AgainstPlan | null; /** Round LM-C98: the case furthest from its plan. */ furthest?: { id: string; planned: number; actual: number } };
   /** Round LM-C95: the unfinished cases by the step they are at, and what waits where on an average day. */
   standing?: readonly StepStanding[];
   tied?: TiedUp | null;
@@ -203,11 +203,11 @@ function summaryItems(f: ReportFindings): ReportText[][] {
     "Half the cases finish within ", { b: duration(f.summary.median) }, `, nine in ten within ${duration(f.summary.p90)}; the longest took ${duration(f.summary.max)}.`,
   ]);
   if (f.amount) {
-    const { label, reading, figures: { cases, total, median, mean }, all, other, plan } = f.amount;
+    const { label, reading, figures: { cases, total, median, mean }, all, other, plan, furthest } = f.amount;
     items.push([`${label}${reading && ` (${reading})`}: `, { b: amountText(total) }, ` in all${cases < data.trace_count ? ` for the ${counted(cases, "case")} that ${cases === 1 ? "carries" : "carry"} one` : ""}`,
       cases > 1 ? `, typically ${amountText(median)} a case${median > 0 && mean >= 1.5 * median ? `, on average ${amountText(mean)}` : ""}` : "", all && all.total > 0 ? `; ${shareText(total, all.total)} of the ${amountText(all.total)} of all cases.` : ".",
       ...(other ? [` ${other.label}: `, { b: amountText(other.total) }, `; ${other.net.label}: `, { b: amountText(other.net.total) }, "."] : [])]);
-    if (plan) items.push([`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.`]);
+    if (plan) items.push([`${plan.names.actual} against ${plan.names.planned}: `, { b: againstWords(plan) }, ` (${amountText(plan.actual)} against ${amountText(plan.planned)}${plan.cases < data.trace_count ? ` in the ${counted(plan.cases, "case")} with both` : ""}); more in ${counted(plan.more, "case")}, less in ${count(plan.less)}.${furthest ? ` ${plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} ${plan.far.past ? "over" : "under"} by 10% or more${plan.far.cases.length > 1 ? ", most of all" : ":"} ${furthest.id} (${againstWords(furthest)}: ${amountText(furthest.actual)} against ${amountText(furthest.planned)}).` : ""}`]);
   }
   const changed = f.periods && changeSentence(f.periods, duration);
   if (changed) items.push(changed);

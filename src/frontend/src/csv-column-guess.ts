@@ -7,6 +7,7 @@ import {changeLogColumns, oldValueColumn} from "./csv-activity-join";
 import {milestoneColumns} from "./csv-milestones";
 import {statusTimes} from "./csv-status-times";
 import {stepDurationColumns} from "./csv-step-duration";
+import {stepBeside} from "./csv-step-beside";
 
 const MONTH_NAME = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?";
 const CLOCK = "(?:[ T,]+\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,]\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?)?";
@@ -148,6 +149,16 @@ export const plannedColumnName = (name: string): boolean => hinted(name, PLANNED
 const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|adjuster|assessor|inspector|examiner|clerk|cashier|accountant|buyer|planner|updater|reviewer|approver|responsible|gestionnaire|responsable|agente|operatore|incaricato|responsabile|responsavel|funcionario|atendente|pracownik|uzytkownik|osoba|handlaggare|ansvarig|anvandare|medarbejder|sagsbehandler|saksbehandler)([^a-z]|$)|behandelaar|[a-z]edby(id)?$|(^|[^a-z])by[ _-]?id$|(^|[^a-z])(actor|author|physician|doctor|nurse|clinician|attending)([^a-z]|$)|user|resource|ressource|performer|(^|[^a-z])by$|owner|agent|employee|staff|worker|operator|assignee|assigned|handler|bearbeiter|bediener|mitarbeiter|benutzer|sachbearbeiter|medewerker|uitvoerder|usuario|empleado|utilisateur|employe/;
 
 /**
+ * Round LM-C98: roles without the columns that are empty on nearly every row, whatever their names say (Toggl's "Task",
+ * which few use, beside the "Description" of the work).
+ */
+export function withoutHollow<Roles extends Partial<Record<string, string>>>(roles: Roles, names: readonly string[], rows: readonly string[][]): Roles {
+  if (rows.length < 10) return roles;
+  const hollow = (name: string) => { const index = names.indexOf(name); return index >= 0 && rows.filter(row => (row[index] ?? "").trim() !== "").length < rows.length * 0.1; };
+  return Object.fromEntries(Object.entries(roles).filter(([, name]) => name === undefined || !hollow(name))) as Roles;
+}
+
+/**
  * Case, activity, timestamp and resource columns for a header the usual names do not cover: the name-based suggestion
  * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
  * (an end or completion column first, a planned or due one last); the case a column whose values repeat in runs, with the most different values;
@@ -156,7 +167,7 @@ const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|adjuster|assessor|
  * though a text with an id in it comes back now and then (Moodle's "The user with id '3' viewed the course …").
  */
 export function guessCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
-  const suggested = suggestCsvColumns(names);
+  const suggested = withoutHollow(suggestCsvColumns(names), names, rows);
   const guess: CsvRoleColumns = {...suggested};
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
   guess.caseColumn ??= native(["case_id"]);
@@ -177,14 +188,20 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       Number(hinted(b.name, TIME_HINT)) - Number(hinted(a.name, TIME_HINT)) || a.index - b.index);
     // Round LM-C67: a day beside the moment itself ("event_date" and "event_timestamp" in microseconds, Google
     // Analytics' export): the moment.
-    const moment = free().find(column => hinted(column.name, TIME_HINT) && !hinted(column.name, PLANNED_HINT) && unixTimeUnit(rows, column.index) !== null && writtenTimeColumn(rows, column.index) === false);
+    const moments = free().filter(column => hinted(column.name, TIME_HINT) && !hinted(column.name, PLANNED_HINT) && unixTimeUnit(rows, column.index) !== null && writtenTimeColumn(rows, column.index) === false);
+    const moment = moments[0];
     const day = ordered[0] && rows.every(row => !/\d:\d\d/.test(row[ordered[0].index] ?? ""));
     guess.timestampColumn = moment && (!ordered[0] || day) ? moment.name : ordered[0]?.name;
-    dated = ordered;
+    // Round LM-C98: these, too, may be the case's own ("created_at" of a conversation beside that of its parts), see below.
+    dated = moment && guess.timestampColumn === moment.name ? moments : ordered;
     // Round LM-C5: Unix times ("1293715920") under a time-like name ("created_at", "event_time"); a number column
     // named otherwise (an order number of ten digits) is not taken for one.
     // Round LM-C11: Excel date serials ("45400.344444"), Oracle-style and compact-digit times likewise, under a time-like name only.
-    guess.timestampColumn ??= free().find(column => hinted(column.name, TIME_HINT) && (unixTimeUnit(rows, column.index) !== null || excelSerialColumn(rows, column.index) || writtenTimeColumn(rows, column.index)))?.name;
+    if (!guess.timestampColumn) {
+      const counted = free().filter(column => hinted(column.name, TIME_HINT) && (unixTimeUnit(rows, column.index) !== null || excelSerialColumn(rows, column.index) || writtenTimeColumn(rows, column.index)));
+      guess.timestampColumn = counted[0]?.name;
+      if (counted[0]) dated = counted;
+    }
     // Round LM-C28: columns without names (JSON rows of values, numbered "Column 1", "Column 2"…) take Unix times unhinted.
     guess.timestampColumn ??= free().find(column => /^Column \d+$/.test(column.name) && unixTimeUnit(rows, column.index) !== null)?.name;
   }
@@ -275,7 +292,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? codes()?.name ?? notDates()[0]?.name;
   }
   // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
-  if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? guess.activityColumn;
+  if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? stepBeside(names, rows, guess.activityColumn, guess.caseColumn) ?? guess.activityColumn;
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.
     const people = notDates().filter(column => column.numbers < column.filled * 0.5 && column.distinct > 1 && personNamed(column.name));
@@ -474,6 +491,9 @@ export function csvNeedsColumnChoice(names: readonly string[], rows: readonly st
   if (statusTimes(names, rows)) return true;
   const suggested = suggestCsvColumns(names), timestamp = suggested.timestampColumn;
   const native = (candidates: readonly string[]) => candidates.find(name => names.includes(name));
+  // Round LM-C98: or a column with the right name and nothing in it, or decisions beside the steps they were taken at.
+  if (unresolvedCsvRoles(names, withoutHollow(suggested, names, rows)).length > 0) return true;
+  if (stepBeside(names, rows, suggested.activityColumn, suggested.caseColumn ?? native(["case_id"]))) return true;
   if (stepDurationColumns(names, rows, timestamp ?? native(["timestamp", "time:timestamp"]), suggested.caseColumn ?? native(["case_id"])).some(column => column.picked)) return true;
   // Round LM-C66: and one whose steps are codes with their names in another column.
   if (codeNameColumn(names, rows, suggested.activityColumn ?? native(["activity", "concept:name"]))) return true;

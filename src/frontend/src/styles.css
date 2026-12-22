@@ -3303,5 +3303,8 @@ tr:hover .timing-rename-toggle, .timing-rename-toggle:focus-visible, .timing-ren
 .map-cases li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; font-variant-numeric: tabular-nums; }
 .map-cases li > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 .map-cases li > :not(:first-child) { text-align: right; white-space: nowrap; }
+/* Round LM-C98: also under a variant and under a row of Timing. */
+.variant .map-cases { margin-top: 0; padding: 4px 8px 6px 12px; }
+.timing-why-row .map-cases { margin: 0 0 8px; max-width: 460px; font-weight: 400; }
 .step-span-order { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
 .step-span-order .work-period-on { border-color: var(--accent); color: var(--accent); font-weight: 600; }

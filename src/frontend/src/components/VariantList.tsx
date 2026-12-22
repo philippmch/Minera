@@ -5,6 +5,7 @@ import { TableExport } from "./TableExport";
 import { variantTable } from "../stat-tables";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { logStartSource } from "../attribute-breakdown";
+import { MapCaseList } from "./MapCaseList";
 import { mayHaveStartColumn, startVariantDurations } from "../start-durations";
 
 interface VariantListProps {
@@ -36,10 +37,8 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
   // step's start, as Timing, the overview and the Event log measure them (the server's figure runs from the first end).
   const named = useMemo(() => mayHaveStartColumn((data.event_attributes ?? []).map((attribute) => attribute.key)), [data]);
   const traces = loadedTraces(useTraces(data, named));
-  const startDurations = useMemo(() => {
-    const starts = named && traces.length ? logStartSource(traces) : null;
-    return starts?.kind === "column" ? startVariantDurations(traces, starts, data.variants) : null;
-  }, [named, traces, data]);
+  const starts = useMemo(() => { const found = named && traces.length ? logStartSource(traces) : null; return found?.kind === "column" ? found : null; }, [named, traces]);
+  const startDurations = useMemo(() => starts ? startVariantDurations(traces, starts, data.variants) : null, [starts, traces, data]);
   // A log with many distinct paths would otherwise render every one of them
   // (hundreds of thousands of nodes); the list grows a page at a time, and
   // starts over for another analysis.
@@ -105,6 +104,8 @@ export function VariantList({ data, selected, onSelect, onFilter, busy = false, 
                   })}
                 </span>
               </button>
+              {/* Round LM-C98: which cases went this way, the longest or the largest first; "Keep" took the log apart to see them. */}
+              {selected === index && <MapCaseList cases={{ data }} variant={variant.activities} name={`variant ${index + 1}`} place="" count={variant.count} starts={starts} />}
               {selected === index && onFilter && (
                 <span className="variant-actions">
                   <button type="button" className="btn-ghost" disabled={busy}

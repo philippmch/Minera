@@ -11,7 +11,8 @@ import { useSliced } from "./useSliced";
 import { findStartSource } from "../step-durations";
 import { formatDuration, type Trace } from "../types";
 import { AmountSelect, useChosenAmount } from "./AmountSelect";
-import { againstPlan, againstWords, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
+import { CaseLink } from "./CaseLink";
+import { againstPlan, againstWords, caseAgainstPlan, amountFigures, amountReading, amountShare, amountsOfLogSlices, amountText, amountValues, otherSide, pickAmount } from "../case-amounts";
 import { wholeFlatCases } from "../flat-cases";
 import { caseEndingSlices, unfinishedIds } from "../open-cases";
 import { dayDuration } from "../timing-overview";
@@ -100,6 +101,7 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
   const besides = useMemo(() => amounts && amount ? otherSide(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
   // Round LM-C97: what was planned beside what it came to.
   const plan = useMemo(() => amounts && amount ? againstPlan(amounts, amount) : null, [amounts, amount?.id, amount?.how, amount?.step]);
+  const furthest = plan?.far.cases.length ? caseAgainstPlan(amounts!, plan, plan.far.cases[0]) : null;
   const breakdowns = counted ?? NO_BREAKDOWNS;
   const calendarDuration = (seconds: number | null | undefined) => dateOnly && seconds !== null && seconds !== undefined ? dayDuration(seconds) : formatDuration(seconds ?? null);
   const duration = (seconds: number | null | undefined) => working ? shortWorking(seconds, working.schedule.dayHours) : calendarDuration(seconds);
@@ -194,6 +196,12 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
       <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the cases ${words}`} aria-label={`Keep the cases ${words}`} onClick={() => send(true)}>Keep</button>
         <button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Leave out the cases ${words}`} aria-label={`Leave out the cases ${words}`} onClick={() => send(false)}>Leave out</button></>
     );
+  };
+  // Round LM-C98: the cases furthest from their plan, by id.
+  const keepFar = () => {
+    const { names, far } = plan!, text = `cases with ${names.actual} 10% or more ${far.past ? "above" : "below"} ${names.planned}`;
+    keepWhole();
+    onFilter!({ key: names.difference, level: "case", keep: true, row: { label: text, value: text, cases: far.cases.length, events: 0, median: null, mean: null, picked: { ids: far.cases.map((index) => traces[index].case_id), text } }, shown: traces });
   };
   // Round LM-C29: a step-time stand-out's Keep / Leave out: the cases where the step had the value, by id.
   const timeKeep = ({ step, reason: lead, too }: StepDurationStandOut) => {
@@ -331,6 +339,8 @@ export function AttributeBreakdownPanel({ traces, activities = NO_ACTIVITIES, on
             {worth.cases > 1 && <>, typically {amountText(worth.median)} a case{worth.mean >= 1.5 * worth.median && worth.median > 0 ? `, on average ${amountText(worth.mean)}` : ""}</>}
             {wholeWorth && wholeWorth.total > 0 && !amount!.difference && wholeWorth.cases > worth.cases && <>. That is {share(worth.total, wholeWorth.total)} of the {amountText(wholeWorth.total)} of all the log's cases</>}.{besides && <> {besides.label}: <strong>{amountText(besides.total)}</strong>; {besides.net.label}: <strong>{amountText(besides.net.total)}</strong>.</>}</p>}
           {showWorth && plan && <p>{plan.cases < total ? `For the ${count(plan.cases)} case${plan.cases === 1 ? "" : "s"} with both, ` : ""}{plan.names.actual} comes to <strong>{amountText(plan.actual)}</strong> against {amountText(plan.planned)} of {plan.names.planned}: <strong>{againstWords(plan)}</strong>. It is more in {count(plan.more)} case{plan.more === 1 ? "" : "s"} and less in {count(plan.less)}.
+            {furthest && <>{" "}{plan.far.cases.length === plan.cases ? "Each of them is" : `${count(plan.far.cases.length)} of them ${plan.far.cases.length === 1 ? "is" : "are"}`} {plan.far.past ? "over" : "under"} by 10% or more{plan.far.cases.length > 1 ? ", most of all " : ": "}<CaseLink id={traces[plan.far.cases[0]].case_id} from={`the cases furthest ${plan.far.past ? "over" : "under"} their ${plan.names.planned}`} /> ({againstWords(furthest)}: {amountText(furthest.actual)} against {amountText(furthest.planned)}).
+              {onFilter && plan.far.cases.length < total && <>{" "}<button type="button" className="btn-ghost attribute-breakdown-standout-keep" disabled={busy} title={`Keep only the ${count(plan.far.cases.length)} cases whose ${plan.names.actual} is 10% or more ${plan.far.past ? "above" : "below"} their ${plan.names.planned}`} onClick={keepFar}>Keep {plan.far.cases.length === 1 ? "it" : "them"}</button></>}</>}
             {amount!.id !== plan.id && <>{" "}<button type="button" className="link-button" onClick={() => pickAmount({ ids: [plan.id], how: "last" })}>Add up the difference</button></>}</p>}
           <AmountSelect amounts={amounts} amount={amount} />
         </div>

@@ -2,7 +2,8 @@ import {Fragment, useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, neverMoves, tellsResults, peopleColumn, surelyStep} from "../csv-column-guess";
+import {caseLevelDate, codeNameColumn, guessCsvRoles, kindBeside, looksLikeDate, neverMoves, plannedColumnName, tellsResults, peopleColumn, surelyStep, withoutHollow} from "../csv-column-guess";
+import {stepBeside} from "../csv-step-beside";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
@@ -115,7 +116,7 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
 /** The roles picked at first: recognized names (initialCsvRoles), then guesses from the values of up to 200 rows for the rest. */
 /** A date column and a time-of-day column (splitDateTimeColumns) are picked together as the timestamp. */
 export function guessedCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): Partial<Record<CsvPickerRole, string>> {
-  const named = initialCsvRoles(names), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
+  const named = withoutHollow(initialCsvRoles(names), names, rows), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
   const split = splitDateTimeColumns(names, rows);
   if (split && (!picked.timestampColumn || joinedColumns(split).includes(picked.timestampColumn))) picked.timestampColumn = COMBINED_TIMESTAMP;
   const used = new Set(Object.values(picked));
@@ -127,7 +128,7 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
   // Round LM-C68: a step column by its name that never changes ("Action": "updateCard") gives way to one that does.
   // Round LM-C92: so does one of results ("Access Granted" beside the door).
   const activityAt = named.activityColumn === undefined ? -1 : names.indexOf(named.activityColumn);
-  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && (tellsResults(rows, activityAt) || kindBeside(names, rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1) !== undefined || neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1))) picked.activityColumn = guessed.activityColumn;
+  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && (tellsResults(rows, activityAt) || stepBeside(names, rows, named.activityColumn, picked.caseColumn) !== undefined || kindBeside(names, rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1) !== undefined || neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1))) picked.activityColumn = guessed.activityColumn;
   // Round LM-C66: steps written as codes go by the column that names them.
   picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
   if (picked.activityColumn === undefined) delete picked.activityColumn;
@@ -138,6 +139,10 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     const seen = [picked.caseColumn, picked.activityColumn].map((name) => { const at = names.indexOf(name), cells = rows.map(row => (row[at] ?? "").trim()).filter(Boolean); return {cells, distinct: new Set(cells).size}; });
     if (3 * seen[0].distinct <= seen[1].distinct && !seen[0].cells.some(cell => /\d/.test(cell)) && seen[1].cells.every(cell => /\d/.test(cell))) [picked.caseColumn, picked.activityColumn] = [picked.activityColumn, picked.caseColumn];
   }
+  // Round LM-C98: a task's "Close Date" beside its "Create Date" (claims systems): the row is the task done, begun when it was made.
+  const made = picked.timestampColumn, caseAt = picked.caseColumn ? names.indexOf(picked.caseColumn) : -1;
+  if (made && !named.timestampColumn && /creat|open/i.test(made) && !milestoneColumns(names, rows)?.caseColumn) picked.timestampColumn = names.find((name, at) => name !== made && /(?:^|[^a-z])(?:clos|complet|finish|resolv)/i.test(name) && !plannedColumnName(name) && !(caseAt >= 0 && caseLevelDate(rows, caseAt, at)) &&
+    2 * rows.filter(row => (row[at] ?? "").trim() !== "").length >= rows.length && sampleStartColumn(names, rows, name, picked.caseColumn) === made) ?? made;
   // Round LM-C71: app analytics (Amplitude's "user_id" beside "device_id" and "session_id"): the user is the case, not who did it.
   if (picked.resourceColumn && picked.caseColumn && /^(?:device|session|anonymous)[ _]?id$/i.test(picked.caseColumn) && /^user[ _]?id$/i.test(picked.resourceColumn)) {
     const user = names.indexOf(picked.resourceColumn);

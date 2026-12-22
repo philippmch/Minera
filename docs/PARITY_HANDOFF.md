@@ -17915,6 +17915,32 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C98, the import/filter/statistics/export line after LM-C97: 30 more kinds of exports tried, and the cases behind
+the variants and Timing's rows. Frontend only.
+
+- **The step beside what was decided at it** (`csv-step-beside.ts`): recruiting and approval tools write "Action: Move
+  Forward" beside "Recruiting Step: Interview"; the action was taken for the step, a process of two steps. A column with
+  the right name and nothing in it (Toggl's "Task") is no longer taken either (`withoutHollow`). Files where every usual
+  name is there but one of these holds are asked about instead of opened at once.
+- **More column guesses**: a claims task's "Close Date" is its end and "Create Date" its start; "Case Number" goes before
+  "Case Name"; of several Unix times the one that moves within the cases; a time clock's shifts are "In 1 to Out 1", not "1".
+- **Answers of web services** (`json-table.ts`, `unwrapLists`): events inside an object that counts or pages them (Intercom's
+  "conversation_parts", GraphQL's "nodes" and "edges", as from Shopify and GitHub) are the rows, each with its record's
+  fields. Before, a conversation was one event and its parts a cell of JSON. Lists deep under GraphQL's "data" are found.
+- **Which cases** (`casesOfVariantSlices`, `CasesBehind`): "Show the cases" under the chosen variant, and "Cases" beside
+  each step and each wait on Timing: the longest or the largest first, a click away from the Event log, to copy or as Excel.
+- **Furthest from the plan** (`againstPlan`'s `far`): how many cases are 10% or more over (or under) their budget or order,
+  which one most of all, and "Keep them", on the Event log and in the report. By share, so a small order 80% over counts.
+- **Add up** no longer offers operation numbers ("0010" beside "Sawing") or Unix times.
+
+Tests: `usability-lmc98.test.ts`. The column guesses of 480 older sample tables are the same as before. All 30 new exports
+were opened in the browser; the cases 10% off their plan in two of them equal the files counted in Python. On 150,000 cases
+the list of a variant takes 0.2 s, no piece longer than 23 ms. No C++ change, so no native tests and no fixture replay.
+
+LM-C99 ideas: gathered lines (LM-C91) as steps or cases of their own; views in SQL dumps; histories that number their
+notes ("Note Added: 0001", Mantis) make a step of each; OTRS keeps the new state inside "%%new%%open%%"; long dotted names of
+JSON fields ("totalPriceSet.shopMoney.amount") on every label; try more real files.
+
 Round LM-C97, the import/filter/statistics/export line after LM-C96: the cases behind the map, sides written in an
 amount, planned beside actual. Frontend only.
 

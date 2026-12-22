@@ -1,0 +1,39 @@
+// Round LM-C98: the step beside a column that is named for one and says something else.
+//
+// Recruiting, approval and workflow tools write what was decided ("Action": "Move Forward", "Decline") beside the step
+// it was decided at ("Recruiting Step": "Phone Screen"), and time trackers leave "Task" empty on every row and tell the
+// work in "Description". The column with the usual name was taken for the step all the same: a process of two steps,
+// or of none.
+
+const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** What was done or decided at a step, where another column says which step it was. */
+const DECIDED = /^(?:\W|user|workflow|approval)*(?:actions?|outcome|decision|result|response|disposition|aktion|entscheidung|ergebnis|decision|resultat|accion|resultado)(?:\W|taken|type|code)*$/;
+const STEP = /(^|[^a-z])(step|stage|phase|activity|task|milestone|schritt|prozessschritt|phase|stufe|etape|paso|etapa|fase|stap)([^a-z]|$)/;
+/** How a step went, when or in which order it came, or a number of it: beside a step, not the step. */
+const OF_THE_STEP = /(^|[^a-z])(id|no|nr|num|number|nummer|seq|sequence|order|index|count|status|state|type|owner|by|user|assignee|date|time|duration|due|start|end|started|completed|result|outcome|previous|prior|from|old|next)([^a-z]|$)/;
+
+/** How often a column's value changes from one row of a case to its next. */
+function changes(rows: readonly string[][], index: number, caseIndex: number): number {
+  const held = new Map<string, string>();
+  let changed = 0;
+  for (const row of rows) {
+    const id = row[caseIndex] ?? "", value = (row[index] ?? "").trim(), before = held.get(id);
+    if (before !== undefined && before !== value) changed++;
+    held.set(id, value);
+  }
+  return changed;
+}
+
+/** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
+export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
+  const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (at < 0 || caseIndex < 0 || rows.length < 10 || !DECIDED.test(folded(activity!))) return undefined;
+  const told = (index: number) => new Set(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
+  const decisions = told(at).size, own = changes(rows, at, caseIndex);
+  return names.find((name, index) => {
+    if (index === at || index === caseIndex || !STEP.test(folded(name)) || OF_THE_STEP.test(folded(name))) return false;
+    const steps = told(index), filled = rows.filter((row) => (row[index] ?? "").trim() !== "").length;
+    // Texts of their own that come back from case to case, more of them than decisions, and moving on where those stay the same.
+    return filled >= rows.length * 0.9 && steps.size > decisions && steps.size <= Math.max(3, rows.length * 0.3) && ![...steps].every((step) => /^[\d.,\s-]+$/.test(step)) && changes(rows, index, caseIndex) > own;
+  });
+}

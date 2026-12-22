@@ -107,7 +107,9 @@ export function stepPairs(steps: readonly string[]): StepPair[] {
     if (!edge || edge.end) return;
     const same = (end: boolean) => edges.flatMap((other, at) => other && other.end === end && other.kind === edge.kind && other.stem === edge.stem ? [at] : []);
     const ends = same(true);
-    if (ends.length === 1 && same(false).length === 1) pairs.push({ name: without(edge.label, suffix), start: steps[index], end: steps[ends[0]] });
+    // Round LM-C98: a time clock's "In 1" and "Out 1" say no more than which of the day's shifts it is.
+    const label = /^\d+$/.test(edge.label) && ends.length === 1 ? `${steps[index].trim()} to ${steps[ends[0]].trim()}` : without(edge.label, suffix);
+    if (ends.length === 1 && same(false).length === 1) pairs.push({ name: label, start: steps[index], end: steps[ends[0]] });
   });
   // Round LM-C71: a start and an end with other steps between them ("Patient in", "Anaesthesia start", "Knife to skin",
   // "Patient out") hold a stay, not a step: read as one, the map began with the anaesthesia and "Patient" came last.

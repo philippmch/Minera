@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import type { SpanMeasure } from "../attribute-breakdown";
 import { amountShare, amountsOfLogSlices, amountText } from "../case-amounts";
-import { casesOnMapSlices, mapCasesTable, orderedCases, TIME_WORDS, worthOfCases } from "../map-cases";
+import { casesOfVariantSlices, casesOnMapSlices, mapCasesTable, orderedCases, TIME_WORDS, worthOfCases } from "../map-cases";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { shareText } from "../share-words";
 import { known, SLICED_EVENTS } from "../slices";
 import { findStartSource, type StartSource } from "../step-durations";
-import { formatDuration, numberFormat } from "../types";
+import { END, formatDuration, numberFormat } from "../types";
 import { useChosenAmount } from "./AmountSelect";
 import { CaseLink } from "./CaseLink";
 import type { MapCases } from "./PathWhy";
@@ -18,7 +18,11 @@ const SHOWN = 10, MORE = 40;
 interface CaseListProps {
   cases: MapCases;
   /** The path's two ends as the map numbers them; `source` null for a step. */
-  source: number | null; target: number;
+  source?: number | null; target?: number;
+  /** Round LM-C98: a variant's steps instead: the cases that went exactly this way. */
+  variant?: readonly number[];
+  /** Where the list stands ("on the process map"), for the note on a case opened from it. */
+  place?: string;
   /** "“Approve”" or "Approve → Pay", for the links and the sheet. */
   name: string;
   /** How many cases the card says there are; null when it does not. */
@@ -29,7 +33,7 @@ interface CaseListProps {
   measure?: SpanMeasure;
   starts?: StartSource | null;
   /** The map shows amounts: the largest first. */
-  byAmount: boolean;
+  byAmount?: boolean;
 }
 
 /** Round LM-C97: on the card of a path or a step of the Process map, which cases these are, how long each waited and what it is worth. */
@@ -38,15 +42,16 @@ export function MapCaseList(props: CaseListProps) {
   if (props.count === 0) return null;
   return <div className="map-cases">
     <button type="button" className="btn-ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide the cases" : props.count === 1 ? "Show the case" : "Show the cases"}</button>
-    {open && <CaseRows {...props} />}
+    {open && <CasesBehind {...props} />}
   </div>;
 }
 
-function CaseRows({ cases: { data, hidden }, source, target, name, ownTime, format = formatDuration, measure, starts, byAmount }: CaseListProps) {
+/** Round LM-C98: the list itself, also under a row of Timing's tables, whose own button shows it. */
+export function CasesBehind({ cases: { data, hidden }, source = null, target = END, variant, place: where = "on the process map", name, ownTime, format = formatDuration, measure, starts, byAmount = false }: CaseListProps) {
   const load = useTraces(data), traces = loadedTraces(load), ready = load.status === "ready", small = !(data.event_count >= SLICED_EVENTS);
   const names = useMemo(() => data.activities.map((activity) => activity.name), [data.activities]);
   const steps = useMemo(() => starts ?? (ownTime && ready ? findStartSource(traces) : null), [starts, ownTime, ready, traces]);
-  const list = useSliced(() => ready ? casesOnMapSlices(traces, source, target, { hidden, measure, starts: steps }) : known(null), [ready, traces, source, target, hidden, measure, steps], small);
+  const list = useSliced(() => !ready ? known(null) : variant ? casesOfVariantSlices(traces, variant, { measure, starts: steps }) : casesOnMapSlices(traces, source, target, { hidden, measure, starts: steps }), [ready, traces, source, target, variant, hidden, measure, steps], small);
   const amounts = useSliced(() => ready ? amountsOfLogSlices(traces, names) : known(null), [ready, traces, names], small), amount = useChosenAmount(amounts);
   const [picked, setPicked] = useState<"time" | "amount" | null>(null), [shown, setShown] = useState(SHOWN);
   const worth = useMemo(() => list && worthOfCases(list, amount), [list, amount?.id, amount?.how, amount?.step]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -68,7 +73,7 @@ function CaseRows({ cases: { data, hidden }, source, target, name, ownTime, form
     </div>}
     <ol aria-label={`The cases of ${name}${timed && !(carried && list.cases.length > 1) ? `, ${TIME_WORDS[list.kind].order.toLowerCase()}` : ""}`}>{order.slice(0, shown).map((at) => {
       const place = list.cases[at], time = list.times[at], value = amount?.values[place] ?? NaN;
-      return <li key={place}><CaseLink id={traces[place].case_id} from={`the cases of ${name} on the process map`} />
+      return <li key={place}><CaseLink id={traces[place].case_id} from={`the cases of ${name}${where && ` ${where}`}`} />
         <span title={TIME_WORDS[list.kind].header}>{Number.isNaN(time) ? "" : format(time)}</span>{carried && <span title={amount.label}>{Number.isNaN(value) ? "–" : amountText(value)}</span>}</li>;
     })}</ol>
     <p className="map-details-note">
