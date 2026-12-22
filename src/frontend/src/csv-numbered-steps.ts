@@ -62,8 +62,12 @@ export function numberedSteps(names: readonly string[], rows: readonly string[][
   const steps = groups.filter((group) => !group.date && STEP_WORD.test(words(group.name)) && group.values.some((value) => /\p{L}/u.test(value)) && new Set(group.values).size <= Math.max(3, group.values.length * 0.5));
   // "Step 1" before "Step 1 comment".
   const step = steps.find((group) => !ABOUT_WORD.test(words(group.name)));
-  if (!step || !dates.length) return null;
-  const indexes = [...step.places.keys()].filter((index) => dates.some((date) => date.places.has(index))).sort((a, b) => a - b);
+  if (!step) return null;
+  // Round LM-C90: "Step 1, Step 2, Step 3" without a date for each, filled from the first on.
+  const all = [...step.places.keys()].sort((a, b) => a - b), stepped = new Set(step.places.values());
+  const rowEach = () => names.some((_, at) => !stepped.has(at) && new Set(rows.map((row) => (row[at] ?? "").trim()).filter(Boolean)).size === rows.length);
+  if (!dates.length && (all.length < 3 || !rowEach() || rows.filter((row) => { const held = all.map((index) => (row[step.places.get(index)!] ?? "").trim() !== ""); return !held.includes(true, held.indexOf(false) + 1 || held.length); }).length < rows.length * 0.9)) return null;
+  const indexes = dates.length ? all.filter((index) => dates.some((date) => date.places.has(index))) : all;
   if (indexes.length < 2) return null;
   // Numbered columns that do not go along with the steps ("Address 1", "Address 2" beside seven steps) are the case's.
   const fields = groups.filter((group) => group === step || [...group.places.keys()].every((index) => step.places.has(index)) && group.places.size >= Math.min(indexes.length, Math.max(2, indexes.length * 0.5)));
@@ -88,19 +92,22 @@ const cell = (value: string, delimiter: string) => value.includes(delimiter) || 
 /** The CSV text with a row for each numbered step that has a name and a date. */
 export function withNumberedSteps(text: string, delimiter: string, plan: NumberedSteps): string {
   const records = csvRecords(text, false, Number.POSITIVE_INFINITY), names = csvHeaderNames(records[0] ?? "", delimiter);
-  const lines = [[...plan.kept.map((place) => names[place]), ...plan.fields].map((value) => cell(value, delimiter)).join(delimiter)];
+  // Steps without dates carry their number: a step taken twice is not a row held twice.
+  const counted = !plan.dates.length;
+  const lines = [[...plan.kept.map((place) => names[place]), ...plan.fields, ...(counted ? ["Step no"] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   for (let at = 1; at < records.length; at++) {
     const values = csvHeaderNames(records[at], delimiter), own = plan.kept.map((place) => cell(values[place] ?? "", delimiter)).join(delimiter);
+    let count = 0;
     for (const group of plan.groups) {
       const step = group.map((place) => place < 0 ? "" : values[place] ?? "");
-      if (!step[plan.step].trim() || !plan.dates.some((date) => step[date].trim())) continue;
-      lines.push(`${own}${delimiter}${step.map((value) => cell(value, delimiter)).join(delimiter)}`);
+      if (!step[plan.step].trim() || plan.dates.length && !plan.dates.some((date) => step[date].trim())) continue;
+      lines.push(`${own}${delimiter}${[...step, ...(counted ? [String(++count)] : [])].map((value) => cell(value, delimiter)).join(delimiter)}`);
     }
   }
   return `${lines.join("\n")}\n`;
 }
 
-const read = new WeakMap<File, { shown: string[]; groups: number }>();
+const read = new WeakMap<File, { shown: string[]; groups: number; dated: boolean }>();
 export function keepNumberedSteps(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
 
 /** The table with a row for each numbered step, or null for one without them. */
@@ -111,7 +118,7 @@ export async function fileWithNumberedSteps(file: File, sample: string, truncate
   const plan = numberedSteps(csvHeaderNames(header, delimiter), rows.map((row) => csvHeaderNames(row, delimiter)));
   if (!plan) return null;
   const written = await fileRewrittenInPieces(file, (text) => withNumberedSteps(text, delimiter, plan));
-  read.set(written, { shown: plan.shown, groups: plan.groups.length });
+  read.set(written, { shown: plan.shown, groups: plan.groups.length, dated: plan.dates.length > 0 });
   return written;
 }
 
@@ -120,5 +127,5 @@ export function numberedStepsText(file: File | null | undefined): string | null 
   const found = file && read.get(file);
   if (!found) return null;
   const quoted = found.shown.map((name) => `“${name}”`), listed = quoted.length > 1 ? `${quoted.slice(0, -1).join(", ")} and ${quoted[quoted.length - 1]}` : quoted[0];
-  return `Each row of this file holds up to ${found.groups} steps side by side (the first in ${listed}). Each of them is read as an event of its own, with the other columns of its row; a step without a name or a date makes no event.`;
+  return `Each row of this file holds up to ${found.groups} steps side by side (the first in ${listed}). Each of them is read as an event of its own, with the other columns of its row; ${found.dated ? "a step without a name or a date makes no event" : "the file says nothing about when each of them happened"}.`;
 }

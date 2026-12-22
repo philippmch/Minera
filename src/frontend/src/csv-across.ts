@@ -1,0 +1,202 @@
+// Round LM-C90: tables whose steps run across the page.
+//
+// Boards and plans kept by hand rarely have a row per event. A row for each
+// order and a column for each day or week, the order's status in the cells
+// ("2025-03-03, 2025-03-04, …" or "KW 10, KW 11, …"); a plan with the steps
+// down the side, a project in each column and the dates between; a session's
+// whole way in one cell ("Landing > Search > Cart"). None of them could open:
+// a day was taken for the case and another for the step. The first and the
+// last get a row for each step here; the plan is turned over, so each project
+// is a row with a date for each step, which the picker reads (csv-milestones.ts).
+import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
+import { looksLikeDate } from "./csv-column-guess";
+import { fileRewrittenInPieces } from "./csv-date-time";
+import { monthOf } from "./loose-times";
+import { dayFirstColumn } from "./step-durations";
+
+const SAMPLE_ROWS = 200;
+const DAY = 86_400_000;
+const two = (value: number) => String(value).padStart(2, "0");
+const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
+/** A day as "2025-03-03", or null where there is none (31 February). */
+const day = (year: number, month: number, date: number): string | null => {
+  const text = `${year < 100 ? 2000 + year : year}-${two(month)}-${two(date)}`, time = Date.parse(text);
+  return Number.isNaN(time) || iso(time) !== text ? null : text;
+};
+/** The Monday of a calendar week (ISO 8601). */
+const monday = (year: number, week: number): string | null => {
+  if (week < 1 || week > 53) return null;
+  const fourth = Date.UTC(year, 0, 4), start = fourth - (new Date(fourth).getUTCDay() + 6) % 7 * DAY;
+  return iso(start + (week - 1) * 7 * DAY);
+};
+
+export type Period = "day" | "week" | "month";
+interface Named { period: Period; /** Null: the name leaves the year out. */ year: number | null; at: (year: number) => string | null; /** Its place in a year, to see where the next one begins. */ order: number }
+
+const WEEK_WORD = "(?:kw|kalenderwoche|week|wk|w|cw|semaine|sem|semana|settimana|uke|vecka|uge|tydzień)";
+const WEEK_FIRST = new RegExp(`^${WEEK_WORD}[\\s.\\-_]*(\\d{1,2})(?:[\\s/.\\-_,]+(\\d{4}|\\d{2}))?$`, "i");
+const YEAR_WEEK = new RegExp(`^(\\d{4})[\\s/.\\-_]*${WEEK_WORD}[\\s.\\-_]*(\\d{1,2})$`, "i");
+const WEEKDAY_BEFORE = /^\p{L}{2,10}\.?,?\s+(?=\d{1,4}[-/.])/u;
+
+/** The day, week or month a column is named for, or null. `dayFirst`: "03/04/2025" is 3 April. */
+function named(column: string, dayFirst: boolean): Named | null {
+  let match = WEEK_FIRST.exec(column.trim());
+  const week = (number: number, year: number | null): Named => ({ period: "week", year, at: (own) => monday(own, number), order: number });
+  if (match) return week(Number(match[1]), match[2] ? Number(match[2]) + (match[2].length === 2 ? 2000 : 0) : null);
+  if (match = YEAR_WEEK.exec(column.trim())) return week(Number(match[2]), Number(match[1]));
+  // Excel writes a date's midnight along ("2025-03-03 00:00:00"), a board its weekday ("Mo 03.03.").
+  const text = column.trim().replace(/[ T]00:00(:00(\.0+)?)?Z?$/, "").replace(WEEKDAY_BEFORE, "");
+  const on = (year: number | null, month: number, date: number): Named | null => month < 1 || month > 12 || date < 1 || date > 31 ? null
+    : { period: "day", year, at: (own) => day(own, month, date), order: month * 100 + date };
+  const inMonth = (year: number, month: number): Named | null => month < 1 || month > 12 ? null : { period: "month", year, at: (own) => day(own, month, 1), order: month };
+  if (match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(text)) return on(Number(match[1]), Number(match[2]), Number(match[3]));
+  if (match = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})$/.exec(text)) {
+    const [first, second] = [Number(match[1]), Number(match[3])], year = Number(match[4]) + (match[4].length === 2 ? 2000 : 0);
+    return dayFirst || match[2] === "." || first > 12 ? on(year, second, first) : on(year, first, second);
+  }
+  if (match = /^(\d{1,2})\.(\d{1,2})\.?$/.exec(text)) return on(null, Number(match[2]), Number(match[1]));
+  if (match = /^(\d{4})[-/.](\d{1,2})$/.exec(text)) return inMonth(Number(match[1]), Number(match[2]));
+  if (match = /^(\d{1,2})\.?[-/ ]?(\p{L}{3,12})\.?(?:[-/ ,]+(\d{4}|\d{2}))?$/u.exec(text)) {
+    const month = monthOf(match[2]), year = match[3] ? Number(match[3]) + (match[3].length === 2 ? 2000 : 0) : null;
+    return month ? on(year, month, Number(match[1])) : null;
+  }
+  if (match = /^(\p{L}{3,12})\.? ?[-/']? ?(\d{4})$/u.exec(text)) { const month = monthOf(match[1]); return month ? inMonth(Number(match[2]), month) : null; }
+  if (match = /^(\p{L}{3,12})\.? (\d{1,2})(?:,? (\d{4}))?$/u.exec(text)) { const month = monthOf(match[1]); return month ? on(match[3] ? Number(match[3]) : null, month, Number(match[2])) : null; }
+  return null;
+}
+
+/** A row for each order, a column for each day: what each of them held, and from when. */
+export interface DayColumns { kind: "days"; kept: number[]; days: Array<{ at: number; date: string }>; period: Period; /** The year taken for names without one. */ year: number | null; step: string; time: string }
+/** The steps of a case in one cell, one after the other. */
+export interface PathCell { kind: "path"; at: number; name: string; separator: string; step: string; position: string }
+/** The steps down the side, a case in each column. */
+export interface TurnedTable { kind: "turned"; caseName: string; steps: number }
+export type AcrossPlan = DayColumns | PathCell | TurnedTable;
+
+/** Whether a row names days, weeks or months over most of its columns: the header of a board, whose rows fill few of them. */
+export const namesPeriods = (row: readonly string[]): boolean => { const found = row.map((name) => named(name, false)).filter(Boolean).length; return found >= 4 && found >= row.length * 0.5; };
+
+const freeName = (names: readonly string[], ...wanted: string[]): string => {
+  const taken = new Set(names.map((name) => name.trim().toLowerCase()));
+  return wanted.find((name) => !taken.has(name.toLowerCase())) ?? `${wanted[0]} (step)`;
+};
+const LETTER = /\p{L}/u;
+const filledCells = (rows: readonly string[][], at: number) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
+
+function dayColumns(names: readonly string[], rows: readonly string[][], thisYear: number): DayColumns | null {
+  const dayFirst = dayFirstColumn(names), found = names.map((name) => named(name, dayFirst));
+  const period = (["day", "week", "month"] as const).find((kind) => found.filter((each) => each?.period === kind).length >= 4);
+  if (!period) return null;
+  const places = found.flatMap((each, at) => each?.period === period ? [at] : []), kept = names.map((_, at) => at).filter((at) => !places.includes(at));
+  if (!kept.length) return null;
+  // What the cells hold are states: words, few of them, coming again. Hours, amounts and ticks are none.
+  const values = places.flatMap((at) => filledCells(rows, at)), kinds = new Set(values);
+  if (values.length < 4 || kinds.size < 2 || kinds.size > Math.max(3, Math.min(60, values.length * 0.5)) || values.filter((value) => LETTER.test(value) && !looksLikeDate(value)).length < values.length * 0.9 || Math.max(...values.map((value) => value.length)) > 80) return null;
+  // Names without a year run on into the next one ("KW 51, KW 52, KW 1").
+  const start = found.find((each) => each?.year)?.year ?? thisYear;
+  let year = start, before = 0, bare = false;
+  const days = places.flatMap((at) => {
+    const { year: own, order, at: when } = found[at]!;
+    if (own !== null) year = own; else { bare = true; if (order < before) year++; }
+    before = order;
+    const date = when(year);
+    return date ? [{ at, date }] : [];
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  if (days.length < 4 || new Set(days.map(({ date }) => date)).size < days.length) return null;
+  return { kind: "days", kept, days, period, year: bare ? start : null, step: freeName(names, "Status", "State"), time: freeName(names, "Date", "Since") };
+}
+
+const PATH_NAME = /(^|[^\p{L}])(path|trace|steps|journey|route|sequence|flow|history|variant|activities|events|stages|verlauf|pfad|weg|ablauf|schritte|parcours|recorrido|ruta|secuencia|percorso|historie)([^\p{L}]|$)/iu;
+/** Paths of folders, areas and categories say where something is, not what was done. */
+const PLACE_NAME = /file|folder|area|category|url|uri|directory|dir\b|breadcrumb|iteration|source|class|kategorie|ordner|bereich/i;
+/** A list of variants: each row stands for many cases. */
+const COUNT_NAME = /^\W*(count|cases|frequency|occurrences|number of cases|anzahl|anzahl fälle|häufigkeit|#|n)\W*$/i;
+const SEPARATORS = [" --> ", " -> ", "-->", "->", " → ", "→", " => ", "=>", " » ", " > ", ">", " | ", ";", ","];
+
+function pathCell(names: readonly string[], rows: readonly string[][]): PathCell | null {
+  if (rows.length < 2 || names.some((name) => COUNT_NAME.test(name))) return null;
+  for (const [at, name] of names.entries()) {
+    const spoken = name.replace(/([\p{Ll}])(\p{Lu})/gu, "$1 $2").replace(/_/g, " ");
+    if (!PATH_NAME.test(spoken) || PLACE_NAME.test(spoken)) continue;
+    const values = filledCells(rows, at);
+    if (values.length < rows.length * 0.5) continue;
+    const separator = SEPARATORS.find((mark) => values.filter((value) => value.includes(mark)).length >= values.length * 0.6);
+    if (!separator) continue;
+    const parts = values.flatMap((value) => partsOf(value, separator)), kinds = new Set(parts);
+    if (parts.length < values.length * 2 || kinds.size > Math.max(5, parts.length * 0.3) || kinds.size < 2 || parts.filter((part) => LETTER.test(part)).length < parts.length * 0.9 || Math.max(...parts.map((part) => part.length)) > 80) continue;
+    // One row a case: a column whose values never come again.
+    const own = names.some((_, other) => other !== at && filledCells(rows, other).length === rows.length && new Set(rows.map((row) => (row[other] ?? "").trim())).size === rows.length && !filledCells(rows, other).every(looksLikeDate));
+    if (own) return { kind: "path", at, name, separator, step: freeName(names.filter((_, other) => other !== at), "Step", "Activity"), position: freeName(names, "Step no", "Position in path") };
+  }
+  return null;
+}
+/** A path's steps; a list's brackets and quotes around them go ("['a', 'b']"). */
+const partsOf = (value: string, separator: string): string[] => value.replace(/^[[(<]\s*(?=.*[\])>]$)|(?<=^[[(<].*)[\])>]$/g, "").split(separator).map((part) => part.trim().replace(/^(['"])(.*)\1$/, "$2").trim()).filter(Boolean);
+
+function turnedTable(names: readonly string[], rows: readonly string[][], whole: boolean): TurnedTable | null {
+  if (!whole || names.length < 4 || rows.length < 3 || rows.length > 100) return null;
+  const steps = rows.map((row) => (row[0] ?? "").trim()), cases = names.slice(1);
+  // Steps are words, each once; the cases are numbered ("P-101", "Order 4711") or at least no dates' names.
+  if (steps.some((step) => !LETTER.test(step)) || new Set(steps).size < steps.length || steps.filter((step) => /\d{2}/.test(step)).length > steps.length * 0.3) return null;
+  if (new Set(cases).size < cases.length || cases.filter((name) => /\d/.test(name)).length < cases.length * 0.8 || cases.some((name) => looksLikeDate(name) || /date|datum|fecha|time|zeit/i.test(name))) return null;
+  const dated = rows.filter((row) => { const cells = row.slice(1).map((value) => value.trim()).filter(Boolean); return cells.length > 0 && cells.filter(looksLikeDate).length >= cells.length * 0.8; });
+  if (dated.length < 3 || dated.length < rows.length * 0.5) return null;
+  // "P-101" to "P-124" under one word: what the cases are called is not in the file.
+  return { kind: "turned", caseName: freeName(steps, "Case ID", "Case number"), steps: dated.length };
+}
+
+/** How the steps of a table run across the page, or null for one with a row an event (or a date column a step). */
+export function acrossPlan(names: readonly string[], rows: readonly string[][], whole = true, thisYear = new Date().getUTCFullYear()): AcrossPlan | null {
+  return dayColumns(names, rows, thisYear) ?? pathCell(names, rows) ?? turnedTable(names, rows, whole);
+}
+
+const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+
+/** The CSV text with a row for each step. */
+export function withStepsDown(text: string, delimiter: string, plan: AcrossPlan): string {
+  const table = csvRecords(text, false, Number.POSITIVE_INFINITY).map((record) => csvHeaderNames(record, delimiter)), [names, ...rows] = table;
+  const lines: string[] = [], add = (values: readonly string[]) => lines.push(values.map((value) => cell(value, delimiter)).join(delimiter));
+  if (plan.kind === "turned") {
+    add([plan.caseName, ...rows.map((row) => row[0].trim())]);
+    names.slice(1).forEach((name, at) => add([name, ...rows.map((row) => row[at + 1] ?? "")]));
+  } else if (plan.kind === "path") {
+    const rest = (values: readonly string[]) => names.map((_, at) => values[at] ?? "").filter((_, at) => at !== plan.at);
+    add([...rest(names), plan.step, plan.position]);
+    for (const row of rows) { const own = rest(row); partsOf(row[plan.at] ?? "", plan.separator).forEach((step, at) => add([...own, step, String(at + 1)])); }
+  } else {
+    add([...plan.kept.map((at) => names[at]), plan.step, plan.time]);
+    for (const row of rows) {
+      const own = plan.kept.map((at) => row[at] ?? "");
+      // A state is one step from the day it is first seen until another one is.
+      let before = "";
+      for (const { at, date } of plan.days) { const state = (row[at] ?? "").trim(); if (state && state !== before) add([...own, before = state, date]); }
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const read = new WeakMap<File, AcrossPlan>();
+export function keepStepsAcross(from: File, to: File): void { const plan = read.get(from); if (plan) read.set(to, plan); }
+
+/** The table with a row for each step, or null for one whose steps do not run across. */
+export async function fileWithStepsDown(file: File, sample: string, truncated: boolean): Promise<File | null> {
+  const header = csvHeaderLine(sample);
+  if (!header) return null;
+  const rows = csvDataRows(sample, truncated, SAMPLE_ROWS), delimiter = delimiterForHeader(file.name, header, rows) ?? ",";
+  // The year a board without one was last saved in.
+  const plan = acrossPlan(csvHeaderNames(header, delimiter), rows.map((row) => csvHeaderNames(row, delimiter)), !truncated, new Date(file.lastModified || Date.now()).getUTCFullYear());
+  if (!plan) return null;
+  const written = await fileRewrittenInPieces(file, (text) => withStepsDown(text, delimiter, plan));
+  read.set(written, plan);
+  return written;
+}
+
+/** What is said of a table read so, or null. */
+export function stepsAcrossText(file: File | null | undefined): string | null {
+  const plan = file && read.get(file);
+  if (!plan) return null;
+  if (plan.kind === "turned") return `This table has its steps down the side and a case in each column. It is read the other way round: a row for each case, with the dates of its steps.`;
+  if (plan.kind === "path") return `“${plan.name}” holds all steps of a case in one cell. Each of them is read as an event of its own, in that order; the file says nothing about when each one happened.`;
+  const { days, period, year } = plan;
+  return `This table has a column for each ${period} (${days.length} from ${days[0].date} to ${days[days.length - 1].date}). A case enters a “${plan.step}” ${period === "day" ? "on the first day" : `in the first ${period}`} it is seen in it${period === "day" ? "" : `, dated the ${period === "week" ? "Monday" : "first day"} of that ${period}`}; the same one in the columns after it is not counted again.${year === null ? "" : ` The columns name no year: ${year} is taken, the year the file was last saved.`}`;
+}

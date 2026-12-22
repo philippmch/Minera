@@ -93,6 +93,18 @@ export function* unorderedStepsSlices(traces: Traces): Slices<UnorderedSteps | n
   return order.mixed && cases >= traces.length * 0.02 ? { cases, of: traces.length } : null;
 }
 
+/** Which of a case's events (each at a place of its own) stands where once those at one time are in their usual order: [place, the place it comes from], for those that move. */
+export function usualMoves<S>(events: ReadonlyArray<Placed<S> & { place: number }>, order: UsualOrder<S>): Array<[number, number]> {
+  const times = new Map<string | number, Array<Placed<S> & { place: number }>>(), again = repeating(events), moves: Array<[number, number]> = [];
+  for (const event of events) { const list = times.get(event.when); if (list) list.push(event); else times.set(event.when, [event]); }
+  for (const group of times.values()) {
+    if (group.length < 2 || again.has(group[0].when)) continue;
+    order.arranged(group.map((event) => event.step)).forEach((source, index) => { if (source !== index) moves.push([group[index].place, group[source].place]); });
+  }
+  return moves;
+}
+export const usualOrderText = (cases: number) => `Steps of a case at the same time are in the order they usually come in (${cases.toLocaleString("en-US")} ${cases === 1 ? "case" : "cases"} changed).`;
+
 /** The records with the steps of a case at one time in their usual order, among the places they stand at. */
 export function* usuallyOrderedSlices(records: readonly string[], delimiter: string, at: { id: number; step: number; time: number }): Slices<{ rows: string[]; cases: number }> {
   const cases = new Map<string, Array<{ place: number; step: string; when: number }>>();
@@ -112,14 +124,9 @@ export function* usuallyOrderedSlices(records: readonly string[], delimiter: str
   let changed = 0;
   yield* inChunks(all.length, (from, to) => {
     for (const events of all.slice(from, to)) {
-      const times = new Map<number, typeof events>(), again = repeating(events);
-      for (const event of events) { const list = times.get(event.when); if (list) list.push(event); else times.set(event.when, [event]); }
-      let moved = false;
-      for (const group of times.values()) {
-        if (group.length < 2 || again.has(group[0].when)) continue;
-        order.arranged(group.map((event) => event.step)).forEach((source, index) => { if (source === index) return; moved = true; rows[group[index].place] = records[group[source].place]; });
-      }
-      if (moved) changed++;
+      const moves = usualMoves(events, order);
+      for (const [place, from] of moves) rows[place] = records[from];
+      if (moves.length) changed++;
     }
   });
   return { rows, cases: changed };
@@ -134,6 +141,6 @@ export async function fileInUsualOrder(file: File, delimiter: string, columns: O
   const parts: string[] = [`${header}\n`];
   for (let start = 0; start < rows.length; start += 20_000) parts.push(`${rows.slice(start, start + 20_000).join("\n")}\n`);
   const written = new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
-  keepStepsTogether(written, { apart, text: `Steps of a case at the same time are in the order they usually come in (${cases.toLocaleString("en-US")} ${cases === 1 ? "case" : "cases"} changed).`, back: "Keep the order of the file" });
+  keepStepsTogether(written, { apart, text: usualOrderText(cases), back: "Keep the order of the file" });
   return written;
 }

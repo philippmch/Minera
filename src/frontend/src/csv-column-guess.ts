@@ -231,7 +231,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C84: a text most rows go without (the "source" of a few entries of a timeline) is no step of theirs.
     const most = Math.max(...labels.map(column => column.filled));
     const became = (column: ColumnProfile) => hinted(column.name, AFTER_NAME) && names.some(name => name !== column.name && oldValueColumn(name));
-    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(column.name) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : 0) - (column.meanLength > 100 ? 1 : 0);
+    const score = (column: ColumnProfile) => (column !== same && (hinted(column.name, EVENT_KIND) || became(column)) ? 3 : person(column) ? -2 : surelyStep(column.name) ? 2 : hinted(column.name, MACHINE_WORD) ? -1 : stepNamed(column.name) ? /^\W*name\W*$/i.test(column.name) ? 2 : 1.25 : hinted(column.name, SAID_WORD) ? 1.5 : hinted(column.name, SAP_STEP) ? 1 : 0) + (column.distinct <= Math.max(2, column.filled * 0.5) ? 1 : 0) - (eachItsOwn(column) ? 4 : 0) - (column.filled < most * 0.4 ? 4 : column.filled < most * 0.8 ? 2 : 0) - (column.meanLength > 100 ? 1 : 0);
     // Round LM-C66: a text that stays the same through each case (a purchase order's "Short Text" beside the "E" and "Q"
     // of its history) describes the case; one that changes within the cases goes first.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
@@ -255,7 +255,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     // Round LM-C68: who did each step before who the case belongs to; else a number that stands for a person.
     const caseIndex = guess.caseColumn ? names.indexOf(guess.caseColumn) : -1;
     const doer = (column: ColumnProfile) => Number(hinted(column.name, DOER_HINT) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index)));
-    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || a.index - b.index)[0]?.name
+    // Round LM-C90: the person before their role or team ("Approver" beside "Approver Role").
+    const group = (column: ColumnProfile) => Number(/(^|[^a-z])(role|rolle|group|gruppe|team|type|typ|department|email|e-mail|mail)$/i.test(column.name.trim()));
+    guess.resourceColumn = people.sort((a, b) => doer(b) - doer(a) || group(a) - group(b) || a.index - b.index)[0]?.name
       ?? notDates().find(column => column.distinct > 1 && column.distinct < column.filled && hinted(column.name, PERSON_NUMBER))?.name;
     // Round LM-C73: in a table without column names, the texts that read as people ("Anna Schulz", "a.schulz@…").
     guess.resourceColumn ??= notDates().find(column => /^Column \d+$/.test(column.name) && column.distinct > 1 && column.distinct < column.filled &&

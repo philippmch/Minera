@@ -6,6 +6,7 @@
 
 import { textPieces } from "./log-sample";
 import { keepStepsTogether, lifecycleWords, togetherText, type StepMark } from "./csv-step-marks";
+import { UsualOrder, usualMoves, usualOrderText } from "./csv-usual-order";
 import { parseInstant } from "./log-clock";
 import { xmlEscape, xmlUnescape } from "./xes-starts";
 
@@ -89,3 +90,22 @@ export async function xesWithStepsTogether(file: File, steps: ReadonlyMap<string
   return log;
 }
 
+
+/** Round LM-C90: the log with the steps of a trace at one time in the order they usually come in (csv-usual-order.ts); `apart` is the file to go back to. */
+export async function xesInUsualOrder(file: File, apart: File): Promise<File> {
+  const eventsOf = (trace: string) => [...trace.matchAll(EVENT)].map((match, place) => ({ place, from: match.index, text: match[0], step: valueOf(match[0], NAME), when: parseInstant(valueOf(match[0], TIME)) ?? NaN }));
+  const timed = (events: ReturnType<typeof eventsOf>) => events.filter((event) => event.step !== "" && !Number.isNaN(event.when));
+  const order = new UsualOrder<string>();
+  await rewritten(file, (trace) => { order.learn(timed(eventsOf(trace))); return ""; });
+  let cases = 0;
+  const log = await rewritten(file, (trace) => {
+    const events = eventsOf(trace), moves = new Map(usualMoves(timed(events), order));
+    if (!moves.size) return trace;
+    cases++;
+    let out = "", at = 0;
+    for (const event of events) { out += trace.slice(at, event.from) + events[moves.get(event.place) ?? event.place].text; at = event.from + event.text.length; }
+    return out + trace.slice(at);
+  });
+  keepStepsTogether(log, { apart, text: usualOrderText(cases), back: "Keep the order of the file" });
+  return log;
+}

@@ -11,6 +11,8 @@ import {TextEncodingNotice} from "./TextEncodingNotice";
 import {filledDownColumns, filledDownText} from "../csv-filled-down";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
 import {numberedStepsText} from "../csv-numbered-steps";
+import {stepsAcrossText} from "../csv-across";
+import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
@@ -345,6 +347,8 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   // Round LM-C39: a start written as a full time ("Beginn" beside "Ende", "Start Time" beside "End Time") is tagged too,
   // and a start picked as the timestamp names the end column that would give each step's duration.
   const startColumn = !combined && !stepsFromDates && !stepsFromStatuses ? sampleStartColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
+  // Round LM-C90: steps with a start and no end yet stand at their start.
+  const openEnds = hasOpenEnds(preview.names, sampleRows, startColumn, picked.timestampColumn);
   const endColumn = !combined && !stepsFromDates && !stepsFromStatuses && !startColumn ? sampleEndColumn(preview.names, sampleRows, picked.timestampColumn, picked.caseColumn) : null;
   // Round LM-C64: a start (or an end) with how long the step took beside it, the date and time joined where they are apart.
   const joinedTime = combined && split && !split.start;
@@ -367,7 +371,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
   };
   const open = async () => {
     if (!("options" in outcome) || namesProblem) return;
-    if ((!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !(numbered && named)) {onOpenFile(file, outcome.options); return;}
+    if ((!combined || !split) && picked.timestampColumn !== ROW_ORDER && !join && !stepsFromDates && !stepsFromStatuses && !took && !openEnds && !(numbered && named)) {onOpenFile(file, outcome.options); return;}
     setJoining(null);
     try {
       let opened = file, options = outcome.options;
@@ -390,6 +394,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       if (join) {opened = await fileWithJoinedActivity(opened, preview.delimiter ?? ",", join); options = {...options, activityColumn: join.name};}
       if (picked.timestampColumn === ROW_ORDER) {const made = await fileInRowOrder(opened, preview.delimiter ?? ",", picked.caseColumn ?? "", position); opened = made.file; options = {...options, timestampColumn: made.column};}
       if (combined && split) {opened = await fileWithDateTimeColumn(opened, preview.delimiter ?? ",", split); options = {...options, timestampColumn: split.name};}
+      if (openEnds && startColumn && picked.timestampColumn) opened = await fileWithOpenEnds(opened, preview.delimiter ?? ",", startColumn, picked.timestampColumn);
       if (took && timeName) {
         const names = csvHeaderNames(csvHeaderLine(await opened.slice(0, 1 << 16).text()) ?? "", preview.delimiter ?? ",");
         const timed = await fileWithStepDurations(opened, preview.delimiter ?? ",", names, timeName, took);
@@ -397,7 +402,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       }
       // Round LM-C58: "Choose other columns" goes back to the file as picked, with its fields and the choices made.
       // Round LM-C76: and a date and a time column joined, so the next export with these two is read the same way.
-      if (join || took || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
+      if (join || took || openEnds || combined && split || picked.timestampColumn === ROW_ORDER) rememberJoinedFile(opened, {file, roles: picked, ...(took ? {took: {...took, of: timeName}} : {}), ...(join ? {join: {second: join.second, only: join.only, carry: history && only !== undefined ? carry : undefined, ...(join.also ? {also: join.also} : {})}} : {})});
       await onOpen(opened, options);
     }
     catch (cause) {setAsked(true); setJoining(cause instanceof Error ? cause.message : String(cause));}
@@ -414,6 +419,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}
     {stepTextsText(file) && <p className="filters-hint">{stepTextsText(file)}</p>}
     {numberedStepsText(file) && <p className="filters-hint">{numberedStepsText(file)}</p>}
+    {stepsAcrossText(file) && <p className="filters-hint">{stepsAcrossText(file)}</p>}
     {shortened.length > 0 && <p className="miner-card-error" role="alert">{shortenedIdsText(shortened)}</p>}
     {mendedNote(file) && <p className="filters-hint">{mendedText(mendedNote(file)!)}</p>}
     {readAmounts(file).length > 0 && <p className="filters-hint">{amountsText(readAmounts(file))}</p>}

@@ -17787,6 +17787,46 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C90, the import/filter/statistics/export line after LM-C89: tables whose steps run across the page,
+lists that repeat each case every day, exports of 14 tools no round had tried (Pipedrive, MIMIC, Blue Prism,
+Step Functions, Argo, Gerrit, Asana, Redmine, Mixpanel, Matomo, Coupa, DocuSign, Datadog), and the pile of
+notes above an opened log. Frontend only.
+
+- **Steps across the page** (`csv-across.ts`): a board with a column for each day, week or month and the
+  state of each order in the cells; a plan with the steps down the side and an order in each column; all the
+  steps of a session in one cell. None could be opened: the picker offered days as cases. Read as one row a
+  step, a state that stays the same as one step from the first day it is seen. "KW 14" and "3-Mar" take the
+  year the file was saved, and the note says so. Hours, amounts, ticks and dates in such columns are left
+  alone: none of about 190 older sample files is read so.
+- **Daily snapshots** (`csv-snapshots.ts`, `SnapshotsNotice.tsx`): a list of all open tickets saved every
+  day had a step each day a ticket stayed as it was (304 variants of 400 tickets, 11 where only changes
+  count). A notice offers "Read only the changes", and "Read every row" goes back. Cases, rows and paths
+  agree with the list the file was made from; 413,000 rows are rewritten in 3.4 s.
+- **Notes in one line** (`ReadingNotes.tsx`): what is only said of how a file was read folds into "How this
+  file was read: 3 notes" when there is more than one. Warnings, offers and samples stay in sight.
+- **Steps without an end** (`csv-open-ends.ts`): in a table with a start and an end, a step still running
+  (or a moment only) has no end and was left out of the log. It stands at its start now, after the steps
+  that end at that moment, its duration unknown rather than zero; a note counts them.
+- **Usual order for XES** (`xesInUsualOrder`): LM-C89's click for steps of one day, for XES logs with days
+  only (400 permits: 21 variants, 1 in their usual order).
+- **Step Functions and Argo** (`json-runs.ts`): a case is a run and a step a state or task with its start;
+  the kinds of event were the steps, or a run was one event with hundreds of columns. Gerrit's JSON opens
+  behind the `)]}'` it begins with.
+- **"Step 1, Step 2, Step 3" without dates** is read as steps in order. **Titles above a table** no longer
+  hide the header of a semicolon table with "4.902,96 €" in it, nor that of a board under a title.
+- **Guesses**: dates past 2100 that differ are real (MIMIC's admissions had no dates at all), one that comes
+  back again and again still stands for none; a row that is one stay in a place is an event; a step column
+  most rows leave empty loses to a filled one; the approver goes before the approver's role.
+
+Tests: `usability-lmc90.test.ts`. The guesses of 245 sample tables were compared before and after: only those
+of this round changed, apart from one onboarding list that opens by its date columns either way. CSV downloads
+of the snapshots (all rows, only the changes, only P1), the board and the hospital's transfers hold the same
+rows as counted with pandas. No C++ change, so no native tests and no fixture replay.
+
+LM-C91 ideas: a snapshot's last state does not say how long it lasted, though the file shows until when it was
+there; reading JSON cells takes 12 s for 500,000 rows; a table of runs alone opens with its branches as cases;
+views in SQL dumps; bupaR logs still need the click on "Count each step once".
+
 Round LM-C89, the import/filter/statistics/export line after LM-C88: 18 exports no round had tried (a
 Purview audit log, UiPath's robots, Okta, PagerDuty, Kibana, a carrier's tracking list, Business Central,
 WooCommerce, Freshdesk, FHIR, Toggl, permits by day, commits, runs and jobs of a build server, a repair

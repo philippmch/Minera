@@ -19,6 +19,8 @@ import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
 import { fileWithoutPadding } from "./csv-padded";
 import { keepRowOrder } from "./csv-row-order";
 import { keepNumberedSteps } from "./csv-numbered-steps";
+import { keepStepsAcross } from "./csv-across";
+import { keepOpenEnds } from "./csv-open-ends";
 import { keepJsonCells } from "./csv-json-cells";
 import { keepStepTexts } from "./csv-step-texts";
 import { keepMended } from "./csv-mended";
@@ -367,6 +369,8 @@ const readXml = async (file: File, signal?: AbortSignal) => inSlices(xmlDocument
 
 /** The file to open in place of `file`: converted when its extension (or an OCEL CSV header) needs it, otherwise itself. */
 export async function openableLogFile(file: File, signal?: AbortSignal): Promise<File> {
+  // Round LM-C90: Gerrit's answers begin with a line that keeps web pages from reading them.
+  if (/\.json$/i.test(file.name) && await file.slice(0, 4).text() === ")]}'") file = new File([file.slice(4)], file.name, { type: file.type, lastModified: file.lastModified });
   const opened = await convertedLogFile(file, signal);
   // Round LM-C83: names and cells with blanks around them, in a sheet as in a text.
   if (!/\.(csv|tsv|txt)$/i.test(opened.name) || programLogNote(opened) || hl7Note(opened) || /^\uFEFF?\s*</.test(await opened.slice(0, 1 << 10).text())) return opened;
@@ -576,8 +580,14 @@ export function keepSourceNotes(from: File, to: File): File {
   if (sheets) workbookNotes.set(to, sheets);
   keepJsonTableNote(from, to);
   keepNumberedSteps(from, to);
+  keepStepsAcross(from, to);
+  keepOpenEnds(from, to);
   keepJsonCells(from, to);
   keepStepTexts(from, to);
+  // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
+  keepFilledDown(from, to);
+  keepReadAmounts(from, to);
+  keepMended(from, to);
   return to;
 }
 
@@ -598,6 +608,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepRowOrder(from, to);
   // Round LM-C82: and the numbered steps read as rows.
   keepNumberedSteps(from, to);
+  keepStepsAcross(from, to);
+  keepOpenEnds(from, to);
   keepJsonCells(from, to);
   keepStepTexts(from, to);
   // Round LM-C86: and the separators read as part of a text.

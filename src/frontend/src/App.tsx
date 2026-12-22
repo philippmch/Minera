@@ -5,6 +5,8 @@ import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
+import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
+import {openEndsText} from "./csv-open-ends";
 import {fileWithRepeatedColumnsJoined, type RepeatedColumn} from "./csv-repeated";
 import { describeFilters } from "./filter-summary";
 import { mergeLookalikes, mergeLookalikeValues, renameShownStep, renameShownValue, type LookalikeSteps } from "./step-names";
@@ -188,10 +190,13 @@ import { fileWithIdsAlike } from "./csv-id-spellings";
 import { WrongColumnsNotice } from "./components/WrongColumnsNotice";
 import { UsualOrderNotice } from "./components/UsualOrderNotice";
 import { fileInUsualOrder } from "./csv-usual-order";
+import { SnapshotsNotice } from "./components/SnapshotsNotice";
+import { ReadingNotes } from "./components/ReadingNotes";
+import { fileWithChangesOnly } from "./csv-snapshots";
 import { DoubledRowsNotice } from "./components/DoubledRowsNotice";
 import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileOldestFirst } from "./csv-newest-first";
-import { xesStepWordsText, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
+import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
 import { fileWithStepMarks, fileWithStepsTogether, keepStepsTogether, lifecycleWords, stepsReadTogether } from "./csv-step-marks";
 import {
@@ -255,6 +260,8 @@ import {
 import { dataClock, logSpan, type LogClock } from "./log-clock";
 
 /** The choices a file's steps were put together with, as the column picker starts from them. */
+/** How `sampleNotice` begins. */
+const SAMPLED_NOTE = /^This is (part of|the most recent part of|a sample)/;
 const madeColumns = (made: Omit<JoinedFileChoice, "file" | "roles">) => ({initialJoin: made.join, initialSteps: made.steps, initialStepBy: made.stepBy, initialStepsApart: made.stepsApart, initialTook: made.took ?? null, initialStatuses: made.statuses?.columns});
 /** The file opened at the part of it chosen in the one before, or null where it has no such part. */
 /** Round LM-C79: the file a log's steps were read together from, to keep beside it. */
@@ -816,7 +823,9 @@ export default function App() {
         if (!accepts()) return;
       }
       // Round LM-C82: "Step 1, Date 1, Step 2, Date 2" on one row are events of their own.
-      const steps = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithNumberedSteps(file, sample, file.size > 1 << 16);
+      const steps = sample === null || miningOptions?.miningInputFormat === "table" ? null : await fileWithNumberedSteps(file, sample, file.size > 1 << 16)
+        // Round LM-C90: a column for each day or week, a whole way in one cell, a case in each column.
+        ?? await fileWithStepsDown(file, sample, file.size > 1 << 16);
       if (!accepts()) return;
       if (steps) {
         file = opened = keepLeftOutColumns(file, steps);
@@ -1186,16 +1195,18 @@ export default function App() {
   // one with its start beside it: the map counts it once, and Timing still knows how long it takes.
   const canReadTogether = source?.picked && !source.sample && isDelimitedTextName(source.file.name);
   const canReadXesTogether = source?.picked && !source.sample && !source.narrowed && !source.xesActivityAttribute && /\.xes(\.gz)?$/i.test(source.file.name);
+  const readXesRewritten = async (rewrite: (file: File, apart: File) => Promise<File>) => {
+    const open = source, tab = shownTab;
+    if (!open?.picked) return;
+    const file = keepLeftOutColumns(open.file, await rewrite(open.file, open.picked));
+    if (liveSource.current !== open.source_id) return;
+    loadFile(file, undefined, open.xesOptions, open.openOptions);
+    reopenTab.current = tab;
+  };
   const readStepsTogether = async (steps?: ReadonlyMap<string, readonly [string, string]>) => {
     const open = source, tab = shownTab;
     if (!open?.picked) return;
-    if (steps && canReadXesTogether) {
-      const file = keepLeftOutColumns(open.file, await xesWithStepsTogether(open.file, steps, open.picked));
-      if (liveSource.current !== open.source_id) return;
-      loadFile(file, undefined, open.xesOptions, open.openOptions);
-      reopenTab.current = tab;
-      return;
-    }
+    if (steps && canReadXesTogether) { await readXesRewritten((file, apart) => xesWithStepsTogether(file, steps, apart)); return; }
     const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options);
     const {caseColumn: id, activityColumn: step, timestampColumn: time, lifecycleColumn: lifecycle, resourceColumn} = roles;
     if (!id || !step || !time || (!steps && !lifecycle)) return;
@@ -2057,33 +2068,49 @@ export default function App() {
       )}
       {source && !mining && stepsState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStepsNotice state={stepsState} timing={shownTab === "timing"} lifecycles={source.lifecycles} onApply={applyStepFilters} />}
       {source && !mining && statusState && ["log", "dfg", "model", "conformance", "behavior", "timing"].includes(shownTab) && <LifecycleStatusNotice state={statusState} lifecycles={source.lifecycles} activities={statusState === "merged" && data ? data.activities.map(a => a.name) : source.activities} onApply={applyStatusNames} />}
-      {source && !mining && shownTab === "log" && leftOutColumns(source.file).length > 0 && (
-        <div className="lifecycle-steps-notice" role="status">
-          <p>
-            Left out of this Parquet file: {leftOutColumns(source.file).join(", ")}. These columns hold records or lists inside
-            lists or maps, which have no one value per event; save them as text columns to keep them.
-          </p>
-        </div>
-      )}
-      {source && !mining && shownTab === "log" && <TextEncodingNotice file={source.file} onOpen={file => loadFile(file)} />}
-      {source && !mining && shownTab === "log" && mendedNote(source.file) && (
-        <div className="lifecycle-steps-notice" role="status"><p>{mendedText(mendedNote(source.file)!)}</p></div>
-      )}
-      {source && !mining && shownTab === "log" && readAmounts(source.file).length > 0 && (
-        <div className="lifecycle-steps-notice" role="status"><p>{amountsText(readAmounts(source.file))}</p></div>
-      )}
-      {source && !mining && shownTab === "log" && filledDownColumns(source.file).length > 0 && (
-        <div className="lifecycle-steps-notice" role="status"><p>{filledDownText(filledDownColumns(source.file))}</p></div>
-      )}
-      {source && !mining && shownTab === "log" && jsonCellsText(source.file) && (
-        <div className="lifecycle-steps-notice" role="status"><p>{jsonCellsText(source.file)}</p></div>
-      )}
-      {source && !mining && shownTab === "log" && stepTexts(source.file) && source.options?.activityColumn === stepTexts(source.file)!.column && (
-        <div className="lifecycle-steps-notice" role="status"><p>{stepTextsText(source.file)}</p></div>
-      )}
-      {source && !mining && shownTab === "log" && numberedStepsText(source.file) && (
-        <div className="lifecycle-steps-notice" role="status"><p>{numberedStepsText(source.file)}</p></div>
-      )}
+      {source && !mining && shownTab === "log" && <ReadingNotes key={`notes${cacheGeneration.current}`}>
+        {leftOutColumns(source.file).length > 0 && (
+          <div className="lifecycle-steps-notice" role="status">
+            <p>
+              Left out of this Parquet file: {leftOutColumns(source.file).join(", ")}. These columns hold records or lists inside
+              lists or maps, which have no one value per event; save them as text columns to keep them.
+            </p>
+          </div>
+        )}
+        <TextEncodingNotice file={source.file} onOpen={file => loadFile(file)} />
+        {mendedNote(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{mendedText(mendedNote(source.file)!)}</p></div>
+        )}
+        {readAmounts(source.file).length > 0 && (
+          <div className="lifecycle-steps-notice" role="status"><p>{amountsText(readAmounts(source.file))}</p></div>
+        )}
+        {filledDownColumns(source.file).length > 0 && (
+          <div className="lifecycle-steps-notice" role="status"><p>{filledDownText(filledDownColumns(source.file))}</p></div>
+        )}
+        {jsonCellsText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{jsonCellsText(source.file)}</p></div>
+        )}
+        {stepTexts(source.file) && source.options?.activityColumn === stepTexts(source.file)!.column && (
+          <div className="lifecycle-steps-notice" role="status"><p>{stepTextsText(source.file)}</p></div>
+        )}
+        {numberedStepsText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{numberedStepsText(source.file)}</p></div>
+        )}
+        {openEndsText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{openEndsText(source.file)}</p></div>
+        )}
+        {stepsAcrossText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{stepsAcrossText(source.file)}</p></div>
+        )}
+        {hl7Note(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{hl7NoteText(hl7Note(source.file)!)}</p></div>}
+        {xesStepWordsText(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{xesStepWordsText(source.file)}</p></div>}
+        {source.reopened && source.made?.filter(note => note !== stepsReadTogether(source.picked)?.text && !SAMPLED_NOTE.test(note)).map(note => (
+          // Round LM-C75: the notes on a log joined, sampled or narrowed before a reload (or in the analysis opened).
+          <div key={note} className="lifecycle-steps-notice made-log-notice" role="status"><p>{note}</p></div>
+        ))}
+      </ReadingNotes>}
+      {/* That it is not the whole log stays in view. */}
+      {source && !mining && shownTab === "log" && source.reopened && source.made?.filter(note => SAMPLED_NOTE.test(note)).map(note => <div key={note} className="lifecycle-steps-notice made-log-notice" role="status"><p>{note}</p></div>)}
       {source && !mining && hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "timing", "compare", "dotted", "report", "batches"].includes(shownTab) && (
         <div className="lifecycle-steps-notice" role="status"><p>{rowOrderText(source.file)}</p></div>
       )}
@@ -2114,7 +2141,6 @@ export default function App() {
           </div>
         );
       })()}
-      {source && !mining && shownTab === "log" && hl7Note(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{hl7NoteText(hl7Note(source.file)!)}</p></div>}
       {source && !mining && shownTab === "log" && jsonTableNote(source.file) && (
         // Round LM-C28: where in a JSON file the events were, and its other lists of records.
         <div className="lifecycle-steps-notice json-table-notice" role="status">
@@ -2172,10 +2198,6 @@ export default function App() {
           {ownColumnsChoice && !ownColumnsChoice.error && ownColumnsChoice.whole === source.narrowed.whole && ownColumnsChooser(ownColumnsChoice)}
         </div>
       )}
-      {source && !mining && shownTab === "log" && source.reopened && source.made?.filter(note => note !== stepsReadTogether(source.picked)?.text).map(note => (
-        // Round LM-C75: the notes on a log joined, sampled or narrowed before a reload (or in the analysis opened).
-        <div key={note} className="lifecycle-steps-notice made-log-notice" role="status"><p>{note}</p></div>
-      ))}
       {source && !mining && shownTab === "log" && source.sample && (
         <div className="lifecycle-steps-notice" role="status"><p>{sampleNotice(source.sample)}</p></div>
       )}
@@ -2189,7 +2211,6 @@ export default function App() {
         onChooseKept={!source.narrowed && !source.combined?.lookups?.added.length ? () => setOwnColumnsChoice({whole: source.file, delimiter: source.delimiter ?? ",", xesActivityAttribute: source.xesActivityAttribute, xesOptions: source.xesOptions, options: sourceImportOptions(source.options ?? {})}) : undefined} />}
       {/* Round LM-C32: the columns of a wide table that opened, chosen (it opens and filters faster with fewer). */}
       {source && !mining && shownTab === "log" && ownColumnsChoice && !ownColumnsChoice.error && !source.narrowed && !source.combined?.lookups?.added.length && ownColumnsChoice.whole === source.file && ownColumnsChooser(ownColumnsChoice)}
-      {source && !mining && shownTab === "log" && xesStepWordsText(source.file) && <div className="lifecycle-steps-notice" role="status"><p>{xesStepWordsText(source.file)}</p></div>}
       {source && !mining && shownTab === "log" && stepsReadTogether(source.picked) && (
         <StepsApartNotice text={stepsReadTogether(source.picked)!.text} back={stepsReadTogether(source.picked)!.back} onApart={() => loadFile(stepsReadTogether(source.picked)!.apart)} />
       )}
@@ -2205,8 +2226,11 @@ export default function App() {
       {source && !mining && !filtersActive && canReadTogether && ["log", "dfg"].includes(shownTab) && (
         <DoubledRowsNotice key={`rows${cacheGeneration.current}`} data={data} file={source.file} onApply={() => { void readRewritten((file, _delimiter, _column, apart) => fileWithRowsOnce(file, apart)); }} />
       )}
-      {source && !mining && !filtersActive && canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg"].includes(shownTab) && (
-        <UsualOrderNotice key={`order${cacheGeneration.current}`} data={data} onApply={() => { void readRewritten((file, delimiter, column, apart, roles) => fileInUsualOrder(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />
+      {source && !mining && !filtersActive && canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) && ["log", "dfg", "timing"].includes(shownTab) && (
+        <SnapshotsNotice key={`states${cacheGeneration.current}`} data={data} step={logColumnRoles(sourceHeader ?? [], source.options).activityColumn} onApply={() => { void readRewritten((file, delimiter, column, apart, roles) => fileWithChangesOnly(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />
+      )}
+      {source && !mining && !filtersActive && (canReadTogether && !hasNoTimes(source.file, source.options?.timestampColumn) || canReadXesTogether) && ["log", "dfg"].includes(shownTab) && (
+        <UsualOrderNotice key={`order${cacheGeneration.current}`} data={data} onApply={() => { if (canReadXesTogether) void readXesRewritten(xesInUsualOrder); else void readRewritten((file, delimiter, column, apart, roles) => fileInUsualOrder(file, delimiter, {id: column, step: roles.activityColumn ?? "", time: roles.timestampColumn ?? ""}, apart)); }} />
       )}
       {source && !mining && ["log", "dotted", "dfg", "timing"].includes(shownTab) && <TextTimesNotice key={cacheGeneration.current} data={data} column={source.options?.timestampColumn} onChooseColumns={source.picked && !source.sample ? () => chooseColumnsAgain({}) : undefined} onOpen={(file, columns) => { loadFile(file, undefined, columns); reopenTab.current = shownTab; }} />}
       {exactInspection&&<details className="exact-result"><summary>Latest complete exact native result and request</summary><ExactFilterInspection run={exactInspection}/></details>}

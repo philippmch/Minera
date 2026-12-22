@@ -60,7 +60,7 @@ export function OpenCasesNote({ open, timeText, duration, onFilter, busy = false
         {open.end && <Side side={open.end} end when={`${timeText(open.end.at)}`} />}
         {open.end && open.start && " "}
         {open.start && <Side side={open.start} end={false} when={`${timeText(open.start.at)}`} />}
-        {open.median !== null && open.othersMedian !== null && open.allMedian !== null && <>
+        {open.median !== null && open.othersMedian !== null && open.allMedian !== null && open.median + open.othersMedian > 0 && <>
           {" "}Within the log {one ? "it runs" : `these ${count} cases (${percent}) run typically`} <strong>{shown(open.median)}</strong>, the other cases {shown(open.othersMedian)}
           {shown(open.allMedian) === shown(open.othersMedian)
             ? `; the median case duration is ${shown(open.allMedian)} with or without ${one ? "it" : "them"}.`
@@ -109,7 +109,8 @@ export function StoppedCasesNote({ stopped, duration, onFilter, busy = false }: 
   const more = stopped.steps.length - steps.length;
   const usual = stopped.usual.slice(0, 3).map((name) => `“${name}”`).join(", ") + (stopped.usual.length > 3 ? ` and ${stopped.usual.length - 3} more` : "");
   const text = STOPPED_CASES_TEXT;
-  const durations = stopped.median !== null && stopped.finishedMedian !== null && stopped.finished > 0;
+  // Round LM-C90: a case's steps all at one time (a path in one cell beside when it began) say nothing about how long it ran.
+  const durations = stopped.median !== null && stopped.finishedMedian !== null && stopped.finished > 0 && stopped.median + stopped.finishedMedian > 0;
   // The median case duration with and without them, said when it moves by 5 % or more.
   const changes = stopped.allMedian !== null && stopped.othersMedian !== null && shown(stopped.allMedian) !== shown(stopped.othersMedian)
     && Math.abs(stopped.othersMedian - stopped.allMedian) >= 0.05 * Math.max(stopped.othersMedian, stopped.allMedian);

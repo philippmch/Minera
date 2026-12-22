@@ -12,6 +12,7 @@ import { guessCsvRoles } from "./csv-column-guess";
 import { sampledXesFile } from "./log-sample";
 import { LOOKUP_LIMIT, headedTable, joinedTableFile, markOwnColumns, namesTheKey, lookupInfo, lookupModeOf, lookupNoticeText, lookupOpen, planLookups, readTable, tableSample, type LookupInfo, type LookupOpen, type LookupPlan, type ParsedTable } from "./lookup-join";
 import { fileWithNumberedSteps, keepNumberedSteps } from "./csv-numbered-steps";
+import { fileWithStepsDown, keepStepsAcross } from "./csv-across";
 import { fileWithFilledDown, filledDownColumns, keepFilledDown } from "./csv-filled-down";
 import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
@@ -109,7 +110,7 @@ async function filledTable(file: File, signal?: AbortSignal): Promise<File> {
   const faults = tableFaults(headed.name, start, headed.size > 1 << 16), mended = faults && await mendedTable(headed, faults, signal);
   if (mended) { headed = mended; start = await headed.slice(0, 1 << 16).text(); }
   // Round LM-C82: numbered steps too: a file whose cases had more of them has more columns than the others.
-  const read = await fileWithNumberedSteps(headed, start, headed.size > 1 << 16) ?? await fileWithFilledDown(headed, start, headed.size > 1 << 16);
+  const read = await fileWithNumberedSteps(headed, start, headed.size > 1 << 16) ?? await fileWithStepsDown(headed, start, headed.size > 1 << 16) ?? await fileWithFilledDown(headed, start, headed.size > 1 << 16);
   if (read && mended) keepMended(mended, read);
   return read ?? mended ?? numbered ?? file;
 }
@@ -177,7 +178,7 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
     if (mode) return fallbackLog(mode, signal);
     const log = await combinedTables(ordered, opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
     if (filled) keepFilledDown(filled, log);
-    for (const file of opened) keepNumberedSteps(file, log);
+    for (const file of opened) { keepNumberedSteps(file, log); keepStepsAcross(file, log); }
     return noted(log);
   }
   if (opened.every(file => isXes(file.name))) return combinedXes(ordered, opened, name, signal);

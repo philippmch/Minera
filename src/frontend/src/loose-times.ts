@@ -38,7 +38,7 @@ const WEEKDAY_OF = new Map(WEEKDAY_STARTS.flatMap((starts, index) => starts.map(
 const fold = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const months = new Map<string, number>();
 /** The month a name or its first letters stand for; 0 for another word. */
-function monthOf(name: string): number {
+export function monthOf(name: string): number {
   const word = fold(name);
   let month = months.get(word);
   if (month === undefined) {

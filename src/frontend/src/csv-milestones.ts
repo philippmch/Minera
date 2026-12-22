@@ -32,6 +32,8 @@ export interface MilestoneDate {
   step: boolean;
   why?: "plan" | "last" | "system" | "notes" | "birth" | "same" | "other" | "empty";
   as?: string;
+  /** Round LM-C90: its dates lie past 2100 and are real ones all the same (hospital data moved in time). */
+  far?: boolean;
   /** Round LM-C61: the column holds dated entries ("date;author;text", Jira's comments), each of them a step. */
   notes?: boolean;
   /** Round LM-C71: the column holds times of day ("08:04"), on the day this other column names. */
@@ -131,11 +133,12 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
       return;
     }
     if (areDates(values)) {
-      const filled = values.filter((value) => !isFillerDate(value)).length;
+      // Round LM-C90: a date that stands for none is the same one over and over; hospital data moved into the next century (MIMIC) is not.
+      const later = values.filter((value) => isFillerDate(value)), far = new Set(later).size > Math.max(3, later.length * 0.3), filled = values.length - (far ? 0 : later.length);
       if (filled < values.length && !why) fillers = true;
       if (!why && filled >= rows.length * 0.2) common++;
       const none = why ?? (filled ? undefined : "empty" as const);
-      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}) });
+      dates.push({ name, filled, step: !none, ...(none ? { why: none } : {}), ...(far ? { far } : {}) });
       return;
     }
     if (areDatedNotes(values)) { dates.push({ name, filled: values.length, step: false, why: "notes", notes: true, ...(areWorkNotes(values) ? { work: true } : {}) }); return; }
@@ -287,6 +290,11 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const repeating = ids.find((id) => !id.unique && !(own && (id.distinct === 1 || /^(?!case\b)[^\s.]+\.[^\s]/i.test(id.name))) && runs(id.name) >= (id.filled - id.distinct) * 0.5);
   // Round LM-C62: unless each case keeps its dates through its rows: an order's lines, one row an article (Shopify's
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
+  // Round LM-C90: rows that each hold one stay in a place ("careunit, intime, outtime" of a hospital's transfers) are the
+  // events of whoever comes back in them, though each has an id of its own.
+  const spans = dates.filter((date) => date.step).map((date) => plain(date.name.trim()));
+  if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => PLACE_NAME.test(plain(name)))
+    && ids.some((id) => !id.unique && id.filled >= rows.length * 0.95 && id.filled >= id.distinct * 1.5)) return null;
   if (repeating) return common >= 2 && oneDateEach(names, rows, repeating.name, dates) ? { caseColumn: repeating.name, dates, dayFirst, lines: true, ...filler } : null;
   // The case column named as such ("Case ID", "Order ID") must not repeat: an event log sorted by time has an event's
   // own id beside its case's.
@@ -297,6 +305,9 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
 }
+
+const SPAN_BEGIN = /^(in|start|begin|from|entry|enter|arrival|beginn|von)[ _]?(time|date|datetime|at|zeit|datum)?$/, SPAN_END = /^(out|end|stop|to|exit|leave|departure|ende|bis)[ _]?(time|date|datetime|at|zeit|datum)?$/;
+const PLACE_NAME = /unit|ward|station|location|department|room|activity|event|step|stage|status/;
 
 const TITLE_NAME = /^(name|title|subject|page|item|deal|project|task|(task|project|item|deal|page|card|issue|ticket)[ _]?(name|title)|titel|betreff|aufgabe|projekt|vorgang|bezeichnung|nom|titre|sujet|nombre|asunto|naam|onderwerp)$/i;
 /** Round LM-C80: a table without any id (Notion's export begins with "Name") goes by its titles, where each row has its own. */
@@ -325,7 +336,7 @@ function stepStem(name: string): string {
 export function stepNameOf(name: string): string {
   // Round LM-C62: "Created At (UTC)" and "Paid at" (GitLab, Shopify) read as "Created" and "Paid".
   // Round LM-C83: and what was done without the word that it is a date ("Approved Date", Salesforce's "Closed Date"); "Ship Date" stays.
-  const trimmed = zoneless(name).replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
+  const trimmed = zoneless(name).replace(/(\S)\s+at$/i, "$1").replace(/^(.*?(?:\p{L}{3,}ed|paid|sent|won|lost))\s+(?:date|time|datetime|timestamp|on)$/iu, "$1");
   if (/\s/.test(trimmed) || !/[_a-z]/.test(trimmed)) return trimmed;
   if (!/_|[a-z][A-Z]/.test(trimmed) && trimmed !== trimmed.toLowerCase()) return trimmed;
   const stem = stepStem(trimmed);
@@ -339,7 +350,9 @@ export function stepNameOf(name: string): string {
  */
 export function stepNames(steps: readonly string[], pairs: readonly StepPair[] = stepPairs(steps)): string[] {
   const pairOf = new Map(pairs.flatMap((pair) => [[pair.start, pair], [pair.end, pair]]));
-  const named = steps.map((step) => pairOf.get(step)?.name ?? stageStepName(step, steps) ?? stepNameOf(step));
+  // Round LM-C90: Pipedrive writes what each column belongs to ahead of its name ("Deal - Won time", "Deal - Lost time").
+  const lead = /^\p{L}[\p{L} ]* - (?=\S)/u.exec(steps[0] ?? "")?.[0], own = lead && steps.length > 1 && steps.every((step) => step.startsWith(lead)) ? lead.length : 0;
+  const named = steps.map((step) => pairOf.get(step)?.name ?? stageStepName(step, steps) ?? stepNameOf(step.slice(own)));
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;
@@ -440,6 +453,8 @@ export interface MilestonePlan {
   startName?: string;
   /** Round LM-C71: of steps with a time of day only, the column of their day, in the order of `steps`. */
   days?: Array<string | null>;
+  /** Round LM-C90: the step columns whose dates past 2100 are real ones. */
+  far?: string[];
   /** And where the case is an id and its day, the day's column and the new column of the two. */
   caseDay?: string;
   caseName?: string;
@@ -478,6 +493,7 @@ export function milestonePlan(names: readonly string[], columns: MilestoneColumn
   const texts = noted ? { textName: freeName([...names.filter((name) => !ordered.includes(name)), stepName, timeName], ["Entry text", "Step text"]) } : {};
   return { caseColumn, steps: ordered, dayFirst: columns.dayFirst, stepName, timeName, names: stepNames(ordered, pairs), ...own, ...starts, ...texts,
     ...(ordered.some((step) => dayOfStep(columns, step)) ? { days: ordered.map((step) => dayOfStep(columns, step)) } : {}),
+    ...(columns.dates.some((date) => date.far && ordered.includes(date.name)) ? { far: ordered.filter((step) => columns.dates.some((date) => date.far && date.name === step)) } : {}),
     ...(columns.caseDay && caseColumn === columns.caseColumn ? { caseDay: columns.caseDay, caseName: freeName([...names, stepName, timeName], ["Case", "Case ID"]) } : {}) };
 }
 
@@ -510,7 +526,8 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
   const dayAt = plan.days?.map((name) => name === null ? -1 : header.indexOf(name)), caseDayAt = plan.caseDay ? header.indexOf(plan.caseDay) : -1;
   const lines = [[...kept.map((index) => header[index]), ...(plan.caseName ? [plan.caseName] : []), plan.stepName, plan.timeName, ...(plan.startName ? [plan.startName] : []), ...(byAt ? [plan.resourceName!] : []), ...(plan.textName ? [plan.textName] : [])].map((value) => cell(value, delimiter)).join(delimiter)];
   const named = plan.names ?? plan.steps;
-  const dateIn = (value: string | undefined) => { const text = (value ?? "").trim(); return text && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
+  const farAt = new Set(plan.far?.map((name) => header.indexOf(name)));
+  const dateIn = (value: string | undefined, column: number) => { const text = (value ?? "").trim(); return text && !farAt.has(column) && isFillerDate(text, plan.dayFirst) ? "" : dashedDate(text) ?? text; };
   for (let index = 1; index < records.length; index += 1) {
     const values = csvHeaderNames(records[index], delimiter);
     if (values.length === 1 && values[0].trim() === "") continue;
@@ -540,11 +557,11 @@ export function withMilestoneSteps(text: string, delimiter: string, plan: Milest
     }
     const filled = stepAt.flatMap((column, order): Array<{ order: number; text: string; note?: DatedNote; start?: string }> => {
       if (startOrders.has(order)) return [];
-      const text = dateIn(values[column]);
+      const text = dateIn(values[column], column);
       const begun = startOf.get(order);
       if (begun !== undefined) {
         // A step started and not ended yet stands at its start, its duration not known.
-        const start = dateIn(values[begun]);
+        const start = dateIn(values[begun], begun);
         return text === "" ? start === "" ? [] : [{ order, text: start }] : [{ order, text, ...(start ? { start } : {}) }];
       }
       if (text === "") return [];

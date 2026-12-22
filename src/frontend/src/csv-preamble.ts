@@ -5,6 +5,7 @@
 // unnamed columns and the log could not open. The lines above the header are
 // found here and left out before the log is opened.
 import {csvHeaderNames, csvRecords} from "./app-logic";
+import {namesPeriods} from "./csv-across";
 import {looksLikeDate} from "./csv-column-guess";
 
 const DELIMITERS = [",", ";", "\t", "|"] as const;
@@ -43,19 +44,23 @@ export function csvPreambleRecords(records: readonly string[]): {count: number; 
     const below = records.slice(1, 21).map(record => csvHeaderNames(record, delimiter).length);
     if (below.filter(length => length === first.length).length >= below.length * 0.8) return {count: 0, delimiter};
   }
+  // Round LM-C90: under each delimiter, the one that shows the most columns: the commas of "4.902,96 €" made two of every
+  // row of a semicolon table, its header line none.
+  let best = {count: 0, delimiter: ",", width: 0};
   for (const delimiter of DELIMITERS) {
     const cells = records.slice(0, 41).map(record => csvHeaderNames(record, delimiter));
     for (let i = 1; i <= Math.min(20, cells.length - 2); i += 1) {
       const header = cells[i], width = filled(header);
       if (width < 2 || width < header.length * 0.8) continue;
       if (cells.slice(0, i).some(row => filled(row) * 2 > width)) break;
-      const data = cells.slice(i + 1, i + 21);
-      const shaped = data.filter(row => row.length === header.length && filled(row) * 2 >= width).length;
-      if (shaped >= Math.max(1, data.length * 0.8)) return {count: i, delimiter};
-      break;
+      const data = cells.slice(i + 1, i + 21), board = namesPeriods(header);
+      const shaped = data.filter(row => row.length === header.length && (filled(row) * 2 >= width || board && filled(row) > 1)).length;
+      if (shaped >= Math.max(1, data.length * 0.8)) { if (width > best.width) best = {count: i, delimiter, width}; break; }
+      // Two cells of a title ("Stand:", "30.06.2025") are no header; the names may stand below them.
+      if (width > 2) break;
     }
   }
-  return {count: 0, delimiter: ","};
+  return {count: best.count, delimiter: best.delimiter};
 }
 
 // Round LM-C6: sheets saved as CSV often carry two header rows, group titles
@@ -124,7 +129,7 @@ export function rowsUnderHeader(rows: readonly string[][]): string[][] | null {
   const {count} = csvPreambleRecords(records), grouped = csvGroupHeader(records, count);
   if (grouped) return [grouped.names, ...rows.slice(count + 2)];
   // "From", "2023" of a cover sheet names no columns.
-  return count && !rows[count].some(cell => NUMBER_LIKE.test(cell) || looksLikeDate(cell)) ? rows.slice(count) : null;
+  return count && (namesPeriods(rows[count]) || !rows[count].some(cell => NUMBER_LIKE.test(cell) || looksLikeDate(cell))) ? rows.slice(count) : null;
 }
 
 /**
