@@ -20045,6 +20045,10 @@ Tests: `minera_core_tests` (`final_marking_reachability_reduces_block_structured
 
 ## Review AC2: packed model-footprint exploration (2026-11-09)
 
+(Since round MO the Inductive and POWL stages read the relation from the tree
+or the POWL model instead, without a budget; the Alpha and Heuristics stages
+and models given as nets explore as described here.)
+
 The "<model> net: footprints" stages of `/api/mine` (and every other
 `check_footprints` caller) explore the net's markings breadth-first up to
 `kFootprintCap` (200,000) expansions. On a random 500-case CSV with 25

@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { type MineraExport, numberFormat } from "../types";
-import { buildEfgMatrix } from "../eventually-follows";
+import { buildEfgMatrix, EFG_STEP, efgShown } from "../eventually-follows";
 
 // An activity's name on a matrix axis; a long one is cut, its full name stays
 // in the tooltips. Round LM-C77: a column's name wraps instead of being cut at
@@ -22,6 +22,8 @@ export function EventuallyFollows({ data }: { data: MineraExport }) {
     () => buildEfgMatrix(data.activities, edges ?? []),
     [data.activities, edges],
   );
+  const [limit, setLimit] = useState(EFG_STEP);
+  const shown = efgShown(matrix.order, limit), left = matrix.order.length - shown.length;
 
   if (data.eventually_follows_error) {
     return (
@@ -64,7 +66,7 @@ export function EventuallyFollows({ data }: { data: MineraExport }) {
           <thead>
             <tr>
               <th className="efg-corner">from ╲ to</th>
-              {matrix.order.map((id) => (
+              {shown.map((id) => (
                 <th key={id} title={data.activities[id].name}>
                   {short(data.activities[id].name)}
                 </th>
@@ -72,12 +74,12 @@ export function EventuallyFollows({ data }: { data: MineraExport }) {
             </tr>
           </thead>
           <tbody>
-            {matrix.order.map((rowId, row) => (
+            {shown.map((rowId, row) => (
               <tr key={rowId}>
                 <th title={data.activities[rowId].name}>
                   {short(data.activities[rowId].name)}
                 </th>
-                {matrix.order.map((colId, col) => {
+                {shown.map((colId, col) => {
                   const count = matrix.counts[row][col];
                   return (
                     <td
@@ -101,6 +103,14 @@ export function EventuallyFollows({ data }: { data: MineraExport }) {
           </tbody>
         </table>
       </div>
+      {left > 0 && (
+        <p className="efg-more">
+          The {numberFormat.format(shown.length)} most frequent of {numberFormat.format(matrix.order.length)} activities.{" "}
+          <button type="button" className="btn-ghost" onClick={() => setLimit(shown.length + EFG_STEP)}>
+            Show {numberFormat.format(Math.min(left, EFG_STEP))} more
+          </button>
+        </p>
+      )}
     </section>
   );
 }

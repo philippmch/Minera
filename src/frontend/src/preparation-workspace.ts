@@ -57,10 +57,10 @@ export function preparationTable(run:PreparationRun,selected=""):PreparationTabl
 export function preparationCsv(run:PreparationRun,selected=""):Blob {const table=preparationTable(run,selected);const quote=(value:unknown)=>'"'+cellText(value).replaceAll('"','""')+'"';const lines=[table.columns.map(quote).join(",")];for(let i=0;i<table.count;i++)lines.push(table.rowAt(i).map(quote).join(","));return csvBlob([lines.join("\r\n")+"\r\n"]);}
 export function preparedXes(output:PreparedOutput):Blob {if(output.xes===null)throw new Error(`XES export is unavailable: ${output.xes_error ?? "the backend returned no XES"}`);return new Blob([output.xes],{type:"application/xml"});}
 /** The output's XES: the one the run carries, or a big output's asked for again by its run's request (`output=<id>`). */
-export async function preparedXesBlob(run:Pick<PreparationRun,"request_url">,output:PreparedOutput,signal?:AbortSignal):Promise<Blob> {
+export async function preparedXesBlob(run:Pick<PreparationRun,"request_url">,output:PreparedOutput,signal?:AbortSignal,toOpen=false):Promise<Blob> {
   if(output.xes!==null||!output.xes_deferred)return preparedXes(output);
   if(!run.request_url)throw new Error("Run the preparation again to get this log.");
-  return deferredXes(`${run.request_url}&output=${encodeURIComponent(output.id)}`,signal);
+  return deferredXes(`${run.request_url}&output=${encodeURIComponent(output.id)}`,signal,toOpen);
 }
 export function attributedGraphLayout(graph:LogConversionGraph,limit=200) {const slots=new Map<string,number>();const nodes=graph.nodes.slice(0,limit).map((node,index)=>{const slot=slots.get(node.type)??0;slots.set(node.type,slot+1);return {...node,index,x:node.type==="CASE"?120:node.type==="EVENT"?460:800,y:70+slot*42};});const visible=new Map(nodes.map(node=>[node.index,node]));return {nodes,edges:graph.edges.map((edge,index)=>({...edge,index})).filter(edge=>visible.has(edge.source)&&visible.has(edge.target)).map(edge=>({...edge,from:visible.get(edge.source)!,to:visible.get(edge.target)!})),width:1000,height:Math.max(200,...[...slots.values()].map(count=>count*42+100)),totalNodes:graph.nodes.length,totalEdges:graph.edges.length};}
 

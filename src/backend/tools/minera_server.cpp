@@ -83,6 +83,7 @@
 #include "../gzip_codec.hpp"
 #include "../gzip_parallel.hpp"
 #include "../json_utf8.hpp"
+#include "../model_footprints.hpp"
 #include "footprints_diagnostics_frame.hpp"
 #include "frame_case_groups.hpp"
 #include "../dfg_legacy_objects.hpp"
@@ -3221,6 +3222,21 @@ std::shared_ptr<const std::string> kept_upload_bytes(const std::string& id) {
   // Copied: the held session may be let go while the new one is read.
   return session && session->active_source ? std::make_shared<const std::string>(session->active_source->file().bytes)
                                            : nullptr;
+}
+
+// Answers with an XES file the app opens next, and keeps it under a name.
+void respond_kept_xes(httplib::Response& response, std::string text) {
+  const auto xes = std::make_shared<const std::string>(std::move(text));
+  const auto id = next_kept_upload_id();
+  {
+    std::lock_guard<std::mutex> lock(g_session_mutex);
+    g_kept_upload = {id, xes};
+  }
+  response.set_header("X-Minera-Kept-Upload", id);
+  response.set_content_provider(xes->size(), "application/xml",
+                                [xes](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
+                                  return sink.write(xes->data() + offset, length);
+                                });
 }
 
 struct ClusteringAnalysis {
@@ -7000,12 +7016,12 @@ void handle_mine(const httplib::Request& request, httplib::Response& response) {
       if (!side_by_side) mine_progress_stage(net_name + ": footprints");
       // The model's marking exploration can take seconds; a disconnect (or a
       // cancel) stops it.
-      auto model_footprints = minera::check_footprints(
-          is_powl ? powl_log
-          : is_inductive ? inductive_log
-          : is_alpha ? alpha_log
-                     : log,
-          petri, std::vector<int>{}, cancelled);
+      // Round MO: the Inductive and POWL models' steps are read from their
+      // structure, which has no bound to stop at.
+      auto model_footprints =
+          is_powl ? minera::detail::check_footprints(powl_log, powl, petri, cancelled)
+          : is_inductive ? minera::detail::check_footprints(inductive_log, tree, petri, cancelled)
+                         : minera::check_footprints(is_alpha ? alpha_log : log, petri, std::vector<int>{}, cancelled);
       minera::ModelConformance result{std::move(id), true, std::move(token_replay),
                                       std::move(model_footprints), std::nullopt};
       minera::set_model_soundness(result, reachability);
@@ -11899,7 +11915,8 @@ minera::EventLog output_preview(const minera::EventLog& log) {
   return preview;
 }
 
-// `output=<id>`: that output's XES as the whole response. False when the
+// `output=<id>`: that output's XES as the whole response; with `keep=true` it
+// is also kept for the /api/mine that opens it (KeptUpload). False when the
 // request names no output.
 bool respond_output_xes(const httplib::Request& request, httplib::Response& response,
                         const std::vector<PreparationLogView>& outputs) {
@@ -11908,7 +11925,9 @@ bool respond_output_xes(const httplib::Request& request, httplib::Response& resp
   for (const auto& output : outputs) {
     if (output.id != id) continue;
     minera::XesExportOptions options;  // nulls omitted, as pm4py writes None/NaN
-    response.set_content(minera::serialize_xes(*output.log, options), "application/xml");
+    auto xes = minera::serialize_xes(*output.log, options);
+    if (ocel_query_bool(request, "keep", false)) respond_kept_xes(response, std::move(xes));
+    else response.set_content(std::move(xes), "application/xml");
     return true;
   }
   throw std::invalid_argument("this result has no output log named " + id);
@@ -11998,7 +12017,7 @@ void handle_log_conversion(const httplib::Request& request,
         "log_conversion_return_variants",
         "log_conversion_max_variants_to_return",
         "log_conversion_max_graph_nodes",
-        "log_conversion_max_graph_edges", "source_id", "include_source", "output"};
+        "log_conversion_max_graph_edges", "source_id", "include_source", "output", "keep"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -12654,18 +12673,7 @@ void handle_clustering_export(const httplib::Request& request,
       options.standard_keys = standard_keys_for_session(*analysis->source);
       options.utc_timestamps = options.standard_keys;  // pandas-normalized UTC clock
       if (ocel_query_bool(request, "keep", false)) {
-        // The app opens this file next: it is kept under a name (KeptUpload).
-        const auto xes = std::make_shared<const std::string>(minera::serialize_xes(selected, options));
-        const auto id = next_kept_upload_id();
-        {
-          std::lock_guard<std::mutex> lock(g_session_mutex);
-          g_kept_upload = {id, xes};
-        }
-        response.set_header("X-Minera-Kept-Upload", id);
-        response.set_content_provider(xes->size(), "application/xml",
-                                      [xes](std::size_t offset, std::size_t length, httplib::DataSink& sink) {
-                                        return sink.write(xes->data() + offset, length);
-                                      });
+        respond_kept_xes(response, minera::serialize_xes(selected, options));
       } else {
         response.set_content(minera::serialize_xes(selected, options), "application/xml");
       }
@@ -15984,7 +15992,7 @@ void handle_log_util(const httplib::Request& request,
         "variant", "train_percentage", "seed", "split_input", "prefix_length",
         "activity", "activity_key", "timestamp_key", "activities",
         "feature_min_different_values", "feature_max_different_values",
-        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output"};
+        "feature_consider_all_attributes", "feature_mandatory_attributes", "source_id", "include_source", "output", "keep"};
     for (const auto& [key, value] : request.params) {
       (void)value;
       if (!allowed.contains(key))
@@ -16258,7 +16266,7 @@ void handle_label_splitting(const httplib::Request& request,
         "label_splitting_variant", "label_splitting_activity_key",
         "label_splitting_target_key", "label_splitting_prefix_length",
         "label_splitting_suffix_length", "label_splitting_min_edge_weight",
-        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output"};
+        "label_splitting_activities_suffix", "label_splitting_target_activities", "source_id", "include_source", "output", "keep"};
     for (const auto& [key, value] : request.params) { (void)value; if (!allowed.contains(key)) throw std::invalid_argument("unknown label_splitting parameter: " + key); }
     const auto lookup = [&](std::string_view name) { const auto key = std::string(name); return request.has_param(key) ? request.get_param_value(key) : std::string{}; };
     const auto present = [&](std::string_view name) { return request.has_param(std::string(name)); };

@@ -17502,6 +17502,68 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round MO, the sixty-first usability round: logs of long cases open in seconds
+(OCEL/performance line, beside LM-C87 and LM-C88). MN's CI run 51075106251 was green on
+Linux and macOS and failed to compile on Windows (`batches.cpp`: MSVC rejects a
+function's local constant in a local class's member initializer), and so did
+LM-C87's; 1cec964 fixes it ahead of this round (green on Windows and Linux, macOS
+cancelled without a runner).
+
+- The POWL miner's cuts work on bit matrices (`powl_discovery.cpp`): the
+  relations of a sublog are measured once, "without this activity" is taken
+  from them instead of from a projected log, and the groups of a cut come from
+  components of the relation instead of from pairs. Same cuts in the same
+  order.
+- The footprints of the Inductive and POWL models are read from the tree or the
+  POWL model (`model_footprints.cpp`: the exact directly-follows relation of
+  each block) instead of by exploring the net's markings up to a budget. In
+  `/api/mine`, its re-check and `minera_export`. Where the exploration used to
+  stop at its budget the figures were wrong, not only slow: 6 cases of 300
+  steps showed a footprints fitness of 28% for models that allow every step
+  (now 100%). `/api/footprints` and models given as nets explore as before.
+- `final_marking_reachability` stops after a fixed amount of work in its linear
+  programs on every net, not only on large ones, and a fifth of what LM-C82
+  allowed: about three seconds instead of ten, or of a minute and more on a net
+  just under the old threshold. A pivot also counts the bookkeeping it does and
+  does less of it. On the real logs here the verdicts need next to none of it.
+  On the random log of 80 steps below, the verdict "not sound" is now "could
+  not be decided", which the app words as such.
+- Prepared logs (training and test, prefixes, relabelled) of over 100,000 events
+  open like a group's cases do since MN: `output=<id>&keep=true` keeps the file
+  and names it, and the app opens it by that name. The app no longer looks
+  through the text of a file the backend wrote.
+- The eventually-follows matrix under the process map shows the 50 most frequent
+  activities first and 50 more per click. With 300 different steps it was
+  90,000 cells and held the page for 3.2 s on every visit; now under 0.1 s.
+
+Measured with a build running beside both: 6 cases of 300 steps 43 -> 8.3 s,
+peak 3.7 -> 1.4 GB (POWL miner 14 -> 0.2 s); 200 cases of 64 steps in random
+order out of 80, 102 -> 6.4 s; 5 cases of 500 steps over 110 -> 17 s. BPIC 2012, 2013,
+2017 and 2019, Road Traffic, receipt, Sepsis and the travel permits 0 to 10%
+faster. The training log of Road Traffic in the app: about a second of nine.
+
+Same answers: the POWL miner on 8,000 random logs (72,418 models, variants
+included); the whole answer of `/api/mine` for the nine logs above but for the
+two models' footprints where they used to stop at their budget (300 steps,
+travel permits, BPIC 2019); the fixture replay (2,673 unchanged). Full build;
+ctest 874/874; vitest 12,136 with LM-C87 merged, then the tests of what LM-C88
+touches (it changes no C++).
+
+Checks: `minera_review_mo_tests` (the relation read from random trees and POWL
+models against the visited markings, logs of 300 steps),
+`minera_server_review_mo_tests` (a log of long cases opens with complete
+footprints, prepared logs open by name), `usability-mo.test.ts`.
+
+Next round (MP): the answer of a log with hundreds of distinct steps is large
+(64 MB for 300 steps, 143 MB for 500; Declare and its rules are half of it);
+its Alpha and Heuristics footprints still explore the net (4 s at 500 steps).
+Reading a 200 MB XES the backend itself wrote takes 3 to 4 s of the 6 to 9 an
+open of a group or training log takes. The language-model study's "Open" still
+goes through the browser. MN's other leads stand: first grouping 3.9 s, the
+anonymized release 4.5 s (172 MB answer), process cubes 1.8 s, 1.6 million
+events (CSV reading 10-13 s, temporal profile with the transition system 5.5
+s), 120 random steps above their plan.
+
 Round MN, the sixtieth usability round: very large logs open faster, and the
 cases of a group open without a detour through the browser (OCEL/performance
 line, beside LM-C83 to LM-C86). MM's CI run 51039382995 was all green.

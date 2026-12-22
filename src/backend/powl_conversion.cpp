@@ -20,17 +20,18 @@
 #include <vector>
 
 namespace minera {
-namespace {
 
-// The label of a reference FrequentTransition: "<label>\n[1,<max or ->]"
-// when it is optional (minimum 0) or self-looping (unbounded maximum).
-std::string reference_frequency_label(const PowlNode& node) {
+std::string detail::reference_frequency_label(const PowlNode& node) {
   const auto& f = node.frequency();
   const bool skippable = f.minimum == 0;
   const bool selfloop = !f.maximum.has_value();
   if (!skippable && !selfloop) return node.label();
   return node.label() + "\n[1," + (selfloop ? std::string("-") : std::to_string(*f.maximum)) + "]";
 }
+
+namespace {
+
+using detail::reference_frequency_label;
 
 constexpr std::size_t kMaxInclusiveChildren = 12;
 constexpr std::size_t kMaxInterleavingChildren = 8;

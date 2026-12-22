@@ -6,6 +6,7 @@
 #include "evaluation_internal.hpp"
 #include "petri_replay_internal.hpp"
 #include "model_decoration_internal.hpp"
+#include "model_footprints.hpp"
 #include "packed_alignment_search.hpp"
 #include "root_cause_trace_key.hpp"
 #include "root_cause_unicode.hpp"
@@ -3653,6 +3654,7 @@ struct LpWorkspace {
   std::vector<std::size_t> basis, nonzero;
   std::vector<char> negated;
   std::vector<std::uint64_t> row_support, column_support, updated;
+  std::vector<std::size_t> updated_words;
 };
 
 // Calls f(index) for each set bit of words[0, count), in ascending order.
@@ -3679,8 +3681,9 @@ inline void for_each_bit(const std::uint64_t* words, std::size_t count, F&& f) {
 // (y with y·b = objective and c - yA >= 0 within the pivoting tolerance), read
 // off the final reduced costs of the artificial columns; nothing else
 // changes.
-// With `work_left`, every pivot takes the entries it rewrites from it, and the
-// program is given up as aborted once nothing is left.
+// With `work_left`, every pivot takes the entries it rewrites and the words of
+// the supports it updates from it, and the program is given up as aborted once
+// nothing is left.
 LpResult solve_lp_sparse(const LpRows& a, std::vector<double> b,
                          const std::vector<double>& c, std::vector<double>* dual = nullptr,
                          std::uint64_t* work_left = nullptr) {
@@ -3718,6 +3721,7 @@ LpResult solve_lp_sparse(const LpRows& a, std::vector<double> b,
   row_support.assign(m * row_words, 0);
   column_support.assign(cols * column_words, 0);
   updated.assign(column_words, 0);
+  auto& updated_words = ws.updated_words;
   const auto mark = [&](std::size_t i, std::size_t j) {
     row_support[i * row_words + j / 64] |= std::uint64_t{1} << (j % 64);
     if (j < cols) column_support[j * column_words + i / 64] |= std::uint64_t{1} << (i % 64);
@@ -3771,20 +3775,27 @@ LpResult solve_lp_sparse(const LpRows& a, std::vector<double> b,
       updated[i / 64] |= std::uint64_t{1} << (i % 64);
       any = true;
     });
+    updated_words.clear();
     if (any) {
+      // A pivot of a large program often rewrites a few rows only.
+      for (std::size_t w = 0; w < column_words; ++w)
+        if (updated[w] != 0) updated_words.push_back(w);
       for (const std::size_t j : nonzero) {
         if (j == cols) continue;
         std::uint64_t* const support = &column_support[j * column_words];
-        for (std::size_t w = 0; w < column_words; ++w) support[w] |= updated[w];
+        for (const std::size_t w : updated_words) support[w] |= updated[w];
       }
-      std::fill(updated.begin(), updated.end(), 0);
+      for (const std::size_t w : updated_words) updated[w] = 0;
     }
     const double zf = z[col];
     if (std::abs(zf) > 0.0) {
       for (const std::size_t j : nonzero) z[j] -= zf * pivot_row[j];
     }
     basis[row] = col;
-    if (work_left) *work_left -= std::min<std::uint64_t>(*work_left, rows_updated * nonzero.size());
+    if (work_left)
+      *work_left -= std::min<std::uint64_t>(
+          *work_left, rows_updated * (nonzero.size() + row_words) +
+                          updated_words.size() * nonzero.size());
   };
 
   std::size_t iterations_left = 200 + 50 * (m + n);
@@ -4119,7 +4130,8 @@ class Aligner {
       // by firing count instead, which a cost-0 pump cannot stall.
       preflight_exhausted = false;
       auto pruned = marking_equation_
-                        ? pruned_model_run(options, deadline, preflight_exhausted)
+                        ? pruned_model_run(options, deadline, preflight_exhausted,
+                                           reachability_only)
                         : breadth_first_model_run(options, deadline, preflight_exhausted);
       // The pruned search is an A* under an admissible bound at the same unit
       // costs, so the run it finds is the cheapest one too. Marking it exact
@@ -5685,7 +5697,8 @@ class Aligner {
   [[nodiscard]] std::optional<std::uint64_t> pruned_model_run(
       const AlignmentOptions& options,
       std::chrono::steady_clock::time_point deadline,
-      bool& exhausted) const {
+      bool& exhausted,
+      bool reachability_only) const {
     const std::size_t tcount = net_.transitions().size();
     const std::size_t places = initial_.size();
     // The marking equation describes firing only when every firing adds its
@@ -5708,10 +5721,14 @@ class Aligner {
     // minutes (628 places and 1,479 transitions, the POWL net of a log read by
     // the wrong columns), and nothing else is answered meanwhile. The search
     // on such a net stops as at its budget once its programs have rewritten
-    // this many entries (some ten seconds). Smaller nets are not limited.
+    // this many entries (some three seconds). Smaller nets are not limited,
+    // except where only the verdict is asked for (round MO: a log of 80 steps
+    // in random order opened after 73 s, 69 of them for a verdict that stayed
+    // open).
     constexpr std::size_t kLimitedCells = 200'000;
-    constexpr std::uint64_t kProgramWork = 5'000'000'000;
-    const bool limited = places != 0 && tcount > kLimitedCells / places;
+    constexpr std::uint64_t kProgramWork = 1'000'000'000;
+    const bool limited =
+        reachability_only || (places != 0 && tcount > kLimitedCells / places);
     std::uint64_t work_left = kProgramWork;
     std::vector<double> c(tcount, 0.0);
     for (std::size_t t = 0; t < tcount; ++t) c[t] = net_.transitions()[t].silent() ? 0.0 : 1.0;
@@ -6724,9 +6741,29 @@ FootprintResult check_footprints(const EventLog& event_log, const PetriNet& net,
   return compare_footprints(log_footprint(event_log), model, exhausted);
 }
 
+namespace {
+template <class Model>
+FootprintResult structure_footprints(const EventLog& event_log, const Model& model, const PetriNet& net,
+                                     const std::function<bool()>& cancelled) {
+  if (const auto relation = detail::model_follows_relation(model))
+    return compare_footprints(log_footprint(event_log), *relation, false);
+  return check_footprints(event_log, net, {}, cancelled);
+}
+}  // namespace
+
+FootprintResult detail::check_footprints(const EventLog& event_log, const ProcessTree& tree, const PetriNet& net,
+                                         const std::function<bool()>& cancelled) {
+  return structure_footprints(event_log, tree, net, cancelled);
+}
+
+FootprintResult detail::check_footprints(const EventLog& event_log, const PowlNode& model, const PetriNet& net,
+                                         const std::function<bool()>& cancelled) {
+  return structure_footprints(event_log, model, net, cancelled);
+}
+
 FootprintResult check_footprints(const EventLog& event_log,
                                  const ProcessTree& tree) {
-  return check_footprints(event_log, to_petri_net(tree));
+  return detail::check_footprints(event_log, tree, to_petri_net(tree), {});
 }
 
 namespace {

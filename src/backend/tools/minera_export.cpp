@@ -2,6 +2,7 @@
 #include "minera/upload_case_relations.hpp"
 #include "minera/dataframe_columns.hpp"
 #include "csv_frame_table.hpp"
+#include "../model_footprints.hpp"
 #include "minera/exact_filter_discovery_json.hpp"
 #include <memory>
 #include <streambuf>
@@ -7874,8 +7875,8 @@ int run_export_impl(int argc, char** argv, ExactExportState& exact) {
       minera::ModelConformance result{
           std::move(id), true,
            minera::check_conformance(*conformance_log, petri, replay_options),
-           is_powl ? minera::check_footprints(powl_log, petri)
-           : is_inductive ? minera::check_footprints(inductive_log, petri)
+           is_powl ? minera::detail::check_footprints(powl_log, powl, petri, {})
+           : is_inductive ? minera::detail::check_footprints(inductive_log, tree, petri, {})
            : is_alpha ? minera::check_footprints(alpha_log, petri)
                       : minera::check_footprints(log, petri, replay_options.initial_marking),
            no_alignments ? std::optional<minera::AlignmentResult>{}

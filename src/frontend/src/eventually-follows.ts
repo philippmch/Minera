@@ -38,3 +38,15 @@ export function buildEfgMatrix(
   }
   return { order, counts, max };
 }
+
+/**
+ * Activities the matrix shows at first, and adds per click. Round MO: a log of
+ * 300 different steps put 90,000 cells under the process map, which held the
+ * page for three seconds each time the view was opened.
+ */
+export const EFG_STEP = 50;
+
+/** The activities shown: the most frequent `limit`, or all when only a few more are left. */
+export function efgShown(order: readonly number[], limit: number): readonly number[] {
+  return order.length <= limit + 10 ? order : order.slice(0, limit);
+}

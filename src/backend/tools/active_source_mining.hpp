@@ -1381,7 +1381,11 @@ void handle_active_source_mining(const httplib::Request& request,
         auto token_replay = frame_log && (frame_log->polars || name == "alpha")
             ? minera::detail::check_conformance_null_silent(replayed, replay_petri, options)
             : minera::check_conformance(replayed, replay_petri, options);
-        conformance.push_back({name, true, std::move(token_replay), minera::check_footprints(log, petri), std::nullopt});
+        auto footprints_check =
+            name == "inductive" && session->tree_ready ? minera::detail::check_footprints(log, session->tree, petri, cancelled)
+            : name == "powl" && session->powl          ? minera::detail::check_footprints(log, *session->powl, petri, cancelled)
+                                                       : minera::check_footprints(log, petri, {}, cancelled);
+        conformance.push_back({name, true, std::move(token_replay), std::move(footprints_check), std::nullopt});
         // pm4py lists the frame's cases in the case-id order of the replayed
         // log (the model's own case key; see session_case_order); the frame
         // replay's cases are already in its order.

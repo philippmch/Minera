@@ -1,3 +1,4 @@
+import { keptUpload } from "./kept-uploads";
 import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
 import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
@@ -765,13 +766,15 @@ export default function App() {
       const openedPart = part && await openedWithPart(picked, part, controller.signal);
       if (!accepts()) return;
       if (openedPart) picked = fileWithPick(picked, part);
+      // Round MO: a log the backend wrote and still has needs no look through its text (a second for 200 MB).
+      const written = keptUpload(picked) !== undefined;
       let file = opened = openedPart ? openedPart : sampling
         ? sampled = await sampledLogFile(picked, sampling.options, sampling.share, sampling.estimate, sampling.kind, sampling.frame)
         : narrowing ? narrowed = await narrowedLogFile(picked, narrowing.delimiter, narrowing.keep, narrowing.estimate, {...xesOptions, xesActivityAttribute, ...narrowing.options} as Record<string, unknown>)
-        : await openableLogFile(picked, controller.signal);
+        : written ? picked : await openableLogFile(picked, controller.signal);
       if (!accepts()) return;
       // Round LM-C81: an XES log's own words for a step's start and end ("started", "completed").
-      if (!sampling && !narrowing) file = opened = await xesWithStepWords(file);
+      if (!sampling && !narrowing && !written) file = opened = await xesWithStepWords(file);
       if (!accepts()) return;
       // Minera JSON exports open directly; object-centric JSON is discovered
       // through the local backend, and other files are mined as event logs.

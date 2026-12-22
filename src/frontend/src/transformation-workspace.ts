@@ -1,4 +1,5 @@
 import { csvBlob } from "./download";
+import {rememberKeptUpload} from "./kept-uploads";
 import { logToFeaturesQuery,logToTargetQuery,labelSplittingQuery,type LogToFeaturesOptions,type LogToTargetOptions,type LabelSplittingOptions } from "./api";
 import { backendFetch } from "./backend-fetch";
 import { isLogToFeaturesResult,isLogToTargetResult,isLabelSplittingResult,type LogToFeaturesResult,type LogToTargetResult,type LabelSplittingResult } from "./types";
@@ -119,15 +120,17 @@ export function transformationCsv(run:TransformationRun):Blob {
   for(let index=0;index<matrix.count;index++){const row=matrix.rowAt(index);lines.push([...row.metadata,...row.values].map(quote).join(","));}return csvBlob([lines.join("\r\n")+"\r\n"]);
 }
 export function transformedXes(run:TransformationRun):Blob {if(run.transformed_xes===null)throw new Error(typeof run.transformed_xes_error==="string"?`XES export is unavailable: ${run.transformed_xes_error}`:"This transformation does not produce an XES log.");return new Blob([run.transformed_xes],{type:"application/xml"});}
-/** A deferred XES: the server's error in words, or the log. */
-export async function deferredXes(url:string,signal?:AbortSignal):Promise<Blob> {
-  const response=await backendFetch(url,{method:"POST",...(signal?{signal}:{})});
+/** A deferred XES: the server's error in words, or the log. With `toOpen` the backend keeps it for the open that follows (kept-uploads). */
+export async function deferredXes(url:string,signal?:AbortSignal,toOpen=false):Promise<Blob> {
+  const response=await backendFetch(toOpen?`${url}&keep=true`:url,{method:"POST",...(signal?{signal}:{})});
   if(!response.ok){const text=await response.text();let message=`The log could not be written (HTTP ${response.status}).`;try{const value=JSON.parse(text) as {error?:unknown};if(typeof value.error==="string")message=value.error;}catch{/* not JSON */}throw new Error(message);}
-  const blob=await response.blob();return blob.type==="application/xml"?blob:new Blob([blob],{type:"application/xml"});
+  const body=await response.blob(),blob=body.type==="application/xml"?body:new Blob([body],{type:"application/xml"});
+  if(toOpen)rememberKeptUpload(blob,response.headers.get("X-Minera-Kept-Upload"));
+  return blob;
 }
 /** The relabelled log's XES: the one the run carries, or a big log's asked for again by the run's request. */
-export async function transformedXesBlob(run:TransformationRun,signal?:AbortSignal):Promise<Blob> {
+export async function transformedXesBlob(run:TransformationRun,signal?:AbortSignal,toOpen=false):Promise<Blob> {
   if(run.transformed_xes!==null||!run.transformed_xes_deferred)return transformedXes(run);
   if(!run.request_url)throw new Error("Run the transformation again to get this log.");
-  return deferredXes(`${run.request_url}&output=log`,signal);
+  return deferredXes(`${run.request_url}&output=log`,signal,toOpen);
 }

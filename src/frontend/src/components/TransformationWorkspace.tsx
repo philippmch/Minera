@@ -1,3 +1,4 @@
+import {keptXesFile} from "../kept-uploads";
 import {OriginalLabelSplittingWorkspace} from "./OriginalLabelSplittingWorkspace";
 import { Advanced } from "./ui";
 import {OriginalFeaturesWorkspace} from "./OriginalFeaturesWorkspace";
@@ -25,9 +26,9 @@ export function TransformationWorkspace({data,available,mining,onOpenTransformed
   const isLabel=run?.result.family==="LABEL_SPLITTING";const eventCount=run?.cases.reduce((sum,trace)=>sum+trace.event_count,0)??0;
   // A big log's XES is written when it is asked for (round LV): "Writing the log…" until it comes.
   const [writing,setWriting]=useState(false);
-  const withXes=async(use:(blob:Blob)=>void)=>{if(!run)return;setWriting(true);setError(null);try{use(await transformedXesBlob(run));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setWriting(false);}};
+  const withXes=async(use:(blob:Blob)=>void,toOpen=false)=>{if(!run)return;setWriting(true);setError(null);try{use(await transformedXesBlob(run,undefined,toOpen));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setWriting(false);}};
   const download=(operation:"report"|"data"|"csv"|"xes")=>{if(!run)return;if(operation==="xes"){void withXes(blob=>downloadQueryBlob(blob,"minera-transformation-xes.xes"));return;}try{const blob=operation==="report"?new Blob([run.report_json],{type:"application/json"}):operation==="data"?new Blob([run.data_json],{type:"application/json"}):transformationCsv(run);downloadQueryBlob(blob,`minera-transformation-${operation}.${operation==="csv"?"csv":"json"}`);}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}};
-  const open=()=>{if(!run||(run.transformed_xes===null&&!run.transformed_xes_deferred)||!run.complete_activity_field||!run.activity_attribute||!eventCount||disabled||writing)return;const attribute=run.activity_attribute;void withXes(blob=>onOpenTransformed(new File([blob],"minera-transformed-log.xes",{type:"application/xml"}),attribute));};
+  const open=()=>{if(!run||(run.transformed_xes===null&&!run.transformed_xes_deferred)||!run.complete_activity_field||!run.activity_attribute||!eventCount||disabled||writing)return;const attribute=run.activity_attribute;void withXes(blob=>onOpenTransformed(keptXesFile(blob,"minera-transformed-log.xes"),attribute),true);};
   const literalFields=(selected:string[]):Array<[string,string]>=>{
     if(method==="features"){const lists={...features.lists};for(const [key]of FEATURE_LISTS)if(selected.includes(`features_${key}_json`))lists[key]={mode:"native",text:lists[key].text};return [...new URLSearchParams(logToFeaturesQuery(featureOptions({...features,lists})))];}
     return [...new URLSearchParams(logToTargetQuery(targetOptions({...targets,activities:selected.includes("target_activities_json")?{mode:"native",text:targets.activities.text}:targets.activities})))];

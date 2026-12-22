@@ -16,6 +16,11 @@
 
 namespace minera::detail {
 
+// The label of a reference FrequentTransition: "<label>\n[1,<max or ->]"
+// when it is optional (minimum 0) or self-looping (unbounded maximum); a
+// plain transition's own label. The step's name in to_petri_net(node).
+[[nodiscard]] std::string reference_frequency_label(const PowlNode& node);
+
 struct PowlPetriNames {
   std::vector<std::string> places;
   PetriTransitionNameList transitions;

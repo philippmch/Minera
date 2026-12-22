@@ -36,7 +36,7 @@ void add_variant(VariantLog& log, std::initializer_list<const char*> sequence,
 State state_for(PowlDiscoveryVariant variant) {
   PowlDiscoveryOptions options;
   options.variant = variant;
-  return State{options, 0, false};
+  return State{options, 0};
 }
 
 void base_case_abc_contract() {
