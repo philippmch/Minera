@@ -1,7 +1,9 @@
 import { Fragment, useMemo, useState } from "react";
 import { type MineraExport, formatDuration, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { resourceWork } from "../resource-work";
+import { resourceWorkSlices } from "../resource-work";
+import { known, SLICED_EVENTS } from "../slices";
+import { useSliced } from "./useSliced";
 import { SocialNetwork } from "./SocialNetwork";
 import { OrganizationalWorkspace } from "./OrganizationalWorkspace";
 import { GroupWorkPanel } from "./GroupWork";
@@ -63,7 +65,8 @@ export function Resources({ data, available = false, mining = false, fileBase, o
   // Round LM-C51: each person's cases, their typical time and main steps, read on the cases once they are here.
   const traces = loadedTraces(useTraces(data, Boolean(network?.resources.length)));
   const activityNames = useMemo(() => (data.activities ?? []).map((activity) => activity.name), [data]);
-  const work = useMemo(() => traces.length ? resourceWork(traces, activityNames) : null, [traces, activityNames]);
+  // Round MM: in slices on a big log (the table shows its events first, these columns a moment later).
+  const work = useSliced(() => traces.length ? resourceWorkSlices(traces, activityNames) : known(null), [traces, activityNames], !(data.event_count >= SLICED_EVENTS));
   const [order, setOrder] = useState<"events" | "cases" | "time">("events");
   if (!network || network.resources.length === 0) {
     return (

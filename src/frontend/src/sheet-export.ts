@@ -12,6 +12,8 @@
 // XML parts. Text goes in inline strings, every part is deflated where the
 // browser offers CompressionStream (stored otherwise).
 
+import { nextTurn } from "./slices";
+
 /** How a column's values are written and shown. */
 export type SheetColumnKind = "text" | "count" | "number" | "hours" | "percent" | "date";
 
@@ -163,30 +165,66 @@ export function crc32(parts: readonly Uint8Array[]): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/** A file of the archive: its bytes, or text written as UTF-8 (round LM-C14: by the browser, not in script). */
+/** A file of the archive: its bytes, or text written as UTF-8. */
 export interface ZipPart { name: string; data: (Uint8Array | string)[]; }
+
+/** Characters encoded and compressed at a time. */
+const PACKED_TEXT = 1 << 20;
+
+/** The part's bytes, about a megabyte at a time. */
+function* partBytes(data: readonly (Uint8Array | string)[]): Generator<Uint8Array<ArrayBuffer>> {
+  const encoder = new TextEncoder();
+  let pieces: string[] = [], length = 0;
+  for (const piece of data) {
+    if (typeof piece === "string") {
+      pieces.push(piece);
+      if ((length += piece.length) < PACKED_TEXT) continue;
+    }
+    if (pieces.length) yield encoder.encode(pieces.join(""));
+    pieces = []; length = 0;
+    if (typeof piece !== "string") yield piece as Uint8Array<ArrayBuffer>;
+  }
+  if (pieces.length) yield encoder.encode(pieces.join(""));
+}
+
+/**
+ * The part through a compression stream, and its size. Round MM: handed over a megabyte at a time with the page's turn
+ * in between: the browser compresses on the page's own thread, and Timing's 64 MB sheet at once froze it for 0.6 s.
+ */
+async function compressed(data: readonly (Uint8Array | string)[], format: "gzip" | "deflate-raw"): Promise<{ bytes: Uint8Array; size: number }> {
+  const stream = new CompressionStream(format), writer = stream.writable.getWriter();
+  const read = new Response(stream.readable).arrayBuffer();
+  const write = async () => {
+    let size = 0;
+    for (const bytes of partBytes(data)) {
+      await writer.write(bytes);
+      if ((size += bytes.length) >= PACKED_TEXT) await nextTurn();
+    }
+    await writer.close();
+    return size;
+  };
+  const [packed, size] = await Promise.all([read, write()]);
+  return { bytes: new Uint8Array(packed), size };
+}
 
 /**
  * The part deflated, with its CRC-32 and size, or null where the browser has
  * no CompressionStream. Round LM-C14: a gzip stream is a deflate stream between
  * a 10-byte header and a trailer holding the CRC-32 and the size, so the
- * browser computes both: no pass over hundreds of megabytes in script, and the
- * text is encoded by the Blob instead of TextEncoder.
+ * browser computes both: no pass over hundreds of megabytes in script.
  */
 async function deflate(data: readonly (Uint8Array | string)[]): Promise<{ packed: Uint8Array; crc: number; size: number } | null> {
   if (typeof CompressionStream === "undefined") return null;
   try {
-    const blob = new Blob(data as (Uint8Array<ArrayBuffer> | string)[]);
-    const gzip = new Uint8Array(await new Response(blob.stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer());
+    const { bytes: gzip, size } = await compressed(data, "gzip");
     // A plain header (no name, comment or extra field) and a trailer; anything else: deflate in the other way.
     if (gzip.length >= 18 && gzip[0] === 0x1f && gzip[1] === 0x8b && gzip[2] === 8 && gzip[3] === 0) {
       const tail = new DataView(gzip.buffer, gzip.byteOffset + gzip.length - 8, 8);
-      if (tail.getUint32(4, true) === blob.size % 0x1_0000_0000)
-        return { packed: gzip.subarray(10, gzip.length - 8), crc: tail.getUint32(0, true), size: blob.size };
+      if (tail.getUint32(4, true) === size % 0x1_0000_0000)
+        return { packed: gzip.subarray(10, gzip.length - 8), crc: tail.getUint32(0, true), size };
     }
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    const raw = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer());
-    return { packed: raw, crc: crc32([bytes]), size: bytes.length };
+    const { bytes: raw } = await compressed(data, "deflate-raw");
+    return { packed: raw, crc: crc32([...partBytes(data)]), size };
   } catch {
     return null;
   }

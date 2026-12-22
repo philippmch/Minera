@@ -6,6 +6,8 @@
 // them), and each colour's mask is laid over the pixels below it at the dots'
 // opacity, in the order given.
 
+import { wholly, type Slices } from "./slices";
+
 /** One colour's dots: "#rrggbb" and the dots' centres in pixels, x and y in turn. */
 export interface DotLayer {
   readonly color: string;
@@ -39,46 +41,58 @@ function rgb(color: string): [number, number, number] {
   return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
 }
 
+/** Dots laid down between two pauses of `rasterDotSlices`. */
+const SLICE_DOTS = 8192;
+
 /**
  * RGBA pixels (width x height, not premultiplied, transparent where no dot
  * lies) of the layers drawn in order, each dot a disc of `radius` pixels at
  * `opacity`.
  */
 export function rasterDots(width: number, height: number, layers: readonly DotLayer[], radius: number, opacity: number): Uint8ClampedArray<ArrayBuffer> {
+  return wholly(rasterDotSlices(width, height, layers, radius, opacity));
+}
+
+/** Round MM: `rasterDots` in slices (560,000 dots took 0.4 s, on every click in the legend). */
+export function* rasterDotSlices(width: number, height: number, layers: readonly DotLayer[], radius: number, opacity: number): Slices<Uint8ClampedArray<ArrayBuffer>> {
   const pixels = new Uint8ClampedArray(width * height * 4);
   if (width <= 0 || height <= 0) return pixels;
   const { size, reach, cover } = stamps(radius);
+  // Each stamp as the pixels it covers: how far from the dot's pixel, and how much.
+  const parts = cover.map((stamp) => {
+    const at = [...stamp.keys()].filter((cell) => stamp[cell] > 0);
+    return {
+      columns: Int32Array.from(at, (cell) => (cell % size) - reach), rows: Int32Array.from(at, (cell) => Math.floor(cell / size) - reach),
+      steps: Int32Array.from(at, (cell) => (Math.floor(cell / size) - reach) * width + (cell % size) - reach), shares: Uint8Array.from(at, (cell) => stamp[cell]),
+    };
+  });
   const mask = new Uint8Array(width * height);
-  let touched = new Int32Array(1024);
-  for (const layer of layers) {
-    let count = 0;
-    const centres = layer.centres;
-    for (let at = 0; at + 1 < centres.length; at += 2) {
+  // The pixels a layer touches, each once: never more than there are.
+  let touched = new Int32Array(1024), count = 0;
+  const lay = (centres: ArrayLike<number>, from: number, to: number) => {
+    for (let at = from; at < to; at += 2) {
       const x = centres[at], y = centres[at + 1];
       if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
       const fx = Math.floor(x), fy = Math.floor(y);
       const sx = Math.min(SUBPIXEL - 1, Math.floor((x - fx) * SUBPIXEL)), sy = Math.min(SUBPIXEL - 1, Math.floor((y - fy) * SUBPIXEL));
-      const stamp = cover[sy * SUBPIXEL + sx];
-      for (let py = 0; py < size; py++) {
-        const row = fy - reach + py;
-        if (row < 0 || row >= height) continue;
-        for (let px = 0; px < size; px++) {
-          const column = fx - reach + px;
-          if (column < 0 || column >= width) continue;
-          const share = stamp[py * size + px];
-          if (!share) continue;
-          const index = row * width + column, before = mask[index];
-          if (share <= before) continue;
-          if (before === 0) {
-            if (count === touched.length) { const grown = new Int32Array(touched.length * 2); grown.set(touched); touched = grown; }
-            touched[count++] = index;
-          }
-          mask[index] = share;
+      const { columns, rows, steps, shares } = parts[sy * SUBPIXEL + sx];
+      const inside = fx >= reach && fy >= reach && fx + reach < width && fy + reach < height, centre = fy * width + fx;
+      if (count + shares.length > touched.length) { const grown = new Int32Array(Math.max(touched.length * 2, count + shares.length)); grown.set(touched); touched = grown; }
+      for (let i = 0; i < shares.length; i++) {
+        if (!inside) {
+          const column = fx + columns[i], row = fy + rows[i];
+          if (column < 0 || column >= width || row < 0 || row >= height) continue;
         }
+        const index = centre + steps[i], share = shares[i], before = mask[index];
+        if (share <= before) continue;
+        if (before === 0) touched[count++] = index;
+        mask[index] = share;
       }
     }
-    const [red, green, blue] = rgb(layer.color);
-    for (let i = 0; i < count; i++) {
+  };
+  const blend = (color: string, opacity: number, from: number, to: number) => {
+    const [red, green, blue] = rgb(color);
+    for (let i = from; i < to; i++) {
       const index = touched[i], alpha = (mask[index] / 255) * opacity;
       mask[index] = 0;
       const at = index * 4, below = pixels[at + 3] / 255;
@@ -90,6 +104,12 @@ export function rasterDots(width: number, height: number, layers: readonly DotLa
       pixels[at + 2] = blue * take + pixels[at + 2] * keep;
       pixels[at + 3] = out * 255;
     }
+  };
+  for (const { color, centres } of layers) {
+    count = 0;
+    const end = centres.length - (centres.length % 2);
+    for (let from = 0; from < end; from += 2 * SLICE_DOTS) { lay(centres, from, Math.min(end, from + 2 * SLICE_DOTS)); yield; }
+    for (let from = 0; from < count; from += 8 * SLICE_DOTS) { blend(color, opacity, from, Math.min(count, from + 8 * SLICE_DOTS)); yield; }
   }
   return pixels;
 }

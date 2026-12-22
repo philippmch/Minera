@@ -277,16 +277,22 @@ function stoppedOf(traces: readonly Trace[], early: number[], steps: CutStep[], 
  * already running at the log's start" (with its end), or "" (no time).
  */
 export function caseEndWords(traces: readonly Trace[], activities: readonly string[], endings: { open: OpenCases | null; stopped: StoppedCases | null } | null): Map<string, { last: string; ends: string }> {
+  return wholly(caseEndWordSlices(traces, activities, endings));
+}
+
+/** Round MM: `caseEndWords` in slices, for Timing's workbook of a big log. */
+export function* caseEndWordSlices(traces: readonly Trace[], activities: readonly string[], endings: { open: OpenCases | null; stopped: StoppedCases | null } | null): Slices<Map<string, { last: string; ends: string }>> {
   const kinds = new Map<string, string>();
   for (const id of endings?.stopped?.ids ?? []) kinds.set(id, "stops early");
   for (const id of endings?.open?.end?.ids ?? []) kinds.set(id, "probably still running at the log's end");
   const starts = new Set(endings?.open?.start?.ids ?? []);
   const words = new Map<string, { last: string; ends: string }>();
-  for (const trace of traces) {
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) {
+    const trace = traces[index];
     const [step] = edgeStep(trace, eventTimes(trace), true);
     const last = step >= 0 ? activities[step] ?? "" : "";
     const end = step < 0 ? "" : kinds.get(trace.case_id) ?? "as usual";
     words.set(trace.case_id, { last, ends: starts.has(trace.case_id) ? (end && end !== "as usual" ? `${end}, already running at its start` : "probably already running at the log's start") : end });
-  }
+  } });
   return words;
 }

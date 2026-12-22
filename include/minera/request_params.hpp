@@ -408,8 +408,9 @@ struct ProfileClusteringRequest {
 };
 [[nodiscard]] ProfileClusteringRequest parse_profile_clustering_request(
     const FieldLookup& field, const FieldPresence& present);
+// With a `cache` (the log's own), the reference engine keeps its feature table.
 [[nodiscard]] ProfileClusteringResult run_profile_clustering(
-    const EventLog& log, const ProfileClusteringRequest& request);
+    const EventLog& log, const ProfileClusteringRequest& request, ProfileFeatureCache* cache = nullptr);
 
 [[nodiscard]] ChaoticActivitiesOptions parse_chaotic_activities_params(
     const FieldLookup& field);

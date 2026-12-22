@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { type MineraExport, type Trace, formatDuration, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { caseHandsOver, caseReturns, changesWithinCases, groupColumnCandidates, groupWork, type GroupWork } from "../group-work";
+import { caseHandsOver, caseReturns, changesWithinCases, groupColumnCandidates, groupWorkSlices, type GroupWork } from "../group-work";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
 import type { SheetTable } from "../sheet-export";
+import { known, SLICED_EVENTS } from "../slices";
 import { TableExport } from "./TableExport";
 import { TraceLoadNote } from "./TraceLoadNote";
+import { useSliced } from "./useSliced";
 import type { MapWho } from "../work-on-map";
 
 const SHOWN = 10;
@@ -58,7 +60,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
   // Only columns whose value changes within a case hand work on; the others are a case's attribute.
   const columns = useMemo(() => traces.length ? candidates.filter((column) => changesWithinCases(traces, column.key)) : candidates, [traces, candidates]);
   const key = wanted !== null && columns.some((column) => column.key === wanted) ? wanted : null;
-  const work = useMemo(() => key !== null && traces.length ? groupWork(traces, key) : null, [traces, key]);
+  const work = useSliced(() => key !== null && traces.length ? groupWorkSlices(traces, key) : known(null), [traces, key], !(data.event_count >= SLICED_EVENTS));
   const [allGroups, setAllGroups] = useState(false), [allHandovers, setAllHandovers] = useState(false);
   if (!candidates.length || (traces.length && !columns.length)) return null;
 
@@ -78,7 +80,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
     </div>
   );
   // A column named like a group is looked at while the cases load: the panel shows once it holds handovers.
-  if (chosen === null && wanted !== null && load.status === "loading") return null;
+  if (chosen === null && wanted !== null && (load.status === "loading" || (key !== null && !work))) return null;
   if (wanted === null || load.status !== "ready" || !work) {
     return (
       <section className="panel activities-panel reveal group-work">
@@ -86,6 +88,7 @@ export function GroupWorkPanel({ data, mining = false, fileBase, onFilter, onKee
         <p className="filters-hint">How work moves between teams or groups: pick the column that names each step's group (an assignment group, a team, a department).</p>
         {picker}
         {wanted !== null && <TraceLoadNote load={load} />}
+        {key !== null && load.status === "ready" && <p className="empty-note" role="status">Counting the work between groups…</p>}
         {wanted !== null && load.status === "ready" && key === null && <p className="empty-note">{columnLabel(wanted)} never changes within a case, so no work goes from one of its values to another; Cases by attribute on the Event log breaks the cases down by it.</p>}
       </section>
     );

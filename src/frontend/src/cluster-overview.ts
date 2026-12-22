@@ -1,5 +1,6 @@
 // Plain-language reading of a case-profile clustering: what each group of
 // similar cases has in common and how it differs from the rest of the log.
+import { inChunks, wholly, type Slices } from "./slices";
 import type { ProfileClusteringResult, Trace, MineraExport } from "./types";
 
 /** One way a group differs from the other cases. */
@@ -106,6 +107,34 @@ export function commonPath(data: MineraExport, traces: readonly Trace[], caseIds
   return best;
 }
 
+/**
+ * Round MM: `commonPath` of each group at once, in slices: one pass over the cases for all the groups. Worked out in
+ * the cards themselves, on every draw, it held a log of 150,000 cases for over a second.
+ */
+export function* commonPathSlices(data: Pick<MineraExport, "activities">, traces: readonly Trace[], groups: readonly (readonly string[])[]): Slices<({ path: string; count: number } | null)[]> {
+  const wanted: ReadonlySet<string>[] = [];
+  for (const ids of groups) { wanted.push(new Set(ids)); yield; }
+  // A path by its steps' numbers, named once it is known to be the most common.
+  const counts = groups.map(() => new Map<string, { count: number; trace: Trace }>());
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const trace = traces[index];
+      let path: string | null = null;
+      for (let group = 0; group < wanted.length; group++) {
+        if (!wanted[group].has(trace.case_id)) continue;
+        if (path === null) { path = ""; for (const event of trace.events) path += `${event.activity},`; }
+        const seen = counts[group].get(path);
+        if (seen) seen.count++; else counts[group].set(path, { count: 1, trace });
+      }
+    }
+  });
+  return counts.map((paths) => {
+    let best: { count: number; trace: Trace } | null = null;
+    for (const entry of paths.values()) if (!best || entry.count > best.count) best = entry;
+    return best && { path: best.trace.events.map((event) => data.activities[event.activity]?.name ?? "?").join(" → "), count: best.count };
+  });
+}
+
 /** A suggested number of groups: three, or fewer for a tiny log. */
 export function suggestedClusterCount(cases: number): number {
   return Math.max(1, Math.min(3, cases));
@@ -156,11 +185,17 @@ function numberOf(value: string | null | undefined): number | null {
  */
 export function numericClusterTraits(featureNames: readonly string[], clusters: readonly (readonly number[])[],
   caseIds: readonly (string | undefined)[], traces: readonly Trace[], limit = 3, minimumEffect = 0.8): ClusterNumberTrait[][] {
+  return wholly(numericClusterTraitSlices(featureNames, clusters, caseIds, traces, limit, minimumEffect));
+}
+
+/** Round MM: `numericClusterTraits` in slices. */
+export function* numericClusterTraitSlices(featureNames: readonly string[], clusters: readonly (readonly number[])[],
+  caseIds: readonly (string | undefined)[], traces: readonly Trace[], limit = 3, minimumEffect = 0.8): Slices<ClusterNumberTrait[][]> {
   const empty = clusters.map(() => [] as ClusterNumberTrait[]);
   const features = featureNames.map(numericClusterFeature).filter((f): f is NonNullable<typeof f> => f !== null);
   if (!features.length || !traces.length) return empty;
   const byId = new Map<string, Trace>();
-  for (const trace of traces) if (!byId.has(trace.case_id)) byId.set(trace.case_id, trace);
+  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) if (!byId.has(traces[index].case_id)) byId.set(traces[index].case_id, traces[index]); });
   const found = new Map<string, ClusterNumberTrait & { effect: number }>();
   const result = clusters.map(() => [] as (ClusterNumberTrait & { effect: number })[]);
   for (const feature of features) {
@@ -172,17 +207,19 @@ export function numericClusterTraits(featureNames: readonly string[], clusters: 
       }
       return null;
     };
-    const groups = clusters.map(members => {
-      const values: number[] = [];
-      for (const index of members) {
-        const id = caseIds[index];
-        const trace = id === undefined ? undefined : byId.get(id);
-        const value = trace ? valueOf(trace) : null;
-        if (value !== null) values.push(value);
-      }
-      const sum = values.reduce((a, b) => a + b, 0), squares = values.reduce((a, b) => a + b * b, 0);
-      return { n: values.length, sum, squares };
-    });
+    const groups: { n: number; sum: number; squares: number }[] = [];
+    for (const members of clusters) {
+      const group = { n: 0, sum: 0, squares: 0 };
+      yield* inChunks(members.length, (from, to) => {
+        for (let at = from; at < to; at++) {
+          const id = caseIds[members[at]];
+          const trace = id === undefined ? undefined : byId.get(id);
+          const value = trace ? valueOf(trace) : null;
+          if (value !== null) { group.n++; group.sum += value; group.squares += value * value; }
+        }
+      });
+      groups.push(group);
+    }
     const all = groups.reduce((a, g) => ({ n: a.n + g.n, sum: a.sum + g.sum, squares: a.squares + g.squares }), { n: 0, sum: 0, squares: 0 });
     if (all.n < 2) continue;
     const variance = (all.squares - all.sum * all.sum / all.n) / (all.n - 1);

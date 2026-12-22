@@ -223,7 +223,7 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
       .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || weight(b) - weight(a))
       .map(({ members, column: _column, ...item }) => ({ ...item, ids: item.kind === "value" ? [...new Set(members.map((position) => traces[caseOf[position]].case_id))] : [] }));
   };
-  return { time, looked, finishSlices, finish: (traces: readonly Trace[], limit: number) => wholly(finishSlices(traces, limit)) };
+  return { time, looked, finishSlices };
 }
 
 /**
@@ -238,13 +238,18 @@ function reasonCollector(activities: readonly string[], subject: string, exclude
  * named in its line.
  */
 export function pathWaitReasons(traces: readonly Trace[], activities: readonly string[], from: number, to: number, measure: SpanMeasure = calendar, limit = 3): PathWaitReason[] {
+  return wholly(pathWaitReasonSlices(traces, activities, from, to, measure, limit));
+}
+
+/** Round MM: `pathWaitReasons` in slices (see slices.ts), for a click on a big log and for Timing's workbook. */
+export function* pathWaitReasonSlices(traces: readonly Trace[], activities: readonly string[], from: number, to: number, measure: SpanMeasure = calendar, limit = 3): Slices<PathWaitReason[]> {
   const collector = reasonCollector(activities, activities[from] ?? `step ${from + 1}`, new Set([from, to]));
   const seen = new Map<number, number>();
   /** The last event of each step taken before, in the current case. */
   const last = new Map<number, TraceEvent>();
   let mark = 0;
   const earlier = function* (): Generator<[number, TraceEvent | undefined]> { for (const [step, when] of seen) if (when === mark) yield [step, last.get(step)]; };
-  traces.forEach((trace, caseIndex) => {
+  const visit = (trace: Trace, caseIndex: number) => {
     const events = trace.events;
     if (events.length < 2) return;
     const at = eventTimes(trace);
@@ -261,8 +266,9 @@ export function pathWaitReasons(traces: readonly Trace[], activities: readonly s
       if (previous >= 0) { seen.set(events[previous].activity, mark); last.set(events[previous].activity, events[previous]); }
       previous = index;
     }
-  });
-  return collector.finish(traces, limit);
+  };
+  yield* inChunks(traces.length, (first, end) => { for (let caseIndex = first; caseIndex < end; caseIndex++) visit(traces[caseIndex], caseIndex); });
+  return yield* collector.finishSlices(traces, limit);
 }
 
 /**
@@ -273,8 +279,13 @@ export function pathWaitReasons(traces: readonly Trace[], activities: readonly s
  * 25m"). Steps without a recorded start are not counted.
  */
 export function stepDurationReasons(traces: readonly Trace[], activities: readonly string[], step: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): PathWaitReason[] {
+  return wholly(stepDurationReasonSlices(traces, activities, step, source, measure, limit));
+}
+
+/** Round MM: `stepDurationReasons` in slices. */
+export function* stepDurationReasonSlices(traces: readonly Trace[], activities: readonly string[], step: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): Slices<PathWaitReason[]> {
   const collector = reasonCollector(activities, activities[step] ?? `step ${step + 1}`, new Set([step]));
-  traces.forEach((trace, caseIndex) => {
+  const visit = (trace: Trace, caseIndex: number) => {
     if (!trace.events.some((event) => event.activity === step)) return;
     const instances = caseSteps(trace, source);
     for (const instance of instances) {
@@ -283,8 +294,9 @@ export function stepDurationReasons(traces: readonly Trace[], activities: readon
       for (const other of instances) if (other !== instance && other.end <= instance.start) earlier.set(other.activity, trace.events[other.event]);
       collector.time(measure(instance.start, instance.end), caseIndex, trace, earlier, trace.events[instance.event], trace.events[instance.startEvent]);
     }
-  });
-  return collector.finish(traces, limit);
+  };
+  yield* inChunks(traces.length, (first, end) => { for (let caseIndex = first; caseIndex < end; caseIndex++) visit(traces[caseIndex], caseIndex); });
+  return yield* collector.finishSlices(traces, limit);
 }
 
 /** Round LM-C29: a value with which a step's own duration stands out, for the Event log's stand-outs. */
@@ -373,8 +385,13 @@ export function* stepDurationStandOutSlices(traces: readonly Trace[], activities
  * `from` and its columns, and the case's columns.
  */
 export function startWaitReasons(traces: readonly Trace[], activities: readonly string[], from: number, to: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): PathWaitReason[] {
+  return wholly(startWaitReasonSlices(traces, activities, from, to, source, measure, limit));
+}
+
+/** Round MM: `startWaitReasons` in slices. */
+export function* startWaitReasonSlices(traces: readonly Trace[], activities: readonly string[], from: number, to: number, source: StartSource, measure: SpanMeasure = calendar, limit = 3): Slices<PathWaitReason[]> {
   const collector = reasonCollector(activities, activities[from] ?? `step ${from + 1}`, new Set([from, to]));
-  traces.forEach((trace, caseIndex) => {
+  const visit = (trace: Trace, caseIndex: number) => {
     const instances = caseSteps(trace, source);
     const earlier = new Map<number, TraceEvent>();
     for (let index = 1; index < instances.length; index++) {
@@ -383,8 +400,9 @@ export function startWaitReasons(traces: readonly Trace[], activities: readonly 
       if (previous.activity !== from || next.activity !== to) continue;
       collector.time(next.start > previous.end ? measure(previous.end, next.start) : 0, caseIndex, trace, earlier, trace.events[previous.event], previous.startEvent === undefined ? undefined : trace.events[previous.startEvent]);
     }
-  });
-  return collector.finish(traces, limit);
+  };
+  yield* inChunks(traces.length, (first, end) => { for (let caseIndex = first; caseIndex < end; caseIndex++) visit(traces[caseIndex], caseIndex); });
+  return yield* collector.finishSlices(traces, limit);
 }
 
 /** How the cases ending (starting) at a step most cases go on from (come to from another) end. */

@@ -6911,9 +6911,11 @@ ProfileClusteringRequest parse_profile_clustering_request(
 }
 
 ProfileClusteringResult run_profile_clustering(
-    const EventLog& log, const ProfileClusteringRequest& request) {
+    const EventLog& log, const ProfileClusteringRequest& request, ProfileFeatureCache* cache) {
   return request.native_engine
              ? discover_profile_clustering(log, request.options)
+         : cache != nullptr
+             ? reference_profile_clustering_result(log, request.options, request.kmeans, *cache)
              : reference_profile_clustering_result(log, request.options, request.kmeans);
 }
 

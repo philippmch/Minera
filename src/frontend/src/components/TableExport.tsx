@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { downloadBlob } from "../download";
 import { copyText, tableTsv, xlsxBlob, type SheetTable } from "../sheet-export";
+import { inSlices, wholly, type Slices } from "../slices";
 
 /**
  * Round LM-C13: "Copy" and "Excel" beside a statistics table. `tables` is
  * called on click (the whole table, not only the rows shown): Copy puts the
  * first one on the clipboard, Excel downloads every one as a sheet of one
- * workbook.
+ * workbook. Round MM: `tables` may answer sliced work (slices.ts), so the page
+ * goes on answering while a big log's tables are counted for the workbook.
  */
 export function TableExport({ tables, file, label, disabled = false, copy = true, excel = true, names }: {
-  tables: () => SheetTable[];
+  tables: () => SheetTable[] | Slices<SheetTable[]>;
   /** The workbook's file name, without ".xlsx". */
   file: string;
   /** What the buttons export, for their titles ("the activities"). */
@@ -30,7 +32,7 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   };
   const doCopy = async () => {
     try {
-      const [first] = tables();
+      const made = tables(), [first] = Array.isArray(made) ? made : wholly(made);
       if (!first) return;
       const text = tableTsv(first);
       await copyText(text);
@@ -43,7 +45,8 @@ export function TableExport({ tables, file, label, disabled = false, copy = true
   const doExcel = async () => {
     settle({ kind: "busy" });
     try {
-      const blob = await xlsxBlob(tables(), { onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
+      const made = tables();
+      const blob = await xlsxBlob(Array.isArray(made) ? made : await inSlices(made), { onProgress: ({ rows, total }) => setState({ kind: "busy", text: total ? `${Math.floor(Math.min(1, rows / total) * 100)} %` : undefined }) });
       downloadBlob(blob, `${file}.xlsx`);
       settle(null);
     } catch (cause) {

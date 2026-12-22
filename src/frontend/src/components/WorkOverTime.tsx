@@ -3,14 +3,16 @@ import { type MineraExport, numberFormat } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { downloadQueryBlob } from "../log-query";
 import { exportBaseName } from "../log-csv";
-import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workOverTime, workSplit, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
+import { periodCount, periodLabel, periodRange, periodRangeCounts, periodRangeLabel, WORK_PERIODS, WORK_SPLIT_NONE, workOverTimeSlices, workSplitSlices, type WorkOverTime, type WorkPeriod, type WorkSplit, type WorkSplitBy } from "../work-over-time";
 import { dottedColorColumns } from "../dotted-chart";
 import { OBJECT_TYPE_COLORS } from "../object-type-colors";
 import type { BreakdownFilterRequest } from "../attribute-breakdown";
+import { known, SLICED_EVENTS } from "../slices";
 import { FarDatesLine, useNearDates } from "./FarDatesNote";
 import { LookalikeStepsNote } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
 import { TableExport } from "./TableExport";
+import { useSliced, useSlicedKept } from "./useSliced";
 import type { SheetTable } from "../sheet-export";
 import { clockCaption, dataClock, UTC_CLOCK, wallInputWithOffset, type LogClock } from "../log-clock";
 import type { TimeFilterMode } from "../api";
@@ -221,10 +223,12 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   // Round LM-C14: the reader picks days, weeks, months or quarters (null: the one that reads best).
   const [chosen, setChosen] = useState<WorkPeriod | null>(null);
   const near = useNearDates(traces), { within } = near;
-  const auto = useMemo(() => workOverTime(traces, undefined, clock, within), [traces, clock, within]);
+  // Round MM: a big log is counted in slices; other periods keep the last bars on show until they are ready.
+  const small = !(data.event_count >= SLICED_EVENTS);
+  const counting = useSliced(function* () { return { work: yield* workOverTimeSlices(traces, undefined, clock, within) }; }, [traces, clock, within], small), auto = counting?.work ?? null;
   const fits = (period: WorkPeriod) => !auto || periodCount(auto.first, auto.last, period) <= MOST_PERIODS;
   const pickedPeriod = chosen && chosen !== auto?.period && fits(chosen) ? chosen : null;
-  const other = useMemo(() => pickedPeriod ? workOverTime(traces, pickedPeriod, clock, within) : null, [traces, clock, pickedPeriod, within]);
+  const other = useSlicedKept(function* () { return { work: pickedPeriod ? yield* workOverTimeSlices(traces, pickedPeriod, clock, within) : null }; }, [traces, clock, pickedPeriod, within], [traces, clock, within], small)?.work ?? null;
   const work = other ?? auto;
   // Round LM-C49: split by a column (the dotted chart's "Colour by" columns): "" = not split.
   const columns = useMemo(() => dottedColorColumns(traces), [traces]);
@@ -234,7 +238,8 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
   const setSplitBy = (id: string) => { setSplitByState(id); setPinned(undefined); };
   const column = columns.find((entry) => splitId(entry.by) === splitBy) ?? null;
   const activityNames = useMemo(() => data.activities.map((activity) => activity.name), [data]);
-  const split = useMemo(() => work && column ? workSplit(traces, work, column.by, activityNames, clock, pinned, within) : null, [traces, work, column, activityNames, clock, pinned, within]);
+  // Round MM: a big log is split in slices (the bars stay unsplit for that moment).
+  const split = useSliced(() => work && column ? workSplitSlices(traces, work, column.by, activityNames, clock, pinned, within) : known(null), [traces, work, column, activityNames, clock, pinned, within], small);
   const [focus, setFocus] = useState<number | null>(null);
   // Round LM-C50: the value a split asked for from Cases by attribute shows alone once the split is drawn.
   const wantFocus = useRef<string | null>(null);
@@ -285,13 +290,21 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       setDragging(true);
     } else if (dragging) setSelected(current => current ? [current[0], index] : [index, index]);
   } : undefined;
+  if (load.status === "ready" && !counting) {
+    return (
+      <section className="panel reveal work-over-time" aria-label="Work over time">
+        <div className="panel-head"><h2>Work over time</h2></div>
+        <p className="work-readout" role="status">Counting {counted(data.event_count, "event")}…</p>
+      </section>
+    );
+  }
   if (load.status !== "ready" || !work) return null;
   const { buckets, period } = work;
   const busiest = buckets[work.busiest], mostOpen = buckets[work.mostOpen];
   const shown = hover !== null ? buckets[hover] : null;
   const per: string = period;
   const columnLabel = column ? column.by.kind === "step" ? "step" : column.by.kind === "resource" ? "resource" : column.label : "";
-  const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}${column ? ` by ${columnLabel}` : ""}`;
+  const fileBase = `${exportBaseName(data.dataset, false)} - work per ${per}${split ? ` by ${columnLabel}` : ""}`;
   const splitColumns = split && column ? { split, label: column.by.kind === "step" ? "Step" : column.by.kind === "resource" ? "Resource" : column.label } : null;
   // A picked part shows alone, on its own scale; otherwise the parts stack.
   const one = split && focus !== null && focus < split.parts ? focus : null;
@@ -351,6 +364,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       <Strip work={work} value={eventsOf} kind="bars" label="Events" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={eventStack} color={one !== null ? splitColor(split!, one) : undefined} />
       <h3 className="work-title">Cases in progress{one !== null && split?.open ? <> · {partName(one)}</> : null}</h3>
       <Strip work={work} value={openOf} kind="area" label="Cases in progress" hover={hover} onHover={setHover} selected={selected} onPick={pick} stack={openStack} color={one !== null && split?.open ? splitColor(split, one) : undefined} />
+      {column && !split && <p className="work-readout" role="status">Splitting by {columnLabel}…</p>}
       {split && !split.open && <p className="work-readout">Cases in progress are not split: a case's {columnLabel} changes along it.</p>}
       {split && (
         <ul className="dotted-legend work-split-legend" aria-label={`${column!.label} by colour; click one to show it alone`}>
@@ -398,7 +412,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
       )}
       {selected && onKeep && <PeriodPick work={work} selected={selected} clock={clock} per={per} busy={busy} onKeep={onKeep} onClear={() => setSelected(null)} />}
       <div className="query-actions">
-        <TableExport tables={() => [workOverTimeTable(work, clock, splitColumns)]} file={fileBase} label={`the events and cases per ${per}${column ? ` by ${columnLabel}` : ""}`} />
+        <TableExport tables={() => [workOverTimeTable(work, clock, splitColumns)]} file={fileBase} label={`the events and cases per ${per}${split ? ` by ${columnLabel}` : ""}`} />
         <button className="btn-ghost" onClick={() => downloadQueryBlob(new Blob([workOverTimeCsv(work, clock, splitColumns)], { type: "text/csv" }), `${fileBase}.csv`)}>Download as CSV</button>
       </div>
     </section>

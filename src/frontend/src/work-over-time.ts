@@ -1,4 +1,5 @@
 import { isNear } from "./far-dates";
+import { inChunks, wholly, type Slices } from "./slices";
 import type { Trace } from "./types";
 import { clockOffset, eventInstants, instantAt, type LogClock } from "./log-clock";
 
@@ -77,20 +78,27 @@ export function periodCount(min: number, max: number, period: WorkPeriod): numbe
 export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock,
   /** Round LM-C65: only the events within these times (the others' dates are far off: "9999-12-31"). */
   within?: readonly [number, number] | null): WorkOverTime | null {
+  return wholly(workOverTimeSlices(traces, period, clock, within));
+}
+
+/** Round MM: `workOverTime` in slices, so a big log's charts over time do not hold the page as they open. */
+export function* workOverTimeSlices(traces: readonly Trace[], period?: WorkPeriod, clock?: LogClock, within?: readonly [number, number] | null): Slices<WorkOverTime | null> {
   const spans: [number, number][] = [];
   const times: number[] = [];
-  for (const trace of traces) {
-    let first = Infinity, last = -Infinity;
-    for (const instant of eventInstants(trace.events)) {
-      if (Number.isNaN(instant) || (within && !isNear(within, instant))) continue;
-      // Days, weeks and months on the log's own clock (round LM-C3).
-      const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
-      times.push(time);
-      if (time < first) first = time;
-      if (time > last) last = time;
+  yield* inChunks(traces.length, (chunkFrom, chunkTo) => {
+    for (let at = chunkFrom; at < chunkTo; at++) {
+      let first = Infinity, last = -Infinity;
+      for (const instant of eventInstants(traces[at].events)) {
+        if (Number.isNaN(instant) || (within && !isNear(within, instant))) continue;
+        // Days, weeks and months on the log's own clock (round LM-C3).
+        const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
+        times.push(time);
+        if (time < first) first = time;
+        if (time > last) last = time;
+      }
+      if (first !== Infinity) spans.push([first, last]);
     }
-    if (first !== Infinity) spans.push([first, last]);
-  }
+  });
   if (!times.length) return null;
   let min = Infinity, max = -Infinity;
   for (const time of times) { if (time < min) min = time; if (time > max) max = time; }
@@ -104,7 +112,7 @@ export function workOverTime(traces: readonly Trace[], period?: WorkPeriod, cloc
     return low;
   };
   const buckets: WorkBucket[] = starts.map((start) => ({ start, events: 0, open: 0, started: 0, finished: 0 }));
-  for (const time of times) buckets[index(time)].events++;
+  yield* inChunks(times.length, (from, to) => { for (let at = from; at < to; at++) buckets[index(times[at])].events++; });
   // A case is open in every period from its first to its last event.
   const change = new Int32Array(buckets.length + 1);
   const caseRanges = new Int32Array(spans.length * 2);
@@ -213,6 +221,11 @@ const SPLIT_NONE = "(none)";
  * person of forty, asked for from the Resources view): it takes the eighth place.
  */
 export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: readonly [number, number] | null): WorkSplit {
+  return wholly(workSplitSlices(traces, work, by, activities, clock, pinned, within));
+}
+
+/** Round MM: `workSplit` in slices: picking a column to split by froze a log of 560,000 events for over a second. */
+export function* workSplitSlices(traces: readonly Trace[], work: Pick<WorkOverTime, "buckets">, by: WorkSplitBy, activities: readonly string[], clock?: LogClock, pinned?: string, within?: readonly [number, number] | null): Slices<WorkSplit> {
   const starts = work.buckets.map((bucket) => bucket.start);
   const bucketOf = (time: number) => {
     let low = 0, high = starts.length - 1;
@@ -230,32 +243,35 @@ export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "bu
   const eventBuckets: number[] = [], eventKeys: number[] = [];
   const caseFrom: number[] = [], caseTo: number[] = [], caseKey: number[] = [], caseKeys: number[][] = [];
   let oneValue = by.kind !== "step";
-  for (const trace of traces) {
-    let first = Infinity, last = -Infinity, own = -2;
-    const seen = new Set<number>();
-    const caseValue = by.kind === "case" ? keyOf(trace.attributes?.[by.key]) : -1;
-    const instants = eventInstants(trace.events);
-    for (let index = 0; index < trace.events.length; index++) {
-      const event = trace.events[index], instant = instantAt(instants, index);
-      if (instant === null || (within && !isNear(within, instant))) continue;
-      const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
-      const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)
-        : by.kind === "resource" ? keyOf(event.resource)
-        : by.kind === "case" ? caseValue : keyOf(event.attributes?.[by.key]);
-      eventBuckets.push(bucketOf(time));
-      eventKeys.push(key);
-      seen.add(key);
-      if (own === -2) own = key; else if (own !== key) own = -1;
-      if (time < first) first = time;
-      if (time > last) last = time;
+  yield* inChunks(traces.length, (chunkFrom, chunkTo) => {
+    for (let at = chunkFrom; at < chunkTo; at++) {
+      const trace = traces[at];
+      let first = Infinity, last = -Infinity, own = -2;
+      const seen = new Set<number>();
+      const caseValue = by.kind === "case" ? keyOf(trace.attributes?.[by.key]) : -1;
+      const instants = eventInstants(trace.events);
+      for (let index = 0; index < trace.events.length; index++) {
+        const event = trace.events[index], instant = instantAt(instants, index);
+        if (instant === null || (within && !isNear(within, instant))) continue;
+        const time = clock && !clock.utc ? instant + clockOffset(clock, instant) * 60_000 : instant;
+        const key = by.kind === "step" ? keyOf(activities[event.activity] ?? `Activity ${event.activity}`)
+          : by.kind === "resource" ? keyOf(event.resource)
+          : by.kind === "case" ? caseValue : keyOf(event.attributes?.[by.key]);
+        eventBuckets.push(bucketOf(time));
+        eventKeys.push(key);
+        seen.add(key);
+        if (own === -2) own = key; else if (own !== key) own = -1;
+        if (time < first) first = time;
+        if (time > last) last = time;
+      }
+      if (first === Infinity) continue;
+      if (own === -1) oneValue = false;
+      caseFrom.push(bucketOf(first));
+      caseTo.push(bucketOf(last));
+      caseKey.push(own);
+      caseKeys.push([...seen]);
     }
-    if (first === Infinity) continue;
-    if (own === -1) oneValue = false;
-    caseFrom.push(bucketOf(first));
-    caseTo.push(bucketOf(last));
-    caseKey.push(own);
-    caseKeys.push([...seen]);
-  }
+  });
   // Rank the values: most events first; ties by the value's sorted place (a step's by its id), as the dotted chart.
   const counts = new Array<number>(values.length).fill(0);
   for (const key of eventKeys) counts[key]++;
@@ -274,10 +290,13 @@ export function workSplit(traces: readonly Trace[], work: Pick<WorkOverTime, "bu
   const totals = Array.from({ length: parts }, () => ({ events: 0, cases: 0 }));
   for (const key of eventKeys) totals[partOf[key]].events++;
   const valueCases = new Array<number>(values.length).fill(0);
-  for (const keys of caseKeys) {
-    for (const key of keys) valueCases[key]++;
-    for (const part of new Set(keys.map((key) => partOf[key]))) totals[part].cases++;
-  }
+  yield* inChunks(caseKeys.length, (chunkFrom, chunkTo) => {
+    for (let at = chunkFrom; at < chunkTo; at++) {
+      const keys = caseKeys[at];
+      for (const key of keys) valueCases[key]++;
+      for (const part of new Set(keys.map((key) => partOf[key]))) totals[part].cases++;
+    }
+  });
   let open: Int32Array | null = null;
   if (oneValue) {
     const change = new Int32Array((starts.length + 1) * parts);

@@ -6,7 +6,7 @@
 
 import type { Trace } from "./types";
 import { caseSpan, comparable, compareMedians, logStartSource, longerByChance } from "./attribute-breakdown";
-import { wholly } from "./slices";
+import { inChunks, wholly, type Slices } from "./slices";
 
 /** How many of a resource's steps are named. */
 export const RESOURCE_STEPS = 3;
@@ -35,27 +35,35 @@ function median(sorted: Float64Array): number | null {
 
 /** Each resource's cases, their typical time, the resource's main steps and how its cases compare, by name. */
 export function resourceWork(traces: readonly Trace[], activityNames: readonly string[]): Map<string, ResourceWork> {
+  return wholly(resourceWorkSlices(traces, activityNames));
+}
+
+/** Round MM: `resourceWork` in slices (560,000 events held the Resources view for over half a second). */
+export function* resourceWorkSlices(traces: readonly Trace[], activityNames: readonly string[]): Slices<Map<string, ResourceWork>> {
   const source = logStartSource(traces);
   const all: number[] = [], durations: (number | null)[] = [];
   const people = new Map<string, { cases: number; times: number[]; steps: Map<number, number> }>();
-  for (const trace of traces) {
-    const span = caseSpan(trace, source);
-    const time = span ? (span.last - span.first) / 1000 : null;
-    durations.push(time);
-    if (time !== null) all.push(time);
-    const seen = new Set<string>();
-    for (const event of trace.events) {
-      const name = event.resource;
-      if (!name) continue;
-      let person = people.get(name);
-      if (!person) { person = { cases: 0, times: [], steps: new Map() }; people.set(name, person); }
-      person.steps.set(event.activity, (person.steps.get(event.activity) ?? 0) + 1);
-      if (seen.has(name)) continue;
-      seen.add(name);
-      person.cases++;
-      if (time !== null) person.times.push(time);
+  yield* inChunks(traces.length, (from, to) => {
+    for (let index = from; index < to; index++) {
+      const trace = traces[index];
+      const span = caseSpan(trace, source);
+      const time = span ? (span.last - span.first) / 1000 : null;
+      durations.push(time);
+      if (time !== null) all.push(time);
+      const seen = new Set<string>();
+      for (const event of trace.events) {
+        const name = event.resource;
+        if (!name) continue;
+        let person = people.get(name);
+        if (!person) { person = { cases: 0, times: [], steps: new Map() }; people.set(name, person); }
+        person.steps.set(event.activity, (person.steps.get(event.activity) ?? 0) + 1);
+        if (seen.has(name)) continue;
+        seen.add(name);
+        person.cases++;
+        if (time !== null) person.times.push(time);
+      }
     }
-  }
+  });
   const sortedAll = Float64Array.from(all).sort();
   const result = new Map<string, ResourceWork>();
   // Someone on nearly every case (the system that closes them) leaves only odd ones out: no comparison.
@@ -64,7 +72,7 @@ export function resourceWork(traces: readonly Trace[], activityNames: readonly s
     const compared = compareMedians(sortedAll, Float64Array.from(person.times).sort(), true, asked.length);
     return compared ? [{ key: "", value, step: null, compared }] : [];
   });
-  const chance = wholly(longerByChance(traces, durations, apart, (events, at) => events[at].resource));
+  const chance = yield* longerByChance(traces, durations, apart, (events, at) => events[at].resource);
   const versus = new Map(apart.filter((item) => !chance.has(item)).map((item) => [item.value, item.compared]));
   for (const [name, person] of people) {
     const times = Float64Array.from(person.times).sort(), compared = versus.get(name);

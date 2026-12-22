@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { type MineraExport, type Trace, numberFormat } from "../types";
-import { rasterDots } from "../dotted-raster";
-import { buildDottedChart, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
+import { rasterDotSlices } from "../dotted-raster";
+import { inSlices, SlicesStopped, type Slices } from "../slices";
+import { useSlicedKept } from "./useSliced";
+import { buildDottedChartSlices, dotsOf, dottedColorColumns, dottedKeys, DOTTED_NONE, type DottedChart, type DottedColorBy, type DottedOrder } from "../dotted-chart";
 import type { AttributeValueRow, BreakdownFilterRequest } from "../attribute-breakdown";
 import { formatDuration } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
@@ -43,8 +45,8 @@ export interface DottedPalette {
  * something else (a resource, an attribute's value), one key per plotted event.
  */
 export function dottedPalette(chart: DottedChart, keys?: ArrayLike<number>): DottedPalette {
-  const counts = new Map<number, number>();
-  chart.events.forEach((event, i) => { const key = keys ? keys[i] : event.activity; counts.set(key, (counts.get(key) ?? 0) + 1); });
+  const counts = new Map<number, number>(), { count, activities } = dotsOf(chart), own = keys ?? activities;
+  for (let i = 0; i < count; i++) counts.set(own[i], (counts.get(own[i]) ?? 0) + 1);
   const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   const legend = ranked.slice(0, DOTTED_COLORED_STEPS);
   const colors = new Map(legend.map(([id], i) => [id, OBJECT_TYPE_COLORS[i]] as [number, string]));
@@ -83,7 +85,40 @@ function dottedGeometry(chart: DottedChart, relative = false) {
   const y = (row: number) =>
     PAD + (chart.rowCount <= 1 ? plotH / 2 : (row / (chart.rowCount - 1)) * plotH);
   const at = (event: { time: number; offset?: number }) => x(relative ? event.offset ?? 0 : event.time);
-  return { height, x, y, at, plotH };
+  /** The centre of dot `i` across the chart. */
+  const { times, offsets } = dotsOf(chart), across = relative ? (i: number) => x(offsets[i]) : (i: number) => x(times[i]);
+  return { height, x, y, at, across, plotH };
+}
+
+/** A large chart's dots by colour, in the order they are drawn: muted ones first, so the focused step draws on top. */
+export function dottedLayers(chart: DottedChart, palette: DottedPalette, focus: number | null, keys: Int32Array | null, relative: boolean, scale: number): { color: string; centres: Float64Array }[] {
+  const { across, y } = dottedGeometry(chart, relative), { count, rows, activities } = dotsOf(chart), own = keys ?? activities;
+  const layers: { color: string; dots: number; centres: Float64Array }[] = [], ofKey = new Map<number, number>(), layerOf = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    let layer = ofKey.get(own[i]);
+    if (layer === undefined) {
+      const color = dotColor(palette, own[i], focus);
+      layer = layers.findIndex((known) => known.color === color);
+      if (layer < 0) layer = layers.push({ color, dots: 0, centres: new Float64Array(0) }) - 1;
+      ofKey.set(own[i], layer);
+    }
+    layerOf[i] = layer;
+    layers[layer].dots++;
+  }
+  for (const layer of layers) { layer.centres = new Float64Array(layer.dots * 2); layer.dots = 0; }
+  for (let i = 0; i < count; i++) {
+    const layer = layers[layerOf[i]], at = 2 * layer.dots++;
+    layer.centres[at] = across(i) * scale;
+    layer.centres[at + 1] = y(rows[i]) * scale;
+  }
+  return layers.sort((a, b) => Number(b.color === MUTED_COLOR) - Number(a.color === MUTED_COLOR) || Number(b.color === OTHER_COLOR) - Number(a.color === OTHER_COLOR));
+}
+
+/** Round MM: the pixels of a large chart, worked out in slices. */
+function* dottedPixelSlices(chart: DottedChart, palette: DottedPalette, focus: number | null, keys: Int32Array | null, relative: boolean, width: number, height: number, scale: number): Slices<Uint8ClampedArray<ArrayBuffer>> {
+  const layers = dottedLayers(chart, palette, focus, keys, relative, scale);
+  yield;
+  return yield* rasterDotSlices(width, height, layers, DOT_RADIUS * scale, DOT_OPACITY);
 }
 
 /**
@@ -98,53 +133,42 @@ function useDottedRaster(canvasRef: { readonly current: HTMLCanvasElement | null
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!chart || !palette || !canvas) return;
-    const { height, at, y } = dottedGeometry(chart, relative);
-    const scale = 2;
-    canvas.width = WIDTH * scale;
-    canvas.height = Math.ceil(height * scale);
+    const scale = 2, width = WIDTH * scale, height = Math.ceil(dottedGeometry(chart, relative).height * scale);
     const context = canvas.getContext("2d");
     if (!context) { setDrawn({ chart, palette, focus, relative, ok: false }); return; }
-    // Muted dots first, so the focused step draws on top.
-    const byColor = new Map<string, number[]>();
-    chart.events.forEach((event, index) => {
-      const color = dotColor(palette, keys ? keys[index] : event.activity, focus);
-      const list = byColor.get(color);
-      if (list) list.push(index); else byColor.set(color, [index]);
-    });
-    const order = [...byColor].sort((a, b) => Number(b[0] === MUTED_COLOR) - Number(a[0] === MUTED_COLOR) || Number(b[0] === OTHER_COLOR) - Number(a[0] === OTHER_COLOR));
+    // The canvas keeps the last picture until the next one is ready (a new size clears it).
+    const show = (draw: () => void) => {
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      draw();
+      setDrawn({ chart, palette, focus, relative, ok: true });
+    };
     // Round MG: the dots' pixels are worked out here and put on the canvas
     // at once (dotted-raster.ts): one path of hundreds of thousands of
     // circles took the browser 2.3 s to draw on BPIC 2017's applications.
     if (typeof ImageData !== "undefined") {
-      const layers = order.map(([color, indices]) => {
-        const centres = new Float64Array(indices.length * 2);
-        indices.forEach((index, i) => {
-          const event = chart.events[index];
-          centres[2 * i] = at(event) * scale;
-          centres[2 * i + 1] = y(event.row) * scale;
-        });
-        return { color, centres };
-      });
-      const pixels = rasterDots(canvas.width, canvas.height, layers, DOT_RADIUS * scale, DOT_OPACITY);
-      context.putImageData(new ImageData(pixels, canvas.width, canvas.height), 0, 0);
-      setDrawn({ chart, palette, focus, relative, ok: true });
-      return;
+      // Round MM: a few milliseconds at a time, so a click in the legend answers while the dots are laid.
+      const stop = new AbortController();
+      inSlices(dottedPixelSlices(chart, palette, focus, keys, relative, width, height, scale), stop.signal).then(
+        (pixels) => { if (!stop.signal.aborted) show(() => context.putImageData(new ImageData(pixels, width, height), 0, 0)); },
+        (error: unknown) => { if (!(error instanceof SlicesStopped)) throw error; });
+      return () => stop.abort();
     }
-    context.setTransform(scale, 0, 0, scale, 0, 0);
-    context.globalAlpha = DOT_OPACITY;
-    // One path per colour: hundreds of thousands of separate fills are slow.
-    for (const [color, indices] of order) {
-      context.fillStyle = color;
-      context.beginPath();
-      for (const index of indices) {
-        const event = chart.events[index];
-        const cx = at(event), cy = y(event.row);
-        context.moveTo(cx + DOT_RADIUS, cy);
-        context.arc(cx, cy, DOT_RADIUS, 0, 2 * Math.PI);
+    show(() => {
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      context.clearRect(0, 0, WIDTH, height);
+      context.globalAlpha = DOT_OPACITY;
+      // One path per colour: hundreds of thousands of separate fills are slow.
+      for (const { color, centres } of dottedLayers(chart, palette, focus, keys, relative, 1)) {
+        context.fillStyle = color;
+        context.beginPath();
+        for (let i = 0; i < centres.length; i += 2) {
+          context.moveTo(centres[i] + DOT_RADIUS, centres[i + 1]);
+          context.arc(centres[i], centres[i + 1], DOT_RADIUS, 0, 2 * Math.PI);
+        }
+        context.fill();
       }
-      context.fill();
-    }
-    setDrawn({ chart, palette, focus, relative, ok: true });
+    });
   }, [canvasRef, chart, palette, focus, keys, relative]);
   return chart && drawn?.chart === chart && drawn.palette === palette && drawn.focus === focus && drawn.relative === relative ? drawn.ok || null : undefined;
 }
@@ -162,15 +186,17 @@ export function dottedTimeAt(chart: Pick<DottedChart, "minTime" | "maxTime">, sh
  * Round LM-C6: what a dragged time frame holds: its events, the cases with an
  * event in it and the cases wholly inside it (first and last event in it).
  */
-export function dottedRangeCounts(chart: Pick<DottedChart, "events" | "rowCount">, from: number, to: number): { events: number; touching: number; inside: number; started: number } {
+export function dottedRangeCounts(chart: Pick<DottedChart, "dots" | "rowCount">, from: number, to: number): { events: number; touching: number; inside: number; started: number } {
   const low = Math.min(from, to), high = Math.max(from, to);
   const first = new Array<number>(chart.rowCount).fill(Infinity), last = new Array<number>(chart.rowCount).fill(-Infinity);
   const hit = new Uint8Array(chart.rowCount);
   let events = 0;
-  for (const event of chart.events) {
-    if (event.time < first[event.row]) first[event.row] = event.time;
-    if (event.time > last[event.row]) last[event.row] = event.time;
-    if (event.time >= low && event.time <= high) { events++; hit[event.row] = 1; }
+  const { count, rows, times } = dotsOf(chart);
+  for (let i = 0; i < count; i++) {
+    const row = rows[i], time = times[i];
+    if (time < first[row]) first[row] = time;
+    if (time > last[row]) last[row] = time;
+    if (time >= low && time <= high) { events++; hit[row] = 1; }
   }
   let touching = 0, inside = 0, started = 0;
   for (let row = 0; row < chart.rowCount; row++) {
@@ -182,6 +208,11 @@ export function dottedRangeCounts(chart: Pick<DottedChart, "events" | "rowCount"
   }
   return { events, touching, inside, started };
 }
+
+/** Up to this many events the chart is laid out while the view opens (some 30 ms). */
+const LAID_OUT_AT_ONCE = 100_000;
+/** Before a big log's chart is laid out. */
+const NO_CHART: DottedChart = { events: [], minTime: 0, maxTime: 0, rowCount: 0 };
 
 const counted = (count: number, noun: string) => `${numberFormat.format(count)} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -214,11 +245,19 @@ export function dottedEntryText(by: DottedColorBy, label: string): string {
 }
 
 /** Round LM-C48: the events and cases (rows) of one colour key. */
-export function dottedKeyCounts(chart: Pick<DottedChart, "events">, keys: ArrayLike<number>, key: number): { events: number; cases: number } {
-  const rows = new Set<number>();
-  let events = 0;
-  chart.events.forEach((event, i) => { if (keys[i] === key) { events++; rows.add(event.row); } });
-  return { events, cases: rows.size };
+export function dottedKeyCounts(chart: Pick<DottedChart, "dots">, keys: ArrayLike<number>, key: number): { events: number; cases: number } {
+  const { count, rows } = dotsOf(chart);
+  let events = 0, cases = 0, row = -1;
+  // The dots stand row after row.
+  for (let i = 0; i < count; i++) if (keys[i] === key) { events++; if (rows[i] !== row) { row = rows[i]; cases++; } }
+  return { events, cases };
+}
+
+/** The dots of one row: their time and their time since the case's first one. */
+function rowDots(chart: DottedChart, row: number): { time: number; offset: number }[] {
+  const { count, rows, times, offsets } = dotsOf(chart), found: { time: number; offset: number }[] = [];
+  for (let i = 0; i < count; i++) if (rows[i] === row) found.push({ time: times[i], offset: offsets[i] });
+  return found;
 }
 
 const ORDERS: Array<[DottedOrder, string]> = [["start", "when they started"], ["duration", "how long they took"], ["end", "when they ended"]];
@@ -230,7 +269,8 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   const [order, setOrder] = useState<DottedOrder>("start");
   const [relative, setRelative] = useState(false);
   const near = useNearDates(traces), { within } = near;
-  const chart = useMemo(() => buildDottedChart(traces, order, within), [traces, order, within]);
+  // Round MM: a big chart is laid out in slices; another order keeps the last one on show until it is ready.
+  const laidOut = useSlicedKept(() => buildDottedChartSlices(traces, order, within), [traces, order, within], [traces, within], !(data.event_count > LAID_OUT_AT_ONCE)), chart = laidOut ?? NO_CHART;
   const clock = useMemo(() => dataClock(data, traces), [data, traces]);
   const columns = useMemo(() => dottedColorColumns(traces), [traces]);
   const [colorBy, setColorBy] = useState("step");
@@ -240,7 +280,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   const palette = useMemo(() => dottedPalette(chart, coloring.keys), [chart, coloring]);
   const [focus, setFocus] = useState<number | null>(null);
   useEffect(() => setFocus(null), [traces, colorBy]);
-  const raster = chart.events.length > DOTTED_SVG_LIMIT;
+  const dotCount = dotsOf(chart).count, raster = dotCount > DOTTED_SVG_LIMIT;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const image = useDottedRaster(canvasRef, raster ? chart : null, palette, focus, coloring.keys, relative);
   // Round LM-C6: a press and drag across the dots picks a time frame (shares of the plot's width).
@@ -255,11 +295,12 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
   const pressedAt = useRef<{ x: number; y: number } | null>(null);
   // A picked colour's dots are drawn after the muted ones, so none hides under grey (the image does the same).
   const drawOrder = useMemo(() => {
-    const all = chart.events.map((_, i) => i);
-    if (raster || focus === null) return all;
+    if (raster) return [];
+    const all = Array.from({ length: dotCount }, (_, i) => i);
+    if (focus === null) return all;
     const muted = (i: number) => dotColor(palette, coloring.keys[i], focus) === MUTED_COLOR;
     return [...all.filter(muted), ...all.filter((i) => !muted(i))];
-  }, [chart, raster, focus, palette, coloring]);
+  }, [dotCount, raster, focus, palette, coloring]);
   const focused = useMemo(() => focus === null || focus === OTHER_STEPS ? null : dottedKeyCounts(chart, coloring.keys, focus), [chart, coloring, focus]);
   // Round LM-C50: the marked case's row (-1 when the chart does not hold it) and its dots.
   const markedRow = useMemo(() => {
@@ -267,7 +308,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
     const index = traces.findIndex((trace) => trace.case_id === marked.id);
     return index < 0 ? -1 : chart.rowTraces?.indexOf(index) ?? -1;
   }, [marked, traces, chart]);
-  const markedDots = useMemo(() => markedRow === null || markedRow < 0 ? [] : chart.events.filter((event) => event.row === markedRow), [chart, markedRow]);
+  const markedDots = useMemo(() => markedRow === null || markedRow < 0 ? [] : rowDots(chart, markedRow), [chart, markedRow]);
   const svgRef = useRef<SVGSVGElement | null>(null);
   // Scrolled to the marked row when asked (again a moment later, once the views above have laid out).
   useEffect(() => {
@@ -292,6 +333,17 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
           <h2>Dotted Chart</h2>
         </div>
         <TraceLoadNote load={load} />
+      </section>
+    );
+  }
+
+  if (!laidOut) {
+    return (
+      <section className="panel reveal">
+        <div className="panel-head">
+          <h2>Dotted Chart</h2>
+        </div>
+        <p className="empty-note" role="status">Drawing {numberFormat.format(data.event_count)} events…</p>
       </section>
     );
   }
@@ -394,7 +446,7 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
         <h2>Dotted Chart</h2>
         <span className="panel-meta">
           {numberFormat.format(chart.rowCount)} cases ·{" "}
-          {numberFormat.format(chart.events.length)} events · {relative ? "time since each case started" : clockCaption(clock)}
+          {numberFormat.format(dotCount)} events · {relative ? "time since each case started" : clockCaption(clock)}
         </span>
       </div>
       <div className="dotted-controls">
@@ -496,10 +548,10 @@ export function DottedChartView({ data, onKeep, onFilter, onKeepResource, busy =
       {raster && (
         <p className="empty-note dotted-raster-note" role="status">
           {image
-            ? `The ${numberFormat.format(chart.events.length)} events are drawn as one image, which keeps the view responsive.`
+            ? `The ${numberFormat.format(dotCount)} events are drawn as one image, which keeps the view responsive.`
             : image === null
-              ? `This browser could not draw the ${numberFormat.format(chart.events.length)} events.`
-              : `Drawing ${numberFormat.format(chart.events.length)} events…`}
+              ? `This browser could not draw the ${numberFormat.format(dotCount)} events.`
+              : `Drawing ${numberFormat.format(dotCount)} events…`}
         </p>
       )}
       <ul className="dotted-legend" aria-label={`${column.label} by colour; click one to show it alone`}>

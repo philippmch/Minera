@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { SpanMeasure } from "../attribute-breakdown";
 import { loadedTraces, useTraces } from "../mine-traces";
 import { caseEndings } from "../open-cases";
-import { pathWaitReasons, startWaitReasons, stepDurationReasons, stepEnding, type PathWaitReason } from "../path-reasons";
+import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, stepEnding, type PathWaitReason } from "../path-reasons";
 import { caseSteps, findStartSource, type StartSource } from "../step-durations";
 import { formatDuration, numberFormat, type MineraExport } from "../types";
 import type { MapFilterRequest } from "./ProcessMap";
@@ -10,6 +10,8 @@ import { StepSpanToAnother } from "./StepSpanTiming";
 import { logDateOnly } from "../attribute-breakdown";
 import { dataClock } from "../log-clock";
 import { stepStay } from "../step-stays";
+import { known, SLICED_EVENTS } from "../slices";
+import { useSliced } from "./useSliced";
 
 /** Round LM-C25: the log behind the Process map, whose cases a click on it loads. */
 export interface MapCases {
@@ -45,14 +47,14 @@ export function PathWhy({ cases, from, to, format = formatDuration, measure, onF
   const load = useTraces(cases.data);
   const traces = loadedTraces(load);
   const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
-  const reasons = useMemo(() => {
-    if (load.status !== "ready") return null;
+  // Round MM: in slices on a big log, so the click opens the row at once (0.5 s on 150,000 cases).
+  const reasons = useSliced<PathWaitReason[]>(() => {
     const source = names.indexOf(from), target = names.indexOf(to);
-    if (source < 0 || target < 0) return [];
-    return starts ? startWaitReasons(traces, names, source, target, starts, measure) : pathWaitReasons(traces, names, source, target, measure);
-  }, [load.status, traces, names, from, to, measure, starts]);
-  if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what the wait depends on…</p>;
-  return <ReasonList reasons={reasons} lead="The wait depends on:" what={(reason) => `this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.label}`}`}
+    if (load.status !== "ready" || source < 0 || target < 0) return known([]);
+    return starts ? startWaitReasonSlices(traces, names, source, target, starts, measure) : pathWaitReasonSlices(traces, names, source, target, measure);
+  }, [load.status, traces, names, from, to, measure, starts], !(cases.data.event_count >= SLICED_EVENTS));
+  if (load.status === "loading" || load.status === "idle" || !reasons) return <p className="map-details-note map-details-loading">Looking at what the wait depends on…</p>;
+  return <ReasonList reasons={load.status === "ready" ? reasons : null} lead="The wait depends on:" what={(reason) => `this path was taken ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.label}`}`}
     format={format} onFilter={onFilter} busy={busy} emptyText={emptyText} />;
 }
 
@@ -74,13 +76,12 @@ export function StepWhy({ cases, step, format = formatDuration, measure, onFilte
   const traces = loadedTraces(load);
   const names = useMemo(() => cases.data.activities.map((activity) => activity.name), [cases.data.activities]);
   const source = useMemo(() => load.status === "ready" ? findStartSource(traces) : null, [load.status, traces]);
-  const reasons = useMemo(() => {
-    if (load.status !== "ready") return null;
+  const reasons = useSliced<PathWaitReason[]>(() => {
     const index = names.indexOf(step);
-    return index < 0 || !source ? [] : stepDurationReasons(traces, names, index, source, measure);
-  }, [load.status, traces, names, step, source, measure]);
-  if (load.status === "loading" || load.status === "idle") return <p className="map-details-note map-details-loading">Looking at what its time depends on…</p>;
-  return <ReasonList reasons={reasons} lead="How long it takes depends on:" what={(reason) => `“${step}” took ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.short}`}`}
+    return load.status !== "ready" || index < 0 || !source ? known([]) : stepDurationReasonSlices(traces, names, index, source, measure);
+  }, [load.status, traces, names, step, source, measure], !(cases.data.event_count >= SLICED_EVENTS));
+  if (load.status === "loading" || load.status === "idle" || !reasons) return <p className="map-details-note map-details-loading">Looking at what its time depends on…</p>;
+  return <ReasonList reasons={load.status === "ready" ? reasons : null} lead="How long it takes depends on:" what={(reason) => `“${step}” took ${reason.kind === "step" ? `after “${reason.name}”` : `with ${reason.short}`}`}
     format={format} onFilter={onFilter} busy={busy} emptyText={emptyText} />;
 }
 

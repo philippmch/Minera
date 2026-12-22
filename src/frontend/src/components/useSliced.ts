@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DependencyList } from "react";
+import { useEffect, useMemo, useRef, useState, type DependencyList } from "react";
 import { inSlices, SlicesStopped, wholly, type Slices } from "../slices";
 
 const sameList = (a: DependencyList, b: DependencyList) => a.length === b.length && a.every((item, index) => Object.is(item, b[index]));
@@ -22,4 +22,16 @@ export function useSliced<T>(make: () => Slices<T>, deps: DependencyList, now: b
   }, [now, ...deps]); // eslint-disable-line react-hooks/exhaustive-deps
   if (now) return immediate;
   return later && sameList(later.deps, deps) ? later.value : null;
+}
+
+/**
+ * Round MM: `useSliced`, showing the last answer while the next one is worked
+ * out, as long as `same` has not changed (another order of the same cases):
+ * null only before the first answer for `same`.
+ */
+export function useSlicedKept<T extends object>(make: () => Slices<T>, deps: DependencyList, same: DependencyList, now: boolean): T | null {
+  const value = useSliced(make, deps, now);
+  const last = useRef<{ same: DependencyList; value: T } | null>(null);
+  if (value) last.current = { same, value };
+  return value ?? (last.current && sameList(last.current.same, same) ? last.current.value : null);
 }

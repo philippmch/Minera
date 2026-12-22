@@ -17,9 +17,28 @@ export interface DottedEvent {
   offset?: number;
 }
 
+/**
+ * Round MM: the plotted events as columns, row after row. An object for each of Road Traffic's 561,000 events took
+ * the page most of a second to make on every change of "Cases by".
+ */
+export interface Dots {
+  count: number;
+  /** Of each dot: its row, its time (epoch ms), its time since the case's first one, its activity and its event's index in the case. */
+  rows: Int32Array;
+  times: Float64Array;
+  offsets: Float64Array;
+  activities: Int32Array;
+  indexes: Int32Array;
+}
+const NO_DOTS: Dots = { count: 0, rows: new Int32Array(0), times: new Float64Array(0), offsets: new Float64Array(0), activities: new Int32Array(0), indexes: new Int32Array(0) };
+/** The chart's dots as columns (none for an empty chart). */
+export const dotsOf = (chart: Pick<DottedChart, "dots">): Dots => chart.dots ?? NO_DOTS;
+
 /** Laid-out dotted chart: the dots plus the time domain and row count. */
 export interface DottedChart {
-  events: DottedEvent[];
+  /** The dots one by one, made when first read (a small chart's circles); a big chart is read through `dots`. */
+  readonly events: DottedEvent[];
+  dots?: Dots;
   /** Earliest and latest plotted instant (epoch ms); both 0 when empty. */
   minTime: number;
   maxTime: number;
@@ -35,7 +54,7 @@ export interface DottedChart {
 export type DottedOrder = "start" | "duration" | "end";
 
 /** Parses an event timestamp to epoch milliseconds, or null when it isn't a date (a time without an offset is UTC). */
-import { eventInstants, instantAt, parseInstant } from "./log-clock";
+import { eventInstants, parseInstant } from "./log-clock";
 export { parseInstant };
 
 /**
@@ -45,48 +64,67 @@ export { parseInstant };
  * skipped and cases left with no parseable event are dropped, so an untimed log
  * yields an empty chart rather than a fabricated one.
  */
-export function buildDottedChart(traces: Trace[], order: DottedOrder = "start",
+export function buildDottedChart(traces: readonly Trace[], order: DottedOrder = "start",
   /** Round LM-C65: only the events within these times (the others' dates are far off: "9999-12-31"). */
   within?: readonly [number, number] | null): DottedChart {
-  const rows: { first: number; last: number; trace: number; events: { time: number; activity: number; index: number }[] }[] =
-    [];
+  return wholly(buildDottedChartSlices(traces, order, within));
+}
 
-  traces.forEach((trace, traceIndex) => {
-    const events: { time: number; activity: number; index: number }[] = [];
-    let first = Infinity, last = -Infinity;
-    const instants = eventInstants(trace.events);
-    trace.events.forEach((event, index) => {
-      const time = instantAt(instants, index);
-      if (time === null || (within && !isNear(within, time))) return;
-      events.push({ time, activity: event.activity, index });
-      if (time < first) first = time;
-      if (time > last) last = time;
-    });
-    if (events.length > 0) rows.push({ first, last, trace: traceIndex, events });
-  });
-
-  // Ties keep the cases' order in the log (Array.prototype.sort is stable).
-  if (order === "duration") rows.sort((a, b) => (b.last - b.first) - (a.last - a.first) || a.first - b.first);
-  else if (order === "end") rows.sort((a, b) => a.last - b.last || a.first - b.first);
-  else rows.sort((a, b) => a.first - b.first);
-
-  const events: DottedEvent[] = [];
-  let minTime = Infinity;
-  let maxTime = -Infinity;
-  let maxOffset = 0;
-  rows.forEach((row, index) => {
-    for (const event of row.events) {
-      events.push({ row: index, time: event.time, activity: event.activity, trace: row.trace, index: event.index, offset: event.time - row.first });
-      if (event.time < minTime) minTime = event.time;
-      if (event.time > maxTime) maxTime = event.time;
+/** Round MM: `buildDottedChart` in slices, so another order of the cases does not hold the page. */
+export function* buildDottedChartSlices(traces: readonly Trace[], order: DottedOrder = "start", within?: readonly [number, number] | null): Slices<DottedChart> {
+  const plotted = (time: number) => !Number.isNaN(time) && (!within || isNear(within, time));
+  const firsts = new Float64Array(traces.length).fill(Infinity), lasts = new Float64Array(traces.length).fill(-Infinity);
+  let count = 0, cases = 0;
+  yield* inChunks(traces.length, (from, to) => {
+    for (let trace = from; trace < to; trace++) {
+      const instants = eventInstants(traces[trace].events);
+      let first = Infinity, last = -Infinity;
+      for (let index = 0; index < instants.length; index++) {
+        const time = instants[index];
+        if (!plotted(time)) continue;
+        count++;
+        if (time < first) first = time;
+        if (time > last) last = time;
+      }
+      if (first === Infinity) continue;
+      cases++;
+      firsts[trace] = first; lasts[trace] = last;
     }
-    maxOffset = Math.max(maxOffset, row.last - row.first);
   });
+  if (count === 0) return { events: [], minTime: 0, maxTime: 0, rowCount: 0 };
 
-  if (events.length === 0) {
-    return { events: [], minTime: 0, maxTime: 0, rowCount: 0 };
-  }
-  return { events, minTime, maxTime, rowCount: rows.length, maxOffset, rowTraces: rows.map((row) => row.trace) };
+  const rowTraces: number[] = new Array(cases);
+  for (let trace = 0, row = 0; trace < traces.length; trace++) if (firsts[trace] !== Infinity) rowTraces[row++] = trace;
+  yield;
+  // Ties keep the cases' order in the log.
+  if (order === "duration") rowTraces.sort((a, b) => (lasts[b] - firsts[b]) - (lasts[a] - firsts[a]) || firsts[a] - firsts[b] || a - b);
+  else if (order === "end") rowTraces.sort((a, b) => lasts[a] - lasts[b] || firsts[a] - firsts[b] || a - b);
+  else rowTraces.sort((a, b) => firsts[a] - firsts[b] || a - b);
+  yield;
+
+  const dots: Dots = { count, rows: new Int32Array(count), times: new Float64Array(count), offsets: new Float64Array(count), activities: new Int32Array(count), indexes: new Int32Array(count) };
+  let minTime = Infinity, maxTime = -Infinity, maxOffset = 0, at = 0;
+  yield* inChunks(cases, (from, to) => {
+    for (let row = from; row < to; row++) {
+      const trace = rowTraces[row], events = traces[trace].events, instants = eventInstants(events), first = firsts[trace];
+      for (let index = 0; index < instants.length; index++) {
+        const time = instants[index];
+        if (!plotted(time)) continue;
+        dots.rows[at] = row; dots.times[at] = time; dots.offsets[at] = time - first; dots.activities[at] = events[index].activity; dots.indexes[at] = index;
+        at++;
+      }
+      if (first < minTime) minTime = first;
+      if (lasts[trace] > maxTime) maxTime = lasts[trace];
+      maxOffset = Math.max(maxOffset, lasts[trace] - first);
+    }
+  });
+  let events: DottedEvent[] | null = null;
+  return {
+    get events() {
+      return events ??= Array.from(dots.rows, (row, i) => ({ row, time: dots.times[i], activity: dots.activities[i], trace: rowTraces[row], index: dots.indexes[i], offset: dots.offsets[i] }));
+    },
+    dots, minTime, maxTime, rowCount: cases, maxOffset, rowTraces,
+  };
 }
 
 /**
@@ -155,12 +193,10 @@ export function* dottedColorColumnSlices(traces: readonly Trace[]): Slices<Dotte
  * Round LM-C48: each plotted event's colour key and the keys' names: the activity id and its name for steps, else an
  * index into the values met (an event without one reads "(none)").
  */
-export function dottedKeys(chart: Pick<DottedChart, "events">, traces: readonly Trace[], by: DottedColorBy, activities: readonly string[]): { keys: Int32Array; labels: string[] } {
-  const keys = new Int32Array(chart.events.length);
-  if (by.kind === "step") {
-    chart.events.forEach((event, i) => { keys[i] = event.activity; });
-    return { keys, labels: [...activities] };
-  }
+export function dottedKeys(chart: Pick<DottedChart, "dots" | "rowTraces">, traces: readonly Trace[], by: DottedColorBy, activities: readonly string[]): { keys: Int32Array; labels: string[] } {
+  const { count, rows, indexes, activities: steps } = dotsOf(chart), rowTraces = chart.rowTraces ?? [];
+  if (by.kind === "step") return { keys: steps, labels: [...activities] };
+  const keys = new Int32Array(count);
   const labels: string[] = [], index = new Map<string, number>();
   const keyOf = (value: string | null | undefined) => {
     const text = value === null || value === undefined || value === "" ? NONE : value;
@@ -168,12 +204,15 @@ export function dottedKeys(chart: Pick<DottedChart, "events">, traces: readonly 
     if (key === undefined) { key = labels.length; labels.push(text); index.set(text, key); }
     return key;
   };
-  chart.events.forEach((dot, i) => {
-    const trace = dot.trace === undefined ? undefined : traces[dot.trace];
-    const event = trace && dot.index !== undefined ? trace.events[dot.index] : undefined;
-    keys[i] = keyOf(by.kind === "resource" ? event?.resource
-      : by.kind === "case" ? trace?.attributes?.[by.key] : event?.attributes?.[by.key]);
-  });
+  for (let i = 0, row = -1, trace: Trace | undefined, own = 0; i < count; i++) {
+    if (rows[i] !== row) {
+      row = rows[i]; trace = traces[rowTraces[row]];
+      if (by.kind === "case") own = keyOf(trace?.attributes?.[by.key]);
+    }
+    if (by.kind === "case") { keys[i] = own; continue; }
+    const event = trace?.events[indexes[i]];
+    keys[i] = keyOf(by.kind === "resource" ? event?.resource : event?.attributes?.[by.key]);
+  }
   // Keys in the values' sorted order, so a value keeps its key whatever order the rows are in.
   const sorted = labels.map((label, key) => ({ label, key })).sort((a, b) => a.label.localeCompare(b.label));
   const moved = new Int32Array(labels.length);

@@ -1356,9 +1356,10 @@ std::string join_names(const std::vector<std::string>& names) {
 
 }  // namespace
 
-ProfileClusteringResult reference_profile_clustering_result(
-    const EventLog& log, const ProfileClusteringOptions& options,
-    const ReferenceProfileClusteringOptions& kmeans) {
+namespace {
+
+void check_reference_profile_request(const EventLog& log, const ProfileClusteringOptions& options,
+                                     const ReferenceProfileClusteringOptions& kmeans) {
   if (options.variant != ProfileClusteringVariant::kSklearnProfiles)
     throw std::invalid_argument("profile clustering: unsupported variant");
   if (kmeans.cluster_count == 0 || kmeans.max_iterations == 0)
@@ -1369,18 +1370,23 @@ ProfileClusteringResult reference_profile_clustering_result(
     throw std::invalid_argument("profile clustering: trace bound exceeded");
   if (log.traces.size() < kmeans.cluster_count)
     throw std::invalid_argument("profile clustering: fewer traces than clusters");
+}
+
+ProfileClusteringFeatures read_profile_clustering_features(const EventLog& log,
+                                                           const ProfileClusteringOptions& options) {
   auto feature_options = reference_profile_features(options);
   feature_options.numbers_only = true;
   auto features = log_to_features(log, feature_options);
   if (features.feature_names.size() > options.max_features)
     throw std::invalid_argument("profile clustering: feature bound exceeded");
-  std::vector<std::string> identifiers;
-  std::vector<std::string> gapped;
+  ProfileClusteringFeatures result;
+  result.extracted = features.feature_names.size();
   if (options.skip_identifiers) {
-    drop_identifier_features(features, identifiers);
-    drop_gapped_features(features, gapped);
+    drop_identifier_features(features, result.identifiers);
+    drop_gapped_features(features, result.gapped);
   }
-  std::vector<std::vector<double>> rows = std::move(features.trace_numbers);
+  auto& rows = result.rows;
+  rows = std::move(features.trace_numbers);
   for (const auto& row : rows)
     for (const double value : row)
       // scikit-learn rejects such input with ValueError.
@@ -1403,11 +1409,21 @@ ProfileClusteringResult reference_profile_clustering_result(
         if (j < row.size()) row[j] = span > 0.0 && std::isfinite(span) ? (row[j] - low) / span : 0.0;
     }
   }
+  result.feature_names = std::move(features.feature_names);
+  return result;
+}
+
+ProfileClusteringResult cluster_profile_features(const ProfileClusteringFeatures& features,
+                                                 const ProfileClusteringOptions& options,
+                                                 const ReferenceProfileClusteringOptions& kmeans) {
+  const auto& [names, rows, identifiers, gapped, extracted] = features;
+  if (extracted > options.max_features)
+    throw std::invalid_argument("profile clustering: feature bound exceeded");
   const auto fitted = reference_kmeans_labels(rows, kmeans);
 
   ProfileClusteringResult result;
   result.variant = options.variant;
-  result.feature_names = features.feature_names;
+  result.feature_names = names;
   // Sublogs in ascending k-means label order, empty labels omitted; a
   // trace's label is the index of its sublog.
   std::vector<std::vector<std::size_t>> by_label(kmeans.cluster_count);
@@ -1432,7 +1448,7 @@ ProfileClusteringResult reference_profile_clustering_result(
   }
   result.diagnostics.computed = true;
   result.diagnostics.converged = fitted.converged;
-  result.diagnostics.trace_count = log.traces.size();
+  result.diagnostics.trace_count = rows.size();
   result.diagnostics.feature_count = d;
   result.diagnostics.cluster_count = result.clusters.size();
   result.diagnostics.iterations = fitted.iterations;
@@ -1446,6 +1462,65 @@ ProfileClusteringResult reference_profile_clustering_result(
       (fitted.tie_dependent ? "; a decision sat on a distance tie, which the reference "
                               "breaks by its BLAS rounding" : "");
   return result;
+}
+
+// Everything the feature table depends on besides the log.
+std::string profile_features_key(const ProfileClusteringOptions& options) {
+  std::string key;
+  const auto text = [&](const std::string& value) {
+    key += std::to_string(value.size());
+    key += ':';
+    key += value;
+  };
+  const auto list = [&](const std::vector<std::string>& values) {
+    key += std::to_string(values.size());
+    key += '[';
+    for (const auto& value : values) text(value);
+  };
+  text(options.activity_attribute);
+  for (const bool flag : {options.include_activity_representation, options.include_succession_representation,
+                          options.standard_keys, options.scale_numeric, options.skip_identifiers})
+    key += flag ? '1' : '0';
+  list(options.trace_string_attributes);
+  list(options.event_string_attributes);
+  list(options.trace_numeric_attributes);
+  list(options.event_numeric_attributes);
+  list(options.feature_names);
+  return key;
+}
+
+}  // namespace
+
+ProfileClusteringResult reference_profile_clustering_result(
+    const EventLog& log, const ProfileClusteringOptions& options,
+    const ReferenceProfileClusteringOptions& kmeans) {
+  check_reference_profile_request(log, options, kmeans);
+  return cluster_profile_features(read_profile_clustering_features(log, options), options, kmeans);
+}
+
+ProfileClusteringResult reference_profile_clustering_result(
+    const EventLog& log, const ProfileClusteringOptions& options,
+    const ReferenceProfileClusteringOptions& kmeans, ProfileFeatureCache& cache) {
+  check_reference_profile_request(log, options, kmeans);
+  const auto key = profile_features_key(options);
+  std::shared_ptr<const ProfileClusteringFeatures> features;
+  {
+    const std::lock_guard<std::mutex> lock(cache.mutex);
+    if (cache.features && cache.key == key) features = cache.features;
+  }
+  if (!features) {
+    features = std::make_shared<const ProfileClusteringFeatures>(read_profile_clustering_features(log, options));
+    const std::lock_guard<std::mutex> lock(cache.mutex);
+    // A table past the bound is worked out again on each request.
+    if (features->rows.size() * (features->feature_names.size() * sizeof(double) + sizeof(std::vector<double>)) <=
+        ProfileFeatureCache::kMaxBytes) {
+      cache.key = key;
+      cache.features = features;
+    } else {
+      cache.features.reset();
+    }
+  }
+  return cluster_profile_features(*features, options, kmeans);
 }
 
 }  // namespace minera

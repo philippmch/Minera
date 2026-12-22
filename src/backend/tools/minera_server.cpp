@@ -1870,6 +1870,9 @@ struct MinedSession {
     std::shared_ptr<const minera::LogQueryDatabase> database;
   };
   std::shared_ptr<QueryDatabaseCache> query_database = std::make_shared<QueryDatabaseCache>();
+  // Round MM: the Clustering view's feature table, kept for the next number
+  // of groups. Shared by copies of the session, which keep its log.
+  std::shared_ptr<minera::ProfileFeatureCache> profile_features = std::make_shared<minera::ProfileFeatureCache>();
 };
 
 const minera::EventLog& session_log(const MinedSession& session) {
@@ -12681,7 +12684,7 @@ void handle_profile_clustering(const httplib::Request& request,
                                     std::to_string(prepared.traces.size()) + " cases, " +
                                     std::to_string(prepared.event_count()) + " events)");
     }
-    const auto result = minera::run_profile_clustering(prepared, profile_request);
+    const auto result = minera::run_profile_clustering(prepared, profile_request, session->profile_features.get());
     auto body = minera::profile_clustering_json(result);
     if (include_cases) {
       auto analysis = std::make_shared<ClusteringAnalysis>();

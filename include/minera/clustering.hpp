@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -205,6 +207,33 @@ struct ReferenceProfileClusteringResult {
 [[nodiscard]] ProfileClusteringResult reference_profile_clustering_result(
     const EventLog& log, const ProfileClusteringOptions& options,
     const ReferenceProfileClusteringOptions& kmeans = {});
+
+// The feature table reference_profile_clustering_result clusters: a row of
+// numbers per case (rescaled where the options ask), the features' names, the
+// ones left out, and how many there were before any was.
+struct ProfileClusteringFeatures {
+  std::vector<std::string> feature_names;
+  std::vector<std::vector<double>> rows;
+  std::vector<std::string> identifiers;
+  std::vector<std::string> gapped;
+  std::size_t extracted = 0;
+};
+
+// Round MM: the last feature table of one log, for asking again with another
+// number of groups, seed or stop rule: reading 150,000 cases takes seconds,
+// grouping them again does not. Safe to share between requests on that log.
+struct ProfileFeatureCache {
+  static constexpr std::size_t kMaxBytes = std::size_t{256} << 20;
+  std::mutex mutex;
+  std::string key;
+  std::shared_ptr<const ProfileClusteringFeatures> features;
+};
+
+// The same answer, taking the feature table from `cache` where the options it
+// depends on are those of the last call. `cache` belongs to `log` alone.
+[[nodiscard]] ProfileClusteringResult reference_profile_clustering_result(
+    const EventLog& log, const ProfileClusteringOptions& options,
+    const ReferenceProfileClusteringOptions& kmeans, ProfileFeatureCache& cache);
 
 // The k-means labels behind reference_profile_clustering for explicit rows.
 [[nodiscard]] ReferenceKMeansResult reference_kmeans_labels(

@@ -17502,6 +17502,55 @@ leads stand: paths still open against a Heuristics net, Find links, the
 400-step log, Heuristics++, `/api/align` naming an unknown parameter only at
 the end.
 
+Round MM, the fifty-ninth usability round: a big log no longer holds the page
+(OCEL/performance line, beside LM-C79 to LM-C82). ML's CI run 51003357285 was
+green on Linux and Windows; macOS got no runner and was cancelled, as in
+LM-C76's and LM-C78's runs.
+
+- `slices.ts` generators now carry the page's remaining long loops over every
+  case: Timing's Excel and "Why?" tables, the dotted chart (points in typed
+  arrays instead of an object each, layout, layers and pixels), Work over time
+  and its split, the hours of Resources and of work between groups, the log's
+  clock, and the paths and numbers of the groups in Clustering (one pass for
+  all groups). The plain functions are `wholly(...)` of the same generators.
+  `useSlicedKept` keeps the last picture until the next is ready.
+- A workbook is compressed a megabyte at a time: `CompressionStream` works on
+  the page's own thread when it is handed everything at once.
+- Clustering's raw answer was printed into a closed panel on every render;
+  `RawJsonDetails` takes a function and prints when it is opened.
+- `/api/profile-clustering` keeps a log's case features in the session
+  (`ProfileFeatureCache`, up to 256 MB, keyed by the options that shape them),
+  so another number of groups or seed goes straight to k-means.
+- Find batches frames only the columns it reads and compares members by
+  numbers.
+
+Measured on Road Traffic (561,470 events, 150,370 cases), longest freeze:
+Timing's Excel 3.5 -> 0.15-0.26 s, a legend click of the dotted chart 0.4-0.5
+-> under 0.06 s, Resources 0.41 -> 0.14 s, Clustering 2.4 -> 0.09 s; with a
+build running beside both, "Cases by" 2.2 -> 0.2 s and Resources' "Over time"
+1.6 -> 0.09 s. Another number of groups 4.9 -> 0.5 s (the first answer still
+takes 4.9 s); Find batches 5.1 -> 3.4 s, peak 3.15 -> 1.64 GB. A walk that
+presses every button of every view finds nothing else above 0.4 s, "Open these
+cases" (below) apart.
+
+Same answers: 1,248 batch and clustering requests (three variants, other
+attributes, options that shape the features and ones that do not) on 25 logs
+up to BPIC 2017 (half of them refusals, in the same words), and the fixture
+replay (2,673 unchanged). Full build; ctest 869/869; vitest 11,943 with LM-C79
+and LM-C80 merged, then the tests of what LM-C81 touches.
+
+Checks: `minera_review_mm_tests`, `usability-mm.test.ts` (slices give the
+whole answers and pause; a big workbook part unpacks to the same bytes).
+
+Next round (MN): the first clustering of Road Traffic 4.9 s, Find batches 3.4
+s (without time order 6.9 s), the anonymized release 4.5 s, process cubes 1.8
+s; short holds left on the page: Timing's "Count working hours only" 0.37 s,
+the resource map 0.33 s, "Open these cases" from a group 0.47 s (8.6 s in
+all). On 1.6 million events: the temporal profile with the transition system
+7.8 s, footprints 3.6 s, an upload held at 3.3 bytes a byte. 1,000,000 events
+of 120 steps in random order peak at 6.4 GB, above their plan of 4.8. MK's
+open leads stand.
+
 Round LM-B, run beside LM and LM-C: discovery and conformance (miners,
 alignments, token replay, model views). Walked on receipt, Sepsis, BPIC 2013
 closed, teleclaims, repair, billing, helpdesk and the running example.

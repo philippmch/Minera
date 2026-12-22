@@ -9,7 +9,7 @@
 // Logs written in UTC or without offsets keep UTC. XES logs opened in the app
 // keep their offsets too since round LM-C4 (xes_keep_offsets; the reference
 // reads their wall clock and labels it UTC).
-import { inChunks, type Slices } from "./slices";
+import { inChunks, wholly, type Slices } from "./slices";
 import type { MineraExport, Trace } from "./types";
 
 export interface LogClock {
@@ -95,15 +95,29 @@ export function offsetText(minutes: number): string {
   return `${sign}${String(Math.floor(whole / 60)).padStart(2, "0")}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-/** A clock from (instant, offset) pairs: each stretch of time keeps the offset of the events in it. */
-export function clockFromSamples(samples: Iterable<readonly [number, number]>): LogClock {
+/** Collects (instant, offset) pairs and makes a clock of them: each stretch of time keeps the offset of the events in it. */
+function clockCollector(): { add: (time: number, offset: number) => void; clock: () => LogClock } {
   const distinct: number[] = [], times: number[] = [], kinds: number[] = [];
-  for (const [time, offset] of samples) {
-    if (!Number.isFinite(time)) continue;
-    let kind = distinct.indexOf(offset);
-    if (kind < 0) { if (distinct.length >= 64) continue; kind = distinct.push(offset) - 1; }
-    times.push(time); kinds.push(kind);
-  }
+  return {
+    add(time, offset) {
+      if (!Number.isFinite(time)) return;
+      let kind = distinct.indexOf(offset);
+      if (kind < 0) { if (distinct.length >= 64) return; kind = distinct.push(offset) - 1; }
+      times.push(time); kinds.push(kind);
+    },
+    clock: () => clockOf(distinct, times, kinds),
+  };
+}
+
+/** A clock from (instant, offset) pairs. */
+export function clockFromSamples(samples: Iterable<readonly [number, number]>): LogClock {
+  const collected = clockCollector();
+  for (const [time, offset] of samples) collected.add(time, offset);
+  return collected.clock();
+}
+
+/** The clock of events at `times`, each with the offset `distinct[kinds[i]]`. */
+function clockOf(distinct: readonly number[], times: readonly number[], kinds: readonly number[]): LogClock {
   if (!distinct.some((offset) => offset !== 0)) return UTC_CLOCK;
   const sorted = [...distinct].sort((a, b) => a - b);
   const label = sorted.length <= 3 ? sorted.map(offsetText).join("/") : `${offsetText(sorted[0])} to ${offsetText(sorted[sorted.length - 1])}`;
@@ -156,29 +170,25 @@ export function dataClock(data: Pick<MineraExport, "trace_summary" | "traces"> |
 
 const clocks = new WeakMap<readonly Trace[], LogClock>();
 
-/** Round LM-C70: a big log's clock in slices: its times read a few cases at a time, then the clock from them. */
-export function* logClockSlices(traces: readonly Trace[]): Slices<LogClock> {
-  yield* inChunks(traces.length, (from, to) => { for (let index = from; index < to; index++) eventInstants(traces[index].events); });
-  return logClock(traces);
-}
-
 /** The clock of a log's cases (cached per traces array). */
 export function logClock(traces: readonly Trace[] | null | undefined): LogClock {
   if (!traces || !traces.length) return UTC_CLOCK;
-  const known = clocks.get(traces);
-  if (known) return known;
-  function* samples(): Generator<[number, number]> {
-    for (const trace of traces!) {
-      const instants = eventInstants(trace.events);
-      for (let index = 0; index < trace.events.length; index++) {
-        const offset = timestampOffset(trace.events[index].timestamp ?? "");
-        if (offset === null) continue;
-        const time = instantAt(instants, index);
-        if (time !== null) yield [time, offset];
+  return clocks.get(traces) ?? wholly(logClockSlices(traces));
+}
+
+/** Round LM-C70: a big log's clock in slices: its times and offsets read a few cases at a time, then the clock from them. */
+export function* logClockSlices(traces: readonly Trace[]): Slices<LogClock> {
+  const collected = clockCollector();
+  yield* inChunks(traces.length, (from, to) => {
+    for (let at = from; at < to; at++) {
+      const { events } = traces[at], instants = eventInstants(events);
+      for (let index = 0; index < events.length; index++) {
+        const time = instantAt(instants, index), offset = time === null ? null : timestampOffset(events[index].timestamp ?? "");
+        if (time !== null && offset !== null) collected.add(time, offset);
       }
     }
-  }
-  const clock = clockFromSamples(samples());
+  });
+  const clock = clocks.get(traces) ?? collected.clock();
   clocks.set(traces, clock);
   return clock;
 }

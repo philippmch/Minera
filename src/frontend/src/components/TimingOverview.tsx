@@ -2,11 +2,12 @@ import { Fragment, useMemo, useState } from "react";
 import { CaseLink } from "./CaseLink";
 import type { MineraExport } from "../types";
 import { loadedTraces, useTraces } from "../mine-traces";
-import { type DurationBucket, dayDuration, longDuration, caseDurations, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaits, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
+import { type DurationBucket, dayDuration, longDuration, caseDurationSlices, calendarSeconds, durationBuckets, slowestCases, summarizeDurations, traceWaitSlices, waitingSteps, workingBuckets, workingDuration, type CaseDuration, type Measure, type WaitingStep } from "../timing-overview";
 import { dataClock, sentenceTime } from "../log-clock";
 import { logDateOnly } from "../attribute-breakdown";
-import { caseEndingSlices, caseEndings, caseEndWords } from "../open-cases";
-import { known, SLICED_EVENTS } from "../slices";
+import { caseEndingSlices, caseEndWordSlices } from "../open-cases";
+import { known, SLICED_EVENTS, wholly, type Slices } from "../slices";
+import type { SheetTable } from "../sheet-export";
 import { useSliced } from "./useSliced";
 import { CaseEndNotes } from "./OpenCasesNote";
 import { useWorkingHours, workingSchedule } from "../working-hours";
@@ -20,17 +21,17 @@ import { TargetResults } from "./TargetResults";
 import { WorkingHoursControl } from "./WorkingHoursControl";
 import { TraceLoadNote } from "./TraceLoadNote";
 import type { MapFilterRequest } from "./ProcessMap";
-import { caseDurationsWithStarts, caseDurationWithStartSlices, findStartSource, stepTiming, stepTimingSlices, type StartSource } from "../step-durations";
+import { caseDurationWithStartSlices, findStartSource, stepTimingSlices, type StartSource, type StepTiming } from "../step-durations";
 import { TableExport } from "./TableExport";
 import { StepSpanTiming } from "./StepSpanTiming";
 import { PathWhy, StepWhy } from "./PathWhy";
 import { LookalikeStepsNote, StepRenameAction } from "./StepRenameFields";
 import type { LookalikeSteps } from "../step-names";
-import { pathWaitReasons, startWaitReasons, stepDurationReasons, type PathWaitReason } from "../path-reasons";
+import { pathWaitReasonSlices, startWaitReasonSlices, stepDurationReasonSlices, type PathWaitReason } from "../path-reasons";
 
 /** Round LM-C30: above this many events the workbook explains the first 3 steps and waits, else 10. */
 const WHY_LARGE_LOG = 300_000;
-import { caseDurationTable, stepDurationTable, waitTable } from "../stat-tables";
+import { caseDurationTableSlices, stepDurationTable, waitTable } from "../stat-tables";
 import { stepStaySlices, stepStayTable } from "../step-stays";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -121,26 +122,31 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   // LM-C41 (LM-C39 kept the band's cases by id: 50,000 ids sent for a band of 100,000 orders, and no bounds to edit).
   const bandFilter = onFilter && ((b: DurationBucket) => onFilter({ kind: "duration", min: b.from > 0 ? b.from : undefined, max: Number.isFinite(b.to) ? b.to : undefined, working: Boolean(schedule) }));
   // Round LM-C13: the whole of it to a workbook (every case, every step, every wait), not only the first eight rows.
-  const allWaits = () => steps ? stepTiming(data, traces, steps.source, Infinity, measure).waits : schedule ? traceWaits(data, traces, measure, Infinity) : waitingSteps(data, Infinity);
+  const allWaitSlices = () => steps ? stepTimingSlices(data, traces, steps.source, Infinity, measure) : schedule ? traceWaitSlices(data, traces, measure, Infinity) : known(waitingSteps(data, Infinity));
+  const allWaits = () => { const found = wholly<StepTiming | WaitingStep[]>(allWaitSlices()); return Array.isArray(found) ? found : found.waits; };
   // Round LM-C30: the workbook's step and wait sheets say what their first rows depend on, as Why? does here.
   const whyRows = traces.reduce((sum, trace) => sum + trace.events.length, 0) > WHY_LARGE_LOG ? 3 : 10;
   // As Why? says it: the row names the step or path, so a value is said without it.
   const whyText = (reasons: PathWaitReason[]) => reasons.length
     ? reasons.map((reason) => `${reason.kind === "step" ? reason.label.replace(/^after/u, "After") : reason.short}${reason.also?.length ? ` (also ${reason.also.join(", ")})` : ""}: typically ${shown(reason.median)} (${count(reason.times)} times), otherwise ${shown(reason.othersMedian)}`).join("; ")
     : "nothing stands out";
-  const timingTables = () => {
-    const calendar = schedule ? (startSource?.kind === "column" ? caseDurationsWithStarts(traces, startSource, calendarSeconds) : caseDurations(traces, calendarSeconds)) : null;
-    const allSteps = steps && steps.durations.length ? stepTiming(data, traces, steps.source, Infinity, measure).durations : [];
-    const waitRows = allWaits();
+  // Round MM: in slices: on 150,000 cases the page answered nothing for 2 s after the click.
+  const timingTables = function* (): Slices<SheetTable[]> {
+    const calendar = schedule ? yield* startSource?.kind === "column" ? caseDurationWithStartSlices(traces, startSource, calendarSeconds) : caseDurationSlices(traces, calendarSeconds) : null;
+    const found: StepTiming | WaitingStep[] = yield* allWaitSlices();
+    const allSteps = !Array.isArray(found) && steps?.durations.length ? found.durations : [], waitRows = Array.isArray(found) ? found : found.waits;
     const index = (name: string) => activityNames.indexOf(name);
-    const stepWhy = canWhy && steps ? { rows: Math.min(whyRows, allSteps.length), text: (at: number) => whyText(stepDurationReasons(traces, activityNames, index(allSteps[at].activity), steps.source, schedule?.measure)) } : undefined;
-    const waitWhy = canWhy ? { rows: Math.min(whyRows, waitRows.length), text: (at: number) => {
-      const from = index(waitRows[at].from), to = index(waitRows[at].to);
-      if (from < 0 || to < 0) return "";
-      return whyText(steps ? startWaitReasons(traces, activityNames, from, to, steps.source, schedule?.measure) : pathWaitReasons(traces, activityNames, from, to, schedule?.measure));
-    } } : undefined;
+    const stepTexts: string[] = [], waitTexts: string[] = [];
+    if (canWhy && steps) for (const { activity } of allSteps.slice(0, whyRows)) stepTexts.push(whyText(yield* stepDurationReasonSlices(traces, activityNames, index(activity), steps.source, schedule?.measure)));
+    if (canWhy) for (const wait of waitRows.slice(0, whyRows)) {
+      const from = index(wait.from), to = index(wait.to);
+      waitTexts.push(from < 0 || to < 0 ? "" : whyText(yield* steps ? startWaitReasonSlices(traces, activityNames, from, to, steps.source, schedule?.measure) : pathWaitReasonSlices(traces, activityNames, from, to, schedule?.measure)));
+    }
+    const stepWhy = canWhy && steps ? { rows: stepTexts.length, text: (at: number) => stepTexts[at] } : undefined;
+    const waitWhy = canWhy ? { rows: waitTexts.length, text: (at: number) => waitTexts[at] } : undefined;
+    const ends = yield* caseEndWordSlices(traces, activityNames, endings ?? (load.status === "ready" ? yield* caseEndingSlices(traces, activityNames, logSpan, schedule?.measure) : null));
     return [
-      caseDurationTable(traces, durations, calendar, caseEndWords(traces, activityNames, endings ?? (load.status === "ready" ? caseEndings(traces, activityNames, logSpan, schedule?.measure) : null)), startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
+      yield* caseDurationTableSlices(traces, durations, calendar, ends, startSource, cases && results ? targetColumns(cases.table.ids, results) : undefined),
       ...(allSteps.length ? [stepDurationTable(allSteps, Boolean(schedule), stepWhy)] : []),
       ...(stays?.length ? [stepStayTable(stays, Boolean(schedule))] : []),
       waitTable(waitRows, Boolean(schedule), waitWhy),

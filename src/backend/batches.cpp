@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -857,15 +858,53 @@ std::string tuple_member(const ScalarValue& value, std::size_t row, bool shared_
   return std::to_string(id.size()) + ":" + id;
 }
 
-// The identity of an event's (start, complete, case[, id]) tuple: equal
-// tuples are one set member.
-std::string event_identity(const IndexedEvent& value, std::size_t row, bool include_event_id) {
-  std::string key = tuple_member(python::real(value.event.start), row) +
-                    tuple_member(python::real(value.event.complete), row) +
-                    tuple_member(value.case_value, case_identity_row(value, row), value.case_shared_nan);
-  if (include_event_id)
-    key += tuple_member(value.event_id.value_or(python::none()), row, value.event_id_shared_nan);
-  return key;
+// Each event's (start, complete, case[, id]) tuple as a number: equal tuples
+// are one set member and share it. Round MM: the bounds are compared as
+// numbers and the case is looked up once for a run of its events, not
+// printed into a key for each of them.
+std::vector<std::uint32_t> event_identities(const std::vector<IndexedEvent>& values, bool include_event_id) {
+  struct Key {
+    double start, complete;
+    std::uint32_t owner;
+    bool operator==(const Key&) const = default;
+  };
+  struct KeyHash {
+    std::size_t operator()(const Key& key) const {
+      std::size_t hash = key.owner;
+      for (const double bound : {key.start, key.complete})
+        hash = (hash ^ std::hash<double>{}(bound)) * std::size_t{0x9E3779B97F4A7C15ULL};
+      return hash ^ (hash >> 32);
+    }
+  };
+  std::unordered_map<std::string, std::uint32_t> owners;  // the case[, id]
+  std::unordered_map<Key, std::uint32_t, KeyHash> interned;
+  interned.reserve(values.size());
+  std::vector<std::uint32_t> identities;
+  identities.reserve(values.size());
+  std::uint32_t next = 0;
+  const std::string* last_case = nullptr;
+  std::uint32_t last_owner = 0;
+  for (std::size_t row = 0; row < values.size(); ++row) {
+    const auto& value = values[row];
+    // A NaN bound is a float of its own row, equal to no other.
+    if (std::isnan(value.event.start) || std::isnan(value.event.complete)) {
+      identities.push_back(next++);
+      continue;
+    }
+    const bool plain = !include_event_id && value.case_value.kind == ScalarValue::Kind::kText;
+    std::uint32_t owner = last_owner;
+    if (!plain || !last_case || *last_case != value.case_value.text) {
+      auto key = tuple_member(value.case_value, case_identity_row(value, row), value.case_shared_nan);
+      if (include_event_id) key += tuple_member(value.event_id.value_or(python::none()), row, value.event_id_shared_nan);
+      owner = owners.try_emplace(std::move(key), static_cast<std::uint32_t>(owners.size())).first->second;
+      last_case = plain ? &value.case_value.text : nullptr;
+      last_owner = owner;
+    }
+    const auto [found, added] = interned.try_emplace(Key{value.event.start, value.event.complete, owner}, next);
+    if (added) ++next;
+    identities.push_back(found->second);
+  }
+  return identities;
 }
 
 // Whether two tuple members are the same (Python's `is`, then ==): a NaN is
@@ -874,6 +913,7 @@ std::string event_identity(const IndexedEvent& value, std::size_t row, bool incl
 bool same_member(const ScalarValue& a, std::size_t row_a, bool shared_a,
                  const ScalarValue& b, std::size_t row_b, bool shared_b) {
   if (row_a == row_b) return true;
+  if (a.kind == ScalarValue::Kind::kText && b.kind == ScalarValue::Kind::kText) return a.text == b.text;
   const auto nan = [](const ScalarValue& v) { return v.kind == ScalarValue::Kind::kFloat && std::isnan(v.real); };
   if (nan(a) && nan(b)) return shared_a && shared_b;
   if (nan(a) || nan(b)) return false;
@@ -956,16 +996,7 @@ BatchDiscovery detect_grouped(std::vector<IndexedEvent> values,
     });
 
   // Each event tuple's identity, interned: equal tuples share one id.
-  std::vector<std::uint32_t> identities;
-  identities.reserve(values.size());
-  {
-    std::unordered_map<std::string, std::uint32_t> interned;
-    interned.reserve(values.size());
-    for (std::size_t row = 0; row < values.size(); ++row) {
-      const auto next = static_cast<std::uint32_t>(interned.size());
-      identities.push_back(interned.try_emplace(event_identity(values[row], row, include_event_id), next).first->second);
-    }
-  }
+  const auto identities = event_identities(values, include_event_id);
 
   struct KeyedGroup {
     BatchGroup group;
@@ -1127,6 +1158,7 @@ void append_log_events(
     return frame_cells ? kMissing : required_event_value(event, key, kind);
   };
   if (frame && frame->traces.size() != log.traces.size()) frame = nullptr;
+  values.reserve(values.size() + log.event_count());
   for (std::size_t trace_index = 0; trace_index < log.traces.size();
        ++trace_index) {
     const auto& trace = log.traces[trace_index];
@@ -1186,7 +1218,18 @@ void append_log_events(
 // the frame's text copies concept:name and case:concept:name.
 void append_frame_log_events(const EventLog& log, const BatchDiscoveryOptions& options,
                              std::vector<IndexedEvent>& values) {
-  const auto frame = dataframe_frame_event_log(log);
+  // Round MM: only the columns read here are framed (Road Traffic Fines' 16
+  // took half of the time and most of the memory).
+  std::set<std::string> framed{options.activity_attribute, options.resource_attribute, options.timestamp_attribute,
+                               options.start_timestamp_attribute};
+  // An alias reads the columns the events' resources were selected from.
+  if (options.resource_attribute == "resource" || options.resource_attribute == "org:resource") {
+    std::string last;
+    for (const auto& trace : log.traces)
+      for (const auto& event : trace.events)
+        if (event.resource_source_key != last) framed.insert(last = event.resource_source_key.str());
+  }
+  const auto frame = dataframe_frame_event_log(log, framed);
   // The event stream's keys: the events' columns and the case: ones (round FR).
   const auto keys = frame_keys(frame, FrameKeyScope::kDataFrame);
   // Minera's role names (activity, org:resource, ...) that the frame has no
