@@ -109,6 +109,8 @@ export function namedMark(name: string): { step: string; mark: StepMark } | null
   return null;
 }
 
+/** "Start time" and "End time" name no step (round LM-C92: the two were offered as the start and end of “time”). */
+const TIME_ONLY = /^(?:time|date|datetime|timestamp|zeit|datum|uhrzeit)$/i;
 /** The part of a log's events that must be of steps written as a start and an end before they are offered to be read together. */
 const MOST_NAMED = 0.5;
 
@@ -125,7 +127,7 @@ export function stepsNamedTwice(activities: readonly string[], traces: readonly 
     names[mark.mark === "start" ? 0 : 1] ??= activities[index];
     found.set(mark.step, names);
   });
-  const both = new Map([...found].flatMap(([step, [start, end]]) => start !== null && end !== null && !activities.includes(step) ? [[step, [start, end] as const]] : []));
+  const both = new Map([...found].flatMap(([step, [start, end]]) => start !== null && end !== null && !TIME_ONLY.test(step) && !activities.includes(step) ? [[step, [start, end] as const]] : []));
   if (!both.size) return null;
   let events = 0, named = 0, starts = 0, next = 0;
   for (const trace of traces) trace.events.forEach((event, at) => {

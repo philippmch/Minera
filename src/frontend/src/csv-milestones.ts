@@ -317,7 +317,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const suggested = suggestCsvColumns(names);
   // Round LM-C67: unless it is a title: a task list's "Task Name", another on nearly every row (Planner's export opened
   // with its board's columns as the cases).
-  if (suggested.activityColumn) {
+  if (suggested.activityColumn && !eachRowARun(names, rows, ids)) {
     const titles = rows.map((row) => (row[names.indexOf(suggested.activityColumn!)] ?? "").trim()).filter(Boolean);
     if (titles.length < 5 || new Set(titles).size < titles.length * 0.9 || !ids.some((id) => id.unique && id.filled >= rows.length * 0.95)) return null;
   }
@@ -349,6 +349,16 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   const caseColumn = (unique.find((id) => id.name === named) ?? unique[0])?.name ?? (named === undefined ? titleColumn(names, rows) : undefined);
   if (!caseColumn) return null;
   return { caseColumn, dates, dayFirst, ...filler };
+}
+
+/**
+ * Round LM-C92: whether each row is one run of something, from the time it was asked for to its start and its end (a list
+ * of GitHub's or a queue's runs): what set it off ("event": push, schedule) is no step, and its branch no case.
+ */
+function eachRowARun(names: readonly string[], rows: readonly string[][], ids: readonly { name: string; unique: boolean; filled: number }[]): boolean {
+  if (!ids.some((id) => id.unique && id.filled >= rows.length * 0.95) || ids.some((id) => !id.unique && !/workflow|pipeline|project|repo|queue|actor|user/i.test(id.name))) return false;
+  const dated = names.filter((_, index) => { const values = rows.map((row) => (row[index] ?? "").trim()).filter(Boolean); return values.length >= rows.length * 0.2 && areDates(values); }).map(plain);
+  return [/creat|queued|submitted|enqueued|requested/, /start/, /finish|complet|(^|[^a-z])end|updated/].every((word) => dated.some((name) => word.test(name)));
 }
 
 const SPAN_BEGIN = /^(in|start|begin|from|entry|enter|arrival|beginn|von)[ _]?(time|date|datetime|at|zeit|datum)?$/, SPAN_END = /^(out|end|stop|to|exit|leave|departure|ende|bis)[ _]?(time|date|datetime|at|zeit|datum)?$/;

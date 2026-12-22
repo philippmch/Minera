@@ -14,7 +14,7 @@ import type { Trace } from "./types";
 import { looksLikeLooseTime, looseTimeText } from "./loose-times";
 import { inChunks, wholly, type Slices } from "./slices";
 import { ranks, standIns, STANDING_TIMES, type Standing } from "./stand-ins";
-import { findStartSource, parseStartTime, type StartSource } from "./step-durations";
+import { findStartSource, HOLD_COLUMN, parseStartTime, SEEN_UNTIL, type StartSource } from "./step-durations";
 
 export interface AttributeValueRow {
   /** The value as written, or the band's label for numbers ("1,000 – 4,999"). */
@@ -476,9 +476,10 @@ export function* attributeBreakdownSlices(traces: readonly Trace[], options: Bre
   const known = new Set<string>();
   for (const { key, varies, distinct, byStep, rises, events } of [...eventColumns.values()].map((column) => ({ ...column, distinct: column.values.size })))
     if (varies && ((byStep && distinct > 1 && events > 2 * byStep.size && byStep.size === distinct) || rises)) known.add(key);
-  for (const entry of result) if (entry.level === "event" && known.has(entry.key)) entry.restates = "step";
-  for (const entry of result) if (!entry.restates && entry.numeric && entry.values.length > 0 && (entry.level === "case" || entry.perCase)
-    && restatesDuration(traces, (trace) => valueInCase(trace, entry))) entry.restates = "duration";
+  for (const entry of result) if (entry.level === "event" && (known.has(entry.key) || entry.key === SEEN_UNTIL)) entry.restates = "step";
+  // Round LM-C92: a step's time on hold is part of how long its case took.
+  for (const entry of result) if (!entry.restates && entry.numeric && (entry.key === HOLD_COLUMN || entry.values.length > 0 && (entry.level === "case" || entry.perCase)
+    && restatesDuration(traces, (trace) => valueInCase(trace, entry)))) entry.restates = "duration";
   // Columns worth breaking down first: a value per case (a region, a channel), then
   // numbers in bands, then values that change within cases, then those with too many values.
   // Round LM-C91: one value for every case tells no case from another ("payment_sequential": 1).
@@ -1007,6 +1008,8 @@ export function startDateName(key: string): boolean { const name = plainWords(ke
  */
 export function dateColumnKind(traces: readonly Trace[], entry: Pick<AttributeBreakdown, "key" | "level" | "perCase" | "dates">): "start" | "deadline" | null {
   if (!entry.dates || (entry.level === "event" && !entry.perCase)) return null;
+  // Round LM-C92: until when a list saw a case is no date it was due by.
+  if (entry.key === SEEN_UNTIL) return null;
   if (deadlineName(entry.key)) return "deadline";
   if (startDateName(entry.key)) return "start";
   const clock = logClock(traces);

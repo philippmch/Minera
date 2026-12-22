@@ -113,7 +113,7 @@ describe("round LM-C90: every open case, day after day", () => {
   it("keeps the rows in which a case's state changes, whatever the order of the rows, and the way back", async () => {
     const rows = states.map((state, at) => [on(at), "T1", state, "x"]), file = csv([["snapshot_date", "ticket", "status", "team"], ...rows.reverse(), [on(0), "T2", "New", "x"], [on(1), "T2", "New", "y"]]);
     const read = await fileWithChangesOnly(file, ",", { id: "ticket", step: "status", time: "snapshot_date" }, file);
-    expect(await table(read)).toEqual([["snapshot_date", "ticket", "status", "team"], [on(5), "T1", "Closed", "x"], [on(2), "T1", "In progress", "x"], [on(0), "T1", "New", "x"], [on(0), "T2", "New", "x"]]);
+    expect(await table(read)).toEqual([["snapshot_date", "ticket", "status", "team", "seen until"], [on(5), "T1", "Closed", "x", ""], [on(2), "T1", "In progress", "x", ""], [on(0), "T1", "New", "x", ""], [on(0), "T2", "New", "x", on(1)]]);
     expect(stepsReadTogether(read)).toMatchObject({ apart: file, back: "Read every row" });
   });
 });

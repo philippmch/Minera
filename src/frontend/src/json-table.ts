@@ -146,10 +146,21 @@ function plainText(value: Json): string {
 
 const MAX_DEPTH = 3;
 
+/** The names of nested fields, joined once each: a table of records asks for the same few on every row. */
+const joinedNames = new Map<string, Map<string, string>>();
+function joinedName(prefix: string, key: string): string {
+  let names = joinedNames.get(prefix);
+  if (!names) { if (joinedNames.size > 1000) joinedNames.clear(); joinedNames.set(prefix, names = new Map()); }
+  let name = names.get(key);
+  // Keys that are ids are no few.
+  if (name === undefined) { if (names.size > 1000) names.clear(); names.set(key, name = `${prefix}.${key}`); }
+  return name;
+}
+
 /** The record's fields as columns: nested records by "a.b", lists of plain values as "[a, b]", anything deeper as JSON. */
 export function flattenRecord(record: JsonObject, out: Map<string, string> = new Map(), prefix = "", depth = 0): Map<string, string> {
-  for (const [key, value] of Object.entries(record)) {
-    const name = prefix ? `${prefix}.${key}` : key;
+  for (const key of Object.keys(record)) {
+    const value = record[key], name = prefix ? joinedName(prefix, key) : key;
     if (value === null || value === undefined) { if (!out.has(name)) out.set(name, ""); continue; }
     if (isObject(value)) {
       const extended = extendedValue(value);

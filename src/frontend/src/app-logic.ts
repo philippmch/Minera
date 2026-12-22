@@ -354,25 +354,60 @@ export const isDelimitedTextName = (name: string): boolean => /\.(?:csv|tsv|txt)
  */
 export function csvRecords(text: string, truncated: boolean, limit: number): string[] {
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, records: string[] = [];
-  const delimiters: readonly string[] = CSV_HEADER_DELIMITERS;
-  const add = (record: string) => { if (!/^[ \t]*$/.test(record)) records.push(record); };
-  let quoted = false, start = 0;
-  for (let i = 0; i <= body.length && records.length < limit; i += 1) {
-    const c = body[i];
-    if (quoted) {
-      if (i === body.length) { if (!truncated) add(body.slice(start, i)); break; }
-      if (c === '"') { if (body[i + 1] === '"') i += 1; else quoted = false; }
-      continue;
-    }
-    if (c === '"' && (i === start || delimiters.includes(body[i - 1]))) { quoted = true; continue; }
-    if (i === body.length || c === "\n" || c === "\r") {
-      if (i === body.length && truncated) break;
-      add(body.slice(start, i));
-      if (c === "\r" && body[i + 1] === "\n") i += 1;
-      start = i + 1;
-    }
+  const add = (from: number, to: number) => { const record = body.slice(from, to); if (!/^[ \t]*$/.test(record)) records.push(record); };
+  const ends = new RecordEnds(body);
+  let start = 0;
+  while (records.length < limit) {
+    const end = ends.next(start);
+    if (end < 0) { if (!truncated) add(start, body.length); break; }
+    add(start, end);
+    start = end + (body[end] === "\r" && body[end + 1] === "\n" ? 2 : 1);
   }
   return records;
+}
+
+/**
+ * Round LM-C92: where the records of a CSV text end, looked for by the next quote and line break instead of a
+ * character at a time (a table of 500,000 rows is split so once for each thing that is read from it).
+ */
+class RecordEnds {
+  private line = -1;
+  private feed = -1;
+  private quote = -1;
+  constructor(private readonly body: string) {}
+
+  /** The line break that ends the record beginning at `start`; -1 where the text ends first. */
+  next(start: number): number {
+    const { body } = this;
+    for (let from = start;;) {
+      if (this.line < from) this.line = this.after("\n", from);
+      if (this.feed < from) this.feed = this.after("\r", from);
+      if (this.quote < from) this.quote = this.after('"', from);
+      const end = Math.min(this.line, this.feed), quote = this.quote;
+      if (quote >= end) return end < body.length ? end : -1;
+      from = quote + 1;
+      // A quote opens a field only at its start.
+      if (quote !== start && !(CSV_HEADER_DELIMITERS as readonly string[]).includes(body[quote - 1])) continue;
+      const close = closingQuote(body, from);
+      if (close < 0) return -1;
+      from = close + 1;
+    }
+  }
+
+  private after(char: string, from: number): number { const at = this.body.indexOf(char, from); return at < 0 ? this.body.length : at; }
+}
+
+/** The quote that closes a field whose text begins at `from`, past doubled ones; -1 where there is none. */
+function closingQuote(text: string, from: number): number {
+  for (let at = from; at < text.length; at++) if (text.charCodeAt(at) === 34) { if (text.charCodeAt(at + 1) !== 34) return at; at++; }
+  return -1;
+}
+
+/** The end of the last complete record of a CSV text (after its line break); 0 when no record is complete. */
+export function lastRecordEnd(text: string): number {
+  const ends = new RecordEnds(text);
+  let start = 0;
+  for (;;) { const end = ends.next(start); if (end < 0) return start; start = end + 1; }
 }
 
 /** The header line of a CSV text: its first record, after any blank lines (pandas skips them), without a BOM. */
@@ -382,20 +417,21 @@ export function csvHeaderLine(text: string): string {
 
 /** Splits a header line on `delimiter`, honoring double quotes that open a field ("" is a literal quote). */
 export function csvHeaderNames(line: string, delimiter: string): string[] {
+  if (!line.includes('"')) return line.split(delimiter);
   const names: string[] = [];
-  let current = "", quoted = false, fieldStart = true;
-  for (let i = 0; i < line.length; i += 1) {
-    const c = line[i];
-    if (quoted) {
-      if (c === '"' && line[i + 1] === '"') { current += '"'; i += 1; }
-      else if (c === '"') quoted = false;
-      else current += c;
-    } else if (c === '"' && fieldStart) { quoted = true; fieldStart = false; }
-    else if (c === delimiter) { names.push(current); current = ""; fieldStart = true; }
-    else { current += c; fieldStart = false; }
+  for (let from = 0;;) {
+    let current = "", rest = from;
+    if (line[from] === '"') {
+      const close = closingQuote(line, from + 1), held = line.slice(from + 1, close < 0 ? line.length : close);
+      current = held.includes('""') ? held.replaceAll('""', '"') : held;
+      rest = close < 0 ? line.length : close + 1;
+    }
+    const end = line.indexOf(delimiter, rest);
+    if (end !== rest) current += line.slice(rest, end < 0 ? line.length : end);
+    names.push(current);
+    if (end < 0) return names;
+    from = end + 1;
   }
-  names.push(current);
-  return names;
 }
 
 /**

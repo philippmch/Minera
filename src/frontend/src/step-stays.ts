@@ -11,6 +11,7 @@ import type { Trace } from "./types";
 import { eventTimes } from "./attribute-breakdown";
 import { calendarSeconds, type Measure } from "./timing-overview";
 import { hours, type SheetTable } from "./sheet-export";
+import { dayFirstColumn, parseStartTime, SEEN_UNTIL } from "./step-durations";
 import { inChunks, wholly, type Slices } from "./slices";
 
 export interface StepStay {
@@ -18,6 +19,8 @@ export interface StepStay {
   /** Times a case moved on from it, and the times it was the case's last step. */
   count: number;
   last: number;
+  /** Round LM-C92: how long the cases that ended there had been there when last seen (typically, in seconds), where the log says. */
+  soFar?: number;
   median: number;
   mean: number;
   max: number;
@@ -31,7 +34,8 @@ export const stepStays = (activities: readonly string[], traces: readonly Trace[
   wholly(stepStaySlices(activities, traces, measure, limit));
 
 export function* stepStaySlices(activities: readonly string[], traces: readonly Trace[], measure: Measure = calendarSeconds, limit = Number.POSITIVE_INFINITY): Slices<StepStay[]> {
-  const values = new Map<number, number[]>(), last = new Map<number, number>();
+  const values = new Map<number, number[]>(), last = new Map<number, number>(), soFar = new Map<number, number[]>();
+  let dayFirst: boolean | null = null;
   yield* inChunks(traces.length, (lower, upper) => {
     for (let place = lower; place < upper; place++) {
       const trace = traces[place], times = eventTimes(trace);
@@ -47,16 +51,25 @@ export function* stepStaySlices(activities: readonly string[], traces: readonly 
         }
         previous = index;
       }
-      if (previous >= 0) { const activity = trace.events[previous].activity; last.set(activity, (last.get(activity) ?? 0) + 1); }
+      if (previous < 0) continue;
+      const { activity, attributes } = trace.events[previous], until = attributes?.[SEEN_UNTIL];
+      last.set(activity, (last.get(activity) ?? 0) + 1);
+      if (!until) continue;
+      dayFirst ??= dayFirstColumn(traces.slice(0, 1000).map((other) => other.events.at(-1)?.attributes?.[SEEN_UNTIL] ?? ""));
+      const seen = parseStartTime(until, dayFirst);
+      if (!(seen > times[previous])) continue;
+      const waited = measure(times[previous], seen), list = soFar.get(activity);
+      if (list) list.push(waited); else soFar.set(activity, [waited]);
     }
   });
   const rows: StepStay[] = [];
+  const middle = (list: readonly number[]) => { const sorted = Float64Array.from(list).sort(), mid = sorted.length >> 1; return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2; };
   for (const [activity, list] of values) {
     yield;
-    const sorted = Float64Array.from(list).sort(), mid = sorted.length >> 1;
+    const waited = soFar.get(activity);
     const total = list.reduce((sum, value) => sum + value, 0);
-    rows.push({ activity: activities[activity] ?? "?", count: list.length, last: last.get(activity) ?? 0,
-      median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2, mean: total / list.length, max: sorted[sorted.length - 1], total, share: 0 });
+    rows.push({ activity: activities[activity] ?? "?", count: list.length, last: last.get(activity) ?? 0, ...(waited ? { soFar: middle(waited) } : {}),
+      median: middle(list), mean: total / list.length, max: list.reduce((most, value) => Math.max(most, value), 0), total, share: 0 });
   }
   const all = rows.reduce((sum, row) => sum + row.total, 0);
   for (const row of rows) row.share = all > 0 ? row.total / all : 0;
@@ -72,11 +85,11 @@ export function stepStay(activities: readonly string[], traces: readonly Trace[]
 
 /** The stays as a sheet (Timing's download). */
 export function stepStayTable(stays: readonly StepStay[], working: boolean): SheetTable {
-  const unit = working ? "working hours" : "hours";
+  const unit = working ? "working hours" : "hours", soFar = stays.some((stay) => stay.soFar !== undefined);
   return {
     name: "Time at each step",
     columns: [{ header: "Step" }, { header: "Times moved on", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" },
-      { header: `Longest (${unit})`, kind: "hours" }, { header: "Share of all time at steps", kind: "percent" }, { header: "Cases ending there", kind: "count" }],
-    rows: stays.map((stay) => [stay.activity, stay.count, hours(stay.median), hours(stay.mean), hours(stay.max), stay.share, stay.last]),
+      { header: `Longest (${unit})`, kind: "hours" }, { header: "Share of all time at steps", kind: "percent" }, { header: "Cases ending there", kind: "count" }, ...(soFar ? [{ header: `Their median there when last seen (${unit})`, kind: "hours" as const }] : [])],
+    rows: stays.map((stay) => [stay.activity, stay.count, hours(stay.median), hours(stay.mean), hours(stay.max), stay.share, stay.last, ...(soFar ? [stay.soFar === undefined ? null : hours(stay.soFar)] : [])]),
   };
 }

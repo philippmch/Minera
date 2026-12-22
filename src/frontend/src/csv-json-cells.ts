@@ -44,21 +44,33 @@ const same = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 
 const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 
-/** The CSV text with the records' fields as columns, each where its record was. */
-export function withJsonCells(text: string, delimiter: string, plan: readonly JsonCells[]): string {
+interface Row { record: string; values: string[]; /** The fields of the records in it, by the place of their column. */ held: Map<number, Map<string, string>> }
+/** The rows under a text's header, their records read. */
+const recordRows = (text: string, delimiter: string, indices: readonly number[]): Row[] => csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1).map((record) => {
+  const values = csvHeaderNames(record, delimiter), held: Row["held"] = new Map();
+  for (const index of indices) { const found = cellRecord(values[index] ?? ""); if (found) held.set(index, flattenRecord(found)); }
+  return { record, values, held };
+});
+
+/** The rows with the records' fields as columns, each where its record was. */
+function withJsonCells(names: readonly string[], rows: readonly Row[], delimiter: string, plan: readonly JsonCells[]): string {
   const at = new Map(plan.map((column) => [column.index, column]));
-  return csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
-    const values = csvHeaderNames(record, delimiter);
-    if (row > 0 && values.length === 1) return record;
-    return values.flatMap((value, index) => {
+  let out = names.flatMap((name, index) => at.get(index)?.columns ?? [name]).map((value) => cell(value, delimiter)).join(delimiter) + "\n";
+  for (const { record, values, held } of rows) {
+    if (values.length === 1) { out += record + "\n"; continue; }
+    values.forEach((value, index) => {
+      if (index) out += delimiter;
       const column = at.get(index);
-      if (!column) return [value];
-      if (row === 0) return column.columns;
-      const held = cellRecord(value), fields = held ? flattenRecord(held) : null;
-      return column.fields.map((field) => fields?.get(field) ?? "");
-    }).map((value) => cell(value, delimiter)).join(delimiter);
-  }).join("\n") + "\n";
+      if (!column) { out += cell(value, delimiter); return; }
+      const fields = held.get(index);
+      column.fields.forEach((field, place) => { out += (place ? delimiter : "") + cell(fields?.get(field) ?? "", delimiter); });
+    });
+    out += "\n";
+  }
+  return out;
 }
+
+const sameFields = (a: readonly JsonCells[], b: readonly JsonCells[]) => a.length === b.length && a.every((column, at) => column.index === b[at].index && column.columns.join("\n") === b[at].columns.join("\n"));
 
 const read = new WeakMap<File, JsonCells[]>();
 export function keepJsonCells(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
@@ -79,32 +91,42 @@ export async function fileWithJsonCells(file: File, sample: string, truncated: b
       if (own >= 0 && held.every(({ values, fields }) => !fields.get(field) || fields.get(field)!.trim() === (values[own] ?? "").trim())) twice.get(index)!.add(field);
     }
   }
-  // The fields of every row: a kind of event with fields of its own may come late.
-  const counts = new Map(found.map((index) => [index, new Map<string, number>()]));
+  const taken = names.filter((_, index) => !found.includes(index)).map(same), counts = new Map(found.map((index) => [index, new Map<string, number>()]));
+  const planned = () => {
+    const own = new Set(taken);
+    return found.map((index): JsonCells => {
+      const all = [...counts.get(index)!].filter(([field, count]) => count > 0 && !twice.get(index)!.has(field)).map(([field, count], order) => ({ field, count, order }));
+      const kept = [...all].sort((a, b) => b.count - a.count || a.order - b.order).slice(0, MOST_FIELDS).sort((a, b) => a.order - b.order);
+      const columns = kept.map(({ field }) => {
+        // By the field's own name where no other column has it.
+        let name = own.has(same(field)) ? `${names[index]}.${field}` : field;
+        for (let n = 2; own.has(same(name)); n++) name = `${names[index]}.${field} (${n})`;
+        own.add(same(name));
+        return name;
+      });
+      return { index, name: names[index], fields: kept.map(({ field }) => field), columns, left: all.length - kept.length };
+    }).filter((column) => column.fields.length > 0);
+  };
+  // The fields of every row: a kind of event with fields of its own may come late. Round LM-C92: written along the way
+  // with the fields of the first piece, which mostly are all there are (each record was read twice).
+  let parts: string[] | null = [], ahead: JsonCells[] = [];
   await forEachPieceOf(file, (text) => {
-    for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) {
-      const values = csvHeaderNames(record, delimiter);
-      for (const index of found) {
-        const held = cellRecord(values[index] ?? ""), seen = counts.get(index)!;
-        if (held) for (const [field, value] of flattenRecord(held)) if (value !== "" || !seen.has(field)) seen.set(field, (seen.get(field) ?? 0) + (value === "" ? 0 : 1));
-      }
+    const rows = recordRows(text, delimiter, found);
+    for (const { held } of rows) for (const [index, fields] of held) {
+      const seen = counts.get(index)!;
+      for (const [field, value] of fields) if (value !== "" || !seen.has(field)) seen.set(field, (seen.get(field) ?? 0) + (value === "" ? 0 : 1));
     }
+    if (!parts) return;
+    const plan = planned();
+    if (!parts.length) ahead = plan;
+    else if (!sameFields(ahead, plan)) { parts = null; return; }
+    const written = withJsonCells(names, rows, delimiter, ahead);
+    parts.push(parts.length ? written.slice(written.indexOf("\n") + 1) : written);
   });
-  const taken = new Set(names.filter((_, index) => !found.includes(index)).map(same));
-  const plan = found.map((index): JsonCells => {
-    const all = [...counts.get(index)!].filter(([field, count]) => count > 0 && !twice.get(index)!.has(field)).map(([field, count], order) => ({ field, count, order }));
-    const kept = [...all].sort((a, b) => b.count - a.count || a.order - b.order).slice(0, MOST_FIELDS).sort((a, b) => a.order - b.order);
-    const columns = kept.map(({ field }) => {
-      // By the field's own name where no other column has it.
-      let name = taken.has(same(field)) ? `${names[index]}.${field}` : field;
-      for (let n = 2; taken.has(same(name)); n++) name = `${names[index]}.${field} (${n})`;
-      taken.add(same(name));
-      return name;
-    });
-    return { index, name: names[index], fields: kept.map(({ field }) => field), columns, left: all.length - kept.length };
-  }).filter((column) => column.fields.length > 0);
+  const plan = planned();
   if (!plan.length) return null;
-  const written = await fileRewrittenInPieces(file, (text) => withJsonCells(text, delimiter, plan));
+  const written = parts ? new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified })
+    : await fileRewrittenInPieces(file, (text) => withJsonCells(names, recordRows(text, delimiter, plan.map(({ index }) => index)), delimiter, plan));
   read.set(written, plan);
   return written;
 }

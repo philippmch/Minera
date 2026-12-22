@@ -6,6 +6,7 @@
 
 import { dateWall, dayFirstDates, deadlineName, readsAsDate, startDateName, stepsNamedLike } from "./attribute-breakdown";
 import { clockWall, parseInstant, wallToInstant, type LogClock } from "./log-clock";
+import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, type Slices } from "./slices";
 import type { Trace } from "./types";
 
@@ -54,6 +55,7 @@ export function* caseDateSlices(traces: readonly Trace[], clock: LogClock, first
   }
   const found = new Map<string, CaseDate>();
   for (const [id, { level, key, filled: cells, dates }] of seen) {
+    if (key === SEEN_UNTIL) continue;
     const named = deadlineName(key);
     if (dates < 0.9 * cells || (!named && startDateName(key))) continue;
     yield;

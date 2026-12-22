@@ -69,6 +69,12 @@ const hinted = (name: string, pattern: RegExp) => pattern.test(folded(name)) || 
 export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD) || hinted(name, CARE_PERSON);
 /** Round LM-C89: whether a column is named for steps by more than "name" ("Operation", not "Hostname" or "runner_name"). */
 export const surelyStep = (name: string) => stepNamed(name.replace(/name/i, ""));
+/** Round LM-C92: a place passed by, the step of a door's or a gate's records. Not "door" alone in Dutch, where it is "by": only beside results. */
+const PLACE_WORD = /(^|[^a-z])(door|gate|reader|turnstile|checkpoint|zone|area|room|station|scanner|location)([^a-z]|$)/;
+/** What came of a step, not which it was ("Access Granted", "FAILED"). */
+const RESULT = /^(?:(?:access|entry|login|request)[ _-]?)?(?:granted|denied|allowed|refused|rejected|success(?:ful)?|succeeded|failed|failure|ok|error|passed|valid|invalid)$/i;
+/** Whether a column says of ten rows or more how each went, and nothing else. */
+export const tellsResults = (rows: readonly string[][], index: number) => rows.length >= 10 && rows.every(row => RESULT.test((row[index] ?? "").trim()));
 /** Computers and programs a step ran on ("Hostname", "runner_name"), never the step where another column could be. */
 const MACHINE_WORD = /(^|[^a-z])(host|hostname|server|servername|node|machine|computer|workstation|runner|pod|container|cluster|robot|browser|user[ _-]?agent)([^a-z]|$)/;
 /** What a log's line says ("message" beside "service.name"). */
@@ -134,9 +140,10 @@ const RESOURCE_HINT = /(^|[^a-z])(who|person|member|recruiter|adjuster|assessor|
  * where it has one, else what the sampled values look like. The timestamp is the column whose values read as dates
  * (an end or completion column first, a planned or due one last); the case a column whose values repeat in runs, with the most different values;
  * the activity the text column with few different values and the longest labels. A guess may be wrong; the person
- * confirms it.
+ * confirms it. Round LM-C92: `sentences` is the column whose texts tell the steps (csv-step-texts.ts): never the case,
+ * though a text with an id in it comes back now and then (Moodle's "The user with id '3' viewed the course …").
  */
-export function guessCsvRoles(names: readonly string[], rows: readonly string[][]): CsvRoleColumns {
+export function guessCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): CsvRoleColumns {
   const suggested = suggestCsvColumns(names);
   const guess: CsvRoleColumns = {...suggested};
   const native = (candidates: string[]) => candidates.find(name => names.includes(name));
@@ -184,14 +191,16 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // The case is the ID of the same name where no column is known as the case yet and its rows stand together.
   const idOf = (name: string) => columns.find(column => column.together && column.name !== name && /(^|[^a-z])(id|key|no|nr|number)$/i.test(column.name) && column.name.replace(/[^a-z]*(id|key|no|nr|number)$/i, "").toLowerCase() === name.replace(/[^a-z]*name$/i, "").toLowerCase());
   const same = !history && known && neverMoves(rows, known.index, guess.caseColumn ? names.indexOf(guess.caseColumn) : idOf(known.name)?.index ?? -1) ? known : undefined;
-  if (same) delete guess.activityColumn;
+  // Round LM-C92: nor one that tells only how it went, beside the place it happened at (a door's "Access Granted").
+  const places = known && !same && !history && tellsResults(rows, known.index) ? columns.filter(column => column !== known && column.distinct > 1 && column.distinct <= column.filled * 0.5 && hinted(column.name, PLACE_WORD)) : [];
+  if (same || places.length) delete guess.activityColumn;
   // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
   const split = splitDateTimeColumns(names, rows);
   const historyValues = new Set([...(history ? [history.value, history.old ?? ""] : []), ...(split ? [split.date, split.time, split.start?.date ?? "", split.start?.time ?? ""] : [])]);
   const marks = stepMarksColumn(names, rows, guess.activityColumn);
   if (!guess.caseColumn) {
     // Repeats in runs (a case's events together) or at least repeats; the most different values among those.
-    const comesBack = (column: ColumnProfile) => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name);
+    const comesBack = (column: ColumnProfile) => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name) && column.name !== sentences;
     const plainly = notDates().filter(comesBack);
     // Round LM-C89: with nothing else to go by, an address under an id's name that comes back ("ObjectId" of an audit log: the document).
     const repeating = plainly.some(column => !personNamed(column.name)) ? plainly : [...plainly, ...texts().filter(column => comesBack(column) && !plainly.includes(column) && caseNamed(column.name))];
@@ -219,6 +228,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       if (moving) guess.timestampColumn = moving.name;
     }
   }
+  if (places.length) guess.activityColumn = places.find(column => column.name !== guess.caseColumn)?.name ?? known!.name;
   // Round LM-C57: a change history's field column is the activity's first part (the picker joins its new values).
   guess.activityColumn ??= changeLogColumns(names, rows)?.field;
   if (!guess.activityColumn) {

@@ -11,6 +11,7 @@ import { csvHeaderNames, csvRecords } from "./app-logic";
 import type { OrderColumns } from "./csv-newest-first";
 import { forEachPieceOf } from "./csv-date-time";
 import { keepStepsTogether } from "./csv-step-marks";
+import { SEEN_UNTIL } from "./step-durations";
 import { inChunks, inSlices, type Slices } from "./slices";
 import { dayFirstColumn, parseStartTime } from "./step-durations";
 
@@ -52,9 +53,13 @@ export function everyText(hours: number): string {
   return hours >= 1.5 ? `every ${Math.round(hours)} hours` : hours >= 0.75 ? "every hour" : "every few minutes";
 }
 
-/** The records in which a case's step differs from its one before, in time. */
-export function* changesSlices(records: readonly string[], delimiter: string, at: { id: number; step: number; time: number }): Slices<string[]> {
-  const cases = new Map<string, Array<{ place: number; step: string; when: number }>>(), gone = new Uint8Array(records.length);
+/**
+ * The records in which a case's step differs from its one before, in time. Round LM-C92: `seen`: of each case's last
+ * one that the table shows for longer, the time it shows it last.
+ */
+export function* changesSlices(records: readonly string[], delimiter: string, at: { id: number; step: number; time: number }): Slices<{ kept: string[]; seen: Map<number, string> }> {
+  const last = new Map<number, string>();
+  const cases = new Map<string, Array<{ place: number; step: string; when: number; time: string }>>(), gone = new Uint8Array(records.length);
   let dayFirst = false;
   yield* inChunks(records.length, (from, to) => {
     const cells = records.slice(from, to).map((record) => csvHeaderNames(record, delimiter));
@@ -62,7 +67,7 @@ export function* changesSlices(records: readonly string[], delimiter: string, at
     cells.forEach((row, i) => {
       const id = (row[at.id] ?? "").trim(), when = parseStartTime(row[at.time] ?? "", dayFirst);
       if (!id || !Number.isFinite(when)) return;
-      const item = { place: from + i, step: (row[at.step] ?? "").trim(), when }, list = cases.get(id);
+      const item = { place: from + i, step: (row[at.step] ?? "").trim(), when, time: (row[at.time] ?? "").trim() }, list = cases.get(id);
       if (list) list.push(item); else cases.set(id, [item]);
     });
   });
@@ -70,10 +75,14 @@ export function* changesSlices(records: readonly string[], delimiter: string, at
   yield* inChunks(all.length, (from, to) => {
     for (const rows of all.slice(from, to)) {
       rows.sort((a, b) => a.when - b.when || a.place - b.place);
-      for (let i = 1; i < rows.length; i++) if (rows[i].step === rows[i - 1].step) gone[rows[i].place] = 1;
+      let first = 0;
+      for (let i = 1; i < rows.length; i++) if (rows[i].step === rows[i - 1].step) gone[rows[i].place] = 1; else first = i;
+      if (rows.at(-1)!.when > rows[first].when) last.set(rows[first].place, rows.at(-1)!.time);
     }
   });
-  return records.filter((_, place) => !gone[place]);
+  const kept: string[] = [], seen = new Map<number, string>();
+  records.forEach((record, place) => { if (gone[place]) return; if (last.has(place)) seen.set(kept.length, last.get(place)!); kept.push(record); });
+  return { kept, seen };
 }
 
 /** The table with only the rows in which a case's step changes; `apart` is the file as picked, to go back to. */
@@ -81,9 +90,11 @@ export async function fileWithChangesOnly(file: File, delimiter: string, columns
   const records: string[] = [];
   let header = "";
   await forEachPieceOf(file, (text) => { const [first, ...rows] = csvRecords(text, false, Number.POSITIVE_INFINITY); header ||= first; for (const row of rows) records.push(row); });
-  const names = csvHeaderNames(header, delimiter), rows = await inSlices(changesSlices(records, delimiter, { id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time) }));
-  const parts: string[] = [`${header}\n`];
-  for (let start = 0; start < rows.length; start += 20_000) parts.push(`${rows.slice(start, start + 20_000).join("\n")}\n`);
+  const names = csvHeaderNames(header, delimiter), { kept: rows, seen } = await inSlices(changesSlices(records, delimiter, { id: names.indexOf(columns.id), step: names.indexOf(columns.step), time: names.indexOf(columns.time) }));
+  // Round LM-C92: how long a case has been in its last state: Timing counts it apart, as it may not be over.
+  const until = seen.size > 0 && !names.includes(SEEN_UNTIL), cell = (value: string) => value.includes(delimiter) ? `"${value}"` : value;
+  const parts: string[] = [`${header}${until ? delimiter + SEEN_UNTIL : ""}\n`];
+  for (let start = 0; start < rows.length; start += 20_000) parts.push(`${rows.slice(start, start + 20_000).map((row, at) => until ? row + delimiter.repeat(Math.max(1, seen.has(start + at) ? names.length - csvHeaderNames(row, delimiter).length + 1 : 1)) + cell(seen.get(start + at) ?? "") : row).join("\n")}\n`);
   const written = new File(parts, file.name, { type: file.type || "text/csv", lastModified: file.lastModified });
   keepStepsTogether(written, { apart, text: `The table repeats each case's “${columns.step}” time after time; only the rows in which it changes are read (${rows.length.toLocaleString("en-US")} of ${records.length.toLocaleString("en-US")}).`, back: "Read every row" });
   return written;

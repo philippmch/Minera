@@ -38,6 +38,8 @@ const count = (n: number) => n.toLocaleString("en-US");
 const NO_DURATIONS: readonly CaseDuration[] = [], NO_WAITS: readonly WaitingStep[] = [];
 
 /** Case durations and the steps where cases wait longest, shown on open. */
+const percentOf = (part: number, whole: number) => part / whole < 0.01 ? "<1%" : `${Math.round(part / whole * 100)}%`;
+
 export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stoppedFiltered, busy, fileBase, onMergeSteps, onShowMonths, onCompareLate }: {
   data: MineraExport; onFilter?: (request: MapFilterRequest) => void;
   /** Round LM-C44: merge steps written in more than one way, whose times the tables below split. */
@@ -117,6 +119,8 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
   const [renaming, setRenaming] = useState<string | null>(null);
   const canWhy = load.status === "ready" && traces.length > 0;
   const columns = canWhy ? 6 : 5;
+  // Round LM-C92: a step's time on hold, where its pauses were read with it.
+  const held = steps?.durations.some((step) => step.held) ?? false;
   // Round LM-C10: keep a band's cases, measured as these bands measure them.
   // Round LM-C42: with a start column too, as the app has the filter count from each case's first step start since
   // LM-C41 (LM-C39 kept the band's cases by id: 50,000 ids sent for a band of 100,000 orders, and no bounds to edit).
@@ -182,15 +186,16 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
     {onMergeSteps && <LookalikeStepsNote activities={data.activities} onMerge={onMergeSteps} busy={busy} where="The tables below" />}
     {steps && steps.durations.length > 0 && <>
       <h3>How long each step takes</h3>
-      <p className="query-intro">From the start of a step to its end ({startText(steps.source)}), ranked by the time all cases together spend on it. {busyText(steps.busyShare)}</p>
-      <div className="query-table-wrap"><table className="activity-table timing-step-durations"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Share of all work</th>{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
+      <p className="query-intro">From the start of a step to its end ({startText(steps.source)}), ranked by the time all cases together spend on it. {busyText(steps.busyShare, steps.heldShare)}</p>
+      <div className="query-table-wrap"><table className="activity-table timing-step-durations"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Share of all work</th>{held && <th title="How much of the time between start and end the step was suspended">On hold</th>}{canWhy && <th><span className="visually-hidden">What it depends on</span></th>}</tr></thead>
         <tbody>{steps.durations.map(d => { const key = `step\u0000${d.activity}`; return <Fragment key={key}>
           <tr><td>{d.activity}{onFilter && <button type="button" className="btn-ghost timing-rename-toggle" disabled={busy} aria-expanded={renaming === d.activity} aria-label={`Rename or merge “${d.activity}”`}
             title="Give the step another name, or another step's name to merge the two (every view and download then uses it)" onClick={() => setRenaming(renaming === d.activity ? null : d.activity)}>Rename…</button>}</td><td>{count(d.count)}</td><td title={`${Math.round(d.median)} s`}>{shown(d.median)}</td><td title={`${Math.round(d.mean)} s`}>{shown(d.mean)}</td><td>{Math.round(d.share * 100)}%</td>
+            {held && <td title={d.held ? `${shown(d.held / d.count)} on average` : undefined}>{d.held ? percentOf(d.held, d.total) : "–"}</td>}
             {canWhy && <td><button type="button" className="btn-ghost timing-why-toggle" aria-expanded={why === key} aria-label={why === key ? `Hide why “${d.activity}” takes long` : `Why “${d.activity}” takes long`} onClick={() => setWhy(why === key ? null : key)}>{why === key ? "Hide" : "Why?"}</button></td>}</tr>
-          {onFilter && renaming === d.activity && <tr className="timing-rename-row"><td colSpan={columns}><StepRenameAction key={d.activity} name={d.activity} names={activityNames} busy={busy} startOpen
+          {onFilter && renaming === d.activity && <tr className="timing-rename-row"><td colSpan={columns + (held ? 1 : 0)}><StepRenameAction key={d.activity} name={d.activity} names={activityNames} busy={busy} startOpen
             onCancel={() => setRenaming(null)} onRename={(to) => { setRenaming(null); onFilter({ kind: "rename", name: d.activity, to }); }} /></td></tr>}
-          {canWhy && why === key && <tr className="timing-why-row"><td colSpan={6}><StepWhy cases={{ data, logSpan }} step={d.activity} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy}
+          {canWhy && why === key && <tr className="timing-why-row"><td colSpan={held ? 7 : 6}><StepWhy cases={{ data, logSpan }} step={d.activity} format={shown} measure={schedule?.measure} onFilter={onFilter} busy={busy}
             emptyText={`Nothing stands out: “${d.activity}” takes about as long whichever steps came before, whoever does it and whatever values the cases carry.`} /></td></tr>}
         </Fragment>; })}</tbody></table></div>
     </>}
@@ -199,7 +204,7 @@ export function TimingOverview({ data, onFilter, onFilterCases, logSpan, stopped
       <p className="query-intro">The log records each step as a moment, so this is the time from reaching a step to the case's next step (the time in status), ranked by the time all cases together stay there{schedule ? ", in working hours" : ""}. A case's last step has no next one and is counted apart.</p>
       <div className="query-table-wrap"><table className="activity-table timing-step-stays"><thead><tr><th>Step</th><th>Times</th><th>Typical</th><th>Average</th><th>Longest</th><th>Share of the time</th>{stays.some((stay) => stay.last > 0) && <th title="Cases whose last step it is (still there, or the case ended there)">Last step of</th>}</tr></thead>
         <tbody>{(allStays ? stays : stays.slice(0, 8)).map((stay) => <tr key={stay.activity}><td>{stay.activity}</td><td>{count(stay.count)}</td><td title={`${Math.round(stay.median)} s`}>{shown(stay.median)}</td><td title={`${Math.round(stay.mean)} s`}>{shown(stay.mean)}</td>
-          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}` : "–"}</td>}</tr>)}</tbody></table></div>
+          <td title={`${Math.round(stay.max)} s`}>{shown(stay.max)}</td><td>{Math.round(stay.share * 100)}%</td>{stays.some((other) => other.last > 0) && <td>{stay.last ? `${count(stay.last)} ${stay.last === 1 ? "case" : "cases"}${stay.soFar === undefined ? "" : `, there for ${shown(stay.soFar)} when last seen`}` : "–"}</td>}</tr>)}</tbody></table></div>
       {stays.length > 8 && <button type="button" className="link-button" onClick={() => setAllStays(!allStays)}>{allStays ? "Show the first 8" : `Show all ${count(stays.length)} steps`}</button>}
     </>}
     {waits.length > 0 && <>
@@ -223,9 +228,10 @@ function startText(source: StartSource): string {
   return source.kind === "lifecycle" ? "its start and complete events" : `the ${source.key} column`;
 }
 
-function busyText(share: number): string {
+function busyText(share: number, held: number): string {
   if (!(share > 0)) return "";
   const percent = Math.round(share * 100);
+  if (held > 0) return `Some step is open for ${percent === 0 ? "under 1" : percent}% of the time cases are, but on hold for ${percentOf(held, 1)} of its own time.`;
   if (percent >= 100) return "Some step is being worked on for nearly all of the time cases are open.";
   return `Some step is being worked on for ${percent === 0 ? "under 1" : percent}% of the time cases are open; the rest is waiting.`;
 }

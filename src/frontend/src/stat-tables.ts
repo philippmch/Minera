@@ -214,12 +214,12 @@ export function* caseDurationTableSlices(traces: readonly Trace[], durations: re
 
 /** The steps' own durations (start to end), as "How long each step takes" lists them. */
 export function stepDurationTable(steps: readonly StepDuration[], working: boolean, why?: SheetWhy): SheetTable {
-  const unit = working ? "working hours" : "hours";
+  const unit = working ? "working hours" : "hours", held = steps.some((step) => step.held);
   return {
     name: "Steps",
     columns: [{ header: "Step" }, { header: "Times", kind: "count" }, { header: `Median (${unit})`, kind: "hours" }, { header: `Mean (${unit})`, kind: "hours" }, { header: "Share of all work", kind: "percent" },
-      ...(why ? [{ header: why.rows >= steps.length ? "What it depends on" : `What it depends on (the first ${why.rows} steps)` }] : [])],
-    rows: steps.map((step, index) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share, ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
+      ...(held ? [{ header: "On hold", kind: "percent" as const }] : []), ...(why ? [{ header: why.rows >= steps.length ? "What it depends on" : `What it depends on (the first ${why.rows} steps)` }] : [])],
+    rows: steps.map((step, index) => [step.activity, step.count, hours(step.median), hours(step.mean), step.share, ...(held ? [(step.held ?? 0) / step.total] : []), ...(why ? [index < why.rows ? why.text(index) : null] : [])]),
   };
 }
 

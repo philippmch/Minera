@@ -2,7 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import {csvDataRows, csvHeaderLine, csvHeaderNames, delimiterForFile, delimiterForHeader, isDelimitedTextName, suggestCsvColumns, unresolvedCsvRoles} from "../app-logic";
 import type {MineOptions} from "../api";
 import {keepSourceNotes, shownLogName, utf8TableFile} from "../opened-log-file";
-import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, peopleColumn, surelyStep} from "../csv-column-guess";
+import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, tellsResults, peopleColumn, surelyStep} from "../csv-column-guess";
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
@@ -14,6 +14,7 @@ import {numberedStepsText} from "../csv-numbered-steps";
 import {stepsAcrossText} from "../csv-across";
 import {fileWithOpenEnds, hasOpenEnds} from "../csv-open-ends";
 import {jsonCellsText} from "../csv-json-cells";
+import {runNumbersText} from "../csv-run-numbers";
 import {stepTexts, stepTextsText} from "../csv-step-texts";
 import {shortenedIds, shortenedIdsText} from "../csv-short-ids";
 import {repeatedColumnsText, type RepeatedColumn} from "../csv-repeated";
@@ -112,8 +113,8 @@ export function csvPickerOptions(picked: Partial<Record<CsvPickerRole, string>>,
  */
 /** The roles picked at first: recognized names (initialCsvRoles), then guesses from the values of up to 200 rows for the rest. */
 /** A date column and a time-of-day column (splitDateTimeColumns) are picked together as the timestamp. */
-export function guessedCsvRoles(names: readonly string[], rows: readonly string[][]): Partial<Record<CsvPickerRole, string>> {
-  const named = initialCsvRoles(names), guessed = guessCsvRoles(names, rows), picked: Partial<Record<CsvPickerRole, string>> = {...named};
+export function guessedCsvRoles(names: readonly string[], rows: readonly string[][], sentences?: string): Partial<Record<CsvPickerRole, string>> {
+  const named = initialCsvRoles(names), guessed = guessCsvRoles(names, rows, sentences), picked: Partial<Record<CsvPickerRole, string>> = {...named};
   const split = splitDateTimeColumns(names, rows);
   if (split && (!picked.timestampColumn || joinedColumns(split).includes(picked.timestampColumn))) picked.timestampColumn = COMBINED_TIMESTAMP;
   const used = new Set(Object.values(picked));
@@ -123,8 +124,9 @@ export function guessedCsvRoles(names: readonly string[], rows: readonly string[
     if (!picked[role.key] && column !== undefined && !used.has(column)) { picked[role.key] = column; used.add(column); }
   }
   // Round LM-C68: a step column by its name that never changes ("Action": "updateCard") gives way to one that does.
+  // Round LM-C92: so does one of results ("Access Granted" beside the door).
   const activityAt = named.activityColumn === undefined ? -1 : names.indexOf(named.activityColumn);
-  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1)) picked.activityColumn = guessed.activityColumn;
+  if (activityAt >= 0 && guessed.activityColumn && guessed.activityColumn !== named.activityColumn && (tellsResults(rows, activityAt) || neverMoves(rows, activityAt, picked.caseColumn ? names.indexOf(picked.caseColumn) : -1))) picked.activityColumn = guessed.activityColumn;
   // Round LM-C66: steps written as codes go by the column that names them.
   picked.activityColumn = codeNameColumn(names, rows, picked.activityColumn, [...used]) ?? picked.activityColumn;
   if (picked.activityColumn === undefined) delete picked.activityColumn;
@@ -239,7 +241,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
       setSampleRows(rows);
       // Round LM-C89: steps told in sentences go by the column that has them without their values, which is nothing else than that.
       const told = stepTexts(file)?.column, toldAt = result && told !== undefined ? result.names.indexOf(told) : -1, others = <T,>(row: readonly T[]) => toldAt < 0 ? [...row] : row.filter((_, at) => at !== toldAt);
-      const roles = result ? startingCsvRoles(guessedCsvRoles(others(result.names), rows.map(others)), initial, result.names) : {};
+      const roles = result ? startingCsvRoles(guessedCsvRoles(others(result.names), rows.map(others), stepTexts(file)?.name), initial, result.names) : {};
       // Unless a column says the step surely ("Operation" beside its "Details").
       if (told && !initial && toldAt >= 0 && !(roles.activityColumn && roles.activityColumn !== stepTexts(file)!.name && surelyStep(roles.activityColumn))) roles.activityColumn = told;
       // A table whose case repeats (an order's lines) offers its date columns as steps without picking them.
@@ -418,6 +420,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {groupTitles && groupTitles.groups.length > 0 && <p className="filters-hint">{groupHeaderText(groupTitles.groups, groupTitles.renamed)}</p>}
     {filledDownColumns(file).length > 0 && <p className="filters-hint">{filledDownText(filledDownColumns(file))}</p>}
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}
+    {runNumbersText(file) && <p className="filters-hint">{runNumbersText(file)}</p>}
     {jsonCellsText(file) && <p className="filters-hint">{jsonCellsText(file)}</p>}
     {stepTextsText(file) && <p className="filters-hint">{stepTextsText(file)}</p>}
     {numberedStepsText(file) && <p className="filters-hint">{numberedStepsText(file)}</p>}

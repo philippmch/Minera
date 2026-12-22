@@ -3,7 +3,7 @@
 // the column picker offers the two together: the browser adds a column that
 // joins them ("2024-03-01 13:45") and opens the log with it as the timestamp.
 
-import {CSV_HEADER_DELIMITERS, csvHeaderNames, csvRecords} from "./app-logic";
+import {csvHeaderNames, csvRecords, lastRecordEnd} from "./app-logic";
 import {utf8TableFile} from "./opened-log-file";
 import {zonedTimeText} from "./zoned-times";
 import {spanName} from "./csv-durations";
@@ -394,19 +394,7 @@ export function timeColumnRewrite(rows: readonly string[][], index: number): {ki
  * quotes as csvRecords does (a quote opens a field only at a record start or
  * after a delimiter); 0 when no record is complete.
  */
-export function completeRecordsEnd(text: string): number {
-  let quoted = false, start = 0, end = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"') { if (text[i + 1] === '"') i += 1; else quoted = false; }
-      continue;
-    }
-    if (c === '"' && (i === start || (CSV_HEADER_DELIMITERS as readonly string[]).includes(text[i - 1]))) { quoted = true; continue; }
-    if (c === "\n" || c === "\r") { start = i + 1; end = i + 1; }
-  }
-  return end;
-}
+export const completeRecordsEnd = (text: string): number => lastRecordEnd(text);
 
 /**
  * The file with the column's times rewritten by `convert` (read as UTF-8, or

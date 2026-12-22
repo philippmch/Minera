@@ -214,6 +214,12 @@ export function caseLevelColumn(traces: readonly Trace[], key: string, sampleEve
   return constant >= 2;
 }
 
+/** Round LM-C92: the column a step's time on hold is written to when its events are read together (step-lifecycle.ts). */
+export const HOLD_COLUMN = "on hold (hours)";
+
+/** Round LM-C92: the column that says until when a table of daily states shows a case in its last one (csv-snapshots.ts). */
+export const SEEN_UNTIL = "seen until";
+
 /** One performed step of a case: its activity, when it started and when it ended (ms). */
 export interface StepInstance {
   activity: number; start: number; end: number;
@@ -221,6 +227,8 @@ export interface StepInstance {
   event: number;
   /** The event (or, from a start column, the same event) that records its start; absent when none was recorded. */
   startEvent?: number;
+  /** Round LM-C92: of that time, the ms the step was on hold (step-lifecycle.ts); absent where the log does not say. */
+  held?: number;
 }
 
 /**
@@ -241,7 +249,8 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
       const raw = event.attributes?.[source.key];
       const start = raw ? parseStartTime(raw, source.dayFirst) : NaN;
       const started = Number.isFinite(start) && start <= end;
-      steps.push({ activity: event.activity, start: started ? start : end, end, event: index, ...(started ? { startEvent: index } : {}) });
+      const held = started ? Number(event.attributes?.[HOLD_COLUMN] || NaN) * 3_600_000 : NaN;
+      steps.push({ activity: event.activity, start: started ? start : end, end, event: index, ...(started ? { startEvent: index } : {}), ...(held >= 0 ? { held } : {}) });
     });
   } else {
     const open = new Map<number, Array<[number, number]>>();
@@ -262,7 +271,7 @@ export function caseSteps(trace: Trace, source: StartSource): StepInstance[] {
   return steps.sort((a, b) => a.end - b.end || a.start - b.start);
 }
 
-export interface StepDuration { activity: string; count: number; median: number; mean: number; total: number; share: number; }
+export interface StepDuration { activity: string; count: number; median: number; mean: number; total: number; share: number; /** Round LM-C92: seconds of the total these steps were on hold; absent where the log does not say, and in working hours. */ held?: number; }
 export interface StepWait { from: string; to: string; count: number; median: number; mean: number; total: number; share: number; }
 
 export interface StepTiming {
@@ -273,6 +282,8 @@ export interface StepTiming {
   waits: StepWait[];
   /** Share of the time cases are open in which some step is being worked on. */
   busyShare: number;
+  /** Round LM-C92: share of the steps' time they were on hold; 0 where the log does not say. */
+  heldShare: number;
   /** Steps measured (with a start before their end). */
   measured: number;
   steps: number;
@@ -291,7 +302,7 @@ export const stepTiming = (data: Pick<MineraExport, "activities">, traces: reado
 
 export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces: readonly Trace[], source: StartSource, limit = 8, measure: Measure = calendarSeconds): Slices<StepTiming> {
   const name = (activity: number) => data.activities[activity]?.name ?? "?";
-  const byActivity = new Map<number, number[]>();
+  const byActivity = new Map<number, number[]>(), heldBy = new Map<number, number>();
   const byPair = new Map<string, { from: number; to: number; values: number[] }>();
   let busy = 0, open = 0, measured = 0, steps = 0;
   yield* inChunks(traces.length, (lower, upper) => {
@@ -310,6 +321,8 @@ export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces
         const list = byActivity.get(step.activity);
         const seconds = measure(step.start, step.end);
         if (list) list.push(seconds); else byActivity.set(step.activity, [seconds]);
+        // The log says how long a pause was, not when: in working hours that is not known.
+        if (step.held !== undefined && measure === calendarSeconds) heldBy.set(step.activity, (heldBy.get(step.activity) ?? 0) + Math.min(step.held, step.end - step.start) / 1000);
       }
       open += measure(first, last);
       // Busy time: the union of the steps' intervals (parallel work counts once).
@@ -333,7 +346,7 @@ export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces
   for (const [activity, values] of byActivity) {
     yield;
     const total = values.reduce((a, b) => a + b, 0);
-    if (total > 0) durations.push({ activity: name(activity), count: values.length, median: median(values), mean: total / values.length, total, share: workTotal > 0 ? total / workTotal : 0 });
+    if (total > 0) durations.push({ activity: name(activity), count: values.length, median: median(values), mean: total / values.length, total, share: workTotal > 0 ? total / workTotal : 0, ...(heldBy.size ? { held: heldBy.get(activity) ?? 0 } : {}) });
   }
   durations.sort((a, b) => b.total - a.total || a.activity.localeCompare(b.activity));
   const pairs = [...byPair.values()].map(entry => ({ ...entry, total: entry.values.reduce((a, b) => a + b, 0) })).filter(pair => pair.total > 0);
@@ -343,7 +356,7 @@ export function* stepTimingSlices(data: Pick<MineraExport, "activities">, traces
     waits.push({ from: name(pair.from), to: name(pair.to), count: pair.values.length, median: median(pair.values), mean: pair.total / pair.values.length, total: pair.total, share: pair.total / waitTotal });
   }
   waits.sort((a, b) => b.total - a.total || a.from.localeCompare(b.from));
-  return { source, durations: durations.slice(0, limit), waits: waits.slice(0, limit), busyShare: open > 0 ? Math.min(1, busy / open) : 0, measured, steps };
+  return { source, durations: durations.slice(0, limit), waits: waits.slice(0, limit), busyShare: open > 0 ? Math.min(1, busy / open) : 0, heldShare: workTotal > 0 ? [...heldBy.values()].reduce((sum, held) => sum + held, 0) / workTotal : 0, measured, steps };
 }
 
 /** First start to last end of every case, for a log with start times. */

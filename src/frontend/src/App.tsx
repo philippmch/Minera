@@ -3,6 +3,7 @@ import {amountsText, fileWithPlainAmounts, readAmounts} from "./csv-amounts";
 import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-filled-down";
 import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
+import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
 import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
@@ -199,6 +200,7 @@ import { fileWithRowsOnce } from "./csv-doubled-rows";
 import { fileOldestFirst } from "./csv-newest-first";
 import { xesStepWordsText, xesInUsualOrder, xesWithStepsTogether, xesWithStepWords } from "./xes-step-marks";
 import { StepsApartNotice, StepsTogetherNotice } from "./components/StepsTogetherNotice";
+import { fileWithLivedSteps, stepMoment, tellsWholeLives, wholeLifecycle, xesWithLivedSteps } from "./step-lifecycle";
 import { fileWithStepMarks, fileWithStepsTogether, keepEveryEvent, keepsEveryEvent, keepStepsTogether, lifecycleWords, startsAndEnds, stepsReadTogether } from "./csv-step-marks";
 import {
   alignModel,
@@ -786,6 +788,12 @@ export default function App() {
       // Round LM-C81: an XES log's own words for a step's start and end ("started", "completed").
       if (!sampling && !narrowing && !written) file = opened = await xesWithStepWords(file);
       if (!accepts()) return;
+      // Round LM-C92: an XES log's steps told by their start, pauses and end are read as one step each, as a table's are.
+      if (!restored && !sampling && !narrowing && !written && !openedPart && !xesActivityAttribute && !keepsEveryEvent(picked) && !stepsReadTogether(picked)) {
+        const together = await xesWithLivedSteps(file, picked);
+        if (!accepts()) return;
+        if (together) { asPicked = picked; picked = file = opened = keepLeftOutColumns(file, together); }
+      }
       // Minera JSON exports open directly; object-centric JSON is discovered
       // through the local backend, and other files are mined as event logs.
       // CSV and TSV uploads take their delimiter from the header line (comma, semicolon, tab or pipe).
@@ -837,7 +845,7 @@ export default function App() {
       }
       // Round LM-C89: the fields of a record kept as JSON in a cell ("AuditData", "payload") are columns of their own, and
       // steps told in sentences ("Posted invoice INV-482 …") are read without the values that change in them.
-      for (const readApart of [fileWithJsonCells, fileWithStepTexts]) {
+      for (const readApart of [fileWithJsonCells, fileWithStepTexts, fileWithRunNumbers]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -875,7 +883,7 @@ export default function App() {
           columnsAs = before.log;
           options = {...options, ...roles};
           miningOptions = {...miningOptions, ...roles};
-        } else if (before || !programLogNote(file) && !hl7Note(file) && (stepTexts(file) !== undefined || csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ","))))) {
+        } else if (before || !programLogNote(file) && !hl7Note(file) && (stepTexts(file) !== undefined || runColumn(file) !== undefined || csvNeedsColumnChoice(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ","))))) {
           // Nothing was posted, so the backend still holds the analysis already open: it stays live while the
           // columns are chosen.
           const pending = sourceRequest.current;
@@ -935,8 +943,9 @@ export default function App() {
         }
         // Round LM-C91: a step's start and end on two rows are read as one step as the log opens, with a way back to every row.
         if (!restored && !sampling && !narrowing && id && step && time && lifecycle && !keepsEveryEvent(picked) && !stepsReadTogether(picked)
-          && (words || startsAndEnds(names, rows, {id, step, lifecycle}))) {
-          const together = await fileWithStepsTogether(file, usedDelimiter ?? ",", {id, step, time, lifecycle}, picked, true);
+          && (words || startsAndEnds(names, rows, {id, step, lifecycle}) || tellsWholeLives(rows.map(row => ({id: row[names.indexOf(id)] ?? "", step: row[names.indexOf(step)] ?? "", value: row[names.indexOf(lifecycle)] ?? ""}))))) {
+          // Round LM-C92: or by its whole life ("schedule", "suspend", "withdraw"), which may show only far down.
+          const together = await fileWithStepsTogether(file, usedDelimiter ?? ",", {id, step, time, lifecycle}, picked, true) ?? await fileWithLivedSteps(file, usedDelimiter ?? ",", {id, step, time, lifecycle}, picked);
           if (!accepts()) return;
           if (together) {
             // What the log was opened from is told by the file as picked; the log itself is the one read together.
@@ -1225,11 +1234,12 @@ export default function App() {
   const readStepsTogether = async (steps?: ReadonlyMap<string, readonly [string, string]>) => {
     const open = source, tab = shownTab;
     if (!open?.picked) return;
-    if (steps && canReadXesTogether) { await readXesRewritten((file, apart) => xesWithStepsTogether(file, steps, apart)); return; }
+    if (canReadXesTogether) { await readXesRewritten(async (file, apart) => steps ? xesWithStepsTogether(file, steps, apart) : await xesWithLivedSteps(file, apart, true) ?? file); return; }
     const delimiter = open.options?.delimiter ?? ",", names = csvHeaderNames(csvHeaderLine(await open.file.slice(0, 1 << 16).text()), delimiter), roles = logColumnRoles(names, open.options);
     const {caseColumn: id, activityColumn: step, timestampColumn: time, lifecycleColumn: lifecycle, resourceColumn} = roles;
     if (!id || !step || !time || (!steps && !lifecycle)) return;
-    const file = keepLeftOutColumns(open.file, await fileWithStepsTogether(open.file, delimiter, {id, step, time, ...(steps ? {steps} : {lifecycle})}, open.picked));
+    const lived = lifecycle && !steps && wholeLifecycle(open.lifecycles) ? await fileWithLivedSteps(open.file, delimiter, {id, step, time, lifecycle}, open.picked) : null;
+    const file = keepLeftOutColumns(open.file, lived ?? await fileWithStepsTogether(open.file, delimiter, {id, step, time, ...(steps ? {steps} : {lifecycle})}, open.picked));
     if (liveSource.current !== open.source_id) return;
     loadFile(file, undefined, undefined, {...Object.fromEntries(Object.entries(open.openOptions ?? {}).filter(([key]) => key !== "lifecycleColumn")), caseColumn: id, activityColumn: step, timestampColumn: time, ...(resourceColumn ? {resourceColumn} : {})});
     reopenTab.current = tab;
@@ -1247,7 +1257,9 @@ export default function App() {
   };
   const applyStepFilters = (merge: boolean) => {
     if (!source) return;
-    if (merge && canReadTogether && source.lifecycles.every(name => /^(start|complete)$/i.test(name.trim()))) { void readStepsTogether(); return; }
+    // Round LM-C92: with the pauses and what came before the start, and for XES logs too.
+    const moments = source.lifecycles.map(stepMoment);
+    if (merge && (canReadTogether || canReadXesTogether) && moments.includes("start") && !moments.includes(null)) { void readStepsTogether(); return; }
     const filters = merge ? oneEventPerStepFilters(source.lifecycles) ?? {} : {};
     setFilterSeed(seed => ({serial: seed.serial + 1, removedLifecycles: filters.removeLifecycles ?? []}));
     applyFilters(filters);
@@ -2105,6 +2117,9 @@ export default function App() {
         )}
         {filledDownColumns(source.file).length > 0 && (
           <div className="lifecycle-steps-notice" role="status"><p>{filledDownText(filledDownColumns(source.file))}</p></div>
+        )}
+        {runNumbersText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{runNumbersText(source.file)}</p></div>
         )}
         {jsonCellsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{jsonCellsText(source.file)}</p></div>

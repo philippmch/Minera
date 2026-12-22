@@ -17787,6 +17787,37 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C92, the import/filter/statistics/export line after LM-C91: logs that record each step as scheduled,
+started, paused and completed, the wait for large tables, and 17 generated exports no round had tried. Frontend only.
+
+- **Whole lifecycles read as one step** (`step-lifecycle.ts`, `xes-text.ts`): BPIC 2012 and 2017 and most workflow
+  engines write a line each time a step is scheduled, assigned, started, suspended, resumed and completed. They
+  opened event by event, each step several times over with loops to itself. As the log opens, CSV or XES, the lines
+  of one step become one, with its start, "waiting since", "on hold (hours)" and "step outcome" (completed,
+  withdrawn, aborted, not finished) where they say something. "Show every event" goes back and survives a reload;
+  "Count each step once" does the same on click. BPIC 2012: 164,575 steps instead of 262,200 events, in about 8 s.
+- **On hold in Timing** (`step-durations.ts`, `TimingOverview.tsx`): how much of a step's time it was paused, on the
+  page and in the Excel sheet. In calendar time only: with working hours set, the column is not shown.
+- **Large tables open faster** (`app-logic.ts`, `csv-json-cells.ts`): splitting a CSV into records and cells takes
+  about a quarter of the time, records kept as JSON in cells about 40% less. The same cells come out: 1.7 million
+  random texts and 278 sample tables (484,129 records) were split by the old code and the new.
+- **A snapshot's last state** (`csv-snapshots.ts`, `step-stays.ts`): after "Read only the changes", a ticket still
+  open at the end had no time in its last state. Timing says "there for 2 days when last seen", apart from the
+  finished stays, and the sheet has a column for it. "seen until" is not offered as a deadline.
+- **Runs numbered within a job** (`csv-run-numbers.ts`): Airflow's run ids and Jenkins' build numbers repeat from job
+  to job, so runs of different jobs became one case. Job and number together are the case now; a note says so.
+- **Guesses**: a door badge log takes the door and not "Granted" as the step; Moodle's sentences are never the case;
+  a list of CI or Power Automate runs has one case a run, not a branch; a column called "time" is no step.
+
+Tests: `usability-lmc92.test.ts`; one expectation in `usability-lmc90.test.ts` changed for the new "seen until"
+column. Against Python: 3,230 steps and their hours on hold from 12,923 generated events, for CSV and XES; the last
+states of 285 tickets; the runs of the Airflow and Jenkins files. Guesses for 276 sample tables, the new exports
+among them, were compared before and after: only the badge log and the list of runs changed, both on purpose. No C++ change, so no native tests and no fixture replay.
+
+LM-C93 ideas: gathered lines (LM-C91) cannot be opened as steps or cases of their own from the notice; views in SQL
+dumps are not read; the report has no "On hold" column; a Windows Event Viewer export has no real case,
+and the picker offers its event ids as cases without a word.
+
 Round LM-C91, the import/filter/statistics/export line after LM-C90: tables built like 18 well-known public
 logs (Olist's shop archive, ServiceNow incidents, a shop's clicks, San Francisco's fire calls, bupaR's
 patients, BPI 2019, Production, a call centre…), opened the way a newcomer would. The files were generated
