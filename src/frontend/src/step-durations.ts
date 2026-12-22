@@ -17,7 +17,7 @@ export type StartSource =
   | { kind: "column"; key: string; dayFirst: boolean };
 
 // Round LM-C38: "von"/"from" as words ("Datum Von", the start of a step whose end is "Datum Bis").
-export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arriv|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
+export const START_NAME = /(?:^|[^a-z])in(?:[ _-]?(?:time|date))?$|^intime$|arriv|(?:^|[^a-z])ata$|admi(?:t|ssion)|entered|start|begin|beginn|anfang|opened|created|(?:^|[^a-z])create[ _-]?(?:date|time|d?ts?)?$|received|eingang|in[ií]cio|inizio|d[eé]but|aanvang|anmeld|check[ _-]?in(?:[^a-z]|$)|log[ _-]?in(?:[^a-z]|$)|rozpocz|pocz[aą]tek|activat|assigned?[ _-]?(?:on|at|date|time)|(?:^|[^a-z])(?:von|from)(?:[^a-z]|$)/i;
 const LIFECYCLE_START = /^start$/i;
 const LIFECYCLE_COMPLETE = /^(complete|completed|end|finish|finished)$/i;
 
@@ -91,6 +91,9 @@ export function dayFirstColumn(cells: readonly string[]): boolean {
   return dots > 0;
 }
 
+/** How plainly a name says start. Round LM-C101: "visit_start_datetime" goes before "visit_start_date", which leaves out the hour. */
+const plainest = (name: string) => (/start/i.test(name) ? 1e9 : 0) + (/date[ _-]?time$/i.test(name) ? 0.5 : 0);
+
 /**
  * The start times of a log's steps, or null when it has none: start and
  * complete lifecycle events, else an event attribute named like a start
@@ -126,7 +129,7 @@ export function findStartSource(traces: readonly Trace[], sampleEvents = 5000): 
     if (readable < cells.length * 0.8) continue;
     // Prefer the name that says start most plainly; a planned start ("Planned Start" beside "Actual Start") last
     // (round LM-C7: steps measured from the plan took two hours instead of thirty minutes).
-    const score = readable + (/start/i.test(key) ? 1e9 : 0) - (plannedColumnName(key) ? 2e9 : 0);
+    const score = readable + plainest(key) - (plannedColumnName(key) ? 2e9 : 0);
     if (!best || score > best.score) best = { key, dayFirst, score };
   }
   if (!best) return null;
@@ -176,7 +179,7 @@ export function sampleStartColumn(names: readonly string[], rows: readonly strin
     });
     if (readable < filled * 0.8 || !checked || before < checked * 0.9) return;
     if (caseIndex >= 0 && caseLevelDate(rows, caseIndex, index)) return;
-    const score = readable + (/start/i.test(name) ? 1e9 : 0) - (plannedColumnName(name) ? 2e9 : 0);
+    const score = readable + plainest(name) - (plannedColumnName(name) ? 2e9 : 0);
     if (!best || score > best.score) best = { name, score };
   });
   return (best as { name: string } | null)?.name ?? null;

@@ -17,6 +17,7 @@
 import { keepEncodingPick } from "./text-encoding";
 import { nameWords } from "./csv-step-pairs";
 import { isJsonFeed, jsonFeed } from "./json-feeds";
+import { answerTable } from "./json-answers";
 import { inSlices } from "./slices";
 import { isEventTable, STEP_TABLE_ROWS, stepTablesCsvSlices, stepTablesText, tableNoun, type StepTablesInfo } from "./step-tables";
 import { joinedTableFile, keyColumns, lookupInfo, lookupNoticeText, markOwnColumns, planLookups, tableSample, type LookupInfo, type ParsedTable } from "./lookup-join";
@@ -44,6 +45,8 @@ export interface JsonTableNote {
   unnamed?: boolean;
   /** Events nested in case records: the key that holds them and the number of cases. */
   nested?: { key: string; cases: number };
+  /** Round LM-C101: rows of values under columns named apart, as databases answer a query. */
+  answer?: boolean;
   /** JSON Lines that are not JSON records, left out: how many and the first one's line number. */
   badLines?: { count: number; first: number };
   /** Round LM-C29: lists whose fields were added to the events by an id. */
@@ -86,6 +89,7 @@ export function jsonTableNoteText(note: JsonTableNote): string {
   const layout = note.layout ? { split: "pandas' “split” layout", columns: "pandas' column-by-column layout", index: "pandas' row-by-row layout", values: note.unnamed ? "rows of values without column names" : "rows of values under a header row" }[note.layout] : null;
   if (note.steps) parts.push(stepTablesText(note.steps));
   else if (note.nested) parts.push(`Opened the ${plural(note.records, "event")} nested under “${note.nested.key}” in the ${plural(note.nested.cases, "record")}${note.path ? ` under “${note.path}”` : ""} of ${note.name}, each event with its record's fields.`);
+  else if (note.answer) parts.push(`Opened the ${plural(note.records, "row")}${note.path ? ` under “${note.path}”` : ""} of ${note.name}, the answer of a query, as the log's events.`);
   else if (note.path) parts.push(`Opened the ${plural(note.records, "record")} under “${note.path}” of ${note.name} as the log's events.`);
   else if (layout) parts.push(`Opened ${note.name} (${layout}) as a table of ${plural(note.records, "row")}.`);
   if (note.lookups) parts.push(lookupNoticeText(note.lookups));
@@ -136,9 +140,15 @@ function extendedValue(value: JsonObject): string | undefined {
   }
 }
 
+/** Round LM-C101: a time as SAP Gateway, SharePoint and older .NET services write it ("/Date(1743550070924+0000)/"), as one the reader knows. */
+export function dotNetTime(text: string): string {
+  const ms = text.startsWith("/Date(") ? /^\/Date\((-?\d{1,15})(?:[+-]\d{4})?\)\/$/.exec(text)?.[1] : undefined, at = new Date(Number(ms));
+  return ms === undefined || Number.isNaN(at.getTime()) ? text : at.toISOString();
+}
+
 function plainText(value: Json): string {
   if (value === null) return "";
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return dotNetTime(value);
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (isObject(value)) return extendedValue(value) ?? JSON.stringify(value);
   return JSON.stringify(value);
@@ -157,13 +167,21 @@ function joinedName(prefix: string, key: string): string {
   return name;
 }
 
+const LANGUAGE = /^(?:en|de|fr|es|it|nl|pt|pl|sv|da|fi|ja|zh|und)$|^[a-z]{2,3}-[A-Za-z]{2,8}$/;
+/** Round LM-C101: a text in several languages ({"en-US": "completed", "de-DE": "abgeschlossen"}, as xAPI's statements name things): the English one, or the first. */
+function languageText(value: JsonObject): string | undefined {
+  const keys = Object.keys(value);
+  if (!keys.length || !keys.every((key) => LANGUAGE.test(key) && typeof value[key] === "string")) return undefined;
+  return value[keys.find((key) => /^en\b/.test(key)) ?? keys[0]] as string;
+}
+
 /** The record's fields as columns: nested records by "a.b", lists of plain values as "[a, b]", anything deeper as JSON. */
 export function flattenRecord(record: JsonObject, out: Map<string, string> = new Map(), prefix = "", depth = 0): Map<string, string> {
   for (const key of Object.keys(record)) {
     const value = record[key], name = prefix ? joinedName(prefix, key) : key;
     if (value === null || value === undefined) { if (!out.has(name)) out.set(name, ""); continue; }
     if (isObject(value)) {
-      const extended = extendedValue(value);
+      const extended = extendedValue(value) ?? languageText(value);
       if (extended !== undefined) out.set(name, extended);
       else if (depth + 1 < MAX_DEPTH && Object.keys(value).length) flattenRecord(value, out, name, depth + 1);
       else out.set(name, JSON.stringify(value));
@@ -207,6 +225,8 @@ function wrappedList(key: string, value: JsonObject): Json[] | null {
  */
 function unwrapLists(record: JsonObject): JsonObject {
   let own = record;
+  // Round LM-C101: HAL's "_embedded" (Help Scout, OpenProject, Shopware) holds what belongs to the record under its own names.
+  if (isObject(record._embedded)) { const { _embedded: held, ...rest } = record; own = record = { ...held as JsonObject, ...rest }; }
   for (const [key, value] of Object.entries(record)) {
     const list = isObject(value) ? wrappedList(key, value) : null;
     if (list) own = { ...own, [key]: list };
@@ -224,9 +244,10 @@ function recordLists(value: Json, path: string[] = [], found: { path: string; it
   return found;
 }
 
+const DATE_TEXT = /^\d{4}-\d\d-\d\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}|^\/Date\(-?\d+/;
 /** Whether a record carries a time (a date-like text, or a field named for a time): events do, an event's links to objects do not. */
 const timed = (record: JsonObject): boolean => Object.entries(record).some(([key, value]) =>
-  (typeof value === "string" && /^\d{4}-\d\d-\d\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}/.test(value)) ||
+  (typeof value === "string" && DATE_TEXT.test(value)) ||
   (/time|date|zeit|datum/i.test(key) && (typeof value === "number" || typeof value === "string" || isObject(value))) ||
   // Round LM-C98: seconds or milliseconds since 1970 ("created_at": 1740742200).
   (typeof value === "number" && value > 1e9 && value < 1e14 && /(?:[a-z\d]A|_a|^a)t$|(?:^|_)ts$/.test(key)));
@@ -250,7 +271,6 @@ export function nestedEventsKey(items: readonly Json[]): string | null {
   return best && inner > records ? best : null;
 }
 
-const DATE_TEXT = /^\d{4}-\d\d-\d\d|^\d{1,2}[./]\d{1,2}[./]\d{2,4}/;
 /** Whether some of a record's own fields hold a date, as text or as MongoDB writes it. */
 const dated = (record: JsonObject): boolean => Object.values(record).some((value) => typeof value === "string" ? DATE_TEXT.test(value) : isObject(value) && "$date" in value);
 const ID_NAME = /(^_?id|[a-z\d]I[dD]|_id|key|nr|no|num|number|nummer|ref|reference|code|uuid)$/i, BARE_ID = /^_?(id|key|nr|no|num|number|nummer|ref|reference|code|uuid|guid)$/i;
@@ -618,6 +638,15 @@ export async function jsonRecordsTable(file: File, signal?: AbortSignal): Promis
     throw new Error(`${file.name} is not valid JSON (${cause instanceof Error ? cause.message : String(cause)}).`);
   }
   signal?.throwIfAborted();
+  // Round LM-C101: the answer of a query, its columns named apart from its rows.
+  const answer = picks.get(file) === undefined && !jsonFeed(value) ? answerTable(value) : null;
+  if (answer) {
+    const writer = new CsvWriter(answer.columns);
+    for (const row of answer.rows) writer.line(row.map(plainText));
+    const csv = writer.file(`${file.name}.csv`);
+    notes.set(csv, { name: file.name, source: file, records: answer.rows.length, path: answer.path, others: [], answer: true });
+    return csv;
+  }
   if (otherDocument(value)) return null;
   return recordsTable(file, value, signal);
 }

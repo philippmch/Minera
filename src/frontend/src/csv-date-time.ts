@@ -36,9 +36,10 @@ const fold = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 // Words of a date or a time-of-day column's name; what is left names what the date or time is of ("Start Date" and
 // "Start Time" both "start", "Belegdatum" "beleg", "Datum" and "Uhrzeit" nothing).
 // Round LM-C69: and ISDZ beside ISDD, IEDZ beside IEDD (when a confirmed operation began and ended).
-const DATE_WORD = /i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
+// Round LM-C101: and "TRNTIM" beside "TRNDAT", in the six letters an AS/400 has for a name.
+const DATE_WORD = /dat$|i[se]dd|^wi_(?:cd|aed|led)$|datum|date|dato|fecha|(?:^|[^a-z])(?:dt|tag|day)(?:[^a-z]|$)/g;
 // Round LM-C65: and SAP's ERZET beside ERDAT, AEZET beside AEDAT, CPUTM beside CPUDT.
-const TIME_WORD = /i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
+const TIME_WORD = /tim$|i[se]dz|^wi_(?:ct|aet|let)$|uhrz(?:eit)?|(?:er|ae)zet|cputm|zeit|time|hora|heure|tijd|clock|(?:^|[^a-z])tm(?:[^a-z]|$)/g;
 const stem = (name: string, words: RegExp) => fold(name).replace(words, " ").replace(/[^a-z0-9]+/g, " ").replace(/\b(of|der|des|am|um|on|at)\b/g, " ").trim();
 // Round LM-C100: and "Iststart Durchf.", "IstStart Uhrz." of SAP's order information system.
 const PAIR_START = /isd[dz]|(?:^|[^a-z])(?:ist)?(?:start|begin|anfang|inicio|debut|aanvang)|(?:^|[^a-z])(?:von|from|ab)(?:[^a-z]|$)/;

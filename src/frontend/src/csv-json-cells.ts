@@ -17,9 +17,32 @@ const SAMPLE_ROWS = 200;
 
 export interface JsonCells { index: number; name: string; /** The fields read, as the record names them. */ fields: string[]; /** The columns they became. */ columns: string[]; /** Fields beyond MOST_FIELDS. */ left: number }
 
-/** The record a cell holds (also one written as a JSON text within JSON), or null. */
-export function cellRecord(cell: string): JsonObject | null {
+/** A field written as a record of its own ({"name": "Severity", "value": "High"}, as custom fields and tags are), or null. */
+function namedValue(record: Json): [string, Json] | null {
+  if (!isObject(record)) return null;
+  const name = ["key", "name", "field", "label"].map((key) => record[key]).find((held) => typeof held === "string" && held !== "");
+  return typeof name === "string" && "value" in record && Object.keys(record).every((key) => /^(?:id|key|name|field|label|value|type|multiple)$/.test(key)) ? [name, record.value] : null;
+}
+
+/**
+ * Round LM-C101: a list of records in a cell, which mostly holds one ("details" of an OpenProject activity, "tags"): that
+ * record, or one with the values of all of them ("[a, b]") where there are more.
+ */
+function listedRecord(value: Json, single: boolean): JsonObject | null {
+  if (!Array.isArray(value) || !value.length || !value.every(isObject)) return null;
+  const pairs = value.map(namedValue);
+  if (pairs.every((pair) => pair !== null)) return Object.fromEntries(pairs as Array<[string, Json]>);
+  if (single && value.length > 1) return null;
+  if (value.length === 1) return value[0];
+  const all: JsonObject = {};
+  for (const key of new Set(value.flatMap((record) => Object.keys(record)))) all[key] = value.map((record) => (record as JsonObject)[key] ?? null).filter((held) => held !== null && held !== "");
+  return all;
+}
+
+/** The record a cell holds (also one written as a JSON text within JSON), or null. `single`: a list of several is none. */
+export function cellRecord(cell: string, single = false): JsonObject | null {
   const text = cell.trim();
+  if (text.startsWith("[{") && text.endsWith("}]")) try { return listedRecord(JSON.parse(text) as Json, single); } catch { return null; }
   if (!(text.startsWith("{") && text.endsWith("}")) && !(text.startsWith("\"{") && text.endsWith("}\""))) return null;
   const parsed = (json: string): JsonObject | null => {
     try {
@@ -35,8 +58,8 @@ export function cellRecord(cell: string): JsonObject | null {
 /** The columns whose filled cells are records, by place. */
 export function recordColumns(names: readonly string[], rows: readonly string[][]): number[] {
   return names.map((_, index) => index).filter((index) => {
-    const filled = rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "" && value !== "{}" && !/^null$/i.test(value));
-    return filled.length > 0 && filled.length >= rows.length * 0.05 && filled.filter((value) => cellRecord(value) !== null).length >= filled.length * 0.9;
+    const filled = rows.map((row) => (row[index] ?? "").trim()).filter((value) => value !== "" && value !== "{}" && value !== "[]" && !/^null$/i.test(value));
+    return filled.length > 0 && filled.length >= rows.length * 0.05 && filled.filter((value) => cellRecord(value, true) !== null).length >= filled.length * 0.9;
   });
 }
 

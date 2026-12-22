@@ -4,6 +4,8 @@ import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-fille
 import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithoutUnknownMarks, unknownMarksText} from "./csv-unknown-marks";
+import {dayClocksText, fileWithDayClocks} from "./csv-day-clocks";
+import {fileWithRelativeTimes, relativeTimesText} from "./csv-relative-times";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
 import {clockTimesText, fileWithClockTimes} from "./csv-clock-times";
 import {fileWithWrittenChanges, writtenChangesText} from "./csv-written-changes";
@@ -855,7 +857,7 @@ export default function App() {
       }
       // Round LM-C89: the fields of a record kept as JSON in a cell ("AuditData", "payload") are columns of their own, and
       // steps told in sentences ("Posted invoice INV-482 …") are read without the values that change in them.
-      for (const readApart of [fileWithoutUnknownMarks, fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers, fileWithClockTimes]) {
+      for (const readApart of [fileWithoutUnknownMarks, fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers, fileWithDayClocks, fileWithClockTimes, fileWithRelativeTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -2150,6 +2152,12 @@ export default function App() {
         )}
         {writtenChangesText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{writtenChangesText(source.file)}</p></div>
+        )}
+        {relativeTimesText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{relativeTimesText(source.file)}</p></div>
+        )}
+        {dayClocksText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{dayClocksText(source.file)}</p></div>
         )}
         {unknownMarksText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{unknownMarksText(source.file)}</p></div>

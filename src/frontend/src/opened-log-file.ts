@@ -26,6 +26,8 @@ import { keepJsonCells } from "./csv-json-cells";
 import { keepUnknownMarks } from "./csv-unknown-marks";
 import { fileCasesText, keepFileCases, markFileCases } from "./csv-file-cases";
 import { keepClockTimes } from "./csv-clock-times";
+import { keepDayClocks } from "./csv-day-clocks";
+import { keepRelativeTimes } from "./csv-relative-times";
 import { keepWrittenChanges } from "./csv-written-changes";
 import { keepRunNumbers } from "./csv-run-numbers";
 import { keepStepTexts } from "./csv-step-texts";
@@ -141,6 +143,10 @@ export function unsupportedLogFileMessage(name: string): string | null {
     return "this is a process model, not an event log. Open an event log first; Conformance can then check it against this model, and the Models tools below open models on their own.";
   if (/\.(mdb|accdb|bak|mdf|frm|ibd|dmp|dump)$/i.test(name))
     return "this database file cannot be opened directly (SQLite files and .sql dumps can). Export the table with the log as CSV, or the database as an .sql dump, and open that file.";
+  if (/\.(ics|ical|vcs|mbox|eml|pst|ost)$/i.test(name))
+    return "this is a calendar or a mailbox, not an event log: it does not say which entries belong to one case. Export the appointments or tickets behind it as CSV or Excel, with a column for the case and one for the step.";
+  if (/\.(feather|arrow|orc|avro|pkl|pickle|rds|rda|rdata|sav|dta|sas7bdat|h5|hdf5?|dbf)$/i.test(name))
+    return "this kind of data file cannot be opened directly (CSV, Excel, Parquet, JSON and SQLite can). Write the table as CSV or Parquet with the program that made it, in Python as df.to_csv(\"log.csv\", index=False), and open that file.";
   if (/\.(pdf|docx?|pptx?|png|jpe?g|gif|svg)$/i.test(name))
     return "this is not an event log. Open a CSV, XES or OCEL file.";
   if (/\.(7z|rar|bz2|xz)$/i.test(name))
@@ -599,6 +605,8 @@ export function keepSourceNotes(from: File, to: File): File {
   keepFileCases(from, to);
   keepWrittenChanges(from, to);
   keepClockTimes(from, to);
+  keepDayClocks(from, to);
+  keepRelativeTimes(from, to);
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
   keepFilledDown(from, to);
   keepReadAmounts(from, to);
@@ -634,6 +642,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepFileCases(from, to);
   keepWrittenChanges(from, to);
   keepClockTimes(from, to);
+  keepDayClocks(from, to);
+  keepRelativeTimes(from, to);
   // Round LM-C86: and the separators read as part of a text.
   keepMended(from, to);
   // Round LM-C64: and the amounts read as numbers.

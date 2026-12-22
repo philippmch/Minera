@@ -23,6 +23,37 @@ type Traces = readonly { events: readonly { activity: number; timestamp?: string
 
 /** Whether a log holds each case's state at regular times: a case has one row at a time, its next one at the log's next time, mostly saying the same. */
 export function* snapshotSlices(traces: Traces): Slices<Snapshots | null> {
+  return (yield* photographed(traces)) ?? (yield* readings(traces));
+}
+
+/** The share of a case's rows that must follow the one before after the usual time, how far that may be off, and how many readings each has. */
+const REGULAR = 0.9, OFF = 0.1, MANY = 20;
+/**
+ * Round LM-C101: or the state of a few machines or rooms read off every minute, each at times of its own: 3,000 rows were
+ * as many steps, though each oven changed its state 75 times.
+ */
+function* readings(traces: Traces): Slices<Snapshots | null> {
+  const gaps: number[] = [];
+  let events = 0, repeated = 0, untimed = false;
+  yield* inChunks(traces.length, (from, to) => {
+    for (const { events: own } of traces.slice(from, to)) {
+      let last = NaN;
+      own.forEach(({ activity, timestamp }, at) => {
+        const time = timestamp ? Date.parse(timestamp) : NaN;
+        events++;
+        if (Number.isNaN(time)) untimed = true;
+        if (at) { gaps.push(time - last); if (own[at - 1].activity === activity) repeated++; }
+        last = time;
+      });
+    }
+  });
+  if (untimed || gaps.length < Math.max(2 * ENOUGH, traces.length * MANY) || repeated < gaps.length * 0.6) return null;
+  const usual = Float64Array.from(gaps).sort()[gaps.length >> 1];
+  if (usual <= 0 || gaps.filter((gap) => Math.abs(gap - usual) <= usual * OFF).length < gaps.length * REGULAR) return null;
+  return { repeated, of: events, hours: usual / 3_600_000 };
+}
+
+function* photographed(traces: Traces): Slices<Snapshots | null> {
   const times = new Set<string>();
   let events = 0, repeated = 0, untimed = false;
   yield* inChunks(traces.length, (from, to) => {
@@ -50,7 +81,7 @@ export function everyText(hours: number): string {
   if (hours >= 24 * 26) return "every month";
   if (hours >= 24 * 6) return "every week";
   if (hours >= 23) return "every day";
-  return hours >= 1.5 ? `every ${Math.round(hours)} hours` : hours >= 0.75 ? "every hour" : "every few minutes";
+  return hours >= 1.5 ? `every ${Math.round(hours)} hours` : hours >= 0.75 ? "every hour" : hours >= 0.025 ? `every ${Math.round(hours * 60)} minutes` : hours >= 0.0125 ? "every minute" : hours >= 0.0004 ? `every ${Math.round(hours * 3600)} seconds` : "every second";
 }
 
 /**

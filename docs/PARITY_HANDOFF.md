@@ -17915,6 +17915,39 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C101, the import/filter/statistics/export line after LM-C100: 50 more kinds of files tried, those that opened wrong
+or not at all put right. Frontend only.
+
+- **Answers of queries** (`json-answers.ts`): JSON that names its columns apart from its rows opens as a table: Elasticsearch
+  SQL, OpenSearch, ClickHouse, BigQuery, Snowflake, Databricks, Athena, Kusto and Log Analytics, Splunk, Metabase, Neo4j,
+  Google Sheets, GA4 reports, CloudWatch Insights. pandas "split" and Minera's own event tables are read as before.
+- **Supply chain events** (`json-epcis.ts`): EPCIS 2.0 JSON and 1.x XML; a case is an item, pallet or lot, an event about
+  several items a step of each.
+- **Project plans** (`json-project.ts`): Microsoft Project's XML where the summary tasks hold the same work (houses, sites):
+  they are the cases, their tasks the steps with start and finish. Any other plan opens as its tasks, as before.
+- **Times counted from a start** (`csv-relative-times.ts`): days, minutes or seconds after an admission, a course's start or a
+  simulation's nought (OULAD, eICU) go on made-up days from 3 January 2000, with a notice. They were read as years of two
+  digits: cases took 93 years. Only where no column holds a date and the numbers go on within the cases.
+- **Clocks and days** (`csv-day-clocks.ts`): "1455" beside a date is 14:55 (flights, AS/400), days written with a midnight are
+  days. "/Date(ms)/" of .NET is read.
+- **Readings of a few machines** (`csv-snapshots.ts` `readings`): a state read off every minute or few seconds gets the
+  notice "Read only the changes" too, from 20 readings a case on.
+- **Date columns that are steps** (`csv-milestones.ts` `saidAgain`): a day beside its own date and time, or a record's creation
+  on the day it was filed, is one step, not two. "Current status date" and "stored" are no steps.
+- **Columns**: a machine is the case of its states; "visit_end_datetime" goes before "visit_end_date", its start likewise; ATA
+  and ATD of ships; a cell with a list of one record becomes columns; a text in several languages ({"en-US": …}) is its
+  English one. "License #", "UID", "parent" and "type" are no amounts.
+- **Files that are no log**: calendars and mailboxes, .feather, .rds, .sav, .dta and the like say what to export instead.
+
+Tests: `usability-lmc101.test.ts`. The column guesses of the 451 sample tables and 43 JSON/XML files are the same as
+before, but for two tables that open by their date columns either way (Notion, Pipefy) and three JSON files whose one-record
+lists are now columns. The new files were opened in the browser, seven of them through Work over time, Compare, Timing and
+Report too. A log of 150,000 rows with counted minutes opens. No C++ change, so no native tests and no fixture replay.
+
+LM-C102 ideas: a performance trace of a browser ("ts" in microseconds from nought) finds no time column by itself; weeks said
+by date ("week of 24 Jan 2000") in logs on made-up days could be "week 4"; and from LM-C100: ten-minute bars, views in SQL
+dumps, gathered lines (LM-C91) as steps or cases, long dotted JSON names, HaloPSA's "Outcome" beside a status.
+
 Round LM-C100, the import/filter/statistics/export line after LM-C99: logs of a day, a shift or two weeks get a time scale
 that fits them, and 27 more kinds of files tried. Frontend only.
 

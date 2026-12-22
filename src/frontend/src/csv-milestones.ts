@@ -68,7 +68,7 @@ const ID_NAME = /case|fall|vorgang|akte|order|auftrag|ticket|incident|issue|requ
 /** A kind of row, not an id ("Issue Type", "Order status", "Ticket category"). */
 const KIND_NAME = /type|status|state|category|kind|class|priority|art$|typ$|kategorie|(^|[^a-z])(count|total|anzahl|amount|qty)([^a-z]|$)/;
 /** A date that says when anything about the row last changed, or was looked at: no step of the process. */
-const LAST_NAME = /updated|modified|last|changed|edited|viewed|touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) change/;
+const LAST_NAME = /updated|modified|last|changed|edited|viewed|touched|geandert|aktualisiert|letzte|gewijzigd|modifie|(state|status) (change|date)|current (state|status)/;
 /** Round LM-C62: a birthday, no step of the process it is recorded in. */
 const BIRTH_NAME = /birth|geburt|geboren|naissance|nacimiento|(^|[^a-z])dob([^a-z]|$)/;
 /** Round LM-C62: a date something runs out on, ahead of the case as a due date is ("Expiry date", "Valid until"). */
@@ -77,7 +77,7 @@ const EXPIRY_NAME = /expir|(^|[^a-z])valid|warranty|renewal|gultig|ablauf/;
 const DATE_NAME = /[^a-z](at|date|datum|timestamp|dt)$/;
 
 /** Round LM-C60: a date the system keeps of the record ("sys_created_on", "_created_at" of a database table). */
-const SYSTEM_NAME = /^(sys[_ ]|_)|^(record|row|etl|load|insert|import)(ed)?[_ ]/;
+const SYSTEM_NAME = /^(sys[_ ]|_)|^(record|row|etl|load|insert|import)(ed)?[_ ]|^(stored|ingested|indexed|inserted|loaded)([_ ]?(at|on|time|date))?$/;
 
 /**
  * Round LM-C65: a date in eight digits ("20240704", as SAP's table exports write it; "00000000" and "99991231" where
@@ -133,6 +133,29 @@ function daysOfSteps(names: readonly string[], rows: readonly string[][], dates:
   }
 }
 
+const MADE_NAME = /^(?:\p{L}+[ _-])?(?:creation|created|entry|record|submission)[ _-]?(?:date|at|on|time)?$/iu;
+/**
+ * Round LM-C101: a moment said twice: the day beside the day and its time ("visit_start_date", "visit_start_datetime"), or
+ * when a permit's record was made beside when it was filed. Every case had two steps for one thing done. Tells how many
+ * dates that many rows have are no steps of their own.
+ */
+function saidAgain(names: readonly string[], rows: readonly string[][], dates: MilestoneDate[]): number {
+  let common = 0;
+  const cells = new Map(dates.map((date) => { const at = names.indexOf(date.name); return [date.name, rows.map((row) => (row[at] ?? "").trim())]; }));
+  for (const date of dates) {
+    if (!date.step || date.notes) continue;
+    const own = cells.get(date.name)!, filled = own.filter(Boolean).length;
+    const twin = dates.find((other) => other !== date && other.step && !other.notes && (() => {
+      const beside = cells.get(other.name)!, longer = date.days && !other.days && other.name.toLowerCase().startsWith(date.name.toLowerCase());
+      if (!longer && !MADE_NAME.test(date.name)) return false;
+      const agree = own.filter((value, row) => value && beside[row] && (longer ? dayPart(value) === dayPart(beside[row]).slice(0, dayPart(value).length) : value === beside[row])).length;
+      return filled > 0 && agree >= filled * 0.98;
+    })());
+    if (twin) { date.step = false; date.why = "same"; date.as = twin.name; if (date.filled >= rows.length * 0.2) common++; }
+  }
+  return common;
+}
+
 /**
  * The sampled rows' date columns and id-like columns. Round LM-C62: a date few rows have ("Cancelled at" of one order
  * in twenty) is a step too, where the table has others; it was not offered at all. `common` counts those a fifth of
@@ -185,6 +208,7 @@ function sampledColumns(names: readonly string[], rows: readonly string[][]) {
     }
     if (same >= 0.9 * date.filled) { date.step = false; date.why = "same"; date.as = [...twins].sort((x, y) => y[1] - x[1])[0][0]; }
   }
+  common -= saidAgain(names, rows, dates);
   daysOfSteps(names, rows, dates);
   const dayFirst = slashDatesDayFirst(dates.flatMap((date) => {
     const values = valuesOf(names.indexOf(date.name));
@@ -338,7 +362,7 @@ export function milestoneColumns(names: readonly string[], rows: readonly string
   // orders), hold the dates of the order. They opened with the article as the activity, at the time it was paid.
   // Round LM-C90: rows that each hold one stay in a place ("careunit, intime, outtime" of a hospital's transfers) are the
   // events of whoever comes back in them, though each has an id of its own.
-  const spans = dates.filter((date) => date.step).map((date) => plain(date.name.trim()));
+  const spans = dates.filter((date) => date.step).map((date) => plain(date.name.trim()).replace(/^(?:visit|encounter|stay|admission|episode|treatment)[ _](?=\w)/, ""));
   if (spans.length === 2 && SPAN_BEGIN.test(spans[0]) && SPAN_END.test(spans[1]) && names.some((name) => PLACE_NAME.test(plain(name)))
     && ids.some((id) => !id.unique && id.filled >= rows.length * 0.95 && id.filled >= id.distinct * 1.5)) return null;
   // Round LM-C100: so are a patient's visits, each with an id, a kind and its start and end (Synthea's "encounters").
@@ -366,7 +390,7 @@ function eachRowARun(names: readonly string[], rows: readonly string[][], ids: r
 
 const SPAN_BEGIN = /^(in|start|begin|from|entry|enter|arrival|beginn|von)[ _]?(time|date|datetime|at|zeit|datum)?$/, SPAN_END = /^(out|end|stop|to|exit|leave|departure|ende|bis)[ _]?(time|date|datetime|at|zeit|datum)?$/;
 /** Who has visits, stays or courses, and what tells of which kind each was. */
-const VISITOR_NAME = /^(patient|resident|client|student|pupil|klient|bewohner|schuler)([ _-]?(id|no|nr|nummer|number|key))?$/, KIND_OF_VISIT = /description|class|type|kind|reason|service|course|leistung|grund|(^|[^a-z])art([^a-z]|$)/;
+const VISITOR_NAME = /^(patient|person|resident|client|student|pupil|klient|bewohner|schuler)([ _-]?(id|no|nr|nummer|number|key))?$/, KIND_OF_VISIT = /description|class|type|kind|reason|service|course|leistung|grund|(^|[^a-z])art([^a-z]|$)/;
 const PLACE_NAME = /unit|ward|station|location|department|room|activity|event|step|stage|status/;
 
 const TITLE_NAME = /^(name|title|subject|page|item|deal|project|task|(task|project|item|deal|page|card|issue|ticket)[ _]?(name|title)|titel|betreff|aufgabe|projekt|vorgang|bezeichnung|nom|titre|sujet|nombre|asunto|naam|onderwerp)$/i;
@@ -413,7 +437,9 @@ export function stepNames(steps: readonly string[], pairs: readonly StepPair[] =
   const pairOf = new Map(pairs.flatMap((pair) => [[pair.start, pair], [pair.end, pair]]));
   // Round LM-C90: Pipedrive writes what each column belongs to ahead of its name ("Deal - Won time", "Deal - Lost time").
   const lead = /^\p{L}[\p{L} ]* - (?=\S)/u.exec(steps[0] ?? "")?.[0], own = lead && steps.length > 1 && steps.every((step) => step.startsWith(lead)) ? lead.length : 0;
-  const named = steps.map((step) => pairOf.get(step)?.name ?? stageStepName(step, steps) ?? stepNameOf(step.slice(own)));
+  // Round LM-C101: "WHEELS_ON" beside "WHEELS_OFF": there "on" is not that of "Created on".
+  const landed = (step: string) => /[ _]on$/i.test(step) && steps.some((other) => other.toLowerCase() === step.toLowerCase().replace(/on$/, "off"));
+  const named = steps.map((step) => pairOf.get(step)?.name ?? stageStepName(step, steps) ?? (landed(step) ? `${stepNameOf(step.slice(own))} on` : stepNameOf(step.slice(own))));
   return named.map((name, index) => {
     const pair = pairOf.get(steps[index]);
     if (pair) return name;

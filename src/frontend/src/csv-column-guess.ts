@@ -35,7 +35,7 @@ const NESTED = /^(\[.*\]|\{.*\})$/s;
 // Round LM-C83: nor is an address, a hash or a signature ("https://api.github.com/repos/…", "ca5dc899265275…"), of which
 // the answers of web services are full. Their long texts, another one on every row, were taken for the activity.
 // The same goes for texts of three lines or more.
-const ADDRESS_OR_HASH = /^(?:https?:\/\/\S+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{32,}|-----BEGIN [^]*)$/i;
+const ADDRESS_OR_HASH = /^(?:https?:\/\/\S+|\/api\/\S+|(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{32,}|-----BEGIN [^]*)$/i;
 
 function profile(names: readonly string[], rows: readonly string[][]): ColumnProfile[] {
   return names.map((name, index) => {
@@ -129,13 +129,17 @@ const TIME_HINT = /time|zeit|date|datum|stamp|when|fecha|tijd|heure|epoch|create
 // Round LM-C39: "Bis" ("Von;Bis" of a timesheet), "until", "erledigt": the earlier "Von" had become the timestamp.
 // Round LM-C95: when a row was last changed ("Last Modified" of Salesforce's opportunity history, beside "Close Date").
 const CHANGED_HINT = /(^|[^a-z])(modified|changed|edited|geandert|modifie|modificado|modificato|gewijzigd)([^a-z]|$)/;
-const END_HINT = /end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
+// Round LM-C101: a ship's "ATA" and "ATD", when it did arrive and depart, beside "ETA" and "ETD", when it was to.
+const END_HINT = /(^|[^a-z])atd$|end|complete|finish|stop|ende|abschluss|erledigt|until|(^|[^a-z])bis([^a-z]|$)|(^|[^a-z])out([^a-z]|$)|outtime|depart|discharg|(^|[^a-z])exit|abmeld|(^|[^a-z])(fin|fine|einde|slut|koniec|zakonczeni[ea]|termino|log[ -]?out|check[ -]?out)([^a-z]|$)/;
 // Round LM-C7: a plan beside the facts ("Planned End" before "Actual End", "Due date", "Soll-Ende"): the log is what
 // happened, so a planned, scheduled or due time is taken only when no other column reads as dates.
-const PLANNED_HINT = /plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
+// Round LM-C101: "CRS_DEP_TIME", the timetable's of US flights.
+const PLANNED_HINT = /(^|[^a-z])crs[ _]|(^|[^a-z])et[ad]$|plan|schedul|target|(^|[^a-z])(due|limit)([^a-z]|$)|expected|estimat|forecast|deadline|soll|geplant|frist|gepland|previst|prevu/;
 // Round LM-C68: names of a kind of happening ("history_type", "Segment Type", "ACTION_CODE"): surer than "name" alone.
 // Round LM-C71: a warehouse's "TRAN_TYPE" and "TRAN_DESC", a conversation's "part_type".
 const EVENT_KIND = /(^|[^a-z])(history|event|action|activity|segment|part|tran|trans|transaction|txn|movement)[ _-]?(type|kind|name|code|desc|description)$/;
+/** A number that says of which kind a row is ("PostHistoryTypeId", "status_id"). */
+const KIND_CODE = /(^|[^a-z])(type|kind|status|state|stage|step|event|action|activity|operation)([ _-]?(id|code|no|nr))?$/;
 /** A column of what a value became ("List After" beside "List Before", "New status" beside "Old status"). */
 const AFTER_NAME = /(^|[^a-z])(after|new|neu)([^a-z]|$)|^to[ _-](state|status|stage|list|phase)$/;
 /** A number that stands for a person ("Personalnr.", "Employee ID", "Operator No"). */
@@ -192,6 +196,9 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const moment = moments[0];
     const day = ordered[0] && rows.every(row => !/\d:\d\d/.test(row[ordered[0].index] ?? ""));
     guess.timestampColumn = moment && (!ordered[0] || day) ? moment.name : ordered[0]?.name;
+    // Round LM-C101: "visit_end_datetime" beside "visit_end_date" (OMOP's tables of a hospital's data) says the hour as well.
+    const chosen = guess.timestampColumn?.toLowerCase();
+    if (chosen && day && guess.timestampColumn === ordered[0].name) guess.timestampColumn = ordered.find(column => column !== ordered[0] && column.name.toLowerCase().startsWith(chosen) && /^[ _-]?time$/i.test(column.name.slice(chosen.length)))?.name ?? guess.timestampColumn;
     // Round LM-C98: these, too, may be the case's own ("created_at" of a conversation beside that of its parts), see below.
     dated = moment && guess.timestampColumn === moment.name ? moments : ordered;
     // Round LM-C5: Unix times ("1293715920") under a time-like name ("created_at", "event_time"); a number column
@@ -241,7 +248,13 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const plain = (column: ColumnProfile) => hinted(column.name, AMOUNT_NAME) ? -1 : (hinted(column.name, SUBJECT_HINT) || numbered(column)) && !personNamed(column.name) ? 1 : 0;
     // Two or three values over a table ("Web", "Branch") are kinds of cases, not cases.
     const few = (column: ColumnProfile) => column.distinct <= 3 && column.filled >= 40 && !caseNamed(column.name) ? 2 : 0;
-    const score = (column: ColumnProfile) => (caseNamed(column.name) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
+    // Round LM-C101: a "state" that stays for a while in a machine's readings is what each machine goes through, not the case.
+    const state = (column: ColumnProfile) => /(^|[^a-z])(state|status|phase|mode|activity|zustand)$/.test(folded(column.name)) && column.distinct <= 20 && !caseNamed(column.name) ? 3 : 0;
+    // Nor is what was measured then; the machine is.
+    const states = repeating.some(column => state(column) > 0 && column.together);
+    const measured = (column: ColumnProfile) => !caseNamed(column.name) && column.numbers >= column.filled * 0.9 && rows.filter(row => /^-?\d+[.,]\d+$/.test((row[column.index] ?? "").trim())).length >= column.filled * 0.5 ? 3 : 0;
+    const machine = (column: ColumnProfile) => states && hinted(column.name, MACHINE_WORD) ? 4 : 0;
+    const score = (column: ColumnProfile) => machine(column) - measured(column) - state(column) + (caseNamed(column.name) ? hinted(column.name, THING_NAME) ? 1 : 2 : column.filled < most * 0.4 ? -3 : plain(column)) + (column.together ? 2 : 0) - few(column);
     // An id that every step has of its own, shared by its start and its end alone (bupaR's "handling_id" beside "patient"), is no case.
     const single = marks ? repeating.filter(column => stepOfItsOwn(rows, column.index, marks.index) && repeating.some(other => other !== column && score(other) > 0 && !personNamed(other.name) && other.distinct < column.distinct && within(rows, column.index, other.index))) : [];
     const ordered = [...repeating].filter(column => !single.includes(column)).sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
@@ -286,10 +299,12 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     };
     // Round LM-C86: with no text for the step, a number named like one that comes back ("status_id"), before the row's own number.
     const codes = () => { const back = notDates().filter(column => column.distinct > 1 && column.distinct <= column.filled * 0.5); return back.find(column => stepNamed(column.name)) ?? back.find(column => !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))); };
+    // Round LM-C101: a free text, another one on every row, is less of a step than the number of its kind ("Text" beside "PostHistoryTypeId").
+    const kindCode = (best: ColumnProfile | undefined) => best && eachItsOwn(best) && score(best) < 2 ? notDates().find(column => column.numbers > column.filled * 0.5 && column.distinct > 1 && column.distinct <= Math.min(60, column.filled * 0.2) && hinted(column.name, KIND_CODE) && !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))) : undefined;
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
-    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? codes()?.name ?? notDates()[0]?.name;
+    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : kindCode(ordered[0])?.name ?? ordered[0]?.name ?? codes()?.name ?? notDates()[0]?.name;
   }
   // Round LM-C95: "Completed" on nearly every row says how it went, beside the kind of booking (PayPal's "Type").
   if (guess.activityColumn && guess.caseColumn) guess.activityColumn = kindBeside(names, rows, names.indexOf(guess.activityColumn), names.indexOf(guess.caseColumn)) ?? stepBeside(names, rows, guess.activityColumn, guess.caseColumn) ?? guess.activityColumn;
