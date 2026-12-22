@@ -27,7 +27,7 @@ export const looksLikeDate = (value: string): boolean => DATE_LIKE.some(pattern 
 
 const NUMBER = /^[+-]?(?:\d+[.,]?\d*|\d*[.,]\d+)(?:[eE][+-]?\d+)?$/;
 
-type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; nested: number; clock: number; coded: number};
+type ColumnProfile = {name: string; index: number; filled: number; dates: number; numbers: number; distinct: number; meanLength: number; runs: number; together: boolean; nested: number; clock: number; coded: number};
 
 // A list or map written as text ("[a, b]", "{k: v}", as Parquet and JSON columns open): never a case or an activity.
 const NESTED = /^(\[.*\]|\{.*\})$/s;
@@ -41,13 +41,19 @@ function profile(names: readonly string[], rows: readonly string[][]): ColumnPro
     const values = rows.map(row => (row[index] ?? "").trim()).filter(value => value !== "");
     let runs = 0;
     for (let i = 1; i < rows.length; i += 1) if ((rows[i][index] ?? "") !== "" && rows[i][index] === rows[i - 1][index]) runs += 1;
+    const counts = new Map<string, number>();
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+    // Round LM-C86: two rows in a row hold the same one of a few values by chance ("Low, Medium, High" in a table sorted
+    // by time: one in three), so a column's rows stand together only where they do well beyond that.
+    const chance = values.length ? [...counts.values()].reduce((sum, count) => sum + (count / values.length) ** 2, 0) : 0;
     return {
       name, index, filled: values.length,
       dates: values.filter(looksLikeDate).length,
       numbers: values.filter(value => NUMBER.test(value)).length,
-      distinct: new Set(values).size,
+      distinct: counts.size,
       meanLength: values.length ? values.reduce((sum, value) => sum + value.length, 0) / values.length : 0,
       runs,
+      together: runs >= values.length * Math.max(0.3, chance + (1 - chance) * 0.15),
       nested: values.filter(value => NESTED.test(value)).length,
       clock: values.filter(looksLikeTimeOfDay).length,
       coded: values.filter(value => ADDRESS_OR_HASH.test(value) || /\n[^]*\n/.test(value)).length,
@@ -61,7 +67,7 @@ const hinted = (name: string, pattern: RegExp) => pattern.test(folded(name)) || 
 /** Whether a column is named for a person ("Clerk", "opened_by"). */
 export const personNamed = (name: string) => hinted(name, RESOURCE_HINT) || hinted(name, PERSON_WORD);
 export const stepNamed = (name: string) => hinted(name, ACTIVITY_HINT) || hinted(name, STEP_WORD);
-const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref)([^a-z]|$)|number|nummer/;
+const CASE_HINT = /case|fall|vorgang|akte|order|auftrag|ticket|instance|trace|dossier|zaak|caso|(^|[^a-z])(id|nr|no|key|ref|reference|referenz|referencia|referentie)([^a-z]|$)|number|nummer/;
 /** Round LM-C79: "transactionId" as well as "transaction_id". */
 export const caseNamed = (name: string) => {
   // Round LM-C83: "case:name" is the record's own "name" beside its events' (see json-table.ts), not a case by that word.
@@ -155,7 +161,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
   // After") is no step where another column could be.
   // Round LM-C69: nor one that names the case ("Task Name" beside "Task ID" and "Status" in a time-in-status export).
   // The case is the ID of the same name where no column is known as the case yet and its rows stand together.
-  const idOf = (name: string) => columns.find(column => column.runs >= column.filled * 0.3 && column.name !== name && /(^|[^a-z])(id|key|no|nr|number)$/i.test(column.name) && column.name.replace(/[^a-z]*(id|key|no|nr|number)$/i, "").toLowerCase() === name.replace(/[^a-z]*name$/i, "").toLowerCase());
+  const idOf = (name: string) => columns.find(column => column.together && column.name !== name && /(^|[^a-z])(id|key|no|nr|number)$/i.test(column.name) && column.name.replace(/[^a-z]*(id|key|no|nr|number)$/i, "").toLowerCase() === name.replace(/[^a-z]*name$/i, "").toLowerCase());
   const same = !history && known && neverMoves(rows, known.index, guess.caseColumn ? names.indexOf(guess.caseColumn) : idOf(known.name)?.index ?? -1) ? known : undefined;
   if (same) delete guess.activityColumn;
   // Nor is a date or time-of-day column the picker joins into the timestamp (SAP's six-digit UTIME) the case.
@@ -166,7 +172,7 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
     const repeating = notDates().filter(column => column.distinct < column.filled && column.distinct > 1 && !historyValues.has(column.name));
     // Round LM-C84: a row without a case is no event, so a column most rows leave empty is none unless it is named so.
     const most = Math.max(...repeating.map(column => column.filled));
-    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : column.filled < most * 0.4 ? -3 : 0) + (column.runs >= column.filled * 0.3 ? 2 : 0);
+    const score = (column: ColumnProfile) => (caseNamed(column.name) ? 2 : column.filled < most * 0.4 ? -3 : 0) + (column.together ? 2 : 0);
     const ordered = [...repeating].sort((a, b) => score(b) - score(a) || b.distinct - a.distinct || a.index - b.index);
     guess.caseColumn = ordered[0]?.name ?? notDates()[0]?.name;
   }
@@ -205,10 +211,12 @@ export function guessCsvRoles(names: readonly string[], rows: readonly string[][
       for (const row of rows) { const id = row[caseIndex] ?? "", value = row[column.index] ?? ""; if (!seen.has(id)) { seen.add(id); first.set(value, (first.get(value) ?? 0) + 1); } }
       return seen.size < 3 ? 0 : Math.round(4 * Math.max(...first.values()) / seen.size);
     };
+    // Round LM-C86: with no text for the step, a number named like one that comes back ("status_id"), before the row's own number.
+    const codes = () => { const back = notDates().filter(column => column.distinct > 1 && column.distinct <= column.filled * 0.5); return back.find(column => stepNamed(column.name)) ?? back.find(column => !(caseIndex >= 0 && caseLevelDate(rows, caseIndex, column.index))); };
     const perCase = new Set(caseIndex < 0 ? [] : labels.filter(column => caseLevelDate(rows, caseIndex, column.index)));
     const ordered = [...labels].sort((a, b) => Number(perCase.has(a)) - Number(perCase.has(b)) || score(b) - score(a) || begins(b) - begins(a) || b.meanLength - a.meanLength || a.index - b.index);
     // Nothing but people or free text beside a step column that never changes: that column after all.
-    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? notDates()[0]?.name;
+    guess.activityColumn = same && (!ordered[0] || score(ordered[0]) < 2) ? same.name : ordered[0]?.name ?? codes()?.name ?? notDates()[0]?.name;
   }
   if (!guess.resourceColumn) {
     // Only a column named like a person or role: a department or a product column looks the same by its values.

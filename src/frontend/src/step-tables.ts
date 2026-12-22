@@ -77,7 +77,7 @@ export interface StepTablesLog {
 }
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const singular = (word: string) => /ungen$/i.test(word) ? word.slice(0, -2) : /^auftr(ae|ä)ge$/i.test(word) ? "Auftrag" : word.replace(/ies$/i, "y").replace(/(ss|x|ch|sh)es$/i, "$1").replace(/([^s])s$/i, "$1");
+const singular = (word: string) => /ungen$/i.test(word) ? word.slice(0, -2) : /^auftr(ae|ä)ge$/i.test(word) ? "Auftrag" : word.replace(/ies$/i, "y").replace(/(ss|tus|x|ch|sh)es$/i, "$1").replace(/([^s])s$/i, "$1");
 const ID_ONLY = /^(id|key|nr|no|num|number|code|ref|nummer|uuid|guid)$/;
 const ID_LIKE = /(id|key|nr|no|num|number|nummer|ref|code|belnr|vbeln|ebeln|aufnr)$/;
 const NUMBER = /^-?\d+(\.\d+)?$/;

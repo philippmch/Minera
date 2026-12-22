@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StepRenameAction } from "./StepRenameFields";
 import { type GraphLayout, type ViewBox, edgeKey } from "../layout";
-import { panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
+import { outOfView, panViewBox, readableViewBox, zoomViewBoxAt } from "../graph-viewport";
 import { type DurationStats, formatDuration, numberFormat, START, END } from "../types";
 import { edgeHeat, HEAT_LABELS } from "../process-map-heat";
 import { placeEdgeLabels } from "../edge-labels";
@@ -172,6 +172,16 @@ export function DetailsCard({ picked, source, onClose, format = formatDuration, 
   );
 }
 
+/** Round LM-C86: what of the map lies outside the view, in words ("5 of 14 activities and the end are out of view."); null when nothing does. */
+export function outOfViewWords(activities: number, of: number, terminals: readonly string[]): string | null {
+  const parts = [
+    ...(activities ? [activities === of ? "all activities" : `${numberFormat.format(activities)} of ${numberFormat.format(of)} activities`] : []),
+    ...(terminals.includes("START") ? ["the start"] : []), ...(terminals.includes("END") ? ["the end"] : []),
+  ];
+  if (!parts.length) return null;
+  return `${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`} ${activities > 1 || parts.length > 1 ? "are" : "is"} out of view.`.replace(/^./, (first) => first.toUpperCase());
+}
+
 interface ProcessMapProps {
   layout: GraphLayout;
   threshold: number;
@@ -285,6 +295,12 @@ export function ProcessMap({
     svg.addEventListener("wheel", onWheel, { passive: false });
     return () => svg.removeEventListener("wheel", onWheel);
   }, [layout]);
+
+  // Round LM-C86: a map that opens on its start says what lies outside the view, so its end is not taken for missing.
+  const hidden = useMemo(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    return rect ? outOfViewWords(outOfView(view, rect, layout.nodes).length, layout.nodes.length, outOfView(view, rect, layout.terminals).map((box) => box.label)) : null;
+  }, [view, layout]);
 
   const panRef = useRef<{ x: number; y: number } | null>(null);
   const [panning, setPanning] = useState(false);
@@ -550,7 +566,10 @@ export function ProcessMap({
             ))}
           </g>
         </svg>
-        <div className="map-hint">scroll to zoom · drag to pan{details ? " · click an activity or path for details" : ""}</div>
+        <div className="map-hint">
+          {hidden && <span className="map-hidden">{hidden} <button type="button" onClick={() => setView(layout.fit)}>Show the whole map</button></span>}
+          <span>scroll to zoom · drag to pan{details ? " · click an activity or path for details" : ""}</span>
+        </div>
         {details && pickedShown && <DetailsCard picked={pickedShown} source={waits ? {...details, path: (from, to) => {
           const info = details.path(from, to), wait = waits.get(edgeKey(from, to));
           const {wait: _calendar, ...rest} = info;

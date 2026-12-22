@@ -103,3 +103,10 @@ export function unmagnifiedViewBox(full: ViewBox, rect: ViewportRect, maxZoom = 
   const w = rect.width / maxZoom, h = rect.height / maxZoom;
   return { x: full.x + full.w / 2 - w / 2, y: full.y + full.h / 2 - h / 2, w, h };
 }
+
+/** Round LM-C86: the boxes (given by their centres) no more than half of which the view shows, with the bands beside the fitted view box counted as seen. */
+export function outOfView<Box extends { x: number; y: number; w: number; h: number }>(view: ViewBox, rect: ViewportRect, boxes: readonly Box[]): Box[] {
+  if (!usable(view, rect)) return [];
+  const from = clientToViewBox(view, rect, rect.left, rect.top), to = clientToViewBox(view, rect, rect.left + rect.width, rect.top + rect.height);
+  return boxes.filter((box) => box.x < from.x || box.x > to.x || box.y < from.y || box.y > to.y);
+}

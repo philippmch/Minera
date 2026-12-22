@@ -334,8 +334,12 @@ const NAMES_TABLE = 20_000;
 
 /** The names a table's ids stand for (its id column's index, and the name of each row), if it is a table of names. */
 function namesOf({ table, names, rows }: Loaded): { key: number; shown: string[]; column: string[] } | null {
-  const stored = table.columns.filter((column) => column.stored), key = stored.findIndex((column) => column.primaryKey === 1);
-  if (key < 0 || stored.filter((column) => column.primaryKey).length !== 1 || !rows.length || rows.length > NAMES_TABLE) return null;
+  if (!rows.length || rows.length > NAMES_TABLE) return null;
+  const stored = table.columns.filter((column) => column.stored), keys = stored.filter((column) => column.primaryKey).length;
+  // Round LM-C86: a table made without naming its key ("CREATE TABLE statuses (id int, name varchar(30))") goes by its "id" or "status_id", another one on every row.
+  const own = [/^id$/i, new RegExp(`^${singular(plain(table.name))}(id|key|no|nr)$`, "i")].map((named) => stored.findIndex((column) => named.test(column.name) || named.test(plain(column.name)))).find((at) => at >= 0) ?? -1;
+  const key = keys ? stored.findIndex((column) => column.primaryKey === 1) : own >= 0 && new Set(rows.map((row) => row[own])).size === rows.length ? own : -1;
+  if (key < 0 || keys > 1) return null;
   // A table with dates of its own (orders, tickets) holds things that happen, not names.
   const sample = rows.slice(0, SAMPLE);
   if (stored.some((column, at) => !KEPT_DATE.test(column.name) && (DATED.test(column.type) || sample.every((row) => /^(\d{4}-\d\d-\d\d.*)?$/.test(row[at])) && sample.some((row) => row[at])))) return null;
@@ -357,7 +361,7 @@ function namesOf({ table, names, rows }: Loaded): { key: number; shown: string[]
 }
 
 const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|x|ch|sh)es$/, "$1").replace(/([^s])s$/, "$1");
+const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|tus|x|ch|sh)es$/, "$1").replace(/([^s])s$/, "$1");
 
 /** Every id that stands for a row of a table of names shown as that name: "status_id" 3 as "status" "Approved". The meanings, by table and column. */
 function showNames(tables: Loaded[]): { meanings: Map<Loaded, Array<ReadonlyMap<string, string> | undefined>>; naming: DatabaseTable[] } {

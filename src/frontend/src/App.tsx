@@ -85,6 +85,7 @@ import { ProcessModel } from "./components/ProcessModel";
 import { hl7Note, hl7NoteText } from "./hl7-log";
 import { programLogBy, programLogNote, programLogNoteText, caseWord } from "./program-log";
 import { jsonPickFile, jsonTableNote, jsonTableNoteText } from "./json-table";
+import { mendedNote, mendedTable, MendedTable, mendedText, orMended, tableFaults, TOO_MANY_VALUES, tooManyValuesMessage } from "./csv-mended";
 import { filePick, fileWithPick, type FilePick, keepLeftOutColumns, leftOutColumns, openableLogFile, shownLogName, sourceDisplayName, workbookNote, workbookNoteText, workbookSheetFile } from "./opened-log-file";
 import { Conformance } from "./components/Conformance";
 import { ReportView } from "./components/ReportView";
@@ -774,7 +775,7 @@ export default function App() {
       // The first data rows confirm a delimiter other than the name's default when the header alone is ambiguous.
       // A .txt export (Excel's "Unicode Text", database dumps) is a table too, unless it holds XML.
       const textSample = /\.txt$/i.test(file.name) ? await file.slice(0, 1 << 16).text() : null;
-      let sample = isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : textSample !== null && !/^\s*</.test(textSample) ? textSample : null;
+      let sample = textSample !== null ? /^\s*</.test(textSample) ? null : textSample : isDelimitedTextName(file.name) ? await file.slice(0, 1 << 16).text() : null;
       // Round LM-C5: a title or "generated on" line above the header (report exports) is left out, so the header
       // names the columns. Round LM-C6: so is a row of group titles over the names (two header rows).
       const preamble = sample === null ? null : withoutPreamble(file, sample, file.size > 1 << 16);
@@ -787,6 +788,15 @@ export default function App() {
       const numbered = sample === null || miningOptions?.miningInputFormat === "table" ? null : withNumberedColumns(file, sample, file.size > 1 << 16);
       if (numbered) {
         file = opened = keepLeftOutColumns(file, numbered);
+        sample = await file.slice(0, 1 << 16).text();
+        if (!accepts()) return;
+      }
+      // Round LM-C86: rows broken by a comma or a line break in a text without quotes, and other ways of writing a table.
+      const faults = sample === null || miningOptions?.miningInputFormat === "table" ? null : tableFaults(file.name, sample, file.size > 1 << 16);
+      const rejoined = faults && await mendedTable(file, faults, controller.signal);
+      if (!accepts()) return;
+      if (rejoined) {
+        file = opened = keepLeftOutColumns(file, rejoined);
         sample = await file.slice(0, 1 << 16).text();
         if (!accepts()) return;
       }
@@ -931,11 +941,12 @@ export default function App() {
         if (!accepts()) return;
         posted = {file, options};
         // Posted (so a cancel names it) only once the upload leaves, after any wait for a canceled mine.
-        const result = await mineActiveDataset(file, {...options, waitForCanceledMine: true, onPosting: () => {if (sourceRequest.current?.controller === controller) sourceRequest.current.posted = true;}}, controller.signal);
+        // Round LM-C86: a row further down that had a value too many (above, only the table's start is looked at) is mended.
+        const result = await orMended(mineActiveDataset(file, {...options, waitForCanceledMine: true, onPosting: () => {if (sourceRequest.current?.controller === controller) sourceRequest.current.posted = true;}}, controller.signal), file, accepts, controller.signal);
         if (!accepts()) return;
         setExactInspection(exactFilterRun(result) ?? null); setOwnedExactInspection(false); if(exactFilterRun(result))setPreviousExactSuccess(exactFilterRun(result)!);
         const drawn = logSampleOf(sampled), whole = sampled ? drawn?.whole : picked, joined = combinedLogOf(whole), fewer = narrowedLogOf(narrowed ?? whole), archive = archiveNote(picked), workbook = sampled || narrowed ? workbookNote(whole) : undefined;
-        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
+        const made = restored?.made ?? [stepsReadTogether(picked)?.text, archive && archiveNoteText(archive), workbook && workbookNoteText(workbook), joined && combinedNotice(joined, fewer?.left), joined?.kind === "lines" && programLogNote(file) && programLogNoteText(programLogNote(file)!), joined?.kind === "messages" && hl7Note(file) && hl7NoteText(hl7Note(file)!), mendedNote(picked) && mendedText(mendedNote(picked)!), fewer && narrowedNotice(fewer, shownLogName(sourceDisplayName(fewer.whole))), drawn && sampleNotice(drawn)].filter((note): note is string => !!note);
         const descriptor = miningSourceDescriptor(file, sha256, options, result), analysis = activeDatasetAnalysis(result);
         // Round LM-C76: what the log's setup is remembered by: the columns as picked, before any steps were put together.
         const joinedFrom = joinedFileChoice(picked)?.file, header = joinedFrom ? csvHeaderLine(await joinedFrom.slice(0, 1 << 16).text()) : csvHeader;
@@ -990,9 +1001,10 @@ export default function App() {
     })()
       .catch((cause: Error) => {
         if (accepts() && cause instanceof LogChoiceError) {failSourceLoad(sourceRequest.current); offerLogChoice(cause); return;}
+        if (accepts() && cause instanceof MendedTable) {failSourceLoad(sourceRequest.current); loadFile(keepLeftOutColumns(opened, cause.file), xesActivityAttribute, xesOptions, miningOptions, columnsAs); return;}
         // Round LM-C76: a table that does not open with the columns chosen before is asked about the next time.
         if (accepts() && columnsAs !== undefined && !(cause instanceof MineLimitError)) forgetChosenColumns(columnsAs);
-        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = columnNotFoundMessage(cause.message, csvHeader, usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message) setInspectableFile(opened); if (/\.json$/i.test(picked.name) && /not a Minera analysis/.test(cause.message)) setTool("active-source");
+        if (accepts()) {if (cause instanceof OwnedExactFilterResult) {setExactInspection(cause.run);setOwnedExactInspection(true);clearSourceCaches();} else failSourceLoad(sourceRequest.current); const message = tooManyValuesMessage(columnNotFoundMessage(cause.message, csvHeader, usedDelimiter), usedDelimiter); const shown = `Could not load ${picked.name}: ${message}`; setError(shown); if (message !== cause.message && !TOO_MANY_VALUES.test(cause.message)) setInspectableFile(opened); if (/\.json$/i.test(picked.name) && /not a Minera analysis/.test(cause.message)) setTool("active-source");
           // Round LM-C7: too large for the backend: offer the share of the cases that fits.
           const upload = posted;
           if (cause instanceof MineLimitError && upload && upload.options.miningInputFormat !== "table" && samplesLog(upload.file.name)) {
@@ -2033,6 +2045,9 @@ export default function App() {
         </div>
       )}
       {source && !mining && shownTab === "log" && <TextEncodingNotice file={source.file} onOpen={file => loadFile(file)} />}
+      {source && !mining && shownTab === "log" && mendedNote(source.file) && (
+        <div className="lifecycle-steps-notice" role="status"><p>{mendedText(mendedNote(source.file)!)}</p></div>
+      )}
       {source && !mining && shownTab === "log" && readAmounts(source.file).length > 0 && (
         <div className="lifecycle-steps-notice" role="status"><p>{amountsText(readAmounts(source.file))}</p></div>
       )}

@@ -343,7 +343,7 @@ export function delimiterForFile(name: string): string | undefined {
 export const CSV_HEADER_DELIMITERS = [",", ";", "\t", "|"] as const;
 
 /** Whether an uploaded file is mined through the CSV/TSV reader. */
-export const isDelimitedTextName = (name: string): boolean => /\.(?:csv|tsv)$/i.test(name);
+export const isDelimitedTextName = (name: string): boolean => /\.(?:csv|tsv|txt)$/i.test(name);
 
 /**
  * The records of a CSV text, as pandas' C parser splits them: line breaks end a record outside double quotes, a quote

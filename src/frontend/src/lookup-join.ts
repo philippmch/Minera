@@ -115,7 +115,7 @@ export const idText = (value: string | undefined): string => {
 };
 
 const plain = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
-const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|x|ch|sh)es$/, "$1").replace(/([^s])s$/, "$1");
+const singular = (word: string) => word.replace(/ies$/, "y").replace(/(ss|tus|x|ch|sh)es$/, "$1").replace(/([^s])s$/, "$1");
 /** "customers.csv", "Customers" (a sheet), "data.customers" (a JSON path): "customer". */
 export const tableStem = (name: string): string => singular(plain(name.replace(/\.(csv|tsv|txt|xlsx|xlsm|xls|ods|parquet|json|jsonl|ndjson)(\.gz)?$/i, "").replace(/^.*[/.]/, "")));
 const ID_WORD = /^(id|key|nr|no|num|number|code|ref|nummer)$/;

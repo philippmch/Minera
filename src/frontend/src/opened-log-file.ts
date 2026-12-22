@@ -19,6 +19,7 @@ import { fileWithoutWrappedRows } from "./csv-wrapped-rows";
 import { fileWithoutPadding } from "./csv-padded";
 import { keepRowOrder } from "./csv-row-order";
 import { keepNumberedSteps } from "./csv-numbered-steps";
+import { keepMended } from "./csv-mended";
 import { keepFilledDown } from "./csv-filled-down";
 import { keepReadAmounts } from "./csv-amounts";
 import { keepOwnColumns, lookupNoticeText, markOwnColumns, type LookupInfo } from "./lookup-join";
@@ -380,6 +381,9 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const { combinedLogFile } = await import("./combined-log");
     return combinedLogFile(files, signal);
   }
+  // Round LM-C86: what "git log" prints has no cases, and as a table it was read by whatever commas its messages hold.
+  if (/\.(txt|log|csv)$/i.test(file.name) && /^\uFEFF?commit [0-9a-f]{40}[^\n]*\n(?:\w+: .*\n)*Date: /.test(await file.slice(0, 1 << 12).text()))
+    throw new Error("this is a Git history: a list of commits, not of cases and their steps. To see how work moves, open the issues or pull requests of the repository instead, as “gh pr list --state all --json number,title,createdAt,mergedAt,closedAt,author” or the GitHub or GitLab API write them.");
   // Round LM-C80: HL7 messages, under their own name or one an interface engine gave them.
   if ((isHl7Name(file.name) || /\.(txt|dat|msg|er7|log|csv)$/i.test(file.name)) && isHl7Head(await file.slice(0, 1 << 12).text())) {
     const table = await hl7LogFile(await utf8TableFile(file), signal);
@@ -587,6 +591,8 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepRowOrder(from, to);
   // Round LM-C82: and the numbered steps read as rows.
   keepNumberedSteps(from, to);
+  // Round LM-C86: and the separators read as part of a text.
+  keepMended(from, to);
   // Round LM-C64: and the amounts read as numbers.
   keepReadAmounts(from, to);
   // Round LM-C79: and how a program's log was read.

@@ -6,6 +6,7 @@ import {codeNameColumn, guessCsvRoles, looksLikeDate, neverMoves, peopleColumn} 
 import {COMBINED_TIMESTAMP, fileWithDateTimeColumn, splitDateTimeColumns, type DateTimeColumns} from "../csv-date-time";
 import {sampleEndColumn, sampleStartColumn} from "../step-durations";
 import {amountsText, readAmounts} from "../csv-amounts";
+import {mendedNote, mendedText} from "../csv-mended";
 import {TextEncodingNotice} from "./TextEncodingNotice";
 import {filledDownColumns, filledDownText} from "../csv-filled-down";
 import {fileInRowOrder, positionColumn, ROW_ORDER} from "../csv-row-order";
@@ -403,6 +404,7 @@ export function CsvColumnPicker({before, auto = false, file, disabled, onOpen: o
     {picked.timestampColumn === ROW_ORDER && <p className="filters-hint">No column of this file holds times. The log can open all the same: the steps of each case are read in the order of {position ? `“${position}”` : "the rows"}. The map, the variants and the models work; durations and waits are not known.</p>}
     {numberedStepsText(file) && <p className="filters-hint">{numberedStepsText(file)}</p>}
     {shortened.length > 0 && <p className="miner-card-error" role="alert">{shortenedIdsText(shortened)}</p>}
+    {mendedNote(file) && <p className="filters-hint">{mendedText(mendedNote(file)!)}</p>}
     {readAmounts(file).length > 0 && <p className="filters-hint">{amountsText(readAmounts(file))}</p>}
     {repeated.length > 0 && <p className="filters-hint">{repeatedColumnsText(repeated)}</p>}
     {skippedLines.length > 0 && <p className="filters-hint">{skippedLines.length === 1 ? "The line" : `The ${skippedLines.length} lines`} above the header {skippedLines.length === 1 ? "was" : "were"} left out: {skippedLines.map(line => `“${skippedText(line)}”`).join(", ")}.</p>}

@@ -1849,12 +1849,39 @@ export function* durationStandOutSlices(traces: readonly Trace[], columns: reado
   const kept = found.filter((item) => (item.step !== null || item.level !== "event" || !onStep.has(sameCases(item))) && !complement(item));
   const told = withoutEchoes(sameCasesOnce(kept), (item) => `${item.level}:${item.key}\u0000${item.step ?? ""}`, parts, (item) => bases.get(item) ?? all,
     // A column read on one step (its first value there) or one value per case: no case has two of its values.
-    (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).sort(byGap).slice(0, STANDING_MOST);
+    (item) => item.step !== null || perCase.has(`${item.level}:${item.key}`)).filter(numberEnds(kept)).sort(byGap).slice(0, STANDING_MOST);
   // A value read on a step is beside those of the whole case: both are about how long the case took.
   const own = yield* withoutStandIns(traces, told.filter((item) => item.step === null), breakdowns, () => ({ id: "", step: null, onStep: false }), (_, index) => durationsOf[index] ?? NaN);
   return toldOnce([...own, ...told.filter((item) => item.step !== null)]
     .sort((a, b) => Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian) || b.cases - a.cases || (a.label < b.label ? -1 : 1)), limit, (item) => item.step === null)
     .sort((a, b) => Number(b.median > b.othersMedian) - Number(a.median > a.othersMedian) || Math.abs(b.median - b.othersMedian) - Math.abs(a.median - a.othersMedian));
+}
+
+/**
+ * Round LM-C86: a number with a few values ("Loan amount" 2000, 5000, 12000, 30000 and 180000) of which the high ones go
+ * with longer cases and the low ones with shorter (or the other way round) says one thing, not five that leave no room for
+ * the other columns: the value furthest apart on either side is named. Numbers that are codes (a plant, a department)
+ * hardly fall in two such halves, and then each is named.
+ */
+function numberEnds<T extends Compared & { value: string; row: AttributeValueRow }>(found: readonly T[]): (item: T) => boolean {
+  const gap = (item: T) => item.median - item.othersMedian;
+  const groups = new Map<string, T[]>();
+  for (const item of found) {
+    const key = `${item.level}:${item.key}\u0000${item.step ?? ""}`, group = groups.get(key);
+    if (group) group.push(item); else groups.set(key, [item]);
+  }
+  const left = new Set<T>();
+  for (const items of groups.values()) {
+    if (items.length < 3 || items.some((item) => item.row.band || item.row.period || item.value.trim() === "" || !Number.isFinite(Number(item.value)))) continue;
+    const [longer, shorter] = [items.filter((item) => gap(item) > 0), items.filter((item) => gap(item) < 0)];
+    const low = (side: readonly T[]) => Math.min(...side.map((item) => Number(item.value))), high = (side: readonly T[]) => Math.max(...side.map((item) => Number(item.value)));
+    if (!longer.length || !shorter.length || !(low(longer) > high(shorter) || low(shorter) > high(longer))) continue;
+    for (const side of [longer, shorter]) {
+      const furthest = side.reduce((best, item) => Math.abs(gap(item)) > Math.abs(gap(best)) ? item : best);
+      for (const item of side) if (item !== furthest) left.add(item);
+    }
+  }
+  return (item) => !left.has(item);
 }
 
 /** The part of a value's difference that must be left between cases alike but for the value. */

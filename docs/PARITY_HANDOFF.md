@@ -4211,7 +4211,7 @@ builds a range whose step test wraps but whose length does not; numpy names
 uint64 scalars `uint64` or `ulonglong` depending on what the process converted
 earlier, so capture those results in a fresh process.
 
-## Review-fix loop, rounds T–ML (2026-11-05 to 2026-12-22, cloud container)
+## Review-fix loop, rounds T–MM (2026-11-05 to 2026-12-22, cloud container)
 
 Each round runs two read-only reviewers in parallel (one re-reviews the
 previous round's fixes, one sweeps an area against the pinned reference with
@@ -17668,6 +17668,42 @@ change, so no native build or fixture replay. Harness:
 Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
+
+Round LM-C86, the import/filter/statistics/export line after LM-C85: tables as small programs and
+people write them, and what a map leaves out of its view. Generated samples (a help desk sorted by
+time, loans, a shop's SQL dump, nineteen badly written variants of one table). Frontend only. Walked
+with Playwright (picker, reload, filters, exports, the report, phone width); CSV, Excel and XES
+exports of the loans reopened with the same figures:
+
+- **`.txt` tables**: one whose columns had to be chosen did nothing at all, no picker and no error
+  (`isDelimitedTextName` knew only .csv and .tsv). It opens like a CSV now, "Choose other columns" too.
+- **Broken rows** (`csv-mended.ts`): a comma in a text without quotes ("Müller, GmbH") had the whole
+  file refused with pandas' tokenizing error. The extra separators are read as part of the text they fit,
+  by what the other columns hold, and a notice says how many rows and which column. So are line
+  breaks in texts without quotes. A separator at each line's end beyond the names shifted every column by
+  one (statuses became the cases, and mining ran for minutes); it goes. Quotes written \" or ', and ^
+  or ~ between the values, are read. The table's start is looked at before the upload; a row further
+  down is mended when the server refuses it, and the file opens without a word from the person.
+- **Column guesses**: on a table sorted by time "Priority" was the case, as two rows in a row share one
+  of three values by chance. Rows count as standing together only beyond that chance. "Reference"
+  is a case's name, and "status_id" is taken for the step before the row's own id.
+- **SQL dumps**: ids are shown by name also where the table of names declares no key, and for
+  "statuses" (the singular was "statuse"). Before, each of 1,500 rows was a step of its own (37 s).
+- **Process map**: it opened on its start with the end cut off, and its hint lay over the steps. A line
+  under the drawing says what is out of view ("7 of 12 activities and the end") with "Show the whole
+  map"; the hint of every graph stands there, too.
+- **Findings** (`numberEnds` in `attribute-breakdown.ts`): five loan amounts took all five places of
+  "longer or shorter with" and hid the branch that asks for documents twice as often. Of a number whose
+  high values go one way and low ones the other, the furthest on each side is named.
+- `git log` output is named as such, with what to open instead.
+
+Tests: `usability-lmc86.test.ts` (13). No C++ change, so no native tests and no fixture replay.
+
+LM-C87 ideas: several files opened together are not mended one by one, and a mismatch of their
+columns could offer to open them all the same; views in an SQL dump are not computed; a zip of JSON files
+is named "orderfiles.jsonl"; a list of runs and a list of jobs cannot be opened together; small process
+trees and nets are drawn very large; edge labels of paths side by side on the map stand close; the POWL
+miner and the Inductive replay take 15 s each on 6 cases of 300 steps.
 
 Round LM-C85, the import/filter/statistics/export line after LM-C84: a look with fresh eyes at a
 purchasing log in German and at real logs (SEPSIS, a helpdesk, building permit receipts, a
