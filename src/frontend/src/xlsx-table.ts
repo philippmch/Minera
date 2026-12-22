@@ -8,6 +8,7 @@ import { unionPlan, type UnionNote } from "./csv-union";
 import { looksLikeTimeOfDay } from "./csv-date-time";
 import { rowsUnderHeader } from "./csv-preamble";
 import { inSlices, wholly, type Slices } from "./slices";
+import { eachFileACase, fileColumnName } from "./csv-file-cases";
 import { isEventTable, stepTablesCsvSlices, type StepTablesInfo } from "./step-tables";
 import { joinedRows, lookupInfo, lookupNames, planLookups, type LookupInfo, type ParsedTable } from "./lookup-join";
 
@@ -197,6 +198,8 @@ export interface WorkbookTable {
   steps?: StepTablesInfo;
   /** Round LM-C87: columns not every one of the sheets has. */
   union?: UnionNote;
+  /** Round LM-C99: the column with each row's sheet, where each sheet is a case. */
+  byFile?: string;
 }
 
 const filled = (rows: readonly string[][]) => rows.filter((row) => row.some((text) => text !== ""));
@@ -289,8 +292,16 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     const key = headerKey(headerAndBody(best.rows).header);
     chosen = bestScore[0] ? pool.filter((candidate) => headerKey(headerAndBody(candidate.rows).header) === key) : [best];
   }
-  const header = headerAndBody(chosen[0].rows).header;
-  const body = besideClocks(chosen.flatMap((part) => headerAndBody(part.rows).body));
+  let header = headerAndBody(chosen[0].rows).header;
+  let body = besideClocks(chosen.flatMap((part) => headerAndBody(part.rows).body));
+  // Round LM-C99: a sheet a case (a checklist an order): the sheet's name is the case of its rows.
+  const parts = chosen.length > 1 && kind === "sheet" ? chosen.map((part) => ({ name: part.name, rows: headerAndBody(part.rows).body })) : [];
+  const byFile = parts.length && eachFileACase(header, parts.map((part) => ({ name: part.name, rows: part.rows.slice(0, 500) }))) ? fileColumnName(header, "Sheet") : undefined;
+  if (byFile !== undefined) {
+    const of = parts.flatMap((part) => part.rows.map(() => part.name));
+    header = [byFile, ...header];
+    body = body.map((row, at) => [of[at], ...row]);
+  }
   const opened = new Set(chosen.map((part) => part.name)), told = union && opened.size > 1 ? { union } : {};
   let others = withData.filter((candidate) => !candidate.hidden && !opened.has(candidate.name));
   // Round LM-C29: a sheet with a row per case (or customer, product) beside the events adds its columns to them,
@@ -308,7 +319,7 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
       const info = lookupInfo(plan, chosen.map((part) => part.name).join(", "), body.length, matched);
       info.added = info.added.map((added) => ({ ...added, name: `the ${kind} “${added.name}”`, via: added.via && `the ${kind} “${added.via}”` }));
       info.skipped = [];
-      return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told };
+      return { csv: rowsCsv([[...names, ...lookupNames(plan)], ...rows]), opened: chosen.map((part) => part.name), rows: body.length, others: others.map(sheetRowsOf), lookups: info, own: names.length, ...told, ...(byFile !== undefined ? { byFile } : {}) };
     }
     // Round LM-C74: the events beside sheets with more of the cases' steps (their payments).
     const stepped = isEventTable(names, body.slice(0, 5000)) ? yield* stepSheets(withData.filter((candidate) => !candidate.hidden), kind, true) : null;
@@ -321,6 +332,7 @@ export function* sheetsTableSlices(all: readonly WorkbookSheet[], sheet?: string
     rows: body.length,
     others: others.map(sheetRowsOf),
     ...told,
+    ...(byFile !== undefined ? { byFile } : {}),
   };
 }
 /**

@@ -181,6 +181,9 @@ export function recordOf(item: Json): JsonObject | null {
   if (!isObject(item)) return null;
   // Round LM-C98: and one of GraphQL's edges its record under node.
   if (isObject(item.node) && Object.keys(item).every((key) => key === "node" || key === "cursor")) return recordOf(item.node);
+  // Round LM-C99: or every record is under the name of what it is ({"event": {…}}, Chargebee's and Zuora's lists).
+  const [only, ...more] = Object.keys(item);
+  if (only !== undefined && !more.length && isObject(item[only]) && Object.keys(item[only]).length > 1) return recordOf(item[only]);
   return unwrapLists(isObject(item._source) && ("_id" in item || "_index" in item) ? item._source : item);
 }
 

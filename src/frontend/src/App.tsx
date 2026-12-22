@@ -4,6 +4,8 @@ import {fileWithFilledDown, filledDownColumns, filledDownText} from "./csv-fille
 import {fileInTieOrder, hasNoTimes, rowOrderText} from "./csv-row-order";
 import {fileWithJsonCells, jsonCellsText} from "./csv-json-cells";
 import {fileWithRunNumbers, runColumn, runNumbersText} from "./csv-run-numbers";
+import {clockTimesText, fileWithClockTimes} from "./csv-clock-times";
+import {fileWithWrittenChanges, writtenChangesText} from "./csv-written-changes";
 import {fileWithStepTexts, stepTexts, stepTextsText} from "./csv-step-texts";
 import {fileWithNumberedSteps, numberedStepsText} from "./csv-numbered-steps";
 import {fileWithStepsDown, stepsAcrossText} from "./csv-across";
@@ -85,6 +87,7 @@ import { filtersWithRenames, formFiltersFollowing } from "./rename-carry";
 import { filterParts, filtersApplied, NO_HISTORY, type FilterHistory } from "./filter-parts";
 import { withNumberedColumns } from "./csv-headerless";
 import { PASTE_HELP, pastedFile, pastedLogFile, pasteIntoField } from "./pasted-log";
+import { fileCaseColumn } from "./csv-file-cases";
 import { combinedLogFile, combinedLogOf, combinedNotice, combinedStandIn, eventsOnlyFile, standInFiles, type CombinedLog } from "./combined-log";
 import { ProcessMap, variantHighlight, type MapDetailsSource, type MapFilterRequest, type MapMode } from "./components/ProcessMap";
 import { activityDetails, pathDetails } from "./map-details";
@@ -851,7 +854,7 @@ export default function App() {
       }
       // Round LM-C89: the fields of a record kept as JSON in a cell ("AuditData", "payload") are columns of their own, and
       // steps told in sentences ("Posted invoice INV-482 …") are read without the values that change in them.
-      for (const readApart of [fileWithJsonCells, fileWithStepTexts, fileWithRunNumbers]) {
+      for (const readApart of [fileWithJsonCells, fileWithWrittenChanges, fileWithStepTexts, fileWithRunNumbers, fileWithClockTimes]) {
         const apart = sample === null || miningOptions?.miningInputFormat === "table" ? null : await readApart(file, sample, file.size > 1 << 16);
         if (!accepts()) return;
         if (!apart) continue;
@@ -906,7 +909,7 @@ export default function App() {
           const like = compareNext.current && source?.options ? Object.fromEntries((["caseColumn", "activityColumn", "timestampColumn", "resourceColumn", "lifecycleColumn"] as const).flatMap(role => source.options![role] ? [[role, source.options![role]!]] : [])) as Partial<Record<CsvPickerRole, string>> : null;
           const header = csvHeaderNames(csvHeader, usedDelimiter ?? ",");
           const alike = own === undefined && !!like?.caseColumn && !!like.activityColumn && !!like.timestampColumn && Object.values(like).every(name => header.includes(name));
-          const initial = own === undefined ? alike ? like! : undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own);
+          const initial = own === undefined ? alike ? like! : undefined : ownColumnRoles(csvHeaderNames(csvHeader, usedDelimiter ?? ","), csvDataRows(sample ?? "", file.size > 1 << 16, 200).map(row => csvHeaderNames(row, usedDelimiter ?? ",")), own, fileCaseColumn(file));
           const made = before?.chosen.made;
           setColumnChoice({picked, file, xesActivityAttribute, xesOptions, miningOptions, skippedLines: preamble?.skipped, groupTitles: preamble?.groups ? {groups: preamble.groups, renamed: preamble.renamed ?? []} : undefined, repeated: repeated?.joined, initial, alike,
             ...(before && made ? {initial: before.chosen.roles, ...madeColumns(made), before: before.log, auto: before.certain} : {})});
@@ -2141,6 +2144,12 @@ export default function App() {
         {runNumbersText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{runNumbersText(source.file)}</p></div>
         )}
+        {clockTimesText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{clockTimesText(source.file)}</p></div>
+        )}
+        {writtenChangesText(source.file) && (
+          <div className="lifecycle-steps-notice" role="status"><p>{writtenChangesText(source.file)}</p></div>
+        )}
         {jsonCellsText(source.file) && (
           <div className="lifecycle-steps-notice" role="status"><p>{jsonCellsText(source.file)}</p></div>
         )}
@@ -2172,7 +2181,7 @@ export default function App() {
       {source && !mining && shownTab === "log" && workbookNote(source.file) && (() => {
         // Round LM-C12: which sheets of a workbook opened, and the others one click away.
         const note = workbookNote(source.file)!;
-        const choices = [...(note.opened.length > 1 ? note.opened.map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
+        const choices = [...(note.fileCases || note.opened.length > 12 ? [] : note.opened.length > 1 ? note.opened.map(name => ({name, label: `Open only “${name}”`})) : note.lookups ? [{name: note.opened[0], label: `Open “${note.opened[0]}” without the added columns`}] : []),
           ...note.others.slice(0, 6).map(other => ({name: other.name, label: `Open “${other.name}” instead`}))];
         return (
           <div className="lifecycle-steps-notice workbook-sheets-notice" role="status">

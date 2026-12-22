@@ -56,4 +56,47 @@ function argo(value: Json): JsonFeed | null {
   return { records, plain: isObject(value) && Array.isArray(value.items) ? "items" : undefined, text: `Read as Argo's workflows: a case is a run (${several(runs.length)} of them), a step one of its tasks, with its start and its result.${waiting ? ` ${count(waiting, "task")} that never started ${waiting === 1 ? "is" : "are"} left out.` : ""}` };
 }
 
-export const runFeeds = [stepFunctions, argo];
+/** Temporal's kinds of event, as its newer ("EVENT_TYPE_ACTIVITY_TASK_STARTED") and its older histories ("ActivityTaskStarted") write them. */
+const kindOf = (event: JsonObject) => word(event.eventType).replace(/^EVENT_TYPE_/, "").replace(/_/g, "").toLowerCase();
+/** The fields a kind of event has of its own ("activityTaskScheduledEventAttributes"). */
+const attributesOf = (event: JsonObject) => Object.entries(event).find(([key]) => /EventAttributes$/.test(key))?.[1];
+
+/** Round LM-C99: Temporal's (and Cadence's) workflow histories, "temporal workflow show -o json" or its web page's download, one or a list of them. */
+function temporal(value: Json): JsonFeed | null {
+  const runs = Array.isArray(value) ? objects(value) : isObject(value) && Array.isArray(value.events) ? [value] : [];
+  if (!runs.length || !most(runs, (run) => most(objects(run.events), (event) => "eventId" in event && "eventTime" in event && "eventType" in event))) return null;
+  const records: JsonObject[] = [];
+  let ended = 0;
+  runs.forEach((run, at) => {
+    const events = objects(run.events), begun = attributesOf(events[0] ?? {}), kind = word(inner(begun, "workflowType", "name"));
+    const id = word(inner(begun, "workflowId")) || word(run.executionName) || `run ${at + 1}`;
+    // What was scheduled goes by the number of its event, which its start and its end refer to.
+    const scheduled = new Map<string, { name: string; start: string }>();
+    const add = (activity: string, timestamp: string, more: { [key: string]: Json | undefined } = {}) => records.push(known({ case_id: id, activity, timestamp, ...more, workflow: kind }));
+    for (const event of events) {
+      const type = kindOf(event), time = word(event.eventTime), own = attributesOf(event), of = word(inner(own, "scheduledEventId")) || word(inner(own, "initiatedEventId")) || word(inner(own, "startedEventId"));
+      if (type === "activitytaskscheduled") scheduled.set(word(event.eventId), { name: word(inner(own, "activityType", "name")), start: time });
+      else if (type === "startchildworkflowexecutioninitiated") scheduled.set(word(event.eventId), { name: word(inner(own, "workflowType", "name")), start: time });
+      else if (type === "timerstarted") scheduled.set(word(event.eventId), { name: "Timer", start: time });
+      else if (type === "activitytaskstarted" || type === "childworkflowexecutionstarted") { const step = scheduled.get(of); if (step) step.start = time; }
+      else if (type === "workflowexecutionsignaled") add(`Signal ${word(inner(own, "signalName"))}`.trim(), time);
+      else if (/^(activitytask|childworkflowexecution|timer)(completed|failed|timedout|canceled|terminated|fired)$/.test(type)) {
+        const step = scheduled.get(of), result = /failed|timedout|canceled|terminated/.exec(type)?.[0];
+        if (step?.name) add(step.name, time, { start_timestamp: step.start, result: result?.replace("timedout", "timed out") ?? "completed", error: word(inner(own, "failure", "message")) });
+      } else if (/^workflowexecution(failed|timedout|canceled|terminated)$/.test(type)) { ended++; add(`Workflow ${type.slice(17).replace("timedout", "timed out")}`, time, { error: word(inner(own, "failure", "message")) || word(inner(own, "reason")) }); }
+    }
+  });
+  if (!records.length) return null;
+  return { records, ordered: true, text: `Read as Temporal's workflow histories: a case is a workflow (${several(runs.length)} of them), a step an activity, a timer or a signal, with when it was started and done.${ended ? ` ${count(ended, "workflow")} did not succeed; that is ${ended === 1 ? "its" : "their"} last step.` : ""}` };
+}
+
+/**
+ * Round LM-C99: histories that came a file each, as one list. An execution says who it is nowhere in its own history, so
+ * it goes by its file's name; read as events alone they were cases by their number, all first events one case.
+ */
+export function runsOfFiles(files: ReadonlyArray<{ name: string; value: JsonObject }>): JsonObject[] | null {
+  if (!files.every(({ value }) => Array.isArray(value.events) && (stepFunctions(value) ?? temporal(value)) !== null)) return null;
+  return files.map(({ name, value }) => ({ ...value, executionName: word(value.executionName) || name }));
+}
+
+export const runFeeds = [stepFunctions, temporal, argo];

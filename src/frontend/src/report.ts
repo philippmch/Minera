@@ -15,6 +15,7 @@ import type { DurationStandOut, StepStandOut, WaitStandOut } from "./attribute-b
 import { waitWords } from "./attribute-breakdown";
 import { stepsTooWords, type StepDurationStandOut } from "./path-reasons";
 import { cumulativeCoverage } from "./variant-insights";
+import { MADE_UP_DAY } from "./csv-clock-times";
 import { NO_DATE } from "./csv-row-order";
 import { clockDay, sentenceTime, type LogClock } from "./log-clock";
 import { mostStop, type CaseEndings } from "./open-cases";
@@ -139,8 +140,9 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const shareCell = (part: number, whole: number) => shareText(part, whole).replace("under ", "<").replace("over ", ">");
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/** Round LM-C82: whether every event stands on the one made-up date of a table without times: no time frame is said then. */
-const madeUp = (span: readonly [number, number]) => span[0] === span[1] && span[0] === Date.parse(NO_DATE);
+/** Round LM-C82: whether every event stands on the one made-up date of a table without times: no time frame is said then.
+ * Round LM-C99: and so with the made-up day of a table that only says times of day. */
+const madeUp = (span: readonly [number, number]) => span[0] === span[1] && span[0] === Date.parse(NO_DATE) || span[0] >= Date.parse(MADE_UP_DAY) && span[0] < Date.parse(MADE_UP_DAY) + 86_400_000;
 /** "from 2 October 2010 to 23 January 2012"; with the times of day where the log is a day or two long. */
 export function spanWords(clock: LogClock, span: readonly [number, number], dateOnly: boolean): string {
   if (span[1] - span[0] < 2 * 86_400_000 && !dateOnly) return `from ${sentenceTime(clock, span[0])} to ${sentenceTime(clock, span[1])}`;

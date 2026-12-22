@@ -23,6 +23,9 @@ import { keepNumberedSteps } from "./csv-numbered-steps";
 import { keepStepsAcross } from "./csv-across";
 import { keepOpenEnds } from "./csv-open-ends";
 import { keepJsonCells } from "./csv-json-cells";
+import { fileCasesText, keepFileCases, markFileCases } from "./csv-file-cases";
+import { keepClockTimes } from "./csv-clock-times";
+import { keepWrittenChanges } from "./csv-written-changes";
 import { keepRunNumbers } from "./csv-run-numbers";
 import { keepStepTexts } from "./csv-step-texts";
 import { keepMended } from "./csv-mended";
@@ -450,8 +453,9 @@ async function convertedLogFile(file: File, signal?: AbortSignal): Promise<File>
     const table = await inSlices(sheetsTableSlices(found.sheets, sheetPicks.get(file), found.page ? "table" : "sheet"), signal);
     const csv = new File([table.csv], `${file.name}.csv`, { type: "text/csv" });
     if (table.own !== undefined) markOwnColumns(csv, table.own);
+    if (table.byFile !== undefined) markFileCases(csv, table.byFile);
     if (table.others.length || table.opened.length > 1 || sheetPicks.has(file) || table.lookups)
-      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
+      workbookNotes.set(csv, { workbook: file, opened: table.opened, rows: table.rows, others: table.others, picked: sheetPicks.has(file), lookups: table.lookups, ...(table.union ? { union: table.union } : {}), ...(table.byFile !== undefined ? { fileCases: fileCasesText(csv)! } : {}), ...(table.steps ? { steps: table.steps } : {}), ...(found.page ? { page: true } : {}) });
     return csv;
   }
   if (/\.parquet$/i.test(file.name)) {
@@ -521,6 +525,8 @@ export interface WorkbookNote {
   page?: boolean;
   /** Round LM-C81: what opened is a view of the database. */
   view?: boolean;
+  /** Round LM-C99: what is said where each sheet is a case. */
+  fileCases?: string;
   /** Round LM-C75: a database's tables of names ("statuses"), whose ids the log shows as those names. */
   naming?: string[];
   /** Round LM-C83: columns of passwords and sign-in keys, which stay in the database. */
@@ -561,10 +567,11 @@ const rowCount = (rows: number) => `${rows.toLocaleString("en-US")} row${rows ==
 /** "Opened the sheet “Events” of report.xlsx (1,200 rows). Its other sheet: “Info” (4 rows)." */
 export function workbookNoteText(note: WorkbookNote): string {
   const kind = note.page ? "table" : "sheet";
+  const shown = note.opened.length > 8 ? `${note.opened.slice(0, 3).map((name) => `“${name}”`).join(", ")} and ${note.opened.length - 3} more` : quoted(note.opened);
   const opened = note.view ? `Opened the view ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", an event log prepared in the database"}.` : note.steps ? stepTablesText(note.steps) : note.opened.length > 1
-    ? `Opened the ${kind}s ${quoted(note.opened)} of ${note.workbook.name} as one log (${rowCount(note.rows)})${note.union && unionTells(note.union) ? `. ${unionText(note.union, `${kind}s`)}` : ": they have the same columns."}`
+    ? `Opened the ${kind}s ${shown} of ${note.workbook.name} as one log (${rowCount(note.rows)})${note.union && unionTells(note.union) ? `. ${unionText(note.union, `${kind}s`)}` : ": they have the same columns."}`
     : `Opened the ${kind} ${quoted(note.opened)} of ${note.workbook.name} (${rowCount(note.rows)})${note.picked ? "" : ", the one that looks like an event log"}.`;
-  const added = (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "") + (note.secret?.length ? ` Passwords and sign-in keys (${quoted(note.secret)}) are left out.` : "");
+  const added = (note.fileCases ? ` ${note.fileCases}` : "") + (note.naming?.length ? ` Ids are shown as the names in ${quoted(note.naming)}.` : "") + (note.lookups ? ` ${lookupNoticeText(note.lookups)}` : "") + (note.secret?.length ? ` Passwords and sign-in keys (${quoted(note.secret)}) are left out.` : "");
   if (!note.others.length) return opened + added;
   const others = note.others.map((other) => `${quoted([other.name])} (${rowCount(other.rows)})`).join(", ");
   return `${opened}${added} ${note.view ? "It also holds" : note.others.length === 1 ? `Its other ${kind}` : `Its other ${kind}s`}: ${others}.`;
@@ -587,6 +594,9 @@ export function keepSourceNotes(from: File, to: File): File {
   keepJsonCells(from, to);
   keepStepTexts(from, to);
   keepRunNumbers(from, to);
+  keepFileCases(from, to);
+  keepWrittenChanges(from, to);
+  keepClockTimes(from, to);
   // Round LM-C90: a table whose date and time were joined in the picker lost what was said of its amounts and rows.
   keepFilledDown(from, to);
   keepReadAmounts(from, to);
@@ -618,6 +628,9 @@ export function keepLeftOutColumns(from: File, to: File): File {
   keepJsonCells(from, to);
   keepStepTexts(from, to);
   keepRunNumbers(from, to);
+  keepFileCases(from, to);
+  keepWrittenChanges(from, to);
+  keepClockTimes(from, to);
   // Round LM-C86: and the separators read as part of a text.
   keepMended(from, to);
   // Round LM-C64: and the amounts read as numbers.

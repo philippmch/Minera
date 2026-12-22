@@ -368,7 +368,7 @@ export function WorkOverTimeView({ data, onKeep, onFilter, onKeepResource, onMer
     <section className="panel reveal work-over-time" aria-label="Work over time">
       <div className="panel-head">
         <h2>Work over time</h2>
-        <span className="panel-meta">{numberFormat.format(buckets.length)} {per}s · {clockCaption(clock)}</span>
+        <span className="panel-meta">{numberFormat.format(buckets.length)} {buckets.length === 1 ? per : `${per}s`} · {clockCaption(clock)}</span>
       </div>
       <div className="work-periods" role="group" aria-label="Period of the bars">
         {WORK_PERIODS.map((option) => {

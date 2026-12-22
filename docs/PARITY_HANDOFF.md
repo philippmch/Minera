@@ -17915,6 +17915,37 @@ Next round (LN): the footprints copy on canonical keys (with the Inductive
 copy audit), the second-session memory peak, the Prepare result panel
 (native wording), OCEL "Objects & events overview" extras.
 
+Round LM-C99, the import/filter/statistics/export line after LM-C98: files and sheets that are a case each, histories that
+write a change into one text, and tables whose times say no day. Frontend only.
+
+- **A file a case** (`csv-file-cases.ts`): a zip or a pick of files with the same columns, none of which names a case (a batch
+  record, a run or an order a file), opens with the file's name as the case, column "File". Only from three files on, where
+  most begin or end with the same step, more than chance would have, and no id comes back from file to file. Files named by
+  a day or a month are one log cut by time, unless nearly all of them begin and end alike. Said in the picker and the notice.
+- **A sheet a case** (`xlsx-table.ts`, `WorkbookTable.byFile`): the same for workbooks, column "Sheet"; an overview sheet with
+  a row per sheet joins by its name. No button "Open only" for each of them.
+- **Workflow histories a file each** (`json-runs.ts` `runsOfFiles`, `json-parts.ts`): AWS Step Functions and Temporal or
+  Cadence; steps have the start and end of their events. Chargebee's lists of records under one name are unwrapped.
+- **Changes written into one text** (`csv-written-changes.ts`): Mantis ("Status", "new => assigned"), OTRS
+  ("%%new%%open%%") and "Status changed from A to B" get the columns Field, Old value and New value; numbered notes
+  ("Note Added: 0001") are one step.
+- **Times that say no day** (`csv-clock-times.ts`): a table with times of day alone (an emergency room, a time study, a GTFS
+  timetable) had no durations. The times go on the day in the file's name, or Monday 3 January 2000, and on the next day
+  where the clock starts again, all rows together or case by case as they are written. A column "Day" (1, 2, "Day 3") or a
+  weekday is used where there is one. The notice says that dates mean nothing; the report gives no time frame for a made-up day.
+- **Dates**: "2025.09.01. 10:48" (Hungarian), "2025. 9. 1. 오후 3:48", "2025年9月1日", "1. 9. 2025", and Ariba's "Mon, 01 Sep,
+  2025", which opened as text. **Columns**: Ariba's "Approval Reason" goes before its verdict "Approval State", and
+  "Activation Date" is a step's start (`START_NAME`, so on Timing too).
+- **Add up** no longer offers measurements and scores (temperature, pressure, "phq9_total").
+
+Tests: `usability-lmc99.test.ts`. The column guesses of the 317 older sample tables are the same as before. The new exports
+were opened in the browser, six of them through Timing, Compare, Report, Timeline and the CSV export too. 150,000 rows of
+times without a day take 0.5 s to put on days. No C++ change, so no native tests and no fixture replay.
+
+LM-C100 ideas: Work over time per hour for logs of a day or two (it only has days, so a one-day log is one bar); gathered
+lines (LM-C91) as steps or cases of their own; views in SQL dumps; long dotted JSON names on labels ("content.subscription.id");
+a weekday column where the log runs over several weeks; more real files.
+
 Round LM-C98, the import/filter/statistics/export line after LM-C97: 30 more kinds of exports tried, and the cases behind
 the variants and Timing's rows. Frontend only.
 

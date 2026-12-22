@@ -1,0 +1,128 @@
+// Round LM-C99: histories that write a change into one text.
+//
+// Mantis says "Status" in one column and "new => assigned" in the next, Redmine and many home-made tools "Status changed
+// from New to In Progress" or "Status: New → In Progress" in one. A history whose old and new values have columns of
+// their own has opened with the states as its steps since round LM-C57; here every change was a step ("new => assigned"),
+// or all of them were one ("Status"). The two values are read into columns of their own, and the rest goes as before.
+// Mantis also numbers its notes ("Note Added: 0001234"), so each was a step no other case had, and OTRS (Znuny) packs what
+// changed between percent signs ("%%new%%open%%"), so its cases had a "StateUpdate" but not to what.
+import { changeLogColumns } from "./csv-activity-join";
+import { csvDataRows, csvHeaderLine, csvHeaderNames, csvRecords, delimiterForHeader } from "./app-logic";
+import { fileRewrittenInPieces, forEachPieceOf } from "./csv-date-time";
+import { inWords } from "./json-values";
+
+const ARROW = /^(.*?)\s*(?:=>|->|→|⇒|➔|➜)\s*(.*)$/;
+const NAMED_ARROW = /^\s*([^:=\n]{2,40}?)\s*:\s*(.*?)\s*(?:=>|->|→|⇒|➔|➜)\s*(.+?)\s*$/;
+const IN_WORDS = /^\s*(?:changed\s+)?(.{2,40}?)\s+(?:(?:was |has been )?(?:changed|updated|set|moved)\s+from|geändert von|wurde von)\s+["“'„]?(.*?)["”'“]?\s+(?:to|auf|zu|in)\s+["“'„]?(.+?)["”'“]?(?:\s+geändert)?\.?\s*$/i;
+const FIELD = /^(?:field|feld|what|item|property|attribute|change type|type of change|action|champ|campo)(?:[ _-]?name)?$/i;
+const OPENED = /^(?:(?:new|create|open)\s+(?:issue|ticket|case|bug|task|request|record)|(?:(?:issue|ticket|case|bug|task|request|record)\s+)?(?:created|opened|submitted|reported)|angelegt|erstellt|eröffnet)$/i;
+const TYPE = /(?:^|[^a-z])(?:history|event|action)[ _-]?type(?:$|[^a-z])/i;
+
+export type WrittenChanges =
+  /** The field in one column, "old => new" in another. */
+  | { kind: "beside"; field: number; change: number; column: string }
+  /** "Field: old → new" or "Field changed from old to new" in one. */
+  | { kind: "within"; change: number; column: string }
+  /** OTRS's "%%new%%open%%" beside its kind of entry. */
+  | { kind: "percent"; field: number; change: number; column: string };
+
+const within = (text: string) => { const match = NAMED_ARROW.exec(text) ?? IN_WORDS.exec(text); return match && { field: match[1].trim(), old: match[2].trim(), now: match[3].trim() }; };
+
+/** How a table writes its changes, or null for one that has them in columns, or none. */
+export function writtenChanges(names: readonly string[], rows: readonly string[][]): WrittenChanges | null {
+  if (rows.length < 10 || changeLogColumns(names, rows)) return null;
+  const cells = (at: number) => rows.map((row) => (row[at] ?? "").trim()).filter(Boolean);
+  for (const [change, column] of names.entries()) {
+    const texts = cells(change);
+    if (texts.length < Math.max(8, rows.length * 0.25)) continue;
+    const type = names.findIndex((name) => TYPE.test(name));
+    if (type >= 0 && type !== change && texts.filter((text) => /^%%/.test(text)).length >= texts.length * 0.6) return { kind: "percent", field: type, change, column };
+    const arrows = texts.filter((text) => ARROW.test(text)).length, field = names.findIndex((name, at) => at !== change && FIELD.test(name.trim()));
+    if (field >= 0 && arrows >= texts.length * 0.8) {
+      const fields = new Map<string, number>();
+      for (const row of rows) if (ARROW.test((row[change] ?? "").trim())) fields.set((row[field] ?? "").trim(), (fields.get((row[field] ?? "").trim()) ?? 0) + 1);
+      if (!fields.has("") && fields.size <= Math.max(2, texts.length * 0.3)) return { kind: "beside", field, change, column };
+    }
+    const told = texts.map(within).filter((found) => found !== null);
+    if (told.length >= texts.length * 0.5 && new Set(told.map((found) => found.field)).size <= Math.max(2, told.length * 0.2)) return { kind: "within", change, column };
+  }
+  return null;
+}
+
+/** An entry without what changes in it: "Note Added: 0001234" is "Note Added", and so is "File Added: scan.pdf" where the names after it differ. */
+function entryNames(texts: Iterable<string>): (text: string) => string {
+  const tails = new Map<string, Set<string>>();
+  const parts = (text: string) => /^([^:]{3,40}?)\s*:\s*(.+)$/.exec(text);
+  for (const text of texts) { const match = parts(text); if (match) { const known = tails.get(match[1]) ?? new Set<string>(); if (known.size < 4) known.add(match[2]); tails.set(match[1], known); } }
+  return (text) => { const match = parts(text); return match && (/^#?\d+$/.test(match[2]) || (tails.get(match[1])?.size ?? 0) > 3) ? match[1] : text.replace(/\s*[:#]?\s*#?\d{3,}$/, "") || text; };
+}
+
+/** OTRS's kinds of entry with what they led to: "State: open", "Queue: Service". */
+function otrsStep(type: string, text: string): string {
+  const parts = text.split("%%").slice(1);
+  if (/^StateUpdate$/i.test(type) && parts[1]) return `State: ${parts[1]}`;
+  if (/^(?:SetPendingTime)$/i.test(type)) return "Set pending time";
+  if (/^Move$/i.test(type) && parts[0]) return `Queue: ${parts[0]}`;
+  if (/^PriorityUpdate$/i.test(type) && parts[2]) return `Priority: ${parts[2]}`;
+  return inWords(type);
+}
+
+const cell = (value: string, delimiter: string) => value.includes(delimiter) || /["\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+const free = (names: readonly string[], ...wanted: string[]) => wanted.find((name) => !names.some((other) => other.trim().toLowerCase() === name.toLowerCase())) ?? `${wanted[0]} (2)`;
+
+const read = new WeakMap<File, { found: WrittenChanges; example: [string, string] }>();
+export function keepWrittenChanges(from: File, to: File): void { const found = read.get(from); if (found) read.set(to, found); }
+
+/** The table with what changed in columns of their own, or null for one that needs none. */
+export async function fileWithWrittenChanges(file: File, sample: string, truncated: boolean): Promise<File | null> {
+  const header = csvHeaderLine(sample);
+  if (!header) return null;
+  const lines = csvDataRows(sample, truncated, 400), delimiter = delimiterForHeader(file.name, header, lines) ?? ",";
+  const names = csvHeaderNames(header, delimiter), rows = lines.map((row) => csvHeaderNames(row, delimiter)), found = writtenChanges(names, rows);
+  if (!found) return null;
+  const texts = new Set<string>(), at = found.kind === "beside" ? found.field : found.change;
+  if (found.kind !== "percent") await forEachPieceOf(file, (text) => { for (const record of csvRecords(text, false, Number.POSITIVE_INFINITY).slice(1)) if (texts.size < 200_000) texts.add((csvHeaderNames(record, delimiter)[at] ?? "").trim()); });
+  // The entry that opened a case says so beside the states ("New Issue"): it is the first of them, or the time to the second is lost.
+  const state = found.kind === "beside" ? rows.map((row) => ARROW.test((row[found.change] ?? "").trim()) ? (row[found.field] ?? "").trim() : "").find((name) => /^(?:status|state|stage)$/i.test(name)) : undefined;
+  const entry = entryNames(texts), old = free(names, "Old value", "From"), now = free(names, "New value", "To"), fieldName = free(names, "Field", "Changed field");
+  let example: [string, string] | null = null;
+  const written = await fileRewrittenInPieces(file, (text) => csvRecords(text, false, Number.POSITIVE_INFINITY).map((record, row) => {
+    const values = csvHeaderNames(record, delimiter);
+    if (row > 0 && values.length === 1) return record;
+    while (values.length < names.length) values.push("");
+    const change = values[found.change].trim();
+    if (found.kind === "percent") {
+      if (row > 0) {
+        const type = values[found.field].trim(), step = otrsStep(type, change);
+        if (/^StateUpdate$/i.test(type)) example ??= [change, step];
+        values[found.field] = step;
+        values[found.change] = change.split("%%").filter(Boolean).join(", ");
+      }
+    } else if (row === 0) {
+      if (found.kind === "within") values.push(fieldName, old, now); else { values[found.field] = names[found.field]; values.push(old, now); }
+    } else if (found.kind === "beside") {
+      const match = ARROW.exec(change);
+      if (match && match[2]) example ??= [change, match[2]];
+      const name = values[found.field].trim(), opened = !match && state !== undefined && OPENED.test(name);
+      values[found.field] = opened ? state : match ? name : entry(name);
+      values.push(match?.[1] ?? "", opened ? name : match?.[2] ?? "");
+    } else {
+      const told = within(change);
+      if (told) example ??= [change, told.now];
+      values.push(...told ? [told.field, told.old, told.now] : [entry(change), "", ""]);
+    }
+    return values.map((value) => cell(value, delimiter)).join(delimiter);
+  }).join("\n") + "\n");
+  read.set(written, { found, example: example ?? ["", ""] });
+  return written;
+}
+
+/** What is said of a table read so, or null. */
+export function writtenChangesText(file: File | null | undefined): string | null {
+  const told = file && read.get(file);
+  if (!told) return null;
+  const { found, example: [from, to] } = told, short = (text: string) => text.length > 80 ? `${text.slice(0, 79)}…` : text;
+  const such = from ? `: “${short(from)}” is “${short(to)}”` : "";
+  return found.kind === "percent" ? `“${found.column}” packs what changed between percent signs, so each entry says what it led to${such}.`
+    : `“${found.column}” writes the old and the new value in one text, so they are columns of their own${such}.`;
+}

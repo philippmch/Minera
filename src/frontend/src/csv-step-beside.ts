@@ -5,6 +5,8 @@
 // work in "Description". The column with the usual name was taken for the step all the same: a process of two steps,
 // or of none.
 
+import { looksLikeDate, personNamed } from "./csv-column-guess";
+
 const folded = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 /** What was done or decided at a step, where another column says which step it was. */
 const DECIDED = /^(?:\W|user|workflow|approval)*(?:actions?|outcome|decision|result|response|disposition|aktion|entscheidung|ergebnis|decision|resultat|accion|resultado)(?:\W|taken|type|code)*$/;
@@ -24,9 +26,26 @@ function changes(rows: readonly string[][], index: number, caseIndex: number): n
   return changed;
 }
 
+/** Round LM-C99: what an approver made of it. A log of a document's states has others beside these ("Submitted", "Paid"). */
+const VERDICT = /^(?:(?:pre-?|auto-?|not )?(?:approved?|accepted|confirmed|denied|rejected|declined|refused|returned|sent back|escalated|delegated|skipped|withdrawn|expired|pending|open)|genehmigt|freigegeben|abgelehnt|zurückgewiesen|offen|ausstehend|approuvé|refusé|aprobado|rechazado|)$/i;
+const NO_STEP = /(^|[^a-z])(currency|country|region|site|plant|company|customer|vendor|supplier|priority|title|subject|description|comments?|remarks?|notes?|product|item|amount|cost|price|total|channel|source|system)([^a-z]|$)/;
+
+/** The column that says which approval a verdict was given at ("Cost Center Owner", "Finance"), where each row of a case names another. */
+function decidedAt(names: readonly string[], rows: readonly string[][], at: number, caseIndex: number): string | undefined {
+  if (new Set(rows.map((row) => (row[at] ?? "").trim())).size < 2) return undefined;
+  const own = changes(rows, at, caseIndex), found = names.map((name, index) => {
+    const values = rows.map((row) => (row[index] ?? "").trim()), told = new Set(values);
+    const moved = changes(rows, index, caseIndex), fits = index !== at && index !== caseIndex && !personNamed(name) && !NO_STEP.test(folded(name)) && values.every((value) => /\p{L}{2}/u.test(value) && !looksLikeDate(value) && !VERDICT.test(value)) &&
+      told.size > 2 && told.size <= Math.min(40, rows.length * 0.3) && moved > own && moved >= rows.length * 0.4;
+    return { name, moved: fits ? moved : 0 };
+  }).sort((a, b) => b.moved - a.moved)[0];
+  return found?.moved ? found.name : undefined;
+}
+
 /** The column that tells the steps better than `activity`, which is empty or says what was decided at them; undefined where `activity` will do. */
 export function stepBeside(names: readonly string[], rows: readonly string[][], activity: string | undefined, caseColumn: string | undefined): string | undefined {
   const at = activity === undefined ? -1 : names.indexOf(activity), caseIndex = caseColumn === undefined ? -1 : names.indexOf(caseColumn);
+  if (at >= 0 && caseIndex >= 0 && rows.length >= 10 && !DECIDED.test(folded(activity!)) && rows.every((row) => VERDICT.test((row[at] ?? "").trim()))) return decidedAt(names, rows, at, caseIndex);
   if (at < 0 || caseIndex < 0 || rows.length < 10 || !DECIDED.test(folded(activity!))) return undefined;
   const told = (index: number) => new Set(rows.map((row) => (row[index] ?? "").trim()).filter(Boolean));
   const decisions = told(at).size, own = changes(rows, at, caseIndex);

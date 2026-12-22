@@ -18,6 +18,7 @@ import { gunzipFile, openableLogFile } from "./opened-log-file";
 import { isHl7Name } from "./hl7-log";
 import { isJsonPartName, joinedJsonParts, pathOf } from "./json-parts";
 import { nameJsonSource } from "./json-table";
+import { fileCasesText, markFileCases, tablesByFile } from "./csv-file-cases";
 import { rowHash } from "./row-hash";
 import { isProgramLogName, joinedProgramLogs } from "./program-log";
 import { inSlices } from "./slices";
@@ -44,6 +45,8 @@ export interface CombinedLog {
   union?: UnionNote;
   /** Round LM-C81: JSON files, counted in records. */
   records?: boolean;
+  /** Round LM-C99: what is said where each file is a case. */
+  fileCases?: string;
   /** Round LM-C81: files beside them that hold something else. */
   left?: string[];
 }
@@ -122,7 +125,8 @@ export async function jsonPartsLog(files: readonly File[], name: string, all: bo
   const log = await openableLogFile(parts.file, signal);
   if (!isTable(log.name)) return null;
   nameJsonSource(log, `the ${count(parts.used.length)} files`);
-  combined.set(log, {files: parts.used.map(({file, records}) => ({name: pathOf(file), rows: records})), duplicates: parts.duplicates, joinedCases: 0, kind: "table", records: true, ...(parts.left.length ? {left: parts.left.map(pathOf)} : {})});
+  if (parts.fileColumn !== undefined) markFileCases(log, parts.fileColumn);
+  combined.set(log, {...(parts.fileColumn !== undefined ? {fileCases: fileCasesText(log)!} : {}), files: parts.used.map(({file, records}) => ({name: pathOf(file), rows: records})), duplicates: parts.duplicates, joinedCases: 0, kind: "table", records: true, ...(parts.left.length ? {left: parts.left.map(pathOf)} : {})});
   return log;
 }
 
@@ -174,11 +178,15 @@ export async function combinedLogFile(files: readonly File[], signal?: AbortSign
       return log;
     };
     if (new Set(heads.map(head => head.header)).size > 1) return noted(await lookupTables(ordered, opened, heads, mode, signal));
+    // Round LM-C99: a file a case, whatever the files are called.
+    const cases = await tablesByFile(opened, ordered.map(file => file.name));
+    signal?.throwIfAborted();
     // Gathered from a folder or archive under different names: what opens is as before (asked, or the largest).
-    if (mode) return fallbackLog(mode, signal);
-    const log = await combinedTables(ordered, opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
+    if (mode && !cases) return fallbackLog(mode, signal);
+    const log = await combinedTables(ordered, cases?.files ?? opened, name, signal), filled = opened.find(file => filledDownColumns(file).length > 0);
     if (filled) keepFilledDown(filled, log);
     for (const file of opened) { keepNumberedSteps(file, log); keepStepsAcross(file, log); }
+    if (cases) { markFileCases(log, cases.column); combined.get(log)!.fileCases = fileCasesText(log)!; }
     return noted(log);
   }
   if (opened.every(file => isXes(file.name))) return combinedXes(ordered, opened, name, signal);
@@ -473,5 +481,5 @@ export function combinedNotice(log: CombinedLog, left: readonly string[] = []): 
   if (log.kind === "lines" || log.kind === "messages") return `This log was opened from ${log.files.length.toLocaleString("en-US")} files of ${log.kind === "lines" ? "one program" : "messages"}: ${log.files.slice(0, 8).map(file => file.name).join(", ")}${log.files.length > 8 ? ` and ${log.files.length - 8} more` : ""}.`;
   if (log.steps) return `${stepTablesText(log.steps)}${added}`;
   if (log.lookups && log.files.length === 1) return `This log's events come from ${listed(log.files[0])}.${added}`;
-  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
+  return `This log was opened from ${log.files.length} files, read in name order: ${files}.${log.union ? ` ${unionText(log.union)}` : ""}${log.fileCases ? ` ${log.fileCases}` : ""}${kept}${joined}${added}${log.left ? ` Left out, as ${log.left.length === 1 ? "it holds" : "they hold"} something else: ${log.left.slice(0, 5).join(", ")}${log.left.length > 5 ? ` and ${log.left.length - 5} more` : ""}.` : ""}`;
 }

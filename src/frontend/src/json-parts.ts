@@ -7,6 +7,8 @@
 // their names (those often end in random letters): the same kind of document
 // whose records have the same fields. Their records become one file of JSON
 // Lines, which then opens as any other.
+import { eachFileACase, fileCaseName, fileColumnName } from "./csv-file-cases";
+import { runsOfFiles } from "./json-runs";
 import { rowHash } from "./row-hash";
 import { gunzipFile } from "./opened-log-file";
 import { isJsonRecordsName, otherDocument, recordOf } from "./json-table";
@@ -56,7 +58,7 @@ const at = (document: Json, path: readonly string[]): Json | undefined => path.r
 const fieldsOf = (items: readonly Json[]): Set<string> => new Set(items.slice(0, SAMPLE).flatMap((item) => Object.keys(recordOf(item) ?? {})));
 
 /** The numbers a file is told by, not a page: an order's own id. */
-const OWN_ID = /^(_?id|key|uuid|guid|number|(case|order|ticket|claim|invoice|incident|request|patient|customer|application)_?(id|key|nr|no|number)?)$/i;
+const OWN_ID = /^(_?id|key|uuid|guid|number|(case|order|ticket|claim|invoice|incident|request|patient|customer|application|run|execution|job|batch|lot|sample|session|trace|workflow|shipment|booking|contract|visit|project)_?(id|key|nr|no|number)?)$/i;
 /** Whether each document is a record of its own (an order with its history), although it holds a list. */
 function eachItsOwn(documents: readonly JsonObject[]): boolean {
   return Object.keys(documents[0]).some((key) => OWN_ID.test(key) && documents.every((document) => typeof document[key] === "string" || typeof document[key] === "number")
@@ -94,6 +96,18 @@ export interface JsonParts {
   left: File[];
   /** Records an earlier file held as well, kept once. */
   duplicates: number;
+  /** Round LM-C99: each file holds the events of one case; the field of every record that names its file. */
+  fileColumn?: string;
+}
+
+/** The first records of each file as rows of the fields they have between them, those inside a field too. */
+function flatRows(parts: readonly Part[]): { names: string[]; files: Array<{ name: string; rows: string[][] }> } {
+  const columns = new Map<string, number>(), files = parts.map((part) => ({ name: part.file.name, rows: part.items.slice(0, 200).map((item) => {
+    const row: string[] = [], put = (name: string, value: Json) => { if (!columns.has(name)) columns.set(name, columns.size); row[columns.get(name)!] = value === null ? "" : String(value); };
+    for (const [key, value] of Object.entries(recordOf(item) ?? {})) if (isObject(value)) { for (const [inner, held] of Object.entries(value)) if (typeof held !== "object") put(`${key}.${inner}`, held); } else if (!Array.isArray(value)) put(key, value);
+    return row;
+  }) }));
+  return { names: [...columns.keys()], files: files.map(({ name, rows }) => ({ name, rows: rows.map((row) => Array.from({ length: columns.size }, (_, at) => row[at] ?? "")) })) };
 }
 
 /** Two files hold the same kind of record: most fields of the smaller are in the other. Records of one stream may differ a good deal. */
@@ -126,6 +140,9 @@ export async function joinedJsonParts(files: readonly File[], name: string, all:
     const records = slackRecords(talk.map((part) => ({ path: pathOf(part.file), messages: part.items as JsonObject[] })), (people?.items ?? []) as JsonObject[]);
     return { file: new File(records.map((record) => `${JSON.stringify(record)}\n`), `${name}.jsonl`, { type: "application/json" }), used: talk.map((part) => ({ file: part.file, records: part.items.length })), left: [], duplicates: 0 };
   }
+  // Round LM-C99: a workflow engine's history names its execution nowhere but in the file's name.
+  const runs = documents.length > 1 && !parts.length ? runsOfFiles(documents.map(({ file, value }) => ({ name: fileCaseName(file.name), value }))) : null;
+  if (runs && !(all && left.length)) return { file: new File([JSON.stringify(runs)], `${name}.json`, { type: "application/json" }), used: documents.map(({ file, value }) => ({ file, records: Array.isArray(value.events) ? value.events.length : 1 })), left, duplicates: 0 };
   if (documents.length) {
     // One that holds a single list of records is told by it, and so are those whose list is empty.
     const lists = documents.map(({ value }) => wrappedList(value)), path = lists.filter((list) => list !== null).sort((a, b) => b.items.length - a.items.length)[0]?.path;
@@ -159,6 +176,10 @@ export async function joinedJsonParts(files: readonly File[], name: string, all:
     }
     return { file: new File([JSON.stringify(whole)], `${name}.json`, { type: "application/json" }), used: chosen.map((part) => ({ file: part.file, records: part.items.length })), left, duplicates: 0 };
   }
+  const table = !chosen[0].list || chosen.some((part) => part.lines) ? null : flatRows(chosen);
+  const fileColumn = table && eachFileACase(table.names, table.files) ? fileColumnName(table.names) : undefined;
+  if (fileColumn !== undefined) return { file: new File(chosen.flatMap((part) => part.items.map((item) => `${JSON.stringify({ [fileColumn]: fileCaseName(part.file.name), ...item as JsonObject })}\n`)), `${name}.jsonl`, { type: "application/json" }),
+    used: [...chosen.map((part) => ({ file: part.file, records: part.items.length })), ...empty.map((file) => ({ file, records: 0 }))], left, duplicates: 0, fileColumn };
   for (const part of chosen) {
     if (part.lines) { out.push(part.lines, "\n"); used.push({ file: part.file, records: 0 }); continue; }
     // A record sent twice, or on two pages, counts once; a file's own repeated records are its data.
